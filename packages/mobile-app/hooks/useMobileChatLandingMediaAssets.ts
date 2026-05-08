@@ -80,6 +80,17 @@ const isTransformedBackgroundItem = (item: any): boolean => {
   return false;
 };
 
+const isWorkspaceBrandingBackgroundItem = (item: any): boolean => {
+  const provider = normalizeText(item?.provider)?.toLowerCase();
+  const toolName = normalizeText(item?.toolName)?.toLowerCase();
+  const imageGenProvider = normalizeText(item?.imageGenProvider)?.toLowerCase();
+  return (
+    provider === 'workspace-branding' ||
+    toolName === 'workspace_branding' ||
+    imageGenProvider === 'workspace-branding'
+  );
+};
+
 const createSeededRng = (seedInput: string): (() => number) => {
   let seed = 0;
   for (let index = 0; index < seedInput.length; index += 1) {
@@ -737,10 +748,13 @@ export function useMobileChatLandingMediaAssets(props: any) {
     }
     const sources = collectBackgroundSourceDescriptors(activeBackground);
     const primarySource = sources[0] ?? null;
+    const displayPrompt = isWorkspaceBrandingBackgroundItem(activeBackground)
+      ? null
+      : (normalizeText(activeBackground.prompt) ?? null);
 
     return {
       title: buildBackgroundTitle(activeBackground),
-      prompt: normalizeText(activeBackground.prompt) ?? null,
+      prompt: displayPrompt,
       locationLabel: normalizeText(activeBackground.locationLabel) ?? null,
       specialEventLabel: normalizeText(activeBackground.specialEventLabel) ?? null,
       imageGenProvider: normalizeText(activeBackground.imageGenProvider) ?? null,
@@ -748,7 +762,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
       promptLabel: buildGenerationPromptLabel(primarySource),
       originalImageUrl: resolveRenderableAssetUrl(activeBackgroundOriginalUrl) ?? null,
       hasDetails: Boolean(
-        normalizeText(activeBackground.prompt) ||
+        displayPrompt ||
         normalizeText(activeBackground.locationLabel) ||
         normalizeText(activeBackground.specialEventLabel) ||
         normalizeText(activeBackground.imageGenProvider) ||

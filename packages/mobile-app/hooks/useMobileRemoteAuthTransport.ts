@@ -30,6 +30,27 @@ export function useMobileRemoteAuthTransport(props: any) {
     isEncryptedEnvelope,
   } = props;
 
+  const handleRemoteSessionEncryptionFailure = useCallback(
+    (error: unknown, fallbackReason: string): Error => {
+      const message = error instanceof Error ? error.message : String(error ?? '');
+      const normalizedMessage = message.trim();
+      const lowerMessage = normalizedMessage.toLowerCase();
+      const reason =
+        lowerMessage.includes('ecdh') ||
+        lowerMessage.includes('encryption key') ||
+        lowerMessage.includes('no decryption key') ||
+        lowerMessage.includes('decryption failed') ||
+        lowerMessage.includes('ghash')
+          ? 'no_encryption_key'
+          : fallbackReason;
+      resetRemoteAccessCredentials(reason);
+      return new Error(
+        normalizedMessage.length > 0 ? normalizedMessage : 'Remote session ECDH material is missing'
+      );
+    },
+    [resetRemoteAccessCredentials]
+  );
+
   const buildBearerAuthHeaders = useCallback((): Record<string, string> => {
     const sessionId = publicSessionIdRef.current;
     const csrfToken = csrfTokenRef.current;
@@ -204,29 +225,87 @@ export function useMobileRemoteAuthTransport(props: any) {
         return data as T;
       }
 
-      if (!derivedAesKeyRef.current) {
+      let aesKey = derivedAesKeyRef.current;
+      if (!aesKey) {
+        const encryptionKeys = encryptionKeysRef.current;
+        if (encryptionKeys?.privateKeyBase64 && encryptionKeys?.serverPublicKeyBase64) {
+          try {
+            aesKey = deriveRemoteSessionAesKeyFromEcdh({
+              privateKeyBase64: encryptionKeys.privateKeyBase64,
+              serverPublicKeyBase64: encryptionKeys.serverPublicKeyBase64,
+            });
+            derivedAesKeyRef.current = aesKey;
+          } catch (error) {
+            console.warn('[decryptResponseData] Failed to derive AES key on demand', error);
+          }
+        }
+      }
+
+      if (!aesKey) {
         console.warn('[decryptResponseData] Encrypted response but no AES key available');
-        const error = new Error('no decryption key');
-        throw error;
+        throw handleRemoteSessionEncryptionFailure(
+          new Error('Remote session ECDH material is missing'),
+          'no_encryption_key'
+        );
       }
 
       try {
         return withRemoteSessionDecryptionSync({
           payload: data,
-          decrypt: (payload: unknown) =>
-            decryptPayload(derivedAesKeyRef.current as Uint8Array, payload),
+          decrypt: (payload: unknown) => decryptPayload(aesKey as Uint8Array, payload),
           source: 'mobile-remote-auth-transport',
           message: 'Encryption key missing for this device. Approve the device again.',
         }) as T;
       } catch (err) {
         console.error('[decryptResponseData] Decryption failed - keys may be out of sync:', err);
-        const error = new Error(
-          `Decryption failed: ${err instanceof Error ? err.message : 'invalid ghash tag'}`
+        throw handleRemoteSessionEncryptionFailure(
+          new Error(
+            `Decryption failed: ${err instanceof Error ? err.message : 'invalid ghash tag'}`
+          ),
+          'no_encryption_key'
         );
-        throw error;
       }
     },
-    [decryptPayload, derivedAesKeyRef, isEncryptedEnvelope]
+    [decryptPayload, derivedAesKeyRef, handleRemoteSessionEncryptionFailure, isEncryptedEnvelope]
+  );
+
+  const parseRemoteJsonResponse = useCallback(
+    async <T>(response: Response): Promise<T> => {
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.toLowerCase().includes('text/html')) {
+        throw handleRemoteSessionEncryptionFailure(
+          new Error('Remote session authentication required'),
+          'remote_session_required'
+        );
+      }
+
+      const rawText = await response.text();
+      const trimmed = rawText.trim();
+      if (
+        trimmed.startsWith('<!DOCTYPE') ||
+        trimmed.startsWith('<html') ||
+        trimmed.startsWith('<')
+      ) {
+        throw handleRemoteSessionEncryptionFailure(
+          new Error('Remote session authentication required'),
+          'remote_session_required'
+        );
+      }
+
+      if (!trimmed) {
+        return {} as T;
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        throw new Error('Invalid JSON response');
+      }
+
+      return decryptResponseData<T>(parsed);
+    },
+    [decryptResponseData, handleRemoteSessionEncryptionFailure]
   );
 
   const ensurePreviewAesKey = useCallback((): Uint8Array | null => {
@@ -304,22 +383,18 @@ export function useMobileRemoteAuthTransport(props: any) {
       body: unknown,
       options?: { encrypt?: boolean }
     ): { headers: Record<string, string>; body: string } => {
+      void method;
       const finalBody = options?.encrypt ? encryptRequestBody(body) : body;
-      const signingHeaders = getSigningHeaders(finalBody);
 
       return {
         headers: {
           'Content-Type': 'application/json',
-          ...buildRemoteSessionHeaders({
-            headers: buildAuthHeaders(finalBody),
-            signingHeaders,
-            payload: finalBody,
-          }),
+          ...buildAuthHeaders(finalBody),
         },
         body: JSON.stringify(finalBody),
       };
     },
-    [buildAuthHeaders, encryptRequestBody, getSigningHeaders]
+    [buildAuthHeaders, encryptRequestBody]
   );
 
   const prepareRemoteSessionRequest = useCallback(
@@ -328,24 +403,28 @@ export function useMobileRemoteAuthTransport(props: any) {
       options?: { encrypt?: boolean }
     ): { headers: Record<string, string>; jsonBody: unknown } => {
       if (options?.encrypt) {
-        return prepareEncryptedRemoteSessionRequest(body, {
-          signing: signingKeysRef.current,
-          encryption: encryptionKeysRef.current,
-          remoteSessionToken: remoteSessionTokenRef.current,
-          bearerToken: spoofTokenRef.current || accessTokenRef.current,
-          headers: {
-            ...buildBearerAuthHeaders(),
-            ...buildRemoteAccessMetadataHeaders(),
-          },
-          randomBytes: ExpoCrypto.getRandomBytes,
-          generateNonce,
-          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
-            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
-          getCachedAesKey: () => derivedAesKeyRef.current,
-          setCachedAesKey: key => {
-            derivedAesKeyRef.current = key;
-          },
-        });
+        try {
+          return prepareEncryptedRemoteSessionRequest(body, {
+            signing: signingKeysRef.current,
+            encryption: encryptionKeysRef.current,
+            remoteSessionToken: remoteSessionTokenRef.current,
+            bearerToken: spoofTokenRef.current || accessTokenRef.current,
+            headers: {
+              ...buildBearerAuthHeaders(),
+              ...buildRemoteAccessMetadataHeaders(),
+            },
+            randomBytes: ExpoCrypto.getRandomBytes,
+            generateNonce,
+            signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
+              signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+            getCachedAesKey: () => derivedAesKeyRef.current,
+            setCachedAesKey: key => {
+              derivedAesKeyRef.current = key;
+            },
+          });
+        } catch (error) {
+          throw handleRemoteSessionEncryptionFailure(error, 'encryption_required');
+        }
       }
       try {
         return prepareSignedRemoteSessionRequest(body ?? {}, {
@@ -387,6 +466,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       derivedAesKeyRef,
       encryptionKeysRef,
       generateNonce,
+      handleRemoteSessionEncryptionFailure,
       remoteSessionTokenRef,
       resetRemoteAccessCredentials,
       signingKeysRef,
@@ -402,6 +482,7 @@ export function useMobileRemoteAuthTransport(props: any) {
     buildProtectedAssetImageHeaders,
     buildSignedRequest,
     decryptResponseData,
+    parseRemoteJsonResponse,
     encryptRequestBody,
     ensurePreviewAesKey,
     getSigningHeaders,

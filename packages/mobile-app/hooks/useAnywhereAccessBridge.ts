@@ -62,6 +62,7 @@ export function useAnywhereAccessBridge(props: any) {
     setNotificationsEnabled,
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget,
+    resumePendingChatTargetAfterAuth,
   } = props;
 
   const runtime = {
@@ -112,6 +113,7 @@ export function useAnywhereAccessBridge(props: any) {
     runtime,
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget,
+    resumePendingChatTargetAfterAuth,
   });
 
   const { handleWebViewMessage } = useMobileChatWebViewBridge({

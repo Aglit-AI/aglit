@@ -272,6 +272,7 @@ export function useMobileChatLandingSelection(props: any) {
     defaultWorkspaceId,
     selectedWorkspaceId,
     hasSession,
+    hasActiveRemoteSessionContext,
     resolveAgentTarget,
     activeRemoteDeviceId,
     activeRemoteDeviceIdRef,
@@ -290,6 +291,7 @@ export function useMobileChatLandingSelection(props: any) {
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
+    parseRemoteJsonResponse,
     mobileMyraPersonalizationAgentId,
     homePersonalizationSessionId,
     getRemoteSessionErrorReason,
@@ -457,6 +459,7 @@ export function useMobileChatLandingSelection(props: any) {
 
   const { loadChatLandingFeed } = useMobileChatLandingFeed({
     hasSession,
+    hasActiveRemoteSessionContext,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
     selectedWorkspaceIdRef,
@@ -474,6 +477,7 @@ export function useMobileChatLandingSelection(props: any) {
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
+    parseRemoteJsonResponse,
     homePersonalizationSessionId,
     defaultWorkspaceId,
     getRemoteSessionErrorReason,
@@ -670,6 +674,10 @@ export function useMobileChatLandingSelection(props: any) {
       setDefaultChatLandingBackgroundPersonalization(null);
       return;
     }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      setDefaultChatLandingBackgroundPersonalization(null);
+      return;
+    }
 
     let cancelled = false;
     const loadDefaultBackgroundPersonalization = async () => {
@@ -721,8 +729,10 @@ export function useMobileChatLandingSelection(props: any) {
   }, [
     executeFileTool,
     hasSession,
+    hasActiveRemoteSessionContext,
     homePersonalizationSessionId,
     rootAgentId,
+    activeRemoteDeviceIdRef,
     selectedChatLandingAglit.kind,
   ]);
 

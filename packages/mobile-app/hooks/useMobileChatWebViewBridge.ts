@@ -16,6 +16,19 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+const REMOTE_SESSION_REPAIRABLE_REASONS = new Set([
+  'signing_key_missing',
+  'signature_required',
+  'invalid_signature',
+  'missing_session',
+  'invalid_session',
+  'challenge_required',
+  'no_encryption_key',
+  'encryption_required',
+  'client_key_mismatch',
+  'e2e_decrypt_failed',
+  'no_signing_key',
+]);
 
 export function useMobileChatWebViewBridge(props: any) {
   const {
@@ -88,6 +101,69 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'webViewRuntimeError') {
+        console.warn('[WebViewRuntimeError]', {
+          message: parsed.message,
+          filename: parsed.filename,
+          lineno: parsed.lineno,
+          colno: parsed.colno,
+        });
+        return;
+      }
+
+      if (parsed.type === 'webViewUnhandledRejection') {
+        console.warn('[WebViewUnhandledRejection]', {
+          reason: parsed.reason,
+        });
+        return;
+      }
+
+      if (parsed.type === 'mobileBridgeApplied') {
+        console.log('[mobileBridgeApplied]', {
+          surfaceMode: parsed.surfaceMode,
+          hasRemoteSessionId: parsed.hasRemoteSessionId,
+          hasRemoteSessionToken: parsed.hasRemoteSessionToken,
+          hasSigningBridge: parsed.hasSigningBridge,
+          hasEncryptionKeys: parsed.hasEncryptionKeys,
+        });
+        return;
+      }
+
+      if (parsed.type === 'webViewOnLoadEndPing') {
+        console.log('[webViewOnLoadEndPing]');
+        return;
+      }
+
+      if (parsed.type === 'webViewModuleScriptStarted') {
+        console.log('[webViewModuleScriptStarted]', {
+          assetBase: parsed.assetBase,
+          entryUrl: parsed.entryUrl,
+        });
+        return;
+      }
+
+      if (parsed.type === 'webViewDocumentState') {
+        console.log('[webViewDocumentState]', {
+          hasMainDebug: parsed.hasMainDebug,
+          mainDebug: parsed.mainDebug,
+          sourceMarker:
+            parsed.mainDebug && typeof parsed.mainDebug === 'object'
+              ? (parsed.mainDebug as { sourceMarker?: unknown }).sourceMarker
+              : null,
+          title: parsed.title,
+          text: parsed.text,
+        });
+        return;
+      }
+
+      if (parsed.type === 'webViewModuleBootstrapError') {
+        console.warn('[WebViewModuleBootstrapError]', {
+          message: parsed.message,
+          stack: parsed.stack,
+        });
         return;
       }
 
@@ -374,7 +450,7 @@ export function useMobileChatWebViewBridge(props: any) {
         const reason = parsed.detail?.reason as string | undefined;
         console.warn('[2FA] Auth required from WebView, reason:', reason);
 
-        if (!reason || reason === 'signing_key_missing' || reason === 'signature_required') {
+        if (!reason || !REMOTE_SESSION_REPAIRABLE_REASONS.has(reason)) {
           console.warn('[2FA] Auth event without actionable reason; skipping native repair');
           return;
         }
@@ -410,12 +486,56 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        const hasKeysInMemory =
+        const hasSigningKeysInMemory = Boolean(signingKeysRef.current?.privateKeyBase64);
+        const hasEncryptionKeysInMemory =
           derivedAesKeyRef.current !== null && encryptionKeysRef.current !== null;
 
-        if (hasKeysInMemory && reason === 'no_encryption_key') {
+        if (
+          reason === 'signing_key_missing' &&
+          !hasSigningKeysInMemory &&
+          hasEncryptionKeysInMemory
+        ) {
+          try {
+            const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
+            if (storedSigningKeys) {
+              const signingParsed = JSON.parse(storedSigningKeys);
+              if (signingParsed.privateKeyBase64 && signingParsed.publicKeyBase64) {
+                const algorithm =
+                  signingParsed.algorithm === 'RSA-SHA256'
+                    ? 'RSA-SHA256'
+                    : signingParsed.algorithm === 'Ed25519'
+                      ? 'Ed25519'
+                      : inferSigningAlgorithm(signingParsed.publicKeyBase64);
+                signingKeysRef.current = {
+                  privateKeyBase64: signingParsed.privateKeyBase64,
+                  publicKeyBase64: signingParsed.publicKeyBase64,
+                  algorithm,
+                };
+                console.log(
+                  '[2FA] Restored signing keys from SecureStore after WebView auth failure'
+                );
+                reconnectAttemptRef.current = 1;
+                setWebViewReloadKey((prev: number) => prev + 1);
+                return;
+              }
+            }
+          } catch (restoreSigningError) {
+            console.warn(
+              '[2FA] Failed to restore signing keys from SecureStore:',
+              restoreSigningError
+            );
+          }
+        }
+
+        if (
+          hasSigningKeysInMemory &&
+          hasEncryptionKeysInMemory &&
+          (reason === 'no_encryption_key' || reason === 'signature_required')
+        ) {
           if (currentAttempt === 0) {
-            console.log('[2FA] Attempting repair by re-injecting existing keys');
+            console.log('[2FA] Attempting repair by re-injecting existing auth material', {
+              reason,
+            });
             reconnectAttemptRef.current = 1;
             setWebViewReloadKey((prev: number) => prev + 1);
             return;
@@ -433,7 +553,11 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        console.log('[2FA] Keys not in memory, checking SecureStore...');
+        console.log('[2FA] Auth material missing or stale, checking persisted credentials...', {
+          reason,
+          hasSigningKeysInMemory,
+          hasEncryptionKeysInMemory,
+        });
         authRepairInProgressRef.current = true;
         void (async () => {
           try {

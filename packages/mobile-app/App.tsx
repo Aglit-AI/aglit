@@ -91,7 +91,7 @@ import {
 } from './config/mobileAppConstants';
 import {
   API_BASE_URL,
-  CHAT_HOST_URL,
+  APP_HOST_URL,
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
   DEVICE_SETUP_REQUIRED,
@@ -371,6 +371,7 @@ function AppContent(): React.JSX.Element {
   const [warmingChatTarget, setWarmingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [mountedChatTarget, setMountedChatTarget] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
+  const [remoteAuthBootstrapReady, setRemoteAuthBootstrapReady] = useState(false);
   const [appLifecycleState, setAppLifecycleState] = useState(AppState.currentState);
   const [loadedChatTargetKey, setLoadedChatTargetKey] = useState<string | null>(null);
   const [chatLandingDraft, setChatLandingDraft] = useState('');
@@ -391,6 +392,10 @@ function AppContent(): React.JSX.Element {
   const webViewUserEmailRef = useRef<string | null>(null);
   const warmChatOpenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatTransitionStartedAtRef = useRef<number | null>(null);
+  const pendingRemoteOverlaySurfaceRef = useRef<{
+    surface: 'computer' | 'terminal';
+    requestedDeviceId?: string | null;
+  } | null>(null);
   // Signing and encryption keys for request authentication (native crypto)
   // Device-based keys - one keypair per device
   const signingKeysRef = useRef<{
@@ -749,6 +754,7 @@ function AppContent(): React.JSX.Element {
     buildProtectedAssetImageHeaders,
     buildSignedRequest,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
   } = useMobileRemoteAuthTransport({
     accessTokenRef,
     spoofTokenRef,
@@ -797,6 +803,22 @@ function AppContent(): React.JSX.Element {
       device => device.deviceId === activeDeviceId && device.shared === true
     );
   }, [activeRemoteDeviceId, remoteDevices]);
+  const hasActiveRemoteSessionContext = useMemo(() => {
+    const activeDeviceId = activeRemoteDeviceId?.trim();
+    if (!activeDeviceId) {
+      return true;
+    }
+    const storedSession = remoteSessionByDevice[activeDeviceId];
+    return Boolean(
+      storedSession?.sessionId &&
+      storedSession?.sessionToken &&
+      remoteSessionIdRef.current &&
+      remoteSessionTokenRef.current &&
+      signingKeysRef.current?.privateKeyBase64 &&
+      encryptionKeysRef.current?.privateKeyBase64 &&
+      encryptionKeysRef.current?.serverPublicKeyBase64
+    );
+  }, [activeRemoteDeviceId, remoteSessionByDevice, remoteSessionCookieResetKey]);
   const mobilePublicApiClient = useMemo(() => createMobilePublicApiClient(API_BASE_URL), []);
   useEffect(() => {
     if (!hasSession) {
@@ -811,10 +833,15 @@ function AppContent(): React.JSX.Element {
           '/companies/me/roles',
           {},
           {
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
+            headers: (() => {
+              const headers: Record<string, string> = {
+                'Content-Type': 'application/json',
+                ...buildAuthHeaders(),
+              };
+              delete headers['x-aglit-request-nonce'];
+              delete headers['x-aglit-request-signature'];
+              return headers;
+            })(),
           }
         );
         if (!response.ok) {
@@ -890,38 +917,6 @@ function AppContent(): React.JSX.Element {
     closeChatModalRef.current?.();
   }, []);
 
-  useMobileDeepLinkNotifications({
-    agents,
-    rootAgentId: ROOT_AGENT_ID,
-    rootAgentName: ROOT_AGENT_NAME,
-    logAppEvent,
-    setActiveChat,
-    defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
-    pendingGoogleBrowserOAuthStateRef,
-    pendingFacebookBrowserOAuthStateRef,
-    pendingXOAuthRequestRef,
-    xOAuthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
-    setAuthError,
-    finalizeWithAuthorizationCodeRef,
-    finalizeWithFacebookAuthorizationCodeRef,
-    finalizeWithXOAuth1Ref,
-    finalizeWithXAuthorizationCodeRef,
-    setIsSigningIn,
-    hasSession,
-    pendingDeepLinkRef,
-    encryptionKeysRef,
-    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
-    resolveAgentTarget,
-    activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
-    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
-    buildSignedRequest,
-    remoteSessionTokenRef,
-    remoteSessionTokenStorageKey: REMOTE_SESSION_TOKEN_STORAGE_KEY,
-    signingKeysRef,
-    signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
-    inferSigningAlgorithm,
-  });
   useMobileComputerMetrics({
     hasSession,
     activeRemoteDeviceId,
@@ -960,6 +955,16 @@ function AppContent(): React.JSX.Element {
     setWarmingChatTarget,
     setActiveChat,
   });
+
+  const resumePendingChatTargetAfterAuth = useCallback((): boolean => {
+    const pendingTarget = pendingChatTargetRef.current;
+    if (!pendingTarget) {
+      return false;
+    }
+    pendingChatTargetRef.current = null;
+    queueActiveChat(pendingTarget);
+    return true;
+  }, [pendingChatTargetRef, queueActiveChat]);
 
   const {
     clearAuthState,
@@ -1006,6 +1011,7 @@ function AppContent(): React.JSX.Element {
     setAuthError,
     setHasSession,
     setIsRestoringSession,
+    setRemoteAuthBootstrapReady,
     setIsSigningIn,
     setIsAppleAuthAvailable,
     oauthProviderRef,
@@ -1185,6 +1191,7 @@ function AppContent(): React.JSX.Element {
 
   const { loadAgents, loadChats } = useMobileAgentsAndChats({
     hasSession,
+    hasActiveRemoteSessionContext,
     chatFetchLimit,
     chatFetchLimitDefault: CHAT_FETCH_LIMIT,
     builderAgentIds: BUILDER_AGENT_IDS,
@@ -1243,6 +1250,7 @@ function AppContent(): React.JSX.Element {
   const { loadTasks, loadHomeReferences, refreshChatLandingAglits, loadHomeWidgets } =
     useMobileHomeResources({
       hasSession,
+      hasActiveRemoteSessionContext,
       executeTaskTool,
       selectedWorkspaceIdRef,
       selectedWorkspaceId,
@@ -1251,6 +1259,7 @@ function AppContent(): React.JSX.Element {
       appendRemoteAccessDeviceId,
       buildAuthHeaders,
       decryptResponseData,
+      parseRemoteJsonResponse,
       handleAccountDeleted,
       refreshAccessTokenSafely,
       resetRemoteAccessCredentials,
@@ -1396,6 +1405,7 @@ function AppContent(): React.JSX.Element {
     defaultWorkspaceId: DEFAULT_CHAT_LANDING_AGLIT_ID,
     selectedWorkspaceId,
     hasSession,
+    hasActiveRemoteSessionContext,
     resolveAgentTarget,
     activeRemoteDeviceId,
     activeRemoteDeviceShared,
@@ -1416,6 +1426,7 @@ function AppContent(): React.JSX.Element {
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
+    parseRemoteJsonResponse,
     mobileMyraPersonalizationAgentId: MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
     homePersonalizationSessionId: HOME_PERSONALIZATION_SESSION_ID,
     getRemoteSessionErrorReason,
@@ -1591,6 +1602,7 @@ function AppContent(): React.JSX.Element {
     setNotificationsEnabled,
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
+    resumePendingChatTargetAfterAuth,
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({
@@ -1719,6 +1731,9 @@ function AppContent(): React.JSX.Element {
     persistRemoteSessionMap,
     resolveAgentTarget,
     openTwoFactorDialogForDevice,
+    queuePendingChatTargetAfterAuth: (target: ActiveChatTarget) => {
+      pendingChatTargetRef.current = target;
+    },
     logAppEvent,
     queueActiveChat,
     rootAgentId: ROOT_AGENT_ID,
@@ -1791,7 +1806,7 @@ function AppContent(): React.JSX.Element {
     rootAgentName: ROOT_AGENT_NAME,
     logAppEvent,
     setInfoModal,
-    chatHostUrl: CHAT_HOST_URL,
+    appHostUrl: APP_HOST_URL,
     userEmail,
   });
 
@@ -1891,6 +1906,7 @@ function AppContent(): React.JSX.Element {
   useHomePageLifecycle({
     hasSession,
     isRestoringSession,
+    hasActiveRemoteSessionContext,
     activeChat,
     activeRemoteDeviceId,
     activeRemoteDeviceIdRef,
@@ -1968,10 +1984,17 @@ function AppContent(): React.JSX.Element {
   );
 
   const openRemoteOverlaySurface = useCallback(
-    async (surface: 'computer' | 'terminal') => {
+    async (surface: 'computer' | 'terminal', requestedDeviceId?: string | null) => {
+      if (!remoteAuthBootstrapReady || isRestoringSession) {
+        pendingRemoteOverlaySurfaceRef.current = { surface, requestedDeviceId };
+        return;
+      }
       const currentDeviceId =
         activeRemoteDeviceIdRef.current?.trim() || activeRemoteDeviceId?.trim() || '';
       const deviceId =
+        (typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
+          ? requestedDeviceId.trim()
+          : '') ||
         currentDeviceId ||
         pickPreferredRemoteDesktopDeviceId(
           effectiveRemoteDevices,
@@ -2021,15 +2044,24 @@ function AppContent(): React.JSX.Element {
       if (hasStoredSession || canReuseActiveSession) {
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
       }
+      pendingChatTargetRef.current = overlayTarget;
       if ((hasStoredSession || canReuseActiveSession) && !hasUsableCryptoContext()) {
-        const reusedServerSession = await tryReuseServerSessionForDevice(deviceId).catch(error => {
+        const reuseResult = await tryReuseServerSessionForDevice(deviceId).catch(error => {
           console.warn('[remote-control] Failed to reuse server session before opening surface', {
             surface,
             deviceId,
             error: error instanceof Error ? error.message : String(error),
           });
-          return false;
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'request_failed' as const,
+          };
         });
+        if (!reuseResult.ok && reuseResult.requiresTwoFactor) {
+          openTwoFactorDialogForDevice(deviceId);
+          return;
+        }
       }
       if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
         openTwoFactorDialogForDevice(deviceId);
@@ -2048,6 +2080,7 @@ function AppContent(): React.JSX.Element {
           });
         });
       }
+      pendingChatTargetRef.current = null;
       queueActiveChat(overlayTarget);
     },
     [
@@ -2058,11 +2091,13 @@ function AppContent(): React.JSX.Element {
       encryptionKeysRef,
       effectiveRemoteDevices,
       hasStoredRemoteSessionForDevice,
+      isRestoringSession,
       openTwoFactorDialogForDevice,
       persistRemoteSessionMap,
       openWorkspaceComputerPicker,
       queueActiveChat,
       refreshAccessTokenSafely,
+      remoteAuthBootstrapReady,
       remoteSessionIdRef,
       remoteSessionTokenRef,
       remoteSessionByDeviceRef,
@@ -2073,6 +2108,52 @@ function AppContent(): React.JSX.Element {
       hasSession,
     ]
   );
+
+  useEffect(() => {
+    if (!remoteAuthBootstrapReady || isRestoringSession) {
+      return;
+    }
+    const pendingSurface = pendingRemoteOverlaySurfaceRef.current;
+    if (!pendingSurface) {
+      return;
+    }
+    pendingRemoteOverlaySurfaceRef.current = null;
+    void openRemoteOverlaySurface(pendingSurface.surface, pendingSurface.requestedDeviceId);
+  }, [isRestoringSession, openRemoteOverlaySurface, remoteAuthBootstrapReady]);
+
+  useMobileDeepLinkNotifications({
+    agents,
+    rootAgentId: ROOT_AGENT_ID,
+    rootAgentName: ROOT_AGENT_NAME,
+    logAppEvent,
+    setActiveChat,
+    defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
+    pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
+    pendingXOAuthRequestRef,
+    xOAuthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
+    setAuthError,
+    finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
+    setIsSigningIn,
+    hasSession,
+    pendingDeepLinkRef,
+    encryptionKeysRef,
+    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
+    resolveAgentTarget,
+    activeRemoteDeviceIdRef,
+    appendRemoteAccessDeviceId,
+    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
+    buildSignedRequest,
+    remoteSessionTokenRef,
+    remoteSessionTokenStorageKey: REMOTE_SESSION_TOKEN_STORAGE_KEY,
+    signingKeysRef,
+    signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
+    inferSigningAlgorithm,
+    openRemoteOverlaySurface,
+  });
 
   useEffect(() => {
     setChatHistoryDrawerInputState({

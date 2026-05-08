@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import type {
   PublicApiDeviceListResponse,
   RemoteDesktopDevice as PublicApiRemoteDesktopDevice,
+  PublicApiRoutePath,
 } from '@aglit-ai/public-api-client';
 
 import {
@@ -14,6 +15,7 @@ import {
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 const LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY = 'aglit_last_known_remote_devices';
+const LIST_REMOTE_DEVICES_ROUTE = '/users/me/devices' satisfies PublicApiRoutePath;
 
 const normalizeDeviceName = (deviceName: string | null | undefined, deviceId: string): string => {
   const normalizedName = typeof deviceName === 'string' ? deviceName.trim() : '';
@@ -27,7 +29,7 @@ const normalizeRemoteDesktopDevice = (
   device: PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined
 ): RemoteDesktopDevice | null => {
   const deviceId = typeof device?.deviceId === 'string' ? device.deviceId.trim() : '';
-  if (!deviceId) {
+  if (!deviceId || deviceId === 'legacy') {
     return null;
   }
   const rawPlatform = (device as { platform?: unknown } | null | undefined)?.platform;
@@ -109,7 +111,7 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const payload = await publicApiClient.invoke('/me/devices', {});
+      const payload = await publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {});
       const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
         ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
         : [];

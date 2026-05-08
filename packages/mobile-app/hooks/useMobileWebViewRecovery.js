@@ -1,0 +1,78 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
+
+export function useMobileWebViewRecovery(props) {
+  const { activeChat, chatWebViewRef, windowWidth, windowHeight, setWebViewReloadKey } = props;
+  const webViewRetryTimeoutRef = useRef(null);
+  const lastChatViewportRef = useRef({ width: 0, height: 0 });
+  // Force a WebView reflow on device rotation (iOS can get "stuck" in portrait layout).
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+    if (!activeChat) {
+      lastChatViewportRef.current = { width: 0, height: 0 };
+      return;
+    }
+    const prev = lastChatViewportRef.current;
+    if (prev.width === windowWidth && prev.height === windowHeight) {
+      return;
+    }
+    lastChatViewportRef.current = { width: windowWidth, height: windowHeight };
+    const js = `
+      try {
+        if (window.__aglitMobileBridgeApply) window.__aglitMobileBridgeApply();
+        if (window.dispatchEvent) window.dispatchEvent(new Event('resize'));
+      } catch (e) {}
+      true;
+    `;
+    try {
+      chatWebViewRef.current &&
+        chatWebViewRef.current.injectJavaScript &&
+        chatWebViewRef.current.injectJavaScript(js);
+    } catch {}
+  }, [activeChat?.agentId, activeChat?.sessionId, chatWebViewRef, windowWidth, windowHeight]);
+  useEffect(() => {
+    return () => {
+      if (webViewRetryTimeoutRef.current) {
+        clearTimeout(webViewRetryTimeoutRef.current);
+        webViewRetryTimeoutRef.current = null;
+      }
+    };
+  }, []);
+  const scheduleWebViewReload = useCallback(
+    (delayMs = 2000) => {
+      if (webViewRetryTimeoutRef.current) {
+        clearTimeout(webViewRetryTimeoutRef.current);
+      }
+      webViewRetryTimeoutRef.current = setTimeout(() => {
+        webViewRetryTimeoutRef.current = null;
+        setWebViewReloadKey(prev => prev + 1);
+      }, delayMs);
+    },
+    [setWebViewReloadKey]
+  );
+  const handleTransientWebViewError = useCallback(
+    statusCode => {
+      if (typeof statusCode !== 'number') {
+        scheduleWebViewReload();
+        return;
+      }
+      // iOS WebView network failures use NSURLErrorDomain negative codes rather than HTTP status
+      // codes. These are commonly hit during local remote-surface server restarts and should
+      // trigger the same self-healing reload path.
+      const transientStatuses = new Set([
+        -1001, -1003, -1004, -1005, -1009, 0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524, 525,
+        530,
+      ]);
+      if (transientStatuses.has(statusCode)) {
+        scheduleWebViewReload();
+      }
+    },
+    [scheduleWebViewReload]
+  );
+  return {
+    handleTransientWebViewError,
+    webViewRetryTimeoutRef,
+  };
+}

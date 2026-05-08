@@ -1,0 +1,78 @@
+import { isValidChatModeParam } from '@aglit-ai/types';
+import * as Linking from 'expo-linking';
+
+const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
+const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
+export const DEFAULT_VOICE_CHAT_MODE = 'voice';
+export const DEFAULT_TEXT_CHAT_MODE = 'chat';
+const readQueryParam = value => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return typeof value[0] === 'string' ? value[0] : undefined;
+  }
+  return undefined;
+};
+export const buildQuickLaunchUrl = (agentId, mode) => {
+  const params = new URLSearchParams();
+  if (agentId) {
+    params.set('agentId', agentId);
+  }
+  const host = mode === 'voice' || mode === 'speak' ? 'voice' : 'chat';
+  return `${PRIMARY_DEEP_LINK_SCHEME}://${host}?${params.toString()}`;
+};
+export function parseDeepLink(url) {
+  try {
+    if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
+      return null;
+    }
+    const parsed = Linking.parse(url);
+    const host = (parsed.hostname || '').toLowerCase();
+    const pathParts = (parsed.path || '').split('/').filter(Boolean);
+    const queryParams = parsed.queryParams ?? {};
+    const modeParam = readQueryParam(queryParams.mode);
+    const mode = isValidChatModeParam(modeParam) ? modeParam : null;
+    if (host === 'voice') {
+      const agentIdFromPath = pathParts[0];
+      const agentIdFromQuery = readQueryParam(queryParams.agentId);
+      return {
+        type: 'start',
+        agentId: agentIdFromPath || agentIdFromQuery || null,
+        mode: mode ?? DEFAULT_VOICE_CHAT_MODE,
+      };
+    }
+    if (host === 'chat' || host === 'text') {
+      const agentIdFromPath = pathParts[0];
+      const agentIdFromQuery = readQueryParam(queryParams.agentId);
+      return {
+        type: 'start',
+        agentId: agentIdFromPath || agentIdFromQuery || null,
+        mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
+      };
+    }
+    if (host !== 'session' || pathParts.length < 2) {
+      if (host === 'remote' && pathParts.length >= 2) {
+        const surface = pathParts[0];
+        const deviceId = pathParts.slice(1).join('/');
+        if (
+          (surface === 'computer' || surface === 'terminal') &&
+          typeof deviceId === 'string' &&
+          deviceId.trim().length > 0
+        ) {
+          return {
+            type: 'remote-surface',
+            surface,
+            deviceId,
+          };
+        }
+      }
+      return null;
+    }
+    const agentId = pathParts[0];
+    const sessionId = pathParts[1];
+    return { type: 'session', agentId, sessionId, mode };
+  } catch {
+    return null;
+  }
+}

@@ -37,7 +37,7 @@ export function MobileChatOverlay(props: any) {
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const shouldShowNativeChatLoading =
-    isVisible && (isRemoteControlSurface ? !chatReady : !chatReady && !chatSource?.html);
+    isVisible && !isRemoteControlSurface && !chatReady && !chatSource?.html;
   const overlayContentHeight = chatViewportHeight;
 
   return (
@@ -155,8 +155,27 @@ export function MobileChatOverlay(props: any) {
                   onSetChatReady(true);
                 }
               }}
+              onLoadProgress={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                if (
+                  isRemoteControlSurface &&
+                  nativeEvent.progress >= 0.15 &&
+                  nativeEvent.url &&
+                  !nativeEvent.url.startsWith('about:blank')
+                ) {
+                  onSetChatReady(true);
+                }
+              }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
+                if (chatWebViewRef.current?.injectJavaScript) {
+                  chatWebViewRef.current.injectJavaScript(
+                    `(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewOnLoadEndPing' })); } } catch {} return true; })();`
+                  );
+                  chatWebViewRef.current.injectJavaScript(
+                    `(function () { setTimeout(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewDocumentState', hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__), mainDebug: window.__AGLIT_MAIN_DEBUG__ || null, title: document.title || null, text: typeof document.body?.innerText === 'string' ? document.body.innerText.slice(0, 200) : null })); } } catch {} }, 1500); return true; })();`
+                  );
+                }
                 if (webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;
@@ -166,10 +185,10 @@ export function MobileChatOverlay(props: any) {
                   renderedChatTargetKey &&
                   typeof nativeEvent.url === 'string' &&
                   nativeEvent.url.length > 0 &&
-                  !nativeEvent.url.startsWith('about:blank')
+                  (!nativeEvent.url.startsWith('about:blank') || isRemoteControlSurface)
                 ) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
-                  if (!hasInitialSessionSnapshot) {
+                  if (!hasInitialSessionSnapshot || isRemoteControlSurface) {
                     onSetChatReady(true);
                   }
                 }

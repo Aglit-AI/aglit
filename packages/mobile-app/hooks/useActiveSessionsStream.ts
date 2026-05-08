@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 
-import type { ActiveSessionSnapshot } from '@aglit-ai/types';
+import {
+  createRuntimeApiClient,
+  RuntimeApiEndpoint,
+  type ActiveSessionSnapshot,
+} from '@aglit-ai/types';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 
 type UseActiveSessionsStreamProps = {
@@ -103,7 +107,6 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
     showNavDrawer,
     activeChatAgentId,
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     buildAuthHeaders,
     loadChats,
@@ -114,6 +117,21 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   const setActiveSessions = useMobileActiveSessionsStore(state => state.setActiveSessions);
   const sseAbortControllerRef = useRef<AbortController | null>(null);
   const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remoteRuntimeBaseUrl = useMemo(() => {
+    try {
+      return new URL(String(remoteAccessApiUrl || '')).origin;
+    } catch {
+      return String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/i, '');
+    }
+  }, [remoteAccessApiUrl]);
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteRuntimeBaseUrl,
+        context: 'remote',
+      }),
+    [remoteRuntimeBaseUrl]
+  );
 
   const clearRetryTimer = useCallback(() => {
     if (!sseRetryTimerRef.current) {
@@ -150,10 +168,15 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
 
     try {
       const resolvedAgent = resolveAgentTarget(rawAgentId, activeRemoteDeviceIdRef.current);
-      const query = `agentId=${encodeURIComponent(resolvedAgent.agentId)}`;
-      const streamUrl = appendRemoteAccessDeviceId(
-        `${remoteAccessApiUrl}/chats/active?${query}`,
-        resolvedAgent.deviceId
+      const streamUrl = remoteRuntimeClient.url(
+        RuntimeApiEndpoint.ACTIVE_CHATS_STREAM,
+        {},
+        {
+          query: {
+            agentId: resolvedAgent.agentId,
+            ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
+          },
+        }
       );
       const response = await fetch(streamUrl, {
         signal: controller.signal,
@@ -280,13 +303,12 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   }, [
     activeChatAgentId,
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
     buildAuthHeaders,
     chatFetchLimit,
     cleanupStream,
     hasSession,
     loadChats,
-    remoteAccessApiUrl,
+    remoteRuntimeClient,
     resolveAgentTarget,
     setActiveSessions,
   ]);

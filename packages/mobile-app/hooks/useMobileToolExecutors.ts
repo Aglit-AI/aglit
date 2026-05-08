@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type MutableRefObject } from 'react';
 import {
+  createRuntimeApiClient,
   RuntimeApiEndpoint,
-  buildRuntimeApiUrl,
   type ToolExecutionRequest,
   type ToolExecutionResponse,
 } from '@aglit-ai/types';
@@ -53,6 +53,14 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   const remoteAccessRootUrl = useMemo(
     () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
     [remoteAccessApiUrl]
+  );
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteAccessRootUrl,
+        context: 'remote',
+      }),
+    [remoteAccessRootUrl]
   );
 
   const parseToolExecutionResult = useCallback(
@@ -164,13 +172,11 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         if (workspaceId) {
           query.workspaceId = workspaceId;
         }
-        const url = buildRuntimeApiUrl(
+        const url = remoteRuntimeClient.url(
           RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
           { agentId: resolvedAgent.baseAgentId },
           {
-            baseUrl: remoteAccessRootUrl,
             query: Object.keys(query).length > 0 ? query : undefined,
-            context: 'remote',
           }
         );
         const headers = {
@@ -233,7 +239,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       parseToolExecutionResult,
       prepareRemoteSessionRequest,
       refreshAccessTokenSafely,
-      remoteAccessRootUrl,
+      remoteRuntimeClient,
       resolveAgentTarget,
       rootAgentId,
     ]

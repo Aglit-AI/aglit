@@ -1,0 +1,1491 @@
+import { useCallback, useEffect, useRef } from 'react';
+
+import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import * as SecureStore from 'expo-secure-store';
+
+import {
+  CONNECTION_LOST,
+  DESKTOP_UNREACHABLE,
+  REMOTE_ACCESS_API_URL,
+  TWO_FACTOR_REQUEST_TIMEOUT_MS,
+} from '../config/mobileRuntimeConfig';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+import { decideConnectFlowWithoutSessionPayload } from './anywhereAccessDecision';
+
+const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
+const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+const CHAT_FETCH_LIMIT = 20;
+const STALE_TWO_FACTOR_CHALLENGE_REASONS = new Set([
+  'challenge_not_found',
+  'challenge_expired',
+  'challenge_revoked',
+  'already_verified',
+]);
+const getRemoteRuntimeBaseUrl = () => {
+  try {
+    return new URL(REMOTE_ACCESS_API_URL).origin;
+  } catch {
+    return REMOTE_ACCESS_API_URL.replace(/\/remote-access\/api\/?$/i, '');
+  }
+};
+const getRemoteRuntimeClient = () =>
+  createRuntimeApiClient({
+    baseUrl: getRemoteRuntimeBaseUrl(),
+    context: 'remote',
+  });
+const requestRemoteAuthStatus = async (targetDeviceId, options) =>
+  fetch(
+    getRemoteRuntimeClient().url(
+      RuntimeApiEndpoint.CHECK_AUTH,
+      {},
+      {
+        query: {
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          ...(options?.query ?? {}),
+        },
+      }
+    ),
+    {
+      method: 'GET',
+      headers: options?.headers,
+      credentials: options?.credentials ?? 'include',
+      signal: options?.signal,
+    }
+  );
+const requestRemoteAuthenticate = async (targetDeviceId, options) =>
+  fetch(
+    getRemoteRuntimeClient().url(
+      RuntimeApiEndpoint.AUTHENTICATE,
+      {},
+      {
+        query: targetDeviceId ? { deviceId: targetDeviceId } : undefined,
+      }
+    ),
+    {
+      method: 'POST',
+      headers: {
+        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers ?? {}),
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      credentials: options.credentials ?? 'include',
+    }
+  );
+function getTwoFactorFailureReason(payload, responseStatus) {
+  const raw =
+    typeof payload?.reason === 'string'
+      ? payload.reason
+      : typeof payload?.code === 'string'
+        ? payload.code
+        : typeof payload?.error?.code === 'string'
+          ? payload.error.code
+          : '';
+  return raw.trim() || `status_${responseStatus}`;
+}
+export function useAnywhereAccessVerification(props) {
+  const {
+    hasSession,
+    agentsError,
+    chatsError,
+    accessTokenRef,
+    clearAuthStateRef,
+    buildAuthHeaders,
+    clientInstanceIdRef,
+    generateNonce,
+    twoFactorTargetDeviceIdRef,
+    pinnedRemoteDeviceIdRef,
+    activeRemoteDeviceIdRef,
+    remoteSessionByDeviceRef,
+    sharedKeychainModule,
+    userEmail,
+    registerDeviceWithBackend,
+    inferSigningAlgorithm,
+    deriveAESKey,
+    generateEd25519KeyPair,
+    generateECDHKeyPair,
+    resetRemoteAccessCredentials,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    loadHomeWidgets,
+    setRemoteDevices,
+    applyRemoteSessionForDevice,
+    applyChallengeTargetFromPayload,
+    buildDefaultDeviceLabel,
+    persistRemoteSessionMap,
+    pickPreferredRemoteDeviceId,
+    runtime,
+    suppressAutoTwoFactorDialogRef,
+    hasOpenChatTarget,
+    resumePendingChatTargetAfterAuth,
+  } = props;
+  const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const setShowAnywhereAccessDialog = useAnywhereAccessStore(
+    state => state.setShowAnywhereAccessDialog
+  );
+  const twoFactorChallenge = useAnywhereAccessStore(state => state.twoFactorChallenge);
+  const setTwoFactorChallenge = useAnywhereAccessStore(state => state.setTwoFactorChallenge);
+  const twoFactorCode = useAnywhereAccessStore(state => state.twoFactorCode);
+  const setTwoFactorCode = useAnywhereAccessStore(state => state.setTwoFactorCode);
+  const twoFactorDeviceLabel = useAnywhereAccessStore(state => state.twoFactorDeviceLabel);
+  const setTwoFactorDeviceLabel = useAnywhereAccessStore(state => state.setTwoFactorDeviceLabel);
+  const twoFactorError = useAnywhereAccessStore(state => state.twoFactorError);
+  const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
+  const isTwoFactorLoading = useAnywhereAccessStore(state => state.isTwoFactorLoading);
+  const setIsTwoFactorLoading = useAnywhereAccessStore(state => state.setIsTwoFactorLoading);
+  const setIsTwoFactorVerifying = useAnywhereAccessStore(state => state.setIsTwoFactorVerifying);
+  const {
+    allowAnyDeviceForTwoFactorRef,
+    twoFactorFlowRef,
+    autoTwoFactorRequestedRef,
+    openedAnywhereAccessDialogRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    forceNewChallengeRef,
+    reconnectAttemptRef,
+    reconnectTimeoutRef,
+    hadValidSessionRef,
+    setAgentsError,
+    setChatsError,
+    setWebViewReloadKey,
+    logAppEvent,
+  } = runtime;
+  const getClientInstanceId = useCallback(async () => {
+    if (clientInstanceIdRef.current) {
+      return clientInstanceIdRef.current;
+    }
+    try {
+      const stored = await SecureStore.getItemAsync(CLIENT_INSTANCE_STORAGE_KEY);
+      if (stored && stored.trim().length > 0) {
+        clientInstanceIdRef.current = stored.trim();
+        return stored.trim();
+      }
+    } catch {
+      // ignore
+    }
+    const newId = generateNonce();
+    clientInstanceIdRef.current = newId;
+    void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, newId).catch(() => {});
+    return newId;
+  }, [clientInstanceIdRef, CLIENT_INSTANCE_STORAGE_KEY, generateNonce]);
+  const handleAnywhereAccessComplete = useCallback(
+    source => {
+      const resolvedDeviceId =
+        pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
+        twoFactorTargetDeviceIdRef.current ??
+        pinnedRemoteDeviceIdRef.current ??
+        activeRemoteDeviceIdRef.current;
+      if (resolvedDeviceId && resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
+        applyRemoteSessionForDevice(resolvedDeviceId, { reloadWebView: false });
+      }
+      console.log('[2FA] Completing Anywhere Access flow', {
+        source,
+        showAnywhereAccessDialog,
+        activeRemoteDeviceId: resolvedDeviceId ?? activeRemoteDeviceIdRef.current,
+        pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+        targetDeviceId: twoFactorTargetDeviceIdRef.current,
+        hasChallenge: Boolean(twoFactorChallenge),
+        flow: twoFactorFlowRef.current,
+      });
+      suppressAutoTwoFactorDialogRef.current = true;
+      setShowAnywhereAccessDialog(false);
+      setAgentsError(null);
+      setChatsError(null);
+      openedAnywhereAccessDialogRef.current = false;
+      allowAnyDeviceForTwoFactorRef.current = false;
+      twoFactorFlowRef.current = 'connect';
+      forceNewChallengeRef.current = false;
+      autoTwoFactorRequestedRef.current = false;
+      hadValidSessionRef.current = true;
+      reconnectAttemptRef.current = 0;
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+      }
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+      twoFactorTargetDeviceIdRef.current = null;
+      const resumedPendingChatTarget = resumePendingChatTargetAfterAuth?.() === true;
+      if (hasOpenChatTarget || resumedPendingChatTarget) {
+        setWebViewReloadKey(prev => prev + 1);
+      }
+      logAppEvent('two_factor_completed', {
+        flow: twoFactorFlowRef.current,
+        had_challenge: Boolean(twoFactorChallenge),
+        had_open_chat_target: hasOpenChatTarget,
+        resumed_pending_chat_target: resumedPendingChatTarget,
+      });
+      if (hasOpenChatTarget || resumedPendingChatTarget) {
+        console.log('[2FA] Skipping home reload after completion because chat is already opening', {
+          source,
+          activeRemoteDeviceId: resolvedDeviceId ?? activeRemoteDeviceIdRef.current,
+          resumedPendingChatTarget,
+        });
+        return;
+      }
+      if (resolvedDeviceId) {
+        void loadAgents();
+        void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+      }
+      void loadTasks();
+      void loadHomeReferences();
+      void loadHomeWidgets();
+    },
+    [
+      activeRemoteDeviceIdRef,
+      allowAnyDeviceForTwoFactorRef,
+      autoTwoFactorRequestedRef,
+      CHAT_FETCH_LIMIT,
+      forceNewChallengeRef,
+      hadValidSessionRef,
+      loadAgents,
+      loadChats,
+      loadHomeReferences,
+      loadHomeWidgets,
+      loadTasks,
+      logAppEvent,
+      openedAnywhereAccessDialogRef,
+      applyRemoteSessionForDevice,
+      pickPreferredRemoteDeviceId,
+      reconnectAttemptRef,
+      reconnectTimeoutRef,
+      setAgentsError,
+      setChatsError,
+      setShowAnywhereAccessDialog,
+      setTwoFactorChallenge,
+      setTwoFactorCode,
+      setTwoFactorError,
+      setWebViewReloadKey,
+      showAnywhereAccessDialog,
+      twoFactorChallenge,
+      twoFactorFlowRef,
+      twoFactorTargetDeviceIdRef,
+      pinnedRemoteDeviceIdRef,
+      resumePendingChatTargetAfterAuth,
+      suppressAutoTwoFactorDialogRef,
+      hasOpenChatTarget,
+    ]
+  );
+  const handleExpiredSession = useCallback(async () => {
+    setShowAnywhereAccessDialog(false);
+    openedAnywhereAccessDialogRef.current = false;
+    allowAnyDeviceForTwoFactorRef.current = false;
+    autoTwoFactorRequestedRef.current = false;
+    forceNewChallengeRef.current = false;
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
+    setTwoFactorError('Desktop session expired. Reconnect to this computer.');
+    twoFactorTargetDeviceIdRef.current = null;
+    if (!hasSession) {
+      await clearAuthStateRef.current?.('Your session expired. Please sign in again.');
+    }
+  }, [
+    allowAnyDeviceForTwoFactorRef,
+    autoTwoFactorRequestedRef,
+    clearAuthStateRef,
+    forceNewChallengeRef,
+    hasSession,
+    openedAnywhereAccessDialogRef,
+    setShowAnywhereAccessDialog,
+    setTwoFactorChallenge,
+    setTwoFactorCode,
+    setTwoFactorError,
+    twoFactorTargetDeviceIdRef,
+  ]);
+  const retryChallengeProbeAfterCredentialReset = useCallback(
+    async (headers, targetDeviceId, source, query) => {
+      const didReset = resetRemoteAccessCredentials?.(source) === true;
+      if (!didReset) {
+        return { ok: false, handled: false };
+      }
+      console.warn('[2FA] Challenge probe hit 401 with stale remote credentials; retrying', {
+        source,
+        targetDeviceId,
+      });
+      const retryHeaders = { ...headers };
+      delete retryHeaders['X-Aglit-Remote-Session'];
+      const retryResponse = await requestRemoteAuthStatus(targetDeviceId, {
+        headers: retryHeaders,
+        credentials: 'include',
+        query,
+      });
+      if (!retryResponse.ok) {
+        if (retryResponse.status === 401) {
+          await handleExpiredSession();
+          return { ok: false, handled: true };
+        }
+        const retryErrorPayload = await retryResponse.json().catch(() => null);
+        applyChallengeTargetFromPayload(retryErrorPayload, `${source}:retry`);
+        setTwoFactorError(
+          retryErrorPayload?.message || 'Unable to start verification. Please try again.'
+        );
+        return { ok: false, handled: true };
+      }
+      const retryPayload = await retryResponse.json().catch(() => null);
+      applyChallengeTargetFromPayload(retryPayload, `${source}:retry`);
+      return { ok: true, payload: retryPayload };
+    },
+    [
+      applyChallengeTargetFromPayload,
+      handleExpiredSession,
+      requestRemoteAuthStatus,
+      resetRemoteAccessCredentials,
+      setTwoFactorError,
+    ]
+  );
+  const bootstrapRemoteSessionKeys = useCallback(
+    async (targetDeviceId, source) => {
+      const clientInstanceId = await getClientInstanceId();
+      const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+      const existingSigningKeys = signingKeysRef.current;
+      const existingEncryptionKeys = encryptionKeysRef.current;
+      const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
+        ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
+        : undefined;
+      const shouldReuseKeys =
+        !!existingSigningKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.publicKeyBase64 &&
+        !forceNewChallengeRef.current;
+      const signingKeys = shouldReuseKeys ? existingSigningKeys : generateEd25519KeyPair();
+      const signingKeyAlgorithm = shouldReuseKeys
+        ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
+        : 'Ed25519';
+      const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys : generateECDHKeyPair();
+      const body = {
+        deviceLabel,
+        clientInstanceId,
+        signingPublicKey: signingKeys.publicKeyBase64,
+        signingKeyAlgorithm,
+        encryptionPublicKey: encryptionKeys.publicKeyBase64,
+      };
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        'X-Aglit-Device-Label': deviceLabel,
+        ...buildAuthHeaders(body),
+      };
+      const activeDeviceId = activeRemoteDeviceIdRef.current;
+      const targetDeviceToken = targetDeviceId
+        ? (remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken ?? null)
+        : null;
+      const allowActiveDeviceTokenFallback =
+        !targetDeviceId || (activeDeviceId && targetDeviceId === activeDeviceId);
+      const existingToken =
+        targetDeviceToken ??
+        (allowActiveDeviceTokenFallback ? remoteSessionTokenRef.current : null);
+      if (existingToken) {
+        headers['X-Aglit-Remote-Session'] = existingToken;
+      }
+      const response = await requestRemoteAuthenticate(targetDeviceId, {
+        headers,
+        body,
+        credentials: 'omit',
+      });
+      const payload = await response.json().catch(() => null);
+      if (
+        !response.ok ||
+        !payload?.authenticated ||
+        !payload?.sessionId ||
+        !payload?.sessionToken
+      ) {
+        console.warn('[2FA] Silent key bootstrap failed', {
+          source,
+          status: response.status,
+          payloadReason: payload?.reason,
+          payloadMessage: payload?.message,
+          targetDeviceId,
+        });
+        return false;
+      }
+      if (!payload.serverEncryptionPublicKey) {
+        console.warn('[2FA] Silent key bootstrap missing server encryption key', {
+          source,
+          targetDeviceId,
+        });
+        return false;
+      }
+      const sessionId = String(payload.sessionId);
+      const sessionToken = String(payload.sessionToken);
+      const serverPublicKey = String(payload.serverEncryptionPublicKey);
+      remoteSessionIdRef.current = sessionId;
+      remoteSessionTokenRef.current = sessionToken;
+      signingKeysRef.current = {
+        privateKeyBase64: signingKeys.privateKeyBase64,
+        publicKeyBase64: signingKeys.publicKeyBase64,
+        algorithm: signingKeyAlgorithm,
+      };
+      encryptionKeysRef.current = {
+        privateKeyBase64: encryptionKeys.privateKeyBase64,
+        publicKeyBase64: encryptionKeys.publicKeyBase64,
+        serverPublicKeyBase64: serverPublicKey,
+      };
+      derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
+      const persistTasks = [
+        SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId),
+        SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken),
+        SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current)),
+        SecureStore.setItemAsync(
+          ENCRYPTION_KEYS_STORAGE_KEY,
+          JSON.stringify(encryptionKeysRef.current)
+        ),
+      ];
+      await Promise.all(persistTasks).catch(err =>
+        console.warn('[2FA] Failed to persist silent bootstrap keys:', err)
+      );
+      if (sharedKeychainModule) {
+        try {
+          await sharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
+        } catch (err) {
+          console.warn('[2FA] Failed to store silent bootstrap encryption key:', err);
+        }
+      }
+      if (targetDeviceId) {
+        persistRemoteSessionMap({
+          ...remoteSessionByDeviceRef.current,
+          [targetDeviceId]: {
+            sessionId,
+            sessionToken,
+            serverPublicKey,
+          },
+        });
+        pinnedRemoteDeviceIdRef.current = targetDeviceId;
+        applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+      }
+      forceNewChallengeRef.current = false;
+      console.log('[2FA] Silent key bootstrap succeeded', {
+        source,
+        targetDeviceId,
+        sessionId,
+      });
+      return true;
+    },
+    [
+      applyRemoteSessionForDevice,
+      buildAuthHeaders,
+      buildDefaultDeviceLabel,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      forceNewChallengeRef,
+      generateECDHKeyPair,
+      generateEd25519KeyPair,
+      getClientInstanceId,
+      inferSigningAlgorithm,
+      persistRemoteSessionMap,
+      pinnedRemoteDeviceIdRef,
+      REMOTE_ACCESS_API_URL,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      REMOTE_SESSION_ID_STORAGE_KEY,
+      remoteSessionTokenRef,
+      REMOTE_SESSION_TOKEN_STORAGE_KEY,
+      sharedKeychainModule,
+      signingKeysRef,
+      SIGNING_KEYS_STORAGE_KEY,
+      twoFactorDeviceLabel,
+      ENCRYPTION_KEYS_STORAGE_KEY,
+    ]
+  );
+  useEffect(() => {
+    if (!hasSession) {
+      setRemoteDevices([]);
+      return;
+    }
+  }, [hasSession, setRemoteDevices]);
+  const requestTwoFactorChallenge = useCallback(async () => {
+    console.log('[2FA] Requesting challenge', {
+      flow: twoFactorFlowRef.current,
+      activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+      pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+      targetDeviceId: twoFactorTargetDeviceIdRef.current,
+      hasExistingChallenge: Boolean(twoFactorChallenge),
+      allowAnyDevice: allowAnyDeviceForTwoFactorRef.current,
+    });
+    setIsTwoFactorLoading(true);
+    setTwoFactorError(null);
+    setTwoFactorChallenge(null);
+    logAppEvent('two_factor_challenge_requested', {
+      flow: twoFactorFlowRef.current,
+    });
+    try {
+      const requestRemoteAuthStatusWithTimeout = async (requestTargetDeviceId, init) => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
+        try {
+          return await requestRemoteAuthStatus(requestTargetDeviceId, {
+            ...init,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
+      const clientInstanceId = await getClientInstanceId();
+      const isAddFlow = twoFactorFlowRef.current === 'add';
+      const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+      const challengeDeviceId =
+        typeof twoFactorChallenge?.deviceId === 'string'
+          ? twoFactorChallenge.deviceId.trim()
+          : typeof twoFactorChallenge?._challengeDeviceId === 'string'
+            ? String(twoFactorChallenge._challengeDeviceId).trim()
+            : '';
+      const preferredTargetDeviceId = pickPreferredRemoteDeviceId(
+        challengeDeviceId || twoFactorTargetDeviceIdRef.current || null
+      );
+      const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? (preferredTargetDeviceId ??
+          twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current)
+        : (twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current);
+      if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
+        twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
+      }
+      const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
+      console.log('[2FA] Challenge request target resolved', {
+        challengeDeviceId,
+        fallbackTargetDeviceId,
+        targetDeviceId,
+        flow: twoFactorFlowRef.current,
+      });
+      const headers = {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        'X-Aglit-Device-Label': deviceLabel,
+        ...buildAuthHeaders(),
+      };
+      const activeDeviceId = activeRemoteDeviceIdRef.current;
+      const targetDeviceToken = targetDeviceId
+        ? (remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken ?? null)
+        : null;
+      const allowActiveDeviceTokenFallback =
+        !targetDeviceId || (activeDeviceId && targetDeviceId === activeDeviceId);
+      const existingToken = isAddFlow
+        ? null
+        : (targetDeviceToken ??
+          (allowActiveDeviceTokenFallback ? remoteSessionTokenRef.current : null));
+      if (existingToken) {
+        headers['X-Aglit-Remote-Session'] = existingToken;
+      }
+      const requestResetChallenge = async () => {
+        const resetHeaders = {
+          ...headers,
+          'X-Aglit-Force-Challenge-Reset': '1',
+        };
+        delete resetHeaders['X-Aglit-Remote-Session'];
+        const resetResponse = await requestRemoteAuthStatusWithTimeout(targetDeviceId ?? null, {
+          headers: resetHeaders,
+          query: { resetChallenge: '1' },
+          credentials: 'include',
+        });
+        if (!resetResponse.ok) {
+          if (resetResponse.status === 401) {
+            const retried = await retryChallengeProbeAfterCredentialReset(
+              resetHeaders,
+              targetDeviceId ?? null,
+              'requestTwoFactorChallengeReset',
+              { resetChallenge: '1' }
+            );
+            if (retried.ok) {
+              const resetPayload = retried.payload;
+              if (resetPayload?.challenge) {
+                setTwoFactorChallenge(resetPayload.challenge);
+                logAppEvent('two_factor_challenge_received', {
+                  flow: twoFactorFlowRef.current,
+                  source: 'reset-retry',
+                  has_target_device: Boolean(targetDeviceId),
+                });
+                if (!twoFactorDeviceLabel) {
+                  setTwoFactorDeviceLabel(
+                    resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
+                  );
+                }
+                return true;
+              }
+              setTwoFactorError('Unable to start verification. Please try again.');
+              return false;
+            }
+            if (retried.handled) {
+              return false;
+            }
+            await handleExpiredSession();
+            return false;
+          }
+          const resetErrorPayload = await resetResponse.json().catch(() => null);
+          setTwoFactorError(
+            resetErrorPayload?.message || 'Unable to start verification. Please try again.'
+          );
+          return false;
+        }
+        const resetPayload = await resetResponse.json().catch(() => null);
+        applyChallengeTargetFromPayload(resetPayload, 'requestTwoFactorChallengeReset');
+        if (resetPayload?.challenge) {
+          setTwoFactorChallenge(resetPayload.challenge);
+          logAppEvent('two_factor_challenge_received', {
+            flow: twoFactorFlowRef.current,
+            source: 'reset',
+            has_target_device: Boolean(targetDeviceId),
+          });
+          if (!twoFactorDeviceLabel) {
+            setTwoFactorDeviceLabel(
+              resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
+            );
+          }
+          return true;
+        }
+        setTwoFactorError('Unable to start verification. Please try again.');
+        return false;
+      };
+      const response = await requestRemoteAuthStatusWithTimeout(targetDeviceId ?? null, {
+        headers,
+        credentials: 'include',
+      });
+      let payload = null;
+      if (!response.ok) {
+        if (response.status === 401) {
+          const retried = await retryChallengeProbeAfterCredentialReset(
+            headers,
+            targetDeviceId ?? null,
+            'requestTwoFactorChallenge'
+          );
+          if (retried.ok) {
+            payload = retried.payload;
+          } else if (retried.handled) {
+            return;
+          } else {
+            await handleExpiredSession();
+            return;
+          }
+        } else {
+          const errorPayload = await response.json().catch(() => null);
+          applyChallengeTargetFromPayload(errorPayload, 'requestTwoFactorChallengeError');
+          setTwoFactorError(
+            errorPayload?.message || 'Unable to start verification. Please try again.'
+          );
+          return;
+        }
+      }
+      if (!payload) {
+        payload = await response.json().catch(() => null);
+        applyChallengeTargetFromPayload(payload, 'requestTwoFactorChallenge');
+      }
+      console.log('[2FA] Challenge request response', {
+        authenticated: Boolean(payload?.authenticated),
+        requiresTwoFactor: payload?.requiresTwoFactor,
+        hasChallenge: Boolean(payload?.challenge),
+        hasSessionId: Boolean(payload?.sessionId),
+        hasSessionToken: Boolean(payload?.sessionToken),
+        targetDeviceId,
+        flow: twoFactorFlowRef.current,
+      });
+      if (payload?.authenticated) {
+        logAppEvent('two_factor_already_authenticated', {
+          flow: twoFactorFlowRef.current,
+          has_target_device: Boolean(targetDeviceId),
+        });
+        const hasLocalKeys = Boolean(signingKeysRef.current && encryptionKeysRef.current);
+        if (isAddFlow) {
+          const hasReusableDeviceKeys =
+            !!signingKeysRef.current?.privateKeyBase64 &&
+            !!signingKeysRef.current?.publicKeyBase64 &&
+            !!encryptionKeysRef.current?.privateKeyBase64 &&
+            !!encryptionKeysRef.current?.publicKeyBase64;
+          const payloadSessionId =
+            typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+          const payloadSessionToken =
+            typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
+          const payloadServerPublicKey =
+            typeof payload?.serverEncryptionPublicKey === 'string'
+              ? payload.serverEncryptionPublicKey.trim()
+              : '';
+          const activeSessionId =
+            typeof remoteSessionIdRef.current === 'string' ? remoteSessionIdRef.current.trim() : '';
+          const activeSessionToken =
+            typeof remoteSessionTokenRef.current === 'string'
+              ? remoteSessionTokenRef.current.trim()
+              : '';
+          if (targetDeviceId && payloadSessionId && payloadSessionToken) {
+            if (!hasReusableDeviceKeys || forceNewChallengeRef.current) {
+              forceNewChallengeRef.current = false;
+              const forcedChallengeCreated = await requestResetChallenge();
+              if (forcedChallengeCreated) {
+                return;
+              }
+              setTwoFactorError(
+                'Verification code required for this computer. Please send a new code.'
+              );
+              return;
+            }
+            const existingDeviceSession = remoteSessionByDeviceRef.current[targetDeviceId];
+            const nextMap = {
+              ...remoteSessionByDeviceRef.current,
+              [targetDeviceId]: {
+                sessionId: payloadSessionId,
+                sessionToken: payloadSessionToken,
+                serverPublicKey:
+                  payloadServerPublicKey ||
+                  existingDeviceSession?.serverPublicKey ||
+                  encryptionKeysRef.current?.serverPublicKeyBase64,
+              },
+            };
+            persistRemoteSessionMap(nextMap);
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            if (payloadServerPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+              encryptionKeysRef.current = {
+                ...encryptionKeysRef.current,
+                serverPublicKeyBase64: payloadServerPublicKey,
+              };
+              derivedAesKeyRef.current = deriveAESKey(
+                encryptionKeysRef.current.privateKeyBase64,
+                payloadServerPublicKey
+              );
+              void SecureStore.setItemAsync(
+                ENCRYPTION_KEYS_STORAGE_KEY,
+                JSON.stringify(encryptionKeysRef.current)
+              ).catch(() => {});
+            }
+            forceNewChallengeRef.current = false;
+            handleAnywhereAccessComplete('request-challenge:add-flow payload session');
+            return;
+          }
+          if (
+            targetDeviceId &&
+            payload?.requiresTwoFactor === false &&
+            !payload?.challenge &&
+            hasReusableDeviceKeys &&
+            !forceNewChallengeRef.current &&
+            activeSessionId &&
+            activeSessionToken
+          ) {
+            const existingDeviceSession = remoteSessionByDeviceRef.current[targetDeviceId];
+            persistRemoteSessionMap({
+              ...remoteSessionByDeviceRef.current,
+              [targetDeviceId]: {
+                sessionId: activeSessionId,
+                sessionToken: activeSessionToken,
+                serverPublicKey:
+                  payloadServerPublicKey ||
+                  existingDeviceSession?.serverPublicKey ||
+                  encryptionKeysRef.current?.serverPublicKeyBase64,
+              },
+            });
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            forceNewChallengeRef.current = false;
+            handleAnywhereAccessComplete('request-challenge:add-flow reuse active session');
+            return;
+          }
+          if (
+            payload?.requiresTwoFactor === false &&
+            !payload?.challenge &&
+            (!hasLocalKeys || !hasReusableDeviceKeys)
+          ) {
+            if (
+              await bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'request-challenge:add-flow')
+            ) {
+              handleAnywhereAccessComplete('request-challenge:add-flow silent bootstrap');
+              return;
+            }
+          }
+          const forcedChallengeCreated = await requestResetChallenge();
+          if (forcedChallengeCreated) {
+            return;
+          }
+          const linkedTargetSession = targetDeviceId
+            ? remoteSessionByDeviceRef.current[targetDeviceId]
+            : null;
+          if (
+            targetDeviceId &&
+            linkedTargetSession?.sessionId &&
+            linkedTargetSession?.sessionToken
+          ) {
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            forceNewChallengeRef.current = false;
+            handleAnywhereAccessComplete('request-challenge:add-flow existing linked session');
+            return;
+          }
+          if (payload?.requiresTwoFactor === false && !payload?.challenge) {
+            setTwoFactorError(
+              'Verification code required for this computer. Please send a new code.'
+            );
+            return;
+          }
+          return;
+        }
+        const serverSessionId =
+          typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+        const serverSessionToken =
+          typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
+        const payloadServerPublicKey =
+          typeof payload?.serverEncryptionPublicKey === 'string'
+            ? payload.serverEncryptionPublicKey.trim()
+            : '';
+        const activeSessionId =
+          typeof remoteSessionIdRef.current === 'string' ? remoteSessionIdRef.current.trim() : '';
+        const activeSessionToken =
+          typeof remoteSessionTokenRef.current === 'string'
+            ? remoteSessionTokenRef.current.trim()
+            : '';
+        const linkedTargetSession = targetDeviceId
+          ? remoteSessionByDeviceRef.current[targetDeviceId]
+          : null;
+        const hasLinkedTargetSession = Boolean(
+          linkedTargetSession?.sessionId && linkedTargetSession?.sessionToken
+        );
+        const hasReusableActiveSession = Boolean(activeSessionId && activeSessionToken);
+        const hasServerSessionPayload = Boolean(serverSessionId && serverSessionToken);
+        if (payload?.requiresTwoFactor === false && hasServerSessionPayload) {
+          remoteSessionIdRef.current = serverSessionId;
+          remoteSessionTokenRef.current = serverSessionToken;
+          const targetSessionRecord = targetDeviceId
+            ? remoteSessionByDeviceRef.current[targetDeviceId]
+            : null;
+          const resolvedServerPublicKey =
+            payloadServerPublicKey ||
+            targetSessionRecord?.serverPublicKey ||
+            encryptionKeysRef.current?.serverPublicKeyBase64 ||
+            '';
+          if (targetDeviceId) {
+            persistRemoteSessionMap({
+              ...remoteSessionByDeviceRef.current,
+              [targetDeviceId]: {
+                sessionId: serverSessionId,
+                sessionToken: serverSessionToken,
+                serverPublicKey: resolvedServerPublicKey || undefined,
+              },
+            });
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+          }
+          const persistTasks = [
+            SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, serverSessionId),
+            SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, serverSessionToken),
+          ];
+          if (payloadServerPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+            encryptionKeysRef.current = {
+              ...encryptionKeysRef.current,
+              serverPublicKeyBase64: payloadServerPublicKey,
+            };
+            derivedAesKeyRef.current = deriveAESKey(
+              encryptionKeysRef.current.privateKeyBase64,
+              payloadServerPublicKey
+            );
+            persistTasks.push(
+              SecureStore.setItemAsync(
+                ENCRYPTION_KEYS_STORAGE_KEY,
+                JSON.stringify(encryptionKeysRef.current)
+              )
+            );
+          }
+          await Promise.all(persistTasks).catch(error =>
+            console.warn('[2FA] Failed to persist authenticated connect-flow session payload', {
+              targetDeviceId,
+              error,
+            })
+          );
+          const hasUsableLocalKeys = Boolean(
+            signingKeysRef.current?.privateKeyBase64 &&
+            encryptionKeysRef.current?.privateKeyBase64 &&
+            encryptionKeysRef.current?.publicKeyBase64 &&
+            encryptionKeysRef.current?.serverPublicKeyBase64
+          );
+          if (!hasUsableLocalKeys) {
+            const bootstrapped = await bootstrapRemoteSessionKeys(
+              targetDeviceId ?? null,
+              'request-challenge:connect-flow payload session'
+            );
+            if (!bootstrapped) {
+              console.warn(
+                '[2FA] Authenticated connect-flow response had session payload but no usable local encryption context'
+              );
+              setTwoFactorError(
+                'Secure desktop session could not be restored. Please request a new verification code.'
+              );
+              return;
+            }
+          }
+          handleAnywhereAccessComplete('request-challenge:connect-flow payload session');
+          return;
+        }
+        if (payload?.requiresTwoFactor === false && !serverSessionId) {
+          console.warn('[2FA] Authenticated response missing session payload', {
+            targetDeviceId,
+            hasReusableActiveSession,
+            hasLinkedTargetSession,
+            forceNewChallenge: forceNewChallengeRef.current,
+          });
+          const decision = decideConnectFlowWithoutSessionPayload({
+            payload,
+            hasLinkedTargetSession: Boolean(targetDeviceId && hasLinkedTargetSession),
+            hasReusableActiveSession,
+            hasLocalKeys: Boolean(signingKeysRef.current && encryptionKeysRef.current),
+            forceNewChallenge: forceNewChallengeRef.current,
+          });
+          if (decision === 'request-reset-challenge') {
+            if (
+              payload?.requiresTwoFactor === false &&
+              !payload?.challenge &&
+              !hasLocalKeys &&
+              (await bootstrapRemoteSessionKeys(
+                targetDeviceId ?? null,
+                'request-challenge:connect-flow'
+              ))
+            ) {
+              handleAnywhereAccessComplete('request-challenge:connect-flow silent bootstrap');
+              return;
+            }
+            forceNewChallengeRef.current = false;
+            if (await requestResetChallenge()) {
+              return;
+            }
+            setTwoFactorError(
+              'Verification code required for this computer. Please send a new code.'
+            );
+            return;
+          }
+          if (decision === 'reuse-linked-session' && targetDeviceId) {
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            handleAnywhereAccessComplete('request-challenge:connect-flow existing linked session');
+            return;
+          }
+          if (decision === 'reuse-active-session') {
+            handleAnywhereAccessComplete('request-challenge:connect-flow reused active session');
+            return;
+          }
+          if (decision === 'keep-dialog-closed') {
+            console.log(
+              '[2FA] Authenticated response had no challenge and no session payload; keeping dialog closed for connect flow',
+              {
+                targetDeviceId,
+              }
+            );
+            return;
+          }
+          setTwoFactorError(
+            'Verification code required for this computer. Please send a new code.'
+          );
+          return;
+        }
+        if (forceNewChallengeRef.current) {
+          forceNewChallengeRef.current = false;
+        } else if (
+          activeSessionId &&
+          activeSessionToken &&
+          signingKeysRef.current &&
+          encryptionKeysRef.current
+        ) {
+          handleAnywhereAccessComplete('request-challenge:connect-flow reused local keys');
+          return;
+        } else if (
+          payload?.requiresTwoFactor === false &&
+          !payload?.challenge &&
+          !hasLocalKeys &&
+          (await bootstrapRemoteSessionKeys(
+            targetDeviceId ?? null,
+            'request-challenge:connect-flow-no-keys'
+          ))
+        ) {
+          handleAnywhereAccessComplete('request-challenge:connect-flow silent bootstrap');
+          return;
+        }
+        if (await requestResetChallenge()) {
+          return;
+        }
+        return;
+      }
+      if (payload?.requiresTwoFactor && payload?.challenge) {
+        setTwoFactorChallenge(payload.challenge);
+        logAppEvent('two_factor_challenge_received', {
+          flow: twoFactorFlowRef.current,
+          source: 'primary',
+          has_target_device: Boolean(targetDeviceId),
+        });
+        if (!twoFactorDeviceLabel) {
+          setTwoFactorDeviceLabel(payload.challenge.deviceLabel || buildDefaultDeviceLabel());
+        }
+        return;
+      }
+      if (payload?.requiresTwoFactor && !payload?.challenge) {
+        if (await requestResetChallenge()) {
+          return;
+        }
+        setTwoFactorError('Unable to start verification. Please request a new code.');
+        return;
+      }
+      setTwoFactorError('Unable to connect to desktop. Make sure Anywhere Access is enabled.');
+    } catch (error) {
+      console.warn('[2FA] Failed to request challenge:', error);
+      logAppEvent('two_factor_challenge_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
+      if (error instanceof Error && error.name === 'AbortError') {
+        setTwoFactorError('Connection timed out. Check your desktop app and try again.');
+      } else {
+        setTwoFactorError('Failed to connect. Check your desktop app and try again.');
+      }
+    } finally {
+      setIsTwoFactorLoading(false);
+    }
+  }, [
+    activeRemoteDeviceIdRef,
+    allowAnyDeviceForTwoFactorRef,
+    applyChallengeTargetFromPayload,
+    applyRemoteSessionForDevice,
+    bootstrapRemoteSessionKeys,
+    buildDefaultDeviceLabel,
+    buildAuthHeaders,
+    deriveAESKey,
+    derivedAesKeyRef,
+    encryptionKeysRef,
+    ENCRYPTION_KEYS_STORAGE_KEY,
+    forceNewChallengeRef,
+    getClientInstanceId,
+    logAppEvent,
+    persistRemoteSessionMap,
+    pickPreferredRemoteDeviceId,
+    pinnedRemoteDeviceIdRef,
+    REMOTE_ACCESS_API_URL,
+    remoteSessionByDeviceRef,
+    remoteSessionIdRef,
+    remoteSessionTokenRef,
+    retryChallengeProbeAfterCredentialReset,
+    setIsTwoFactorLoading,
+    setTwoFactorChallenge,
+    setTwoFactorDeviceLabel,
+    setTwoFactorError,
+    signingKeysRef,
+    twoFactorChallenge,
+    twoFactorDeviceLabel,
+    twoFactorFlowRef,
+    TWO_FACTOR_REQUEST_TIMEOUT_MS,
+    twoFactorTargetDeviceIdRef,
+    handleAnywhereAccessComplete,
+    handleExpiredSession,
+  ]);
+  const verifyTwoFactorCode = useCallback(async () => {
+    console.log('[2FA] Verifying code', {
+      flow: twoFactorFlowRef.current,
+      hasChallenge: Boolean(twoFactorChallenge?.challengeId),
+      activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+      pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+      targetDeviceId: twoFactorTargetDeviceIdRef.current,
+    });
+    if (!twoFactorChallenge?.challengeId) {
+      setTwoFactorError('Requesting a new verification code...');
+      logAppEvent('two_factor_verify_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: 'missing_challenge',
+      });
+      await requestTwoFactorChallenge();
+      return;
+    }
+    if (twoFactorCode.trim().length !== 6) {
+      setTwoFactorError('Enter the 6-digit code shown on your desktop.');
+      logAppEvent('two_factor_verify_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: 'invalid_code_length',
+      });
+      return;
+    }
+    setIsTwoFactorVerifying(true);
+    setTwoFactorError(null);
+    logAppEvent('two_factor_verify_started', {
+      flow: twoFactorFlowRef.current,
+    });
+    try {
+      const clientInstanceId = await getClientInstanceId();
+      const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+      const challengeDeviceId =
+        typeof twoFactorChallenge?.deviceId === 'string'
+          ? twoFactorChallenge.deviceId.trim()
+          : typeof twoFactorChallenge?._challengeDeviceId === 'string'
+            ? String(twoFactorChallenge._challengeDeviceId).trim()
+            : '';
+      const preferredTargetDeviceId = pickPreferredRemoteDeviceId(
+        challengeDeviceId || twoFactorTargetDeviceIdRef.current || null
+      );
+      const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? (preferredTargetDeviceId ??
+          twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current)
+        : (twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current);
+      if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
+        twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
+      }
+      const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
+      const existingSigningKeys = signingKeysRef.current;
+      const existingEncryptionKeys = encryptionKeysRef.current;
+      const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
+        ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
+        : undefined;
+      const shouldReuseKeys =
+        !!existingSigningKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.publicKeyBase64 &&
+        !forceNewChallengeRef.current;
+      const signingKeys = shouldReuseKeys ? existingSigningKeys : generateEd25519KeyPair();
+      const signingKeyAlgorithm = shouldReuseKeys
+        ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
+        : 'Ed25519';
+      const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys : generateECDHKeyPair();
+      const body = {
+        challengeId: twoFactorChallenge.challengeId,
+        code: twoFactorCode.trim(),
+        deviceLabel,
+        clientInstanceId,
+        signingPublicKey: signingKeys.publicKeyBase64,
+        signingKeyAlgorithm,
+        encryptionPublicKey: encryptionKeys.publicKeyBase64,
+      };
+      const response = await requestRemoteAuthenticate(targetDeviceId, {
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...buildAuthHeaders(body),
+        },
+        body,
+        credentials: 'include',
+      });
+      const responseClone = response.clone();
+      const payload = await response.json().catch(() => null);
+      if (!payload) {
+        const rawText = await responseClone.text().catch(() => '');
+        console.warn('[2FA] Verify returned non-JSON response', {
+          status: response.status,
+          contentType: response.headers.get('content-type'),
+          bodyPreview: rawText.slice(0, 200),
+        });
+      }
+      if (payload?.requiresTwoFactor && payload?.challenge) {
+        applyChallengeTargetFromPayload(payload, 'verifyTwoFactorCode');
+        setTwoFactorChallenge(payload.challenge);
+        if (!twoFactorDeviceLabel && payload.challenge.deviceLabel) {
+          setTwoFactorDeviceLabel(payload.challenge.deviceLabel);
+        }
+      }
+      if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
+        const failureReason = getTwoFactorFailureReason(payload, response.status);
+        const errorMessage =
+          payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
+        logAppEvent('two_factor_verify_failed', {
+          flow: twoFactorFlowRef.current,
+          reason: failureReason,
+        });
+        if (payload?.requiresTwoFactor && payload?.challenge) {
+          setTwoFactorCode('');
+          setTwoFactorError(errorMessage);
+          return;
+        }
+        if (STALE_TWO_FACTOR_CHALLENGE_REASONS.has(failureReason)) {
+          setTwoFactorCode('');
+          setTwoFactorChallenge(null);
+          setTwoFactorError('That verification code expired. Requesting a new code...');
+          await requestTwoFactorChallenge();
+          return;
+        }
+        if (response.status === 401) {
+          await handleExpiredSession();
+          return;
+        }
+        setTwoFactorError(errorMessage);
+        return;
+      }
+      if (!payload.serverEncryptionPublicKey) {
+        setTwoFactorError('Server did not provide encryption key material.');
+        logAppEvent('two_factor_verify_failed', {
+          flow: twoFactorFlowRef.current,
+          reason: 'missing_server_key',
+        });
+        return;
+      }
+      const sessionId = String(payload.sessionId);
+      const sessionToken = String(payload.sessionToken);
+      const serverPublicKey = String(payload.serverEncryptionPublicKey);
+      const isAddFlow = twoFactorFlowRef.current === 'add';
+      const shouldActivateSession =
+        !isAddFlow ||
+        !!targetDeviceId ||
+        !activeRemoteDeviceIdRef.current ||
+        !signingKeysRef.current ||
+        !encryptionKeysRef.current;
+      if (shouldActivateSession) {
+        remoteSessionIdRef.current = sessionId;
+        remoteSessionTokenRef.current = sessionToken;
+      }
+      if (targetDeviceId) {
+        const nextMap = {
+          ...remoteSessionByDeviceRef.current,
+          [targetDeviceId]: {
+            sessionId,
+            sessionToken,
+            serverPublicKey,
+          },
+        };
+        persistRemoteSessionMap(nextMap);
+        if (shouldActivateSession) {
+          pinnedRemoteDeviceIdRef.current = targetDeviceId;
+          applyRemoteSessionForDevice(targetDeviceId);
+        }
+      }
+      if (!shouldReuseKeys || !existingSigningKeys?.algorithm) {
+        signingKeysRef.current = {
+          privateKeyBase64: signingKeys.privateKeyBase64,
+          publicKeyBase64: signingKeys.publicKeyBase64,
+          algorithm: signingKeyAlgorithm,
+        };
+      }
+      const shouldUpdateEncryptionContext =
+        shouldActivateSession || !encryptionKeysRef.current || !shouldReuseKeys;
+      if (shouldUpdateEncryptionContext) {
+        encryptionKeysRef.current = {
+          privateKeyBase64: encryptionKeys.privateKeyBase64,
+          publicKeyBase64: encryptionKeys.publicKeyBase64,
+          serverPublicKeyBase64: serverPublicKey,
+        };
+        derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
+      }
+      const persistTasks = [];
+      if (shouldActivateSession) {
+        persistTasks.push(SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId));
+        persistTasks.push(SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken));
+      }
+      if (signingKeysRef.current) {
+        persistTasks.push(
+          SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current))
+        );
+      }
+      if (shouldUpdateEncryptionContext && encryptionKeysRef.current) {
+        persistTasks.push(
+          SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(encryptionKeysRef.current)
+          )
+        );
+      }
+      if (persistTasks.length > 0) {
+        await Promise.all(persistTasks).catch(err =>
+          console.warn('[2FA] Failed to persist keys:', err)
+        );
+      }
+      if (sharedKeychainModule && shouldUpdateEncryptionContext) {
+        try {
+          await sharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
+        } catch (err) {
+          console.warn('[2FA] Failed to store encryption key in shared keychain:', err);
+        }
+      }
+      try {
+        const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
+        const accessToken = accessTokenRef.current;
+        const encryptionPublicKey = encryptionKeysRef.current?.publicKeyBase64 ?? null;
+        if (
+          storedToken &&
+          accessToken &&
+          userEmail &&
+          encryptionPublicKey &&
+          shouldUpdateEncryptionContext
+        ) {
+          let storedRegistration = null;
+          try {
+            const parsed = JSON.parse(storedToken);
+            if (
+              typeof parsed?.token === 'string' &&
+              (parsed.platform === 'ios' || parsed.platform === 'android')
+            ) {
+              storedRegistration = {
+                token: parsed.token,
+                platform: parsed.platform,
+                service: parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
+              };
+            } else {
+              storedRegistration = {
+                token: storedToken,
+                platform: 'ios',
+                service: 'apns',
+              };
+            }
+          } catch {
+            storedRegistration = {
+              token: storedToken,
+              platform: 'ios',
+              service: 'apns',
+            };
+          }
+          if (storedRegistration) {
+            const updated = await registerDeviceWithBackend(
+              storedRegistration,
+              accessToken,
+              userEmail,
+              encryptionPublicKey
+            );
+            if (updated) {
+              await SecureStore.setItemAsync(
+                PUSH_TOKEN_STORAGE_KEY,
+                JSON.stringify(storedRegistration)
+              );
+            }
+          }
+        }
+      } catch (error) {
+        console.warn('[2FA] Failed to update push registration with encryption key:', error);
+      }
+      logAppEvent('two_factor_verify_succeeded', {
+        flow: twoFactorFlowRef.current,
+        has_target_device: Boolean(targetDeviceId),
+        reused_keys: shouldReuseKeys,
+      });
+      setTwoFactorCode('');
+      setTwoFactorChallenge(null);
+      setTwoFactorError(null);
+      handleAnywhereAccessComplete('verify-code success');
+    } catch (error) {
+      console.warn('[2FA] Verification failed:', error);
+      setTwoFactorError('Unable to verify the code. Check your connection and try again.');
+      logAppEvent('two_factor_verify_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
+    } finally {
+      setIsTwoFactorVerifying(false);
+    }
+  }, [
+    activeRemoteDeviceIdRef,
+    allowAnyDeviceForTwoFactorRef,
+    applyChallengeTargetFromPayload,
+    applyRemoteSessionForDevice,
+    buildDefaultDeviceLabel,
+    buildAuthHeaders,
+    deriveAESKey,
+    derivedAesKeyRef,
+    encryptionKeysRef,
+    forceNewChallengeRef,
+    generateECDHKeyPair,
+    generateEd25519KeyPair,
+    getClientInstanceId,
+    inferSigningAlgorithm,
+    logAppEvent,
+    persistRemoteSessionMap,
+    pickPreferredRemoteDeviceId,
+    pinnedRemoteDeviceIdRef,
+    PUSH_TOKEN_STORAGE_KEY,
+    registerDeviceWithBackend,
+    REMOTE_ACCESS_API_URL,
+    remoteSessionByDeviceRef,
+    remoteSessionIdRef,
+    REMOTE_SESSION_ID_STORAGE_KEY,
+    remoteSessionTokenRef,
+    REMOTE_SESSION_TOKEN_STORAGE_KEY,
+    setIsTwoFactorVerifying,
+    setTwoFactorChallenge,
+    setTwoFactorCode,
+    setTwoFactorDeviceLabel,
+    setTwoFactorError,
+    sharedKeychainModule,
+    signingKeysRef,
+    SIGNING_KEYS_STORAGE_KEY,
+    twoFactorChallenge,
+    twoFactorCode,
+    twoFactorDeviceLabel,
+    twoFactorFlowRef,
+    twoFactorTargetDeviceIdRef,
+    ENCRYPTION_KEYS_STORAGE_KEY,
+    handleAnywhereAccessComplete,
+    handleExpiredSession,
+    userEmail,
+  ]);
+  const isDialogForDesktopUnreachable =
+    agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE;
+  const isDialogForConnectionLost =
+    agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
+  const requestTwoFactorChallengeRef = useRef(requestTwoFactorChallenge);
+  const verifyTwoFactorCodeRef = useRef(verifyTwoFactorCode);
+  useEffect(() => {
+    requestTwoFactorChallengeRef.current = requestTwoFactorChallenge;
+    verifyTwoFactorCodeRef.current = verifyTwoFactorCode;
+  }, [requestTwoFactorChallenge, verifyTwoFactorCode]);
+  const handleDialogRequestChallenge = useCallback(async () => {
+    await requestTwoFactorChallengeRef.current();
+  }, []);
+  const handleDialogBootstrapKeys = useCallback(async () => {
+    const targetDeviceId =
+      pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
+      twoFactorTargetDeviceIdRef.current ??
+      pinnedRemoteDeviceIdRef.current ??
+      activeRemoteDeviceIdRef.current;
+    return bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'dialog-bootstrap');
+  }, [
+    activeRemoteDeviceIdRef,
+    bootstrapRemoteSessionKeys,
+    pickPreferredRemoteDeviceId,
+    pinnedRemoteDeviceIdRef,
+    twoFactorTargetDeviceIdRef,
+  ]);
+  const handleDialogVerifyCode = useCallback(async () => {
+    await verifyTwoFactorCodeRef.current();
+  }, []);
+  useEffect(() => {
+    setDialogBindings({
+      agentsError,
+      chatsError,
+      requestChallenge: handleDialogRequestChallenge,
+      bootstrapKeys: handleDialogBootstrapKeys,
+      verifyCode: handleDialogVerifyCode,
+    });
+  }, [
+    agentsError,
+    handleDialogBootstrapKeys,
+    chatsError,
+    handleDialogRequestChallenge,
+    handleDialogVerifyCode,
+    setDialogBindings,
+  ]);
+  useEffect(() => {
+    const shouldRequest =
+      showAnywhereAccessDialog &&
+      !autoTwoFactorRequestedRef.current &&
+      !twoFactorChallenge &&
+      !isTwoFactorLoading &&
+      !isDialogForDesktopUnreachable &&
+      !isDialogForConnectionLost &&
+      !twoFactorError;
+    if (shouldRequest) {
+      autoTwoFactorRequestedRef.current = true;
+      void requestTwoFactorChallenge();
+    }
+    if (!showAnywhereAccessDialog) {
+      autoTwoFactorRequestedRef.current = false;
+    }
+  }, [
+    autoTwoFactorRequestedRef,
+    isDialogForConnectionLost,
+    isDialogForDesktopUnreachable,
+    isTwoFactorLoading,
+    twoFactorError,
+    requestTwoFactorChallenge,
+    showAnywhereAccessDialog,
+    twoFactorChallenge,
+  ]);
+}

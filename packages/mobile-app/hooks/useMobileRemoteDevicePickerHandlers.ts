@@ -44,8 +44,8 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
         suppressAutoTwoFactorDialogRef.current = true;
         void (async () => {
           try {
-            const reused = await tryReuseServerSessionForDevice(device.deviceId);
-            if (reused) {
+            const reuseResult = await tryReuseServerSessionForDevice(device.deviceId);
+            if (reuseResult.ok) {
               setAgentsError(null);
               setChatsError(null);
               void loadAgents?.();
@@ -71,8 +71,8 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       void (async () => {
         try {
           pinnedRemoteDeviceIdRef.current = device.deviceId;
-          const reused = await tryReuseServerSessionForDevice(device.deviceId);
-          if (reused) {
+          const reuseResult = await tryReuseServerSessionForDevice(device.deviceId);
+          if (reuseResult.ok) {
             setAgentsError(null);
             setChatsError(null);
             void loadAgents?.();
@@ -82,14 +82,10 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
             void loadHomeWidgets?.();
             return;
           }
-          applyRemoteSessionForDevice(device.deviceId);
-          setAgentsError(null);
-          setChatsError(null);
-          void loadAgents?.();
-          void loadChats?.(chatFetchLimit, { reset: true });
-          void loadTasks?.();
-          void loadHomeReferences?.();
-          void loadHomeWidgets?.();
+          suppressAutoTwoFactorDialogRef.current = false;
+          InteractionManager.runAfterInteractions(() => {
+            openTwoFactorDialogForDevice(device.deviceId);
+          });
         } finally {
           if (suppressAutoTwoFactorDialogRef.current) {
             suppressAutoTwoFactorDialogRef.current = false;
@@ -98,7 +94,6 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       })();
     },
     [
-      applyRemoteSessionForDevice,
       chatFetchLimit,
       devicePickerMode,
       loadAgents,

@@ -1,5 +1,7 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
@@ -148,14 +150,15 @@ const dedupeHomeReferences = (
 export function useMobileHomeResources(props: any) {
   const {
     hasSession,
+    hasActiveRemoteSessionContext,
     executeTaskTool,
     selectedWorkspaceIdRef,
     selectedWorkspaceId,
     preferredWorkspaceId,
     fetchWithRetry,
-    appendRemoteAccessDeviceId,
     buildAuthHeaders,
     decryptResponseData,
+    parseRemoteJsonResponse,
     handleAccountDeleted,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
@@ -187,6 +190,22 @@ export function useMobileHomeResources(props: any) {
   );
   const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
     state => state.selectedWorkspaceId
+  );
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const remoteRuntimeBaseUrl = useMemo(() => {
+    try {
+      return new URL(String(remoteAccessApiUrl || '')).origin;
+    } catch {
+      return String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/i, '');
+    }
+  }, [remoteAccessApiUrl]);
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteRuntimeBaseUrl,
+        context: 'remote',
+      }),
+    [remoteRuntimeBaseUrl]
   );
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
     if (typeof setAgentsError === 'function') {
@@ -231,6 +250,13 @@ export function useMobileHomeResources(props: any) {
       setTasks([]);
       return;
     }
+    if (showAnywhereAccessDialog) {
+      return;
+    }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      setTasksLoading(false);
+      return;
+    }
 
     setTasksLoading(true);
     try {
@@ -272,6 +298,7 @@ export function useMobileHomeResources(props: any) {
     executeTaskTool,
     getRemoteSessionErrorReason,
     hasSession,
+    hasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
@@ -281,6 +308,7 @@ export function useMobileHomeResources(props: any) {
     selectedRemoteWorkspaceId,
     setTasks,
     setTasksLoading,
+    showAnywhereAccessDialog,
   ]);
 
   const loadHomeReferences = useCallback(async () => {
@@ -288,22 +316,38 @@ export function useMobileHomeResources(props: any) {
       setAvailableHomeReferences([]);
       return;
     }
+    if (showAnywhereAccessDialog) {
+      return;
+    }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      return;
+    }
 
     try {
-      const referencesUrl = appendRemoteAccessDeviceId(
-        `${remoteAccessApiUrl}/system/package-resources/references`,
-        activeRemoteDeviceIdRef.current
+      const referencesUrl = remoteRuntimeClient.url(
+        RuntimeApiEndpoint.LIST_WORKSPACE_PACKAGE_REFERENCES,
+        {},
+        {
+          query: activeRemoteDeviceIdRef.current
+            ? { deviceId: activeRemoteDeviceIdRef.current }
+            : undefined,
+        }
       );
       const response = await fetchWithRetry(
         referencesUrl,
-        () => ({
-          method: 'GET',
-          headers: {
+        () => {
+          const headers = {
             'Content-Type': 'application/json',
             ...buildAuthHeaders({}),
-          },
-          credentials: 'include',
-        }),
+          };
+          delete headers['x-aglit-request-nonce'];
+          delete headers['x-aglit-request-signature'];
+          return {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+          };
+        },
         {
           onRetry: async (_attempt: number, res: Response | undefined) => {
             if (res?.status === 401) {
@@ -342,8 +386,9 @@ export function useMobileHomeResources(props: any) {
         return;
       }
 
-      const rawData = await response.json();
-      const data = rawData as RemotePackageReferencesResponse | null;
+      const data = (await parseRemoteJsonResponse(
+        response
+      )) as RemotePackageReferencesResponse | null;
       const resolvedReferences = Array.isArray(data?.effectiveReferences)
         ? data.effectiveReferences
         : data && 'references' in data && Array.isArray(data.references)
@@ -457,7 +502,6 @@ export function useMobileHomeResources(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
     buildAuthHeaders,
     dedupeHomeReferences,
     clearDesktopUnreachableIfHealthy,
@@ -465,14 +509,16 @@ export function useMobileHomeResources(props: any) {
     getRemoteSessionErrorReason,
     handleAccountDeleted,
     hasSession,
+    hasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
     refreshAccessTokenSafely,
-    remoteAccessApiUrl,
+    remoteRuntimeClient,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
     setAgentsError,
     setChatsError,
+    showAnywhereAccessDialog,
     rootAgentId,
   ]);
 
@@ -537,34 +583,52 @@ export function useMobileHomeResources(props: any) {
         setHomeWidgetsLoading(false);
         return;
       }
+      if (showAnywhereAccessDialog) {
+        return;
+      }
+      const silent = options?.silent === true;
+      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+        if (!silent) {
+          setHomeWidgetsLoading(false);
+        }
+        return;
+      }
       if (homeWidgetsRefreshInFlightRef.current) {
         return;
       }
 
       homeWidgetsRefreshInFlightRef.current = true;
-      const silent = options?.silent === true;
 
       if (!silent) {
         setHomeWidgetsLoading(true);
       }
       try {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
-        const widgetsUrl = appendRemoteAccessDeviceId(
-          `${remoteAccessApiUrl}/system/package-resources/home-widgets?agentId=${encodeURIComponent(
-            resolvedAgent.baseAgentId
-          )}`,
-          resolvedAgent.deviceId
+        const widgetsUrl = remoteRuntimeClient.url(
+          RuntimeApiEndpoint.LIST_WORKSPACE_HOME_WIDGETS,
+          {},
+          {
+            query: {
+              agentId: resolvedAgent.baseAgentId,
+              ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
+            },
+          }
         );
         const response = await fetchWithRetry(
           widgetsUrl,
-          () => ({
-            method: 'GET',
-            headers: {
+          () => {
+            const headers = {
               'Content-Type': 'application/json',
               ...buildAuthHeaders({}),
-            },
-            credentials: 'include',
-          }),
+            };
+            delete headers['x-aglit-request-nonce'];
+            delete headers['x-aglit-request-signature'];
+            return {
+              method: 'GET',
+              headers,
+              credentials: 'include',
+            };
+          },
           {
             onRetry: async (_attempt: number, res: Response | undefined) => {
               if (res?.status === 401) {
@@ -587,8 +651,7 @@ export function useMobileHomeResources(props: any) {
           throw error;
         }
 
-        const rawData = await response.json();
-        const data = decryptResponseData(rawData);
+        const data = await parseRemoteJsonResponse(response);
         const nextWidgets = Array.isArray(data?.widgets) ? data.widgets : [];
         clearDesktopUnreachableIfHealthy();
         if (__DEV__) {
@@ -623,23 +686,25 @@ export function useMobileHomeResources(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      appendRemoteAccessDeviceId,
       buildAuthHeaders,
       decryptResponseData,
+      parseRemoteJsonResponse,
       clearDesktopUnreachableIfHealthy,
       fetchWithRetry,
       getRemoteSessionErrorReason,
       hasSession,
+      hasActiveRemoteSessionContext,
       homeWidgetsRefreshInFlightRef,
       isEncryptionKeyMismatchError,
       refreshAccessTokenSafely,
-      remoteAccessApiUrl,
+      remoteRuntimeClient,
       remoteCredentialResetReasons,
       resetRemoteAccessCredentials,
       resolveAgentTarget,
       rootAgentId,
       setHomeWidgets,
       setHomeWidgetsLoading,
+      showAnywhereAccessDialog,
     ]
   );
 

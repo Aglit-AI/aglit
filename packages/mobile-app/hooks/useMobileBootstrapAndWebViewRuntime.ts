@@ -39,6 +39,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setHasSession,
     setAuthError,
     setIsRestoringSession,
+    setRemoteAuthBootstrapReady,
     setWebViewReloadKey,
     setAppLifecycleState,
     setChatReady,
@@ -608,6 +609,8 @@ true;
         console.warn('Failed to bootstrap auth tokens', error);
         setHasSession(false);
         setIsRestoringSession(false);
+      } finally {
+        setRemoteAuthBootstrapReady(true);
       }
     };
 
@@ -646,6 +649,7 @@ true;
     setAuthError,
     setHasSession,
     setIsRestoringSession,
+    setRemoteAuthBootstrapReady,
     setRemoteSessionByDevice,
     setUserEmail,
     setWebViewReloadKey,

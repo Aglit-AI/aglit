@@ -1,0 +1,293 @@
+import { useCallback } from 'react';
+
+import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import * as SecureStore from 'expo-secure-store';
+
+import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
+
+export function useMobileRemoteSessionDeviceActions(props) {
+  const {
+    buildAuthHeaders,
+    logAppEvent,
+    remoteDevicesRef,
+    setRemoteDevices,
+    remoteSessionByDeviceRef,
+    persistRemoteSessionMap,
+    pinnedRemoteDeviceIdRef,
+    activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    loadHomeWidgets,
+    setTasks,
+    setAvailableHomeReferences,
+    setHomeWidgets,
+    chatFetchLimit,
+    clientInstanceIdRef,
+    generateNonce,
+    clientInstanceStorageKey,
+    getSigningHeaders,
+    remoteAccessApiUrl,
+    applyChallengeTargetFromPayload,
+    encryptionKeysRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    derivedAesKeyRef,
+    deriveAESKey,
+    encryptionKeysStorageKey,
+    remoteSessionTokenStorageKey,
+    remoteSessionIdStorageKey,
+  } = props;
+  const setDeletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
+    state => state.setDeletingRemoteDeviceIds
+  );
+  const getRemoteRuntimeBaseUrl = useCallback(() => {
+    try {
+      return new URL(remoteAccessApiUrl).origin;
+    } catch {
+      return String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/i, '');
+    }
+  }, [remoteAccessApiUrl]);
+  const remoteRuntimeClient = useCallback(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: getRemoteRuntimeBaseUrl(),
+        context: 'remote',
+      }),
+    [getRemoteRuntimeBaseUrl]
+  );
+  const deleteRemoteDevice = useCallback(
+    async deviceId => {
+      logAppEvent('remote_device_delete_started', { has_device_id: Boolean(deviceId) });
+      setDeletingRemoteDeviceIds(prev => ({
+        ...prev,
+        [deviceId]: true,
+      }));
+      try {
+        const nextDevices = remoteDevicesRef.current.filter(device => device.deviceId !== deviceId);
+        remoteDevicesRef.current = nextDevices;
+        setRemoteDevices(nextDevices);
+        const nextSessionMap = { ...remoteSessionByDeviceRef.current };
+        if (nextSessionMap[deviceId]) {
+          delete nextSessionMap[deviceId];
+          persistRemoteSessionMap(nextSessionMap);
+        }
+        if (pinnedRemoteDeviceIdRef.current === deviceId) {
+          pinnedRemoteDeviceIdRef.current = null;
+        }
+        if (activeRemoteDeviceIdRef.current === deviceId) {
+          const fallbackDeviceId = nextDevices[0]?.deviceId ?? null;
+          applyRemoteSessionForDevice(fallbackDeviceId);
+          if (fallbackDeviceId) {
+            void loadAgents();
+            void loadChats(chatFetchLimit, { reset: true });
+            void loadTasks();
+            void loadHomeReferences();
+            void loadHomeWidgets();
+          } else {
+            setTasks([]);
+            setAvailableHomeReferences([]);
+            setHomeWidgets([]);
+          }
+        }
+        logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
+      } catch (error) {
+        console.warn('[remote-access] Failed to clear local device session:', error);
+        logAppEvent('remote_device_delete_failed', {
+          has_device_id: Boolean(deviceId),
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+      } finally {
+        setDeletingRemoteDeviceIds(prev => {
+          if (!prev[deviceId]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[deviceId];
+          return next;
+        });
+      }
+    },
+    [
+      activeRemoteDeviceIdRef,
+      applyRemoteSessionForDevice,
+      chatFetchLimit,
+      loadAgents,
+      loadChats,
+      loadHomeReferences,
+      loadHomeWidgets,
+      loadTasks,
+      logAppEvent,
+      persistRemoteSessionMap,
+      pinnedRemoteDeviceIdRef,
+      remoteDevicesRef,
+      remoteSessionByDeviceRef,
+      setAvailableHomeReferences,
+      setDeletingRemoteDeviceIds,
+      setHomeWidgets,
+      setRemoteDevices,
+      setTasks,
+    ]
+  );
+  const tryReuseServerSessionForDevice = useCallback(
+    async deviceId => {
+      const trimmedDeviceId = deviceId.trim();
+      if (!trimmedDeviceId) {
+        return {
+          ok: false,
+          requiresTwoFactor: false,
+          reason: 'invalid_device',
+        };
+      }
+      try {
+        const clientInstanceId =
+          clientInstanceIdRef.current && clientInstanceIdRef.current.trim().length > 0
+            ? clientInstanceIdRef.current.trim()
+            : generateNonce();
+        if (!clientInstanceIdRef.current) {
+          clientInstanceIdRef.current = clientInstanceId;
+          void SecureStore.setItemAsync(clientInstanceStorageKey, clientInstanceId).catch(() => {});
+        }
+        const headers = {
+          'X-Requested-With': 'XMLHttpRequest',
+          'Cache-Control': 'no-cache',
+          'X-Aglit-Client-Instance': clientInstanceId,
+          ...buildAuthHeaders({}),
+          ...getSigningHeaders({}),
+        };
+        const targetDeviceToken = remoteSessionByDeviceRef.current[trimmedDeviceId]?.sessionToken;
+        if (targetDeviceToken) {
+          headers['X-Aglit-Remote-Session'] = targetDeviceToken;
+        }
+        const response = await fetch(
+          remoteRuntimeClient().url(
+            RuntimeApiEndpoint.CHECK_AUTH,
+            {},
+            {
+              query: { deviceId: trimmedDeviceId },
+            }
+          ),
+          {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+          }
+        );
+        if (!response.ok) {
+          return {
+            ok: false,
+            requiresTwoFactor: response.status === 401 || response.status === 403,
+            reason: 'request_failed',
+          };
+        }
+        const payload = await response.json().catch(() => null);
+        applyChallengeTargetFromPayload(payload, 'tryReuseServerSessionForDevice');
+        if (payload?.requiresTwoFactor === true) {
+          return {
+            ok: false,
+            requiresTwoFactor: true,
+            reason: 'two_factor_required',
+          };
+        }
+        const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+        const sessionToken =
+          typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
+        if (!payload?.authenticated) {
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'unauthenticated',
+          };
+        }
+        if (!sessionId || !sessionToken) {
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'missing_session_fields',
+          };
+        }
+        const existing = remoteSessionByDeviceRef.current[trimmedDeviceId];
+        const serverPublicKey =
+          typeof payload?.serverEncryptionPublicKey === 'string' &&
+          payload.serverEncryptionPublicKey.trim().length > 0
+            ? payload.serverEncryptionPublicKey.trim()
+            : (existing?.serverPublicKey ?? encryptionKeysRef.current?.serverPublicKeyBase64);
+        const nextMap = {
+          ...remoteSessionByDeviceRef.current,
+          [trimmedDeviceId]: {
+            sessionId,
+            sessionToken,
+            serverPublicKey,
+          },
+        };
+        persistRemoteSessionMap(nextMap);
+        remoteSessionTokenRef.current = sessionToken;
+        remoteSessionIdRef.current = sessionId;
+        void SecureStore.setItemAsync(remoteSessionTokenStorageKey, sessionToken).catch(() => {});
+        void SecureStore.setItemAsync(remoteSessionIdStorageKey, sessionId).catch(() => {});
+        if (serverPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+          encryptionKeysRef.current = {
+            ...encryptionKeysRef.current,
+            serverPublicKeyBase64: serverPublicKey,
+          };
+          try {
+            derivedAesKeyRef.current = deriveAESKey(
+              encryptionKeysRef.current.privateKeyBase64,
+              serverPublicKey
+            );
+            void SecureStore.setItemAsync(
+              encryptionKeysStorageKey,
+              JSON.stringify(encryptionKeysRef.current)
+            ).catch(() => {});
+          } catch (error) {
+            console.warn('[remote-access] Failed to derive AES key for reused server session', {
+              deviceId: trimmedDeviceId,
+              error,
+            });
+          }
+        }
+        pinnedRemoteDeviceIdRef.current = trimmedDeviceId;
+        applyRemoteSessionForDevice(trimmedDeviceId);
+        return { ok: true };
+      } catch (error) {
+        console.warn('[remote-access] Failed to reuse server session for device', {
+          deviceId: trimmedDeviceId,
+          error,
+        });
+        return {
+          ok: false,
+          requiresTwoFactor: false,
+          reason: 'request_failed',
+        };
+      }
+    },
+    [
+      applyChallengeTargetFromPayload,
+      applyRemoteSessionForDevice,
+      buildAuthHeaders,
+      clientInstanceIdRef,
+      clientInstanceStorageKey,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysStorageKey,
+      encryptionKeysRef,
+      generateNonce,
+      getRemoteRuntimeBaseUrl,
+      getSigningHeaders,
+      persistRemoteSessionMap,
+      pinnedRemoteDeviceIdRef,
+      remoteRuntimeClient,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionIdStorageKey,
+      remoteSessionTokenRef,
+      remoteSessionTokenStorageKey,
+    ]
+  );
+  return {
+    deleteRemoteDevice,
+    tryReuseServerSessionForDevice,
+  };
+}

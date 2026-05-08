@@ -1,8 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
-import { buildHomePersonalizationScopeId } from '@aglit-ai/types';
+import {
+  buildHomePersonalizationScopeId,
+  createRuntimeApiClient,
+  RuntimeApiEndpoint,
+} from '@aglit-ai/types';
 import type { HomePersonalization } from '@aglit-ai/types';
 import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 
 type CachedChatLandingFeed = {
   personalization: HomePersonalization | null;
@@ -11,6 +16,7 @@ type CachedChatLandingFeed = {
 };
 
 const chatLandingFeedCache = new Map<string, CachedChatLandingFeed>();
+const DEFAULT_HOME_PERSONALIZATION_WORKSPACE_ID = 'default';
 
 const mergeHomePersonalizations = (
   primary: HomePersonalization | null,
@@ -94,6 +100,7 @@ const parseHomePersonalizationText = (text: string): HomePersonalization | null 
 export function useMobileChatLandingFeed(props: any) {
   const {
     hasSession,
+    hasActiveRemoteSessionContext,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
     selectedWorkspaceIdRef,
@@ -103,13 +110,13 @@ export function useMobileChatLandingFeed(props: any) {
     setChatLandingUseWorkspaceTaskRailOnly,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     fetchWithRetry,
     buildAuthHeaders,
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
+    parseRemoteJsonResponse,
     homePersonalizationSessionId,
     defaultWorkspaceId,
     getRemoteSessionErrorReason,
@@ -118,12 +125,33 @@ export function useMobileChatLandingFeed(props: any) {
     resetRemoteAccessCredentials,
   } = props;
 
+  const remoteRuntimeBaseUrl = useMemo(() => {
+    try {
+      return new URL(String(remoteAccessApiUrl || '')).origin;
+    } catch {
+      return String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/i, '');
+    }
+  }, [remoteAccessApiUrl]);
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteRuntimeBaseUrl,
+        context: 'remote',
+      }),
+    [remoteRuntimeBaseUrl]
+  );
+
   const loadChatLandingFeed = useCallback(
     async (agentId?: string | null, workspaceId?: string | null) => {
       const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
       const requestId = ++chatLandingFeedRequestIdRef.current;
       const normalizedReferenceId =
         typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : '';
+      const isDefaultWorkspace =
+        normalizedReferenceId.length === 0 || normalizedReferenceId === defaultWorkspaceId;
+      const apiWorkspaceId = isDefaultWorkspace
+        ? DEFAULT_HOME_PERSONALIZATION_WORKSPACE_ID
+        : normalizedReferenceId;
       const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultWorkspaceId}`;
       const applyCachedFeed = (): boolean => {
         const cachedFeed = chatLandingFeedCache.get(requestFeedKey);
@@ -144,21 +172,38 @@ export function useMobileChatLandingFeed(props: any) {
         return;
       }
 
+      if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
+        if (applyCachedFeed()) {
+          return;
+        }
+        return;
+      }
+      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+        if (applyCachedFeed()) {
+          return;
+        }
+        return;
+      }
+
       try {
         const resolvedAgent = resolveAgentTarget(
           normalizedAgentId,
           activeRemoteDeviceIdRef.current
         );
         const fetchHomePersonalization = async (): Promise<any | null> => {
-          const personalizationScopeId = buildHomePersonalizationScopeId(normalizedReferenceId);
-          const personalizationQuery = new URLSearchParams();
-          personalizationQuery.set('agentId', resolvedAgent.baseAgentId);
-          if (normalizedReferenceId) {
-            personalizationQuery.set('workspaceId', normalizedReferenceId);
-          }
-          const personalizationUrl = appendRemoteAccessDeviceId(
-            `${remoteAccessApiUrl}/chats/home-personalization?${personalizationQuery.toString()}`,
-            resolvedAgent.deviceId
+          const personalizationScopeId = buildHomePersonalizationScopeId(
+            isDefaultWorkspace ? null : normalizedReferenceId
+          );
+          const personalizationUrl = remoteRuntimeClient.url(
+            RuntimeApiEndpoint.GET_WORKSPACE_HOME_PERSONALIZATION,
+            { workspaceId: apiWorkspaceId },
+            {
+              query: {
+                agentId: resolvedAgent.baseAgentId,
+                scopeId: personalizationScopeId,
+                ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
+              },
+            }
           );
           try {
             const response = await fetchWithRetry(
@@ -186,8 +231,7 @@ export function useMobileChatLandingFeed(props: any) {
               );
             }
 
-            const rawData = await response.json().catch(() => null);
-            const data = decryptResponseData(rawData);
+            const data = await parseRemoteJsonResponse(response).catch(() => null);
             return (
               parseHomePersonalizationPayload(data?.personalization) ??
               parseHomePersonalizationPayload(data) ??
@@ -198,14 +242,38 @@ export function useMobileChatLandingFeed(props: any) {
           }
         };
 
-        const query = new URLSearchParams();
-        query.set('agentId', resolvedAgent.baseAgentId);
-        if (normalizedReferenceId) {
-          query.set('workspaceId', normalizedReferenceId);
+        if (isDefaultWorkspace) {
+          if (applyCachedFeed()) {
+            return;
+          }
+          const personalization = await fetchHomePersonalization();
+          const isStaleDefaultRequest =
+            chatLandingFeedRequestIdRef.current !== requestId ||
+            selectedChatLandingAgentIdRef.current !== normalizedAgentId ||
+            selectedWorkspaceIdRef.current !== defaultWorkspaceId;
+          if (isStaleDefaultRequest) {
+            return;
+          }
+          chatLandingFeedCache.set(requestFeedKey, {
+            personalization,
+            taskItems: [],
+            useWorkspaceTaskRailOnly: false,
+          });
+          chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
+          setChatLandingPersonalization(personalization);
+          setChatLandingFeedTaskItems([]);
+          setChatLandingUseWorkspaceTaskRailOnly(false);
+          return;
         }
-        const feedUrl = appendRemoteAccessDeviceId(
-          `${remoteAccessApiUrl}/chats/rail-feed?${query.toString()}`,
-          resolvedAgent.deviceId
+        const feedUrl = remoteRuntimeClient.url(
+          RuntimeApiEndpoint.GET_WORKSPACE_RAIL_FEED,
+          { workspaceId: apiWorkspaceId },
+          {
+            query: {
+              agentId: resolvedAgent.baseAgentId,
+              ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
+            },
+          }
         );
         const [response, primaryPersonalization] = await Promise.all([
           fetchWithRetry(
@@ -245,8 +313,7 @@ export function useMobileChatLandingFeed(props: any) {
           return;
         }
 
-        const rawData = await response.json();
-        const data = decryptResponseData(rawData);
+        const data = await parseRemoteJsonResponse(response);
         const mergedPrimaryPersonalization = mergeHomePersonalizations(
           data?.personalization ?? null,
           primaryPersonalization
@@ -300,7 +367,6 @@ export function useMobileChatLandingFeed(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      appendRemoteAccessDeviceId,
       buildAuthHeaders,
       chatLandingFeedRequestIdRef,
       chatLandingLastResolvedFeedKeyRef,
@@ -310,10 +376,12 @@ export function useMobileChatLandingFeed(props: any) {
       getRemoteSessionErrorReason,
       handleAccountDeleted,
       hasSession,
+      hasActiveRemoteSessionContext,
       homePersonalizationSessionId,
       isEncryptionKeyMismatchError,
+      parseRemoteJsonResponse,
       refreshAccessTokenSafely,
-      remoteAccessApiUrl,
+      remoteRuntimeClient,
       remoteCredentialResetReasons,
       resetRemoteAccessCredentials,
       resolveAgentTarget,

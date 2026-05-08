@@ -1,6 +1,8 @@
 import { AppState, Platform } from 'react-native';
 import { useMemo } from 'react';
 
+import { inferSigningAlgorithm } from '../config/mobileAppConstants';
+
 export function buildMobileWebViewBridgeScript(params: any): string {
   const {
     currentAccessToken,
@@ -46,6 +48,15 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface = surfaceMode === 'remote-control';
+  const normalizedSigningKeysToRestore =
+    signingKeysToRestore && signingKeysToRestore.publicKeyBase64
+      ? {
+          ...signingKeysToRestore,
+          algorithm:
+            signingKeysToRestore.algorithm ??
+            inferSigningAlgorithm(signingKeysToRestore.publicKeyBase64),
+        }
+      : signingKeysToRestore;
 
   return `
 (function () {
@@ -336,6 +347,45 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-ready-error', error);
     }
 
+    // Forward early page/runtime failures back to React Native so startup stalls
+    // can be diagnosed from the mobile logs instead of leaving the shell spinner opaque.
+    try {
+      if (!window.__AGLIT_MOBILE_ERROR_FORWARDING_INSTALLED__) {
+        window.__AGLIT_MOBILE_ERROR_FORWARDING_INSTALLED__ = true;
+        window.addEventListener('error', function(event) {
+          if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+            window.ReactNativeWebView.postMessage(
+              JSON.stringify({
+                type: 'webViewRuntimeError',
+                message: event && event.message ? String(event.message) : 'unknown_error',
+                filename: event && event.filename ? String(event.filename) : null,
+                lineno: event && typeof event.lineno === 'number' ? event.lineno : null,
+                colno: event && typeof event.colno === 'number' ? event.colno : null
+              })
+            );
+          }
+        });
+        window.addEventListener('unhandledrejection', function(event) {
+          var reason =
+            typeof event.reason === 'string'
+              ? event.reason
+              : event.reason && typeof event.reason === 'object' && 'message' in event.reason
+                ? String(event.reason.message)
+                : String(event.reason);
+          if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+            window.ReactNativeWebView.postMessage(
+              JSON.stringify({
+                type: 'webViewUnhandledRejection',
+                reason: reason
+              })
+            );
+          }
+        });
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-error-forwarding-error', error);
+    }
+
     try {
       let viewport = document.querySelector('meta[name=\"viewport\"]');
       if (!viewport) {
@@ -375,6 +425,23 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-disable-zoom-error', error);
+    }
+
+    try {
+      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            type: 'mobileBridgeApplied',
+            surfaceMode: ${JSON.stringify(surfaceMode)},
+            hasRemoteSessionId: Boolean(window.__AGLIT_RESTORED_REMOTE_SESSION_ID__),
+            hasRemoteSessionToken: Boolean(window.__AGLIT_REMOTE_SESSION_TOKEN__),
+            hasSigningBridge: typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function',
+            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__)
+          })
+        );
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-applied-signal-error', error);
     }
 
     // iOS WKWebView sometimes fails to reflow vh/vw on rotation inside a WebView.
@@ -499,6 +566,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   // Listen for auth required events from the WebView app and forward to native
   if (!window.__aglitAuthEventListenerInstalled) {
     window.__aglitAuthEventListenerInstalled = true;
+    window.addEventListener('remoteChatReady', function(event) {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        var payload = event && event.detail && typeof event.detail === 'object'
+          ? event.detail
+          : { type: 'REMOTE_CHAT_READY' };
+        if (!payload.type) {
+          payload.type = 'REMOTE_CHAT_READY';
+        }
+        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+      }
+    });
     window.addEventListener('remoteSessionAuthRequired', function(event) {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify({

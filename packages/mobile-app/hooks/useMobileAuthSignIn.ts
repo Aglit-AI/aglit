@@ -30,7 +30,7 @@ const isLocalApiBaseUrl = (value: string): boolean => {
 
 const createDevApiNetworkError = (apiBaseUrl: string, surfaceLabel: string): Error => {
   const message = isLocalApiBaseUrl(apiBaseUrl)
-    ? `${surfaceLabel} could not reach the dev API at ${apiBaseUrl}. On a physical device, set EXPO_PUBLIC_API_BASE_URL_${Platform.OS.toUpperCase()} and EXPO_PUBLIC_CHAT_HOST_URL_${Platform.OS.toUpperCase()} to your Mac's LAN IP instead of localhost.`
+    ? `${surfaceLabel} could not reach the dev API at ${apiBaseUrl}. On a physical device, set EXPO_PUBLIC_API_BASE_URL_${Platform.OS.toUpperCase()} and EXPO_PUBLIC_REMOTE_ACCESS_API_URL_${Platform.OS.toUpperCase()} to your Mac's LAN IP instead of localhost.`
     : `${surfaceLabel} could not reach ${apiBaseUrl}.`;
   return new Error(message);
 };

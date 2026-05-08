@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { InteractionManager, type ImageSourcePropType } from 'react-native';
+import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 import type { ChatLandingAglitOption } from '../types/mobileApp';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
 import type { RemoteDesktopDevice } from '../remote-access/deviceSessionSelection';
@@ -36,12 +38,11 @@ const resolveChatLandingWorkspaceLogoUri = (
   }
 
   const trimmedRootAgentId = typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
-  const iconPath = `${remoteAccessApiUrl}/system/package-resources/references/${encodeURIComponent(
-    option.id
-  )}/icon`;
-  const iconUrl = trimmedRootAgentId
-    ? `${iconPath}?agentId=${encodeURIComponent(trimmedRootAgentId)}`
-    : iconPath;
+  const iconPath = buildWorkspaceReferenceIconPath(option.id, {
+    ...(trimmedRootAgentId ? { agentId: trimmedRootAgentId } : {}),
+  });
+  const remoteAccessOrigin = remoteAccessApiUrl.replace(/\/remote-access\/api\/?$/i, '');
+  const iconUrl = `${remoteAccessOrigin}${iconPath}`;
 
   return appendRemoteAccessDeviceId(iconUrl, activeRemoteDeviceId);
 };
@@ -81,6 +82,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   const setShowChatLandingAglitPicker = useChatLandingPickerStateStore(
     state => state.setShowChatLandingAglitPicker
   );
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const setChatLandingPickerTab = useChatLandingPickerStateStore(
     state => state.setChatLandingPickerTab
   );
@@ -172,6 +174,9 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
           subtitle: option.primaryLabel ?? option.label,
           kind: option.kind,
           logoSource: (() => {
+            if (showAnywhereAccessDialog) {
+              return null;
+            }
             const uri = resolveChatLandingWorkspaceLogoUri(
               option,
               remoteAccessApiUrl,
@@ -197,6 +202,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       remoteAccessApiUrl,
       rootAgentId,
       resolveChatLandingWorkspaceLogoUri,
+      showAnywhereAccessDialog,
     ]
   );
   const chatLandingTopBarLogoUri = useMemo(
@@ -218,6 +224,9 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     ]
   );
   const chatLandingTopBarLogoSource = useMemo<ImageSourcePropType>(() => {
+    if (showAnywhereAccessDialog) {
+      return require('../assets/icon-trimmed.png');
+    }
     if (!chatLandingTopBarLogoUri) {
       return require('../assets/icon-trimmed.png');
     }
@@ -225,7 +234,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       uri: chatLandingTopBarLogoUri,
       headers: chatLandingPreviewImageHeaders,
     };
-  }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogoUri]);
+  }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogoUri, showAnywhereAccessDialog]);
   const handleSelectChatLandingAglit = useCallback(
     (id: string) => {
       const option = chatLandingAglitOptions.find((candidate: any) => candidate.id === id);

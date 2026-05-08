@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
-import { CHAT_HOST_URL } from '../config/mobileRuntimeConfig';
+import { REMOTE_SURFACE_HOST_URL } from '../config/mobileRuntimeConfig';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
 type CachedChatHtmlEntry = {
@@ -89,7 +89,7 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
 };
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
-  return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
+  return `${REMOTE_SURFACE_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
 };
 
 const buildChatTargetCacheKey = (
@@ -141,7 +141,7 @@ const buildRemoteSurfaceUrl = (
   if (!basePath) {
     return null;
   }
-  const url = new URL(basePath, CHAT_HOST_URL);
+  const url = new URL(basePath, REMOTE_SURFACE_HOST_URL);
   if (!url.searchParams.has('client')) {
     url.searchParams.set('client', 'mobile');
   }

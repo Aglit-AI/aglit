@@ -1,7 +1,21 @@
 import { useCallback } from 'react';
 
+import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as SecureStore from 'expo-secure-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
+
+type RemoteSessionReuseResult =
+  | { ok: true }
+  | {
+      ok: false;
+      requiresTwoFactor: boolean;
+      reason:
+        | 'invalid_device'
+        | 'request_failed'
+        | 'unauthenticated'
+        | 'two_factor_required'
+        | 'missing_session_fields';
+    };
 
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
@@ -40,6 +54,21 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
   } = props;
   const setDeletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
     state => state.setDeletingRemoteDeviceIds
+  );
+  const getRemoteRuntimeBaseUrl = useCallback((): string => {
+    try {
+      return new URL(remoteAccessApiUrl).origin;
+    } catch {
+      return String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/i, '');
+    }
+  }, [remoteAccessApiUrl]);
+  const remoteRuntimeClient = useCallback(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: getRemoteRuntimeBaseUrl(),
+        context: 'remote',
+      }),
+    [getRemoteRuntimeBaseUrl]
   );
 
   const deleteRemoteDevice = useCallback(
@@ -124,10 +153,14 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
   );
 
   const tryReuseServerSessionForDevice = useCallback(
-    async (deviceId: string): Promise<boolean> => {
+    async (deviceId: string): Promise<RemoteSessionReuseResult> => {
       const trimmedDeviceId = deviceId.trim();
       if (!trimmedDeviceId) {
-        return false;
+        return {
+          ok: false,
+          requiresTwoFactor: false,
+          reason: 'invalid_device',
+        };
       }
 
       try {
@@ -151,23 +184,53 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           headers['X-Aglit-Remote-Session'] = targetDeviceToken;
         }
 
-        const authUrl = `${remoteAccessApiUrl}/chats/auth?deviceId=${encodeURIComponent(trimmedDeviceId)}`;
-        const response = await fetch(authUrl, {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-        });
+        const response = await fetch(
+          remoteRuntimeClient().url(
+            RuntimeApiEndpoint.CHECK_AUTH,
+            {},
+            {
+              query: { deviceId: trimmedDeviceId },
+            }
+          ),
+          {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+          }
+        );
         if (!response.ok) {
-          return false;
+          return {
+            ok: false,
+            requiresTwoFactor: response.status === 401 || response.status === 403,
+            reason: 'request_failed',
+          };
         }
 
         const payload = await response.json().catch(() => null);
         applyChallengeTargetFromPayload(payload, 'tryReuseServerSessionForDevice');
+        if (payload?.requiresTwoFactor === true) {
+          return {
+            ok: false,
+            requiresTwoFactor: true,
+            reason: 'two_factor_required',
+          };
+        }
         const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
         const sessionToken =
           typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
-        if (!payload?.authenticated || !sessionId || !sessionToken) {
-          return false;
+        if (!payload?.authenticated) {
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'unauthenticated',
+          };
+        }
+        if (!sessionId || !sessionToken) {
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'missing_session_fields',
+          };
         }
 
         const existing = remoteSessionByDeviceRef.current[trimmedDeviceId];
@@ -215,13 +278,17 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
 
         pinnedRemoteDeviceIdRef.current = trimmedDeviceId;
         applyRemoteSessionForDevice(trimmedDeviceId);
-        return true;
+        return { ok: true };
       } catch (error) {
         console.warn('[remote-access] Failed to reuse server session for device', {
           deviceId: trimmedDeviceId,
           error,
         });
-        return false;
+        return {
+          ok: false,
+          requiresTwoFactor: false,
+          reason: 'request_failed',
+        };
       }
     },
     [
@@ -235,10 +302,11 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       encryptionKeysStorageKey,
       encryptionKeysRef,
       generateNonce,
+      getRemoteRuntimeBaseUrl,
       getSigningHeaders,
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
-      remoteAccessApiUrl,
+      remoteRuntimeClient,
       remoteSessionByDeviceRef,
       remoteSessionIdRef,
       remoteSessionIdStorageKey,

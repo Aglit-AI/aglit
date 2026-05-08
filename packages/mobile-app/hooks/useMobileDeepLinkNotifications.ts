@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
+import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import {
   parseFacebookOAuthDeepLink,
@@ -19,7 +20,6 @@ import {
 } from '../config/mobileRuntimeConfig';
 import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '../crypto';
 import { parseDeepLink } from '../links/mobileDeepLinks';
-import { buildCanonicalRemoteDeviceViewPath } from '../lib/mobileRemoteRoutes';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 
@@ -41,7 +41,7 @@ export function useMobileDeepLinkNotifications(props: any) {
     rootAgentId,
     rootAgentName,
     logAppEvent,
-    setActiveChat,
+    queueActiveChat,
     defaultTextChatMode,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
@@ -67,9 +67,14 @@ export function useMobileDeepLinkNotifications(props: any) {
     signingKeysRef,
     signingKeysStorageKey,
     inferSigningAlgorithm,
+    openRemoteOverlaySurface,
   } = props;
   const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
+  const remoteAccessRootUrl = String(remoteAccessApiUrl || '').replace(
+    /\/remote-access\/api\/?$/,
+    ''
+  );
 
   const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
   const linkingListenerRef = useRef<{ remove: () => void } | null>(null);
@@ -94,14 +99,7 @@ export function useMobileDeepLinkNotifications(props: any) {
           target_type: 'remote-surface',
           surface: target.surface,
         });
-        setActiveChat({
-          agentId: rootAgentId,
-          title: target.surface === 'computer' ? 'Desktop' : 'Terminal',
-          surface: target.surface,
-          deviceId: target.deviceId,
-          urlPath: buildCanonicalRemoteDeviceViewPath(target.deviceId, target.surface),
-          reloadNonce: `${target.surface}-${target.deviceId}-${Date.now()}`,
-        });
+        void openRemoteOverlaySurface(target.surface, target.deviceId);
         return;
       }
       if (target.type === 'session') {
@@ -110,7 +108,7 @@ export function useMobileDeepLinkNotifications(props: any) {
           return;
         }
         logAppEvent('deep_link_opened', { target_type: 'session' });
-        setActiveChat({
+        queueActiveChat({
           agentId: target.agentId,
           title: 'Session',
           sessionId: target.sessionId,
@@ -137,7 +135,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         target_type: 'agent',
         chat_mode: resolvedMode === 'voice' || resolvedMode === 'speak' ? 'voice' : 'text',
       });
-      setActiveChat({
+      queueActiveChat({
         agentId,
         title: resolveAgentTitle(agentId),
         mode: resolvedMode,
@@ -148,11 +146,12 @@ export function useMobileDeepLinkNotifications(props: any) {
       activeRemoteDeviceIdRef,
       defaultTextChatMode,
       logAppEvent,
+      queueActiveChat,
       resolveAgentTitle,
       rootAgentId,
-      setActiveChat,
       setShowAccountDrawer,
       setShowNavDrawer,
+      openRemoteOverlaySurface,
     ]
   );
 
@@ -708,6 +707,10 @@ export function useMobileDeepLinkNotifications(props: any) {
 
               const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
               const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
+              const remoteRuntimeClient = createRuntimeApiClient({
+                baseUrl: remoteAccessRootUrl,
+                context: 'remote',
+              });
               const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
               const withFallbackAuthHeaders = (headers: Record<string, string>) => {
                 if (!headers.Authorization) {
@@ -718,9 +721,12 @@ export function useMobileDeepLinkNotifications(props: any) {
                 }
                 return headers;
               };
-              const approvalUrl = appendRemoteAccessDeviceId(
-                `${remoteAccessApiUrl}/agents/${encodeURIComponent(resolvedAgent.baseAgentId)}/tools/execute`,
-                resolvedAgent.deviceId
+              const approvalUrl = remoteRuntimeClient.url(
+                RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
+                { agentId: resolvedAgent.baseAgentId },
+                {
+                  query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
+                }
               );
               const approvalPayload = {
                 params: {
@@ -746,9 +752,14 @@ export function useMobileDeepLinkNotifications(props: any) {
               });
 
               if (apiResponse.ok && actionIdentifier === 'approve_all' && sessionId) {
-                const agentModeUrl = appendRemoteAccessDeviceId(
-                  `${remoteAccessApiUrl}/chats/${encodeURIComponent(sessionId)}/agent-mode`,
-                  resolvedAgent.deviceId
+                const agentModeUrl = remoteRuntimeClient.url(
+                  RuntimeApiEndpoint.UPDATE_AGENT_MODE,
+                  { sessionId },
+                  {
+                    query: resolvedAgent.deviceId
+                      ? { deviceId: resolvedAgent.deviceId }
+                      : undefined,
+                  }
                 );
                 const agentModePayload = {
                   agentId: resolvedAgent.baseAgentId,
@@ -870,14 +881,13 @@ export function useMobileDeepLinkNotifications(props: any) {
     };
   }, [
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
     buildSignedRequest,
     decryptNotificationPayload,
     encryptionKeysRef,
     encryptionKeysStorageKey,
     handleDeepLink,
     inferSigningAlgorithm,
-    remoteAccessApiUrl,
+    remoteAccessRootUrl,
     remoteSessionTokenRef,
     remoteSessionTokenStorageKey,
     resolveAgentTarget,

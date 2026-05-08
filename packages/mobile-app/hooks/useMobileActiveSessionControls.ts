@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
+import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import type { TypedTFunction } from '../i18n';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
@@ -81,6 +82,21 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     state => state.setDrawerState
   );
   const [isEmergencyKillInFlight, setIsEmergencyKillInFlight] = useState(false);
+  const remoteRuntimeBaseUrl = useMemo(() => {
+    try {
+      return new URL(String(remoteAccessApiUrl || '')).origin;
+    } catch {
+      return String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/i, '');
+    }
+  }, [remoteAccessApiUrl]);
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteRuntimeBaseUrl,
+        context: 'remote',
+      }),
+    [remoteRuntimeBaseUrl]
+  );
 
   const pendingApprovals = useMemo(() => {
     const approvals: Array<{
@@ -115,9 +131,7 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     try {
       const sessionEntries = Array.from(activeSessions.entries());
       const cancelPromises = sessionEntries.map(async ([sessionId]) => {
-        const stopUrl = appendRemoteAccessDeviceId(
-          `${remoteAccessApiUrl}/chats/${encodeURIComponent(sessionId)}/stop`
-        );
+        const stopUrl = remoteRuntimeClient.url(RuntimeApiEndpoint.STOP_CHAT, { sessionId });
         await fetch(stopUrl, {
           method: 'POST',
           headers: buildAuthHeaders(),
@@ -140,12 +154,11 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     }
   }, [
     activeSessions,
-    appendRemoteAccessDeviceId,
     buildAuthHeaders,
     chatFetchLimit,
     loadChats,
     logAppEvent,
-    remoteAccessApiUrl,
+    remoteRuntimeClient,
     setIsStoppingAll,
     setShowStopAllConfirm,
   ]);
@@ -160,7 +173,7 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
 
     try {
       const killUrl = appendRemoteAccessDeviceId(
-        `${remoteAccessApiUrl}/system/emergency-kill-switch`
+        remoteRuntimeClient.url(RuntimeApiEndpoint.TRIGGER_EMERGENCY_KILL_SWITCH, {})
       );
       const requestPayload = {
         trigger: 'mobile_emergency_kill_switch',
@@ -234,7 +247,7 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     isEmergencyKillInFlight,
     logAppEvent,
     refreshAccessTokenSafely,
-    remoteAccessApiUrl,
+    remoteRuntimeClient,
     setIsEmergencyKillInFlight,
     t,
   ]);

@@ -1,15 +1,13 @@
 import { useCallback, useMemo } from 'react';
-import {
-  RuntimeApiEndpoint,
-  buildRuntimeApiUrl,
-  buildRuntimeApiUrlFromInput,
-} from '@aglit-ai/types';
+import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 export function useMobileAgentsAndChats(props: any) {
   const {
     hasSession,
+    hasActiveRemoteSessionContext,
     chatFetchLimit,
     chatFetchLimitDefault,
     builderAgentIds,
@@ -66,6 +64,14 @@ export function useMobileAgentsAndChats(props: any) {
     () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
     [remoteAccessApiUrl]
   );
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteAccessRootUrl,
+        context: 'remote',
+      }),
+    [remoteAccessRootUrl]
+  );
   const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
     state => state.selectedWorkspaceId
   );
@@ -73,22 +79,16 @@ export function useMobileAgentsAndChats(props: any) {
     (
       endpoint: typeof RuntimeApiEndpoint.LIST_CHATS,
       query: Record<string, string | number | boolean | null | undefined>
-    ) =>
-      buildRuntimeApiUrl(endpoint, {}, { baseUrl: remoteAccessRootUrl, query, context: 'remote' }),
-    [remoteAccessRootUrl]
+    ) => remoteRuntimeClient.url(endpoint, {}, { query }),
+    [remoteRuntimeClient]
   );
   const buildRemoteRuntimeUrlFromInput = useCallback(
     (
       endpoint: typeof RuntimeApiEndpoint.LIST_AGENTS,
       input: { workspaceId: string },
       query: Record<string, string | number | boolean | null | undefined>
-    ) =>
-      buildRuntimeApiUrlFromInput(endpoint, input, {
-        baseUrl: remoteAccessRootUrl,
-        query,
-        context: 'remote',
-      }),
-    [remoteAccessRootUrl]
+    ) => remoteRuntimeClient.urlFromInput(endpoint, input, { query }),
+    [remoteRuntimeClient]
   );
   const resolveAgentListWorkspaceId = useCallback(() => {
     const reservedDefaultId =
@@ -112,15 +112,19 @@ export function useMobileAgentsAndChats(props: any) {
     return resolvedWorkspaceId || 'personal';
   }, [defaultWorkspaceId, selectedWorkspaceId, selectedWorkspaceIdRef, selectedRemoteWorkspaceId]);
   const fetchRemoteRuntime = useCallback(
-    (url: string) =>
-      fetch(url, {
+    (url: string) => {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...buildAuthHeaders({}),
+      };
+      delete headers['x-aglit-request-nonce'];
+      delete headers['x-aglit-request-signature'];
+      return fetch(url, {
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders({}),
-        },
+        headers,
         credentials: 'include',
-      }),
+      });
+    },
     [buildAuthHeaders]
   );
 
@@ -128,6 +132,13 @@ export function useMobileAgentsAndChats(props: any) {
     if (!hasSession) {
       setAgentsPage(0);
       setAgents([]);
+      return;
+    }
+    if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
+      return;
+    }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      setAgentsLoading(false);
       return;
     }
 
@@ -295,14 +306,22 @@ export function useMobileAgentsAndChats(props: any) {
       setAgents(filteredAgents);
       setAgentsPage(0);
     } catch (error) {
-      console.error('Failed to load agents', error);
-      console.warn('[loadAgents] catch details', {
-        activeDeviceId: activeRemoteDeviceIdRef.current,
-        message: error instanceof Error ? error.message : String(error),
-        body: (error as any)?.body ?? null,
-      });
-      applyChallengeTargetFromPayload((error as any)?.body, 'loadAgents');
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
+      if (requiresSetup) {
+        console.warn('[loadAgents] setup required', {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+          message: error instanceof Error ? error.message : String(error),
+          body: (error as any)?.body ?? null,
+        });
+      } else {
+        console.error('Failed to load agents', error);
+        console.warn('[loadAgents] catch details', {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+          message: error instanceof Error ? error.message : String(error),
+          body: (error as any)?.body ?? null,
+        });
+      }
+      applyChallengeTargetFromPayload((error as any)?.body, 'loadAgents');
       const reason = getRemoteSessionErrorReason(error);
       const needsKeyReset =
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
@@ -357,6 +376,7 @@ export function useMobileAgentsAndChats(props: any) {
     getRemoteSessionErrorReason,
     handleAccountDeleted,
     hasSession,
+    hasActiveRemoteSessionContext,
     buildRemoteRuntimeUrl,
     fetchRemoteRuntime,
     isEncryptionKeyMismatchError,
@@ -388,6 +408,9 @@ export function useMobileAgentsAndChats(props: any) {
         chatFetchInFlightRef.current = false;
         return;
       }
+      if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
+        return;
+      }
 
       const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
       const incremental = options.incremental === true;
@@ -398,6 +421,12 @@ export function useMobileAgentsAndChats(props: any) {
         incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
 
       if (chatFetchInFlightRef.current) {
+        return;
+      }
+      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+        setChatsLoading(false);
+        setIsLoadingMoreChats(false);
+        chatFetchInFlightRef.current = false;
         return;
       }
 
@@ -728,13 +757,23 @@ export function useMobileAgentsAndChats(props: any) {
           total_count: totalCount,
         });
       } catch (error) {
-        console.error('Failed to load chats', error);
-        console.warn('[loadChats] catch details', {
-          activeDeviceId: activeRemoteDeviceIdRef.current,
-          incremental,
-          message: error instanceof Error ? error.message : String(error),
-          body: (error as any)?.body ?? null,
-        });
+        const requiresSetup = isRemoteSessionSetupRequiredError(error);
+        if (requiresSetup) {
+          console.warn('[loadChats] setup required', {
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            incremental,
+            message: error instanceof Error ? error.message : String(error),
+            body: (error as any)?.body ?? null,
+          });
+        } else {
+          console.error('Failed to load chats', error);
+          console.warn('[loadChats] catch details', {
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            incremental,
+            message: error instanceof Error ? error.message : String(error),
+            body: (error as any)?.body ?? null,
+          });
+        }
         logAppEvent('chat_list_load_failed', {
           fetch_limit: effectiveLimit,
           incremental,
@@ -742,7 +781,6 @@ export function useMobileAgentsAndChats(props: any) {
           error_name: error instanceof Error ? error.name : 'unknown',
         });
         applyChallengeTargetFromPayload((error as any)?.body, 'loadChats');
-        const requiresSetup = isRemoteSessionSetupRequiredError(error);
         const reason = getRemoteSessionErrorReason(error);
         const needsKeyReset =
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
@@ -813,6 +851,7 @@ export function useMobileAgentsAndChats(props: any) {
       getRemoteSessionErrorReason,
       handleAccountDeleted,
       hasSession,
+      hasActiveRemoteSessionContext,
       hasOpenChatTarget,
       hasStoredRemoteSessionForDevice,
       buildRemoteRuntimeUrl,

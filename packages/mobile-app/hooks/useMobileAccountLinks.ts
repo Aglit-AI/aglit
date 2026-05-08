@@ -12,12 +12,12 @@ type UseMobileAccountLinksProps = {
   rootAgentName: string;
   logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
   setInfoModal: (value: { title: string; url: string } | null) => void;
-  chatHostUrl: string;
+  appHostUrl: string;
   userEmail: string | null;
 };
 
 export function useMobileAccountLinks(props: UseMobileAccountLinksProps) {
-  const { agents, rootAgentId, rootAgentName, logAppEvent, setInfoModal, chatHostUrl, userEmail } =
+  const { agents, rootAgentId, rootAgentName, logAppEvent, setInfoModal, appHostUrl, userEmail } =
     props;
   const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
     state => state.setDrawerState
@@ -61,17 +61,17 @@ export function useMobileAccountLinks(props: UseMobileAccountLinksProps) {
     logAppEvent('policy_opened', { policy_type: 'privacy' });
     setInfoModal({
       title: 'Privacy Policy',
-      url: `${chatHostUrl}/privacy?client=mobile`,
+      url: `${appHostUrl}/privacy?client=mobile`,
     });
-  }, [chatHostUrl, logAppEvent, setInfoModal]);
+  }, [appHostUrl, logAppEvent, setInfoModal]);
 
   const handleTermsPress = useCallback(() => {
     logAppEvent('policy_opened', { policy_type: 'terms' });
     setInfoModal({
       title: 'Terms of Service',
-      url: `${chatHostUrl}/terms?client=mobile`,
+      url: `${appHostUrl}/terms?client=mobile`,
     });
-  }, [chatHostUrl, logAppEvent, setInfoModal]);
+  }, [appHostUrl, logAppEvent, setInfoModal]);
 
   const handleSocialLinkPress = useCallback(
     (key: string, url: string) => {

@@ -1,0 +1,642 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { AppState, Platform } from 'react-native';
+
+import * as SecureStore from 'expo-secure-store';
+
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
+
+export function useMobileBootstrapAndWebViewRuntime(props) {
+  const {
+    mountedChatTarget,
+    userEmail,
+    accessTokenVersion,
+    chatWebViewRef,
+    accessTokenRef,
+    publicSessionIdRef,
+    remoteSessionIdRef,
+    remoteSessionTokenRef,
+    clientInstanceIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    hadValidSessionRef,
+    remoteSessionByDeviceRef,
+    activeRemoteDeviceIdRef,
+    oauthProviderRef,
+    refreshTokenRef,
+    refreshInFlightRef,
+    webViewAuthVersionRef,
+    webViewUserEmailRef,
+    sharedKeychainModule,
+    inferSigningAlgorithm,
+    deriveAESKey,
+    arrayBufferToBase64,
+    generateNonce,
+    clearRefreshTimer,
+    refreshAccessToken,
+    setUserEmail,
+    setRemoteSessionByDevice,
+    setActiveRemoteDeviceId,
+    setHasSession,
+    setAuthError,
+    setIsRestoringSession,
+    setWebViewReloadKey,
+    setAppLifecycleState,
+    setChatReady,
+    refreshTokenStorageKey,
+    userEmailStorageKey,
+    oauthProviderStorageKey,
+    csrfTokenStorageKey,
+    remoteSessionTokenStorageKey,
+    remoteSessionIdStorageKey,
+    remoteSessionMapStorageKey,
+    activeRemoteDeviceStorageKey,
+    clientInstanceStorageKey,
+    signingKeysStorageKey,
+    encryptionKeysStorageKey,
+    csrfTokenRef,
+    apiBaseUrl,
+  } = props;
+  const didBootstrapRef = useRef(false);
+  const syncMountedWebViewBridgeStateRef = useRef(() => false);
+  const syncMountedWebViewBridgeState = useCallback(
+    reason => {
+      if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
+        return false;
+      }
+      const accessToken = accessTokenRef.current || '';
+      const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : '';
+      const signingKeys = signingKeysRef.current;
+      const normalizedSigningKeys =
+        signingKeys && signingKeys.publicKeyBase64
+          ? {
+              ...signingKeys,
+              algorithm:
+                signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64),
+            }
+          : null;
+      const encryptionKeys = encryptionKeysRef.current;
+      const aesKeyBase64 = derivedAesKeyRef.current
+        ? arrayBufferToBase64(derivedAesKeyRef.current)
+        : null;
+      const mobileAppState = AppState.currentState;
+      const runtimeUpdateScript = `
+(function () {
+  try {
+    var accessToken = ${JSON.stringify(accessToken)};
+    if (accessToken && accessToken.length > 0) {
+      var rawAccessToken = accessToken.startsWith('Bearer ') ? accessToken.slice(7) : accessToken;
+      window.__AGLIT_REMOTE_USER_TOKEN__ = rawAccessToken;
+      document.cookie =
+        'aglit_access_token=' + encodeURIComponent(rawAccessToken) + '; path=/; SameSite=Lax';
+    }
+    var userEmail = ${JSON.stringify(normalizedEmail)};
+    if (userEmail && userEmail.length > 0) {
+      window.__AGLIT_REMOTE_USER_EMAIL__ = userEmail;
+      try {
+        window.localStorage.setItem('aglit.remoteUser.email', userEmail);
+      } catch (error) {
+      }
+    }
+    var remoteSessionId = ${JSON.stringify(remoteSessionIdRef.current)};
+    if (remoteSessionId) {
+      window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+    }
+    var remoteSessionToken = ${JSON.stringify(remoteSessionTokenRef.current)};
+    if (remoteSessionToken) {
+      window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+    }
+    var remoteClientId = ${JSON.stringify(clientInstanceIdRef.current)};
+    if (remoteClientId) {
+      window.__AGLIT_REMOTE_CLIENT_ID__ = remoteClientId;
+    }
+    var signingKeys = ${JSON.stringify(normalizedSigningKeys)};
+    if (signingKeys) {
+      window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
+    }
+    var aesKeyBase64 = ${JSON.stringify(aesKeyBase64)};
+    var encryptionKeys = ${JSON.stringify(encryptionKeys)};
+    if (
+      aesKeyBase64 ||
+      (encryptionKeys &&
+        typeof encryptionKeys.privateKeyBase64 === 'string' &&
+        encryptionKeys.privateKeyBase64.length > 0 &&
+        typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
+        encryptionKeys.serverPublicKeyBase64.length > 0)
+    ) {
+      window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
+        aesKeyBase64: aesKeyBase64 || undefined,
+        privateKeyBase64:
+          encryptionKeys && encryptionKeys.privateKeyBase64
+            ? encryptionKeys.privateKeyBase64
+            : undefined,
+        serverPublicKeyBase64:
+          encryptionKeys && encryptionKeys.serverPublicKeyBase64
+            ? encryptionKeys.serverPublicKeyBase64
+            : undefined,
+        publicKeyBase64:
+          encryptionKeys && encryptionKeys.publicKeyBase64
+            ? encryptionKeys.publicKeyBase64
+            : undefined,
+      };
+    }
+    var mobileAppState = ${JSON.stringify(mobileAppState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+          detail: { reason: ${JSON.stringify(reason)} },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: ${JSON.stringify(reason)}
+          },
+        })
+      );
+    }
+  } catch (error) {
+    console.warn('aglit-mobile-runtime-sync-error', error);
+  }
+})();
+true;
+      `;
+      chatWebViewRef.current.injectJavaScript(runtimeUpdateScript);
+      return true;
+    },
+    [
+      accessTokenRef,
+      arrayBufferToBase64,
+      chatWebViewRef,
+      clientInstanceIdRef,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      inferSigningAlgorithm,
+      mountedChatTarget,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+      signingKeysRef,
+      userEmail,
+    ]
+  );
+  const syncMountedWebViewAppState = useCallback(
+    (nextState, reason) => {
+      if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
+        return false;
+      }
+      const runtimeUpdateScript = `
+(function () {
+  try {
+    var mobileAppState = ${JSON.stringify(nextState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: ${JSON.stringify(reason)}
+          },
+        })
+      );
+    }
+  } catch (error) {
+    console.warn('aglit-mobile-app-state-sync-error', error);
+  }
+})();
+true;
+      `;
+      chatWebViewRef.current.injectJavaScript(runtimeUpdateScript);
+      return true;
+    },
+    [chatWebViewRef, mountedChatTarget]
+  );
+  useEffect(() => {
+    syncMountedWebViewBridgeStateRef.current = syncMountedWebViewBridgeState;
+  }, [syncMountedWebViewBridgeState]);
+  useEffect(() => {
+    if (!mountedChatTarget) {
+      return;
+    }
+    if (!accessTokenRef.current) {
+      return;
+    }
+    if (webViewAuthVersionRef.current === accessTokenVersion) {
+      return;
+    }
+    webViewAuthVersionRef.current = accessTokenVersion;
+    if (!syncMountedWebViewBridgeState('access-token-updated')) {
+      setWebViewReloadKey(prev => prev + 1);
+    }
+  }, [
+    accessTokenRef,
+    accessTokenVersion,
+    mountedChatTarget,
+    setWebViewReloadKey,
+    syncMountedWebViewBridgeState,
+    webViewAuthVersionRef,
+  ]);
+  useEffect(() => {
+    if (!mountedChatTarget) {
+      return;
+    }
+    const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : null;
+    if (!normalizedEmail) {
+      return;
+    }
+    if (webViewUserEmailRef.current === normalizedEmail) {
+      return;
+    }
+    webViewUserEmailRef.current = normalizedEmail;
+    if (!syncMountedWebViewBridgeState('user-email-updated')) {
+      setWebViewReloadKey(prev => prev + 1);
+    }
+  }, [
+    mountedChatTarget,
+    setWebViewReloadKey,
+    syncMountedWebViewBridgeState,
+    userEmail,
+    webViewUserEmailRef,
+  ]);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      return undefined;
+    }
+    const subscription = AppState.addEventListener('change', nextState => {
+      setAppLifecycleState(nextState);
+      if (nextState !== 'active') {
+        setChatReady(false);
+      }
+      void syncMountedWebViewAppState(nextState, 'app-state-change');
+    });
+    return () => subscription.remove();
+  }, [setAppLifecycleState, setChatReady, syncMountedWebViewAppState]);
+  useEffect(() => {
+    if (didBootstrapRef.current) {
+      return () => {
+        clearRefreshTimer();
+      };
+    }
+    didBootstrapRef.current = true;
+    const bootstrap = async () => {
+      try {
+        const storedRefreshToken = await SecureStore.getItemAsync(refreshTokenStorageKey);
+        const storedEmail = await SecureStore.getItemAsync(userEmailStorageKey);
+        const storedProvider = await SecureStore.getItemAsync(oauthProviderStorageKey);
+        const storedPublicSessionId = await SecureStore.getItemAsync('aglit_public_session_id');
+        const storedCsrfToken = await SecureStore.getItemAsync(csrfTokenStorageKey);
+        const storedRemoteSessionToken = await SecureStore.getItemAsync(
+          remoteSessionTokenStorageKey
+        );
+        const storedRemoteSessionId = await SecureStore.getItemAsync(remoteSessionIdStorageKey);
+        const storedSessionMap = await SecureStore.getItemAsync(remoteSessionMapStorageKey);
+        const storedActiveDeviceId = await SecureStore.getItemAsync(activeRemoteDeviceStorageKey);
+        const storedClientInstanceId = await SecureStore.getItemAsync(clientInstanceStorageKey);
+        if (storedEmail && !userEmail) {
+          setUserEmail(storedEmail);
+        }
+        if (
+          storedProvider === 'google' ||
+          storedProvider === 'apple' ||
+          storedProvider === 'facebook' ||
+          storedProvider === 'x' ||
+          storedProvider === 'email'
+        ) {
+          oauthProviderRef.current = storedProvider;
+        }
+        if (storedCsrfToken && !csrfTokenRef.current) {
+          csrfTokenRef.current = storedCsrfToken;
+        }
+        if (
+          storedPublicSessionId &&
+          storedPublicSessionId.trim().length > 0 &&
+          !publicSessionIdRef.current
+        ) {
+          publicSessionIdRef.current = storedPublicSessionId.trim();
+        }
+        if (storedSessionMap) {
+          try {
+            const parsed = JSON.parse(storedSessionMap);
+            if (parsed && typeof parsed === 'object') {
+              remoteSessionByDeviceRef.current = parsed;
+              setRemoteSessionByDevice(remoteSessionByDeviceRef.current);
+            }
+          } catch (parseError) {
+            console.warn('[auth] Failed to parse stored remote session map:', parseError);
+          }
+        }
+        const normalizedStoredActiveDeviceId =
+          storedActiveDeviceId && storedActiveDeviceId.trim().length > 0
+            ? storedActiveDeviceId.trim()
+            : null;
+        if (normalizedStoredActiveDeviceId && normalizedStoredActiveDeviceId !== 'legacy') {
+          activeRemoteDeviceIdRef.current = normalizedStoredActiveDeviceId;
+          setActiveRemoteDeviceId(activeRemoteDeviceIdRef.current);
+        }
+        const activeSession =
+          activeRemoteDeviceIdRef.current &&
+          remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
+            ? remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
+            : null;
+        const activeServerPublicKey =
+          activeSession?.serverPublicKey && typeof activeSession.serverPublicKey === 'string'
+            ? activeSession.serverPublicKey
+            : null;
+        if (activeSession?.sessionToken && activeSession.sessionId) {
+          remoteSessionTokenRef.current = activeSession.sessionToken;
+          remoteSessionIdRef.current = activeSession.sessionId;
+          if (
+            !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-active-remote-session')
+          ) {
+            setWebViewReloadKey(prev => prev + 1);
+          }
+        } else if (storedRemoteSessionToken && !remoteSessionTokenRef.current) {
+          remoteSessionTokenRef.current = storedRemoteSessionToken;
+          if (
+            !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
+          ) {
+            setWebViewReloadKey(prev => prev + 1);
+          }
+        }
+        if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
+          clientInstanceIdRef.current = storedClientInstanceId.trim();
+        } else if (!clientInstanceIdRef.current) {
+          const newClientId = generateNonce();
+          clientInstanceIdRef.current = newClientId;
+          void SecureStore.setItemAsync(clientInstanceStorageKey, newClientId).catch(() => {});
+        }
+        const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
+        if (storedSigningKeys) {
+          try {
+            const parsed = JSON.parse(storedSigningKeys);
+            if (parsed.privateKeyBase64 && parsed.publicKeyBase64) {
+              const algorithm =
+                parsed.algorithm === 'RSA-SHA256'
+                  ? 'RSA-SHA256'
+                  : parsed.algorithm === 'Ed25519'
+                    ? 'Ed25519'
+                    : inferSigningAlgorithm(parsed.publicKeyBase64);
+              signingKeysRef.current = {
+                privateKeyBase64: parsed.privateKeyBase64,
+                publicKeyBase64: parsed.publicKeyBase64,
+                algorithm,
+              };
+              console.log('[auth] Restored device signing keys from storage');
+              if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-signing-keys')) {
+                setWebViewReloadKey(prev => prev + 1);
+              }
+            }
+          } catch (parseError) {
+            console.warn('[auth] Failed to parse stored signing keys:', parseError);
+          }
+        }
+        const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
+        if (storedEncryptionKeys) {
+          try {
+            const parsed = JSON.parse(storedEncryptionKeys);
+            if (parsed.privateKeyBase64 && parsed.publicKeyBase64 && parsed.serverPublicKeyBase64) {
+              encryptionKeysRef.current = {
+                privateKeyBase64: parsed.privateKeyBase64,
+                publicKeyBase64: parsed.publicKeyBase64,
+                serverPublicKeyBase64: parsed.serverPublicKeyBase64,
+              };
+              derivedAesKeyRef.current = deriveAESKey(
+                parsed.privateKeyBase64,
+                parsed.serverPublicKeyBase64
+              );
+              console.log('[auth] Restored device encryption keys from storage');
+              hadValidSessionRef.current = true;
+              if (sharedKeychainModule) {
+                void sharedKeychainModule
+                  .storeEncryptionKey(parsed.privateKeyBase64)
+                  .catch(err =>
+                    console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
+                  );
+              }
+              if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-encryption-keys')) {
+                setWebViewReloadKey(prev => prev + 1);
+              }
+            }
+          } catch (parseError) {
+            console.warn('[auth] Failed to parse stored encryption keys:', parseError);
+          }
+        }
+        if (
+          activeServerPublicKey &&
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current.serverPublicKeyBase64 !== activeServerPublicKey
+        ) {
+          encryptionKeysRef.current = {
+            ...encryptionKeysRef.current,
+            serverPublicKeyBase64: activeServerPublicKey,
+          };
+          derivedAesKeyRef.current = deriveAESKey(
+            encryptionKeysRef.current.privateKeyBase64,
+            activeServerPublicKey
+          );
+          void SecureStore.setItemAsync(
+            encryptionKeysStorageKey,
+            JSON.stringify(encryptionKeysRef.current)
+          ).catch(() => {});
+          if (!syncMountedWebViewBridgeStateRef.current('bootstrap-refresh-server-public-key')) {
+            setWebViewReloadKey(prev => prev + 1);
+          }
+        }
+        if (!remoteSessionIdRef.current && storedRemoteSessionId) {
+          remoteSessionIdRef.current = storedRemoteSessionId;
+          console.log('[auth] Restored remote session ID from legacy storage');
+        }
+        const canRestoreCookieBackedSession =
+          Boolean(publicSessionIdRef.current) && Boolean(storedCsrfToken);
+        if (storedRefreshToken) {
+          refreshTokenRef.current = storedRefreshToken;
+          setHasSession(true);
+          setAuthError(null);
+          setIsRestoringSession(true);
+          await refreshAccessToken();
+        } else if (canRestoreCookieBackedSession) {
+          const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+          const sessionId = publicSessionIdRef.current;
+          const csrfToken = csrfTokenRef.current;
+          const cookieHeaders = {};
+          if (sessionId) {
+            const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
+            if (csrfToken) {
+              cookieParts.push(`aglit_csrf_token=${encodeURIComponent(csrfToken)}`);
+              cookieHeaders['X-AGLIT-CSRF'] = csrfToken;
+            }
+            cookieHeaders.Cookie = cookieParts.join('; ');
+          }
+          try {
+            const response = await publicApiClient.request(
+              '/users/me/session-transfer',
+              {},
+              {
+                headers: cookieHeaders,
+                credentials: 'omit',
+              }
+            );
+            if (!response.ok) {
+              const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
+              if (isExplicitlyInvalidSession) {
+                console.warn(
+                  `[auth] Stored cookie-backed session was rejected by /users/me/session-transfer (${response.status}), clearing it`
+                );
+                publicSessionIdRef.current = null;
+                csrfTokenRef.current = null;
+                await SecureStore.deleteItemAsync('aglit_public_session_id');
+                await SecureStore.deleteItemAsync(csrfTokenStorageKey);
+                setHasSession(false);
+                setIsRestoringSession(false);
+                return;
+              }
+              console.warn(
+                `[auth] Cookie-backed session probe returned ${response.status}; preserving existing session state`
+              );
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+              return;
+            }
+            const payload = await response.json().catch(() => null);
+            const recoveredSessionId =
+              typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+                ? payload.sessionId.trim()
+                : null;
+            const recoveredCsrfToken =
+              typeof payload?.csrfToken === 'string' && payload.csrfToken.trim().length > 0
+                ? payload.csrfToken.trim()
+                : null;
+            if (recoveredSessionId) {
+              publicSessionIdRef.current = recoveredSessionId;
+              await SecureStore.setItemAsync('aglit_public_session_id', recoveredSessionId);
+            }
+            if (recoveredCsrfToken) {
+              csrfTokenRef.current = recoveredCsrfToken;
+              await SecureStore.setItemAsync(csrfTokenStorageKey, recoveredCsrfToken);
+            }
+            setHasSession(true);
+            setAuthError(null);
+            setIsRestoringSession(false);
+            console.log('[auth] Restored validated cookie-backed session via /me/session-transfer');
+          } catch (error) {
+            console.warn(
+              '[auth] Cookie-backed session probe failed locally; preserving existing session state:',
+              error
+            );
+            setHasSession(true);
+            setAuthError(null);
+            setIsRestoringSession(false);
+          }
+        } else {
+          const hasRecoverableLocalSessionState = () =>
+            Boolean(
+              hadValidSessionRef.current ||
+              remoteSessionTokenRef.current ||
+              remoteSessionIdRef.current ||
+              signingKeysRef.current?.privateKeyBase64 ||
+              encryptionKeysRef.current?.privateKeyBase64
+            );
+          try {
+            const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+            const response = await publicApiClient.request('/users/me', {});
+            if (response.ok) {
+              const payload = await response.json().catch(() => null);
+              const recoveredEmail =
+                typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
+                  ? payload.user.email.trim().toLowerCase()
+                  : null;
+              if (recoveredEmail) {
+                setUserEmail(recoveredEmail);
+                await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
+              }
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+              console.log('[auth] Restored cookie-backed session via /users/me bootstrap probe');
+            } else {
+              if (hasRecoverableLocalSessionState()) {
+                console.warn(
+                  `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state`
+                );
+                setHasSession(true);
+                setAuthError(null);
+                setIsRestoringSession(false);
+                return;
+              }
+              setHasSession(false);
+              setIsRestoringSession(false);
+            }
+          } catch (error) {
+            console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
+            if (hasRecoverableLocalSessionState()) {
+              console.warn(
+                '[auth] Preserving locally restored remote session state after bootstrap probe failure'
+              );
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+              return;
+            }
+            setHasSession(false);
+            setIsRestoringSession(false);
+          }
+        }
+      } catch (error) {
+        console.warn('Failed to bootstrap auth tokens', error);
+        setHasSession(false);
+        setIsRestoringSession(false);
+      }
+    };
+    void bootstrap();
+    return () => {
+      clearRefreshTimer();
+    };
+  }, [
+    activeRemoteDeviceIdRef,
+    clearRefreshTimer,
+    clientInstanceIdRef,
+    clientInstanceStorageKey,
+    csrfTokenRef,
+    csrfTokenStorageKey,
+    deriveAESKey,
+    derivedAesKeyRef,
+    encryptionKeysRef,
+    encryptionKeysStorageKey,
+    generateNonce,
+    hadValidSessionRef,
+    inferSigningAlgorithm,
+    oauthProviderRef,
+    oauthProviderStorageKey,
+    publicSessionIdRef,
+    refreshAccessToken,
+    refreshTokenRef,
+    refreshTokenStorageKey,
+    remoteSessionByDeviceRef,
+    remoteSessionIdRef,
+    remoteSessionIdStorageKey,
+    remoteSessionMapStorageKey,
+    remoteSessionTokenRef,
+    remoteSessionTokenStorageKey,
+    setActiveRemoteDeviceId,
+    setAuthError,
+    setHasSession,
+    setIsRestoringSession,
+    setRemoteSessionByDevice,
+    setUserEmail,
+    setWebViewReloadKey,
+    sharedKeychainModule,
+    signingKeysRef,
+    signingKeysStorageKey,
+    activeRemoteDeviceStorageKey,
+    apiBaseUrl,
+    userEmailStorageKey,
+  ]);
+  useEffect(
+    () => () => {
+      refreshInFlightRef.current = null;
+    },
+    [refreshInFlightRef]
+  );
+}

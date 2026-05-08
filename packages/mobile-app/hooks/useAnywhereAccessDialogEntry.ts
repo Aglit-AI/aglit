@@ -69,7 +69,11 @@ export function useAnywhereAccessDialogEntry(props: any) {
         return preferred;
       }
       if (Array.isArray(availableDevices) && availableDevices.length > 0) {
-        return availableDevices[0]?.deviceId ?? null;
+        const fallbackDeviceId =
+          availableDevices
+            .map(device => (typeof device?.deviceId === 'string' ? device.deviceId.trim() : ''))
+            .find(deviceId => deviceId.length > 0 && deviceId !== 'legacy') ?? '';
+        return fallbackDeviceId || null;
       }
       return null;
     },
@@ -270,22 +274,6 @@ export function useAnywhereAccessDialogEntry(props: any) {
       suppressAutoTwoFactorDialogRef.current = false;
     }
   }, [needsRemoteAuthRepair, needsSetupDialog, suppressAutoTwoFactorDialogRef]);
-
-  useEffect(() => {
-    if (!useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
-      return;
-    }
-    if (needsSetupDialog || needsRemoteAuthRepair) {
-      return;
-    }
-    setShowAnywhereAccessDialog(false);
-    openedAnywhereAccessDialogRef.current = false;
-  }, [
-    needsRemoteAuthRepair,
-    needsSetupDialog,
-    openedAnywhereAccessDialogRef,
-    setShowAnywhereAccessDialog,
-  ]);
 
   useEffect(() => {
     if (!hasSession || selectedMainSection !== 'chat' || remoteDevicesCount > 0) {

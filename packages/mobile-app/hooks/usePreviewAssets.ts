@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 
-import { CHAT_HOST_URL } from '../config/mobileRuntimeConfig';
+import { REMOTE_SURFACE_HOST_URL } from '../config/mobileRuntimeConfig';
 import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '../crypto';
 import {
   isProtectedSessionAssetUrl,
@@ -51,7 +51,7 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
 
       try {
         const resolvedUrl = resolveRemoteProtectedAssetUrl(normalized) ?? normalized;
-        const parsed = new URL(resolvedUrl, CHAT_HOST_URL);
+        const parsed = new URL(resolvedUrl, REMOTE_SURFACE_HOST_URL);
 
         const nextSearchParams = new URLSearchParams();
         const agentId =
@@ -112,7 +112,7 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
 
       const previewUrlWithDevice = (() => {
         try {
-          const parsed = new URL(previewUrl, CHAT_HOST_URL);
+          const parsed = new URL(previewUrl, REMOTE_SURFACE_HOST_URL);
           if (parsed.searchParams.has('deviceId')) {
             return parsed.toString();
           }

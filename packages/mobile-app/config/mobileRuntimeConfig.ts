@@ -93,18 +93,14 @@ const forceLocalhostForAndroidDev = (value: string): string => {
 };
 
 const RAW_API_BASE_URL = resolvePlatformEnv('API_BASE_URL', 'https://app.aglit.ai/api');
-const RAW_CHAT_HOST_URL = resolvePlatformEnv('CHAT_HOST_URL') || undefined;
+const RAW_REMOTE_ACCESS_API_URL = resolvePlatformEnv('REMOTE_ACCESS_API_URL') || undefined;
 
 let resolvedApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
-let resolvedChatHostUrl = RAW_CHAT_HOST_URL
-  ? normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_CHAT_HOST_URL))
-  : 'https://app.aglit.ai';
-if (!RAW_CHAT_HOST_URL) {
-  try {
-    resolvedChatHostUrl = new URL(resolvedApiBaseUrl).origin;
-  } catch (error) {
-    console.warn('[config] Failed to derive CHAT_HOST_URL from API_BASE_URL:', error);
-  }
+let resolvedAppHostUrl = 'https://app.aglit.ai';
+try {
+  resolvedAppHostUrl = new URL(resolvedApiBaseUrl).origin;
+} catch (error) {
+  console.warn('[config] Failed to derive APP_HOST_URL from API_BASE_URL:', error);
 }
 
 const shouldForceAndroidLocalhost =
@@ -112,25 +108,46 @@ const shouldForceAndroidLocalhost =
   process.env.AGLIT_ANDROID_FORCE_LOCALHOST === '1';
 if (Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
   resolvedApiBaseUrl = forceLocalhostForAndroidDev(resolvedApiBaseUrl);
-  resolvedChatHostUrl = forceLocalhostForAndroidDev(resolvedChatHostUrl);
+  resolvedAppHostUrl = forceLocalhostForAndroidDev(resolvedAppHostUrl);
 }
 resolvedApiBaseUrl = stripTrailingSlashes(resolvedApiBaseUrl);
-resolvedChatHostUrl = stripTrailingSlashes(resolvedChatHostUrl);
+resolvedAppHostUrl = stripTrailingSlashes(resolvedAppHostUrl);
 
 export const API_BASE_URL = resolvedApiBaseUrl;
-export const CHAT_HOST_URL = resolvedChatHostUrl;
+export const APP_HOST_URL = resolvedAppHostUrl;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
-const resolvePublicApiOrigin = (apiBaseUrl: string, chatHostUrl: string): string => {
+const resolvePublicApiOrigin = (apiBaseUrl: string, appHostUrl: string): string => {
   try {
     return new URL(apiBaseUrl).origin.replace(/\/+$/, '');
   } catch {
-    return chatHostUrl.replace(/\/+$/, '');
+    return appHostUrl.replace(/\/+$/, '');
   }
 };
-export const REMOTE_ACCESS_API_URL = `${resolvePublicApiOrigin(
+const resolveRemoteAccessApiUrl = (
+  rawRemoteAccessApiUrl: string | undefined,
+  apiBaseUrl: string,
+  appHostUrl: string
+): string => {
+  if (rawRemoteAccessApiUrl && rawRemoteAccessApiUrl.trim().length > 0) {
+    return stripTrailingSlashes(
+      normalizeDevLoopbackHost(normalizeLocalhostForAndroid(rawRemoteAccessApiUrl.trim()))
+    );
+  }
+  return `${resolvePublicApiOrigin(apiBaseUrl, appHostUrl)}/remote-access/api`;
+};
+
+export const REMOTE_ACCESS_API_URL = resolveRemoteAccessApiUrl(
+  RAW_REMOTE_ACCESS_API_URL,
   API_BASE_URL,
-  CHAT_HOST_URL
-)}/remote-access/api`;
+  APP_HOST_URL
+);
+export const REMOTE_SURFACE_HOST_URL = (() => {
+  try {
+    return new URL(REMOTE_ACCESS_API_URL).origin.replace(/\/+$/, '');
+  } catch {
+    return APP_HOST_URL;
+  }
+})();
 
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
@@ -179,7 +196,7 @@ export const X_OAUTH_REDIRECT_URI = resolvePlatformEnv(
 );
 
 export const getMobileWebAppUrl = (): string => {
-  const base = CHAT_HOST_URL.replace(/\/$/, '');
+  const base = REMOTE_SURFACE_HOST_URL.replace(/\/$/, '');
   const url = new URL(`${base}/`);
   url.searchParams.set('embed', 'mobile');
   url.searchParams.set('client', 'mobile');

@@ -198,13 +198,6 @@ const buildMobileWorkspaceBrandingPersonalization = (
         imageGenProvider: 'workspace-branding',
         source: 'generated',
         toolName: 'workspace_branding',
-        prompt:
-          firstNonEmptyString(
-            typeof selectedChatLandingAglit.label === 'string'
-              ? `${selectedChatLandingAglit.label} workspace background`
-              : undefined,
-            typeof background?.sourceUrl === 'string' ? background.sourceUrl : undefined
-          ) ?? 'Workspace background',
       },
     ],
   };

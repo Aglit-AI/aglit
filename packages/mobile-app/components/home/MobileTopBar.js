@@ -1,0 +1,84 @@
+import { Image, Text, TouchableOpacity, View } from 'react-native';
+
+import { ChevronDown, Menu, UserCircle2 } from 'lucide-react-native';
+
+export function MobileTopBar({
+  styles,
+  badgeTitle,
+  badgeSubtitle,
+  currentComputerName,
+  logoSource,
+  logoUsesWorkspaceIcon,
+  isRestoringSession,
+  onOpenNav,
+  onOpenWorkspacePicker,
+  onOpenAccount,
+  accountAccessibilityLabel,
+}) {
+  const formatMiddleTruncatedComputerName = value => {
+    const trimmed = value?.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (/^[a-f0-9]{12,}$/i.test(trimmed)) {
+      return null;
+    }
+    const maxChars = 18;
+    if (trimmed.length <= maxChars) {
+      return trimmed;
+    }
+    const separator = '...';
+    const headCount = Math.ceil((maxChars - separator.length) / 2);
+    const tailCount = Math.floor((maxChars - separator.length) / 2);
+    return `${trimmed.slice(0, headCount)}${separator}${trimmed.slice(trimmed.length - tailCount)}`;
+  };
+  const topBarComputerName = formatMiddleTruncatedComputerName(currentComputerName);
+  return (
+    <View style={styles.topBar}>
+      <TouchableOpacity
+        style={styles.menuTrigger}
+        onPress={onOpenNav}
+        accessibilityRole="button"
+        accessibilityLabel="Open navigation menu"
+      >
+        <Menu size={22} color="#e2e8f0" strokeWidth={2.2} />
+      </TouchableOpacity>
+      <View style={styles.topBarBrandWrapper}>
+        <TouchableOpacity
+          style={styles.topBarAglitSelector}
+          onPress={onOpenWorkspacePicker}
+          activeOpacity={0.88}
+          accessibilityRole="button"
+          accessibilityLabel="Select computer and workspace"
+        >
+          <Image
+            source={logoSource}
+            style={[
+              styles.topBarAglitSelectorLogo,
+              logoUsesWorkspaceIcon ? styles.topBarAglitSelectorLogoImage : null,
+            ]}
+            resizeMode="contain"
+          />
+          <View style={styles.topBarAglitSelectorText}>
+            <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
+              {topBarComputerName || badgeTitle}
+            </Text>
+            <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
+              {badgeSubtitle}
+            </Text>
+          </View>
+          <ChevronDown size={15} color="#7dd3fc" strokeWidth={2.2} />
+        </TouchableOpacity>
+      </View>
+      <TouchableOpacity
+        style={[styles.accountTrigger, isRestoringSession && styles.menuTriggerDisabled]}
+        onPress={onOpenAccount}
+        disabled={isRestoringSession}
+        accessibilityRole="button"
+        accessibilityLabel={accountAccessibilityLabel}
+      >
+        <UserCircle2 size={22} color="#e2e8f0" strokeWidth={2.2} />
+      </TouchableOpacity>
+    </View>
+  );
+}

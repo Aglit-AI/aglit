@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
+import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { decideConnectFlowWithoutSessionPayload } from './anywhereAccessDecision';
 import {
   CONNECTION_LOST,
@@ -23,6 +24,75 @@ const STALE_TWO_FACTOR_CHALLENGE_REASONS = new Set([
   'challenge_revoked',
   'already_verified',
 ]);
+
+const getRemoteRuntimeBaseUrl = (): string => {
+  try {
+    return new URL(REMOTE_ACCESS_API_URL).origin;
+  } catch {
+    return REMOTE_ACCESS_API_URL.replace(/\/remote-access\/api\/?$/i, '');
+  }
+};
+
+const getRemoteRuntimeClient = () =>
+  createRuntimeApiClient({
+    baseUrl: getRemoteRuntimeBaseUrl(),
+    context: 'remote',
+  });
+
+const requestRemoteAuthStatus = async (
+  targetDeviceId: string | null,
+  options?: {
+    headers?: Record<string, string>;
+    query?: Record<string, string | number | boolean | null | undefined>;
+    credentials?: 'omit' | 'same-origin' | 'include';
+    signal?: AbortSignal;
+  }
+): Promise<Response> =>
+  fetch(
+    getRemoteRuntimeClient().url(
+      RuntimeApiEndpoint.CHECK_AUTH,
+      {},
+      {
+        query: {
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          ...(options?.query ?? {}),
+        },
+      }
+    ),
+    {
+      method: 'GET',
+      headers: options?.headers,
+      credentials: options?.credentials ?? 'include',
+      signal: options?.signal,
+    }
+  );
+
+const requestRemoteAuthenticate = async (
+  targetDeviceId: string | null,
+  options: {
+    headers?: Record<string, string>;
+    body?: unknown;
+    credentials?: 'omit' | 'same-origin' | 'include';
+  }
+): Promise<Response> =>
+  fetch(
+    getRemoteRuntimeClient().url(
+      RuntimeApiEndpoint.AUTHENTICATE,
+      {},
+      {
+        query: targetDeviceId ? { deviceId: targetDeviceId } : undefined,
+      }
+    ),
+    {
+      method: 'POST',
+      headers: {
+        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers ?? {}),
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      credentials: options.credentials ?? 'include',
+    }
+  );
 
 function getTwoFactorFailureReason(payload: any, responseStatus: number): string {
   const raw =
@@ -72,6 +142,7 @@ export function useAnywhereAccessVerification(props: any) {
     runtime,
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget,
+    resumePendingChatTargetAfterAuth,
   } = props;
   const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
@@ -166,18 +237,21 @@ export function useAnywhereAccessVerification(props: any) {
       setTwoFactorCode('');
       setTwoFactorError(null);
       twoFactorTargetDeviceIdRef.current = null;
-      if (!hasOpenChatTarget) {
+      const resumedPendingChatTarget = resumePendingChatTargetAfterAuth?.() === true;
+      if (hasOpenChatTarget || resumedPendingChatTarget) {
         setWebViewReloadKey((prev: number) => prev + 1);
       }
       logAppEvent('two_factor_completed', {
         flow: twoFactorFlowRef.current,
         had_challenge: Boolean(twoFactorChallenge),
         had_open_chat_target: hasOpenChatTarget,
+        resumed_pending_chat_target: resumedPendingChatTarget,
       });
-      if (hasOpenChatTarget) {
+      if (hasOpenChatTarget || resumedPendingChatTarget) {
         console.log('[2FA] Skipping home reload after completion because chat is already opening', {
           source,
           activeRemoteDeviceId: resolvedDeviceId ?? activeRemoteDeviceIdRef.current,
+          resumedPendingChatTarget,
         });
         return;
       }
@@ -219,6 +293,7 @@ export function useAnywhereAccessVerification(props: any) {
       twoFactorFlowRef,
       twoFactorTargetDeviceIdRef,
       pinnedRemoteDeviceIdRef,
+      resumePendingChatTargetAfterAuth,
       suppressAutoTwoFactorDialogRef,
       hasOpenChatTarget,
     ]
@@ -253,10 +328,10 @@ export function useAnywhereAccessVerification(props: any) {
 
   const retryChallengeProbeAfterCredentialReset = useCallback(
     async (
-      authUrl: string,
       headers: Record<string, string>,
       targetDeviceId: string | null,
-      source: string
+      source: string,
+      query?: Record<string, string | number | boolean | null | undefined>
     ): Promise<{ ok: true; payload: any } | { ok: false; handled: boolean }> => {
       const didReset = resetRemoteAccessCredentials?.(source) === true;
       if (!didReset) {
@@ -271,10 +346,10 @@ export function useAnywhereAccessVerification(props: any) {
       const retryHeaders = { ...headers };
       delete retryHeaders['X-Aglit-Remote-Session'];
 
-      const retryResponse = await fetch(authUrl, {
-        method: 'GET',
+      const retryResponse = await requestRemoteAuthStatus(targetDeviceId, {
         headers: retryHeaders,
         credentials: 'include',
+        query,
       });
 
       if (!retryResponse.ok) {
@@ -297,6 +372,7 @@ export function useAnywhereAccessVerification(props: any) {
     [
       applyChallengeTargetFromPayload,
       handleExpiredSession,
+      requestRemoteAuthStatus,
       resetRemoteAccessCredentials,
       setTwoFactorError,
     ]
@@ -321,9 +397,6 @@ export function useAnywhereAccessVerification(props: any) {
         ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
         : 'Ed25519';
       const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys : generateECDHKeyPair();
-      const authUrl = targetDeviceId
-        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
-        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
       const body = {
         deviceLabel,
         clientInstanceId,
@@ -352,11 +425,10 @@ export function useAnywhereAccessVerification(props: any) {
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const response = await fetch(authUrl, {
-        method: 'POST',
+      const response = await requestRemoteAuthenticate(targetDeviceId, {
         headers,
+        body,
         credentials: 'omit',
-        body: JSON.stringify(body),
       });
       const payload = await response.json().catch(() => null);
 
@@ -496,11 +568,18 @@ export function useAnywhereAccessVerification(props: any) {
     });
 
     try {
-      const fetchWithTimeout = async (url: string, init: RequestInit) => {
+      const requestRemoteAuthStatusWithTimeout = async (
+        requestTargetDeviceId: string | null,
+        init: {
+          headers?: Record<string, string>;
+          query?: Record<string, string | number | boolean | null | undefined>;
+          credentials?: 'omit' | 'same-origin' | 'include';
+        }
+      ) => {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
         try {
-          return await fetch(url, {
+          return await requestRemoteAuthStatus(requestTargetDeviceId, {
             ...init,
             signal: controller.signal,
           });
@@ -537,14 +616,10 @@ export function useAnywhereAccessVerification(props: any) {
         twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
       }
       const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
-      const authUrl = targetDeviceId
-        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
-        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
       console.log('[2FA] Challenge request target resolved', {
         challengeDeviceId,
         fallbackTargetDeviceId,
         targetDeviceId,
-        authUrl,
         flow: twoFactorFlowRef.current,
       });
 
@@ -576,22 +651,19 @@ export function useAnywhereAccessVerification(props: any) {
         };
         delete (resetHeaders as any)['X-Aglit-Remote-Session'];
 
-        const resetUrl = new URL(authUrl);
-        resetUrl.searchParams.set('resetChallenge', '1');
-
-        const resetResponse = await fetchWithTimeout(resetUrl.toString(), {
-          method: 'GET',
+        const resetResponse = await requestRemoteAuthStatusWithTimeout(targetDeviceId ?? null, {
           headers: resetHeaders,
+          query: { resetChallenge: '1' },
           credentials: 'include',
         });
 
         if (!resetResponse.ok) {
           if (resetResponse.status === 401) {
             const retried = await retryChallengeProbeAfterCredentialReset(
-              resetUrl.toString(),
               resetHeaders,
               targetDeviceId ?? null,
-              'requestTwoFactorChallengeReset'
+              'requestTwoFactorChallengeReset',
+              { resetChallenge: '1' }
             );
             if (retried.ok) {
               const resetPayload = retried.payload;
@@ -646,8 +718,7 @@ export function useAnywhereAccessVerification(props: any) {
         return false;
       };
 
-      const response = await fetchWithTimeout(authUrl, {
-        method: 'GET',
+      const response = await requestRemoteAuthStatusWithTimeout(targetDeviceId ?? null, {
         headers,
         credentials: 'include',
       });
@@ -656,7 +727,6 @@ export function useAnywhereAccessVerification(props: any) {
       if (!response.ok) {
         if (response.status === 401) {
           const retried = await retryChallengeProbeAfterCredentialReset(
-            authUrl,
             headers,
             targetDeviceId ?? null,
             'requestTwoFactorChallenge'
@@ -845,6 +915,12 @@ export function useAnywhereAccessVerification(props: any) {
 
         const serverSessionId =
           typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+        const serverSessionToken =
+          typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
+        const payloadServerPublicKey =
+          typeof payload?.serverEncryptionPublicKey === 'string'
+            ? payload.serverEncryptionPublicKey.trim()
+            : '';
         const activeSessionId =
           typeof remoteSessionIdRef.current === 'string' ? remoteSessionIdRef.current.trim() : '';
         const activeSessionToken =
@@ -858,6 +934,88 @@ export function useAnywhereAccessVerification(props: any) {
           linkedTargetSession?.sessionId && linkedTargetSession?.sessionToken
         );
         const hasReusableActiveSession = Boolean(activeSessionId && activeSessionToken);
+        const hasServerSessionPayload = Boolean(serverSessionId && serverSessionToken);
+
+        if (payload?.requiresTwoFactor === false && hasServerSessionPayload) {
+          remoteSessionIdRef.current = serverSessionId;
+          remoteSessionTokenRef.current = serverSessionToken;
+
+          const targetSessionRecord = targetDeviceId
+            ? remoteSessionByDeviceRef.current[targetDeviceId]
+            : null;
+          const resolvedServerPublicKey =
+            payloadServerPublicKey ||
+            targetSessionRecord?.serverPublicKey ||
+            encryptionKeysRef.current?.serverPublicKeyBase64 ||
+            '';
+
+          if (targetDeviceId) {
+            persistRemoteSessionMap({
+              ...remoteSessionByDeviceRef.current,
+              [targetDeviceId]: {
+                sessionId: serverSessionId,
+                sessionToken: serverSessionToken,
+                serverPublicKey: resolvedServerPublicKey || undefined,
+              },
+            });
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+          }
+
+          const persistTasks: Array<Promise<void>> = [
+            SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, serverSessionId),
+            SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, serverSessionToken),
+          ];
+
+          if (payloadServerPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+            encryptionKeysRef.current = {
+              ...encryptionKeysRef.current,
+              serverPublicKeyBase64: payloadServerPublicKey,
+            };
+            derivedAesKeyRef.current = deriveAESKey(
+              encryptionKeysRef.current.privateKeyBase64,
+              payloadServerPublicKey
+            );
+            persistTasks.push(
+              SecureStore.setItemAsync(
+                ENCRYPTION_KEYS_STORAGE_KEY,
+                JSON.stringify(encryptionKeysRef.current)
+              )
+            );
+          }
+
+          await Promise.all(persistTasks).catch(error =>
+            console.warn('[2FA] Failed to persist authenticated connect-flow session payload', {
+              targetDeviceId,
+              error,
+            })
+          );
+
+          const hasUsableLocalKeys = Boolean(
+            signingKeysRef.current?.privateKeyBase64 &&
+            encryptionKeysRef.current?.privateKeyBase64 &&
+            encryptionKeysRef.current?.publicKeyBase64 &&
+            encryptionKeysRef.current?.serverPublicKeyBase64
+          );
+          if (!hasUsableLocalKeys) {
+            const bootstrapped = await bootstrapRemoteSessionKeys(
+              targetDeviceId ?? null,
+              'request-challenge:connect-flow payload session'
+            );
+            if (!bootstrapped) {
+              console.warn(
+                '[2FA] Authenticated connect-flow response had session payload but no usable local encryption context'
+              );
+              setTwoFactorError(
+                'Secure desktop session could not be restored. Please request a new verification code.'
+              );
+              return;
+            }
+          }
+
+          handleAnywhereAccessComplete('request-challenge:connect-flow payload session');
+          return;
+        }
 
         if (payload?.requiresTwoFactor === false && !serverSessionId) {
           console.warn('[2FA] Authenticated response missing session payload', {
@@ -1103,9 +1261,6 @@ export function useAnywhereAccessVerification(props: any) {
         ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
         : 'Ed25519';
       const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys : generateECDHKeyPair();
-      const authUrl = targetDeviceId
-        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
-        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
       const body = {
         challengeId: twoFactorChallenge.challengeId,
         code: twoFactorCode.trim(),
@@ -1116,15 +1271,14 @@ export function useAnywhereAccessVerification(props: any) {
         encryptionPublicKey: encryptionKeys.publicKeyBase64,
       };
 
-      const response = await fetch(authUrl, {
-        method: 'POST',
+      const response = await requestRemoteAuthenticate(targetDeviceId, {
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
           ...buildAuthHeaders(body),
         },
+        body,
         credentials: 'include',
-        body: JSON.stringify(body),
       });
 
       const responseClone = response.clone();

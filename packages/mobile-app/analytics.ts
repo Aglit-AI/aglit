@@ -1,5 +1,11 @@
 import type { FirebaseAnalyticsTypes } from '@react-native-firebase/analytics';
 import { Platform } from 'react-native';
+import {
+  getAnalytics,
+  logEvent as logFirebaseAnalyticsEvent,
+  setAnalyticsCollectionEnabled,
+  setDefaultEventParameters,
+} from '@react-native-firebase/analytics';
 
 export type MobileAnalyticsParamValue = string | number | boolean | null | undefined;
 export type MobileAnalyticsParams = Record<string, MobileAnalyticsParamValue>;
@@ -85,16 +91,24 @@ const getAnalyticsModule = async (): Promise<FirebaseAnalyticsTypes.Module | nul
 
   if (!analyticsModulePromise) {
     analyticsModulePromise = Promise.resolve()
-      .then(() => {
-        const mod = require('@react-native-firebase/analytics') as {
-          default?: (() => FirebaseAnalyticsTypes.Module) | undefined;
-        };
-        const factory = mod?.default;
-        if (typeof factory !== 'function') {
-          console.warn('[analytics] Firebase analytics factory is unavailable');
-          return null;
+      .then(async () => {
+        try {
+          return getAnalytics() as FirebaseAnalyticsTypes.Module;
+        } catch (modularError) {
+          const mod = require('@react-native-firebase/analytics') as {
+            default?: (() => FirebaseAnalyticsTypes.Module) | undefined;
+          };
+          const factory = mod?.default;
+          if (typeof factory !== 'function') {
+            console.warn('[analytics] Firebase analytics factory is unavailable');
+            return null;
+          }
+          console.warn(
+            '[analytics] Falling back to namespaced Firebase analytics instance',
+            modularError
+          );
+          return factory();
         }
-        return factory();
       })
       .catch(error => {
         console.warn('[analytics] Failed to load Firebase analytics module', error);
@@ -118,13 +132,14 @@ export const initMobileAnalytics = async (defaults: MobileAnalyticsParams = {}):
   analyticsInitDone = true;
 
   try {
-    await analytics.setAnalyticsCollectionEnabled(true);
+    await setAnalyticsCollectionEnabled(analytics as any, true);
   } catch (error) {
     console.warn('[analytics] Failed to enable Firebase analytics collection', error);
   }
 
   try {
-    await analytics.setDefaultEventParameters(
+    await setDefaultEventParameters(
+      analytics as any,
       normalizeParams({
         mobile_platform: Platform.OS === 'android' ? 'android' : 'ios',
         ...defaults,
@@ -145,7 +160,8 @@ export const trackMobileEvent = async (
   }
 
   try {
-    await analytics.logEvent(
+    await logFirebaseAnalyticsEvent(
+      analytics as any,
       sanitizeEventName(eventName),
       normalizeParams({
         mobile_platform: Platform.OS === 'android' ? 'android' : 'ios',

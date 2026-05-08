@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 
-import type { ComputerMetricsSnapshot, ComputerMetricsToolResult } from '@aglit-ai/types';
+import {
+  createRuntimeApiClient,
+  RuntimeApiEndpoint,
+  type ComputerMetricsSnapshot,
+  type ComputerMetricsToolResult,
+} from '@aglit-ai/types';
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
@@ -32,7 +37,7 @@ type UseMobileComputerMetricsProps = {
     fallbackDeviceId: string | null
   ) => { agentId: string; baseAgentId: string; deviceId: string | null };
   rootAgentId: string;
-  appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
+  appendRemoteAccessDeviceId?: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
   buildSignedRequest: (
     method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
@@ -54,7 +59,6 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     activeRemoteDeviceIdRef,
     resolveAgentTarget,
     rootAgentId,
-    appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     buildSignedRequest,
     refreshAccessTokenSafely,
@@ -67,13 +71,24 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
 
   const [computerMetrics, setComputerMetrics] = useState<ComputerMetricsSnapshot | null>(null);
   const [computerMetricsLoading, setComputerMetricsLoading] = useState(false);
+  const remoteAccessRootUrl = String(remoteAccessApiUrl || '').replace(
+    /\/remote-access\/api\/?$/,
+    ''
+  );
 
   const fetchComputerMetricsSnapshot =
     useCallback(async (): Promise<ComputerMetricsSnapshot | null> => {
       const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
-      const toolUrl = appendRemoteAccessDeviceId(
-        `${remoteAccessApiUrl}/agents/${encodeURIComponent(resolvedAgent.baseAgentId)}/tools/execute`,
-        resolvedAgent.deviceId
+      const remoteRuntimeClient = createRuntimeApiClient({
+        baseUrl: remoteAccessRootUrl,
+        context: 'remote',
+      });
+      const toolUrl = remoteRuntimeClient.url(
+        RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
+        { agentId: resolvedAgent.baseAgentId },
+        {
+          query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
+        }
       );
       const requestPayload = {
         params: {
@@ -183,11 +198,10 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
       return null;
     }, [
       activeRemoteDeviceIdRef,
-      appendRemoteAccessDeviceId,
       buildSignedRequest,
       decryptResponseData,
       refreshAccessTokenSafely,
-      remoteAccessApiUrl,
+      remoteAccessRootUrl,
       resolveAgentTarget,
       rootAgentId,
     ]);

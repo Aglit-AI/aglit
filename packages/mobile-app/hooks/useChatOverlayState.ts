@@ -8,8 +8,8 @@ import type { MobileAnalyticsParams } from '../analytics';
 import { arrayBufferToBase64 } from '../crypto';
 import {
   ANDROID_GA_MEASUREMENT_ID,
-  CHAT_HOST_URL,
   IOS_GA_MEASUREMENT_ID,
+  REMOTE_SURFACE_HOST_URL,
   WEB_GA_MEASUREMENT_ID,
 } from '../config/mobileRuntimeConfig';
 import { buildMobileWebViewBridgeScript } from './useMobileWebViewBridgeScript';
@@ -144,7 +144,7 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
 };
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
-  return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
+  return `${REMOTE_SURFACE_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
 };
 
 const buildChatTargetCacheKey = (
@@ -183,7 +183,7 @@ const buildRemoteSurfaceUrl = (
   if (!basePath) {
     return null;
   }
-  const url = new URL(basePath, CHAT_HOST_URL);
+  const url = new URL(basePath, REMOTE_SURFACE_HOST_URL);
   if (!url.searchParams.has('client')) {
     url.searchParams.set('client', 'mobile');
   }
@@ -295,7 +295,8 @@ export function useChatOverlayState({
               mode: renderedChatTarget.mode ?? undefined,
               deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
             })
-          : (buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId) ?? CHAT_HOST_URL));
+          : (buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId) ??
+            REMOTE_SURFACE_HOST_URL));
       return {
         html: effectiveChatHtmlContent as string,
         baseUrl: prefetchedBaseUrl,

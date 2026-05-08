@@ -138,6 +138,7 @@ export function useAuthSession(props: any) {
     setAuthError,
     setHasSession,
     setIsRestoringSession,
+    setRemoteAuthBootstrapReady,
     setIsSigningIn,
     setIsAppleAuthAvailable,
     oauthProviderRef,
@@ -531,7 +532,6 @@ export function useAuthSession(props: any) {
   }, [refreshAccessToken, refreshAccessTokenRef]);
 
   useEffect(() => {
-    console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
       const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
@@ -547,7 +547,6 @@ export function useAuthSession(props: any) {
 
     if (Platform.OS === 'ios') {
       AppleAuthentication.isAvailableAsync().then(available => {
-        console.log('[auth] Apple Authentication available:', available);
         setIsAppleAuthAvailable(available);
       });
     }
@@ -587,6 +586,7 @@ export function useAuthSession(props: any) {
     setHasSession,
     setAuthError,
     setIsRestoringSession,
+    setRemoteAuthBootstrapReady,
     setWebViewReloadKey,
     setAppLifecycleState,
     setChatReady,

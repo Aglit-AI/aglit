@@ -68,6 +68,7 @@ export function useMobileChatOpeners(props: any) {
     persistRemoteSessionMap,
     resolveAgentTarget,
     openTwoFactorDialogForDevice,
+    queuePendingChatTargetAfterAuth,
     logAppEvent,
     queueActiveChat,
     rootAgentId,
@@ -147,6 +148,12 @@ export function useMobileChatOpeners(props: any) {
           '[openAgentChat] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
         );
+        queuePendingChatTargetAfterAuth?.({
+          agentId: resolvedAgent.agentId,
+          title: agent.name,
+          examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
+          mode,
+        });
         logAppEvent('chat_create_blocked', {
           source: 'agent_card',
           chat_mode: analyticsMode,
@@ -177,6 +184,7 @@ export function useMobileChatOpeners(props: any) {
       ensureRemoteSessionForDevice,
       logAppEvent,
       openTwoFactorDialogForDevice,
+      queuePendingChatTargetAfterAuth,
       queueActiveChat,
       resolveAgentTarget,
       rootAgentId,
@@ -196,6 +204,12 @@ export function useMobileChatOpeners(props: any) {
           '[openChatLandingAgent] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
         );
+        queuePendingChatTargetAfterAuth?.({
+          agentId: resolvedAgent.agentId,
+          title: selectedChatLandingAgentName,
+          examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
+          mode,
+        });
         logAppEvent('chat_create_blocked', {
           source: 'chat_home',
           chat_mode: analyticsMode,
@@ -225,6 +239,7 @@ export function useMobileChatOpeners(props: any) {
       ensureRemoteSessionForDevice,
       logAppEvent,
       openTwoFactorDialogForDevice,
+      queuePendingChatTargetAfterAuth,
       queueActiveChat,
       resolveAgentTarget,
       rootAgentId,
@@ -358,6 +373,12 @@ export function useMobileChatOpeners(props: any) {
         activeRemoteDeviceIdRef.current
       );
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        queuePendingChatTargetAfterAuth?.({
+          agentId: resolvedAgent.agentId,
+          sessionId: conversation.id,
+          title: conversation.title || conversation.agentName,
+          mode: 'chat',
+        });
         console.log(
           '[openConversationChat] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
@@ -386,6 +407,7 @@ export function useMobileChatOpeners(props: any) {
       ensureRemoteSessionForDevice,
       logAppEvent,
       openTwoFactorDialogForDevice,
+      queuePendingChatTargetAfterAuth,
       queueActiveChat,
       resolveAgentTarget,
     ]

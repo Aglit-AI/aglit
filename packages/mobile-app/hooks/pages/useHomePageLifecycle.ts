@@ -3,6 +3,7 @@ import type { MutableRefObject } from 'react';
 
 import type { MobileAnalyticsParams } from '../../analytics';
 import type { MobileHomeWidgetItem } from '../../components/home/MobileHomeWidgetsSection';
+import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
 import { useMobileHomeRefreshStore } from '../../stores/mobile-home-refresh-store';
 import type {
   ActiveChatTarget,
@@ -19,6 +20,7 @@ type LoadChatsOptions = {
 export type UseHomePageLifecycleProps = {
   hasSession: boolean;
   isRestoringSession: boolean;
+  hasActiveRemoteSessionContext: boolean;
   activeChat: ActiveChatTarget | null;
   activeRemoteDeviceId: string | null;
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
@@ -47,6 +49,7 @@ export type UseHomePageLifecycleProps = {
 export function useHomePageLifecycle({
   hasSession,
   isRestoringSession,
+  hasActiveRemoteSessionContext,
   activeChat,
   activeRemoteDeviceId,
   activeRemoteDeviceIdRef,
@@ -84,6 +87,7 @@ export function useHomePageLifecycle({
   const setRefreshing = useMobileHomeRefreshStore(state => state.setRefreshing);
   const setRefreshHandler = useMobileHomeRefreshStore(state => state.setRefreshHandler);
   const clearRefreshState = useMobileHomeRefreshStore(state => state.clearRefreshState);
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
 
   useEffect(() => {
     homeResourceLoadersRef.current = {
@@ -117,6 +121,15 @@ export function useHomePageLifecycle({
     }
 
     const resolvedActiveDeviceId = activeRemoteDeviceId ?? activeRemoteDeviceIdRef.current ?? null;
+    if (showAnywhereAccessDialog) {
+      return;
+    }
+
+    if (resolvedActiveDeviceId && !hasActiveRemoteSessionContext) {
+      lastHomeBootstrapKeyRef.current = null;
+      return;
+    }
+
     const bootstrapKey = resolvedActiveDeviceId ?? 'no-device';
     if (lastHomeBootstrapKeyRef.current === bootstrapKey) {
       return;
@@ -143,6 +156,7 @@ export function useHomePageLifecycle({
     chatFetchLimitDefault,
     clearRefreshState,
     hasSession,
+    hasActiveRemoteSessionContext,
     isRestoringSession,
     resetChatPage,
     setAgents,
@@ -168,6 +182,9 @@ export function useHomePageLifecycle({
 
   const handlePullToRefresh = useCallback(async () => {
     if (!hasSession || isRestoringSession || refreshingRef.current) {
+      return;
+    }
+    if (showAnywhereAccessDialog) {
       return;
     }
     logAppEvent('pull_to_refresh_triggered');
@@ -213,6 +230,7 @@ export function useHomePageLifecycle({
     loadHomeWidgets,
     loadTasks,
     logAppEvent,
+    showAnywhereAccessDialog,
     setRefreshing,
   ]);
 

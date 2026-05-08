@@ -929,6 +929,11 @@ const ENV_VAR_MAPPINGS = {
   CHAT_HOST_URL_ANDROID: 'EXPO_PUBLIC_CHAT_HOST_URL_ANDROID',
   CHAT_HOST_URL_MACOS: 'EXPO_PUBLIC_CHAT_HOST_URL_MACOS',
   CHAT_HOST_URL_WINDOWS: 'EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS',
+  REMOTE_ACCESS_API_URL: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL',
+  REMOTE_ACCESS_API_URL_IOS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_IOS',
+  REMOTE_ACCESS_API_URL_ANDROID: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID',
+  REMOTE_ACCESS_API_URL_MACOS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS',
+  REMOTE_ACCESS_API_URL_WINDOWS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS',
   DESKTOP_API_URL: 'EXPO_PUBLIC_DESKTOP_API_URL', // Direct desktop API for push notifications
   DESKTOP_API_URL_IOS: 'EXPO_PUBLIC_DESKTOP_API_URL_IOS',
   DESKTOP_API_URL_ANDROID: 'EXPO_PUBLIC_DESKTOP_API_URL_ANDROID',
@@ -1044,17 +1049,33 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   const rootEnvPath = path.join(repoRoot, '.env.development');
   const rootEnv = readRawEnvFile(rootEnvPath);
   const desktopApiPort = rootEnv.SERVER_PORT || rootEnv.PORT || '49217';
+  const remoteAccessPort = rootEnv.REMOTE_ACCESS_SERVER_PORT || '49218';
+  const localDesktopApiUrl = `http://localhost:${String(desktopApiPort)}/api`;
+  const defaultPublicApiBaseUrl = 'http://127.0.0.1:8787/api';
   const publicApiBaseUrl =
-    rootEnv.AGLIT_REMOTE_MANAGEMENT_URL?.trim() || 'http://localhost:8787/api';
+    rootEnv.AGLIT_PUBLIC_API_URL?.trim() ||
+    rootEnv.PUBLIC_API_URL?.trim() ||
+    rootEnv.AGLIT_REMOTE_MANAGEMENT_URL?.trim() ||
+    defaultPublicApiBaseUrl;
+  const localRemoteChatUrl =
+    rootEnv.REMOTE_CHAT_URL?.trim() || `http://localhost:${String(remoteAccessPort)}`;
 
-  let publicOrigin = 'http://localhost:8787';
+  let publicOrigin = 'http://127.0.0.1:8787';
   try {
     publicOrigin = new URL(publicApiBaseUrl).origin;
   } catch {
     // Keep the default dev public origin when the configured API URL is malformed.
   }
 
+  let remoteAccessOrigin = `http://localhost:${String(remoteAccessPort)}`;
+  try {
+    remoteAccessOrigin = new URL(localRemoteChatUrl).origin;
+  } catch {
+    // Keep the default local remote-access origin when the configured URL is malformed.
+  }
+
   const chatHostOrigin = publicOrigin;
+  const remoteAccessApiUrl = `${publicOrigin.replace(/\/+$/, '')}/remote-access/api`;
 
   const publicApiUrlKeys = [
     'EXPO_PUBLIC_API_BASE_URL',
@@ -1084,6 +1105,13 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
     'EXPO_PUBLIC_CHAT_HOST_URL_MACOS',
     'EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS',
   ];
+  const remoteAccessApiUrlKeys = [
+    'EXPO_PUBLIC_REMOTE_ACCESS_API_URL',
+    'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_IOS',
+    'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID',
+    'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS',
+    'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS',
+  ];
 
   publicApiUrlKeys.forEach(key => {
     process.env[key] = publicApiBaseUrl;
@@ -1098,6 +1126,9 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   });
   chatUrlKeys.forEach(key => {
     process.env[key] = chatHostOrigin;
+  });
+  remoteAccessApiUrlKeys.forEach(key => {
+    process.env[key] = remoteAccessApiUrl;
   });
 }
 
