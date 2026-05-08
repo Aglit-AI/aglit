@@ -6,10 +6,66 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$cred = New-Object System.Management.Automation.PSCredential(
-  $GuestUser,
-  (ConvertTo-SecureString $GuestPassword -AsPlainText -Force)
-)
+function New-GuestCredential {
+  param(
+    [string]$User,
+    [string]$Password
+  )
+
+  return New-Object System.Management.Automation.PSCredential(
+    $User,
+    (ConvertTo-SecureString $Password -AsPlainText -Force)
+  )
+}
+
+function Get-GuestCredentialCandidates {
+  param(
+    [string]$PreferredUser,
+    [string]$Password
+  )
+
+  $candidates = New-Object System.Collections.Generic.List[object]
+  $seen = @{}
+  foreach ($user in @($PreferredUser, 'User', 'aglit')) {
+    if ([string]::IsNullOrWhiteSpace($user)) {
+      continue
+    }
+    $normalized = $user.ToLowerInvariant()
+    if ($seen.ContainsKey($normalized)) {
+      continue
+    }
+    $seen[$normalized] = $true
+    $candidates.Add([pscustomobject]@{
+      User = $user
+      Credential = New-GuestCredential -User $user -Password $Password
+    }) | Out-Null
+  }
+
+  return $candidates
+}
+
+function Resolve-WorkingGuestCredential {
+  param(
+    [string]$VmName,
+    [object[]]$Candidates
+  )
+
+  $errors = New-Object System.Collections.Generic.List[string]
+  foreach ($candidate in $Candidates) {
+    try {
+      Invoke-Command -VMName $VmName -Credential $candidate.Credential -ScriptBlock { $env:USERNAME } -ErrorAction Stop | Out-Null
+      return $candidate
+    } catch {
+      $errors.Add(("{0}: {1}" -f $candidate.User, $_.Exception.Message)) | Out-Null
+    }
+  }
+
+  throw "Unable to establish PowerShell Direct session with any guest credential candidate. $($errors -join ' | ')"
+}
+
+$credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword
+$guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
+$cred = $guestAccess.Credential
 
 $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   $app = Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
@@ -40,6 +96,7 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   }
 
   [ordered]@{
+    guestUser = $using:guestAccess.User
     app = $app
     cloudflared = $cloudflared
     ports = $ports

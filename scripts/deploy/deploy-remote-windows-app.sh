@@ -234,7 +234,7 @@ if [[ -z "$HOST_RUNNER_SCRIPT_PATH" ]]; then
   HOST_RUNNER_SCRIPT_PATH="__REMOTE_HOME__\\run-managed-windows-install-host.ps1"
 fi
 
-PASSWORD="${AGLIT_MANAGED_WINDOWS_PASSWORD:-${IRIS_PASSWORD:-}}"
+PASSWORD="${AGLIT_MANAGED_WINDOWS_PASSWORD:-${AGLIT_MANAGED_WINDOWS_HOST_PASSWORD:-${IRIS_PASSWORD:-$GUEST_PASSWORD}}}"
 SSH_ARGS=(-o StrictHostKeyChecking=no -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=6)
 SSH_HOSTNAME="${SSH_HOST#*@}"
 if ssh -G "$SSH_HOSTNAME" 2>/dev/null | grep -qi '^warnweakcrypto '; then
@@ -293,6 +293,7 @@ const [
   stderrPath,
   exitCodePath,
   unpackedRuntimeOnly,
+  installTimeoutSeconds,
 ] = process.argv.slice(1);
 fs.writeFileSync(outputPath, JSON.stringify({
   installScriptPath,
@@ -307,8 +308,9 @@ fs.writeFileSync(outputPath, JSON.stringify({
   stderrPath,
   exitCodePath,
   unpackedRuntimeOnly: unpackedRuntimeOnly === "1",
+  installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then

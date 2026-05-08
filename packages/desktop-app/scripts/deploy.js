@@ -1598,8 +1598,11 @@ function hasTrackedChangesUnder(prefixes) {
 }
 
 function shouldRunManagedDesktopTarget(target, changedFiles) {
-  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+  if (!Array.isArray(changedFiles)) {
     return true;
+  }
+  if (changedFiles.length === 0) {
+    return false;
   }
 
   const rawPrefixes = MANAGED_DESKTOP_TARGET_RULES[target];
@@ -1674,7 +1677,7 @@ function filterManagedFastRelevantChangedFiles(changedFiles) {
     return changedFiles;
   }
   const filtered = changedFiles.filter(isManagedFastRelevantFile);
-  return filtered.length > 0 ? filtered : null;
+  return filtered;
 }
 
 function buildNxRunCommand({ project, target }) {
@@ -3397,8 +3400,17 @@ function tryReuseManagedMacBundle({ forceRebuild = false, allowDirtyWorkingTree 
     return null;
   }
 
-  const releaseDir = getReleaseDir();
-  const appPath = getManagedMacAppPath(releaseDir);
+  let releaseDir = getReleaseDir();
+  let appPath = getManagedMacAppPath(releaseDir);
+  if (!fs.existsSync(appPath)) {
+    const packageReleaseDir = path.join(DESKTOP_APP_DIR, 'release');
+    const packageReleaseAppPath = getManagedMacAppPath(packageReleaseDir);
+    if (fs.existsSync(packageReleaseAppPath)) {
+      releaseDir = packageReleaseDir;
+      appPath = packageReleaseAppPath;
+      log('Reusing managed mac bundle from desktop package release directory.');
+    }
+  }
   if (!fs.existsSync(appPath)) {
     return null;
   }
@@ -3551,8 +3563,11 @@ function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
 }
 
 function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
-  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+  if (!Array.isArray(changedFiles)) {
     return true;
+  }
+  if (changedFiles.length === 0) {
+    return false;
   }
   return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule =>
     changedFiles.some(filePath => rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix)))
@@ -3589,6 +3604,20 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full' }) {
         fs.rmSync(plainDistDir, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(plainDistDir), { recursive: true });
         fs.cpSync(desktopUiDist, plainDistDir, { recursive: true });
+      }
+      return;
+    }
+    const unpackedAppDir = path.join(resourcesDir, 'app.asar.unpacked');
+    if (fs.existsSync(unpackedAppDir)) {
+      const unpackedDistElectronDir = path.join(unpackedAppDir, 'dist-electron');
+      const unpackedDistDir = path.join(unpackedAppDir, 'dist');
+      fs.rmSync(unpackedDistElectronDir, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(unpackedDistElectronDir), { recursive: true });
+      fs.cpSync(desktopElectronDist, unpackedDistElectronDir, { recursive: true });
+      if (fs.existsSync(desktopUiDist)) {
+        fs.rmSync(unpackedDistDir, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(unpackedDistDir), { recursive: true });
+        fs.cpSync(desktopUiDist, unpackedDistDir, { recursive: true });
       }
       return;
     }
@@ -3654,15 +3683,8 @@ async function prepareManagedMacFastPayload({
   const startedAt = Date.now();
   const bootstrapCapable = isManagedMacBundleBootstrapCapable(baseBundle.appPath);
   const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
-  if (preferUnpackedRuntimeOnly && !bootstrapCapable) {
-    throw new Error(
-      'Managed unpacked-runtime-only rollout requires a bootstrap-capable baseline bundle. Run one full managed package first.'
-    );
-  }
   const patchMode =
-    preferUnpackedRuntimeOnly && bootstrapCapable && unpackedRuntimeOnlyEligible
-      ? 'unpacked-runtime-only'
-      : 'full';
+    preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
   patchManagedResourcesTree({ resourcesDir, mode: patchMode });
   writeManagedMacBundleMetadata({
     releaseDir: baseBundle.releaseDir,
@@ -3786,7 +3808,22 @@ function resolveInstalledPackageDirFromPaths(packageName, fromDirs) {
       });
       return path.dirname(packageJsonPath);
     } catch {
-      // Try the next search root.
+      const directPackageDir = path.join(fromDir, 'node_modules', ...packageName.split('/'));
+      const directPackageJsonPath = path.join(directPackageDir, 'package.json');
+      if (fs.existsSync(directPackageJsonPath)) {
+        return directPackageDir;
+      }
+
+      try {
+        const realFromDir = fs.realpathSync.native(fromDir);
+        const realPackageDir = path.join(realFromDir, 'node_modules', ...packageName.split('/'));
+        const realPackageJsonPath = path.join(realPackageDir, 'package.json');
+        if (fs.existsSync(realPackageJsonPath)) {
+          return realPackageDir;
+        }
+      } catch {
+        // Try the next search root.
+      }
     }
   }
   return null;
@@ -3814,7 +3851,13 @@ function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
     targetArch: 'x64',
   });
   const packagesToCopy = Array.from(
-    new Set([...closure.packages, '@aglit-ai/types', 'debug', 'playwright-extra'])
+    new Set([
+      ...MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES,
+      ...closure.packages,
+      '@aglit-ai/types',
+      'debug',
+      'playwright-extra',
+    ])
   );
   const installedPackages = new Map();
   const missingRequired = [];
@@ -3879,17 +3922,14 @@ async function prepareManagedWindowsFastPayload({
     const seededRuntimeRoot = fs.existsSync(path.join(resourcesDir, 'app.asar.unpacked'))
       ? path.join(resourcesDir, 'app.asar.unpacked')
       : path.join(resourcesDir, 'app');
-    const runtimeRootDir = path.join(stageDir, path.basename(seededRuntimeRoot));
-    const distElectronDir = path.join(runtimeRootDir, 'dist-electron');
+    const distElectronDir = path.join(stageDir, 'dist-electron');
     const localDistElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
     const seededRuntimeDir = path.join(seededRuntimeRoot, 'dist-electron', 'runtime');
     fs.mkdirSync(stageDir, { recursive: true });
     if (!fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
-    fs.cpSync(seededRuntimeRoot, runtimeRootDir, { recursive: true });
     fs.cpSync(localDistElectronDir, distElectronDir, { recursive: true });
-    copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir);
     if (fs.existsSync(seededRuntimeDir)) {
       const stagedRuntimeDir = path.join(distElectronDir, 'runtime');
       fs.rmSync(stagedRuntimeDir, { recursive: true, force: true });

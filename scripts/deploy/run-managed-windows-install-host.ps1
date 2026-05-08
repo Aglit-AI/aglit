@@ -11,6 +11,7 @@ param(
   [string]$StdoutPath = '',
   [string]$StderrPath = '',
   [string]$ExitCodePath = '',
+  [int]$InstallTimeoutSeconds = 0,
   [switch]$UnpackedRuntimeOnly
 )
 
@@ -30,6 +31,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $StdoutPath = [string]$config.stdoutPath
   $StderrPath = [string]$config.stderrPath
   $ExitCodePath = [string]$config.exitCodePath
+  $InstallTimeoutSeconds = [int]$config.installTimeoutSeconds
   $useUnpackedRuntimeOnly = [bool]$config.unpackedRuntimeOnly
 }
 
@@ -55,32 +57,49 @@ foreach ($path in @($StdoutPath, $StderrPath, $ExitCodePath)) {
   }
 }
 
-$scriptParams = @{
-  VmName = $VmName
-  HostSource = $HostSource
-  GuestUser = $GuestUser
-  GuestPassword = $GuestPassword
+$effectiveInstallTimeoutSeconds = if ($InstallTimeoutSeconds -gt 0) {
+  $InstallTimeoutSeconds
+} elseif ($env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS) {
+  [int]$env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS
+} else {
+  240
 }
 
+$argList = @(
+  '-ExecutionPolicy', 'Bypass',
+  '-NoProfile',
+  '-File', $InstallScriptPath,
+  '-VmName', $VmName,
+  '-HostSource', $HostSource,
+  '-GuestUser', $GuestUser,
+  '-GuestPassword', $GuestPassword
+)
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
-  $scriptParams.ManagedDeviceId = $ManagedDeviceId
+  $argList += @('-ManagedDeviceId', $ManagedDeviceId)
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
-  $scriptParams.ManagedDeviceName = $ManagedDeviceName
+  $argList += @('-ManagedDeviceName', $ManagedDeviceName)
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
-  $scriptParams.ManagedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
+  $argList += @('-ManagedDevicePrivateKeyBase64', $ManagedDevicePrivateKeyBase64)
 }
-
 if ($useUnpackedRuntimeOnly) {
-  $scriptParams.UnpackedRuntimeOnly = $true
+  $argList += '-UnpackedRuntimeOnly'
 }
 
 $exitCode = 0
 try {
-  & $InstallScriptPath @scriptParams > $StdoutPath 2> $StderrPath
-  if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) {
-    $exitCode = [int]$global:LASTEXITCODE
+  $startedAt = Get-Date
+  "[host-runner] startedAt=$($startedAt.ToString('o')) timeoutSeconds=$effectiveInstallTimeoutSeconds" | Out-File -LiteralPath $StdoutPath -Encoding UTF8
+  $installProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath -PassThru
+  if (-not $installProcess.WaitForExit($effectiveInstallTimeoutSeconds * 1000)) {
+    try {
+      Stop-Process -Id $installProcess.Id -Force -ErrorAction SilentlyContinue
+    } catch {}
+    Add-Content -LiteralPath $StderrPath -Value "[host-runner] install timed out after $effectiveInstallTimeoutSeconds seconds"
+    $exitCode = 124
+  } else {
+    $exitCode = [int]$installProcess.ExitCode
   }
 } catch {
   $_ | Out-File -LiteralPath $StderrPath -Append -Encoding UTF8

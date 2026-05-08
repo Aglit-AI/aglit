@@ -26,6 +26,32 @@ function New-GuestCredential {
   )
 }
 
+function Get-GuestCredentialCandidates {
+  param(
+    [string]$PreferredUser,
+    [string]$Password
+  )
+
+  $candidates = New-Object System.Collections.Generic.List[object]
+  $seen = @{}
+  foreach ($user in @($PreferredUser, 'User', 'aglit')) {
+    if ([string]::IsNullOrWhiteSpace($user)) {
+      continue
+    }
+    $normalized = $user.ToLowerInvariant()
+    if ($seen.ContainsKey($normalized)) {
+      continue
+    }
+    $seen[$normalized] = $true
+    $candidates.Add([pscustomobject]@{
+      User = $user
+      Credential = New-GuestCredential -User $user -Password $Password
+    }) | Out-Null
+  }
+
+  return $candidates
+}
+
 function Invoke-GuestCommandWithRetry {
   param(
     [string]$VmName,
@@ -72,6 +98,25 @@ function New-GuestPSSessionWithRetry {
   }
 
   throw $lastError
+}
+
+function Resolve-WorkingGuestCredential {
+  param(
+    [string]$VmName,
+    [object[]]$Candidates
+  )
+
+  $errors = New-Object System.Collections.Generic.List[string]
+  foreach ($candidate in $Candidates) {
+    try {
+      Invoke-GuestCommandWithRetry -VmName $VmName -Credential $candidate.Credential -ScriptBlock { $env:USERNAME } -MaxAttempts 2 | Out-Null
+      return $candidate
+    } catch {
+      $errors.Add(("{0}: {1}" -f $candidate.User, $_.Exception.Message)) | Out-Null
+    }
+  }
+
+  throw "Unable to establish PowerShell Direct session with any guest credential candidate. $($errors -join ' | ')"
 }
 
 function Copy-AppArtifactToGuest {
@@ -121,19 +166,22 @@ if (-not $guestService.Enabled) {
   Enable-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface'
 }
 
-$cred = New-GuestCredential -User $GuestUser -Password $GuestPassword
+$credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword
+$guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
+$cred = $guestAccess.Credential
+$resolvedGuestUser = [string]$guestAccess.User
 
 $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $usersRoot = 'C:\Users'
-  $credentialProfileRoot = Join-Path $usersRoot $using:GuestUser
+  $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestUser
   if (-not (Test-Path -LiteralPath $credentialProfileRoot)) {
     $credentialProfileRoot = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
-      Where-Object { $_.Name -ieq $using:GuestUser -or $_.Name -like "$($using:GuestUser).*" } |
+      Where-Object { $_.Name -ieq $using:resolvedGuestUser -or $_.Name -like "$($using:resolvedGuestUser).*" } |
       Sort-Object Name |
       Select-Object -First 1 -ExpandProperty FullName
   }
   if ([string]::IsNullOrWhiteSpace($credentialProfileRoot)) {
-    throw "Unable to resolve profile root for guest user '$($using:GuestUser)'."
+    throw "Unable to resolve profile root for guest user '$($using:resolvedGuestUser)'."
   }
 
   $appCandidates = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
@@ -144,7 +192,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     } |
     Sort-Object LastWriteTimeUtc -Descending
 
-  $preferredRuntimeUserNames = @('User', $using:GuestUser)
+  $preferredRuntimeUserNames = @('User', $using:resolvedGuestUser, 'aglit')
   $runtimeAppExe = $null
   foreach ($preferredUserName in $preferredRuntimeUserNames) {
     $runtimeAppExe = $appCandidates | Where-Object {
@@ -194,7 +242,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
   Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force
 
   [ordered]@{
-    guestUser = $using:GuestUser
+    guestUser = $using:resolvedGuestUser
     credentialProfileRoot = $credentialProfileRoot
     runtimeUserName = $runtimeUserName
     runtimeProfileRoot = $runtimeProfileRoot
@@ -340,10 +388,23 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       return
     }
 
-    & icacls.exe $Path /inheritance:e | Out-Null
-    & icacls.exe $Path /grant "${UserName}:(OI)(CI)RX" /C | Out-Null
+    $resolvedAccount = $null
+    try {
+      $resolvedAccount = ([System.Security.Principal.NTAccount]$UserName).Translate(
+        [System.Security.Principal.SecurityIdentifier]
+      ).Translate([System.Security.Principal.NTAccount]).Value
+    } catch {
+      $resolvedAccount = $UserName
+    }
+
+    & takeown.exe /F $Path /R /D Y | Out-Null
+    & icacls.exe $Path /inheritance:e /T /C | Out-Null
+    & icacls.exe $Path /grant:r "${resolvedAccount}:(F)" /T /C | Out-Null
+    & icacls.exe $Path /grant:r "${resolvedAccount}:(OI)(CI)(F)" /T /C | Out-Null
+    & icacls.exe $Path /grant "SYSTEM:(OI)(CI)F" /T /C | Out-Null
+    & icacls.exe $Path /grant "Administrators:(OI)(CI)F" /T /C | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      throw "Failed to grant runtime app access to $UserName for $Path"
+      throw "Failed to grant runtime app access to $resolvedAccount for $Path"
     }
   }
 
