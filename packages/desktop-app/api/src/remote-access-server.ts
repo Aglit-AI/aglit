@@ -26,12 +26,16 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-s
 import { PathManager } from './utils/path-manager.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
-import { resolvePublicRouteAuthState } from './routers/remote-access-public-auth.js';
+import {
+  isRemoteAccessAuthPath,
+  resolvePublicRouteAuthState,
+} from './routers/remote-access-public-auth.js';
 import { createChatsRouter } from './routers/chats-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessRouter } from './routers/remote-access-router.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
+import { createWorkspaceRouter } from './routers/workspaces-router.js';
 import type {
   ConversationSummary,
   RemoteClientSession,
@@ -58,6 +62,7 @@ import { SystemSettingsService } from './services/system-settings-service.js';
 import { PausedToolService } from './services/agent/paused-tool-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 import { verifyRemoteWorkerIdentity } from './utils/remote-worker-identity.js';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './routers/remote-access-public-auth.js';
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
@@ -67,7 +72,7 @@ import {
   PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
 } from '@aglit-ai/public-api-client';
 
-const REMOTE_ACCESS_WORKSPACE_API_PREFIX = '/remote-access/api';
+const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
 const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
@@ -1213,12 +1218,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const ensureAnywhereAccessEnabled: RequestHandler = async (req, res, next) => {
-    const cloudflareEmail =
-      (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-      (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-    const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+    const remoteUserEmail =
+      (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined)?.trim() ||
+      (req.headers['x-cloudflare-oauth-email'] as string | undefined)?.trim() ||
+      (req.headers['cf-access-authenticated-user-email'] as string | undefined)?.trim() ||
+      '';
 
-    if (!cloudflareEmail || (authMode !== 'oauth' && authMode !== 'oauth-token')) {
+    if (!remoteUserEmail) {
       return res.status(401).json({
         error: 'remote_worker_identity_required',
         message: 'Signed Aglit AI worker identity is required for remote settings access.',
@@ -1226,9 +1232,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-      email: cloudflareEmail,
-      userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
-      authMode,
+      email: remoteUserEmail.toLowerCase(),
+      userId: null,
+      authMode: 'email',
     });
     if (!workerIdentityVerification.ok) {
       const status =
@@ -1262,9 +1268,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
     const isPublicChatAuthRoute =
       typeof req.baseUrl === 'string' &&
-      req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX) &&
+      req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX) &&
       typeof req.path === 'string' &&
-      req.path.startsWith('/chats/auth');
+      isRemoteAccessAuthPath(req.path);
 
     if (isPublicChatAuthRoute) {
       return next();
@@ -1276,8 +1282,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       typeof expectedReferenceId === 'string' &&
       expectedReferenceId.trim().length > 0 &&
       typeof req.path === 'string' &&
-      req.path ===
-        `/system/package-resources/references/${encodeURIComponent(expectedReferenceId.trim())}/icon`;
+      req.path === `/workspaces/${encodeURIComponent(expectedReferenceId.trim())}/icon`;
     const requestedReferenceIdFromPath =
       typeof req.path === 'string'
         ? (req.path.match(/\/system\/package-resources\/references\/([^/]+)\/icon$/)?.[1] ?? '')
@@ -1286,7 +1291,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       (typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '') ||
       (requestedReferenceIdFromPath ? decodeURIComponent(requestedReferenceIdFromPath) : '');
     const isWorkspaceScopeRequest =
-      typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
+      typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
 
     if (
       isWorkspaceScopeRequest &&
@@ -1397,10 +1402,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
     createRemoteAccessRouter();
   const loopbackChatsRouter = createChatsRouter();
+  const workspaceRouter = createWorkspaceRouter(undefined, { prefix: 'workspaces' });
   // Expose the real chats router to the loopback-only host page first so WebRTC
   // host polling/answering uses the same session store as the viewer routes.
   app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
   app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
+  app.use('/workspaces', workspaceRouter);
 
   const proxyLoopbackWorkspaceWebRtcRequest = async (
     req: any,
@@ -1425,7 +1432,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const targetUrl = buildLoopbackWorkspaceProxyUrl(
         context,
         req.path.startsWith(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX)
-          ? req.path.replace(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX, REMOTE_ACCESS_WORKSPACE_API_PREFIX)
+          ? req.path.replace(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX, REMOTE_ACCESS_API_PREFIX)
           : req.path,
         options?.extraQuery
       );
@@ -1859,7 +1866,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const workspaceRoutePrefixes = ['/system/package-resources', '/system/package-resources/'];
 
   // Canonical remote runtime API
-  app.use(REMOTE_ACCESS_WORKSPACE_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
+  app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
   // Static remote chat pages should render before auth so the login UI can be shown.
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
   app.use('/devices', workspaceChatStaticRouter);
@@ -1969,24 +1976,54 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         if (
           !path.startsWith('/remote-access/') &&
+          !path.startsWith('/devices') &&
           !path.startsWith('/workspaces') &&
           !path.startsWith('/chats')
         )
           return false;
         // Don't proxy API routes (handled by Express routers)
         if (path.startsWith('/remote-access/api')) return false;
-        if (path.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX)) return false;
+        if (path.startsWith(REMOTE_ACCESS_API_PREFIX)) return false;
         // Don't proxy static assets - they're served by express.static from dist/assets
         if (path.startsWith('/chats/assets/')) return false;
         if (path.startsWith('/workspaces/assets/')) return false;
         if (path.startsWith('/remote-access/assets/')) return false;
-        return path.startsWith(REMOTE_ACCESS_SHELL_PREFIX) || path.startsWith('/chats');
+        if (path.startsWith('/devices/assets/')) return false;
+        return (
+          path.startsWith(REMOTE_ACCESS_SHELL_PREFIX) ||
+          path.startsWith('/devices') ||
+          path.startsWith('/chats')
+        );
       };
 
       const remoteChatProxy = createProxyMiddleware({
         ...proxyOptions,
         pathFilter: (pathname: string) => shouldProxyToVite(pathname),
       });
+
+      const viteRuntimeAssetPrefixes = [
+        '/@vite',
+        '/@vite-plugin-checker-runtime',
+        '/@id',
+        '/@fs',
+        '/@react-refresh',
+        '/src',
+        '/node_modules',
+        '/assets',
+      ] as const;
+
+      app.use((req, res, next) => {
+        const shouldProxyRuntimeAsset = viteRuntimeAssetPrefixes.some(prefix => {
+          return req.path === prefix || req.path.startsWith(`${prefix}/`);
+        });
+        if (shouldProxyRuntimeAsset) {
+          return remoteChatProxy(req, res, next);
+        }
+        return next();
+      });
+      app.get('/__vite_ping', remoteChatProxy);
+      app.get('/vite.svg', remoteChatProxy);
+      app.get('/favicon.ico', remoteChatProxy);
 
       app.use((req, res, next) => {
         const acceptHeader = typeof req.headers?.accept === 'string' ? req.headers.accept : '';
@@ -1995,7 +2032,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         const isChatApiIntent =
           req.path === '/chats/stream' ||
           req.path === '/chats/init' ||
-          req.path === '/chats/auth' ||
+          isRemoteAccessAuthPath(req.path) ||
           req.path === '/chats/active' ||
           req.path.startsWith('/chats/') ||
           req.method !== 'GET' ||
@@ -2472,7 +2509,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const targetUrl = buildLoopbackWorkspaceProxyUrl(
         context,
-        `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-assets${normalizedPath}`
+        `${REMOTE_ACCESS_API_PREFIX}/session-assets${normalizedPath}`
       );
       const response = await fetch(targetUrl, {
         method: req.method,
@@ -2680,21 +2717,21 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   app.post(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/tools/approval/:toolExecutionId/approve`,
+    `${REMOTE_ACCESS_API_PREFIX}/tools/approval/:toolExecutionId/approve`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
       await handleToolApproval(req, res, 'approve');
     }
   );
   app.post(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/tools/approval/:toolExecutionId/reject`,
+    `${REMOTE_ACCESS_API_PREFIX}/tools/approval/:toolExecutionId/reject`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
       await handleToolApproval(req, res, 'reject');
     }
   );
   app.post(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/tools/approval/approve-all`,
+    `${REMOTE_ACCESS_API_PREFIX}/tools/approval/approve-all`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
       await handleToolApproval(req, res, 'approve_all');
@@ -2715,7 +2752,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy agent-mode (auto-approve) toggle to main server
   app.patch(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/chats/:sessionId/agent-mode`,
+    `${REMOTE_ACCESS_API_PREFIX}/chats/:sessionId/agent-mode`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
       const { sessionId } = req.params;
@@ -2757,7 +2794,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy session hydration endpoint with agent context.
   app.get(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/remote-session/:sessionId`,
+    `${REMOTE_ACCESS_API_PREFIX}/remote-session/:sessionId`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
       const agentId = req.resolvedAgent?.agentId;
@@ -2970,7 +3007,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         // Voice WebSocket endpoint
         if (
           pathname === '/voice/ws' ||
-          pathname.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX + '/voice/ws')
+          pathname.startsWith(REMOTE_ACCESS_API_PREFIX + '/voice/ws')
         ) {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');

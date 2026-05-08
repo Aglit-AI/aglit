@@ -1,9 +1,5 @@
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
-import {
-  extractRemoteDeviceRouteParams,
-  isRemoteAccessShellPath,
-  matchRemoteRoute,
-} from './remote-route-paths';
+import { extractRemoteDeviceRouteParams, matchRemoteRoute } from './remote-route-paths';
 
 describe('remote route paths', () => {
   it('matches the personal device home route', () => {
@@ -23,9 +19,10 @@ describe('remote route paths', () => {
       workspaceId: null,
     });
     expect(extractRemoteDeviceRouteParams('/chats/session_789')).toBeNull();
-    expect(
-      extractRemoteDeviceRouteParams('/devices/device_123/workspaces/workspace_456/chats')
-    ).toBeNull();
+    expect(extractRemoteDeviceRouteParams('/devices/device_123/chats')).toEqual({
+      deviceId: 'device_123',
+      workspaceId: null,
+    });
   });
 
   it('builds generated device routes', () => {
@@ -38,20 +35,28 @@ describe('remote route paths', () => {
     expect(buildRemoteBrowserRoutePath('deviceTerminal', { deviceId: 'device_123' })).toBe(
       '/devices/device_123/terminal'
     );
+    expect(buildRemoteBrowserRoutePath('deviceChat', { deviceId: 'device_123' })).toBe(
+      '/devices/device_123/chats'
+    );
+    expect(
+      buildRemoteBrowserRoutePath('deviceChatSession', {
+        deviceId: 'device_123',
+        sessionId: 'session_789',
+      })
+    ).toBe('/devices/device_123/chats/session_789');
   });
 
   it('treats generated browser routes as canonical remote routes', () => {
     expect(matchRemoteRoute('/devices/device_123').matched).toBe(true);
     expect(matchRemoteRoute('/devices/device_123/computer').matched).toBe(true);
-    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/chats').matched).toBe(
-      false
-    );
+    expect(matchRemoteRoute('/devices/device_123/chats').matched).toBe(true);
+    expect(matchRemoteRoute('/devices/device_123/chats/session_789')).toMatchObject({
+      matched: true,
+      routeId: 'deviceChatSession',
+      page: 'chat',
+      sessionId: 'session_789',
+      deviceId: 'device_123',
+    });
     expect(matchRemoteRoute('/remote-access/workspaces').matched).toBe(false);
-  });
-
-  it('treats the public remote workspace entry path as a remote shell entry route', () => {
-    expect(isRemoteAccessShellPath('/remote-access/workspaces')).toBe(true);
-    expect(isRemoteAccessShellPath('/remote-access/workspaces/demo')).toBe(true);
-    expect(isRemoteAccessShellPath('/devices/device_123')).toBe(false);
   });
 });

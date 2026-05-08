@@ -150,12 +150,6 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const [isComplete, setIsComplete] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
 
-  // Get the auth path from injected config or default
-  const remoteRuntimeApiBasePath =
-    typeof window !== 'undefined'
-      ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ || '/remote-access/api'
-      : '/remote-access/api';
-
   // Request 2FA challenge on mount
   const runSessionValidation = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -196,13 +190,11 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           }
         }
 
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
-          ? remoteRuntimeApiBasePath
-          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
         const response = await requestRuntimeApi({
-          baseUrl: resolvedBaseUrl,
+          baseUrl: window.location.origin,
           endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
+          context: 'remote',
           headers,
           body: {},
           credentials: 'include',
@@ -430,13 +422,11 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
-          ? remoteRuntimeApiBasePath
-          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
         const response = await requestRuntimeApi({
-          baseUrl: resolvedBaseUrl,
+          baseUrl: window.location.origin,
           endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
+          context: 'remote',
           headers,
           body: requestBody,
           credentials: 'include',

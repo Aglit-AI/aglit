@@ -288,9 +288,11 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       const shouldProxyToVite = (pathToCheck: string): boolean => {
         if (pathToCheck.startsWith('/remote-access/')) return false;
         if (pathToCheck.startsWith('/chats')) return false;
+        if (pathToCheck.startsWith('/devices')) return false;
         if (pathToCheck.startsWith('/agents/')) return false;
         return (
           pathToCheck.startsWith('/@vite') ||
+          pathToCheck.startsWith('/@vite-plugin-checker-runtime') ||
           pathToCheck.startsWith('/@id') ||
           pathToCheck.startsWith('/@fs') ||
           pathToCheck.startsWith('/@react-refresh') ||
@@ -306,6 +308,29 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
         ...proxyOptions,
         pathFilter: (pathname: string) => shouldProxyToVite(pathname),
       });
+
+      const viteRuntimeAssetPrefixes = [
+        '/@vite',
+        '/@vite-plugin-checker-runtime',
+        '/@id',
+        '/@fs',
+        '/@react-refresh',
+        '/src',
+        '/node_modules',
+        '/assets',
+      ] as const;
+
+      app.use((req, res, next) => {
+        const shouldProxyRuntimeAsset = viteRuntimeAssetPrefixes.some(prefix => {
+          return req.path === prefix || req.path.startsWith(`${prefix}/`);
+        });
+        if (shouldProxyRuntimeAsset) {
+          return remoteChatProxy(req, res, next);
+        }
+        return next();
+      });
+      app.get('/__vite_ping', remoteChatProxy);
+      app.get('/favicon.ico', remoteChatProxy);
 
       console.log(`🧭 [RemoteChat] Dev proxy enabled for Vite on :${VITE_DEV_PORT}`);
 
@@ -580,8 +605,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       success: true,
       server: 'remote-chat',
       endpoints: {
-        publicChat: '/chats',
-        workspaceChat: '/workspaces/:workspaceId',
+        remoteAccess: '/remote-access?workspaceId=<workspaceId>',
         remoteChat: REMOTE_ACCESS_SHELL_PREFIX,
       },
     });

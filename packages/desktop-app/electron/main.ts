@@ -104,6 +104,31 @@ function detectImageMimeType(buffer: Buffer): 'image/png' | 'image/jpeg' | 'imag
 let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
+
+const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } | null => {
+  try {
+    const evaluationPublisherModule =
+      require('../api/src/services/agent/evaluation-publish-service') as {
+        EvaluationPublishService?: unknown;
+      };
+    const EvaluationPublishService = evaluationPublisherModule.EvaluationPublishService;
+    if (!EvaluationPublishService) {
+      return null;
+    }
+    return container.resolve(
+      EvaluationPublishService as new (...args: any[]) => {
+        start: () => void;
+        stop: () => void;
+      }
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('evaluation-publish-service') && message.includes('Cannot find module')) {
+      return null;
+    }
+    throw error;
+  }
+};
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
 
@@ -6387,10 +6412,7 @@ async function initializeServices() {
       const taskScheduler = container.resolve(TaskSchedulerService);
       // Start evaluation publisher (daily)
       try {
-        const evalPublisher = container.resolve(
-          require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
-        ) as { start: () => void; stop: () => void };
-        evalPublisher.start();
+        resolveEvaluationPublisher()?.start();
       } catch (error) {
         console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
       }
@@ -6404,10 +6426,7 @@ async function initializeServices() {
         stopActionToolsAutoUpdate();
         taskScheduler.stop();
         try {
-          const evalPublisher = container.resolve(
-            require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
-          ) as { start: () => void; stop: () => void };
-          evalPublisher.stop();
+          resolveEvaluationPublisher()?.stop();
         } catch (error) {
           console.warn('⚠️ [App] Failed to stop evaluation publisher:', error);
         }
@@ -8687,13 +8706,18 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       Number.parseInt(process.env.AGLIT_DEV_FRONTEND_RECONNECT_DELAY_MS || '1000', 10) || 1000
     );
 
-    const reconnectToDevFrontend = (attempt = 1): void => {
+    const reconnectToUrl = (
+      label: string,
+      url: string,
+      attempt = 1,
+      onSuccess?: () => void
+    ): void => {
       if (!mainWindow || mainWindow.isDestroyed()) {
         return;
       }
       if (attempt > devFrontendFallbackReconnectAttempts) {
         console.warn(
-          `⚠️ Timed out reconnecting to dev frontend after ${devFrontendFallbackReconnectAttempts} attempts`
+          `⚠️ Timed out reconnecting to ${label} after ${devFrontendFallbackReconnectAttempts} attempts`
         );
         return;
       }
@@ -8704,26 +8728,31 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
         }
 
         void mainWindow
-          .loadURL(devURL)
+          .loadURL(url)
           .then(() => {
-            console.log('✅ Reconnected to Vite dev frontend from fallback UI');
+            console.log(`✅ Reconnected to ${label}`);
+            onSuccess?.();
           })
           .catch((error: unknown) => {
             if (attempt === 1 || attempt % 10 === 0) {
               console.log(
-                `⏳ Retrying dev frontend reconnect... (${attempt}/${devFrontendFallbackReconnectAttempts})`
+                `⏳ Retrying ${label} reconnect... (${attempt}/${devFrontendFallbackReconnectAttempts})`
               );
             }
             if (attempt >= devFrontendFallbackReconnectAttempts) {
               console.warn(
-                `⚠️ Could not reconnect to dev frontend after ${devFrontendFallbackReconnectAttempts} attempts`,
+                `⚠️ Could not reconnect to ${label} after ${devFrontendFallbackReconnectAttempts} attempts`,
                 error
               );
               return;
             }
-            reconnectToDevFrontend(attempt + 1);
+            reconnectToUrl(label, url, attempt + 1, onSuccess);
           });
       }, devFrontendFallbackReconnectDelayMs);
+    };
+
+    const reconnectToDevFrontend = (attempt = 1): void => {
+      reconnectToUrl('Vite dev frontend from fallback UI', devURL, attempt);
     };
 
     try {
@@ -8733,8 +8762,20 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
         `⚠️ Dev frontend unavailable at ${devURL}. Falling back to local Express UI at ${devFallbackUrl}.`,
         error
       );
-      await mainWindow.loadURL(devFallbackUrl);
-      console.log('✅ Loaded fallback Express UI in dev mode');
+      try {
+        await waitForFrontend(
+          devFallbackUrl,
+          devFrontendInitialRetryCount,
+          devFrontendInitialRetryDelayMs
+        );
+        console.log('✅ Loaded fallback Express UI in dev mode');
+      } catch (fallbackError) {
+        console.warn(
+          `⚠️ Fallback Express UI unavailable at ${devFallbackUrl}. Retrying until the local API is ready.`,
+          fallbackError
+        );
+        reconnectToUrl('fallback Express UI', devFallbackUrl);
+      }
       reconnectToDevFrontend();
     }
     if (process.env.AGLIT_OPEN_DEVTOOLS === '1') {

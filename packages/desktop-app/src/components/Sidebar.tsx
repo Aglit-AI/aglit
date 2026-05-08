@@ -42,7 +42,6 @@ import {
 
 import { typedApi } from '../api/desktop-api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
-import { getRemoteRuntime } from '../config/remote-runtime';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
 import { useWorkspace } from '../hooks/useWorkspace';
@@ -318,7 +317,7 @@ export const Sidebar = memo(function Sidebar({
     [agents, onNavigate, remoteScoped]
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
-  const remoteNavEnabled = remoteScoped || getRemoteRuntime().enabled;
+  const remoteNavEnabled = remoteScoped;
   const openRemoteComputer = React.useCallback(async () => {
     if (remoteNavEnabled) {
       onNavigate?.('computer');
@@ -1018,6 +1017,9 @@ export const Sidebar = memo(function Sidebar({
     }
     if (remoteNavEnabled) {
       return item.key === 'computer' || item.key === 'terminal';
+    }
+    if (item.key === 'computer' || item.key === 'terminal') {
+      return false;
     }
     if (item.key === 'aglits') {
       return canAccessWorkspacePage;

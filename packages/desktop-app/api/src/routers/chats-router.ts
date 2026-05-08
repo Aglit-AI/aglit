@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import multer from 'multer';
 import * as os from 'os';
 import * as path from 'path';
+import { resolveToolIcon } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
@@ -69,8 +70,10 @@ import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
-import { buildHomePersonalizationScopeId } from '../utils/home-personalization-scope';
-import { resolveToolIcon } from '@aglit-ai/types';
+import {
+  buildHomePersonalizationScopeId,
+  DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
+} from '../utils/home-personalization-scope';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
 import {
   applyRemoteSseHeaders,
@@ -407,7 +410,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   }
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-  const personalizationService = container.resolve(PersonalizationService);
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
   const warmSessionManager = container.resolve(WarmSessionManager);
@@ -415,6 +417,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
   const proactiveExamplePhrasesService = container.resolve(ProactiveExamplePhrasesService);
+  const personalizationService = container.resolve(PersonalizationService);
   const taskService = container.resolve(TaskService);
 
   const resolveInstalledAgentId = async (agentId: string): Promise<string | null> => {
@@ -1548,243 +1551,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
-  const homePersonalizationHandler = async (req: Request, res: Response) => {
-    const queryReferenceId =
-      typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : undefined;
-    const bodyReferenceId =
-      typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : undefined;
-    const queryScopeId = typeof req.query?.scopeId === 'string' ? req.query.scopeId : undefined;
-    const bodyScopeId = typeof req.body?.scopeId === 'string' ? req.body.scopeId : undefined;
-    const workspaceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
-    const explicitScopeId = (bodyScopeId ?? queryScopeId ?? '').trim();
-    const scopeId = explicitScopeId || buildHomePersonalizationScopeId(workspaceId || undefined);
-
-    try {
-      const personalization = await personalizationService.read(scopeId);
-      return res.status(200).json({
-        success: true,
-        scopeId,
-        ...(workspaceId ? { workspaceId } : {}),
-        personalization,
-      });
-    } catch (error) {
-      return res.status(500).json({
-        success: false,
-        scopeId,
-        ...(workspaceId ? { workspaceId } : {}),
-        personalization: null,
-        error: error instanceof Error ? error.message : 'Failed to load home personalization',
-      });
-    }
-  };
-
-  const readTaskPreviewString = (
-    record: Record<string, unknown> | null | undefined,
-    key: string
-  ): string | undefined => {
-    const value = record?.[key];
-    if (typeof value !== 'string') {
-      return undefined;
-    }
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  };
-
-  const extractTaskPreviewMetadata = (
-    task: Record<string, unknown>
-  ): { title?: string; description?: string; imageUrl?: string } => {
-    const sequence =
-      task.sequence && typeof task.sequence === 'object'
-        ? (task.sequence as Record<string, unknown>)
-        : null;
-    const tool =
-      sequence?.tool && typeof sequence.tool === 'object'
-        ? (sequence.tool as Record<string, unknown>)
-        : null;
-    const config =
-      tool?.config && typeof tool.config === 'object'
-        ? (tool.config as Record<string, unknown>)
-        : null;
-    const metadata =
-      config?.metadata && typeof config.metadata === 'object'
-        ? (config.metadata as Record<string, unknown>)
-        : null;
-    const preview =
-      metadata?.uiPreview && typeof metadata.uiPreview === 'object'
-        ? (metadata.uiPreview as Record<string, unknown>)
-        : null;
-
-    return {
-      title: readTaskPreviewString(preview, 'title'),
-      description:
-        readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
-      imageUrl: readTaskPreviewString(preview, 'imageUrl'),
-    };
-  };
-
-  const resolveTaskRailImageUrl = (task: Record<string, unknown>): string | undefined => {
-    const preview = extractTaskPreviewMetadata(task);
-    if (preview.imageUrl) {
-      return preview.imageUrl;
-    }
-    const taskReferenceId = extractTaskReferenceId(task);
-    if (taskReferenceId) {
-      return `/remote-access/api/system/package-resources/references/${encodeURIComponent(
-        taskReferenceId
-      )}/icon`;
-    }
-
-    const sequence =
-      task.sequence && typeof task.sequence === 'object'
-        ? (task.sequence as Record<string, unknown>)
-        : null;
-    const tool =
-      sequence?.tool && typeof sequence.tool === 'object'
-        ? (sequence.tool as Record<string, unknown>)
-        : null;
-    const config =
-      tool?.config && typeof tool.config === 'object'
-        ? (tool.config as Record<string, unknown>)
-        : null;
-    const metadata =
-      config?.metadata && typeof config.metadata === 'object'
-        ? (config.metadata as Record<string, unknown>)
-        : null;
-    const toolId =
-      typeof config?.toolId === 'string' && config.toolId.trim().length > 0
-        ? config.toolId.trim()
-        : typeof tool?.id === 'string' && tool.id.trim().length > 0
-          ? tool.id.trim()
-          : 'task';
-    const resolvedIcon = resolveToolIcon(toolId, metadata);
-    if (typeof resolvedIcon !== 'string') {
-      return undefined;
-    }
-    const trimmedIcon = resolvedIcon.trim();
-    if (!trimmedIcon) {
-      return undefined;
-    }
-    if (
-      trimmedIcon.startsWith('data:') ||
-      trimmedIcon.startsWith('http://') ||
-      trimmedIcon.startsWith('https://') ||
-      trimmedIcon.startsWith('file://') ||
-      trimmedIcon.startsWith('/')
-    ) {
-      return trimmedIcon;
-    }
-    return undefined;
-  };
-
-  const extractTaskReferenceId = (task: Record<string, unknown>): string | null => {
-    const managedSource =
-      task.managedSource && typeof task.managedSource === 'object'
-        ? (task.managedSource as Record<string, unknown>)
-        : null;
-    const directReferenceId = readTaskPreviewString(managedSource, 'workspaceId');
-    if (directReferenceId) {
-      return directReferenceId;
-    }
-    const sourceUrl =
-      typeof task.managedSourceUrl === 'string' && task.managedSourceUrl.trim().length > 0
-        ? task.managedSourceUrl.trim()
-        : typeof managedSource?.sourceUrl === 'string' && managedSource.sourceUrl.trim().length > 0
-          ? managedSource.sourceUrl.trim()
-          : '';
-    if (!sourceUrl) {
-      return null;
-    }
-    try {
-      const url = new URL(sourceUrl);
-      const workspaceId = url.searchParams.get('workspaceId')?.trim();
-      return workspaceId && workspaceId.length > 0 ? workspaceId : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const railFeedHandler = async (req: Request, res: Response) => {
-    const queryReferenceId =
-      typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : undefined;
-    const bodyReferenceId =
-      typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : undefined;
-    const workspaceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
-    const normalizedReferenceId = workspaceId.length > 0 ? workspaceId.toLowerCase() : null;
-    const scopeId = buildHomePersonalizationScopeId(workspaceId || undefined);
-    const useWorkspaceTaskRailOnly = normalizedReferenceId !== null;
-
-    try {
-      console.log('🔎 [ChatsRouter] rail-feed request', {
-        workspaceId: workspaceId || null,
-        scopeId,
-        useWorkspaceTaskRailOnly,
-      });
-      const [personalization, tasks] = await Promise.all([
-        personalizationService.read(scopeId),
-        taskService.listTasks(),
-      ]);
-      const scopedTaskItems = tasks
-        .filter(task => {
-          const taskRecord = task as unknown as Record<string, unknown>;
-          const taskReferenceId = extractTaskReferenceId(taskRecord)?.toLowerCase() ?? null;
-          if (normalizedReferenceId) {
-            return taskReferenceId === normalizedReferenceId;
-          }
-          return taskReferenceId === null;
-        })
-        .map(task => {
-          const taskRecord = task as unknown as Record<string, unknown>;
-          const preview = extractTaskPreviewMetadata(taskRecord);
-          const imageUrl = resolveTaskRailImageUrl(taskRecord);
-          const taskName =
-            preview.title || (typeof task.name === 'string' && task.name.trim().length > 0)
-              ? preview.title || task.name.trim()
-              : 'Untitled Task';
-          return {
-            id: task.id,
-            title: taskName,
-            description: preview.description,
-            ...(imageUrl ? { imageUrl } : {}),
-            isPersonalized: taskRecord.source === 'personalization',
-          };
-        });
-
-      console.log('✅ [ChatsRouter] rail-feed response', {
-        workspaceId: workspaceId || null,
-        scopeId,
-        totalTaskCount: tasks.length,
-        scopedTaskItemCount: scopedTaskItems.length,
-        useWorkspaceTaskRailOnly,
-        sampleTaskIds: scopedTaskItems.slice(0, 5).map(item => item.id),
-        backgroundCount: personalization?.backgrounds?.length ?? 0,
-        musicCount: personalization?.music?.length ?? 0,
-      });
-
-      return res.status(200).json({
-        success: true,
-        scopeId,
-        ...(workspaceId ? { workspaceId } : {}),
-        useWorkspaceTaskRailOnly,
-        personalization,
-        taskItems: scopedTaskItems,
-      });
-    } catch (error) {
-      console.error('❌ [ChatsRouter] rail-feed failed', {
-        workspaceId: workspaceId || null,
-        scopeId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return res.status(500).json({
-        success: false,
-        scopeId,
-        ...(workspaceId ? { workspaceId } : {}),
-        error: error instanceof Error ? error.message : 'Failed to load rail feed',
-        personalization: null,
-        taskItems: [],
-      });
-    }
-  };
-
   baseRouter.registerRoutes([
     {
       path: '/init',
@@ -1795,16 +1561,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/proactive-example-phrases',
       method: 'POST',
       handler: proactiveExamplePhrasesHandler,
-    },
-    {
-      path: '/home-personalization',
-      method: 'GET',
-      handler: homePersonalizationHandler,
-    },
-    {
-      path: '/rail-feed',
-      method: 'GET',
-      handler: railFeedHandler,
     },
     {
       path: '/:sessionId/proactive-example-phrases',

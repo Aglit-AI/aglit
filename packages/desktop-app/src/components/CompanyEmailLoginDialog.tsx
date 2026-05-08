@@ -208,10 +208,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   }, [resolvedAllowedEmailPatterns]);
   const emailPromptText = useMemo(() => {
     if (isRemoteScopedLink && companyScopedEmailDomainHint) {
-      return `Use your company email (@${companyScopedEmailDomainHint}) to access this workspace. We will send a one-time verification code.`;
+      return `Use your company email (@${companyScopedEmailDomainHint}) to access this app. We will send a one-time verification code.`;
     }
     return isRemoteScopedLink
-      ? 'Use your workplace email to access this workspace. We will send a one-time verification code.'
+      ? 'Use your workplace email to access this app. We will send a one-time verification code.'
       : 'Use your email to continue. We will send a one-time verification code.';
   }, [companyScopedEmailDomainHint, isRemoteScopedLink]);
   const emailPlaceholder = useMemo(() => {
@@ -237,7 +237,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       if (normalizedEmail.endsWith(requiredSuffix)) {
         return null;
       }
-      return `Use your @${companyScopedEmailDomainHint} email to access this workspace.`;
+      return `Use your @${companyScopedEmailDomainHint} email to access this app.`;
     },
     [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns]
   );
@@ -463,29 +463,27 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         typeof payload?.serverEncryptionPublicKey === 'string'
           ? payload.serverEncryptionPublicKey
           : null;
-      if (!serverPublicKey) {
-        setError('Server did not provide encryption key material.');
-        return;
-      }
-      try {
-        await storeEncryptionKeyPair(
-          normalizedEmail,
-          encryptionKeyPair.privateKey,
-          encryptionKeyPair.publicKeyBase64,
-          { serverPublicKeyBase64: serverPublicKey }
-        );
-      } catch (storeError) {
-        setError(
-          storeError instanceof Error
-            ? storeError.message
-            : 'Unable to store encryption keys for this session.'
-        );
-        return;
-      }
+      if (serverPublicKey) {
+        try {
+          await storeEncryptionKeyPair(
+            normalizedEmail,
+            encryptionKeyPair.privateKey,
+            encryptionKeyPair.publicKeyBase64,
+            { serverPublicKeyBase64: serverPublicKey }
+          );
+        } catch (storeError) {
+          setError(
+            storeError instanceof Error
+              ? storeError.message
+              : 'Unable to store encryption keys for this session.'
+          );
+          return;
+        }
 
-      await applyRemoteSessionBootstrapPayload(payload, {
-        logPrefix: '[CompanyEmailLoginDialog]',
-      });
+        await applyRemoteSessionBootstrapPayload(payload, {
+          logPrefix: '[CompanyEmailLoginDialog]',
+        });
+      }
       setRemoteUserEmail(normalizedEmail);
       const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
       if (aglitAccess?.workspaceId && aglitAccess?.slug) {

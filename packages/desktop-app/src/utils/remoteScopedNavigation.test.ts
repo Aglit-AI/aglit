@@ -4,7 +4,11 @@ import { navigateToRemoteScopedChatSession } from './remoteScopedNavigation';
 
 describe('navigateToRemoteScopedChatSession', () => {
   beforeEach(() => {
-    window.history.replaceState({}, '', '/devices/device_demo/workspaces/ws_demo?surface=new-chat');
+    window.history.replaceState(
+      {},
+      '',
+      '/devices/device_demo?workspaceId=ws_demo&surface=new-chat'
+    );
   });
 
   it('preserves a real workspace assistant agent id in the chat URL', () => {

@@ -21,12 +21,13 @@ import http from 'http';
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
 import { BaseRouter } from './utils/base-router';
+import { RouteRegistry } from './utils/route-registry';
 
 // Router imports
 import { createAgentRouter } from './routers/agent-router';
 import { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 import { createToolProvidersRouter } from './routers/tool-providers-router';
-import { createUserOAuthRouter } from './routers/user-oauth-router';
+import { createUserOAuthRouter, UserOAuthRouter } from './routers/user-oauth-router';
 import { createSubscriptionRouter } from './routers/subscription-router';
 import { createUserSettingsRouter } from './routers/user-settings-router';
 import { createPublicApiRouter } from './routers/public-api-router';
@@ -45,9 +46,9 @@ import { createGeminiRouter } from './routers/gemini-router';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 import { createSkillsRouter } from './routers/skills-router';
 import {
-  createPackageResourcesRouter,
+  createWorkspaceRouter,
   startPackageReferencesAutoRefreshJob,
-} from './routers/package-resources-router';
+} from './routers/workspaces-router';
 // MCP SSE router removed - unguarded HTTP endpoint is a security vulnerability
 // Use stdio-based MCP server instead (mcp-stdio-server.ts)
 
@@ -168,8 +169,9 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildGeminiRouter = () => createGeminiRouter();
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
   const buildSkillsRouter = () => createSkillsRouter();
-  const buildPackageResourcesRouter = () =>
-    createPackageResourcesRouter(undefined, { prefix: 'system/package-resources' });
+  const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
+  const buildWorkspaceCompatibilityRouter = () =>
+    createWorkspaceRouter(undefined, { prefix: 'system/package-resources' });
 
   return [
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
@@ -183,9 +185,10 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
     {
       path: '/system/package-resources',
-      name: 'Package Resources',
-      build: buildPackageResourcesRouter,
+      name: 'Workspace Compatibility',
+      build: buildWorkspaceCompatibilityRouter,
     },
+    { path: '/workspaces', name: 'Workspaces', build: buildWorkspaceRouter },
     { path: '/system', name: 'System', build: buildSystemRouter },
     { path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
     { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
@@ -204,6 +207,93 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
     { path: '/skills', name: 'Skills', aliases: ['/api/skills'], build: buildSkillsRouter },
   ];
+}
+
+function createCanonicalUserApiRouter(
+  storageManager: BootstrapResult['storageManager']
+): express.Router {
+  const userOAuthRouter = new UserOAuthRouter(storageManager);
+  const router = express.Router();
+  const routeRegistry = RouteRegistry.getInstance();
+
+  const handleLocalRefreshToken = async (req: Request, res: Response) => {
+    const refreshToken =
+      typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
+    const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+
+    if (!refreshToken) {
+      return res.status(400).json({ error: 'refreshToken is required' });
+    }
+
+    if (provider !== 'google') {
+      return res.status(501).json({
+        error: 'Local desktop-only token refresh currently supports Google sessions only',
+      });
+    }
+
+    try {
+      const refreshed = await (UserOAuthRouter as any).refreshGoogleAccessTokenLocally(
+        refreshToken
+      );
+      if (!refreshed?.accessToken) {
+        return res.status(401).json({ error: 'Unable to refresh access token locally' });
+      }
+      return res.json({
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken ?? refreshToken,
+        expiresIn: refreshed.expiresIn ?? 3600,
+        scopes: Array.isArray(refreshed.scopes) ? refreshed.scopes : [],
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to refresh access token locally',
+      });
+    }
+  };
+
+  router.post('/users/refresh-token', handleLocalRefreshToken);
+  router.get('/companies/me/roles', async (req: Request, res: Response) =>
+    userOAuthRouter['getCompanyRoles'](req, res)
+  );
+  router.get('/company/roles', async (req: Request, res: Response) =>
+    userOAuthRouter['getCompanyRoles'](req, res)
+  );
+
+  router.get('/users/me/devices', async (req: Request, res: Response) =>
+    userOAuthRouter['getRemoteDevices'](req, res)
+  );
+  router.post('/users/me/devices', async (req: Request, res: Response) =>
+    userOAuthRouter['registerRemoteDevice'](req, res)
+  );
+
+  routeRegistry.register('POST', '/users/refresh-token', {
+    path: '/users/refresh-token',
+    method: 'POST',
+    handler: handleLocalRefreshToken,
+  });
+  routeRegistry.register('GET', '/companies/me/roles', {
+    path: '/companies/me/roles',
+    method: 'GET',
+    handler: async (req: Request, res: Response) => userOAuthRouter['getCompanyRoles'](req, res),
+  });
+  routeRegistry.register('GET', '/company/roles', {
+    path: '/company/roles',
+    method: 'GET',
+    handler: async (req: Request, res: Response) => userOAuthRouter['getCompanyRoles'](req, res),
+  });
+  routeRegistry.register('GET', '/users/me/devices', {
+    path: '/users/me/devices',
+    method: 'GET',
+    handler: async (req: Request, res: Response) => userOAuthRouter['getRemoteDevices'](req, res),
+  });
+  routeRegistry.register('POST', '/users/me/devices', {
+    path: '/users/me/devices',
+    method: 'POST',
+    handler: async (req: Request, res: Response) =>
+      userOAuthRouter['registerRemoteDevice'](req, res),
+  });
+
+  return router;
 }
 
 /**
@@ -495,6 +585,11 @@ export async function createApp(
       throw new Error(`${name} router is not a valid Express router function`);
     }
   };
+
+  const canonicalUserApiRouter = createCanonicalUserApiRouter(services.storageManager);
+  app.use('/', canonicalUserApiRouter);
+  app.use('/api', canonicalUserApiRouter);
+  console.log('[API] Mounted Canonical User API router at /');
 
   // Mount all routers
   const routerFactories = buildRouterFactories(services);

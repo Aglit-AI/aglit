@@ -53,12 +53,10 @@ class ApiClient {
     if (typeof window === 'undefined') {
       return false;
     }
-    const runtime = getRemoteRuntime();
-    if (!runtime.enabled) {
-      return false;
-    }
-    const hostname = (window.location.hostname || '').trim().toLowerCase();
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+    return (
+      (window as Window & { __AGLIT_LOCAL_DESKTOP_DIRECT__?: boolean })
+        .__AGLIT_LOCAL_DESKTOP_DIRECT__ === true
+    );
   }
 
   private async refreshPublicSessionOwnerToken(
@@ -139,7 +137,7 @@ class ApiClient {
         searchParams.set('agentId', scopedAgentId);
       }
       const search = searchParams.toString();
-      return `/chats/auth?${search}`;
+      return `/auth?${search}`;
     })();
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -299,17 +297,16 @@ class ApiClient {
       return false;
     }
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
     const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
     const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId);
-    const isRemoteChatMode = !runtime?.workspaceId && pathname.startsWith('/chats');
+    const isRemoteChatMode = Boolean(runtime?.enabled && !runtime.workspaceId);
     if (isRemoteChatMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
       return true;
     }
     if (isWorkspaceApiKeyMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
       return true;
     }
-    return normalized.startsWith('/chats') || normalized.startsWith(REMOTE_API_PREFIX);
+    return normalized.startsWith(REMOTE_API_PREFIX);
   }
 
   private extractChatSessionIdFromPath(path: string): string | null {
@@ -518,7 +515,7 @@ class ApiClient {
         !isWorkspaceRemoteMode &&
         typeof window !== 'undefined' &&
         ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
-          normalizedResolvedPath.startsWith('/chats'));
+          Boolean(remoteRuntime?.enabled && !remoteRuntime.workspaceId));
       const isSymmetricRemoteMode = isRemoteChatMode;
       if (isRemoteSessionMode) {
         const clientInstanceId = getRemoteSessionClientId();
@@ -531,14 +528,19 @@ class ApiClient {
         isSymmetricRemoteMode && remoteAuthSessionId
           ? await hasCryptoKey(remoteAuthSessionId)
           : false;
+      const useSymmetricRemoteCrypto =
+        isSymmetricRemoteMode &&
+        !isRemoteSessionMode &&
+        Boolean(remoteAuthSessionId) &&
+        hasPublicSymmetricKey;
       const isPublicAuthPath =
-        normalizedResolvedPath === '/chats/auth' ||
-        normalizedResolvedPath === `${REMOTE_API_PREFIX}/chats/auth`;
+        normalizedResolvedPath === '/auth' ||
+        normalizedResolvedPath === `${REMOTE_API_PREFIX}/auth`;
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerTokenForSession = chatSessionId ? getRemoteSessionOwnerToken(chatSessionId) : null;
       void isPublicAuthPath;
       void ownerTokenForSession;
-      if (isSymmetricRemoteMode) {
+      if (useSymmetricRemoteCrypto) {
         if (
           remoteAuthSessionId &&
           !hasHeader(headers, ApiClient.REMOTE_SESSION_HEADER) &&
@@ -586,15 +588,9 @@ class ApiClient {
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
       const shouldSignRemoteRequests =
         !request.isFormData &&
-        (isRemoteSessionMode ||
-          (isSymmetricRemoteMode &&
-            Boolean(remoteAuthSessionId) &&
-            hasPublicSymmetricKey &&
-            isMutatingRequest));
+        (isRemoteSessionMode || (useSymmetricRemoteCrypto && isMutatingRequest));
       const shouldEncryptRemoteRequests =
-        !request.isFormData &&
-        (isRemoteSessionMode ||
-          (isSymmetricRemoteMode && Boolean(remoteAuthSessionId) && hasPublicSymmetricKey));
+        !request.isFormData && (isRemoteSessionMode || useSymmetricRemoteCrypto);
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -604,7 +600,7 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          if (isSymmetricRemoteMode && remoteAuthSessionId && hasPublicSymmetricKey) {
+          if (useSymmetricRemoteCrypto && remoteAuthSessionId) {
             payloadToSend = await encryptSymmetricBody(remoteAuthSessionId, payloadToSend);
           } else {
             payloadToSend = await encryptPayload(payloadToSend);
@@ -648,7 +644,7 @@ class ApiClient {
                 ? canonicalBody
                 : {};
           const signingHeaders =
-            isSymmetricRemoteMode && remoteAuthSessionId && hasPublicSymmetricKey
+            useSymmetricRemoteCrypto && remoteAuthSessionId
               ? await getSymmetricSigningHeaders(remoteAuthSessionId, signingTarget ?? {})
               : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
@@ -724,7 +720,7 @@ class ApiClient {
               isEncryptedEnvelope(jsonPayload) ||
               isSymmetricEncryptedPayload(jsonPayload);
             parsedBody = isEncryptedPayload
-              ? await this.parseEncryptedResponseBody(jsonPayload, isSymmetricRemoteMode)
+              ? await this.parseEncryptedResponseBody(jsonPayload, useSymmetricRemoteCrypto)
               : jsonPayload;
           }
         } else {
@@ -763,7 +759,7 @@ class ApiClient {
           isRemoteChatMode &&
           Boolean(chatSessionId) &&
           request.sessionOwnerRetryAttempted !== true &&
-          !normalizedResolvedPath.includes('/chats/auth') &&
+          !normalizedResolvedPath.includes('/auth') &&
           response.status === 403 &&
           isSessionOwnerTokenError(errorBody);
         if (shouldRetryWithFreshOwnerToken && chatSessionId) {

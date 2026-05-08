@@ -30,6 +30,7 @@ interface ScreenOverlayManagerState {
   currentState: ScreenOverlayState | null;
   borderVisibleUntil: number;
   borderHideTimer: NodeJS.Timeout | null;
+  syncInFlight: Promise<void> | null;
   handlersRegistered: boolean;
   displayListenersRegistered: boolean;
 }
@@ -39,6 +40,7 @@ const state: ScreenOverlayManagerState = {
   currentState: null,
   borderVisibleUntil: 0,
   borderHideTimer: null,
+  syncInFlight: null,
   handlersRegistered: false,
   displayListenersRegistered: false,
 };
@@ -285,7 +287,27 @@ const createScreenOverlayWindow = async (displayId: number): Promise<BrowserWind
   return overlayWindow;
 };
 
-const syncWindowsToDisplays = async (): Promise<void> => {
+const closeOrphanOverlayWindows = (): void => {
+  const trackedWindows = new Set(Array.from(state.windows.values()).map(entry => entry.window));
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (trackedWindows.has(window)) {
+      continue;
+    }
+    if (window.isDestroyed()) {
+      continue;
+    }
+    if (window.getTitle() !== 'Screen Overlay') {
+      continue;
+    }
+    try {
+      window.close();
+    } catch {
+      // Ignore close errors while sweeping leaked overlay windows.
+    }
+  }
+};
+
+const syncWindowsToDisplaysInternal = async (): Promise<void> => {
   const displays = screen.getAllDisplays();
   const desiredIds = new Set(displays.map(display => display.id));
 
@@ -311,6 +333,21 @@ const syncWindowsToDisplays = async (): Promise<void> => {
     const overlayWindow = await createScreenOverlayWindow(display.id);
     state.windows.set(display.id, { displayId: display.id, window: overlayWindow });
   }
+
+  closeOrphanOverlayWindows();
+};
+
+const syncWindowsToDisplays = async (): Promise<void> => {
+  if (state.syncInFlight) {
+    await state.syncInFlight;
+    return;
+  }
+
+  state.syncInFlight = syncWindowsToDisplaysInternal().finally(() => {
+    state.syncInFlight = null;
+  });
+
+  await state.syncInFlight;
 };
 
 const ensureWindows = async (): Promise<void> => {

@@ -2381,9 +2381,6 @@ export class UserOAuthRouter {
 
   private async getRemoteDevices(_req: Request, res: Response) {
     try {
-      const response = await this.requestAuthenticatedPublicApi('/users/me/devices', {}, {});
-      const payload =
-        response.payload && typeof response.payload === 'object' ? response.payload : {};
       const localDevDevice = await this.getLocalDevRemoteDevice();
       const currentSession = await this.getCurrentActiveSession();
       const currentUserEmail =
@@ -2392,6 +2389,60 @@ export class UserOAuthRouter {
           : '';
       const currentUserId =
         typeof currentSession?.user?.id === 'string' ? currentSession.user.id.trim() : '';
+      let response:
+        | { ok: true; status: number; payload: any }
+        | { ok: false; status: number; payload: any };
+
+      try {
+        response = await this.requestAuthenticatedPublicApi('/users/me/devices', {}, {});
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error ?? '');
+        const unsupportedTypedRoute =
+          message.includes("reading 'method'") || message.includes('getRouteSpec');
+        if (!unsupportedTypedRoute) {
+          throw error;
+        }
+
+        const devices = localDevDevice
+          ? [
+              {
+                deviceId: localDevDevice.deviceId,
+                deviceName: localDevDevice.deviceName,
+                enabled: true,
+                shared: false,
+                lastSeen: new Date().toISOString(),
+                lastUpdated: new Date().toISOString(),
+              },
+            ]
+          : [];
+        const registrations = localDevDevice
+          ? [
+              {
+                registrationType: 'personal',
+                deviceId: localDevDevice.deviceId,
+                deviceName: localDevDevice.deviceName,
+                enabled: true,
+                shared: false,
+                lastSeen: new Date().toISOString(),
+                lastUpdated: new Date().toISOString(),
+                ownerEmail: currentSession?.user?.email ?? null,
+                ownerUserId: currentSession?.user?.id ?? null,
+              },
+            ]
+          : [];
+
+        return res.json({
+          success: true,
+          devices,
+          registrations,
+          totalDevices: devices.length,
+          totalRegistrations: registrations.length,
+          degraded: true,
+        });
+      }
+
+      const payload =
+        response.payload && typeof response.payload === 'object' ? response.payload : {};
       const rawRegistrations = Array.isArray((payload as any).registrations)
         ? [...(payload as any).registrations]
         : [];
@@ -3698,6 +3749,45 @@ export function createUserOAuthRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getCompanyRoles'](req, res);
+      },
+    },
+    {
+      path: '/users/refresh-token',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const refreshToken =
+          typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
+        const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+
+        if (!refreshToken) {
+          return res.status(400).json({ error: 'refreshToken is required' });
+        }
+
+        if (provider !== 'google') {
+          return res.status(501).json({
+            error: 'Local desktop-only token refresh currently supports Google sessions only',
+          });
+        }
+
+        try {
+          const refreshed = await (UserOAuthRouter as any).refreshGoogleAccessTokenLocally(
+            refreshToken
+          );
+          if (!refreshed?.accessToken) {
+            return res.status(401).json({ error: 'Unable to refresh access token locally' });
+          }
+          return res.json({
+            accessToken: refreshed.accessToken,
+            refreshToken: refreshed.refreshToken ?? refreshToken,
+            expiresIn: refreshed.expiresIn ?? 3600,
+            scopes: Array.isArray(refreshed.scopes) ? refreshed.scopes : [],
+          });
+        } catch (error) {
+          return res.status(500).json({
+            error:
+              error instanceof Error ? error.message : 'Failed to refresh access token locally',
+          });
+        }
       },
     },
     {

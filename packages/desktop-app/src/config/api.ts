@@ -6,11 +6,9 @@ import {
   setStoredRemoteWorkspaceDeviceId,
 } from './api-auth-storage';
 import {
-  REMOTE_CHAT_ROUTE_PATH_PREFIX,
   REMOTE_DEVICE_PATH_PREFIX,
   isRemoteChatRoutePath,
   isRemoteDeviceRoutePath,
-  isRemoteAccessShellPath,
   isRemoteBrowserRoutePath,
   matchRemoteRoute,
   type RemoteRoutePage,
@@ -117,7 +115,15 @@ type RemoteRuntimeApiBase = {
 
 export const REMOTE_API_PREFIX = '/remote-access/api';
 
-export const buildRemoteChatPath = (): string => REMOTE_CHAT_ROUTE_PATH_PREFIX;
+export const buildRemoteChatPath = (deviceId?: string | null): string => {
+  const normalizedDeviceId = getPublicRemoteDeviceId(deviceId ?? null);
+  if (!normalizedDeviceId) {
+    return REMOTE_DEVICE_PATH_PREFIX;
+  }
+  return buildRemoteBrowserRoutePath('deviceChat', {
+    deviceId: normalizedDeviceId,
+  });
+};
 
 export const buildCanonicalRemoteDevicePath = (deviceId: string): string => {
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
@@ -172,7 +178,7 @@ const getInjectedRemoteWorkspaceId = (): string | null => {
 };
 
 export const isRemoteAccessPagePath = (pathname: string): boolean =>
-  isRemoteBrowserRoutePath(pathname) || isRemoteAccessShellPath(pathname);
+  isRemoteBrowserRoutePath(pathname);
 
 export const isRemoteDevicePagePath = (pathname: string): boolean =>
   isRemoteDeviceRoutePath(pathname);
@@ -214,7 +220,7 @@ export const getCanonicalRemoteAccessPathname = (
   const normalizedDeviceId = normalizeDeviceId(options?.deviceId) || null;
 
   if (normalizedWorkspaceId && normalizedDeviceId) {
-    return buildRemoteChatPath();
+    return buildRemoteChatPath(normalizedDeviceId);
   }
 
   return normalizedPath;
@@ -241,7 +247,7 @@ export const buildRemoteAccessViewPath = (
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
   const normalizedWorkspaceId = normalizeAgentId(workspaceId);
   if (!normalizedDeviceId || !normalizedWorkspaceId) {
-    return buildRemoteChatPath();
+    return buildRemoteChatPath(normalizedDeviceId);
   }
   if (options?.page === 'home') {
     return buildRemoteBrowserRoutePath('deviceHome', { deviceId: normalizedDeviceId });
@@ -262,11 +268,12 @@ export const buildRemoteAccessViewPath = (
     });
   }
   if (options?.page === 'chat' && normalizeAgentId(options?.sessionId)) {
-    return buildRemoteBrowserRoutePath('remoteChatSession', {
+    return buildRemoteBrowserRoutePath('deviceChatSession', {
+      deviceId: normalizedDeviceId,
       sessionId: normalizeAgentId(options?.sessionId)!,
     });
   }
-  return buildRemoteBrowserRoutePath('remoteChat', {});
+  return buildRemoteBrowserRoutePath('deviceChat', { deviceId: normalizedDeviceId });
 };
 
 export const getRemoteWorkspaceIdFromLocation = (): string | null => {
@@ -344,20 +351,9 @@ const shouldUseLocalDesktopApiForRemoteRuntimeSurface = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  const isLocalVanityHost =
-    hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
-  if (!isLocalVanityHost) {
-    return false;
-  }
-  if (matchRemoteRoute(pathname).matched) {
-    return true;
-  }
-  return Boolean(
-    (window as any).__AGLIT_ACCESS__ ||
-    (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ ||
-    (window as any).__REMOTE_CHAT_BASE_PATH__
+  return (
+    (window as Window & { __AGLIT_LOCAL_DESKTOP_DIRECT__?: boolean })
+      .__AGLIT_LOCAL_DESKTOP_DIRECT__ === true
   );
 };
 

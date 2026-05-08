@@ -59,9 +59,9 @@ if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageCha
 }
 
 const { createPackageResourcesRouter, runPackageReferencesAutoRefresh } =
-  require('./package-resources-router') as {
-    createPackageResourcesRouter: typeof import('./package-resources-router').createPackageResourcesRouter;
-    runPackageReferencesAutoRefresh: typeof import('./package-resources-router').runPackageReferencesAutoRefresh;
+  require('./workspaces-router') as {
+    createPackageResourcesRouter: typeof import('./workspaces-router').createPackageResourcesRouter;
+    runPackageReferencesAutoRefresh: typeof import('./workspaces-router').runPackageReferencesAutoRefresh;
   };
 const { BaseRouter } = require('../utils/base-router') as {
   BaseRouter: typeof import('../utils/base-router').BaseRouter;
@@ -1535,7 +1535,7 @@ describe('package-resources router pointer mode', () => {
 
     const response = await BaseRouter.handleApiRequest({
       method: 'GET',
-      path: '/remote-access/workspaces/api/system/package-resources/references?includeInternal=1',
+      path: '/remote-access/api/system/package-resources/references?includeInternal=1',
     });
 
     expect(response).toEqual(

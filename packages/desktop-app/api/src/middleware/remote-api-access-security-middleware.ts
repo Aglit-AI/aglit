@@ -31,6 +31,10 @@ import {
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 import { loadChatResources } from '../routers/remote-access-chat-page-service.js';
+import {
+  isRemoteAccessAgentOptionalPath,
+  isRemoteAccessAuthPath,
+} from '../routers/remote-access-public-auth.js';
 
 /**
  * Canonical security modes for remote access endpoints.
@@ -833,7 +837,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           typeof req.originalUrl === 'string' ? (req.originalUrl.split('?')[0]?.trim() ?? '') : ''
         ));
     const isRemoteAuthBootstrapRoute =
-      mode === 'remote' && normalizedSecurityPath === '/chats/auth';
+      mode === 'remote' && isRemoteAccessAuthPath(normalizedSecurityPath);
     const allowRemoteBootstrapWithoutAuth =
       mode === 'remote' && (isRemoteAuthBootstrapRoute || isRemoteDeviceShellRequest);
     const clearRequestApiKey = () => {
@@ -845,10 +849,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         delete queryRecord.api_key;
       }
     };
-    const remoteAgentOptionalPaths = new Set(['/agents', '/chats', '/chats/active', '/chats/auth']);
     const allowRemoteWithoutAgent =
       mode === 'remote' &&
-      (remoteAgentOptionalPaths.has(normalizedUserChatPath) ||
+      (isRemoteAccessAgentOptionalPath(normalizedUserChatPath) ||
         /^\/[^/]+\/(computer|terminal)(?:\/|$)/.test(normalizedUserChatPath));
 
     try {
@@ -1357,13 +1360,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             );
           }
 
-          // Trust Cloudflare Worker's OAuth validation when headers are present
-          // The worker already validated the OAuth token with Google, so we don't need to re-validate
-          const cloudflareEmail =
-            (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-            (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-          const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
-          if (remoteUserEmail.length > 0 && authMode === 'email') {
+          // Trust the signed public worker email assertion for device-bound requests.
+          if (remoteUserEmail.length > 0) {
             const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
               email: remoteUserEmail,
               userId: null,
@@ -1391,51 +1389,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker email auth for ${remoteUserEmail}`
             );
-          }
-          if (
-            cloudflareEmail &&
-            (authMode === 'oauth' || authMode === 'oauth-token') &&
-            cloudflareEmail === remoteUserEmail
-          ) {
-            const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-              email: cloudflareEmail,
-              userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
-              authMode,
-            });
-            if (!workerIdentityVerification.ok) {
-              const status =
-                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
-                  ? 503
-                  : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
-                      workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
-                    ? 401
-                    : 403;
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid worker identity for ${cloudflareEmail}: ${workerIdentityVerification.message}`
-              );
-              return res.status(status).json({
-                error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
-                message: workerIdentityVerification.message,
-                code: workerIdentityVerification.code,
-              });
-            }
-            if (authenticatedViaOAuth) {
-              console.log(
-                `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
-              );
-            } else {
-              req.remoteUser = {
-                email: cloudflareEmail,
-                id:
-                  (req.headers['x-aglit-user-id'] as string | undefined) ||
-                  `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
-              };
-              (req.headers as Record<string, unknown>)['x-aglit-user-email'] = cloudflareEmail;
-              authenticatedViaOAuth = true;
-              console.log(
-                `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
-              );
-            }
           } else if (token) {
             const verifiedUser = preverifiedRemoteUser ?? (await verifyGoogleAccessToken(token));
             if (!verifiedUser) {
@@ -1566,7 +1519,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 hasRemoteSessionToken:
                   typeof remoteSessionToken === 'string' && remoteSessionToken.length > 0,
                 hasSignedRequest: Boolean(signatureInfo.nonce && signatureInfo.signature),
-                authMode,
               }
             );
             return res.status(401).json({

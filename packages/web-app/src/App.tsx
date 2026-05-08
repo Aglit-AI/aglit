@@ -431,9 +431,7 @@ function App() {
             {/* Landing page routes (aglit.ai) */}
             <Route
               path="/"
-              element={
-                isAppHost() ? <Navigate replace to="/remote-access/workspaces" /> : <HomePage />
-              }
+              element={isAppHost() ? <Navigate replace to="/remote-access" /> : <HomePage />}
             />
             <Route path="/security" element={<SecurityOverviewPage />} />
             <Route path="/blog" element={<BlogIndexPage />} />

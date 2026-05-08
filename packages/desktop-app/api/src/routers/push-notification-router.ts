@@ -29,6 +29,7 @@ import {
 } from '../services/core/oauth-storage-schema';
 import { getRemoteInfraConfig } from '../config/remote-config';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './remote-access-public-auth.js';
 
 const USER_CHAT_ENABLED = getRemoteInfraConfig().features.userChatEnabled;
 
@@ -83,6 +84,7 @@ export function createPushNotificationRouter(
     next: NextFunction
   ) => {
     const headerValue =
+      (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined) ??
       (req.headers['cf-access-authenticated-user-email'] as string | undefined) ??
       (req.headers['x-cloudflare-oauth-email'] as string | undefined);
 
@@ -99,25 +101,10 @@ export function createPushNotificationRouter(
       return;
     }
 
-    const authMode = req.headers['x-aglit-auth-mode'];
-    const normalizedAuthMode =
-      typeof authMode === 'string'
-        ? authMode.trim().toLowerCase()
-        : Array.isArray(authMode)
-          ? authMode[0]?.trim().toLowerCase()
-          : null;
-    if (normalizedAuthMode !== 'oauth' && normalizedAuthMode !== 'oauth-token') {
-      res.status(401).json({
-        success: false,
-        error: 'Unauthorized: signed worker identity is required',
-      });
-      return;
-    }
-
     const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
       email: email.toLowerCase(),
-      userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
-      authMode: normalizedAuthMode,
+      userId: null,
+      authMode: 'email',
     });
     if (!workerIdentityVerification.ok) {
       const status =

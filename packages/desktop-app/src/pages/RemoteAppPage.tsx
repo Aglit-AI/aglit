@@ -462,8 +462,14 @@ export function RemoteAppPage() {
     () => parseWorkspaceIdFromScopedAgentId(scopedAgentIdFromUrl),
     [scopedAgentIdFromUrl]
   );
-  const workspaceReferenceId =
-    routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? getRemoteRuntime().workspaceId;
+  const isCanonicalDeviceSurface =
+    (routeView === 'computer' || routeView === 'terminal') &&
+    typeof location.pathname === 'string' &&
+    /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(location.pathname);
+  const runtimeWorkspaceId = getRemoteRuntime().workspaceId;
+  const workspaceReferenceId = isCanonicalDeviceSurface
+    ? null
+    : (routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? runtimeWorkspaceId);
   const deviceId = routeDeviceId;
   const initialView = routeView as View;
   const localVanityFallbackDeviceId = useMemo(() => getLocalVanityFallbackDeviceId(), []);
@@ -580,14 +586,9 @@ export function RemoteAppPage() {
       setMobileBridgeReady(true);
     };
     window.addEventListener('aglitMobileBridgeReady', handleReady);
-    const timeout = window.setTimeout(() => {
-      console.warn('[RemoteAppPage] Mobile bridge ready timeout; continuing auth bootstrap');
-      setMobileBridgeReady(true);
-    }, 1500);
 
     return () => {
       window.removeEventListener('aglitMobileBridgeReady', handleReady);
-      window.clearTimeout(timeout);
     };
   }, [isMobileEmbed]);
 
@@ -618,17 +619,12 @@ export function RemoteAppPage() {
     };
 
     const interval = window.setInterval(check, 100);
-    const timeout = window.setTimeout(() => {
-      console.warn('[RemoteAppPage] Mobile auth material timeout; continuing auth bootstrap');
-      complete(true);
-    }, 1500);
     window.addEventListener('aglitMobileBridgeReady', check);
     window.addEventListener('aglitMobileBridgeRuntimeUpdated', check);
 
     return () => {
       cancelled = true;
       window.clearInterval(interval);
-      window.clearTimeout(timeout);
       window.removeEventListener('aglitMobileBridgeReady', check);
       window.removeEventListener('aglitMobileBridgeRuntimeUpdated', check);
     };
@@ -650,7 +646,12 @@ export function RemoteAppPage() {
   }, [deviceId, injectedRemoteBootstrap, remoteHeaderSelectedDeviceId]);
 
   useEffect(() => {
-    if (!workspaceReferenceId || !remoteHeaderSelectedDeviceId || typeof window === 'undefined') {
+    if (
+      isCanonicalDeviceSurface ||
+      !workspaceReferenceId ||
+      !remoteHeaderSelectedDeviceId ||
+      typeof window === 'undefined'
+    ) {
       return;
     }
     const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {
@@ -671,6 +672,7 @@ export function RemoteAppPage() {
     routeView,
     requestedSessionId,
     workspaceReferenceId,
+    isCanonicalDeviceSurface,
   ]);
 
   const runAuthCheck = useCallback(async () => {

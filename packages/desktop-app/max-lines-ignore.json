@@ -182,7 +182,6 @@
   "src/analytics.ts",
   "api/src/remote-chat-server.ts",
   "api/src/routers/package-resources-router.pointer.test.ts",
-  "api/src/routers/package-resources-router.ts",
   "api/src/routers/remote-access-chat-page-service.ts",
   "api/src/routers/session-assets-router.ts",
   "api/src/routers/session-live-stream-router.ts",

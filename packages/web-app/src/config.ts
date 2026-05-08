@@ -44,6 +44,11 @@ const getDefaultChatBaseUrl = (): string => {
       // Use empty string for relative URLs - Vite proxy will forward
       return '';
     }
+    if (isVanityWorkspaceHost(hostname)) {
+      // Keep vanity remote-app requests on the same origin so branding/auth/assets
+      // are resolved through the subdomain/public-api layer instead of app.aglit.ai.
+      return '';
+    }
   }
   return 'https://app.aglit.ai';
 };

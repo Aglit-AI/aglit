@@ -29,6 +29,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import {
   useWorkspaceBranding,
   useWorkspaceDefaultBackgroundUrl,
+  useWorkspaceThemeStyle,
 } from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import { useTypedTranslation } from '@/i18n';
@@ -628,6 +629,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace, {
     defaultBackgroundUrl: defaultWorkspaceBackgroundUrl,
   });
+  const workspaceThemeStyle = useWorkspaceThemeStyle(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
     const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;
@@ -1664,6 +1666,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         {
           WebkitAppRegion: 'no-drag',
           backgroundColor: '#020617',
+          ...workspaceThemeStyle,
           ...pageSurfaceStyle,
         } as CSSProperties
       }

@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Loader2 } from 'lucide-react';
 
 import { apiClient } from '../api/api-client';
 import { runtimeAPI } from '../api/runtime-api';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
+import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import { REMOTE_API_PREFIX, getRemoteDeviceId, getRemoteUserAuthHeaders } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
+import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
+import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
   detectMobileEmbed,
-  handleMobileBackNavigation,
+  handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
 
@@ -25,30 +27,6 @@ const isCanonicalRemoteDeviceSurface = (): boolean => {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname);
-};
-
-const buildPlaceholderDesktopStream = (
-  sessionId: string,
-  streamId: string,
-  agentId: string | null | undefined
-): LiveStream => {
-  const timestamp = Date.now();
-  return {
-    streamId,
-    appId: 'desktop',
-    appName: 'Desktop',
-    appIcon: null,
-    windowId: '1',
-    windowName: 'Desktop',
-    timestamp,
-    sessionId,
-    agentId: agentId?.trim() || 'root-agent',
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    status: 'running',
-    frames: [],
-    annotations: [],
-  };
 };
 
 const buildUnavailableDeviceMessage = (deviceId: string | null): string => {
@@ -82,9 +60,22 @@ export function RemoteComputerPage() {
     return !isMobileEmbed || hasMobileRemoteAuthMaterial();
   });
   const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurface();
+  const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? null : routeSessionId
   );
+  const {
+    status: authStatus,
+    error: authError,
+    isReady: authReady,
+    requiresTwoFactor,
+    refresh: refreshAuthGate,
+    handleTwoFactorComplete,
+  } = useRemoteSurfaceAuthGate(remoteSurfaceReady);
+  const effectiveAuthStatus = authStatus;
+  const effectiveAuthError = authError;
+  const effectiveAuthReady = authReady;
+  const effectiveRequiresTwoFactor = requiresTwoFactor;
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -265,11 +256,20 @@ export function RemoteComputerPage() {
       if (!rawSnapshots || Object.keys(rawSnapshots).length === 0) {
         try {
           const normalizedTargetAgentId = targetAgentId?.trim() || null;
-          const directAssetUrl = normalizedTargetAgentId
-            ? `/session-assets/${encodeURIComponent(normalizedTargetAgentId)}/${encodeURIComponent(
-                targetSessionId
-              )}/live-streams/state.json`
-            : `/session-assets/${encodeURIComponent(targetSessionId)}/live-streams/state.json`;
+          const directAssetUrl = new URL(
+            normalizedTargetAgentId
+              ? `/session-assets/${encodeURIComponent(normalizedTargetAgentId)}/${encodeURIComponent(
+                  targetSessionId
+                )}/live-streams/state.json`
+              : `/session-assets/${encodeURIComponent(targetSessionId)}/live-streams/state.json`,
+            window.location.origin
+          );
+          if (routeWorkspaceId && !directAssetUrl.searchParams.has('workspaceId')) {
+            directAssetUrl.searchParams.set('workspaceId', routeWorkspaceId);
+          }
+          if (effectiveDeviceId && !directAssetUrl.searchParams.has('deviceId')) {
+            directAssetUrl.searchParams.set('deviceId', effectiveDeviceId);
+          }
           const directResponse = await fetch(directAssetUrl, {
             credentials: 'include',
             cache: 'no-store',
@@ -381,6 +381,14 @@ export function RemoteComputerPage() {
         routeAgentId,
         effectiveAgentId,
         effectiveDeviceId,
+        remoteRuntime:
+          typeof window !== 'undefined' ? ((window as any).__REMOTE_RUNTIME__ ?? null) : null,
+        localDesktopDirect:
+          typeof window !== 'undefined'
+            ? (window as any).__AGLIT_LOCAL_DESKTOP_DIRECT__ === true
+            : null,
+        apiBaseUrl:
+          typeof window !== 'undefined' ? ((window as any).__API_BASE_URL__ ?? null) : null,
         locationPathname: typeof window !== 'undefined' ? window.location.pathname : null,
         locationSearch: typeof window !== 'undefined' ? window.location.search : null,
         remoteAuthHeaderKeys: Object.keys(getRemoteUserAuthHeaders()),
@@ -426,12 +434,13 @@ export function RemoteComputerPage() {
           ? result.streamId.trim()
           : 'display-1';
       setStreamId(nextStreamId);
-      setHydratedStream(
-        buildPlaceholderDesktopStream(resolvedSessionId, nextStreamId, effectiveAgentId)
-      );
       await hydrateDesktopStream(resolvedSessionId, effectiveAgentId);
     } catch (streamError) {
-      console.error('[RemoteComputerPage] startStream:error', streamError);
+      console.error('[RemoteComputerPage] startStream:error', {
+        name: streamError instanceof Error ? streamError.name : null,
+        message: streamError instanceof Error ? streamError.message : String(streamError),
+        stack: streamError instanceof Error ? streamError.stack : null,
+      });
       setError(streamError instanceof Error ? streamError.message : String(streamError));
     } finally {
       setStarting(false);
@@ -562,15 +571,36 @@ export function RemoteComputerPage() {
   const body = useMemo(() => {
     if (!mobileBridgeReady || !mobileAuthReady) {
       return (
-        <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">
-          <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-300" />
-            <div className="text-sm font-medium">Preparing secure remote session...</div>
-            <div className="text-xs text-slate-400">
-              Restoring mobile signing keys before the desktop stream starts.
-            </div>
-          </div>
-        </div>
+        <RemoteSurfaceStatusScreen
+          title="Preparing secure remote session..."
+          message="Restoring mobile signing keys before the desktop stream starts."
+          busy
+          showBack={isMobileEmbed}
+        />
+      );
+    }
+
+    if (!isMobileEmbed && effectiveRequiresTwoFactor) {
+      return <RemoteTwoFactorPage onComplete={handleTwoFactorComplete} />;
+    }
+
+    if (!isMobileEmbed && !effectiveAuthReady) {
+      const statusMessage =
+        effectiveAuthStatus === 'error'
+          ? effectiveAuthError || 'Unable to verify remote access.'
+          : 'Checking secure remote access...';
+      return (
+        <RemoteSurfaceStatusScreen
+          title={
+            effectiveAuthStatus === 'error'
+              ? 'Remote access unavailable'
+              : 'Checking secure remote access...'
+          }
+          message={statusMessage}
+          busy={effectiveAuthStatus === 'checking'}
+          actionLabel={effectiveAuthStatus === 'checking' ? 'Checking...' : 'Retry'}
+          onAction={() => void refreshAuthGate()}
+        />
       );
     }
 
@@ -580,7 +610,7 @@ export function RemoteComputerPage() {
           event={activeStream}
           variant="full"
           showControls
-          onBack={isMobileEmbed ? handleMobileBackNavigation : undefined}
+          onBack={handleRemoteSurfaceBackNavigation}
           forceWindowChrome={isMobileEmbed}
           transparentHeader={isMobileEmbed}
           showFooter={false}
@@ -590,34 +620,28 @@ export function RemoteComputerPage() {
     }
 
     return (
-      <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">
-        <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
-          <Loader2 className={`h-8 w-8 text-slate-300 ${starting ? 'animate-spin' : ''}`} />
-          <div className="text-sm font-medium">
-            {usingPlaceholderStream
-              ? 'Reconnecting desktop stream...'
-              : 'Starting desktop stream...'}
-          </div>
-          <div className="text-xs text-slate-400">
-            {error || 'This can take a moment while the host captures the screen.'}
-          </div>
-          <button
-            type="button"
-            onClick={() => void startStream()}
-            disabled={starting}
-            className="mt-1 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
-          >
-            {starting ? 'Starting...' : 'Retry'}
-          </button>
-        </div>
-      </div>
+      <RemoteSurfaceStatusScreen
+        title={
+          usingPlaceholderStream ? 'Reconnecting desktop stream...' : 'Starting desktop stream...'
+        }
+        message={error || 'This can take a moment while the host captures the screen.'}
+        busy={starting}
+        actionLabel={starting ? 'Starting...' : 'Retry'}
+        onAction={() => void startStream()}
+        showBack={isMobileEmbed}
+      />
     );
   }, [
     activeStream,
     error,
-    isMobileEmbed,
+    effectiveAuthError,
+    effectiveAuthReady,
+    effectiveAuthStatus,
+    effectiveRequiresTwoFactor,
+    handleTwoFactorComplete,
     mobileAuthReady,
     mobileBridgeReady,
+    refreshAuthGate,
     startStream,
     starting,
   ]);

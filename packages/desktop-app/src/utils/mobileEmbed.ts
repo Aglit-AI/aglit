@@ -105,3 +105,21 @@ export const handleMobileBackNavigation = (): void => {
 
   window.history.back();
 };
+
+export const handleRemoteSurfaceBackNavigation = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (detectMobileEmbed()) {
+    handleMobileBackNavigation();
+    return;
+  }
+
+  if (window.history.length > 1) {
+    window.history.back();
+    return;
+  }
+
+  window.location.assign('/');
+};

@@ -750,7 +750,7 @@ async function syncServerEncryptionKey(): Promise<boolean> {
     }
 
     // Use getApiUrl which handles the remote access prefix correctly
-    const authUrl = getApiUrl('/chats/auth');
+    const authUrl = getApiUrl('/auth');
     console.log('🎤 [VoiceService] Syncing server encryption key from:', authUrl);
 
     const headers: Record<string, string> = {

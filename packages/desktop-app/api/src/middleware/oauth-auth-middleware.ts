@@ -17,6 +17,7 @@ import {
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../routers/remote-access-public-auth.js';
 
 /**
  * Extended request interface with authenticated user session
@@ -63,15 +64,16 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
 
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      // Check if request comes from Cloudflare Worker (which already validated OAuth)
-      const cloudflareEmail = req.headers['x-cloudflare-oauth-email'] as string | undefined;
-      const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+      // Check if request comes from the public worker with a signed email assertion.
+      const remoteUserEmail =
+        (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined)?.trim() ||
+        undefined;
 
-      if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
+      if (remoteUserEmail) {
         const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-          email: cloudflareEmail.trim().toLowerCase(),
-          userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
-          authMode,
+          email: remoteUserEmail.toLowerCase(),
+          userId: null,
+          authMode: 'email',
         });
         if (!workerIdentityVerification.ok) {
           const status =
@@ -89,7 +91,6 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
         }
 
         req.userEmail = workerIdentityVerification.claims.email;
-        // Don't set userId - let the handler look it up by email
         return next();
       }
 

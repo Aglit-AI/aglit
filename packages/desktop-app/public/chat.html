@@ -88,6 +88,88 @@
         <div class="loading-text">Loading chat interface...</div>
       </div>
     </div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        if (window.__AGLIT_PREBOOT_ERRORS__) {
+          return;
+        }
+        window.__AGLIT_PREBOOT_ERRORS__ = [];
+        var pushError = function (payload) {
+          try {
+            window.__AGLIT_PREBOOT_ERRORS__.push(payload);
+            var bridge = window.ReactNativeWebView;
+            if (bridge && typeof bridge.postMessage === 'function') {
+              bridge.postMessage(JSON.stringify(payload));
+            }
+          } catch {}
+        };
+        window.addEventListener('error', function (event) {
+          pushError({
+            type: 'webViewRuntimeError',
+            phase: 'preboot',
+            message: event && event.message ? String(event.message) : 'unknown_error',
+            filename: event && event.filename ? String(event.filename) : null,
+            lineno: event && typeof event.lineno === 'number' ? event.lineno : null,
+            colno: event && typeof event.colno === 'number' ? event.colno : null,
+          });
+        });
+        window.addEventListener('unhandledrejection', function (event) {
+          var reason =
+            typeof event.reason === 'string'
+              ? event.reason
+              : event.reason && typeof event.reason === 'object' && 'message' in event.reason
+                ? String(event.reason.message)
+                : String(event.reason);
+          pushError({
+            type: 'webViewUnhandledRejection',
+            phase: 'preboot',
+            reason: reason,
+          });
+        });
+      })();
+    </script>
+    <script>
+      (function () {
+        var isDeviceScoped = /^\/devices\//.test(window.location.pathname || '');
+        var assetBase = isDeviceScoped ? '/devices/assets/' : './assets/';
+        window.__AGLIT_ASSET_BASE__ = assetBase;
+      })();
+    </script>
+    <link rel="stylesheet" href="./assets/Dksyf2_8.css" />
+    <link rel="stylesheet" href="./assets/6RewuQ7A.css" />
+    <link rel="stylesheet" href="./assets/BzFD_0ue.css" />
+    <script>
+      const bridge = window.ReactNativeWebView;
+      const assetBase =
+        typeof window.__AGLIT_ASSET_BASE__ === 'string' ? window.__AGLIT_ASSET_BASE__ : './assets/';
+      const entryUrl = `${assetBase}CqGTEj17.js`;
+      try {
+        if (bridge && typeof bridge.postMessage === 'function') {
+          bridge.postMessage(
+            JSON.stringify({
+              type: 'webViewModuleScriptStarted',
+              assetBase,
+              entryUrl,
+            })
+          );
+        }
+      } catch {}
+      import(entryUrl).catch(error => {
+        try {
+          if (bridge && typeof bridge.postMessage === 'function') {
+            bridge.postMessage(
+              JSON.stringify({
+                type: 'webViewModuleBootstrapError',
+                message: error && error.message ? String(error.message) : String(error),
+                stack: error && error.stack ? String(error.stack) : null,
+                assetBase,
+                entryUrl,
+              })
+            );
+          }
+        } catch {}
+        throw error;
+      });
+    </script>
   </body>
 </html>

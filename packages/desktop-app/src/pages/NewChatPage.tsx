@@ -17,9 +17,13 @@ import {
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import {
   getDesktopLocalPackageResourceUrl,
+  getRemoteDeviceId,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
   resolveWorkspaceBrandingUrl,
+  setRemoteUserEmail,
 } from '@/config/api';
 import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { getRemoteRuntime } from '@/config/remote-runtime';
@@ -32,6 +36,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import {
   useWorkspaceBranding,
   useWorkspaceDefaultBackgroundUrl,
+  useWorkspaceThemeStyle,
 } from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import {
@@ -65,11 +70,13 @@ import type {
 } from '@aglit-ai/types';
 import {
   HOME_PERSONALIZATION_SESSION_ID,
+  RuntimeApiEndpoint,
   buildWorkspaceReferenceIconPath,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
   normalizeSessionProvider,
+  requestRuntimeApi,
 } from '@aglit-ai/types';
 import {
   ChevronLeft,
@@ -111,6 +118,10 @@ import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
+import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
@@ -216,6 +227,13 @@ const extractTaskPreviewMetadata = (
       readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
     imageUrl: readTaskPreviewString(preview, 'imageUrl'),
   };
+};
+
+const resolveRemoteRuntimeRequestBaseUrl = (): string => {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  return window.location.origin;
 };
 
 const isSystemAgent = (agent: { id?: string; categories?: string[] | null | undefined }): boolean =>
@@ -1399,6 +1417,7 @@ export const NewChatPage = React.memo(function NewChatPage({
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace, {
     defaultBackgroundUrl: defaultWorkspaceBackgroundUrl,
   });
+  const workspaceThemeStyle = useWorkspaceThemeStyle(selectedWorkspace);
   const themeSurfaceClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
       case 'ocean-mint':
@@ -2170,6 +2189,115 @@ export const NewChatPage = React.memo(function NewChatPage({
     };
   }, []);
 
+  const ensureRemoteScopedSession = React.useCallback(async (): Promise<void> => {
+    if (!isRemoteScopedLocation()) {
+      return;
+    }
+
+    const workspaceId =
+      forcedReferenceId ||
+      (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined);
+    const deviceId = getRemoteDeviceId();
+    const resolvedBaseUrl = resolveRemoteRuntimeRequestBaseUrl();
+    const clientInstanceId = getRemoteSessionClientId();
+    const existingRemoteSessionToken = getRemoteSessionToken();
+
+    let signingKeyPair:
+      | {
+          privateKey: CryptoKey;
+          publicKeyBase64: string;
+          algorithm: 'Ed25519' | 'RSA-SHA256';
+        }
+      | undefined;
+    try {
+      signingKeyPair = await generateKeyPair();
+    } catch (signingError) {
+      console.warn('[NewChatPage] Failed to generate signing keypair:', signingError);
+    }
+
+    const encryptionKeyPair = await generateEncryptionKeyPair();
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (clientInstanceId) {
+      headers['X-Aglit-Client-Instance'] = clientInstanceId;
+    }
+    if (deviceId) {
+      headers['X-Aglit-Device-Label'] = `remote-device:${deviceId}`;
+    }
+    if (existingRemoteSessionToken) {
+      headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
+    }
+
+    const response = await requestRuntimeApi({
+      baseUrl: resolvedBaseUrl,
+      endpoint: RuntimeApiEndpoint.AUTHENTICATE,
+      params: {},
+      query: buildRemoteWorkspaceAuthQuery({
+        workspaceId,
+        deviceId,
+      }),
+      context: 'remote',
+      headers,
+      body: {
+        clientInstanceId,
+        signingPublicKey: signingKeyPair?.publicKeyBase64,
+        signingKeyAlgorithm: signingKeyPair?.algorithm,
+        encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(deviceId ? { deviceId } : {}),
+      },
+      credentials: 'include',
+    });
+
+    let payload: any = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok || payload?.authenticated !== true) {
+      throw new Error(
+        payload && typeof payload.message === 'string'
+          ? payload.message
+          : 'Failed to establish remote session.'
+      );
+    }
+
+    const authenticatedEmail =
+      typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail.trim() : '';
+    if (signingKeyPair && authenticatedEmail) {
+      await storeKeyPair(
+        authenticatedEmail,
+        signingKeyPair.privateKey,
+        signingKeyPair.publicKeyBase64,
+        signingKeyPair.algorithm
+      );
+    }
+
+    const serverPublicKey =
+      typeof payload?.serverEncryptionPublicKey === 'string'
+        ? payload.serverEncryptionPublicKey.trim()
+        : '';
+    if (authenticatedEmail && serverPublicKey) {
+      await storeEncryptionKeyPair(
+        authenticatedEmail,
+        encryptionKeyPair.privateKey,
+        encryptionKeyPair.publicKeyBase64,
+        { serverPublicKeyBase64: serverPublicKey }
+      );
+    }
+
+    await applyRemoteSessionBootstrapPayload(payload, {
+      logPrefix: '[NewChatPage]',
+    });
+
+    if (authenticatedEmail) {
+      setRemoteUserEmail(authenticatedEmail);
+    }
+  }, [forcedReferenceId, selectedWorkspace]);
+
   const createSession = React.useCallback(
     async (options?: {
       autoApproveTools?: boolean;
@@ -2184,11 +2312,8 @@ export const NewChatPage = React.memo(function NewChatPage({
           forcedReferenceId ||
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
       });
-      const isRemoteScoped = isRemoteScopedLocation();
-      const isWorkspaceAuthReady =
-        typeof window !== 'undefined' && (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
-      if (isRemoteScoped && !isWorkspaceAuthReady) {
-        await runtimeAPI.checkAuth();
+      if (isRemoteScopedLocation()) {
+        await ensureRemoteScopedSession();
       }
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : undefined;
@@ -2233,7 +2358,13 @@ export const NewChatPage = React.memo(function NewChatPage({
       }
       return result.sessionId.trim();
     },
-    [forcedReferenceId, selectedWorkspace, sessionLaunchAgentId, writeDevNewChatDebug]
+    [
+      ensureRemoteScopedSession,
+      forcedReferenceId,
+      selectedWorkspace,
+      sessionLaunchAgentId,
+      writeDevNewChatDebug,
+    ]
   );
 
   const createSessionForAgent = React.useCallback(
@@ -2244,11 +2375,8 @@ export const NewChatPage = React.memo(function NewChatPage({
         provider?: 'codex' | 'claude' | 'gemini';
       }
     ): Promise<string> => {
-      const isRemoteScoped = isRemoteScopedLocation();
-      const isWorkspaceAuthReady =
-        typeof window !== 'undefined' && (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
-      if (isRemoteScoped && !isWorkspaceAuthReady) {
-        await runtimeAPI.checkAuth();
+      if (isRemoteScopedLocation()) {
+        await ensureRemoteScopedSession();
       }
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : undefined;
@@ -2293,7 +2421,7 @@ export const NewChatPage = React.memo(function NewChatPage({
       }
       return result.sessionId.trim();
     },
-    [forcedReferenceId, selectedWorkspace, writeDevNewChatDebug]
+    [ensureRemoteScopedSession, forcedReferenceId, selectedWorkspace, writeDevNewChatDebug]
   );
 
   const buildAttachmentPayloadFromPending = React.useCallback(
@@ -3029,6 +3157,7 @@ export const NewChatPage = React.memo(function NewChatPage({
       style={
         {
           WebkitAppRegion: 'no-drag',
+          ...workspaceThemeStyle,
           ...pageSurfaceStyle,
         } as React.CSSProperties
       }

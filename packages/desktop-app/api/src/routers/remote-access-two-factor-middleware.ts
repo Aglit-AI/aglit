@@ -15,7 +15,7 @@ import {
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 
-const AUTH_ROUTE = '/chats/auth';
+const AUTH_ROUTE = '/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';

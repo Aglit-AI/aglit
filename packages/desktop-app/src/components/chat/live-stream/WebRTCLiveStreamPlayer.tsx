@@ -187,10 +187,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!video) {
       return;
     }
+    const hasLiveVideoTrack = Boolean(
+      webRtcRemoteStream?.getVideoTracks().some(track => track.readyState === 'live')
+    );
     const renderable =
-      video.videoWidth > 0 &&
-      video.videoHeight > 0 &&
-      video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+      (video.videoWidth > 0 &&
+        video.videoHeight > 0 &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) ||
+      (webRtcConnected && hasLiveVideoTrack && video.srcObject === webRtcRemoteStream);
     setHasRenderableVideo(renderable);
     if (video.videoWidth > 0 && video.videoHeight > 0) {
       setRenderSurfaceSize(prev =>
@@ -204,7 +208,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         // Ignore autoplay races; the next user gesture will recover.
       });
     }
-  }, [onLoadedMetadata, webRtcVideoRef]);
+  }, [onLoadedMetadata, webRtcConnected, webRtcRemoteStream, webRtcVideoRef]);
 
   useEffect(() => {
     if (!webRtcConnected || !webRtcRemoteStream) {

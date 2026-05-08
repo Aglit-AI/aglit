@@ -63,7 +63,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
-import { useWorkspaceBranding } from '../hooks/useWorkspaceBranding';
+import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
@@ -633,6 +633,25 @@ const detectMobileEmbed = (): boolean => {
   return false;
 };
 
+const inferRestoredSigningAlgorithm = (
+  publicKeyBase64?: string | null
+): 'Ed25519' | 'RSA-SHA256' | undefined => {
+  if (!publicKeyBase64) {
+    return undefined;
+  }
+  const trimmed = publicKeyBase64.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.startsWith('MCowBQYDK2Vw')) {
+    return 'Ed25519';
+  }
+  if (trimmed.startsWith('MIIBIjANBgkq')) {
+    return 'RSA-SHA256';
+  }
+  return undefined;
+};
+
 const readEmbeddedInitialSessionSnapshot = (): SessionConversation | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -904,10 +923,14 @@ export function RemoteChatPage() {
     forcedReferenceId: scopedWorkspaceId,
   });
   const remoteWorkspaceBranding = useWorkspaceBranding(remoteWorkspace);
+  const remoteWorkspaceThemeStyle = useWorkspaceThemeStyle(remoteWorkspace);
   const remoteWorkspaceSurfaceStyle = useMemo<CSSProperties | undefined>(
     () =>
-      remoteWorkspaceBranding.fontFamily || remoteWorkspaceBranding.backgroundLayer
+      remoteWorkspaceThemeStyle ||
+      remoteWorkspaceBranding.fontFamily ||
+      remoteWorkspaceBranding.backgroundLayer
         ? {
+            ...remoteWorkspaceThemeStyle,
             ...(remoteWorkspaceBranding.fontFamily
               ? { fontFamily: remoteWorkspaceBranding.fontFamily }
               : {}),
@@ -921,7 +944,11 @@ export function RemoteChatPage() {
               : {}),
           }
         : undefined,
-    [remoteWorkspaceBranding.backgroundLayer, remoteWorkspaceBranding.fontFamily]
+    [
+      remoteWorkspaceBranding.backgroundLayer,
+      remoteWorkspaceBranding.fontFamily,
+      remoteWorkspaceThemeStyle,
+    ]
   );
 
   const resolveChatMode = (): 'user' | 'public' => {
@@ -1518,14 +1545,13 @@ export function RemoteChatPage() {
     const { privateKeyBase64, publicKeyBase64 } = restoredKeys;
     const isMobileClient = (window as any).__AGLIT_MOBILE_CLIENT__ === true;
     const hasMobileSigner = typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function';
+    const inferredAlgorithm = inferRestoredSigningAlgorithm(publicKeyBase64);
     const restoredAlgorithm: 'Ed25519' | 'RSA-SHA256' =
       restoredKeys.algorithm === 'RSA-SHA256'
         ? 'RSA-SHA256'
         : restoredKeys.algorithm === 'Ed25519'
           ? 'Ed25519'
-          : isMobileClient
-            ? 'RSA-SHA256'
-            : 'Ed25519';
+          : (inferredAlgorithm ?? 'Ed25519');
     if (!publicKeyBase64) {
       setSigningKeysRestored(true);
       return;
@@ -1904,7 +1930,7 @@ export function RemoteChatPage() {
 
   const remoteChatAuthPath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return `${remoteRuntimeApiBasePath}/chats/auth`;
+      return `${remoteRuntimeApiBasePath}/auth`;
     }
     const params = new URLSearchParams(window.location.search);
     const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
@@ -1916,7 +1942,7 @@ export function RemoteChatPage() {
       })
     );
     const queryString = authQuery.toString();
-    return `${remoteRuntimeApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
+    return `${remoteRuntimeApiBasePath}/auth${queryString ? `?${queryString}` : ''}`;
   }, [remoteRuntimeApiBasePath, sessionIdParam, urlRewriteRevision]);
 
   const shouldPreserveVerifiedWorkspaceSession = useCallback((): boolean => {
@@ -1973,10 +1999,6 @@ export function RemoteChatPage() {
     const isScopedRemoteRoute = isScopedRemoteChatRoute();
     if (isScopedRemoteRoute) {
       let didRewriteWorkspaceQuery = false;
-      if (params.has('workspaceId')) {
-        params.delete('workspaceId');
-        didRewriteWorkspaceQuery = true;
-      }
       if (params.has('agentId') || params.has('agent')) {
         params.delete('agentId');
         params.delete('agent');
@@ -3391,14 +3413,9 @@ export function RemoteChatPage() {
       setMobileBridgeReady(true);
     };
     window.addEventListener('aglitMobileBridgeReady', handleReady);
-    const timeout = window.setTimeout(() => {
-      console.warn('[RemoteChatPage] Mobile bridge ready timeout; continuing validation');
-      setMobileBridgeReady(true);
-    }, 1500);
 
     return () => {
       window.removeEventListener('aglitMobileBridgeReady', handleReady);
-      window.clearTimeout(timeout);
     };
   }, [isMobileEmbed]);
 

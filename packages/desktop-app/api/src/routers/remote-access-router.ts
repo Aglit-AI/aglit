@@ -1,4 +1,4 @@
-import { NextFunction, Request, Response, Router } from 'express';
+import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
@@ -9,7 +9,7 @@ import { createDesktopSessionRouter } from './desktop-session-router.js';
 import { createTerminalSessionsRouter } from './terminal-sessions-router.js';
 import { createSessionAssetsRouter } from './session-assets-router.js';
 import { createSessionLiveStreamRouter } from './session-live-stream-router.js';
-import { createPackageResourcesRouter } from './package-resources-router.js';
+import { createWorkspaceRouter } from './workspaces-router.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
@@ -530,10 +530,10 @@ const lazyMount = (factory: () => Router) => {
 const createSurfaceApiRouter = (): Router => {
   const router = Router();
 
-  router.post('/chats/auth', async (req, res) => {
+  router.post('/auth', async (req, res) => {
     await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
   });
-  router.get('/chats/auth', async (req, res) => {
+  router.get('/auth', async (req, res) => {
     await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
   });
   router.use(remoteAccessSecurity);
@@ -679,7 +679,7 @@ const createSurfaceApiRouter = (): Router => {
       const storageManager =
         tryResolve<FileStorageManager>('FileStorageManager') ??
         container.resolve<FileStorageManager>('StorageManager');
-      return createPackageResourcesRouter(
+      return createWorkspaceRouter(
         {
           storageManager,
         },
@@ -800,8 +800,8 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       const resolvedChatConfig = { ...(chatConfig ?? {}), requireApiKey: false };
 
       const preferBundledIndexHtml =
-        (typeof req.query.client === 'string' && req.query.client.trim() === 'mobile') ||
-        (typeof req.query.embedded === 'string' && req.query.embedded.trim() === 'mobile');
+        typeof req.query.client === 'string' && req.query.client.trim().toLowerCase() === 'mobile';
+
       await RemoteAccessChatPageService.renderChatPage({
         agentId,
         agent: fullAgentConfig ?? remoteReq.agent ?? fullAgentConfig,
@@ -837,6 +837,35 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       });
     }
   });
+  const renderDeviceScopedRemotePage: RequestHandler = (req, res, next) => {
+    if (req.baseUrl !== '/devices') {
+      next();
+      return;
+    }
+    void remoteAccessSecurity(req as RemoteAccessRequest, res, (error?: unknown) => {
+      if (error) {
+        next(error as any);
+        return;
+      }
+      void renderRemotePage(req, res);
+    });
+  };
+
+  staticRouter.get(
+    [
+      '/:deviceId',
+      '/:deviceId/computer',
+      '/:deviceId/terminal',
+      '/:deviceId/chats',
+      '/:deviceId/chats/:sessionId',
+      '/:deviceId/workspaces/:workspaceId',
+      '/:deviceId/workspaces/:workspaceId/chats',
+      '/:deviceId/workspaces/:workspaceId/chats/:sessionId',
+      '/:deviceId/workspaces/:workspaceId/dashboard',
+    ],
+    renderDeviceScopedRemotePage
+  );
+
   staticRouter.get(['/', '/:workspaceId'], remoteAccessSecurity, renderRemotePage);
   staticRouter.get(/.*/, remoteAccessSecurity, renderRemotePage);
 

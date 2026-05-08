@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
 import { REMOTE_API_PREFIX } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
+import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
+import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
   detectMobileEmbed,
-  handleMobileBackNavigation,
+  handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
 
@@ -45,9 +48,23 @@ export function RemoteTerminalPage() {
     return !isMobileEmbed || hasMobileRemoteAuthMaterial();
   });
   const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurface();
+  const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? null : routeSessionId
   );
+  const {
+    status: authStatus,
+    error: authError,
+    isReady: authReady,
+    requiresTwoFactor,
+    refresh: refreshAuthGate,
+    handleTwoFactorComplete,
+  } = useRemoteSurfaceAuthGate(remoteSurfaceReady);
+  const bypassMobileSurfaceAuthGate = isMobileEmbed && hasMobileRemoteAuthMaterial();
+  const effectiveAuthStatus = bypassMobileSurfaceAuthGate ? 'ready' : authStatus;
+  const effectiveAuthError = bypassMobileSurfaceAuthGate ? null : authError;
+  const effectiveAuthReady = bypassMobileSurfaceAuthGate || authReady;
+  const effectiveRequiresTwoFactor = bypassMobileSurfaceAuthGate ? false : requiresTwoFactor;
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -220,17 +237,48 @@ export function RemoteTerminalPage() {
     };
   }, [ensureSession]);
 
+  if (!mobileBridgeReady || !mobileAuthReady) {
+    return (
+      <RemoteSurfaceStatusScreen
+        title="Preparing secure remote session..."
+        message="Restoring mobile signing keys before the terminal starts."
+        busy
+        showBack={isMobileEmbed}
+      />
+    );
+  }
+
+  if (!isMobileEmbed && effectiveRequiresTwoFactor) {
+    return <RemoteTwoFactorPage onComplete={handleTwoFactorComplete} />;
+  }
+
+  if (!isMobileEmbed && !effectiveAuthReady) {
+    return (
+      <RemoteSurfaceStatusScreen
+        title={
+          effectiveAuthStatus === 'error'
+            ? 'Remote access unavailable'
+            : 'Checking secure remote access...'
+        }
+        message={effectiveAuthError || 'Verifying the remote session before opening the terminal.'}
+        busy={effectiveAuthStatus === 'checking'}
+        actionLabel={effectiveAuthStatus === 'checking' ? 'Checking...' : 'Retry'}
+        onAction={() => void refreshAuthGate()}
+      />
+    );
+  }
+
   return (
     <div className="absolute inset-0 overflow-hidden bg-slate-950">
       <InteractiveTerminal
         key={`remote-device-terminal-${sessionId ?? 'pending'}`}
         launchTerminal={launchTerminal}
-        autoLaunch={mobileBridgeReady && mobileAuthReady}
+        autoLaunch={effectiveAuthReady}
         title="Terminal"
         inline
         showControls={false}
         showWrapper={false}
-        onBack={isMobileEmbed ? handleMobileBackNavigation : undefined}
+        onBack={handleRemoteSurfaceBackNavigation}
         transparentHeader={isMobileEmbed}
         showKeyboardPanel={isMobileEmbed}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"

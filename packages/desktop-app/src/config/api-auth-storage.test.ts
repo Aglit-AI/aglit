@@ -31,7 +31,7 @@ describe('remote workspace device storage', () => {
   });
 
   test('persists scoped public API keys for workspace-scoped pages', () => {
-    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+    window.history.replaceState({}, '', '/devices/device_demo_123/chats?workspaceId=ws_demo_123');
 
     setPublicRuntimeApiKey('sk_workspace_123');
 
@@ -42,7 +42,7 @@ describe('remote workspace device storage', () => {
     window.history.replaceState(
       {},
       '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats?apiKey=sk_workspace_from_url'
+      '/devices/device_demo_123/chats?workspaceId=ws_demo_123&apiKey=sk_workspace_from_url'
     );
 
     expect(getPublicRuntimeApiKey()).toBe('sk_workspace_from_url');

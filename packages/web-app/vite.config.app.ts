@@ -138,15 +138,14 @@ export default defineConfig(({ mode }) => ({
           'x-original-host': 'localhost:8788',
         },
       },
-      '^/devices/[^/]+/workspaces/[^/]+/(assets/.*|favicon\\.png|logo-icon\\.png|aglit-splash-screen\\.mp4)$':
-        {
-          target: localDesktopRuntimeTarget,
-          changeOrigin: true,
-          secure: false,
-          ws: true,
-          cookieDomainRewrite: { '*': '' },
-          rewrite: path => path.replace(/^\/devices\/[^/]+\/workspaces\/[^/]+\//, '/'),
-        },
+      '^/devices/[^/]+/(assets/.*|favicon\\.png|logo-icon\\.png|aglit-splash-screen\\.mp4)$': {
+        target: localDesktopRuntimeTarget,
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+        cookieDomainRewrite: { '*': '' },
+        rewrite: path => path.replace(/^\/devices\/[^/]+\//, '/'),
+      },
       '/devices': {
         target: localDesktopRuntimeTarget,
         changeOrigin: true,

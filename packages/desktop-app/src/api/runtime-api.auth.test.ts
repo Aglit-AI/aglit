@@ -78,7 +78,7 @@ const createMockResponse = (status: number, body: unknown) =>
 describe('RuntimeAPI remote routing', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
-    window.history.replaceState({}, '', '/chats');
+    window.history.replaceState({}, '', '/devices/device_demo_123/chats');
     jest.clearAllMocks();
   });
 
@@ -90,7 +90,7 @@ describe('RuntimeAPI remote routing', () => {
     window.history.replaceState(
       {},
       '',
-      '/chats/session_demo_123?workspaceId=ws_demo_123&deviceId=device_demo_123'
+      '/devices/device_demo_123/chats/session_demo_123?workspaceId=ws_demo_123'
     );
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
@@ -106,7 +106,7 @@ describe('RuntimeAPI remote routing', () => {
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
     );
 
-    window.history.replaceState({}, '', '/chats?workspaceId=ws_demo_123&deviceId=device_demo_123');
+    window.history.replaceState({}, '', '/devices/device_demo_123/chats?workspaceId=ws_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.initSession({ agentId: 'workspace-agent-1' });
@@ -121,7 +121,7 @@ describe('RuntimeAPI remote routing', () => {
   it('attaches the public API key when listing scoped remote chats', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, { chats: [] }));
 
-    window.history.replaceState({}, '', '/chats?workspaceId=ws_demo_123&deviceId=device_demo_123');
+    window.history.replaceState({}, '', '/devices/device_demo_123/chats?workspaceId=ws_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.listChats();

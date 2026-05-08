@@ -394,19 +394,73 @@ const loadRemoteChatIndexHtml = async (
     preferBundledIndexHtml?: boolean;
   }
 ): Promise<string> => {
-  const distIndexPath = resolveDesktopHtmlPath(['chat.html', 'index.html']);
-  const viteOrigins = [`http://localhost:${VITE_DEV_PORT}`];
+  const htmlCandidates = ['index.html'];
+  const distIndexPath = resolveDesktopHtmlPath(htmlCandidates);
+  const viteOrigins = [`http://127.0.0.1:${VITE_DEV_PORT}`, `http://localhost:${VITE_DEV_PORT}`];
   const ensureViteClientScript = (markup: string, viteOrigin: string): string => {
-    if (markup.includes(`${viteOrigin}/@vite/client`) || markup.includes('/@vite/client')) {
+    void viteOrigin;
+    if (markup.includes('/@vite/client')) {
       return markup;
     }
-    const viteClientTag = `    <script type="module" src="${viteOrigin}/@vite/client"></script>\n`;
+    const viteClientTag = '    <script type="module" src="/@vite/client"></script>\n';
     if (markup.includes('</head>')) {
       return markup.replace('</head>', `${viteClientTag}</head>`);
     }
     return `${viteClientTag}${markup}`;
   };
+  const installViteModuleBootstrap = (markup: string): string => {
+    const viteClientTagPattern =
+      /<script\s+type=["']module["']\s+src=["']\/@vite\/client(?:\?[^"']*)?["']><\/script>\s*/i;
+    const mainEntryTagPattern =
+      /<script\s+type=["']module["']\s+src=["'](\/src\/main\.tsx(?:\?[^"']*)?)["']><\/script>\s*/i;
+    const mainEntryMatch = markup.match(mainEntryTagPattern);
+    const entryUrl = mainEntryMatch?.[1] ?? '/src/main.tsx';
+    const bootstrapTag = `    <script type="module">
+      const postBootstrapMessage = payload => {
+        try {
+          if (
+            window.ReactNativeWebView &&
+            typeof window.ReactNativeWebView.postMessage === 'function'
+          ) {
+            window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+          }
+        } catch {}
+      };
+
+      postBootstrapMessage({
+        type: 'webViewModuleScriptStarted',
+        assetBase: window.location.origin,
+        entryUrl: ${JSON.stringify(entryUrl)},
+      });
+
+      try {
+        await import('/@vite/client');
+        await import(${JSON.stringify(entryUrl)});
+      } catch (error) {
+        postBootstrapMessage({
+          type: 'webViewModuleBootstrapError',
+          message:
+            error && typeof error === 'object' && 'message' in error
+              ? String(error.message)
+              : String(error),
+          stack:
+            error && typeof error === 'object' && 'stack' in error ? String(error.stack) : null,
+        });
+        throw error;
+      }
+    </script>\n`;
+    let output = markup.replace(viteClientTagPattern, '');
+    output = output.replace(mainEntryTagPattern, '');
+    if (output.includes(bootstrapTag)) {
+      return output;
+    }
+    if (output.includes('</head>')) {
+      return output.replace('</head>', `${bootstrapTag}</head>`);
+    }
+    return `${bootstrapTag}${output}`;
+  };
   const absolutizeViteDevPaths = (markup: string, viteOrigin: string): string => {
+    void viteOrigin;
     const prefixPatterns = [
       '/@vite/',
       '/@vite-plugin-checker-runtime',
@@ -420,25 +474,38 @@ const loadRemoteChatIndexHtml = async (
     for (const prefix of prefixPatterns) {
       const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const attrPattern = new RegExp(`([\"'])${escapedPrefix}`, 'g');
-      output = output.replace(attrPattern, `$1${viteOrigin}${prefix}`);
+      output = output.replace(attrPattern, `$1${prefix}`);
       const urlPattern = new RegExp(`url\\((['\"]?)${escapedPrefix}`, 'g');
-      output = output.replace(urlPattern, `url($1${viteOrigin}${prefix}`);
+      output = output.replace(urlPattern, `url($1${prefix}`);
     }
     output = output.replace(
       /((?:src|href)=["'])(?:\.\/)?(favicon\.png|logo-icon\.png)(["'])/gi,
-      (_match, prefix: string, filename: string, suffix: string) =>
-        `${prefix}${viteOrigin}/${filename}${suffix}`
+      (_match, prefix: string, filename: string, suffix: string) => `${prefix}/${filename}${suffix}`
     );
-    // Normalize absolute Vite dev URLs that may be emitted with 127.0.0.1 so CSP
-    // allows module/HMR scripts under the localhost allow-list.
+    // Normalize absolute Vite dev URLs back to same-origin proxy paths so remote
+    // surfaces stay fully on the remote gateway origin.
     const absoluteViteOriginPattern = new RegExp(
-      `https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):${VITE_DEV_PORT}`,
+      `https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):${VITE_DEV_PORT}(?=\\/)`,
       'gi'
     );
-    output = output.replace(absoluteViteOriginPattern, viteOrigin);
-    if (output.includes(`${viteOrigin}/src/`) && !output.includes(`${viteOrigin}/@vite/client`)) {
+    output = output.replace(absoluteViteOriginPattern, '');
+    if (output.includes('/src/') && !output.includes('/@vite/client')) {
       output = ensureViteClientScript(output, viteOrigin);
     }
+    if (output.includes('/src/main.tsx')) {
+      return installViteModuleBootstrap(output);
+    }
+    return output;
+  };
+  const absolutizeBundledAssetPaths = (markup: string): string => {
+    let output = markup.replace(
+      /((?:src|href)=["'])(?:\.\/)?assets\//gi,
+      (_match, prefix: string) => `${prefix}/assets/`
+    );
+    output = output.replace(
+      /((?:src|href)=["'])(?:\.\/)?(favicon\.png|logo-icon\.png)(["'])/gi,
+      (_match, prefix: string, filename: string, suffix: string) => `${prefix}/${filename}${suffix}`
+    );
     return output;
   };
 
@@ -484,7 +551,7 @@ const loadRemoteChatIndexHtml = async (
         return absolutizeViteDevPaths(bundledHtml, preferredViteOrigin);
       }
     }
-    return bundledHtml;
+    return absolutizeBundledAssetPaths(bundledHtml);
   } catch (error) {
     console.error(`❌ [${contextLabel}] Failed to read dist/index.html:`, error);
     console.error(`❌ [${contextLabel}] Attempted path:`, distIndexPath);
@@ -516,7 +583,7 @@ const loadBootstrappedWorkspaceResources = async (
   }
 
   const query = searchParams.toString();
-  const targetUrl = `${MAIN_SERVER_URL}/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources${
+  const targetUrl = `${MAIN_SERVER_URL}/workspaces/${encodeURIComponent(workspaceId)}/resources${
     query ? `?${query}` : ''
   }`;
 
@@ -657,244 +724,6 @@ export async function renderChatPage({
         window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = true;
       }
       (function() {
-        var remoteRuntime = window.__REMOTE_RUNTIME__ || {};
-        if (
-          remoteRuntime.enabled !== true ||
-          remoteRuntime.authReady === true
-        ) {
-          return;
-        }
-
-        const publicApiBasePath = ${serializedApiBasePath};
-        const workspaceId = (function() {
-          try {
-            const params = new URLSearchParams(window.location.search);
-            const value = params.get('workspaceId');
-            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-          } catch {
-            return null;
-          }
-        })();
-        const allowRemoteUserTokenForwarding = (function() {
-          try {
-            const params = new URLSearchParams(window.location.search);
-            return (params.get('tokenType') || '').trim().toLowerCase() === 'oauth';
-          } catch {
-            return false;
-          }
-        })();
-        const isWorkspaceScopedChat =
-          typeof remoteRuntime.workspaceId === 'string' &&
-          remoteRuntime.workspaceId.trim().length > 0;
-        const publicApiKey = (function() {
-          if (isWorkspaceScopedChat) {
-            return null;
-          }
-          try {
-            const params = new URLSearchParams(window.location.search);
-            const value = params.get('apiKey');
-            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-          } catch {
-            return null;
-          }
-        })();
-        const stablePublicChatSessionHeader = (function() {
-          if (isWorkspaceScopedChat) {
-            return null;
-          }
-          if (!workspaceId) {
-            return null;
-          }
-          return 'workspace:' + workspaceId;
-        })();
-        const blockedHeaderNames = new Set([
-          'authorization',
-          'x-aglit-authorization',
-          'x-aglit-user-token',
-          'x-aglit-user-email',
-          'x-cloudflare-oauth-email',
-          'cf-access-authenticated-user-email',
-          'x-aglit-auth-mode',
-          'x-aglit-user-id',
-          'x-aglit-remote-session',
-          'x-aglit-client-instance',
-        ]);
-
-        const normalizePath = function(pathname) {
-          let normalized = pathname;
-          while (normalized.length > 1 && normalized.endsWith('/')) {
-            normalized = normalized.slice(0, -1);
-          }
-          return normalized;
-        };
-
-        const isPublicApiUrl = function(inputUrl) {
-          try {
-            const target = new URL(inputUrl, window.location.origin);
-            if (target.origin !== window.location.origin) {
-              return false;
-            }
-            const normalized = normalizePath(target.pathname);
-            return (
-              normalized === publicApiBasePath ||
-              normalized.startsWith(publicApiBasePath + '/')
-            );
-          } catch {
-            return false;
-          }
-        };
-
-        const withReferenceId = function(inputUrl) {
-          if (!workspaceId) {
-            return inputUrl;
-          }
-          try {
-            const target = new URL(inputUrl, window.location.origin);
-            if (target.origin !== window.location.origin) {
-              return inputUrl;
-            }
-
-            const normalized = normalizePath(target.pathname);
-            if (
-              normalized !== publicApiBasePath &&
-              !normalized.startsWith(publicApiBasePath + '/')
-            ) {
-              return inputUrl;
-            }
-
-            if (!target.searchParams.has('workspaceId')) {
-              target.searchParams.set('workspaceId', workspaceId);
-            }
-
-            if (
-              typeof inputUrl === 'string' &&
-              (inputUrl.startsWith('http://') || inputUrl.startsWith('https://'))
-            ) {
-              return target.toString();
-            }
-            return target.pathname + target.search + target.hash;
-          } catch {
-            return inputUrl;
-          }
-        };
-
-        const sanitizeHeaders = function(rawHeaders) {
-          const headers = new Headers(rawHeaders || {});
-          for (const name of blockedHeaderNames) {
-            if (
-              allowRemoteUserTokenForwarding &&
-              (name === 'authorization' ||
-                name === 'x-aglit-authorization' ||
-                name === 'x-aglit-user-token' ||
-                name === 'x-aglit-user-email')
-            ) {
-              continue;
-            }
-            headers.delete(name);
-          }
-          if (publicApiKey && !headers.has('x-api-key')) {
-            headers.set('x-api-key', publicApiKey);
-          }
-          if (
-            stablePublicChatSessionHeader &&
-            !headers.has('x-aglit-public-chat-session')
-          ) {
-            headers.set('x-aglit-public-chat-session', stablePublicChatSessionHeader);
-          }
-          return headers;
-        };
-
-        const originalFetch = window.fetch;
-        if (typeof originalFetch === 'function') {
-          window.fetch = function(input, init) {
-            const targetUrl =
-              typeof input === 'string'
-                ? input
-                : input && typeof input.url === 'string'
-                  ? input.url
-                  : '';
-            const targetWithReference = withReferenceId(targetUrl);
-
-            if (!isPublicApiUrl(targetWithReference)) {
-              if (targetWithReference !== targetUrl && typeof input === 'string') {
-                return originalFetch.call(this, targetWithReference, init);
-              }
-              return originalFetch.call(this, input, init);
-            }
-
-            if (input instanceof Request) {
-              const requestWithReference = new Request(targetWithReference, input);
-              const nextRequest = new Request(requestWithReference, {
-                headers: sanitizeHeaders(init?.headers ?? requestWithReference.headers),
-              });
-              const nextInit = init ? { ...init } : undefined;
-              if (nextInit && Object.prototype.hasOwnProperty.call(nextInit, 'headers')) {
-                delete nextInit.headers;
-              }
-              return originalFetch.call(this, nextRequest, nextInit);
-            }
-
-            const nextInit = init ? { ...init } : {};
-            nextInit.headers = sanitizeHeaders(nextInit.headers);
-            return originalFetch.call(this, targetWithReference, nextInit);
-          };
-        }
-
-        if (typeof XMLHttpRequest !== 'undefined') {
-          const proto = XMLHttpRequest.prototype;
-          const originalOpen = proto.open;
-          const originalSetRequestHeader = proto.setRequestHeader;
-          const originalSend = proto.send;
-
-          proto.open = function(method, url, async, username, password) {
-            const targetUrl = typeof url === 'string' ? withReferenceId(url) : url;
-            this.__aglitPublicApiTarget__ =
-              typeof targetUrl === 'string' ? isPublicApiUrl(targetUrl) : false;
-            this.__aglitInjectedPublicApiHeaders__ = false;
-            return originalOpen.call(this, method, targetUrl, async, username, password);
-          };
-
-          proto.setRequestHeader = function(header, value) {
-            if (
-              this.__aglitPublicApiTarget__ === true &&
-              typeof header === 'string' &&
-              blockedHeaderNames.has(header.toLowerCase()) &&
-              !(
-                allowRemoteUserTokenForwarding &&
-                (header.toLowerCase() === 'authorization' ||
-                  header.toLowerCase() === 'x-aglit-authorization' ||
-                  header.toLowerCase() === 'x-aglit-user-token' ||
-                  header.toLowerCase() === 'x-aglit-user-email')
-              )
-            ) {
-              return;
-            }
-            return originalSetRequestHeader.call(this, header, value);
-          };
-
-          proto.send = function(body) {
-            if (this.__aglitPublicApiTarget__ === true && !this.__aglitInjectedPublicApiHeaders__) {
-              this.__aglitInjectedPublicApiHeaders__ = true;
-              if (publicApiKey) {
-                try {
-                  originalSetRequestHeader.call(this, 'x-api-key', publicApiKey);
-                } catch {}
-              }
-              if (stablePublicChatSessionHeader) {
-                try {
-                  originalSetRequestHeader.call(
-                    this,
-                    'x-aglit-public-chat-session',
-                    stablePublicChatSessionHeader
-                  );
-                } catch {}
-              }
-            }
-            return originalSend.call(this, body);
-          };
-        }
-      })();
-      (function() {
         try {
           const origin =
             typeof window !== 'undefined' &&
@@ -916,7 +745,7 @@ export async function renderChatPage({
   </head>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const absoluteAssets = `${pageBasePath}/assets`;
+    const absoluteAssets = '/assets';
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`

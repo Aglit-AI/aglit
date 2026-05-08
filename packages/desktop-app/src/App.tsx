@@ -327,10 +327,7 @@ export default function App({
     }
     const pathname = window.location?.pathname || '';
     const isLocalVanityRemoteSurface = window.location.hostname.endsWith('.localhost');
-    const isRemoteRuntimeSurface =
-      pathname.startsWith('/devices/') ||
-      pathname.startsWith('/chats') ||
-      isLocalVanityRemoteSurface;
+    const isRemoteRuntimeSurface = pathname.startsWith('/devices/') || isLocalVanityRemoteSurface;
     if (isRemoteRuntimeSurface) {
       return;
     }
@@ -547,7 +544,7 @@ export default function App({
     Boolean(
       remoteRuntime?.enabled &&
       !hasRemoteWorkspaceContext(remoteRuntime ?? undefined) &&
-      window.location.pathname.startsWith('/chats')
+      window.location.pathname.startsWith('/devices/')
     );
   const isRemoteRuntimeSurface = isWorkspaceRemoteContext || isPublicRemoteContext;
   const isOverlayWindow =
@@ -2496,6 +2493,15 @@ export default function App({
   ]);
 
   useEffect(() => {
+    if (remoteScoped) {
+      return;
+    }
+    if (currentView === 'computer' || currentView === 'terminal') {
+      setCurrentView('new-chat');
+    }
+  }, [currentView, remoteScoped, setCurrentView]);
+
+  useEffect(() => {
     if (!remoteScoped) {
       return;
     }
@@ -2701,7 +2707,10 @@ export default function App({
                       : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
                   }`}
                 >
-                  {remoteScoped && typeof import.meta !== 'undefined' && import.meta.env?.DEV ? (
+                  {remoteScoped &&
+                  !isMobileEmbeddedRemote &&
+                  typeof import.meta !== 'undefined' &&
+                  import.meta.env?.DEV ? (
                     <div className="pointer-events-none absolute left-3 top-3 z-[9998] rounded bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
                       App remoteScoped {effectiveView}
                     </div>

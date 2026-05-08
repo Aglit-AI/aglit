@@ -98,7 +98,7 @@ const rows = [];
 for (const reference of selectedReferences) {
   const apiKey = await createApiKey(reference);
   const url =
-    `https://${reference.primaryVanityToken}.aglit.ai/workspaces` +
+    `https://${reference.primaryVanityToken}.aglit.ai/remote-access` +
     `?deviceId=${encodeURIComponent(deviceId)}` +
     `&surface=new-chat&mode=chat&apiKey=${encodeURIComponent(apiKey.key)}`;
 

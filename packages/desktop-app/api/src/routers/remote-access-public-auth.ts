@@ -24,12 +24,12 @@ import { ApiKeyService } from '../services/auth/api-key-service.js';
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
 const EMAIL_DOMAIN_WILDCARD_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
-const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
-const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
-const PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER = 'x-aglit-user-email';
+export const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
+export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
+export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
+export const PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER = 'x-aglit-user-email';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
-const AUTH_ROUTE = '/chats/auth';
+export const AUTH_ROUTE = '/auth';
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
@@ -212,6 +212,30 @@ const getRemoteDeviceLabel = (
   const bodyValue = typeof body?.deviceLabel === 'string' ? body.deviceLabel.trim() : '';
   return bodyValue.length > 0 ? bodyValue : null;
 };
+
+const normalizeSurfaceRoutePath = (value: string | null | undefined): string => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return '/';
+  }
+  const [withoutQuery] = trimmed.split('?');
+  const [withoutHash] = (withoutQuery ?? trimmed).split('#');
+  const normalized = withoutHash.startsWith('/') ? withoutHash : `/${withoutHash}`;
+  return normalized || '/';
+};
+
+export const isRemoteAccessAuthPath = (value: string | null | undefined): boolean =>
+  normalizeSurfaceRoutePath(value) === AUTH_ROUTE;
+
+const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
+  '/agents',
+  '/chats',
+  '/chats/active',
+  AUTH_ROUTE,
+]);
+
+export const isRemoteAccessAgentOptionalPath = (value: string | null | undefined): boolean =>
+  REMOTE_ACCESS_AGENT_OPTIONAL_PATHS.has(normalizeSurfaceRoutePath(value));
 
 const isDeviceRemoteAuthRequest = (
   req: RemoteAccessRequest,
@@ -1495,15 +1519,6 @@ const createPublicRouteAuthSession = async (
     referenceAccess,
   } = await resolvePublicEmailAccess(req, chatConfig, body ?? null);
   let authMode = resolvedAuthMode;
-  const normalizedHost = (req.get('host') || req.hostname || '').trim().toLowerCase();
-  const isLocalDevHost =
-    normalizedHost === 'localhost' ||
-    normalizedHost.startsWith('localhost:') ||
-    normalizedHost === '127.0.0.1' ||
-    normalizedHost.startsWith('127.0.0.1:') ||
-    normalizedHost.endsWith('.localhost') ||
-    normalizedHost.includes('.localhost:');
-
   const runEmailAuthFlow = async (): Promise<void> => {
     const normalizedEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const normalizedCode = typeof body?.code === 'string' ? body.code.trim() : '';
@@ -1625,37 +1640,6 @@ const createPublicRouteAuthSession = async (
     });
   };
 
-  if (isRemoteScopedAuthRequest(req, body ?? null) && isLocalDevHost) {
-    const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
-    const localDevEmail =
-      allowedDomain && allowedDomain.trim().length > 0
-        ? `local-dev@${allowedDomain.trim().toLowerCase()}`
-        : 'local-dev@example.com';
-    const remoteSessionBootstrap = await resolveWorkspaceRemoteSessionBootstrap(
-      req,
-      res,
-      localDevEmail,
-      body,
-      {
-        createIfMissing: isRemoteScopedRequest,
-        forceNewSession: typeof body?.encryptionPublicKey === 'string',
-      }
-    );
-    if (isRemoteScopedRequest && !remoteSessionBootstrap) {
-      throw new Error('Remote-scoped authentication requires a remote session bootstrap.');
-    }
-    res.status(201).json({
-      authenticated: true,
-      authMode: 'email',
-      requiresApiKey: false,
-      requiresEmail: false,
-      authenticatedEmail: localDevEmail,
-      aglitAccess: referenceAccess,
-      ...(remoteSessionBootstrap ?? {}),
-    });
-    return;
-  }
-
   authMode = 'email';
   await runEmailAuthFlow();
 };
@@ -1713,44 +1697,6 @@ export const handleGetPublicRouteAuthState = async (
     const isRemoteScopedRequest = isRemoteScopedAuthRequest(remoteReq);
 
     if (isRemoteScopedRequest) {
-      const normalizedHost = (remoteReq.get('host') || remoteReq.hostname || '')
-        .trim()
-        .toLowerCase();
-      const isLocalDevHost =
-        normalizedHost === 'localhost' ||
-        normalizedHost.startsWith('localhost:') ||
-        normalizedHost === '127.0.0.1' ||
-        normalizedHost.startsWith('127.0.0.1:') ||
-        normalizedHost.endsWith('.localhost') ||
-        normalizedHost.includes('.localhost:');
-
-      if (isLocalDevHost) {
-        const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
-        const localDevEmail =
-          allowedDomain && allowedDomain.trim().length > 0
-            ? `local-dev@${allowedDomain.trim().toLowerCase()}`
-            : 'local-dev@example.com';
-        const remoteSessionBootstrap = await resolveWorkspaceRemoteSessionBootstrap(
-          remoteReq,
-          res,
-          localDevEmail,
-          undefined,
-          {
-            createIfMissing: false,
-          }
-        );
-        res.json({
-          authenticated: true,
-          authMode: 'email',
-          requiresApiKey: false,
-          requiresEmail: false,
-          authenticatedEmail: localDevEmail,
-          aglitAccess: referenceAccess ?? null,
-          ...(remoteSessionBootstrap ?? {}),
-        });
-        return;
-      }
-
       const authResult = await ensurePublicRouteAuth(remoteReq, res, chatConfig);
       if (!authResult) {
         return;

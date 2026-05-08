@@ -6,9 +6,6 @@ import {
 } from '@aglit-ai/types';
 
 export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
-export const REMOTE_CHAT_ROUTE_PATH_PREFIX = '/chats';
-export const LEGACY_REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
-export const REMOTE_ACCESS_WORKSPACES_PATH_PREFIX = '/remote-access/workspaces';
 
 export type RemoteRoutePage = RemoteBrowserRoutePage;
 export type RemoteRouteMatch = {
@@ -29,10 +26,6 @@ const decodeRouteParam = (value: string | undefined): string | null => {
 };
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
-
-export const isRemoteAccessShellPath = (pathname: string): boolean =>
-  pathname === REMOTE_ACCESS_WORKSPACES_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_ACCESS_WORKSPACES_PATH_PREFIX}/`);
 
 export const extractRemoteDeviceRouteParams = (
   pathname: string
@@ -63,7 +56,7 @@ export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
 
 export const isRemoteChatRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return route?.routeId === 'remoteChat' || route?.routeId === 'remoteChatSession';
+  return route?.routeId === 'deviceChat' || route?.routeId === 'deviceChatSession';
 };
 
 export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {

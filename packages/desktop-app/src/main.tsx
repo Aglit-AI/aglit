@@ -17,7 +17,7 @@ import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import { REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation } from './config/api';
-import { isRemoteAccessShellPath, isRemoteBrowserRoutePath } from './config/remote-route-paths';
+import { isRemoteBrowserRoutePath } from './config/remote-route-paths';
 import {
   applyRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -44,13 +44,12 @@ const isLocalVanityHost =
   (window.location.hostname.endsWith('.localhost') ||
     (window.location.hostname.endsWith('.aglit.ai') &&
       window.location.hostname !== 'app.aglit.ai'));
-const isLocalVanityRemoteShellMode = isLocalVanityHost;
-const isRemoteShellMode =
+const isLocalVanityRemotePageMode = isLocalVanityHost;
+const isRemotePageMode =
   startupPathname.startsWith('/devices/') ||
-  isRemoteAccessShellPath(startupPathname) ||
   isRemoteBrowserRoutePath(startupPathname) ||
-  isLocalVanityRemoteShellMode;
-if (isRemoteShellMode) {
+  isLocalVanityRemotePageMode;
+if (isRemotePageMode) {
   const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
   const apiBasePath =
     typeof injectedRuntime?.apiBasePath === 'string' &&
@@ -66,7 +65,7 @@ if (isRemoteShellMode) {
     pageBasePath: apiBasePath.replace(/\/api$/, ''),
   });
 }
-const shouldTreatAsRemoteChat = isTwoFactorMode || isRemoteShellMode;
+const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
 
 if (
   typeof window !== 'undefined' &&
@@ -103,10 +102,11 @@ if (
     });
   }
   (window as any).__AGLIT_MAIN_DEBUG__ = {
+    sourceMarker: 'mobile-remote-auth-bypass-v1',
     startupPathname,
     startupSearch: window.location.search,
     hasWorkspaceReferenceId,
-    isRemoteShellMode,
+    isRemotePageMode,
     shouldTreatAsRemoteChat,
     hasRemoteWorkspaceContext: hasRemoteWorkspaceContext(getRemoteRuntime()),
     authReady: getRemoteRuntime().authReady,
@@ -128,7 +128,7 @@ if (
     // best effort dev-only debug signal
   }
 }
-if (!isRemoteShellMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
+if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
   delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
   delete (window as any).__REMOTE_CHAT_BASE_PATH__;
   delete (window as any).__REMOTE_RUNTIME__;
@@ -149,7 +149,7 @@ const isWebRtcLiveStreamE2EMode = window.location.pathname === '/e2e/webrtc-live
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS =
-  isRemoteShellMode || isAvatarTestMode || isWebRtcLiveStreamE2EMode ? 0 : 5000;
+  isRemotePageMode || isAvatarTestMode || isWebRtcLiveStreamE2EMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -191,7 +191,7 @@ const scheduleInitialSplashHide = () => {
 };
 
 const scheduleDependencyStatusMessage = () => {
-  if (isRemoteShellMode || isAvatarTestMode || MIN_STARTUP_SCREEN_MS <= 0) {
+  if (isRemotePageMode || isAvatarTestMode || MIN_STARTUP_SCREEN_MS <= 0) {
     return;
   }
 
@@ -242,7 +242,7 @@ root.render(
           <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
         </Routes>
       </BrowserRouter>
-    ) : isRemoteShellMode ? (
+    ) : isRemotePageMode ? (
       <RemoteDesktopWebRtcHostProvider sessionId={null}>
         <BrowserRouter>
           <Routes>
@@ -268,7 +268,7 @@ root.render(
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemoteShellMode || isAvatarTestMode) {
+if (isRemotePageMode || isAvatarTestMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

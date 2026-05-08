@@ -218,7 +218,7 @@ describe('TaskEmailRelayService', () => {
       {
         agentName: 'Agle',
         examplePhrases: ['Pull the latest dashboard numbers'],
-        workspaceLink: 'https://openai.aglit.ai/workspaces/openai?workspaceId=openai',
+        workspaceLink: 'https://openai.aglit.ai/remote-access?workspaceId=openai',
         auditLink: {
           url: 'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1',
           expiresAt: '2026-04-27T00:00:00.000Z',
@@ -250,7 +250,7 @@ describe('TaskEmailRelayService', () => {
       'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
     );
     expect(rawMime).toContain('View Workspace');
-    expect(rawMime).toContain('https://openai.aglit.ai/workspaces/openai?workspaceId=openai');
+    expect(rawMime).toContain('https://openai.aglit.ai/remote-access?workspaceId=openai');
     expect(rawMime).toContain(
       'mailto:ops@example.com?subject=Need+approval&body=Pull+the+latest+dashboard+numbers'
     );
@@ -1659,7 +1659,7 @@ describe('TaskEmailRelayService', () => {
     );
     expect(auditLink).not.toBeNull();
     expect(auditLink?.url).toContain(
-      'https://cartesia.aglit.ai/remote-access/workspaces?workspaceId=workspace_cartesia'
+      'https://cartesia.aglit.ai/remote-access?workspaceId=workspace_cartesia'
     );
     expect(auditLink?.url).toContain('sessionId=session-audit-workspace-1');
     expect(auditLink?.url).toContain('audit=1');
@@ -1720,7 +1720,7 @@ describe('TaskEmailRelayService', () => {
     const auditLink = await service.createAuditLink('aglit-agle-agent', 'session-audit-aglit-1');
     expect(auditLink).not.toBeNull();
     expect(auditLink?.url).toContain(
-      'https://aglit.aglit.ai/workspaces/workspace_aglit?workspaceId=workspace_aglit'
+      'https://aglit.aglit.ai/remote-access?workspaceId=workspace_aglit'
     );
     expect(auditLink?.url).toContain('sessionId=session-audit-aglit-1');
     expect(auditLink?.url).toContain('audit=1');

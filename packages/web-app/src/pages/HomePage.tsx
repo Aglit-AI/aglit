@@ -43,7 +43,7 @@ const USER_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
-const REMOTE_DESKTOP_HOME_PATH = '/workspaces';
+const REMOTE_DESKTOP_HOME_PATH = '/remote-access';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 const isWorkspaceVanityHost = (): boolean => {
@@ -1463,12 +1463,10 @@ function MarketingHomePage() {
       );
       const workspaceId = typeof preferredWorkspace?.id === 'string' ? preferredWorkspace.id : '';
 
-      const targetUrl = new URL(
-        workspaceId.trim().length > 0
-          ? `/workspaces/${encodeURIComponent(workspaceId.trim())}`
-          : REMOTE_DESKTOP_HOME_PATH,
-        getPreferredDemoOrigin(demoDeviceId)
-      );
+      const targetUrl = new URL(REMOTE_DESKTOP_HOME_PATH, getPreferredDemoOrigin(demoDeviceId));
+      if (workspaceId.trim().length > 0) {
+        targetUrl.searchParams.set('workspaceId', workspaceId.trim());
+      }
       if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname) && demoDeviceId) {
         targetUrl.searchParams.set('deviceId', demoDeviceId);
       }
@@ -1760,7 +1758,10 @@ function MarketingHomePage() {
       trackEvent('remote_access_click', {
         surface: 'marketing_nav',
       });
-      window.location.assign(APP_CHAT_BASE_URL);
+      const targetUrl = isWorkspaceVanityHost()
+        ? REMOTE_DESKTOP_HOME_PATH
+        : `${APP_CHAT_BASE_URL}${REMOTE_DESKTOP_HOME_PATH}`;
+      window.location.assign(targetUrl);
       return;
     }
     openTryDemoModal();

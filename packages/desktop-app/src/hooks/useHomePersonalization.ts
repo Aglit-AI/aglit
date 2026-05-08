@@ -4,6 +4,7 @@ import type { HomePersonalization } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { DEFAULT_WORKSPACE_ID } from '../stores/selectedWorkspaceStore';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 
@@ -36,10 +37,11 @@ export function useHomePersonalization(
     }
 
     const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    const resolvedWorkspaceId = normalizedReferenceId || DEFAULT_WORKSPACE_ID;
     const normalizedScopeId = typeof options?.scopeId === 'string' ? options.scopeId.trim() : '';
 
     try {
-      const result = await runtimeAPI.getHomePersonalization(normalizedReferenceId || undefined, {
+      const result = await runtimeAPI.getHomePersonalization(resolvedWorkspaceId, {
         scopeId: normalizedScopeId || undefined,
       });
       if (!result.success) {

@@ -1,26 +1,26 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
-    extractPostLoginRedirectFromSearch,
-    hasOAuthCallbackParams,
-    normalizePostLoginRedirect,
+  extractPostLoginRedirectFromSearch,
+  hasOAuthCallbackParams,
+  normalizePostLoginRedirect,
 } from './postLoginRedirect';
 
 describe('postLoginRedirect', () => {
   it('accepts vanity and localhost redirect targets', () => {
     expect(
       normalizePostLoginRedirect(
-        'https://anthropic.aglit.ai/workspaces/workspace123?workspaceId=workspace123'
+        'https://anthropic.aglit.ai/remote-access?workspaceId=workspace123'
       )
-    ).toBe(
-      'https://anthropic.aglit.ai/workspaces/workspace123?workspaceId=workspace123'
-    );
+    ).toBe('https://anthropic.aglit.ai/remote-access?workspaceId=workspace123');
 
     expect(
       normalizePostLoginRedirect(
-        'http://anthropic.localhost:8788/workspaces/workspace123?deviceId=device123'
+        'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123'
       )
-    ).toBe('http://anthropic.localhost:8788/workspaces/workspace123?deviceId=device123');
+    ).toBe(
+      'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123'
+    );
   });
 
   it('rejects external redirect targets', () => {
@@ -31,10 +31,10 @@ describe('postLoginRedirect', () => {
   it('extracts redirect targets and strips the query param', () => {
     expect(
       extractPostLoginRedirectFromSearch(
-        '?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2Fworkspaces%2Fabc&foo=bar'
+        '?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2Fremote-access%3FworkspaceId%3Dabc&foo=bar'
       )
     ).toEqual({
-      redirectTo: 'https://anthropic.aglit.ai/workspaces/abc',
+      redirectTo: 'https://anthropic.aglit.ai/remote-access?workspaceId=abc',
       nextSearch: '?foo=bar',
     });
   });

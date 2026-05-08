@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useState } from 'react';
+
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
+
+import {
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+} from '../config/api';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+
+type RemoteSurfaceAuthStatus = 'idle' | 'checking' | 'ready' | 'two-factor' | 'error';
+
+type RemoteSurfaceAuthPayload = {
+  authenticated?: boolean;
+  requiresTwoFactor?: boolean;
+  requiresEmail?: boolean;
+  challenge?: unknown;
+  reason?: unknown;
+  error?: unknown;
+  message?: unknown;
+  sessionToken?: unknown;
+  sessionId?: unknown;
+  remoteSessionId?: unknown;
+  authenticatedEmail?: unknown;
+  serverEncryptionPublicKey?: unknown;
+};
+
+const REMOTE_SESSION_SETUP_REASONS = new Set([
+  'challenge_required',
+  'signing_key_missing',
+  'signature_required',
+  'invalid_signature',
+  'invalid_session',
+  'missing_session',
+  'no_encryption_key',
+  'encryption_required',
+  'client_key_mismatch',
+  'e2e_decrypt_failed',
+  'no_signing_key',
+]);
+
+const readTrimmedString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const buildRemoteAuthErrorMessage = (payload: RemoteSurfaceAuthPayload | null): string => {
+  const message = readTrimmedString(payload?.message) ?? readTrimmedString(payload?.error);
+  if (message) {
+    return message;
+  }
+  if (payload?.requiresEmail === true) {
+    return 'Please sign in to continue.';
+  }
+  return 'Unable to verify remote access.';
+};
+
+export function useRemoteSurfaceAuthGate(enabled: boolean) {
+  const [status, setStatus] = useState<RemoteSurfaceAuthStatus>(enabled ? 'checking' : 'idle');
+  const [error, setError] = useState<string | null>(null);
+
+  const runAuthCheck = useCallback(
+    async (options?: { silent?: boolean }): Promise<boolean> => {
+      if (!enabled || typeof window === 'undefined') {
+        setStatus(enabled ? 'checking' : 'idle');
+        return false;
+      }
+
+      if (!options?.silent) {
+        setStatus('checking');
+      }
+      setError(null);
+
+      console.log('[useRemoteSurfaceAuthGate] preflight', {
+        enabled,
+        mobileEmbed: detectMobileEmbed(),
+        hasMobileAuthMaterial: hasMobileRemoteAuthMaterial(),
+        hasExistingMobileSessionToken: Boolean(readTrimmedString(getRemoteSessionToken())),
+      });
+
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...getRemoteUserAuthHeaders(),
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+
+        const clientInstanceId = getRemoteSessionClientId();
+        if (clientInstanceId) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+
+        const existingToken = getRemoteSessionToken();
+        if (existingToken) {
+          headers['X-Aglit-Remote-Session'] = existingToken;
+        }
+
+        const response = await requestRuntimeApi({
+          baseUrl: window.location.origin,
+          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
+          params: {},
+          context: 'remote',
+          headers,
+          body: {},
+          credentials: 'include',
+        });
+
+        let payload: RemoteSurfaceAuthPayload | null = null;
+        try {
+          payload = (await response.json()) as RemoteSurfaceAuthPayload;
+        } catch {
+          payload = null;
+        }
+
+        if (response.ok && payload?.authenticated === true) {
+          console.log('[useRemoteSurfaceAuthGate] authenticate ok', {
+            hasSessionId:
+              readTrimmedString(payload?.sessionId) !== null ||
+              readTrimmedString(payload?.remoteSessionId) !== null,
+            hasSessionToken: readTrimmedString(payload?.sessionToken) !== null,
+          });
+          await applyRemoteSessionBootstrapPayload(payload, {
+            logPrefix: '[useRemoteSurfaceAuthGate]',
+            persistChatAuthSession: true,
+          });
+          setStatus('ready');
+          return true;
+        }
+
+        const reason = readTrimmedString(payload?.reason);
+        const requiresTwoFactor =
+          payload?.requiresTwoFactor === true ||
+          (reason !== null && REMOTE_SESSION_SETUP_REASONS.has(reason));
+
+        console.log('[useRemoteSurfaceAuthGate] authenticate not ready', {
+          status: response.status,
+          reason,
+          requiresTwoFactor,
+          payload,
+        });
+
+        if (requiresTwoFactor) {
+          setStatus('two-factor');
+          return false;
+        }
+
+        const nextError = buildRemoteAuthErrorMessage(payload);
+        setError(nextError);
+        setStatus('error');
+        return false;
+      } catch (authError) {
+        const message =
+          authError instanceof Error ? authError.message : 'Unable to verify remote access.';
+        setError(message);
+        setStatus('error');
+        return false;
+      }
+    },
+    [enabled]
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setStatus('idle');
+      setError(null);
+      return;
+    }
+    void runAuthCheck();
+  }, [enabled, runAuthCheck]);
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') {
+      return;
+    }
+
+    const handleAuthRequired = () => {
+      void runAuthCheck();
+    };
+
+    window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);
+    return () => {
+      window.removeEventListener('remoteSessionAuthRequired', handleAuthRequired);
+    };
+  }, [enabled, runAuthCheck]);
+
+  const handleTwoFactorComplete = useCallback(async () => {
+    await runAuthCheck();
+  }, [runAuthCheck]);
+
+  return {
+    status,
+    error,
+    isReady: status === 'ready',
+    requiresTwoFactor: status === 'two-factor',
+    refresh: runAuthCheck,
+    handleTwoFactorComplete,
+  };
+}

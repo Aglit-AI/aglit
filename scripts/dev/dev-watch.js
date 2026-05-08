@@ -947,7 +947,7 @@ async function main() {
   log('Starting Development Watch with Dependency Management', colors.bright);
   if (DESKTOP_ONLY_MODE) {
     log(
-      'Desktop-only mode enabled: skipping web, public-api, default-workspace dev, and mobile watchers.',
+      'Desktop-only mode enabled: skipping public-api, default-workspace dev, web app, public-chat, and mobile watchers while keeping the desktop UI server.',
       colors.dim
     );
   }
@@ -1074,18 +1074,20 @@ async function main() {
 
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:electron'], ROOT_DIR, 'DESKTOP-ELECTRON'));
 
-    // Wait for backend API before starting UI server
+    // Wait for backend API before starting optional UI/watch surfaces.
     await new Promise(resolve => setTimeout(resolve, 3000));
 
     startDesktopUiWatcher(watchers);
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:public-chat'],
-        ROOT_DIR,
-        'PUBLIC-CHAT-BUILD'
-      )
-    );
+    if (!DESKTOP_ONLY_MODE) {
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:public-chat'],
+          ROOT_DIR,
+          'PUBLIC-CHAT-BUILD'
+        )
+      );
+    }
     watchers.push(
       runCommandBackground(
         'pnpm',

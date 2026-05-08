@@ -131,6 +131,10 @@ const writeRemoteRouteToHistory = (
     url.searchParams.delete('mode');
   }
 
+  if (workspaceId) {
+    url.searchParams.set('workspaceId', workspaceId);
+  }
+
   const normalizedAgentId = trimString(nextState.agentId);
   if (normalizedAgentId && normalizedAgentId !== ROOT_AGENT_ID) {
     url.searchParams.set('agentId', normalizedAgentId);

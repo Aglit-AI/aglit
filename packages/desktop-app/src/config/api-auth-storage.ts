@@ -1,9 +1,5 @@
 /* eslint-disable max-lines */
-import {
-  REMOTE_CHAT_ROUTE_PATH_PREFIX,
-  isRemoteAccessShellPath,
-  isRemoteBrowserRoutePath,
-} from './remote-route-paths';
+import { isRemoteBrowserRoutePath, isRemoteChatRoutePath } from './remote-route-paths';
 
 const BEARER_PREFIX = 'Bearer ';
 const REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
@@ -52,7 +48,6 @@ const readCookieValue = (name: string): string | null => {
 
 const isRemoteAccessPagePath = (pathname: string): boolean =>
   isRemoteBrowserRoutePath(pathname) ||
-  isRemoteAccessShellPath(pathname) ||
   (() => {
     if (typeof window === 'undefined') {
       return false;
@@ -71,10 +66,6 @@ const isRemoteAccessPagePath = (pathname: string): boolean =>
       (window as any).__API_BASE_URL__;
     return typeof injectedBase === 'string' && injectedBase.includes('/remote-access/api');
   })();
-
-const isRemoteChatRoutePath = (pathname: string): boolean =>
-  pathname === REMOTE_CHAT_ROUTE_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_CHAT_ROUTE_PATH_PREFIX}/`);
 
 const isRemoteAccessContext = (): boolean => {
   if (typeof window === 'undefined') {

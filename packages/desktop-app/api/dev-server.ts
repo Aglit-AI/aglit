@@ -77,6 +77,7 @@ let httpServer: http.Server;
 let wss: WebSocketServer;
 let cachedServices: any = null;
 let localSdkServer: LocalSdkServerHandle | null = null;
+let remoteAccessHttpServer: http.Server | null = null;
 const STT_PREWARM_RETRY_MS = Number(process.env.AGLIT_API_STT_PREWARM_RETRY_MS || 10000);
 let sttPrewarmRetryTimer: NodeJS.Timeout | null = null;
 let sttPrewarmInFlight: Promise<void> | null = null;
@@ -173,7 +174,7 @@ const ROUTER_FILE_TO_PATHS: Record<string, string[]> = {
   'terminal-sessions-router.ts': ['/terminal/sessions'],
   'gemini-router.ts': ['/gemini'],
   'performance-metrics-router.ts': ['/performance'],
-  'package-resources-router.ts': ['/system/package-resources'],
+  'workspaces-router.ts': ['/system/package-resources', '/workspaces'],
 };
 
 // Health endpoint that responds immediately (before full app loads)
@@ -283,6 +284,24 @@ async function loadApp(isInitial: boolean = false) {
       const { bootstrapServices } = require('./src/bootstrap');
       cachedServices = await bootstrapServices({ skipWarmup });
       console.log('[HMR] ✅ Services ready');
+      try {
+        const remoteAccessPort = Number.parseInt(
+          process.env.REMOTE_ACCESS_SERVER_PORT || '49118',
+          10
+        );
+        const remoteAccessHost = process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
+        const { startRemoteAccessServer } = require('./src/remote-access-server');
+        const remoteAccessResult = await startRemoteAccessServer({
+          port: remoteAccessPort,
+          host: remoteAccessHost,
+        });
+        remoteAccessHttpServer = remoteAccessResult?.server ?? remoteAccessResult ?? null;
+        console.log(
+          `[HMR] 🔐 Remote access gateway ready at http://${remoteAccessHost}:${remoteAccessPort}`
+        );
+      } catch (error) {
+        console.error('[HMR] ❌ Failed to start remote access gateway:', error);
+      }
     }
 
     // Create fresh Express app with cached services
@@ -662,6 +681,7 @@ async function shutdown() {
     }
   }
   stopLocalSdkServer(localSdkServer?.server ?? null);
+  remoteAccessHttpServer?.close();
   httpServer?.close();
   process.exit(0);
 }

@@ -663,7 +663,7 @@ export function SecuritySessionsPage() {
   const refreshRemoteDeviceRegistrations = useCallback(async () => {
     const response = await typedApi.call<RemoteDevicesResponse>({
       method: 'GET',
-      path: '/oauth/users/me/devices',
+      path: '/users/me/devices',
     });
 
     if (!response?.success) {
@@ -1241,7 +1241,7 @@ export function SecuritySessionsPage() {
             message?: string;
           }>({
             method: 'POST',
-            path: '/oauth/users/me/devices',
+            path: '/users/me/devices',
             body: {
               deviceId: localStatus.deviceId,
               deviceName: nextDeviceName,

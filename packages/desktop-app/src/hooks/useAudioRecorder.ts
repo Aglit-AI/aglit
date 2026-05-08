@@ -71,7 +71,7 @@ const syncServerEncryptionKey = async (): Promise<boolean> => {
       return true;
     }
 
-    const authUrl = getApiUrl('/chats/auth');
+    const authUrl = getApiUrl('/auth');
     const headers: Record<string, string> = {
       ...getRemoteUserAuthHeaders(),
       'X-Requested-With': 'XMLHttpRequest',
