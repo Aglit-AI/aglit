@@ -74,7 +74,7 @@ components:
       name: x-aglit-remote-session
       description: |
         Two-factor authenticated session token. Obtained by successfully
-        verifying a 2FA challenge via POST /remote-access/user/api/chats/auth.
+        verifying a 2FA challenge via POST /remote-access/user/api/auth.
         Can also be passed via the `aglit_remote_session` cookie.
 
     PublicChatSession:
@@ -83,7 +83,7 @@ components:
       name: aglit_public_chat_session
       description: |
         Public chat session cookie. Set after successful API key authentication
-        via POST /remote-access/public/api/chats/auth.
+        via POST /remote-access/public/api/auth.
 
     ApiKeyHeader:
       type: apiKey

@@ -273,6 +273,134 @@ components:
           items:
             type: string
 
+    ProactiveExamplePhrasesResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        sessionId:
+          type: string
+        agentId:
+          $ref: '#/components/schemas/AgentId'
+        phrases:
+          type: array
+          items:
+            type: string
+        generatedAt:
+          type: string
+          format: date-time
+        contextSummary:
+          type: object
+          properties:
+            applications:
+              type: integer
+            windows:
+              type: integer
+            tabs:
+              type: integer
+            historyEntries:
+              type: integer
+        error:
+          type: string
+      required: [success, sessionId, agentId, phrases]
+
+    HomePersonalizationPayload:
+      type: object
+      additionalProperties: true
+      nullable: true
+
+    HomePersonalizationResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        scopeId:
+          type: string
+        workspaceId:
+          type: string
+        personalization:
+          $ref: '#/components/schemas/HomePersonalizationPayload'
+        error:
+          type: string
+      required: [success, personalization]
+
+    RailFeedTaskItem:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        imageUrl:
+          type: string
+        isPersonalized:
+          type: boolean
+      required: [id, title]
+
+    RailFeedResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        scopeId:
+          type: string
+        workspaceId:
+          type: string
+        useWorkspaceTaskRailOnly:
+          type: boolean
+        personalization:
+          $ref: '#/components/schemas/HomePersonalizationPayload'
+        taskItems:
+          type: array
+          items:
+            $ref: '#/components/schemas/RailFeedTaskItem'
+        error:
+          type: string
+      required: [success, scopeId, personalization, taskItems]
+
+    AgentModeUpdateRequest:
+      type: object
+      properties:
+        agentId:
+          $ref: '#/components/schemas/AgentId'
+        autoApproveTools:
+          type: boolean
+      required: [agentId, autoApproveTools]
+
+    AgentModeUpdateResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        error:
+          type: string
+      required: [success]
+
+    EmergencyKillSwitchRequest:
+      type: object
+      properties:
+        trigger:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+
+    EmergencyKillSwitchResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        error:
+          type: string
+        emergency:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+      required: [success]
+
     # -------------------------------------------------------------------------
     # Streaming Types
     # -------------------------------------------------------------------------
@@ -380,6 +508,100 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /chats/proactive-example-phrases:
+    post:
+      operationId: getProactiveExamplePhrases
+      summary: Generate proactive example phrases for a hidden or pre-session context
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 6
+      responses:
+        '200':
+          description: Example phrases generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProactiveExamplePhrasesResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /workspaces/{workspaceId}/home-personalization:
+    get:
+      operationId: getWorkspaceHomePersonalization
+      summary: Load home personalization for a workspace-scoped landing context
+      tags: [Workspace]
+      x-remote-access: true
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: scopeId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Home personalization loaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomePersonalizationResponse'
+        '500':
+          description: Failed to load home personalization
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomePersonalizationResponse'
+
+  /workspaces/{workspaceId}/rail-feed:
+    get:
+      operationId: getWorkspaceRailFeed
+      summary: Load personalization plus workspace-filtered task rail items
+      tags: [Workspace]
+      x-remote-access: true
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Rail feed loaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RailFeedResponse'
+        '500':
+          description: Failed to load rail feed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RailFeedResponse'
+
   /chats/{sessionId}:
     get:
       operationId: getChat
@@ -405,6 +627,43 @@ paths:
         '404':
           description: Session not found
 
+  /chats/{sessionId}/proactive-example-phrases:
+    post:
+      operationId: getSessionProactiveExamplePhrases
+      summary: Generate proactive example phrases for an existing session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 6
+      responses:
+        '200':
+          description: Example phrases generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProactiveExamplePhrasesResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
@@ -426,6 +685,38 @@ paths:
                 properties:
                   success:
                     type: boolean
+
+  /chats/{sessionId}/agent-mode:
+    patch:
+      operationId: updateAgentMode
+      summary: Update agent mode settings for a session
+      tags: [Session]
+      x-remote-access: true
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentModeUpdateRequest'
+      responses:
+        '200':
+          description: Agent mode updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentModeUpdateResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /chats/{agentId}/{sessionId}/voice-mode:
     post:
@@ -728,7 +1019,7 @@ paths:
   # ---------------------------------------------------------------------------
   # Auth
   # ---------------------------------------------------------------------------
-  /chats/auth:
+  /auth:
     get:
       operationId: checkAuth
       summary: Check authentication status
@@ -1462,3 +1753,29 @@ paths:
                 properties:
                   success:
                     type: boolean
+
+  /system/emergency-kill-switch:
+    post:
+      operationId: triggerEmergencyKillSwitch
+      summary: Trigger the local emergency kill switch
+      tags: [System]
+      x-remote-access: true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmergencyKillSwitchRequest'
+      responses:
+        '200':
+          description: Emergency kill switch activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmergencyKillSwitchResponse'
+        '500':
+          description: Emergency kill switch failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmergencyKillSwitchResponse'

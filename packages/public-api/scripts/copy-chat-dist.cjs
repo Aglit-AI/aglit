@@ -39,7 +39,7 @@ function getFileMtime(filePath) {
 }
 
 const HTML_ENTRY_CANDIDATES = ['index.html', 'chat.html'];
-const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
+const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 function resolveExistingHtmlEntry(baseDir) {
   for (const filename of HTML_ENTRY_CANDIDATES) {
     const candidate = path.join(baseDir, filename);
@@ -131,7 +131,7 @@ if (!reuseExistingChatDist) {
   }
 }
 
-const rewriteRootServedRemoteShellEntries = () => {
+const rewriteRootServedRemoteAccessPageEntries = () => {
   for (const htmlEntry of HTML_ENTRY_CANDIDATES) {
     const htmlPath = path.join(targetDir, htmlEntry);
     if (!existsSync(htmlPath)) {
@@ -139,7 +139,8 @@ const rewriteRootServedRemoteShellEntries = () => {
     }
     const originalHtml = readFileSync(htmlPath, 'utf8');
     const rewrittenHtml = originalHtml
-      .replace(/(["'])\.\/assets\//g, `$1${REMOTE_ACCESS_SHELL_PREFIX}/assets/`)
+      .replace(/(["'])\.\/assets\//g, `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
+      .replace(/(["'])\/assets\//g, `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
       .replace(/(["'])\.\/favicon\.png/g, '$1/favicon.png');
     if (rewrittenHtml !== originalHtml) {
       writeFileSync(htmlPath, rewrittenHtml, 'utf8');
@@ -147,7 +148,7 @@ const rewriteRootServedRemoteShellEntries = () => {
   }
 };
 
-rewriteRootServedRemoteShellEntries();
+rewriteRootServedRemoteAccessPageEntries();
 
 const oauthCallbackBridgeSrc = path.join(webAppPublicDir, 'oauth-callback-bridge.js');
 if (existsSync(oauthCallbackBridgeSrc)) {

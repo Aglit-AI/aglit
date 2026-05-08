@@ -15,11 +15,12 @@
   },
   "scripts": {
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
-    "build": "tsc",
+    "generate": "node ../../scripts/sync/sync-public-api-types.js",
+    "build": "pnpm run generate && tsc",
     "dev": "tsc",
     "watch": "tsc --watch --preserveWatchOutput",
     "clean": "rm -rf dist",
-    "type-check": "tsc --noEmit",
+    "type-check": "pnpm run generate && tsc --noEmit",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
   },

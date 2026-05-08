@@ -41,6 +41,13 @@ export type SubdomainRegistration = {
   accessCount: number;
   status: 'pending' | 'verified' | 'active' | 'revoked';
   verificationMethod: 'rsa-sha256';
+  routeKind?: 'tunnel' | 'workspace-vanity';
+  managedByRegistry?: boolean;
+  vanitySubdomain?: string;
+  workspaceId?: string;
+  companyId?: string;
+  companyName?: string;
+  lastUpdated?: string;
   mcpServerInfo: {
     localPort: number;
     tunnelUrl: string;

@@ -32,6 +32,27 @@ export interface SubdomainRegistration {
   /** Verification method used */
   verificationMethod: 'rsa-sha256';
 
+  /** Registry-managed route kind. Omitted legacy records are tunnel routes. */
+  routeKind?: 'tunnel' | 'workspace-vanity';
+
+  /** True when this record is generated from managed deploy data. */
+  managedByRegistry?: boolean;
+
+  /** Workspace vanity token for workspace-vanity records. */
+  vanitySubdomain?: string;
+
+  /** Workspace route target for workspace-vanity records. */
+  workspaceId?: string;
+
+  /** Optional company route context for workspace-vanity records. */
+  companyId?: string;
+
+  /** Optional display name for debugging workspace-vanity records. */
+  companyName?: string;
+
+  /** Last registry sync timestamp. */
+  lastUpdated?: string;
+
   /** MCP server connection information */
   mcpServerInfo: {
     /** Port the MCP server runs on locally */

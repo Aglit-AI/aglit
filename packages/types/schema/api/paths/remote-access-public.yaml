@@ -12,7 +12,7 @@
 # to routes in this file - subdomain resolution only. DO NOT use shared schemas
 # like InitSessionRequest - use PublicChatInitInput instead.
 
-/remote-access/public/api/chats/auth:
+/remote-access/public/api/auth:
   post:
     operationId: publicChatAuthenticate
     summary: Authenticate with API key for public chat

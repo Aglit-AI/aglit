@@ -55,11 +55,11 @@ x-aglit-browser-routes:
   deviceTerminal:
     path: /devices/{deviceId}/terminal
     page: terminal
-  remoteChat:
-    path: /chats
+  deviceChat:
+    path: /devices/{deviceId}/chats
     page: new-chat
-  remoteChatSession:
-    path: /chats/{sessionId}
+  deviceChatSession:
+    path: /devices/{deviceId}/chats/{sessionId}
     page: chat
 components:
   securitySchemes:
@@ -552,6 +552,8 @@ paths:
                     type: string
                 required:
                   - error
+  /chats/proactive-example-phrases:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1proactive-example-phrases
   /chats/{sessionId}:
     get:
       operationId: getChat
@@ -688,6 +690,8 @@ paths:
                 properties:
                   success:
                     type: boolean
+  /chats/{sessionId}/proactive-example-phrases:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1proactive-example-phrases
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
@@ -1349,7 +1353,7 @@ paths:
                       type: object
                   isError:
                     type: boolean
-  /chats/auth:
+  /auth:
     get:
       operationId: checkAuth
       summary: Check remote auth/bootstrap status

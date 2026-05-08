@@ -1,3 +1,14 @@
+/**
+ * AUTO-GENERATION NOTICE
+ *
+ * The public API route surface in this package is derived from
+ * packages/types/schema/public-api.openapi.yaml via:
+ *   node scripts/sync/sync-public-api-types.js
+ *
+ * Do not hand-edit route names, exported route contracts, or path mappings here.
+ * Update the OpenAPI spec first, then regenerate the client/types.
+ */
+
 import type {
   ComputerMetricsSnapshot,
   CreateUserWithOAuthRequest,
@@ -12,7 +23,10 @@ import type {
   PushNotificationPayload,
   User,
 } from '@aglit-ai/types';
-import type { GeneratedPublicApiRoutes } from './generated-routes';
+import {
+  GENERATED_PUBLIC_API_ROUTE_SPECS,
+  type GeneratedPublicApiRoutes,
+} from './generated-routes';
 
 type MaybePromise<T> = T | Promise<T>;
 export type HeadersInput = HeadersInit | undefined;
@@ -536,50 +550,35 @@ const parseResponsePayload = async (response: Response): Promise<unknown> => {
   }
 };
 
-const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
+type RouteSpecOverrides = Partial<{
+  [Path in PublicApiRoutePath]: Partial<
+    Omit<RouteSpec<Path>, 'method' | 'target' | 'responseKind' | 'buildPath'>
+  > & {
+    buildPath?: (input: PublicApiRouteInput<Path>) => string;
+  };
+}>;
+
+const routeSpecOverrides: RouteSpecOverrides = {
   '/auth/email/request-code': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/auth/email/request-code',
     buildJsonBody: input => ({
       email: (input as PublicApiDemoRequestInput).email,
     }),
   },
   '/auth/email/demo-eligibility': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/auth/email/demo-eligibility',
     buildJsonBody: input => ({
       email: (input as PublicApiDemoRequestInput).email,
     }),
   },
   '/auth/email/verify-code': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/auth/email/verify-code',
     buildJsonBody: (input: PublicApiRouteInput<'/auth/email/verify-code'>) => ({
       email: input.email,
       code: input.code,
     }),
   },
   '/demo-requests': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/demo-requests',
     buildJsonBody: input => ({ email: (input as PublicApiDemoRequestInput).email }),
   },
   '/models/:proxyPath': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/models/:proxyPath', {
-        proxyPath: (input as { proxyPath: string }).proxyPath,
-      }),
     buildJsonBody: input => {
       const { proxyPath: _proxyPath, ...body } = input as { proxyPath: string } & Record<
         string,
@@ -589,62 +588,18 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     },
   },
   '/users/create-with-oauth': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/create-with-oauth',
     buildJsonBody: input => input as PublicApiCreateUserWithOAuthInput,
   },
   '/users/refresh-token': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/refresh-token',
     buildJsonBody: input => input,
   },
-  '/users/me': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me',
-  },
-  '/users/me/session-transfer': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/session-transfer',
-  },
-  '/me/session-transfer': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/session-transfer',
-  },
   '/me/logout': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/logout',
     buildJsonBody: () => ({}),
   },
   '/me/delete-account': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/delete-account',
     buildJsonBody: input => input as PublicApiDeleteAccountInput,
   },
-  '/me/demo-eligibility': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/demo-eligibility',
-  },
-  '/me/devices': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/devices',
+  '/users/me/devices': {
     buildJsonBody: input => {
       const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
       return 'deviceId' in typedInput
@@ -662,207 +617,47 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     },
   },
   '/me/push/diagnostic': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/push/diagnostic',
     buildJsonBody: input => input as PublicApiPushDiagnosticInput,
   },
   '/me/push/devices': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/push/devices',
     buildJsonBody: input =>
       'pushToken' in (input as DeviceRegistrationRequest)
         ? (input as DeviceRegistrationRequest)
         : undefined,
   },
-  '/me/push/devices/:deviceId': {
-    method: 'DELETE',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/me/push/devices/:deviceId', { deviceId: input.deviceId }),
-  },
   '/me/push/send': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/push/send',
     buildJsonBody: input => input as PublicApiPushSendInput,
   },
-  '/me/desktop/releases/:platform': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/me/desktop/releases/:platform', {
-        platform: (input as { platform: string }).platform,
-      }),
-  },
-  '/me/desktop/releases/:platform/assets/:assetName': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'arrayBuffer',
-    buildPath: input =>
-      buildPathWithParams('/me/desktop/releases/:platform/assets/:assetName', {
-        platform: (input as { platform: string }).platform,
-        assetName: (input as { assetName: string }).assetName,
-      }),
-  },
-  '/me/desktop/releases/:platform/latest-mac.yml': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'arrayBuffer',
-    buildPath: input =>
-      buildPathWithParams('/me/desktop/releases/:platform/latest-mac.yml', {
-        platform: (input as { platform: string }).platform,
-      }),
-  },
-  '/me/desktop/releases/:platform/latest.yml': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'arrayBuffer',
-    buildPath: input =>
-      buildPathWithParams('/me/desktop/releases/:platform/latest.yml', {
-        platform: (input as { platform: string }).platform,
-      }),
-  },
   '/users/me/logout': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/logout',
     buildJsonBody: () => ({}),
   },
   '/users/me/delete-account': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/delete-account',
     buildJsonBody: input => input as PublicApiDeleteAccountInput,
   },
-  '/users/me/demo-eligibility': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/demo-eligibility',
-  },
   '/users/me/push/diagnostic': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/push/diagnostic',
     buildJsonBody: input => input as PublicApiPushDiagnosticInput,
   },
   '/users/me/push/devices': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/push/devices',
     buildJsonBody: input =>
       'pushToken' in (input as DeviceRegistrationRequest)
         ? (input as DeviceRegistrationRequest)
         : undefined,
   },
-  '/users/me/push/devices/:deviceId': {
-    method: 'DELETE',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/me/push/devices/:deviceId', { deviceId: input.deviceId }),
-  },
   '/users/me/push/send': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/push/send',
     buildJsonBody: input => input as PublicApiPushSendInput,
   },
-  '/users/me/desktop/releases/:platform': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/me/desktop/releases/:platform', {
-        platform: (input as { platform: string }).platform,
-      }),
-  },
-  '/users/me/desktop/releases/:platform/assets/:assetName': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'arrayBuffer',
-    buildPath: input =>
-      buildPathWithParams('/users/me/desktop/releases/:platform/assets/:assetName', {
-        platform: (input as { platform: string }).platform,
-        assetName: (input as { assetName: string }).assetName,
-      }),
-  },
-  '/users/me/desktop/releases/:platform/latest-mac.yml': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'arrayBuffer',
-    buildPath: input =>
-      buildPathWithParams('/users/me/desktop/releases/:platform/latest-mac.yml', {
-        platform: (input as { platform: string }).platform,
-      }),
-  },
-  '/users/me/desktop/releases/:platform/latest.yml': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'arrayBuffer',
-    buildPath: input =>
-      buildPathWithParams('/users/me/desktop/releases/:platform/latest.yml', {
-        platform: (input as { platform: string }).platform,
-      }),
-  },
-  '/users/oauth/x/client-config': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/oauth/x/client-config',
-  },
   '/users/oauth/x/request-token': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/oauth/x/request-token',
     buildQuery: (input: PublicApiRouteInput<'/users/oauth/x/request-token'>) => ({
       callbackUrl: input.callbackUrl,
     }),
   },
-  '/users/oauth/microsoft/client-config': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/oauth/microsoft/client-config',
-  },
   '/users/oauth/meta/exchange': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/oauth/meta/exchange',
     buildJsonBody: input => input as PublicApiMetaExchangeInput,
   },
   '/users/telemetry': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/telemetry',
     buildJsonBody: input => input as PublicApiTelemetryRequest,
   },
-  '/companies/me/roles': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/companies/me/roles',
-  },
   '/companies/members': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/companies/members',
     buildQuery: input => {
       const typedInput = input as PublicApiCompaniesMembersInput;
       return {
@@ -873,19 +668,11 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     },
   },
   '/companies/join-options': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/companies/join-options',
     buildQuery: input => ({
       companyId: (input as PublicApiCompaniesJoinOptionsInput).companyId,
     }),
   },
   '/companies/join-requests': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/companies/join-requests',
     buildQuery: input => {
       const typedInput = input as PublicApiCompaniesJoinRequestsInput;
       return typedInput.scopeType
@@ -907,73 +694,57 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     },
   },
   '/companies/join-requests/pending': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/companies/join-requests/pending',
     buildQuery: input => ({
       companyId: (input as PublicApiCompaniesJoinOptionsInput).companyId,
     }),
   },
   '/companies/join-requests/:requestId/approve': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/companies/join-requests/:requestId/approve', {
-        requestId: input.requestId,
-      }),
     buildJsonBody: () => ({}),
   },
   '/companies/join-requests/:requestId/reject': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/companies/join-requests/:requestId/reject', {
-        requestId: input.requestId,
-      }),
     buildJsonBody: input => ({
       reason: (input as PublicApiJoinRequestRejectInput).reason,
     }),
   },
   '/subscriptions/checkout': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/subscriptions/checkout',
     buildJsonBody: input => input as PublicApiSubscriptionCheckoutInput,
   },
   '/subscriptions/upgrade': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/subscriptions/upgrade',
     buildJsonBody: input => input as PublicApiSubscriptionMutationInput,
   },
   '/subscriptions/cancel': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/subscriptions/cancel',
     buildJsonBody: input => input as PublicApiSubscriptionMutationInput,
-  },
-  '/subscriptions/status': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/subscriptions/status',
-  },
-  '/subscriptions/receipts': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/subscriptions/receipts',
   },
 };
 
-const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> =>
-  routeSpecs[path] as RouteSpec<Path>;
+const buildDefaultRoutePath = <Path extends PublicApiRoutePath>(
+  path: Path,
+  input: NoInfer<PublicApiRouteInput<Path>>
+): string => {
+  const template = GENERATED_PUBLIC_API_ROUTE_SPECS[path].pathTemplate;
+  const paramEntries = [...template.matchAll(/:([^/]+)/g)].map(match => match[1]);
+  if (paramEntries.length === 0) {
+    return template;
+  }
+  const params = Object.fromEntries(
+    paramEntries.map(key => [key, String((input as Record<string, unknown>)[key] ?? '')])
+  );
+  return buildPathWithParams(template, params);
+};
+
+const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> => {
+  const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
+  const override = routeSpecOverrides[path];
+  return {
+    method: generated.method,
+    target: generated.target,
+    responseKind: generated.responseKind,
+    buildPath:
+      override?.buildPath ??
+      ((input: PublicApiRouteInput<Path>) => buildDefaultRoutePath(path, input)),
+    ...(override ?? {}),
+  } as RouteSpec<Path>;
+};
 
 type PublicApiClientRoutesMissingFromSchema = Exclude<
   keyof PublicApiRoutes,
@@ -993,19 +764,14 @@ const PUBLIC_API_SCHEMA_CLIENT_CHECK: SchemaPublicApiClientRoutesMissingFromClie
   : never = true;
 void PUBLIC_API_SCHEMA_CLIENT_CHECK;
 
-const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
-  '/me/devices': ['POST'],
-  '/me/push/devices': ['POST'],
-  '/users/me/push/devices': ['POST'],
-  '/companies/join-requests': ['POST'],
-};
-
 export const PUBLIC_API_RUNTIME_ROUTE_DEFINITIONS: PublicApiRuntimeRouteDefinition[] = (
-  Object.entries(routeSpecs) as Array<[PublicApiRoutePath, RouteSpec<PublicApiRoutePath>]>
+  Object.entries(GENERATED_PUBLIC_API_ROUTE_SPECS) as Array<
+    [PublicApiRoutePath, (typeof GENERATED_PUBLIC_API_ROUTE_SPECS)[PublicApiRoutePath]]
+  >
 ).map(([path, spec]) => ({
   path,
   target: spec.target,
-  methods: Array.from(new Set([spec.method, ...(routeMethodVariants[path] ?? [])])),
+  methods: [...spec.methods],
   description: path,
 }));
 
@@ -1024,7 +790,10 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
-  if (path === '/me/devices' && 'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)) {
+  if (
+    path === '/users/me/devices' &&
+    'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)
+  ) {
     return 'POST';
   }
   if (

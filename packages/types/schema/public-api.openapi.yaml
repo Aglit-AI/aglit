@@ -30,6 +30,7 @@ x-aglit-public-api-client:
     - /api/users/me/aglits/references/{workspaceId}
     - /api/users/me/aglits/references/{workspaceId}/refresh
     - /api/users/me/remote-access
+    - /me/devices
     - /me/remote-access
     - /api/users/auth/email/demo-eligibility
     - /api/users/auth/email/request-code
@@ -622,6 +623,35 @@ paths:
       operationId: post_api_users_me_logout
       summary: POST /api/users/me/logout
       description: Schema entry for POST /api/users/me/logout.
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+  /api/users/me/devices:
+    get:
+      operationId: get_api_users_me_devices
+      summary: GET /api/users/me/devices
+      description: List the authenticated user's registered remote access devices.
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      operationId: post_api_users_me_devices
+      summary: POST /api/users/me/devices
+      description: Register or update the authenticated user's remote access device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
       responses:
         "200":
           description: Success

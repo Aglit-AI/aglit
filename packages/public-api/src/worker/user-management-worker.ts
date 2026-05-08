@@ -3589,13 +3589,6 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('OPTIONS', /^\/remote-access\/(?:public|user)\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/remote-access\/(?:public|user)\/api\/session\/sync$/),
-  buildRouteMatcher('GET', /^\/remote-access\/workspaces(?:\/.*)?$/),
-  buildRouteMatcher('HEAD', /^\/remote-access\/workspaces(?:\/.*)?$/),
-  buildRouteMatcher('POST', /^\/remote-access\/workspaces(?:\/.*)?$/),
-  buildRouteMatcher('PUT', /^\/remote-access\/workspaces(?:\/.*)?$/),
-  buildRouteMatcher('PATCH', /^\/remote-access\/workspaces(?:\/.*)?$/),
-  buildRouteMatcher('DELETE', /^\/remote-access\/workspaces(?:\/.*)?$/),
-  buildRouteMatcher('OPTIONS', /^\/remote-access\/workspaces(?:\/.*)?$/),
   buildRouteMatcher('GET', /^\/workspace-branding\/logo$/),
   buildRouteMatcher('HEAD', /^\/workspace-branding\/logo$/),
   buildRouteMatcher('GET', /^\/api\/workspace-branding\/logo$/),
@@ -3758,10 +3751,9 @@ const resolveMicrosoftLoginOauthCredentials = (
 
 const buildSyntheticXEmail = (xId: string): string => `x_${xId}@users.x.aglit.local`;
 
-const EMAIL_LOGIN_SIGNING_SECRET_ENV = 'AGLIT_EMAIL_LOGIN_SIGNING_KEY';
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
-const EMAIL_LOGIN_CODE_TTL_SECONDS = 24 * 60 * 60;
+const EMAIL_LOGIN_CODE_TTL_SECONDS = 5 * 60;
 const EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS = 3;
 const EMAIL_LOGIN_REQUEST_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
@@ -3775,7 +3767,8 @@ const EMAIL_LOGIN_CODE_RE = /^\d{6}$/;
 
 type EmailLoginChallengeRecord = {
   email: string;
-  codeHash: string;
+  code?: string;
+  codeHash?: string;
   createdAt: number;
   expiresAt: number;
   attempts: number;
@@ -3984,7 +3977,7 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="max-width:480px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
             <tr>
               <td align="center" style="padding-bottom:16px;">
-                <img src="https://app.aglit.ai/logo-icon.png" alt="Aglit AI" width="42" height="42" class="email-logo" style="display:block;border-radius:10px;" />
+                <img src="https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png" alt="Aglit AI" width="42" height="42" class="email-logo" style="display:block;border-radius:10px;" />
               </td>
             </tr>
             <tr>
@@ -4470,17 +4463,6 @@ app.post('/auth/email/request-code', async c => {
       });
     }
 
-    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
-    if (!signingSecret) {
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message: `${EMAIL_LOGIN_SIGNING_SECRET_ENV} is not configured`,
-        },
-        503
-      );
-    }
-
     const clientIp = resolveClientIp(c.req);
     const requestIpCount = await incrementRateLimit(
       c.env.USER_SESSIONS,
@@ -4517,9 +4499,15 @@ app.post('/auth/email/request-code', async c => {
     const code = generateEmailLoginCode();
     const now = Date.now();
     const expiresAt = now + EMAIL_LOGIN_CODE_TTL_SECONDS * 1000;
+    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
     const challenge: EmailLoginChallengeRecord = {
       email: normalizedEmail,
-      codeHash: await hashEmailLoginCode(signingSecret, normalizedEmail, code),
+      code,
+      ...(signingSecret
+        ? {
+            codeHash: await hashEmailLoginCode(signingSecret, normalizedEmail, code),
+          }
+        : {}),
       createdAt: now,
       expiresAt,
       attempts: 0,
@@ -4654,17 +4642,6 @@ app.post('/auth/email/verify-code', async c => {
       });
     }
 
-    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
-    if (!signingSecret) {
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message: `${EMAIL_LOGIN_SIGNING_SECRET_ENV} is not configured`,
-        },
-        503
-      );
-    }
-
     const clientIp = resolveClientIp(c.req);
     const verifyIpCount = await incrementRateLimit(
       c.env.USER_SESSIONS,
@@ -4720,8 +4697,17 @@ app.post('/auth/email/verify-code', async c => {
       );
     }
 
-    const expectedHash = await hashEmailLoginCode(signingSecret, normalizedEmail, normalizedCode);
-    const matches = timingSafeEqualHex(expectedHash, challenge.codeHash);
+    const storedCode = typeof challenge.code === 'string' ? challenge.code.trim() : '';
+    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
+    const matches =
+      storedCode.length > 0
+        ? timingSafeEqualHex(storedCode, normalizedCode)
+        : signingSecret && challenge.codeHash
+          ? timingSafeEqualHex(
+              await hashEmailLoginCode(signingSecret!, normalizedEmail, normalizedCode),
+              challenge.codeHash!
+            )
+          : false;
     if (!matches) {
       challenge.attempts = Number.isFinite(challenge.attempts) ? challenge.attempts + 1 : 1;
       if (challenge.attempts >= EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS) {

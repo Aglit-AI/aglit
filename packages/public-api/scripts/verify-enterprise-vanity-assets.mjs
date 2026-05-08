@@ -234,7 +234,7 @@ const verifyWorkspaceAuthPayload = (host, authPayload, expectedWorkspace) => {
 
 const verifyHost = async (host, timeoutMs, surface) => {
   console.log(`[verify-enterprise-vanity-assets] checking ${host}`);
-  const pageUrl = `https://${host}.${DOMAIN_ROOT}/workspaces?surface=${encodeURIComponent(surface)}`;
+  const pageUrl = `https://${host}.${DOMAIN_ROOT}/remote-access?surface=${encodeURIComponent(surface)}`;
   const response = await ensureOk(pageUrl, timeoutMs);
   const html = await response.text();
 

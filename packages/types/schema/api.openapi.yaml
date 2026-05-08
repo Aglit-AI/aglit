@@ -2572,7 +2572,7 @@ paths:
 # to routes in this file - subdomain resolution only. DO NOT use shared schemas
 # like InitSessionRequest - use PublicChatInitInput instead.
 
-/remote-access/public/api/chats/auth:
+/remote-access/public/api/auth:
   post:
     operationId: publicChatAuthenticate
     summary: Authenticate with API key for public chat
@@ -2783,7 +2783,7 @@ paths:
 # which are SEPARATE from PublicChat* schemas. DO NOT use shared schemas like
 # InitSessionRequest - use UserChatInitInput instead to maintain security isolation.
 
-/remote-access/user/api/chats/auth:
+/remote-access/user/api/auth:
   post:
     operationId: userChatVerifyTwoFactor
     summary: Verify two-factor authentication code
@@ -3426,7 +3426,7 @@ components:
       name: x-aglit-remote-session
       description: |
         Two-factor authenticated session token. Obtained by successfully
-        verifying a 2FA challenge via POST /remote-access/user/api/chats/auth.
+        verifying a 2FA challenge via POST /remote-access/user/api/auth.
         Can also be passed via the `aglit_remote_session` cookie.
 
     PublicChatSession:
@@ -3435,7 +3435,7 @@ components:
       name: aglit_public_chat_session
       description: |
         Public chat session cookie. Set after successful API key authentication
-        via POST /remote-access/public/api/chats/auth.
+        via POST /remote-access/public/api/auth.
 
     ApiKeyHeader:
       type: apiKey

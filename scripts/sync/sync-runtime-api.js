@@ -227,6 +227,8 @@ const extractOperations = (paths, allSpecs, context) => {
             tags: resolvedOperation.tags || [],
             summary: resolvedOperation.summary,
             context,
+            remoteEnabled:
+              resolvedOperation['x-remote-access'] === true || methods['x-remote-access'] === true,
             parameters: resolvedOperation.parameters || [],
             requestBody: resolvedOperation.requestBody,
             responses: resolvedOperation.responses,
@@ -251,6 +253,7 @@ const extractOperations = (paths, allSpecs, context) => {
         tags: op.tags || [],
         summary: op.summary,
         context,
+        remoteEnabled: op['x-remote-access'] === true || methods['x-remote-access'] === true,
         parameters: op.parameters || [],
         requestBody: op.requestBody,
         responses: op.responses,
@@ -278,9 +281,12 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
 
     // Input type (params + body)
     const inputProps = [];
+    const seenInputPropNames = new Set();
 
     // Path and query params
     for (const param of op.parameters) {
+      if (seenInputPropNames.has(param.name)) continue;
+      seenInputPropNames.add(param.name);
       const required = param.required ? '' : '?';
       const type = buildType(param.schema, schemas, allSpecs);
       inputProps.push(`  /** ${param.description || param.name} */`);
@@ -296,6 +302,8 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
         inputProps.push(`  body?: ${refName};`);
       } else if (bodySchema.properties) {
         for (const [key, value] of Object.entries(bodySchema.properties)) {
+          if (seenInputPropNames.has(key)) continue;
+          seenInputPropNames.add(key);
           const required = (bodySchema.required || []).includes(key) ? '' : '?';
           inputProps.push(`  ${key}${required}: ${buildType(value, schemas, allSpecs)};`);
         }
@@ -640,7 +648,10 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('');
 
   // Create user ops map for checking availability
-  const remoteOpIds = new Set(remoteOps.map(o => o.operationId));
+  const remoteOpIds = new Set([
+    ...remoteOps.map(o => o.operationId),
+    ...baseOps.filter(op => op.remoteEnabled).map(op => op.operationId),
+  ]);
 
   // Combine all unique operations
   const uniqueOps = new Map();

@@ -9,6 +9,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const REGISTRY_PATH = path.resolve(PACKAGE_DIR, 'src/worker/managed-device-registry.json');
+const GENERATED_WORKSPACES_PATH = path.resolve(
+  PACKAGE_DIR,
+  'src/worker/generated-enterprise-workspaces.json'
+);
 const WRANGLER_CWD = PACKAGE_DIR;
 const NOW_ISO = new Date().toISOString();
 const DRY_RUN = process.argv.includes('--dry-run');
@@ -28,6 +32,8 @@ function normalizeArgValue(value) {
 const REMOTE_ACCESS_SCOPE_TYPES = new Set(['company', 'organization', 'team']);
 
 const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
+const kvGetCache = new Map();
+const kvListCache = new Map();
 
 const runWrangler = args => {
   if (process.platform === 'win32') {
@@ -66,7 +72,12 @@ const parseJsonOutput = output => {
 };
 
 const kvList = (binding, prefix) =>
-  parseJsonOutput(
+  {
+    const cacheKey = `${binding}:${prefix || ''}`;
+    if (kvListCache.has(cacheKey)) {
+      return kvListCache.get(cacheKey);
+    }
+    const result = parseJsonOutput(
     runWrangler([
       'kv',
       'key',
@@ -76,11 +87,20 @@ const kvList = (binding, prefix) =>
       '--remote',
       ...(prefix ? ['--prefix', prefix] : []),
     ])
-  ) ?? [];
+    ) ?? [];
+    kvListCache.set(cacheKey, result);
+    return result;
+  };
 
 const kvGet = (binding, key) => {
+  const cacheKey = `${binding}:${key}`;
+  if (kvGetCache.has(cacheKey)) {
+    return kvGetCache.get(cacheKey);
+  }
   const output = runWrangler(['kv', 'key', 'get', '--binding', binding, '--remote', key]);
-  return output ? output : null;
+  const result = output ? output : null;
+  kvGetCache.set(cacheKey, result);
+  return result;
 };
 
 const kvPut = (binding, key, value) => {
@@ -89,6 +109,12 @@ const kvPut = (binding, key, value) => {
     return;
   }
   runWrangler(['kv', 'key', 'put', '--binding', binding, '--remote', key, value]);
+  kvGetCache.set(`${binding}:${key}`, value);
+  for (const cacheKey of kvListCache.keys()) {
+    if (cacheKey.startsWith(`${binding}:`)) {
+      kvListCache.delete(cacheKey);
+    }
+  }
   console.log(`put ${binding} ${key}`);
 };
 
@@ -98,6 +124,12 @@ const kvDelete = (binding, key) => {
     return;
   }
   runWrangler(['kv', 'key', 'delete', '--binding', binding, '--remote', key]);
+  kvGetCache.delete(`${binding}:${key}`);
+  for (const cacheKey of kvListCache.keys()) {
+    if (cacheKey.startsWith(`${binding}:`)) {
+      kvListCache.delete(cacheKey);
+    }
+  }
   console.log(`delete ${binding} ${key}`);
 };
 
@@ -135,6 +167,14 @@ const readRegistry = () => {
   return raw;
 };
 
+const readGeneratedWorkspaces = () => {
+  const raw = JSON.parse(fs.readFileSync(GENERATED_WORKSPACES_PATH, 'utf8'));
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.workspaces)) {
+    throw new Error(`Invalid generated workspaces file: ${GENERATED_WORKSPACES_PATH}`);
+  }
+  return raw.workspaces.filter(entry => entry && typeof entry === 'object');
+};
+
 const flattenRegistryDevices = registry =>
   registry.flatMap(entry => {
     if (!entry || typeof entry !== 'object') {
@@ -145,6 +185,11 @@ const flattenRegistryDevices = registry =>
 
 const normalizeOptionalString = value =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+
+const normalizeSubdomainToken = value => {
+  const normalized = normalizeOptionalString(value).toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(normalized) ? normalized : '';
+};
 
 const normalizeManagedWorkspaceEntry = entry => {
   if (!entry || typeof entry !== 'object') {
@@ -288,6 +333,53 @@ const collectRegistryRemoteAccessEntries = registry => {
     }
   }
   return dedupeRemoteAccessEntries(results);
+};
+
+const collectWorkspaceSubdomainRegistrations = workspaces => {
+  const results = new Map();
+  for (const workspace of workspaces) {
+    const workspaceId = normalizeOptionalString(workspace.workspaceId);
+    if (!workspaceId) {
+      continue;
+    }
+    const companyId = normalizeOptionalString(workspace.companyId).toLowerCase();
+    const companyName = normalizeOptionalString(workspace.companyName);
+    const vanitySubdomains = Array.isArray(workspace.vanitySubdomains)
+      ? workspace.vanitySubdomains
+      : [];
+    for (const vanitySubdomain of vanitySubdomains) {
+      const token = normalizeSubdomainToken(vanitySubdomain);
+      if (!token || results.has(token)) {
+        continue;
+      }
+      results.set(token, {
+        subdomainHash: token,
+        publicKey: 'managed-workspace-vanity',
+        publicKeyFingerprint: `workspace:${token}`,
+        allowedAgents: [],
+        registeredAt: NOW_ISO,
+        lastVerified: NOW_ISO,
+        accessCount: 0,
+        status: 'active',
+        verificationMethod: 'rsa-sha256',
+        routeKind: 'workspace-vanity',
+        managedByRegistry: true,
+        vanitySubdomain: token,
+        workspaceId,
+        ...(companyId ? { companyId } : {}),
+        ...(companyName ? { companyName } : {}),
+        lastUpdated: NOW_ISO,
+        mcpServerInfo: {
+          localPort: 0,
+          tunnelUrl: '',
+          tunnelStartedAt: NOW_ISO,
+          lastHeartbeat: NOW_ISO,
+          tunnelStatus: 'active',
+        },
+      });
+    }
+  }
+  return results;
 };
 
 const findSourceDevice = (tunnelRecord, entry) => {
@@ -468,6 +560,15 @@ const syncEntry = async entry => {
 
 const main = async () => {
   const registry = readRegistry();
+  const workspaceSubdomainRegistrations = collectWorkspaceSubdomainRegistrations(
+    readGeneratedWorkspaces()
+  );
+  if (!DEVICE_ID_FILTER) {
+    for (const [subdomainHash, registration] of workspaceSubdomainRegistrations) {
+      kvPut('SUBDOMAIN_REGISTRY', subdomainHash, JSON.stringify(registration));
+    }
+  }
+
   const entries = collectRegistryRemoteAccessEntries(registry).filter(entry =>
     DEVICE_ID_FILTER ? entry.deviceId === DEVICE_ID_FILTER : true
   );
@@ -521,7 +622,9 @@ const main = async () => {
   }
 
   console.log(
-    `${DRY_RUN ? 'Dry run complete' : 'Registry sync complete'} for ${entries.length} device(s).`
+    `${DRY_RUN ? 'Dry run complete' : 'Registry sync complete'} for ${entries.length} device(s) and ${
+      DEVICE_ID_FILTER ? 0 : workspaceSubdomainRegistrations.size
+    } workspace subdomain(s).`
   );
 };
 

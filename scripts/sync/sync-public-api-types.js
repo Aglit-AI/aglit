@@ -12,12 +12,44 @@ const publicApiClientGeneratedOutputPath = path.join(
   rootDir,
   'packages/public-api-client/src/generated-routes.ts'
 );
+const publicApiClientIndexPath = path.join(rootDir, 'packages/public-api-client/src/index.ts');
+
+const PUBLIC_API_CLIENT_INDEX_HEADER = `/**
+ * AUTO-GENERATION NOTICE
+ *
+ * The public API route surface in this package is derived from
+ * packages/types/schema/public-api.openapi.yaml via:
+ *   node scripts/sync/sync-public-api-types.js
+ *
+ * Do not hand-edit route names, exported route contracts, or path mappings here.
+ * Update the OpenAPI spec first, then regenerate the client/types.
+ */
+`;
 
 function ensureDirectoryExists(filePath) {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
+}
+
+function ensureGeneratedHeader(filePath, header) {
+  if (!fs.existsSync(filePath)) {
+    return;
+  }
+
+  const source = fs.readFileSync(filePath, 'utf8');
+  const normalizedHeader = `${header.trimEnd()}\n\n`;
+  const withoutExistingHeader = source.replace(
+    /^\/\*\*\n \* AUTO-GENERATION NOTICE[\s\S]*?\*\/\n\n?/,
+    ''
+  );
+
+  if (source.startsWith(normalizedHeader) && withoutExistingHeader === source.slice(normalizedHeader.length)) {
+    return;
+  }
+
+  fs.writeFileSync(filePath, `${normalizedHeader}${withoutExistingHeader}`);
 }
 
 function toClientPath(openApiPath) {
@@ -30,6 +62,40 @@ function toClientPath(openApiPath) {
 
 function getTarget(openApiPath) {
   return openApiPath.startsWith('/api/') ? 'api' : 'root';
+}
+
+function getPrimaryMethod(methods) {
+  const priority = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+  for (const candidate of priority) {
+    if (methods.includes(candidate)) {
+      return candidate;
+    }
+  }
+  return methods[0];
+}
+
+function getResponseKind(operation) {
+  const successContent =
+    operation?.responses?.['200']?.content ??
+    operation?.responses?.['201']?.content ??
+    operation?.responses?.['204']?.content ??
+    null;
+
+  if (!successContent || typeof successContent !== 'object') {
+    return 'void';
+  }
+
+  if (successContent['application/json']) {
+    return 'json';
+  }
+  if (successContent['application/octet-stream']) {
+    return 'arrayBuffer';
+  }
+  if (successContent['text/plain'] || successContent['text/html'] || successContent['text/event-stream']) {
+    return 'text';
+  }
+
+  return 'json';
 }
 
 function readPublicApiClientExposureConfig(spec) {
@@ -337,6 +403,29 @@ ${clientRouteTypeMetadata
   })
   .join('\n')}
 }
+
+export type GeneratedPublicApiRouteSpec = {
+  pathTemplate: string;
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  methods: Array<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>;
+  target: 'api' | 'root';
+  responseKind: 'json' | 'arrayBuffer' | 'text' | 'void';
+};
+
+export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
+${clientRouteTypeMetadata
+  .map(route => {
+    const primaryMethod = getPrimaryMethod(route.methods);
+    const primaryOperation =
+      route.operations.find(operation => operation.method.toUpperCase() === primaryMethod) ??
+      route.operations[0];
+    const responseKind = getResponseKind(
+      (spec.paths?.[route.openApiPath] || {})[primaryMethod.toLowerCase()] || {}
+    );
+    return `  '${route.clientPath}': {\n    pathTemplate: '${route.clientPath}',\n    method: '${primaryMethod}',\n    methods: ${JSON.stringify(route.methods)},\n    target: '${route.target}',\n    responseKind: '${responseKind}',\n  },`;
+  })
+  .join('\n')}
+} as const satisfies Record<keyof GeneratedPublicApiRoutes, GeneratedPublicApiRouteSpec>;
 `;
 
   if (!generatedContent.includes('Helper Types for Public API Path Inference')) {
@@ -353,11 +442,16 @@ ${clientRouteTypeMetadata
 
   ensureDirectoryExists(publicApiClientGeneratedOutputPath);
   fs.writeFileSync(publicApiClientGeneratedOutputPath, generatedClientRoutes);
+  ensureGeneratedHeader(publicApiClientIndexPath, PUBLIC_API_CLIENT_INDEX_HEADER);
 
   console.log('[sync-public-api-types] Generated Public API types at:', outputPath);
   console.log(
     '[sync-public-api-types] Generated public-api-client route types at:',
     publicApiClientGeneratedOutputPath
+  );
+  console.log(
+    '[sync-public-api-types] Updated public-api-client index header at:',
+    publicApiClientIndexPath
   );
 }
 

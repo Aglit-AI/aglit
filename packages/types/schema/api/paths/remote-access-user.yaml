@@ -14,7 +14,7 @@
 # which are SEPARATE from PublicChat* schemas. DO NOT use shared schemas like
 # InitSessionRequest - use UserChatInitInput instead to maintain security isolation.
 
-/remote-access/user/api/chats/auth:
+/remote-access/user/api/auth:
   post:
     operationId: userChatVerifyTwoFactor
     summary: Verify two-factor authentication code

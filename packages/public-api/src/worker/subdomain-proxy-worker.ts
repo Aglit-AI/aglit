@@ -48,12 +48,21 @@ const INTERNAL_RESOLUTION_HEADERS = [
   'x-aglit-resolved-device-id',
   'x-aglit-resolved-tunnel-url',
 ];
+const VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS = new Set([
+  '/favicon.png',
+  '/logo-icon.png',
+  '/aglit-splash-screen.mp4',
+  '/startup-triangle-overlay-vertical.svg',
+  '/startup-bootstrap.js',
+  '/oauth-callback-bridge.js',
+]);
 
 const getDefaultDemoDomainRoot = (env: Env): string =>
   env.ENVIRONMENT === 'production' ? 'aglit.ai' : 'localhost';
 
 const getLocalPublicApiOrigin = (): string => 'http://localhost:8787';
 const getLocalDesktopViteOrigin = (): string => 'http://localhost:5174';
+const getHostedPublicApiOrigin = (): string => 'https://app.aglit.ai';
 
 const getModelsProxyTunnelOrigin = (env: Env): string =>
   (env.MODELS_PROXY_TUNNEL_URL || DEFAULT_MODELS_PROXY_TUNNEL_URL).trim().replace(/\/+$/, '');
@@ -214,6 +223,14 @@ const extractWorkspaceSubdomainCandidate = (hostname: string, env: Env): string 
 type GeneratedWorkspaceRoutingEntry = {
   workspaceId: string;
   companyId?: string;
+};
+
+type WorkspaceSubdomainRegistration = SubdomainRegistration & {
+  routeKind?: string;
+  vanitySubdomain?: string;
+  workspaceId?: string;
+  companyId?: string;
+  companyName?: string;
 };
 
 type ScopedRemoteDeviceRecord = {
@@ -420,6 +437,31 @@ const resolveGeneratedWorkspaceRoutingEntryByVanitySubdomain = (
   return GENERATED_WORKSPACE_BY_VANITY_TOKEN.get(normalized) ?? null;
 };
 
+const trimOptionalString = (value: unknown): string => {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+};
+
+const resolveWorkspaceRoutingEntryFromRegistration = (
+  registration: SubdomainRegistration | null | undefined
+): GeneratedWorkspaceRoutingEntry | null => {
+  if (!registration || typeof registration !== 'object') {
+    return null;
+  }
+  const workspaceRegistration = registration as WorkspaceSubdomainRegistration;
+  if (workspaceRegistration.routeKind !== 'workspace-vanity') {
+    return null;
+  }
+  const workspaceId = trimOptionalString(workspaceRegistration.workspaceId);
+  if (!workspaceId) {
+    return null;
+  }
+  const companyId = trimOptionalString(workspaceRegistration.companyId).toLowerCase();
+  return {
+    workspaceId,
+    ...(companyId ? { companyId } : {}),
+  };
+};
+
 const isLocalViteAssetPath = (pathname: string): boolean => {
   return (
     pathname.startsWith('/src/') ||
@@ -505,20 +547,24 @@ const forwardVanityRequestToPublicApi = async (params: {
     params.routingEntry.workspaceId
   );
   const selectedDeviceId = toPublicRemoteDeviceId(selectedDevice?.deviceId) || '';
-  const proxiedRequest = buildProxyRequest(params.url, params.request, params.originalHost, {
-    headers: {
-      'x-aglit-vanity-subdomain': params.vanitySubdomain,
-      'x-aglit-resolved-workspace-id': params.routingEntry.workspaceId,
-      'x-aglit-resolved-device-id': selectedDeviceId,
-      'x-aglit-resolved-tunnel-url': selectedDevice?.tunnelUrl,
-    },
-  });
+  const forwardedPathname = VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(params.url.pathname)
+    ? `/remote-access${params.url.pathname}`
+    : params.url.pathname;
   if (params.env.ENVIRONMENT === 'production' && params.env.PUBLIC_API) {
+    const workerUrl = new URL(`${getHostedPublicApiOrigin()}${forwardedPathname}`);
+    workerUrl.search = params.url.search;
     return params.env.PUBLIC_API.fetch(
-      new Request(proxiedRequest.url, proxiedRequest) as never
+      buildProxyRequest(workerUrl, params.request, params.originalHost, {
+        headers: {
+          'x-aglit-vanity-subdomain': params.vanitySubdomain,
+          'x-aglit-resolved-workspace-id': params.routingEntry.workspaceId,
+          'x-aglit-resolved-device-id': selectedDeviceId,
+          'x-aglit-resolved-tunnel-url': selectedDevice?.tunnelUrl,
+        },
+      }) as never
     ) as unknown as Promise<Response>;
   }
-  const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${params.url.pathname}`);
+  const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${forwardedPathname}`);
   proxyUrl.search = params.url.search;
   return fetch(
     buildProxyRequest(proxyUrl, params.request, params.originalHost, {
@@ -726,6 +772,7 @@ app.all('*', async c => {
       hostname,
       subdomainHash,
       status: registration.status,
+      routeKind: (registration as WorkspaceSubdomainRegistration).routeKind,
       tunnelUrl: registration.mcpServerInfo?.tunnelUrl,
     });
 
@@ -745,6 +792,24 @@ app.all('*', async c => {
         },
         404
       );
+    }
+
+    const workspaceRoutingEntryFromRegistration =
+      resolveWorkspaceRoutingEntryFromRegistration(registration);
+    if (workspaceRoutingEntryFromRegistration?.workspaceId) {
+      logEvent(c, 'KV_WORKSPACE_HOST_RESOLVED', {
+        hostname,
+        subdomainHash,
+        workspaceId: workspaceRoutingEntryFromRegistration.workspaceId,
+      });
+      return forwardVanityRequestToPublicApi({
+        env: c.env as Env,
+        url,
+        request: c.req.raw,
+        originalHost: requestHostWithPort,
+        vanitySubdomain: subdomainHash,
+        routingEntry: workspaceRoutingEntryFromRegistration,
+      });
     }
 
     // Check if we have a tunnel URL to proxy to
