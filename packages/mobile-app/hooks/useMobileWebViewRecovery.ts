@@ -30,7 +30,19 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
     if (prev.width === windowWidth && prev.height === windowHeight) {
       return;
     }
+
+    const previousOrientation =
+      prev.width > 0 && prev.height > 0 ? (prev.width > prev.height ? 'landscape' : 'portrait') : null;
+    const nextOrientation = windowWidth > windowHeight ? 'landscape' : 'portrait';
+    const orientationChanged =
+      previousOrientation !== null && previousOrientation !== nextOrientation;
+
+    // iOS can emit transient viewport-size changes for overlays/menus without a true device rotation.
+    // Only force the expensive WebView reflow when the orientation bucket actually flips.
     lastChatViewportRef.current = { width: windowWidth, height: windowHeight };
+    if (!orientationChanged) {
+      return;
+    }
 
     const js = `
       try {

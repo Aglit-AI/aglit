@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { BarChart3, Link2, X } from 'lucide-react-native';
+import { MobileAppModal } from '../common/MobileAppModal';
 
 import { MobileMarkdownRenderer } from './MobileMarkdownRenderer';
 
@@ -819,7 +820,7 @@ export function MobileHomeWidgetsSection({
         </View>
       </ScrollView>
 
-      <Modal
+      <MobileAppModal
         visible={expandedWidget !== null}
         transparent
         animationType="fade"
@@ -869,7 +870,7 @@ export function MobileHomeWidgetsSection({
             </View>
           ) : null}
         </View>
-      </Modal>
+      </MobileAppModal>
     </View>
   );
 }

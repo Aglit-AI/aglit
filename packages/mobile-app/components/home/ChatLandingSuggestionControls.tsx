@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,6 +10,7 @@ import {
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { RefreshCw, Sparkles } from 'lucide-react-native';
+import { MobileAppModal } from '../common/MobileAppModal';
 
 type ChatLandingSuggestionControlsProps = {
   refreshing: boolean;
@@ -60,7 +60,7 @@ export function ChatLandingSuggestionControls({
         </TouchableOpacity>
       </View>
 
-      <Modal
+      <MobileAppModal
         transparent
         animationType="fade"
         visible={personalizeDialogOpen}
@@ -112,7 +112,7 @@ export function ChatLandingSuggestionControls({
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
-      </Modal>
+      </MobileAppModal>
     </>
   );
 }

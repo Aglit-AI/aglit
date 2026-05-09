@@ -32,6 +32,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     arrayBufferToBase64,
     generateNonce,
     clearRefreshTimer,
+    applyAuthPayload,
     refreshAccessToken,
     setUserEmail,
     setRemoteSessionByDevice,
@@ -467,8 +468,7 @@ true;
           remoteSessionIdRef.current = storedRemoteSessionId;
           console.log('[auth] Restored remote session ID from legacy storage');
         }
-        const canRestoreCookieBackedSession =
-          Boolean(publicSessionIdRef.current) && Boolean(storedCsrfToken);
+        const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
 
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -530,6 +530,14 @@ true;
               typeof payload?.csrfToken === 'string' && payload.csrfToken.trim().length > 0
                 ? payload.csrfToken.trim()
                 : null;
+            const normalizedPayload =
+              payload && typeof payload === 'object'
+                ? {
+                    ...payload,
+                    ...(recoveredSessionId ? { sessionId: recoveredSessionId } : {}),
+                    ...(recoveredCsrfToken ? { csrfToken: recoveredCsrfToken } : {}),
+                  }
+                : payload;
             if (recoveredSessionId) {
               publicSessionIdRef.current = recoveredSessionId;
               await SecureStore.setItemAsync('aglit_public_session_id', recoveredSessionId);
@@ -538,9 +546,13 @@ true;
               csrfTokenRef.current = recoveredCsrfToken;
               await SecureStore.setItemAsync(csrfTokenStorageKey, recoveredCsrfToken);
             }
-            setHasSession(true);
-            setAuthError(null);
-            setIsRestoringSession(false);
+            if (normalizedPayload) {
+              await applyAuthPayload(normalizedPayload);
+            } else {
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+            }
             console.log('[auth] Restored validated cookie-backed session via /me/session-transfer');
           } catch (error) {
             console.warn(
@@ -580,9 +592,9 @@ true;
             } else {
               if (hasRecoverableLocalSessionState()) {
                 console.warn(
-                  `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state`
+                  `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state without marking public auth as active`
                 );
-                setHasSession(true);
+                setHasSession(false);
                 setAuthError(null);
                 setIsRestoringSession(false);
                 return;
@@ -594,9 +606,9 @@ true;
             console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
             if (hasRecoverableLocalSessionState()) {
               console.warn(
-                '[auth] Preserving locally restored remote session state after bootstrap probe failure'
+                '[auth] Preserving locally restored remote session state after bootstrap probe failure without marking public auth as active'
               );
-              setHasSession(true);
+              setHasSession(false);
               setAuthError(null);
               setIsRestoringSession(false);
               return;

@@ -1,7 +1,7 @@
 import { useChatLandingPickerStateStore } from '../../stores/chat-landing-picker-state-store';
 import { ChatLandingAglitPickerModal } from '../home/MobileAuxiliaryDialogs';
 
-export function MobileChatLandingPickerDialog() {
+export function MobileChatLandingPickerDialog({ landscapeOnly = false }: { landscapeOnly?: boolean }) {
   const visible = useChatLandingPickerStateStore(state => state.showChatLandingAglitPicker);
   const refreshing = useChatLandingPickerStateStore(state => state.chatLandingAglitRefreshing);
   const tab = useChatLandingPickerStateStore(state => state.chatLandingPickerTab);
@@ -30,6 +30,7 @@ export function MobileChatLandingPickerDialog() {
       onSelect={dialogData.selectWorkspace}
       onSelectDevice={dialogData.selectDevice}
       onOpenComputerSetup={dialogData.openComputerSetup}
+      landscapeOnly={landscapeOnly}
     />
   );
 }

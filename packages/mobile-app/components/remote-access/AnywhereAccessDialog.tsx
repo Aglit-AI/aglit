@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
-  Modal,
   ScrollView,
   Text,
   TextInput,
@@ -14,6 +13,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { RefreshCw, ShieldCheck, Sparkles as SparklesIcon, WifiOff, X } from 'lucide-react-native';
 
+import { MobileAppModal } from '../common/MobileAppModal';
 import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
 
 type AnywhereAccessDialogProps = {
@@ -29,6 +29,7 @@ type AnywhereAccessDialogProps = {
   styles: any;
   pinInputRefs: React.MutableRefObject<Array<TextInput | null>>;
   setupImageSource: number;
+  landscapeOnly?: boolean;
 };
 
 export function AnywhereAccessDialog({
@@ -44,6 +45,7 @@ export function AnywhereAccessDialog({
   styles,
   pinInputRefs,
   setupImageSource,
+  landscapeOnly = false,
 }: AnywhereAccessDialogProps): React.JSX.Element {
   const twoFactorChallenge = useAnywhereAccessStore(state => state.twoFactorChallenge);
   const twoFactorCode = useAnywhereAccessStore(state => state.twoFactorCode);
@@ -56,7 +58,13 @@ export function AnywhereAccessDialog({
   const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <MobileAppModal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      landscapeOnly={landscapeOnly}
+    >
       <View style={styles.anywhereAccessOverlay}>
         <View style={styles.anywhereAccessContainer}>
           <View
@@ -327,6 +335,6 @@ export function AnywhereAccessDialog({
           )}
         </View>
       </View>
-    </Modal>
+    </MobileAppModal>
   );
 }

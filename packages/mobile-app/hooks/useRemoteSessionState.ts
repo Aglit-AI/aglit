@@ -139,7 +139,11 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
   );
 
   const syncRemoteSessionMapForActiveDevice = useCallback(
-    (sessionIdOverride?: string | null, sessionTokenOverride?: string | null) => {
+    (
+      sessionIdOverride?: string | null,
+      sessionTokenOverride?: string | null,
+      serverPublicKeyOverride?: string | null
+    ) => {
       const deviceId = activeRemoteDeviceIdRef.current;
       if (!deviceId) {
         return false;
@@ -150,11 +154,17 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
         return false;
       }
       const existing = remoteSessionByDeviceRef.current[deviceId];
-      if (existing?.sessionId === sessionId && existing?.sessionToken === sessionToken) {
+      const serverPublicKey =
+        serverPublicKeyOverride ??
+        encryptionKeysRef.current?.serverPublicKeyBase64 ??
+        existing?.serverPublicKey;
+      if (
+        existing?.sessionId === sessionId &&
+        existing?.sessionToken === sessionToken &&
+        (existing?.serverPublicKey ?? null) === (serverPublicKey ?? null)
+      ) {
         return true;
       }
-      const serverPublicKey =
-        encryptionKeysRef.current?.serverPublicKeyBase64 ?? existing?.serverPublicKey;
       const nextMap = {
         ...remoteSessionByDeviceRef.current,
         [deviceId]: {

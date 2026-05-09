@@ -43,10 +43,14 @@ export function useMobileRemoteAuthTransport(props: any) {
         lowerMessage.includes('ghash')
           ? 'no_encryption_key'
           : fallbackReason;
-      resetRemoteAccessCredentials(reason);
-      return new Error(
+      if (reason === 'no_encryption_key') {
+        resetRemoteAccessCredentials(reason);
+      }
+      const nextError = new Error(
         normalizedMessage.length > 0 ? normalizedMessage : 'Remote session ECDH material is missing'
-      );
+      ) as Error & { code?: string };
+      nextError.code = reason;
+      return nextError;
     },
     [resetRemoteAccessCredentials]
   );

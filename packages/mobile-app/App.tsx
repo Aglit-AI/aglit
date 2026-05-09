@@ -1558,6 +1558,7 @@ function AppContent(): React.JSX.Element {
     agentsError,
     chatsError,
     accessTokenRef,
+    publicSessionIdRef,
     clearAuthStateRef,
     buildAuthHeaders,
     clientInstanceIdRef,
@@ -1603,6 +1604,7 @@ function AppContent(): React.JSX.Element {
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
     resumePendingChatTargetAfterAuth,
+    refreshAccessTokenSafely,
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({
@@ -1973,12 +1975,18 @@ function AppContent(): React.JSX.Element {
   const dialogs = (
     <>
       <MobileChatHistoryDrawer />
-      <MobileChatLandingPickerDialog />
+      <MobileChatLandingPickerDialog
+        landscapeOnly={(renderedChatTarget?.surface ?? 'chat') === 'computer'}
+      />
       <MobileAccountSettingsDrawer />
       <MobileStopAllConfirmDialog />
-      <MobileRemoteDevicePickerDialog />
+      <MobileRemoteDevicePickerDialog
+        landscapeOnly={(renderedChatTarget?.surface ?? 'chat') === 'computer'}
+      />
       <MobileApprovalsDialog />
-      <MobileAnywhereAccessDialog />
+      <MobileAnywhereAccessDialog
+        landscapeOnly={(renderedChatTarget?.surface ?? 'chat') === 'computer'}
+      />
       <MobileInfoWebDialog />
     </>
   );
@@ -2009,11 +2017,23 @@ function AppContent(): React.JSX.Element {
         openWorkspaceComputerPicker('computers');
         return;
       }
+      const workspaceCandidates = [
+        useMobileRemoteSelectionStore.getState().selectedWorkspaceId,
+        typeof selectedWorkspaceIdRef.current === 'string' ? selectedWorkspaceIdRef.current : null,
+        typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
+        typeof selectedChatLandingAglit?.id === 'string' ? selectedChatLandingAglit.id : null,
+      ];
+      const resolvedRemoteWorkspaceId =
+        workspaceCandidates
+          .map(value => (typeof value === 'string' ? value.trim() : ''))
+          .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) ||
+        undefined;
       const overlayTarget: ActiveChatTarget = {
         agentId: ROOT_AGENT_ID,
         title: surface === 'computer' ? 'Desktop' : 'Terminal',
         surface,
         deviceId,
+        workspaceId: resolvedRemoteWorkspaceId,
         urlPath: buildCanonicalRemoteDeviceViewPath(deviceId, surface),
         reloadNonce: `${surface}-${deviceId}-${Date.now()}`,
       };
@@ -2045,7 +2065,7 @@ function AppContent(): React.JSX.Element {
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
       }
       pendingChatTargetRef.current = overlayTarget;
-      if ((hasStoredSession || canReuseActiveSession) && !hasUsableCryptoContext()) {
+      if (hasStoredSession || canReuseActiveSession) {
         const reuseResult = await tryReuseServerSessionForDevice(deviceId).catch(error => {
           console.warn('[remote-control] Failed to reuse server session before opening surface', {
             surface,
@@ -2058,16 +2078,24 @@ function AppContent(): React.JSX.Element {
             reason: 'request_failed' as const,
           };
         });
-        if (!reuseResult.ok && reuseResult.requiresTwoFactor) {
+        if (
+          !reuseResult.ok &&
+          (reuseResult.requiresTwoFactor ||
+            reuseResult.reason === 'unauthenticated' ||
+            reuseResult.reason === 'missing_session_fields')
+        ) {
+          pendingChatTargetRef.current = null;
           openTwoFactorDialogForDevice(deviceId);
           return;
         }
       }
       if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
+        pendingChatTargetRef.current = null;
         openTwoFactorDialogForDevice(deviceId);
         return;
       }
       if (!hasUsableCryptoContext()) {
+        pendingChatTargetRef.current = null;
         openTwoFactorDialogForDevice(deviceId);
         return;
       }
@@ -2078,6 +2106,12 @@ function AppContent(): React.JSX.Element {
             deviceId,
             error: error instanceof Error ? error.message : String(error),
           });
+        });
+      }
+      if (!accessTokenRef.current && hasSession) {
+        console.warn('[remote-control] Public auth token still unavailable before opening surface', {
+          surface,
+          deviceId,
         });
       }
       pendingChatTargetRef.current = null;
@@ -2102,7 +2136,7 @@ function AppContent(): React.JSX.Element {
       remoteSessionTokenRef,
       remoteSessionByDeviceRef,
       selectedChatLandingAglit,
-      selectedChatLandingAgentId,
+      selectedWorkspaceId,
       signingKeysRef,
       tryReuseServerSessionForDevice,
       hasSession,

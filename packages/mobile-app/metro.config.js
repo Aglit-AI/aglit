@@ -57,10 +57,10 @@ config.resolver.extraNodeModules = {
     monorepoRoot,
     'packages/public-api-client/dist/index.js'
   ),
-  '@aglit-ai/types': path.resolve(monorepoRoot, 'packages/types/src/index.ts'),
+  '@aglit-ai/types': path.resolve(monorepoRoot, 'packages/types/dist/index.js'),
   '@aglit-ai/types/generated/public-api-types': path.resolve(
     monorepoRoot,
-    'packages/types/src/generated/public-api-types.ts'
+    'packages/types/dist/generated/public-api-types.js'
   ),
 };
 

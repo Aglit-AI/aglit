@@ -10,7 +10,6 @@ import type {
 import {
   ActivityIndicator,
   Image,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +21,7 @@ import {
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ChevronRight, Music4, Newspaper, Pause, Play, Sparkles } from 'lucide-react-native';
+import { MobileAppModal } from '../common/MobileAppModal';
 
 import {
   buildProtectedAssetAudioSource,
@@ -135,7 +135,7 @@ const MobileMusicPreviewSheet = ({
   const hasAudioSource = typeof preview?.audioUrl === 'string' && preview.audioUrl.trim().length > 0;
 
   return (
-    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
+    <MobileAppModal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.previewOverlay}>
           <TouchableWithoutFeedback>
@@ -195,7 +195,7 @@ const MobileMusicPreviewSheet = ({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-    </Modal>
+    </MobileAppModal>
   );
 };
 

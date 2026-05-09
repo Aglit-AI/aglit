@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  Modal,
   PanResponder,
   ScrollView,
   Text,
@@ -14,6 +13,7 @@ import {
 
 import { ChevronRight, X } from 'lucide-react-native';
 
+import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
@@ -175,6 +175,7 @@ type RemoteDevicePickerModalProps = {
   onDeleteDevice: (deviceId: string) => void;
   onOpenComputerSetup: () => void;
   styles: any;
+  landscapeOnly?: boolean;
 };
 
 export function RemoteDevicePickerModal({
@@ -189,11 +190,18 @@ export function RemoteDevicePickerModal({
   onDeleteDevice,
   onOpenComputerSetup,
   styles,
+  landscapeOnly = false,
 }: RemoteDevicePickerModalProps): React.JSX.Element {
   const allowDelete = mode === 'switch';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <MobileAppModal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      landscapeOnly={landscapeOnly}
+    >
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.modalOverlay}>
           <TouchableWithoutFeedback>
@@ -254,6 +262,6 @@ export function RemoteDevicePickerModal({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-    </Modal>
+    </MobileAppModal>
   );
 }

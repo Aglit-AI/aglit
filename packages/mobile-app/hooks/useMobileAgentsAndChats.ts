@@ -112,10 +112,19 @@ export function useMobileAgentsAndChats(props: any) {
     return resolvedWorkspaceId || 'personal';
   }, [defaultWorkspaceId, selectedWorkspaceId, selectedWorkspaceIdRef, selectedRemoteWorkspaceId]);
   const fetchRemoteRuntime = useCallback(
-    (url: string) => {
+    async (url: string) => {
+      let authHeaders = buildAuthHeaders({});
+      const hasPublicAuth =
+        Boolean(authHeaders.Authorization) ||
+        Boolean(authHeaders['X-Aglit-Authorization']) ||
+        Boolean(authHeaders.Cookie);
+      if (!hasPublicAuth) {
+        await refreshAccessTokenSafely();
+        authHeaders = buildAuthHeaders({});
+      }
       const headers = {
         'Content-Type': 'application/json',
-        ...buildAuthHeaders({}),
+        ...authHeaders,
       };
       delete headers['x-aglit-request-nonce'];
       delete headers['x-aglit-request-signature'];
@@ -125,7 +134,7 @@ export function useMobileAgentsAndChats(props: any) {
         credentials: 'include',
       });
     },
-    [buildAuthHeaders]
+    [buildAuthHeaders, refreshAccessTokenSafely]
   );
 
   const loadAgents = useCallback(async () => {

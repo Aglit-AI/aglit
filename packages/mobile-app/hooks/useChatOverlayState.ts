@@ -280,7 +280,12 @@ export function useChatOverlayState({
     Boolean(renderedChatTarget?.sessionId);
 
   const chatSource = useMemo(() => {
-    if (!renderedChatTarget || !hasSession) {
+    if (!renderedChatTarget) {
+      return null;
+    }
+
+    const isRemoteSurface = (renderedChatTarget.surface ?? 'chat') !== 'chat';
+    if (!hasSession && !isRemoteSurface) {
       return null;
     }
 
@@ -329,6 +334,7 @@ export function useChatOverlayState({
     renderedChatTarget?.context,
     renderedChatTarget?.examplePhraseFilter,
     renderedChatTarget?.mode,
+    renderedChatTarget?.workspaceId,
     renderedChatTarget?.sessionId,
     hasSession,
     accessTokenVersion,

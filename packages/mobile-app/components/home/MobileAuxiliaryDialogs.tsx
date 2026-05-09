@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Modal,
   SafeAreaView,
   ScrollView,
   Text,
@@ -14,6 +13,7 @@ import { WebView } from 'react-native-webview';
 
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react-native';
 
+import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
 
 type PickerSection = {
@@ -65,6 +65,7 @@ export function ChatLandingAglitPickerModal({
   onSelect,
   onSelectDevice,
   onOpenComputerSetup,
+  landscapeOnly = false,
 }: {
   visible: boolean;
   styles: Record<string, any>;
@@ -83,6 +84,7 @@ export function ChatLandingAglitPickerModal({
   onSelect: (id: string) => void;
   onSelectDevice: (device: PickerDevice, isLinked: boolean) => void;
   onOpenComputerSetup: () => void;
+  landscapeOnly?: boolean;
 }) {
   const isWorkspaceTab = tab === 'workspaces';
   const sectionSignature = useMemo(
@@ -139,7 +141,13 @@ export function ChatLandingAglitPickerModal({
   }
 
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+    <MobileAppModal
+      transparent
+      animationType="fade"
+      visible
+      onRequestClose={onClose}
+      landscapeOnly={landscapeOnly}
+    >
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.chatLandingPickerOverlay}>
           <TouchableWithoutFeedback>
@@ -392,7 +400,7 @@ export function ChatLandingAglitPickerModal({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-    </Modal>
+    </MobileAppModal>
   );
 }
 
@@ -418,7 +426,7 @@ export function StopAllConfirmDialog({
   onConfirm: () => void;
 }) {
   return (
-    <Modal
+    <MobileAppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -457,7 +465,7 @@ export function StopAllConfirmDialog({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-    </Modal>
+    </MobileAppModal>
   );
 }
 
@@ -493,7 +501,7 @@ export function ApprovalDialog({
   const pageApprovals = approvals.slice(pageStart, pageStart + pageSize);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <MobileAppModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.modalOverlay}>
           <TouchableWithoutFeedback>
@@ -588,7 +596,7 @@ export function ApprovalDialog({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-    </Modal>
+    </MobileAppModal>
   );
 }
 
@@ -610,17 +618,10 @@ export function MobileInfoModal({
   onClose: () => void;
 }) {
   return (
-    <Modal
+    <MobileAppModal
       visible={visible}
       animationType="slide"
       onRequestClose={onClose}
-      supportedOrientations={[
-        'portrait',
-        'portrait-upside-down',
-        'landscape',
-        'landscape-left',
-        'landscape-right',
-      ]}
     >
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatHeader}>
@@ -648,6 +649,6 @@ export function MobileInfoModal({
           renderLoading()
         )}
       </SafeAreaView>
-    </Modal>
+    </MobileAppModal>
   );
 }

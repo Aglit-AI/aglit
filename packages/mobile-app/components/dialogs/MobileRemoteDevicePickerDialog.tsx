@@ -2,7 +2,7 @@ import { useChatLandingPickerStateStore } from '../../stores/chat-landing-picker
 import { useRemoteDevicePickerStateStore } from '../../stores/remote-device-picker-state-store';
 import { RemoteDevicePickerModal } from '../remote-access/RemoteDevicePickerModal';
 
-export function MobileRemoteDevicePickerDialog() {
+export function MobileRemoteDevicePickerDialog({ landscapeOnly = false }: { landscapeOnly?: boolean }) {
   const visible = useRemoteDevicePickerStateStore(state => state.showDevicePicker);
   const mode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
   const deletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
@@ -30,6 +30,7 @@ export function MobileRemoteDevicePickerDialog() {
       onDeleteDevice={dialogData.onDeleteDevice}
       onOpenComputerSetup={dialogData.onOpenComputerSetup}
       styles={dialogData.styles}
+      landscapeOnly={landscapeOnly}
     />
   );
 }

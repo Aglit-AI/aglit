@@ -1,7 +1,9 @@
-import { ActivityIndicator, Keyboard, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Keyboard, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Mail, Sparkles as SparklesIcon, X } from 'lucide-react-native';
+
+import { MobileAppModal } from '../common/MobileAppModal';
 
 type MobileEmailAuthDialogProps = {
   visible: boolean;
@@ -66,7 +68,7 @@ export function MobileEmailAuthDialog({
       : 'Enter your work email to receive a one-time sign-in code.';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <MobileAppModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.anywhereAccessOverlay}>
         <View style={styles.anywhereAccessContainer}>
           <View style={[styles.anywhereAccessHeader, styles.anywhereAccessHeaderBlue]}>
@@ -226,6 +228,6 @@ export function MobileEmailAuthDialog({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </MobileAppModal>
   );
 }

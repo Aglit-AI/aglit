@@ -7,7 +7,7 @@ import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
 import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileTwoFactorAuthDialog } from '../remote-access/MobileTwoFactorAuthDialog';
 
-export function MobileAnywhereAccessDialog() {
+export function MobileAnywhereAccessDialog({ landscapeOnly = false }: { landscapeOnly?: boolean }) {
   const { t } = useTypedTranslation();
   const visible = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const { agentsError, chatsError, requestChallenge, verifyCode, onClose, onRetry, onReconnect } =
@@ -34,6 +34,7 @@ export function MobileAnywhereAccessDialog() {
       styles={styles}
       pinInputRefs={pinInputRefs}
       setupImageSource={require('../../assets/anywhere-access-setup.png')}
+      landscapeOnly={landscapeOnly}
     />
   );
 }

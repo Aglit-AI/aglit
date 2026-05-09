@@ -1,5 +1,9 @@
+import { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+
+import { MobileAppModal } from '../common/MobileAppModal';
+import { OrientationLockModule } from '../../config/mobileAppConstants';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -39,8 +43,25 @@ export function MobileChatOverlay(props: any) {
   const shouldShowNativeChatLoading =
     isVisible && !isRemoteControlSurface && !chatReady && !chatSource?.html;
   const overlayContentHeight = chatViewportHeight;
+  const isComputerSurface = (renderedChatTarget.surface ?? 'chat') === 'computer';
 
-  return (
+  useEffect(() => {
+    if (!OrientationLockModule) {
+      return;
+    }
+    if (!isVisible || !isComputerSurface) {
+      void OrientationLockModule.unlockAll().catch(() => {});
+      return;
+    }
+
+    void OrientationLockModule.lockLandscape().catch(() => {});
+
+    return () => {
+      void OrientationLockModule.unlockAll().catch(() => {});
+    };
+  }, [isComputerSurface, isVisible]);
+
+  const overlay = (
     <View
       style={[
         isVisible
@@ -173,7 +194,7 @@ export function MobileChatOverlay(props: any) {
                     `(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewOnLoadEndPing' })); } } catch {} return true; })();`
                   );
                   chatWebViewRef.current.injectJavaScript(
-                    `(function () { setTimeout(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewDocumentState', hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__), mainDebug: window.__AGLIT_MAIN_DEBUG__ || null, title: document.title || null, text: typeof document.body?.innerText === 'string' ? document.body.innerText.slice(0, 200) : null })); } } catch {} }, 1500); return true; })();`
+                    `(function () { setTimeout(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewDocumentState', hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__), mainDebug: window.__AGLIT_MAIN_DEBUG__ || null, remoteComputerDebug: window.__AGLIT_REMOTE_COMPUTER_DEBUG__ || null, remoteDesktopWebRtcDebug: window.__aglitRemoteDesktopWebRtcDebugState || null, title: document.title || null, text: typeof document.body?.innerText === 'string' ? document.body.innerText.slice(0, 200) : null })); } } catch {} }, 1500); return true; })();`
                   );
                 }
                 if (webViewRetryTimeoutRef.current) {
@@ -202,4 +223,20 @@ export function MobileChatOverlay(props: any) {
       </View>
     </View>
   );
+
+  if (isVisible && isComputerSurface) {
+    return (
+      <MobileAppModal
+        visible
+        transparent={false}
+        animationType="fade"
+        landscapeOnly
+        onRequestClose={onCloseChatModal}
+      >
+        {overlay}
+      </MobileAppModal>
+    );
+  }
+
+  return overlay;
 }

@@ -40,10 +40,18 @@ interface SharedKeychainModuleInterface {
   hasEncryptionKey(): Promise<boolean>;
 }
 
+interface OrientationLockModuleInterface {
+  lockLandscape(): Promise<boolean>;
+  unlockAll(): Promise<boolean>;
+}
+
 export const SharedKeychainModule: SharedKeychainModuleInterface | undefined =
   Platform.OS === 'ios' || Platform.OS === 'android'
     ? NativeModules.SharedKeychainModule
     : undefined;
+
+export const OrientationLockModule: OrientationLockModuleInterface | undefined =
+  Platform.OS === 'ios' ? NativeModules.OrientationLockModule : undefined;
 
 export const AGENTS_PER_ROW = 2;
 export const DEVICE_SWIPE_ACTION_WIDTH = 86;

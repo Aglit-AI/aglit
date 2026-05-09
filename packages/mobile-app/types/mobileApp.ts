@@ -169,6 +169,7 @@ export type ActiveChatTarget = {
   agentId: string;
   title: string;
   deviceId: string;
+  workspaceId?: string;
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;

@@ -155,6 +155,21 @@ export function useMobileDeepLinkNotifications(props: any) {
     ]
   );
 
+  const canOpenRemoteSurfaceWithoutPublicSession = useCallback(
+    (target: any) => {
+      if (target?.type !== 'remote-surface') {
+        return false;
+      }
+      return Boolean(
+        remoteSessionTokenRef.current &&
+          signingKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.serverPublicKeyBase64
+      );
+    },
+    [encryptionKeysRef, remoteSessionTokenRef, signingKeysRef]
+  );
+
   const readPendingXOAuthRequest = useCallback(async () => {
     const inMemoryRequest = pendingXOAuthRequestRef.current;
     if (inMemoryRequest) {
@@ -468,7 +483,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         return;
       }
 
-      if (!hasSession) {
+      if (!hasSession && !canOpenRemoteSurfaceWithoutPublicSession(target)) {
         console.log('[DeepLink] Storing pending deep link (no session yet)');
         logAppEvent('deep_link_deferred_no_session');
         pendingDeepLinkRef.current = target;
@@ -488,6 +503,7 @@ export function useMobileDeepLinkNotifications(props: any) {
       FACEBOOK_NATIVE_STATE_MARKER,
       GOOGLE_NATIVE_OAUTH_STATE_TTL_MS,
       GOOGLE_NATIVE_STATE_MARKER,
+      canOpenRemoteSurfaceWithoutPublicSession,
       hasSession,
       logAppEvent,
       openDeepLinkTarget,
@@ -563,13 +579,16 @@ export function useMobileDeepLinkNotifications(props: any) {
   );
 
   useEffect(() => {
-    if (hasSession && pendingDeepLinkRef.current) {
+    if (
+      pendingDeepLinkRef.current &&
+      (hasSession || canOpenRemoteSurfaceWithoutPublicSession(pendingDeepLinkRef.current))
+    ) {
       const target = pendingDeepLinkRef.current;
       pendingDeepLinkRef.current = null;
       console.log('[DeepLink] Processing pending deep link after session ready:', target);
       openDeepLinkTarget(target);
     }
-  }, [hasSession, openDeepLinkTarget, pendingDeepLinkRef]);
+  }, [canOpenRemoteSurfaceWithoutPublicSession, hasSession, openDeepLinkTarget, pendingDeepLinkRef]);
 
   useEffect(() => {
     if (Platform.OS === 'web') {

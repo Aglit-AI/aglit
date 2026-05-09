@@ -3,7 +3,6 @@ import type { ImageSourcePropType } from 'react-native';
 import {
   Animated,
   Image,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -15,6 +14,7 @@ import { WebView } from 'react-native-webview';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { MapPin, Sparkles, X } from 'lucide-react-native';
+import { MobileAppModal } from '../common/MobileAppModal';
 
 import {
   type MobileHomePersonalizationSourceDescriptor,
@@ -652,7 +652,7 @@ export function MobileAppBackground({
         </Svg>
       </View>
 
-      <Modal
+      <MobileAppModal
         transparent
         animationType="fade"
         visible={detailsOpen}
@@ -715,7 +715,7 @@ export function MobileAppBackground({
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
-      </Modal>
+      </MobileAppModal>
     </>
   );
 }

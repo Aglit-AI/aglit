@@ -105,11 +105,18 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'webViewRuntimeError') {
-        console.warn('[WebViewRuntimeError]', {
-          message: parsed.message,
-          filename: parsed.filename,
-          lineno: parsed.lineno,
-          colno: parsed.colno,
+        const locationParts = [
+          typeof parsed.filename === 'string' && parsed.filename.trim().length > 0
+            ? parsed.filename.trim()
+            : null,
+          typeof parsed.lineno === 'number' ? String(parsed.lineno) : null,
+          typeof parsed.colno === 'number' ? String(parsed.colno) : null,
+        ].filter(Boolean);
+        const locationSuffix = locationParts.length > 0 ? ` @ ${locationParts.join(':')}` : '';
+        console.warn(`[WebViewRuntimeError] ${String(parsed.message ?? 'unknown_error')}${locationSuffix}`, {
+          errorName: parsed.errorName ?? null,
+          stack: parsed.stack ?? null,
+          recentErrors: Array.isArray(parsed.recentErrors) ? parsed.recentErrors : [],
         });
         return;
       }
@@ -128,6 +135,7 @@ export function useMobileChatWebViewBridge(props: any) {
           hasRemoteSessionToken: parsed.hasRemoteSessionToken,
           hasSigningBridge: parsed.hasSigningBridge,
           hasEncryptionKeys: parsed.hasEncryptionKeys,
+          workspaceId: parsed.workspaceId ?? null,
         });
         return;
       }
@@ -149,6 +157,8 @@ export function useMobileChatWebViewBridge(props: any) {
         console.log('[webViewDocumentState]', {
           hasMainDebug: parsed.hasMainDebug,
           mainDebug: parsed.mainDebug,
+          remoteComputerDebug: parsed.remoteComputerDebug,
+          remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug,
           sourceMarker:
             parsed.mainDebug && typeof parsed.mainDebug === 'object'
               ? (parsed.mainDebug as { sourceMarker?: unknown }).sourceMarker
@@ -324,6 +334,45 @@ export function useMobileChatWebViewBridge(props: any) {
             console.warn('[2FA] Failed to persist remote session token:', err)
           );
           syncRemoteSessionMapForActiveDevice(undefined, token);
+        }
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionId') {
+        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : null;
+        if (sessionId && sessionId.length > 0) {
+          console.log('[2FA] Received remote session id from WebView');
+          remoteSessionIdRef.current = sessionId;
+          void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId).catch(err =>
+            console.warn('[2FA] Failed to persist remote session id:', err)
+          );
+          syncRemoteSessionMapForActiveDevice(sessionId, undefined);
+        }
+        return;
+      }
+
+      if (parsed.type === 'serverEncryptionPublicKey') {
+        const serverPublicKey =
+          typeof parsed.serverPublicKeyBase64 === 'string'
+            ? parsed.serverPublicKeyBase64.trim()
+            : null;
+        const privateKeyBase64 = encryptionKeysRef.current?.privateKeyBase64?.trim() || null;
+        if (serverPublicKey && privateKeyBase64) {
+          console.log('[2FA] Received updated server encryption key from WebView');
+          const nextEncryptionKeys = {
+            privateKeyBase64,
+            publicKeyBase64: encryptionKeysRef.current?.publicKeyBase64 ?? '',
+            serverPublicKeyBase64: serverPublicKey,
+          };
+          encryptionKeysRef.current = nextEncryptionKeys;
+          derivedAesKeyRef.current = deriveAESKey(privateKeyBase64, serverPublicKey);
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(nextEncryptionKeys)
+          ).catch(err =>
+            console.warn('[2FA] Failed to persist updated server encryption key:', err)
+          );
+          syncRemoteSessionMapForActiveDevice(undefined, undefined, serverPublicKey);
         }
         return;
       }
@@ -561,6 +610,35 @@ export function useMobileChatWebViewBridge(props: any) {
         authRepairInProgressRef.current = true;
         void (async () => {
           try {
+            if (
+              (reason === 'invalid_signature' || reason === 'invalid_session') &&
+              typeof dialogBindings.bootstrapKeys === 'function'
+            ) {
+              try {
+                console.log('[2FA] Attempting silent session bootstrap for WebView auth repair', {
+                  reason,
+                });
+                const bootstrapped = await dialogBindings.bootstrapKeys();
+                if (
+                  bootstrapped &&
+                  signingKeysRef.current?.privateKeyBase64 &&
+                  encryptionKeysRef.current?.privateKeyBase64 &&
+                  derivedAesKeyRef.current
+                ) {
+                  console.log('[2FA] Silent session bootstrap succeeded after WebView auth failure');
+                  authRepairInProgressRef.current = false;
+                  reconnectAttemptRef.current = 1;
+                  setWebViewReloadKey((prev: number) => prev + 1);
+                  return;
+                }
+              } catch (silentBootstrapError) {
+                console.warn(
+                  '[2FA] Silent session bootstrap failed during WebView auth repair:',
+                  silentBootstrapError
+                );
+              }
+            }
+
             const storedEncryptionKeys = await SecureStore.getItemAsync(
               ENCRYPTION_KEYS_STORAGE_KEY
             );

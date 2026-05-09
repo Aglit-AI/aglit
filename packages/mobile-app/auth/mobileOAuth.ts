@@ -174,7 +174,6 @@ export const buildNativeGoogleOAuthAuthorizeUrl = (state: string): string => {
     state,
     access_type: 'offline',
     prompt: 'consent',
-    include_granted_scopes: 'true',
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 };
@@ -189,4 +188,3 @@ export const buildNativeFacebookOAuthAuthorizeUrl = (state: string): string => {
   });
   return `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`;
 };
-

@@ -42,6 +42,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedSnapshotAgentId = renderedChatTarget
     ? parseCompositeAgentId(renderedChatTarget.agentId).agentId
     : null;
+  const embeddedWorkspaceId =
+    renderedChatTarget && typeof renderedChatTarget.workspaceId === 'string'
+      ? renderedChatTarget.workspaceId.trim() || null
+      : null;
   const embeddedSnapshotSessionId = renderedChatTarget?.sessionId ?? null;
   const embeddedSnapshotChatMode =
     renderedChatTarget?.mode === 'voice' || renderedChatTarget?.mode === 'speak' ? 'voice' : 'text';
@@ -63,6 +67,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const apply = () => {
     // Seed the embedded remote chat with the first known session state so the
     // page can render immediately instead of waiting on its initial getChat call.
+    try {
+      if (embeddedWorkspaceId) {
+        window.__AGLIT_ACCESS__ = {
+          ...(window.__AGLIT_ACCESS__ && typeof window.__AGLIT_ACCESS__ === 'object'
+            ? window.__AGLIT_ACCESS__
+            : {}),
+          workspaceId: embeddedWorkspaceId
+        };
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-workspace-context-error', error);
+    }
+
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
@@ -233,7 +250,23 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     try {
       var remoteSessionId = ${JSON.stringify(remoteSessionIdToRestore)};
       if (remoteSessionId) {
-        window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+        var existingRemoteSessionId = null;
+        try {
+          existingRemoteSessionId =
+            window.__AGLIT_REMOTE_SESSION_ID__ ||
+            window.localStorage.getItem('aglit.remoteSession.sessionId');
+        } catch (error) {
+          existingRemoteSessionId = window.__AGLIT_REMOTE_SESSION_ID__ || null;
+        }
+        if (!existingRemoteSessionId) {
+          window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+          window.__AGLIT_REMOTE_SESSION_ID__ = remoteSessionId;
+          try {
+            window.localStorage.setItem('aglit.remoteSession.sessionId', remoteSessionId);
+          } catch (error) {
+            // ignore storage failures
+          }
+        }
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-id-error', error);
@@ -243,7 +276,30 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     try {
       var remoteSessionToken = ${JSON.stringify(remoteSessionTokenToRestore)};
       if (remoteSessionToken) {
-        window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+        var existingRemoteSessionToken = null;
+        try {
+          existingRemoteSessionToken =
+            window.__AGLIT_REMOTE_SESSION_TOKEN__ ||
+            window.localStorage.getItem('aglit.remoteSession.token');
+        } catch (error) {
+          existingRemoteSessionToken = window.__AGLIT_REMOTE_SESSION_TOKEN__ || null;
+        }
+        if (!existingRemoteSessionToken) {
+          window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+          try {
+            window.localStorage.setItem('aglit.remoteSession.token', remoteSessionToken);
+          } catch (error) {
+            // ignore storage failures
+          }
+          document.cookie =
+            'aglit_remote_session=' +
+            encodeURIComponent(remoteSessionToken) +
+            '; path=/; SameSite=Lax';
+          document.cookie =
+            'aglit_remote_session_token=' +
+            encodeURIComponent(remoteSessionToken) +
+            '; path=/; SameSite=Lax';
+        }
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-token-error', error);
@@ -354,13 +410,24 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         window.__AGLIT_MOBILE_ERROR_FORWARDING_INSTALLED__ = true;
         window.addEventListener('error', function(event) {
           if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+            var errorObject =
+              event && event.error && typeof event.error === 'object' ? event.error : null;
+            var recentErrors =
+              Array.isArray(window.__AGLIT_ERROR_LOG__) ? window.__AGLIT_ERROR_LOG__.slice(-10) : [];
             window.ReactNativeWebView.postMessage(
               JSON.stringify({
                 type: 'webViewRuntimeError',
                 message: event && event.message ? String(event.message) : 'unknown_error',
                 filename: event && event.filename ? String(event.filename) : null,
                 lineno: event && typeof event.lineno === 'number' ? event.lineno : null,
-                colno: event && typeof event.colno === 'number' ? event.colno : null
+                colno: event && typeof event.colno === 'number' ? event.colno : null,
+                errorName:
+                  errorObject && typeof errorObject.name === 'string' ? String(errorObject.name) : null,
+                stack:
+                  errorObject && typeof errorObject.stack === 'string'
+                    ? String(errorObject.stack)
+                    : null,
+                recentErrors: recentErrors
               })
             );
           }
@@ -436,7 +503,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             hasRemoteSessionId: Boolean(window.__AGLIT_RESTORED_REMOTE_SESSION_ID__),
             hasRemoteSessionToken: Boolean(window.__AGLIT_REMOTE_SESSION_TOKEN__),
             hasSigningBridge: typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function',
-            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__)
+            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__),
+            workspaceId:
+              window.__AGLIT_ACCESS__ && typeof window.__AGLIT_ACCESS__.workspaceId === 'string'
+                ? window.__AGLIT_ACCESS__.workspaceId
+                : null
           })
         );
       }

@@ -112,6 +112,7 @@ export function useAnywhereAccessVerification(props: any) {
     agentsError,
     chatsError,
     accessTokenRef,
+    publicSessionIdRef,
     clearAuthStateRef,
     buildAuthHeaders,
     clientInstanceIdRef,
@@ -143,6 +144,7 @@ export function useAnywhereAccessVerification(props: any) {
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget,
     resumePendingChatTargetAfterAuth,
+    refreshAccessTokenSafely,
   } = props;
   const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
@@ -238,9 +240,7 @@ export function useAnywhereAccessVerification(props: any) {
       setTwoFactorError(null);
       twoFactorTargetDeviceIdRef.current = null;
       const resumedPendingChatTarget = resumePendingChatTargetAfterAuth?.() === true;
-      if (hasOpenChatTarget || resumedPendingChatTarget) {
-        setWebViewReloadKey((prev: number) => prev + 1);
-      }
+      setWebViewReloadKey((prev: number) => prev + 1);
       logAppEvent('two_factor_completed', {
         flow: twoFactorFlowRef.current,
         had_challenge: Boolean(twoFactorChallenge),
@@ -380,6 +380,23 @@ export function useAnywhereAccessVerification(props: any) {
 
   const bootstrapRemoteSessionKeys = useCallback(
     async (targetDeviceId: string | null, source: string): Promise<boolean> => {
+      const hasPublicAuthMaterial = () =>
+        (typeof accessTokenRef.current === 'string' && accessTokenRef.current.trim().length > 0) ||
+        (typeof publicSessionIdRef?.current === 'string' &&
+          publicSessionIdRef.current.trim().length > 0);
+
+      if (!hasPublicAuthMaterial() && typeof refreshAccessTokenSafely === 'function') {
+        try {
+          await refreshAccessTokenSafely();
+        } catch (error) {
+          console.warn('[2FA] Silent key bootstrap public auth refresh failed', {
+            source,
+            targetDeviceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
       const existingSigningKeys = signingKeysRef.current;
@@ -412,25 +429,75 @@ export function useAnywhereAccessVerification(props: any) {
         'X-Aglit-Device-Label': deviceLabel,
         ...buildAuthHeaders(body),
       };
-      const activeDeviceId = activeRemoteDeviceIdRef.current;
-      const targetDeviceToken = targetDeviceId
-        ? (remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken ?? null)
-        : null;
-      const allowActiveDeviceTokenFallback =
-        !targetDeviceId || (activeDeviceId && targetDeviceId === activeDeviceId);
-      const existingToken =
-        targetDeviceToken ??
-        (allowActiveDeviceTokenFallback ? remoteSessionTokenRef.current : null);
-      if (existingToken) {
-        headers['X-Aglit-Remote-Session'] = existingToken;
-      }
+      delete headers['X-Aglit-Remote-Session'];
+      delete headers['x-aglit-remote-session'];
+      delete headers['x-aglit-request-nonce'];
+      delete headers['X-Aglit-Request-Nonce'];
+      delete headers['x-aglit-request-signature'];
+      delete headers['X-Aglit-Request-Signature'];
+      delete headers['X-Aglit-Encrypted'];
+      delete headers['x-aglit-encrypted'];
 
-      const response = await requestRemoteAuthenticate(targetDeviceId, {
+      let response = await requestRemoteAuthenticate(targetDeviceId, {
         headers,
         body,
-        credentials: 'omit',
+        credentials: 'include',
       });
-      const payload = await response.json().catch(() => null);
+      let payload = await response.json().catch(() => null);
+
+      if (
+        response.status === 401 &&
+        (payload?.code === 'auth_required' ||
+          payload?.message === 'Sign in with your Google account to use Anywhere Access.') &&
+        typeof refreshAccessTokenSafely === 'function'
+      ) {
+        try {
+          await refreshAccessTokenSafely();
+        } catch (error) {
+          console.warn('[2FA] Silent key bootstrap retry auth refresh failed', {
+            source,
+            targetDeviceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+
+        const retryHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Cache-Control': 'no-cache',
+          'X-Aglit-Client-Instance': clientInstanceId,
+          'X-Aglit-Device-Label': deviceLabel,
+          ...buildAuthHeaders(body),
+        };
+        delete retryHeaders['X-Aglit-Remote-Session'];
+        delete retryHeaders['x-aglit-remote-session'];
+        delete retryHeaders['x-aglit-request-nonce'];
+        delete retryHeaders['X-Aglit-Request-Nonce'];
+        delete retryHeaders['x-aglit-request-signature'];
+        delete retryHeaders['X-Aglit-Request-Signature'];
+        delete retryHeaders['X-Aglit-Encrypted'];
+        delete retryHeaders['x-aglit-encrypted'];
+
+        const retryResponse = await requestRemoteAuthenticate(targetDeviceId, {
+          headers: retryHeaders,
+          body,
+          credentials: 'include',
+        });
+        const retryPayload = await retryResponse.json().catch(() => null);
+        if (!retryResponse.ok) {
+          console.warn('[2FA] Silent key bootstrap failed after auth refresh', {
+            source,
+            status: retryResponse.status,
+            payloadReason: retryPayload?.reason,
+            payloadMessage: retryPayload?.message,
+            targetDeviceId,
+          });
+          return false;
+        }
+
+        response = retryResponse;
+        payload = retryPayload;
+      }
 
       if (
         !response.ok ||
@@ -530,7 +597,9 @@ export function useAnywhereAccessVerification(props: any) {
       inferSigningAlgorithm,
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
+      publicSessionIdRef,
       REMOTE_ACCESS_API_URL,
+      refreshAccessTokenSafely,
       remoteSessionByDeviceRef,
       remoteSessionIdRef,
       REMOTE_SESSION_ID_STORAGE_KEY,
@@ -764,6 +833,8 @@ export function useAnywhereAccessVerification(props: any) {
       });
 
       if (payload?.authenticated) {
+        const authSatisfiedWithoutChallenge =
+          payload?.requiresTwoFactor !== true && !payload?.challenge;
         logAppEvent('two_factor_already_authenticated', {
           flow: twoFactorFlowRef.current,
           has_target_device: Boolean(targetDeviceId),
@@ -842,8 +913,7 @@ export function useAnywhereAccessVerification(props: any) {
 
           if (
             targetDeviceId &&
-            payload?.requiresTwoFactor === false &&
-            !payload?.challenge &&
+            authSatisfiedWithoutChallenge &&
             hasReusableDeviceKeys &&
             !forceNewChallengeRef.current &&
             activeSessionId &&
@@ -871,8 +941,7 @@ export function useAnywhereAccessVerification(props: any) {
           }
 
           if (
-            payload?.requiresTwoFactor === false &&
-            !payload?.challenge &&
+            authSatisfiedWithoutChallenge &&
             (!hasLocalKeys || !hasReusableDeviceKeys)
           ) {
             if (
@@ -903,7 +972,7 @@ export function useAnywhereAccessVerification(props: any) {
             return;
           }
 
-          if (payload?.requiresTwoFactor === false && !payload?.challenge) {
+          if (authSatisfiedWithoutChallenge) {
             setTwoFactorError(
               'Verification code required for this computer. Please send a new code.'
             );
@@ -936,7 +1005,7 @@ export function useAnywhereAccessVerification(props: any) {
         const hasReusableActiveSession = Boolean(activeSessionId && activeSessionToken);
         const hasServerSessionPayload = Boolean(serverSessionId && serverSessionToken);
 
-        if (payload?.requiresTwoFactor === false && hasServerSessionPayload) {
+        if (authSatisfiedWithoutChallenge && hasServerSessionPayload) {
           remoteSessionIdRef.current = serverSessionId;
           remoteSessionTokenRef.current = serverSessionToken;
 
@@ -1017,13 +1086,24 @@ export function useAnywhereAccessVerification(props: any) {
           return;
         }
 
-        if (payload?.requiresTwoFactor === false && !serverSessionId) {
+        if (authSatisfiedWithoutChallenge && !serverSessionId) {
           console.warn('[2FA] Authenticated response missing session payload', {
             targetDeviceId,
             hasReusableActiveSession,
             hasLinkedTargetSession,
             forceNewChallenge: forceNewChallengeRef.current,
           });
+          if (
+            await bootstrapRemoteSessionKeys(
+              targetDeviceId ?? null,
+              'request-challenge:connect-flow missing-session-payload'
+            )
+          ) {
+            handleAnywhereAccessComplete(
+              'request-challenge:connect-flow repaired missing session payload'
+            );
+            return;
+          }
 
           const decision = decideConnectFlowWithoutSessionPayload({
             payload,
@@ -1035,8 +1115,7 @@ export function useAnywhereAccessVerification(props: any) {
 
           if (decision === 'request-reset-challenge') {
             if (
-              payload?.requiresTwoFactor === false &&
-              !payload?.challenge &&
+              authSatisfiedWithoutChallenge &&
               !hasLocalKeys &&
               (await bootstrapRemoteSessionKeys(
                 targetDeviceId ?? null,
@@ -1095,8 +1174,7 @@ export function useAnywhereAccessVerification(props: any) {
           handleAnywhereAccessComplete('request-challenge:connect-flow reused local keys');
           return;
         } else if (
-          payload?.requiresTwoFactor === false &&
-          !payload?.challenge &&
+          authSatisfiedWithoutChallenge &&
           !hasLocalKeys &&
           (await bootstrapRemoteSessionKeys(
             targetDeviceId ?? null,
