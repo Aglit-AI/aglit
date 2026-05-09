@@ -3039,10 +3039,10 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
 
   console.log('[SessionOverlay] IPC handlers registered (multi-window support with lazy sessions)');
 
-  // Keep startup thermals low in packaged builds: preload on demand instead.
-  // In dev, keep eager preload unless explicitly disabled for diagnostics.
-  const shouldPreloadOnStartup =
-    !app.isPackaged && process.env.AGLIT_DISABLE_SESSION_OVERLAY_PRELOAD !== '1';
+  // Keep session-overlay startup lazy by default.
+  // Eager preload is opt-in only, since loading the overlay renderer can add
+  // tens of seconds to desktop dev startup and block the main window.
+  const shouldPreloadOnStartup = process.env.AGLIT_ENABLE_SESSION_OVERLAY_PRELOAD === '1';
   if (shouldPreloadOnStartup) {
     void preloadOverlayWindow();
   }
