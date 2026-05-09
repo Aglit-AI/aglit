@@ -1579,55 +1579,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const querySuffix =
         originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
       const targetUrl = `${getMainServerUrl()}${targetPath}${querySuffix}`;
-      const signedRemoteUserToken = resolveSignedRemoteUserToken(req);
 
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
         ...(req.headers['x-aglit-authorization']
           ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
           : {}),
-        ...(signedRemoteUserToken ? { 'x-aglit-user-token': signedRemoteUserToken } : {}),
-        ...(req.headers['x-aglit-worker-identity-version']
-          ? {
-              'x-aglit-worker-identity-version': req.headers[
-                'x-aglit-worker-identity-version'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-algorithm']
-          ? {
-              'x-aglit-worker-identity-algorithm': req.headers[
-                'x-aglit-worker-identity-algorithm'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-timestamp']
-          ? {
-              'x-aglit-worker-identity-timestamp': req.headers[
-                'x-aglit-worker-identity-timestamp'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-nonce']
-          ? {
-              'x-aglit-worker-identity-nonce': req.headers[
-                'x-aglit-worker-identity-nonce'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-path']
-          ? {
-              'x-aglit-worker-identity-path': req.headers[
-                'x-aglit-worker-identity-path'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-signature']
-          ? {
-              'x-aglit-worker-identity-signature': req.headers[
-                'x-aglit-worker-identity-signature'
-              ] as string,
-            }
+        ...(req.headers['x-aglit-user-token']
+          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
@@ -1644,11 +1603,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         headers['Content-Type'] = req.headers['content-type'] as string;
       }
 
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-        body: buildProxyRequestBody(req),
-      });
+      const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
+      const body = bodyAllowed
+        ? typeof req.body === 'string' || req.body instanceof Buffer
+          ? req.body
+          : req.body && Object.keys(req.body).length > 0
+            ? JSON.stringify(req.body)
+            : undefined
+        : undefined;
+
+      const response = await fetch(targetUrl, { method: req.method, headers, body });
 
       res.status(response.status);
       response.headers.forEach((value, key) => {
@@ -2134,54 +2098,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return rejectReferenceScopedAccess(res, 'non-package API routes');
       }
       const targetUrl = `${getMainServerUrl()}${req.originalUrl}`;
-      const signedRemoteUserToken = resolveSignedRemoteUserToken(req);
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
         ...(req.headers['x-aglit-authorization']
           ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
           : {}),
-        ...(signedRemoteUserToken ? { 'x-aglit-user-token': signedRemoteUserToken } : {}),
-        ...(req.headers['x-aglit-worker-identity-version']
-          ? {
-              'x-aglit-worker-identity-version': req.headers[
-                'x-aglit-worker-identity-version'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-algorithm']
-          ? {
-              'x-aglit-worker-identity-algorithm': req.headers[
-                'x-aglit-worker-identity-algorithm'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-timestamp']
-          ? {
-              'x-aglit-worker-identity-timestamp': req.headers[
-                'x-aglit-worker-identity-timestamp'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-nonce']
-          ? {
-              'x-aglit-worker-identity-nonce': req.headers[
-                'x-aglit-worker-identity-nonce'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-path']
-          ? {
-              'x-aglit-worker-identity-path': req.headers[
-                'x-aglit-worker-identity-path'
-              ] as string,
-            }
-          : {}),
-        ...(req.headers['x-aglit-worker-identity-signature']
-          ? {
-              'x-aglit-worker-identity-signature': req.headers[
-                'x-aglit-worker-identity-signature'
-              ] as string,
-            }
+        ...(req.headers['x-aglit-user-token']
+          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
@@ -2198,11 +2121,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         headers['Content-Type'] = req.headers['content-type'] as string;
       }
 
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-        body: buildProxyRequestBody(req),
-      });
+      const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
+      const body = bodyAllowed
+        ? typeof req.body === 'string' || req.body instanceof Buffer
+          ? req.body
+          : req.body && Object.keys(req.body).length > 0
+            ? JSON.stringify(req.body)
+            : undefined
+        : undefined;
+
+      const response = await fetch(targetUrl, { method: req.method, headers, body });
 
       res.status(response.status);
       response.headers.forEach((value, key) => {

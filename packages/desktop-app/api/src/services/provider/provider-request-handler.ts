@@ -26,7 +26,6 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
-import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { PathManager } from '../../utils/path-manager';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../utils/chat-session-focus';
 
@@ -380,25 +379,9 @@ const getAglitPublicModelProxyBaseUrl = (): string =>
     .trim()
     .replace(/\/+$/, '');
 
-const normalizeRequestScopedAccessToken = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return trimmed.replace(/^Bearer\s+/i, '');
-};
-
 const resolveAglitPublicModelProxyAccessToken = async (
-  storageManager: FileStorageManager,
-  requestScopedAccessToken?: string | null
+  storageManager: FileStorageManager
 ): Promise<string | null> => {
-  const requestToken = normalizeRequestScopedAccessToken(requestScopedAccessToken);
-  if (requestToken) {
-    return requestToken;
-  }
   const envToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
   if (envToken) {
     return envToken.replace(/^Bearer\s+/i, '');
@@ -1497,20 +1480,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
         attachments: requestAttachments,
       } = req.body ?? {};
-      const remoteUserAccessToken =
-        typeof (req as any).remoteUserAccessToken === 'string'
-          ? ((req as any).remoteUserAccessToken as string)
-          : null;
-      const requestScopedPublicApiToken =
-        normalizeRequestScopedAccessToken(
-          typeof req.headers['x-aglit-user-token'] === 'string'
-            ? req.headers['x-aglit-user-token']
-            : typeof remoteUserAccessToken === 'string'
-              ? remoteUserAccessToken
-            : typeof req.headers.authorization === 'string'
-              ? req.headers.authorization
-              : null
-        ) ?? null;
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
@@ -3087,10 +3056,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `ℹ️ [ProviderInvocationRouter] Resolved chat model ${effectiveModelForAgent ?? '<default>'} -> ${preferredResolvedChatModel}`
         );
       }
-      effectiveModelForAgent = normalizeCodexCompatibleModel(
-        effectiveProviderForAgent,
-        preferredResolvedChatModel ?? null
-      );
+      effectiveModelForAgent = preferredResolvedChatModel ?? null;
       const selectedProviderForSession = effectiveProviderForAgent;
       const selectedModelForSession = effectiveModelForAgent;
 
@@ -3106,21 +3072,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
         const aglitPublicModelProxyToken =
-          await resolveAglitPublicModelProxyAccessToken(
-            storageManager,
-            requestScopedPublicApiToken
-          );
-        appendAglitProxyDebugLog('provider_request_handler_aglit', {
-          agentId,
-          sessionId,
-          hasRequestScopedPublicApiToken:
-            typeof requestScopedPublicApiToken === 'string' &&
-            requestScopedPublicApiToken.length > 0,
-          hasAglitPublicModelProxyToken:
-            typeof aglitPublicModelProxyToken === 'string' &&
-            aglitPublicModelProxyToken.length > 0,
-          requestedModel: effectiveModelForAgent,
-        });
+          await resolveAglitPublicModelProxyAccessToken(storageManager);
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
           availableProviders
@@ -5020,13 +4972,4 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
     handler: executeInvocationHandler,
     processQueuedMessages: maybeProcessQueuedMessages,
   };
-};
-const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
-  try {
-    fs.appendFileSync(
-      '/tmp/aglit-proxy-debug.log',
-      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
-      'utf8'
-    );
-  } catch {}
 };
