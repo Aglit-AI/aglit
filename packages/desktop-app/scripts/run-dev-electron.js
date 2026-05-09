@@ -48,6 +48,12 @@ const env = {
   AGLIT_DISABLE_DIST_CACHE: '1',
 };
 
+const runStrictElectronTypecheck = String(env.AGLIT_DEV_STRICT_ELECTRON_TSC || '0') === '1';
+const skipElectronTypecheck = !runStrictElectronTypecheck;
+if (skipElectronTypecheck) {
+  env.AGLIT_SKIP_ELECTRON_TYPE_CHECK = '1';
+}
+
 const ensureBundledNodeRuntime = () => {
   const bundleScriptPath = path.resolve(__dirname, 'bundle-node.js');
   const result = spawnSync(process.execPath, [bundleScriptPath], {
@@ -105,7 +111,24 @@ try {
 }
 
 const nodemonBin = require.resolve('nodemon/bin/nodemon.js');
-const child = spawn(process.execPath, [nodemonBin, ...args], {
+const nodemonArgs = [...args];
+
+if (skipElectronTypecheck && !nodemonArgs.includes('--exec')) {
+  const fastExecCommand = [
+    'node scripts/build-electron-main.js',
+    'node scripts/build-mcp-stdio-server.js',
+    'node scripts/sync-runtime-scripts.js',
+    'node scripts/launch-electron.js dist-electron/desktop-app/electron/main.js',
+  ].join(' && ');
+  nodemonArgs.push('--exec', fastExecCommand);
+  console.log(
+    '[run-dev-electron] Fast dev mode: skipping blocking Electron/API type checks and reusing existing build output.'
+  );
+} else if (runStrictElectronTypecheck) {
+  console.log('[run-dev-electron] Strict dev mode: blocking on Electron/API type checks.');
+}
+
+const child = spawn(process.execPath, [nodemonBin, ...nodemonArgs], {
   stdio: 'inherit',
   env,
 });

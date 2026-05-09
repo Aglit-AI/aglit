@@ -377,11 +377,12 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
 
   function Grant-RuntimeAppAccess {
     param(
-      [string]$Path,
-      [string]$UserName
+      [string]$RootPath,
+      [string]$UserName,
+      [string[]]$CriticalPaths = @()
     )
 
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+    if ([string]::IsNullOrWhiteSpace($RootPath) -or -not (Test-Path -LiteralPath $RootPath)) {
       return
     }
     if ([string]::IsNullOrWhiteSpace($UserName)) {
@@ -397,15 +398,138 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       $resolvedAccount = $UserName
     }
 
-    & takeown.exe /F $Path /R /D Y | Out-Null
-    & icacls.exe $Path /inheritance:e /T /C | Out-Null
-    & icacls.exe $Path /grant:r "${resolvedAccount}:(F)" /T /C | Out-Null
-    & icacls.exe $Path /grant:r "${resolvedAccount}:(OI)(CI)(F)" /T /C | Out-Null
-    & icacls.exe $Path /grant "SYSTEM:(OI)(CI)F" /T /C | Out-Null
-    & icacls.exe $Path /grant "Administrators:(OI)(CI)F" /T /C | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-      throw "Failed to grant runtime app access to $resolvedAccount for $Path"
+    $targets = New-Object System.Collections.Generic.List[string]
+    $targets.Add($RootPath) | Out-Null
+    foreach ($candidate in $CriticalPaths) {
+      if ([string]::IsNullOrWhiteSpace($candidate) -or -not (Test-Path -LiteralPath $candidate)) {
+        continue
+      }
+      if (-not $targets.Contains($candidate)) {
+        $targets.Add($candidate) | Out-Null
+      }
     }
+
+    foreach ($targetPath in $targets) {
+      & takeown.exe /F $targetPath /A | Out-Null
+      if ($LASTEXITCODE -ne 0) {
+        throw "Failed to take ownership of $targetPath"
+      }
+
+      & icacls.exe $targetPath /inheritance:e /C | Out-Null
+      if ($LASTEXITCODE -ne 0) {
+        throw "Failed to enable inheritance for $targetPath"
+      }
+
+      & icacls.exe $targetPath /grant:r "${resolvedAccount}:(F)" /grant "SYSTEM:(F)" /grant "Administrators:(F)" /C | Out-Null
+      if ($LASTEXITCODE -ne 0) {
+        throw "Failed to grant direct access for $targetPath"
+      }
+
+      if ((Get-Item -LiteralPath $targetPath -Force).PSIsContainer) {
+        & icacls.exe $targetPath /grant:r "${resolvedAccount}:(OI)(CI)(F)" /grant "SYSTEM:(OI)(CI)F" /grant "Administrators:(OI)(CI)F" /C | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+          throw "Failed to grant inheritable access for $targetPath"
+        }
+      }
+    }
+  }
+
+  function Ensure-WindowsRuntimeNodeModules {
+    param(
+      [string]$NodeModulesRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($NodeModulesRoot)) {
+      return
+    }
+
+    $requiredChecks = @(
+      '@aglit-ai\sdk\package.json',
+      '@aglit-ai\types\package.json',
+      '@modelcontextprotocol\sdk\package.json',
+      'cloudflared\package.json',
+      'sharp\package.json',
+      'ws\package.json',
+      'better-sqlite3\package.json',
+      'semver\package.json',
+      'detect-libc\package.json',
+      '@img\colour\package.json',
+      '@img\sharp-win32-x64\sharp.node',
+      '@img\sharp-libvips-win32-x64\package.json'
+    )
+    $isComplete = $true
+    foreach ($relativePath in $requiredChecks) {
+      if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
+        $isComplete = $false
+        break
+      }
+    }
+    if ($isComplete) {
+      return
+    }
+
+    $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+    if ([string]::IsNullOrWhiteSpace($npmCmd)) {
+      throw 'npm.cmd is required on the Windows guest to repair runtime node_modules.'
+    }
+
+    $stageRoot = Join-Path $env:TEMP ('aglit-runtime-stage-' + [guid]::NewGuid().ToString('N'))
+    $backupRoot = "$NodeModulesRoot.pre-repair"
+    $stageNodeModulesRoot = Join-Path $stageRoot 'node_modules'
+    $publicPackages = @(
+      '@modelcontextprotocol/sdk',
+      'ajv',
+      'ajv-formats',
+      'better-sqlite3',
+      'cloudflared',
+      'debug',
+      'detect-libc',
+      'electron',
+      'node-pty',
+      'playwright',
+      'playwright-core',
+      'playwright-extra',
+      'semver',
+      'sharp@0.34.5',
+      'ws@8.18.3',
+      '@img/colour',
+      '@img/sharp-win32-x64@0.34.5',
+      '@img/sharp-libvips-win32-x64@1.2.4'
+    )
+
+    Remove-DirectoryRobust -Path $stageRoot
+    Remove-DirectoryRobust -Path $backupRoot
+    New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
+    '{"name":"aglit-runtime-stage","private":true}' |
+      Set-Content -LiteralPath (Join-Path $stageRoot 'package.json') -Encoding UTF8
+
+    Push-Location $stageRoot
+    try {
+      & $npmCmd install --no-package-lock @publicPackages | Out-Null
+      if ($LASTEXITCODE -ne 0) {
+        throw "npm install failed with exit code $LASTEXITCODE"
+      }
+    } finally {
+      Pop-Location
+    }
+
+    foreach ($scope in @('@aglit-ai', '@hurdlegroup')) {
+      $sourceScope = Join-Path $NodeModulesRoot $scope
+      if (-not (Test-Path -LiteralPath $sourceScope)) {
+        continue
+      }
+      $targetScope = Join-Path $stageNodeModulesRoot $scope
+      New-Item -ItemType Directory -Path $targetScope -Force | Out-Null
+      Get-ChildItem -LiteralPath $sourceScope -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $targetScope $_.Name) -Recurse -Force
+      }
+    }
+
+    if (Test-Path -LiteralPath $NodeModulesRoot) {
+      Move-Item -LiteralPath $NodeModulesRoot -Destination $backupRoot -Force
+    }
+    Move-Item -LiteralPath $stageNodeModulesRoot -Destination $NodeModulesRoot -Force
+    Remove-DirectoryRobust -Path $stageRoot
   }
 
   if (-not (Test-Path -LiteralPath $appRoot)) {
@@ -475,6 +599,18 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
           New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
         }
         Move-Item -LiteralPath $incomingRuntimeRoot -Destination $appRuntimeRoot -Force
+        if (
+          -not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and
+          (Test-Path -LiteralPath $incomingDistElectron) -and
+          ((Resolve-Path -LiteralPath $incomingDistElectron).Path -ne (Resolve-Path -LiteralPath (Join-Path $appRuntimeRoot 'dist-electron') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path -First 1))
+        ) {
+          Remove-DirectoryRobust -Path $destUnpackedDistElectron
+          $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+          }
+          Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+        }
       } else {
         Remove-DirectoryRobust -Path $destUnpackedDistElectron
         $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
@@ -596,6 +732,18 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
           New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
         }
         Move-Item -LiteralPath $incomingRuntimeRoot -Destination $appRuntimeRoot -Force
+        if (
+          -not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and
+          (Test-Path -LiteralPath $incomingDistElectron) -and
+          ((Resolve-Path -LiteralPath $incomingDistElectron).Path -ne (Resolve-Path -LiteralPath (Join-Path $appRuntimeRoot 'dist-electron') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path -First 1))
+        ) {
+          Remove-DirectoryRobust -Path $destUnpackedDistElectron
+          $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+          }
+          Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+        }
       } else {
         Remove-DirectoryRobust -Path $destUnpackedDistElectron
         $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
@@ -611,7 +759,15 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     }
   }
 
-  Grant-RuntimeAppAccess -Path $appRoot -UserName $runtimeUserName
+  Grant-RuntimeAppAccess -RootPath $appRoot -UserName $runtimeUserName -CriticalPaths @(
+    $exePath,
+    $destPath,
+    $appResourcesDir,
+    $appRuntimeRoot,
+    (Join-Path $appRuntimeRoot 'dist-electron'),
+    (Join-Path $appRuntimeRoot 'node_modules')
+  )
+  Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules')
 
   if (-not (Test-Path -LiteralPath $startupDir)) {
     New-Item -ItemType Directory -Path $startupDir -Force | Out-Null

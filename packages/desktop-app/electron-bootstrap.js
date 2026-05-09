@@ -73,7 +73,7 @@ try {
 
     const packagedFrom = from.replace(/\.asar\.unpacked/g, '.asar');
     const packagedPaths = originalNodeModulePaths.call(this, packagedFrom);
-    return [...new Set([...packagedPaths, ...paths])];
+    return [...new Set([...paths, ...packagedPaths])];
   };
 
   Module._resolveFilename = function bootstrapResolveFilename(request, parent, isMain, options) {
@@ -85,11 +85,29 @@ try {
       !Module.builtinModules.includes(request) &&
       !Module.builtinModules.includes(request.replace(/^node:/, ''));
 
+    const withParentLookupPaths = filename => {
+      const resolvedParent = Object.create(parent);
+      resolvedParent.filename = filename;
+      resolvedParent.path = path.dirname(filename);
+      resolvedParent.paths = originalNodeModulePaths.call(Module, resolvedParent.path);
+      return resolvedParent;
+    };
+
+    if (isBareRequest && parentFile.includes('.asar') && !parentFile.includes('.asar.unpacked')) {
+      const unpackedParent = withParentLookupPaths(parentFile.replace(/\.asar/g, '.asar.unpacked'));
+      try {
+        return originalResolveFilename.call(this, request, unpackedParent, isMain, options);
+      } catch (error) {
+        writeBootstrapLog(
+          `unpacked_resolve_miss request=${request} parent=${parentFile} error=${
+            error?.message || String(error)
+          }`
+        );
+      }
+    }
+
     if (isBareRequest && parentFile.includes('.asar.unpacked')) {
-      const packagedParent = Object.create(parent);
-      packagedParent.filename = parentFile.replace(/\.asar\.unpacked/g, '.asar');
-      packagedParent.path = path.dirname(packagedParent.filename);
-      packagedParent.paths = originalNodeModulePaths.call(Module, packagedParent.path);
+      const packagedParent = withParentLookupPaths(parentFile.replace(/\.asar\.unpacked/g, '.asar'));
       try {
         return originalResolveFilename.call(this, request, packagedParent, isMain, options);
       } catch (error) {
@@ -99,6 +117,14 @@ try {
           }`
         );
       }
+
+      return originalResolveFilename.call(
+        this,
+        request,
+        withParentLookupPaths(parentFile),
+        isMain,
+        options
+      );
     }
 
     return originalResolveFilename.call(this, request, parent, isMain, options);
@@ -129,6 +155,19 @@ try {
       throw error;
     }
   };
+  const unpackedNodeModulesCandidates = [
+    path.join(
+      process.resourcesPath || '',
+      'app.asar.unpacked',
+      'dist-electron',
+      'runtime',
+      'node_modules'
+    ),
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'node_modules'),
+    path.join(__dirname, '..', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node_modules'),
+    path.join(__dirname, '..', 'app.asar.unpacked', 'node_modules'),
+  ];
+  const unpackedNodeModules = unpackedNodeModulesCandidates.find(candidate => fs.existsSync(candidate));
   const packagedNodeModulesCandidates = [
     path.join(process.resourcesPath || '', 'app.asar', 'node_modules'),
     path.join(__dirname, 'node_modules'),
@@ -137,10 +176,11 @@ try {
     fs.existsSync(candidate)
   );
   const existingNodePath = process.env.NODE_PATH || '';
-  if (packagedNodeModules) {
-    process.env.NODE_PATH = existingNodePath
-      ? `${packagedNodeModules}${path.delimiter}${existingNodePath}`
-      : packagedNodeModules;
+  const preferredNodePathEntries = [unpackedNodeModules, packagedNodeModules].filter(Boolean);
+  if (preferredNodePathEntries.length > 0) {
+    process.env.NODE_PATH = [...preferredNodePathEntries, existingNodePath]
+      .filter(Boolean)
+      .join(path.delimiter);
     Module._initPaths();
     writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
   }

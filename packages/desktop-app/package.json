@@ -142,7 +142,7 @@
     "@mediapipe/drawing_utils": "^0.3.1675466124",
     "@mediapipe/holistic": "^0.5.1675471629",
     "@modelcontextprotocol/sdk": "^1.22.0",
-    "@openai/codex": "^0.122.0",
+    "@openai/codex": "^0.129.0",
     "@pixiv/three-vrm": "3.4.4",
     "@qwen-code/qwen-code": "^0.14.5",
     "@tanstack/react-query": "^5.85.6",

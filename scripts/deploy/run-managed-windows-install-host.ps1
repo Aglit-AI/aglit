@@ -65,6 +65,18 @@ $effectiveInstallTimeoutSeconds = if ($InstallTimeoutSeconds -gt 0) {
   240
 }
 
+function Format-PowerShellArgument {
+  param(
+    [string]$Value
+  )
+
+  if ($null -eq $Value) {
+    return '""'
+  }
+
+  return '"' + ($Value -replace '"', '\"') + '"'
+}
+
 $argList = @(
   '-ExecutionPolicy', 'Bypass',
   '-NoProfile',
@@ -86,12 +98,13 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
 if ($useUnpackedRuntimeOnly) {
   $argList += '-UnpackedRuntimeOnly'
 }
+$argumentLine = ($argList | ForEach-Object { Format-PowerShellArgument -Value ([string]$_) }) -join ' '
 
 $exitCode = 0
 try {
   $startedAt = Get-Date
   "[host-runner] startedAt=$($startedAt.ToString('o')) timeoutSeconds=$effectiveInstallTimeoutSeconds" | Out-File -LiteralPath $StdoutPath -Encoding UTF8
-  $installProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath -PassThru
+  $installProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList $argumentLine -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath -PassThru
   if (-not $installProcess.WaitForExit($effectiveInstallTimeoutSeconds * 1000)) {
     try {
       Stop-Process -Id $installProcess.Id -Force -ErrorAction SilentlyContinue
@@ -102,7 +115,12 @@ try {
     $exitCode = [int]$installProcess.ExitCode
   }
 } catch {
-  $_ | Out-File -LiteralPath $StderrPath -Append -Encoding UTF8
+  try {
+    $runnerErrorPath = "$StderrPath.host-runner.log"
+    $_ | Out-File -LiteralPath $runnerErrorPath -Append -Encoding UTF8
+  } catch {
+    Write-Error ($_ | Out-String)
+  }
   $exitCode = 1
 }
 

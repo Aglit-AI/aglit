@@ -59,6 +59,14 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'sharp',
   'ws',
 ];
+const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
+  ...new Set([
+    '@openai/codex',
+    '@aglit-ai/types',
+    '@aglit-ai/sdk',
+    'debug',
+  ]),
+];
 
 const resolveReleaseRepo = () => {
   const platform = process.platform;
@@ -80,6 +88,10 @@ const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const DESKTOP_APP_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS = new Map([
+  ['@aglit-ai/sdk', path.join(REPO_ROOT, 'packages', 'sdk')],
+  ['@aglit-ai/types', path.join(REPO_ROOT, 'packages', 'types')],
+]);
 const MANAGED_DEVICE_REGISTRY_PATH = path.join(
   REPO_ROOT,
   'packages',
@@ -3897,6 +3909,86 @@ function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
   );
 }
 
+function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
+  const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
+  const copiedPackages = [];
+  for (const [packageName, sourceDir] of MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.entries()) {
+    const packageJsonPath = path.join(sourceDir, 'package.json');
+    const distDir = path.join(sourceDir, 'dist');
+    if (!fs.existsSync(packageJsonPath)) {
+      throw new Error(
+        `Managed Windows workspace runtime package is missing package.json: ${packageJsonPath}`
+      );
+    }
+    if (!fs.existsSync(distDir)) {
+      throw new Error(
+        `Managed Windows workspace runtime package is missing dist output: ${distDir}`
+      );
+    }
+    copyPackageToNodeModules({
+      packageName,
+      sourceDir,
+      nodeModulesRoot,
+    });
+    copiedPackages.push(packageName);
+  }
+  if (copiedPackages.length > 0) {
+    log(
+      `Seeded ${copiedPackages.length} managed Windows workspace runtime package(s): ${copiedPackages.join(', ')}`
+    );
+  }
+}
+
+function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const closure = collectProviderRuntimeDependencyClosure({
+    nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
+    entryPackages: MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES,
+    targetPlatform: 'win32',
+    targetArch: 'x64',
+  });
+  const packagesToCopy = Array.from(
+    new Set([...MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES, ...closure.packages])
+  );
+  const installedPackages = new Map();
+  const missingRequired = [];
+
+  for (const packageName of packagesToCopy) {
+    const sourceDir = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
+    if (!sourceDir) {
+      continue;
+    }
+    installedPackages.set(packageName, sourceDir);
+  }
+
+  for (const packageName of MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES) {
+    if (!installedPackages.has(packageName)) {
+      missingRequired.push(packageName);
+    }
+  }
+
+  if (missingRequired.length > 0) {
+    throw new Error(
+      `Managed Windows unpacked root dependency copy missing required package(s): ${missingRequired.join(', ')}`
+    );
+  }
+
+  fs.rmSync(nodeModulesRoot, { recursive: true, force: true });
+  for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0])
+  )) {
+    copyPackageToNodeModules({
+      packageName,
+      sourceDir,
+      nodeModulesRoot,
+    });
+  }
+  log(
+    `Copied ${installedPackages.size} managed Windows unpacked root package(s) into app.asar.unpacked/node_modules.`
+  );
+}
+
 async function prepareManagedWindowsFastPayload({
   changedFiles = null,
   preferUnpackedRuntimeOnly = false,
@@ -3922,10 +4014,12 @@ async function prepareManagedWindowsFastPayload({
     const seededRuntimeRoot = fs.existsSync(path.join(resourcesDir, 'app.asar.unpacked'))
       ? path.join(resourcesDir, 'app.asar.unpacked')
       : path.join(resourcesDir, 'app');
+    const unpackedRootDir = path.join(stageDir, 'app.asar.unpacked');
     const distElectronDir = path.join(stageDir, 'dist-electron');
     const localDistElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
     const seededRuntimeDir = path.join(seededRuntimeRoot, 'dist-electron', 'runtime');
     fs.mkdirSync(stageDir, { recursive: true });
+    fs.mkdirSync(unpackedRootDir, { recursive: true });
     if (!fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
@@ -3934,7 +4028,10 @@ async function prepareManagedWindowsFastPayload({
       const stagedRuntimeDir = path.join(distElectronDir, 'runtime');
       fs.rmSync(stagedRuntimeDir, { recursive: true, force: true });
       fs.cpSync(seededRuntimeDir, stagedRuntimeDir, { recursive: true });
+      copyManagedWindowsElectronRuntimeNodeModules(stagedRuntimeDir);
+      copyManagedWindowsWorkspaceRuntimePackages(stagedRuntimeDir);
     }
+    copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
     const tarArgs = [
       '--exclude',
       '.DS_Store',
@@ -5734,10 +5831,18 @@ async function main() {
         payloadsByPlatform,
         isDryRun: false,
       });
-      if (managedUnpackedRuntimeOnly && skipChecks) {
+      const registryChanged =
+        Array.isArray(managedRolloutChangedFiles) &&
+        managedRolloutChangedFiles.includes(
+          'packages/public-api/src/worker/managed-device-registry.json'
+        );
+      if (managedUnpackedRuntimeOnly && skipChecks && !registryChanged) {
         log('Skipping managed device registry KV sync for managed fast runtime-only deploy.');
         syncModelCompanyAllowlistToKv({ isDryRun: false });
       } else {
+        if (managedUnpackedRuntimeOnly && skipChecks && registryChanged) {
+          log('Running managed device registry KV sync because managed-device-registry.json changed.');
+        }
         syncManagedDeviceRegistryToKv({ isDryRun: false });
         syncModelCompanyAllowlistToKv({ isDryRun: false });
       }

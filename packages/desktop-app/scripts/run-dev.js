@@ -223,7 +223,7 @@ env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS || '1';
 
 const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') === '1';
-const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '1') !== '0';
+const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
 const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '1') !== '0';
 
 const commands = ['pnpm run dev:update-server', 'pnpm run dev:electron', 'pnpm run dev:web'];
@@ -238,6 +238,10 @@ if (enableWorkspaceWatchers) {
 
 if (enableInterfaceWatchers) {
   commands.push('pnpm run dev:interfaces');
+} else {
+  console.log(
+    '[run-dev] Interface/schema watchers disabled by default. Set AGLIT_DEV_WATCH_INTERFACES=1 when editing tool or schema contracts.'
+  );
 }
 
 if (enablePublicChatWatch) {

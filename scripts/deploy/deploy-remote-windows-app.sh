@@ -42,6 +42,8 @@ POLL_INTERVAL_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_POLL_SECONDS:-2}"
 SSH_RETRY_COUNT="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_COUNT:-5}"
 SSH_RETRY_DELAY_SECONDS="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_DELAY_SECONDS:-2}"
 SKIP_ARTIFACT_UPLOAD="${AGLIT_MANAGED_WINDOWS_SKIP_ARTIFACT_UPLOAD:-0}"
+RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
+SSH_CONTROL_PATH="/tmp/aglit-iris-${RUN_ID}.sock"
 
 to_scp_remote_path() {
   local windows_path="$1"
@@ -89,8 +91,44 @@ run_ssh() {
   run_with_retries "${SSH_CMD[@]}" "$@"
 }
 
+scp_remote_to_windows_path() {
+  local remote_path="$1"
+  if [[ "$remote_path" =~ ^/([A-Za-z]):/(.*)$ ]]; then
+    local drive="${BASH_REMATCH[1]}"
+    local rest="${BASH_REMATCH[2]}"
+    printf '%s:\\%s' "$drive" "${rest//\//\\}"
+    return 0
+  fi
+  printf '%s' "${remote_path//\//\\}"
+}
+
+stream_upload_file_over_ssh() {
+  local local_path="$1"
+  local remote_spec="$2"
+  if [[ ! -f "$local_path" || "$remote_spec" != *:* ]]; then
+    return 1
+  fi
+
+  local remote_path="${remote_spec#*:}"
+  local windows_path
+  windows_path="$(scp_remote_to_windows_path "$remote_path")"
+
+  cat "$local_path" | run_with_retries "${SSH_CMD[@]}" \
+    "powershell -NoProfile -Command \"\$target = $(powershell_single_quote "$windows_path"); \$dir = [System.IO.Path]::GetDirectoryName(\$target); if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null }; \$out = [System.IO.File]::Open(\$target, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None); try { \$stdin = [Console]::OpenStandardInput(); \$buffer = New-Object byte[] 65536; while ((\$read = \$stdin.Read(\$buffer, 0, \$buffer.Length)) -gt 0) { \$out.Write(\$buffer, 0, \$read) } } finally { \$out.Dispose() }\""
+}
+
 run_scp() {
-  run_with_retries "${SCP_CMD[@]}" "$@"
+  if run_with_retries "${SCP_CMD[@]}" "$@"; then
+    return 0
+  fi
+
+  if [[ $# -eq 2 && "$1" != "-r" && -f "$1" ]]; then
+    echo "scp failed; retrying upload via SSH byte stream..." >&2
+    stream_upload_file_over_ssh "$1" "$2"
+    return $?
+  fi
+
+  return 1
 }
 
 capture_ssh() {
@@ -219,11 +257,11 @@ MANAGED_DEVICE_PRIVATE_KEY_BASE64="$(
 
 if [[ -z "$HOST_STAGING_PATH" ]]; then
   if [[ "$UNPACKED_RUNTIME_ONLY" -eq 1 && -f "$SOURCE_APP" ]]; then
-    HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-runtime.tar"
+    HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-runtime-${RUN_ID}.tar"
   elif [[ -d "$SOURCE_APP" ]]; then
-    HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-resources"
+    HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-resources-${RUN_ID}"
   else
-    HOST_STAGING_PATH="__REMOTE_HOME__\\app.asar.new"
+    HOST_STAGING_PATH="__REMOTE_HOME__\\app-${RUN_ID}.asar.new"
   fi
 fi
 
@@ -235,7 +273,16 @@ if [[ -z "$HOST_RUNNER_SCRIPT_PATH" ]]; then
 fi
 
 PASSWORD="${AGLIT_MANAGED_WINDOWS_PASSWORD:-${AGLIT_MANAGED_WINDOWS_HOST_PASSWORD:-${IRIS_PASSWORD:-$GUEST_PASSWORD}}}"
-SSH_ARGS=(-o StrictHostKeyChecking=no -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=6)
+SSH_ARGS=(
+  -o StrictHostKeyChecking=no
+  -o ConnectTimeout=8
+  -o NumberOfPasswordPrompts=1
+  -o ServerAliveInterval=15
+  -o ServerAliveCountMax=6
+  -o ControlMaster=auto
+  -o ControlPersist=600
+  -o "ControlPath=${SSH_CONTROL_PATH}"
+)
 SSH_HOSTNAME="${SSH_HOST#*@}"
 if ssh -G "$SSH_HOSTNAME" 2>/dev/null | grep -qi '^warnweakcrypto '; then
   SSH_ARGS+=(-o WarnWeakCrypto=no)
@@ -252,9 +299,22 @@ else
   SCP_CMD=(scp "${SSH_ARGS[@]}")
 fi
 
+cleanup_ssh_control_socket() {
+  rm -f "$SSH_CONTROL_PATH" 2>/dev/null || true
+}
+trap cleanup_ssh_control_socket EXIT
+
 REMOTE_HOME_WINDOWS="C:\\Users\\${HOST_USER}"
 REMOTE_HOME_WINDOWS="${REMOTE_HOME_WINDOWS//$'\r'/}"
 REMOTE_HOME_WINDOWS="${REMOTE_HOME_WINDOWS//$'\n'/}"
+resolved_remote_home="$(
+  run_ssh "powershell -NoProfile -Command \"[Console]::Out.Write(\$env:USERPROFILE)\"" 2>/dev/null || true
+)"
+resolved_remote_home="${resolved_remote_home//$'\r'/}"
+resolved_remote_home="${resolved_remote_home//$'\n'/}"
+if [[ -n "$resolved_remote_home" ]]; then
+  REMOTE_HOME_WINDOWS="$resolved_remote_home"
+fi
 if [[ -z "$REMOTE_HOME_WINDOWS" ]]; then
   echo "Failed to resolve remote Windows home directory for ${SSH_HOST}" >&2
   exit 1
@@ -272,9 +332,9 @@ HOST_INSTALL_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_RUNNER_SCRIPT_PATH")"
 HOST_CONFIG_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-config.json"
 HOST_CONFIG_SCP_PATH="$(to_scp_remote_path "$HOST_CONFIG_PATH")"
-HOST_INSTALL_STDOUT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install.stdout.log"
-HOST_INSTALL_STDERR_PATH="${REMOTE_HOME_WINDOWS}\\managed-install.stderr.log"
-HOST_INSTALL_EXIT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install.exitcode"
+HOST_INSTALL_STDOUT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stdout.log"
+HOST_INSTALL_STDERR_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stderr.log"
+HOST_INSTALL_EXIT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.exitcode"
 LOCAL_CONFIG_PATH="$(mktemp)"
 trap 'rm -f "$LOCAL_CONFIG_PATH"' EXIT
 node -e '
@@ -342,13 +402,20 @@ echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH
 run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
 
 echo "Starting managed Windows install in VM ${VM_NAME} via host ${SSH_HOST}"
-START_CMD="powershell -ExecutionPolicy Bypass -NoProfile -File \"${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}\" -ConfigPath \"${HOST_CONFIG_PATH//\\/\\\\}\""
-if ! run_ssh "$START_CMD"; then
+START_CMD="powershell -NoProfile -Command \"\$argList = @('-ExecutionPolicy','Bypass','-NoProfile','-File','${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}','-ConfigPath','${HOST_CONFIG_PATH//\\/\\\\}'); \$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList \$argList -WindowStyle Hidden -PassThru; Write-Output \$proc.Id\""
+if ! run_ssh "$START_CMD" >/dev/null; then
   echo "Managed Windows install failed on host ${SSH_HOST}" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
   exit 1
 fi
-INSTALL_EXIT_CODE="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" | tr -d '\r\n[:space:]')"
+INSTALL_EXIT_CODE="missing"
+while true; do
+  INSTALL_EXIT_CODE="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" | tr -d '\r\n[:space:]')"
+  if [[ "$INSTALL_EXIT_CODE" != "missing" ]]; then
+    break
+  fi
+  sleep "$POLL_INTERVAL_SECONDS"
+done
 if [[ "$INSTALL_EXIT_CODE" != "0" ]]; then
   echo "Managed Windows install failed with exit code ${INSTALL_EXIT_CODE:-unknown}" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
