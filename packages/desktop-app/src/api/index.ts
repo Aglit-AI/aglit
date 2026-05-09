@@ -12,7 +12,7 @@ export {
   createPublicRemoteRuntimeAPI,
   createUserRemoteRuntimeAPI,
   detectContext,
-  getAgentIdFromWindow,
+  getExplicitAgentIdFromLocation,
 } from './runtime-api';
 
 export type {

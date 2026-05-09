@@ -138,10 +138,6 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
-  '/users/me/session-transfer': {
-    input: {};
-    output: components['schemas']['PublicApiSessionTransferResponse'];
-  };
   '/users/oauth/meta/exchange': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -443,13 +439,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/users/me/push/send',
     method: 'POST',
     methods: ["POST"],
-    target: 'api',
-    responseKind: 'json',
-  },
-  '/users/me/session-transfer': {
-    pathTemplate: '/users/me/session-transfer',
-    method: 'GET',
-    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },

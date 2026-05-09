@@ -2517,4 +2517,4 @@ export const runtimeAPI = {
 export { getRemoteUserAuthHeaders } from '../config/api';
 
 // Re-export context detection utilities
-export { detectContext, getAgentIdFromWindow };
+export { detectContext, getExplicitAgentIdFromLocation };
