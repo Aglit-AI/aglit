@@ -87,6 +87,7 @@ scripts/tmp_*.mjs
 .dev-locks/
 /.dev-locks/*.lock.json
 .deploy-locks/
+.deploy-state/
 .nx/
 .artifacts/
 tmp_*.png
@@ -202,6 +203,9 @@ scripts/vm/linux/artifacts/
 release/
 release-staging-*/
 *.zip
+packages/desktop-app/release-fast/
+packages/desktop-app/release-seed/
+packages/desktop-app/public/remote-access/
 packages/desktop-app/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/

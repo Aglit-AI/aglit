@@ -84,8 +84,12 @@ check_tool_schemas() {
 
 check_tool_schemas
 
+node scripts/git/check-no-js-source-twins.js
+
 if command -v pnpm >/dev/null 2>&1; then
   pnpm exec lint-staged --cwd "$repo_root"
+  pnpm run type-check:commit
 else
   npx lint-staged --cwd "$repo_root"
+  node scripts/git/run-commit-typecheck.js
 fi

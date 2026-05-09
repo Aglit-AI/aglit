@@ -539,6 +539,28 @@ const removeIfExists = (targetPath: string) => {
   fs.rmSync(targetPath, { recursive: true, force: true });
 };
 
+const stripTypeScriptArtifacts = (rootDir: string) => {
+  if (!fs.existsSync(rootDir)) return;
+
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const currentDir = stack.pop();
+    if (!currentDir) continue;
+
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (!/\.(?:d\.)?(?:ts|tsx|mts|cts)$/i.test(entry.name)) continue;
+      fs.rmSync(fullPath, { force: true });
+    }
+  }
+};
+
 const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
   const generatedDir = path.join(targetDir, 'generated');
   removeIfExists(generatedDir);
@@ -650,6 +672,9 @@ const syncToolSharedRuntime = (targetDir: string, typeSourcePath: string, source
     copySdkDist(targetDir);
   }
   writeActionToolTypeReExport(targetDir, typeSourcePath, sourceMode);
+  if (!sourceMode) {
+    stripTypeScriptArtifacts(targetDir);
+  }
 };
 
 const syncToolsSharedModules = (toolPackage: ToolPackage) => {
@@ -661,6 +686,7 @@ const syncToolsSharedModules = (toolPackage: ToolPackage) => {
   ensureDir(distSharedDir);
   copyToolSupportFiles(sourceSharedDir, distSharedDir);
   transpileToolSupportTsFiles(distSharedDir);
+  stripTypeScriptArtifacts(distSharedDir);
 };
 
 const buildToolWebSdkBridgeContents = (toolPackageId: string): string => {
@@ -702,6 +728,7 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   ensureDir(toolPackage.distToolsRoot);
   ensureDir(bridgeIndexDir);
   copySharedWithJs(sharedRuntimeRoot);
+  stripTypeScriptArtifacts(sharedRuntimeRoot);
   if (fs.existsSync(webActionsSourcePath)) {
     transpileTsToJs(webActionsSourcePath, webActionsTargetPath);
   }
@@ -990,6 +1017,8 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     entryPoint = 'main.js';
     language = 'javascript';
   }
+
+  stripTypeScriptArtifacts(distToolDir);
 
   const metadata = buildMetadata({
     toolId,
