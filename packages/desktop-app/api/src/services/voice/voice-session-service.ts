@@ -20,11 +20,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { transcribeAudio, TranscribeOptions } from '../stt-bridge.js';
+import { transcribeAudio, TranscribeOptions } from '../stt-bridge';
 import {
   speak,
   getVoiceForLanguage,
-} from '../tool/first-party-providers/system/tools/kokoro-bridge.js';
+} from '../tool/first-party-providers/system/tools/kokoro-bridge';
 
 export type VoiceSessionState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
 

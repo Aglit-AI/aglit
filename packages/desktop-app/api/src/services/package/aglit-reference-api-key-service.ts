@@ -1,6 +1,6 @@
-import { ApiKeyService } from '../auth/api-key-service.js';
-import { FileStorageManager } from '../core/file-storage-manager.js';
-import { getManagedResourcesSnapshot } from './managed-aglit-pointer-service.js';
+import { ApiKeyService } from '../auth/api-key-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { getManagedResourcesSnapshot } from './managed-aglit-pointer-service';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';

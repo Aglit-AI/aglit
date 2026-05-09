@@ -12,9 +12,9 @@
 
 import { Response, Router, RequestHandler } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { MotionRecordingService, MotionFrame } from '../services/core/motion/motion-recording-service.js';
-import { emitEventToSession } from '../services/chat/chat-orchestrator-service.js';
+import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { MotionRecordingService, MotionFrame } from '../services/core/motion/motion-recording-service';
+import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 
 const getMotionRecordingService = () => container.resolve(MotionRecordingService);
 

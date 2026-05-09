@@ -74,13 +74,13 @@ import {
   buildHomePersonalizationScopeId,
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
 } from '../utils/home-personalization-scope';
-import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import {
   applyRemoteSseHeaders,
   wrapRemoteSseWrite,
   writeRemoteSseComment,
   writeRemoteSseData,
-} from './remote-access-sse.js';
+} from './remote-access-sse';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS

@@ -1,3 +1,5 @@
+import { createPublicApiClient } from '@aglit-ai/public-api-client';
+
 import {
   getApiUrl,
   getRemoteAuthSessionId,
@@ -40,6 +42,53 @@ import {
   type APIRequest,
 } from './api-client-helpers';
 
+const HOST_SESSION_COOKIE_NAME = 'aglit_session_id';
+const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
+const LEGACY_CSRF_COOKIE_NAME = '_csrf';
+
+const isLocalAppHostname = (hostname: string): boolean => hostname === 'app.localhost';
+
+const readBrowserCookie = (name: string): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  try {
+    const cookies = document.cookie.split(';');
+    for (const cookie of cookies) {
+      const [cookieName, ...valueParts] = cookie.trim().split('=');
+      if (cookieName !== name) {
+        continue;
+      }
+      const value = decodeURIComponent(valueParts.join('=')).trim();
+      return value.length > 0 ? value : null;
+    }
+  } catch {
+    // Ignore cookie parsing failures.
+  }
+
+  return null;
+};
+
+const writeHostCookie = (name: string, value: string): void => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return;
+  }
+
+  const attributes = ['path=/', 'SameSite=Lax'];
+  if (window.location.protocol === 'https:') {
+    attributes.push('Secure');
+  }
+  document.cookie = `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
+};
+
+const resolvePublicApiBaseUrl = (): string => {
+  if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
+    return window.location.origin;
+  }
+  return '';
+};
+
 /**
  * API client that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -49,6 +98,11 @@ class ApiClient {
   private static readonly REMOTE_SESSION_HEADER = 'x-aglit-public-chat-session';
   private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
   private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
+  private publicApiClient = createPublicApiClient({
+    baseUrl: resolvePublicApiBaseUrl(),
+    credentials: 'include',
+  });
+  private hostSessionHydrationPromise: Promise<void> | null = null;
   private shouldUseLocalDesktopApiForRemoteRuntime(): boolean {
     if (typeof window === 'undefined') {
       return false;
@@ -86,11 +140,7 @@ class ApiClient {
       }
     };
     const scopedAgentId =
-      extractAgentIdFromPath(requestPath) ||
-      (typeof (window as any).__AGENT_ID__ === 'string' &&
-      (window as any).__AGENT_ID__.trim().length > 0
-        ? (window as any).__AGENT_ID__.trim()
-        : null);
+      extractAgentIdFromPath(requestPath) || sanitizeToken(new URLSearchParams(window.location.search).get('agentId')) || 'root-agent';
     const extractWorkspaceContextFromPath = (
       candidatePath?: string
     ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {
@@ -324,6 +374,59 @@ class ApiClient {
 
   private isElectron(): boolean {
     return !!(window.electronAPI && typeof window.electronAPI === 'object');
+  }
+
+  private shouldHydrateHostSessionCookies(): boolean {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    const { hostname } = window.location;
+    return hostname === 'app.aglit.ai' || hostname.endsWith('.aglit.ai') || isLocalAppHostname(hostname);
+  }
+
+  private hasUsableHostSessionCookies(): boolean {
+    return Boolean(readBrowserCookie(HOST_SESSION_COOKIE_NAME) && readBrowserCookie(HOST_CSRF_COOKIE_NAME));
+  }
+
+  private async hydrateHostSessionCookies(): Promise<void> {
+    if (!this.shouldHydrateHostSessionCookies() || this.hasUsableHostSessionCookies()) {
+      return;
+    }
+
+    if (!this.hostSessionHydrationPromise) {
+      this.hostSessionHydrationPromise = (async () => {
+        try {
+          const payload = await this.publicApiClient.invoke('/me/session-transfer', {}, {
+            resolveHeaders: ({ headers }) => ({
+              ...headers,
+              ...getRemoteUserAuthHeaders(),
+            }),
+          });
+          const sessionId =
+            typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+              ? payload.sessionId.trim()
+              : null;
+          const csrfToken =
+            typeof payload?.csrfToken === 'string' && payload.csrfToken.trim().length > 0
+              ? payload.csrfToken.trim()
+              : null;
+
+          if (sessionId) {
+            writeHostCookie(HOST_SESSION_COOKIE_NAME, sessionId);
+          }
+          if (csrfToken) {
+            writeHostCookie(HOST_CSRF_COOKIE_NAME, csrfToken);
+          }
+        } catch {
+          // Ignore hydration failures; the request itself will surface the error.
+        } finally {
+          this.hostSessionHydrationPromise = null;
+        }
+      })();
+    }
+
+    await this.hostSessionHydrationPromise;
   }
 
   private getApiUrl(path: string): string {
@@ -579,6 +682,14 @@ class ApiClient {
         });
       }
       let body: BodyInit | undefined;
+
+      if (!this.isElectron() && request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') {
+        await this.hydrateHostSessionCookies();
+        const csrfToken = readBrowserCookie(HOST_CSRF_COOKIE_NAME) ?? readBrowserCookie(LEGACY_CSRF_COOKIE_NAME);
+        if (csrfToken && !hasHeader(headers, 'x-aglit-csrf')) {
+          headers['X-AGLIT-CSRF'] = csrfToken;
+        }
+      }
 
       // Add request signing headers for ALL requests in remote session mode (2FA)
       // This protects both read (GET) and write (POST/PUT/DELETE) operations

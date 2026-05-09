@@ -13,6 +13,7 @@ import { getRemoteRuntime } from '../config/remote-runtime';
 import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
 import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
+import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
 import type { ApiAgent, ApiKey } from '../types/api';
 
 // Helper function to get tool context with fallback to default
@@ -253,7 +254,7 @@ const isRemoteControlSurface = (): boolean => {
   }
 
   const pathname = window.location?.pathname ?? '';
-  if (/^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname)) {
+  if (isCanonicalRemoteDeviceSurfacePath(pathname)) {
     return true;
   }
 

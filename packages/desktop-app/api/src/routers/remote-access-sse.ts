@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { container } from 'tsyringe';
-import { RemoteSessionService } from '../services/remote/remote-session-service.js';
-import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 
 const ENCRYPTED_HEADER = 'X-Aglit-Encrypted';
 

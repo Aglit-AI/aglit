@@ -28,7 +28,7 @@ import {
   ChatContext,
   createRuntimeAPI,
   detectContext,
-  getAgentIdFromWindow,
+  getExplicitAgentIdFromLocation,
   InitSessionParams,
 } from '../api/runtime-api';
 
@@ -90,7 +90,7 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
     if (optionAgentId !== undefined) {
       return optionAgentId;
     }
-    return getAgentIdFromWindow();
+    return getExplicitAgentIdFromLocation() ?? 'root-agent';
   }, [optionAgentId]);
 
   // Create memoized config

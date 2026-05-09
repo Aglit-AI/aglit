@@ -150,6 +150,8 @@ function buildBashBootstrapRc(): string {
 function buildZshBootstrapRc(): string {
   const lines = [
     '# Aglit terminal bootstrap for interactive zsh sessions.',
+    'export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"',
+    'export ZSH_DISABLE_COMPFIX=true',
     '[[ -r "$HOME/.zshrc" ]] && source "$HOME/.zshrc"',
     'autoload -Uz compinit',
     'autoload -Uz add-zle-hook-widget',

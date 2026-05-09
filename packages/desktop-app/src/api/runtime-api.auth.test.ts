@@ -132,4 +132,33 @@ describe('RuntimeAPI remote routing', () => {
     );
     expect(init?.headers?.['x-api-key']).toBe('sk_test_public');
   });
+
+  it('uses the public /api namespace for browser desktop runtime tool execution', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse(200, { jsonrpc: '2.0', id: 'tool:1', result: { ok: true } })
+    );
+
+    window.history.replaceState({}, '', '/');
+
+    const api = new RuntimeAPI({ context: 'desktop', agentId: 'root-agent' });
+    await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        params: {
+          name: 'p1_agent',
+          arguments: {
+            action: 'list',
+            x_aglit_ai_tool_reason: 'UI: Load agents',
+          },
+        },
+        context: { agentId: 'root-agent' },
+        _meta: { stream: false },
+      },
+      'root-agent'
+    );
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/api/agents/root-agent/tools/execute');
+  });
 });

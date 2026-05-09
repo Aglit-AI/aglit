@@ -1897,7 +1897,6 @@ const buildRemoteWorkerIdentityPayload = (input: {
   email: string;
   userId: string;
   authMode: string;
-  userTokenHash?: string;
   timestamp: string;
   nonce: string;
   bodyHash: string;
@@ -1909,10 +1908,21 @@ const buildRemoteWorkerIdentityPayload = (input: {
     `email=${input.email}`,
     `userId=${input.userId}`,
     `authMode=${input.authMode}`,
-    `userTokenHash=${input.userTokenHash ?? ''}`,
     `timestamp=${input.timestamp}`,
     `nonce=${input.nonce}`,
     `bodyHash=${input.bodyHash}`,
+  ].join('\n');
+
+const buildRemoteWorkerEmailIdentityPayload = (input: {
+  email: string;
+  timestamp: string;
+  nonce: string;
+}): string =>
+  [
+    `version=${REMOTE_WORKER_IDENTITY_VERSION}`,
+    `email=${input.email}`,
+    `timestamp=${input.timestamp}`,
+    `nonce=${input.nonce}`,
   ].join('\n');
 
 const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
@@ -2378,7 +2388,7 @@ const getAppBaseUrl = (env: RemoteChatEnv): string => {
     // Extract port 6173 from DEV_ALLOWED_ORIGINS if present, otherwise default to 6173
     const allowedOrigins = parseAllowedOrigins(env);
     const webAppOrigin = allowedOrigins.find(o => o.includes(':6173'));
-    return webAppOrigin || 'http://localhost:6173';
+    return webAppOrigin || 'http://app.localhost:6173';
   }
   return 'https://app.aglit.ai';
 };
@@ -2904,6 +2914,17 @@ const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
   return html.replace(vitePathPattern, `$1${viteServerUrl}$2`);
 };
 
+const shouldServeAssetViaViteDevServer = (assetKey: string): boolean => {
+  const normalizedKey = assetKey.replace(/^\/+/, '');
+  return (
+    normalizedKey.startsWith('src/') ||
+    normalizedKey.startsWith('@vite') ||
+    normalizedKey.startsWith('@react-refresh') ||
+    normalizedKey.startsWith('@fs/') ||
+    normalizedKey.startsWith('node_modules/.vite/')
+  );
+};
+
 const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
   const normalizedKey = assetKey.replace(/^\/+/, '');
   if (!normalizedKey.startsWith('assets/')) {
@@ -3075,7 +3096,10 @@ const loadStaticChatTemplate = async (
   logTemplateSource('Using static chat template', { templateSource });
 
   let html = rawHtml;
-  html = html.replace(/(["'])\.\/assets\//g, '$1/assets/');
+  html = html.replace(
+    /(["'])\.\/assets\//g,
+    `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`
+  );
   html = html.replace(
     /<script defer src=['"]https:\/\/static.cloudflareinsights.com\/beacon.min.js['"] data-cf-beacon='[^>]*'><\/script>\s*<!-- End Cloudflare Web Analytics -->/i,
     ''
@@ -5452,27 +5476,14 @@ const createProxiedRequest = async (
     const nonce = Array.from(nonceBytes)
       .map(byte => byte.toString(16).padStart(2, '0'))
       .join('');
-    const bodyHash =
-      workerIdentityMode === 'email'
-        ? ''
-        : await sha256Base64url(serializeTunnelRequestBody(bodyBuffer));
-    const userTokenHash =
-      workerIdentityMode === 'email'
-        ? ''
-        : workerIdentityUserToken
-          ? await sha256Base64url(workerIdentityUserToken)
-          : '';
-    const identityPath =
-      workerIdentityMode === 'email'
-        ? targetUrlObj.pathname
-        : `${targetUrlObj.pathname}${targetUrlObj.search}`;
+    const bodyHash = await sha256Base64url(serializeTunnelRequestBody(bodyBuffer));
+    const identityPath = `${targetUrlObj.pathname}${targetUrlObj.search}`;
     const payload = buildRemoteWorkerIdentityPayload({
       method: original.method,
       path: identityPath,
       email: workerIdentityEmail,
       userId: workerIdentityUserId,
       authMode: workerIdentityMode,
-      userTokenHash,
       timestamp,
       nonce,
       bodyHash,
@@ -5483,7 +5494,6 @@ const createProxiedRequest = async (
       path: identityPath,
       email: workerIdentityEmail,
       authMode: workerIdentityMode,
-      userTokenHash,
       bodyHash,
       signerKeyFingerprint,
     });
@@ -5500,6 +5510,24 @@ const createProxiedRequest = async (
     headers.set(
       'x-aglit-worker-identity-signature',
       btoa(String.fromCharCode(...new Uint8Array(signature)))
+    );
+    const emailIdentityPayload = buildRemoteWorkerEmailIdentityPayload({
+      email: workerIdentityEmail,
+      timestamp,
+      nonce,
+    });
+    const emailSignature = await crypto.subtle.sign(
+      { name: 'RSASSA-PKCS1-v1_5' },
+      privateKey,
+      new TextEncoder().encode(emailIdentityPayload)
+    );
+    headers.set('x-aglit-worker-email-version', REMOTE_WORKER_IDENTITY_VERSION);
+    headers.set('x-aglit-worker-email-algorithm', REMOTE_WORKER_IDENTITY_ALGORITHM);
+    headers.set('x-aglit-worker-email-timestamp', timestamp);
+    headers.set('x-aglit-worker-email-nonce', nonce);
+    headers.set(
+      'x-aglit-worker-email-signature',
+      btoa(String.fromCharCode(...new Uint8Array(emailSignature)))
     );
   }
 
@@ -5662,10 +5690,6 @@ const serveRemoteAccessPageEntry = async (
   }
   const workspacePrimaryAssistantAgentId =
     trimOptionalString(publishedWorkspaceAccessPayload?.primaryAssistantAgentId) || null;
-  const bootstrapAgentId =
-    trimOptionalString(agentId) ||
-    (isScopedAccessRoute ? workspacePrimaryAssistantAgentId : DEFAULT_REMOTE_AGENT_ID) ||
-    null;
   const workspaceBrandLabel =
     trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
     trimOptionalString(publishedWorkspaceAccessPayload?.companyName) ||
@@ -5756,7 +5780,6 @@ const serveRemoteAccessPageEntry = async (
   // the wrong frontend auth/runtime branches.
   const bootstrapScript = `
     <script nonce="${nonce}">
-      window.__AGENT_ID__ = ${safeJson(bootstrapAgentId)};
       window.__AGLIT_REMOTE_BOOTSTRAP__ = ${safeJson(exposeScopedIds ? remoteBootstrap : null)};
       window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(
         exposeScopedIds ? (remoteBootstrap?.selectedDeviceId ?? deviceId) : null

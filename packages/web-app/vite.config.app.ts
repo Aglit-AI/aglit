@@ -134,8 +134,8 @@ export default defineConfig(({ mode }) => ({
         secure: false,
         cookieDomainRewrite: { '*': '' },
         headers: {
-          'x-forwarded-host': 'localhost:8788',
-          'x-original-host': 'localhost:8788',
+          'x-forwarded-host': 'app.localhost:8788',
+          'x-original-host': 'app.localhost:8788',
         },
       },
       '^/devices/[^/]+/(assets/.*|favicon\\.png|logo-icon\\.png|aglit-splash-screen\\.mp4)$': {

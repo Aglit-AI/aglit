@@ -44,7 +44,7 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspa
 import { DashboardPage } from './pages/DashboardPage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
-import { RemoteComputerPage } from './pages/RemoteComputerPage';
+import { RemoteDesktopPage } from './pages/RemoteDesktopPage';
 import { RemoteTerminalPage } from './pages/RemoteTerminalPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
@@ -487,19 +487,26 @@ export default function App({
 
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
+    console.warn('[AppStartup] bootstrapping state changed', {
+      initialSetupChecked,
+      dependencyInstallChecked,
+      isBootstrapping,
+    });
     if (!isBootstrapping) {
       const requestHide = (window as any).__AGLIT_REQUEST_STARTUP_HIDE__;
       if (typeof requestHide === 'function') {
+        console.warn('[AppStartup] requesting startup splash hide');
         requestHide();
         return;
       }
       const splash = document.getElementById('initial-startup-screen');
       if (splash) {
+        console.warn('[AppStartup] hiding startup splash directly');
         splash.classList.add('startup-hidden');
         setTimeout(() => splash.remove(), 900);
       }
     }
-  }, [isBootstrapping]);
+  }, [dependencyInstallChecked, initialSetupChecked, isBootstrapping]);
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -2864,7 +2871,7 @@ export default function App({
                     )}
                     {effectiveView === 'computer' && remoteScoped && (
                       <div className="absolute inset-0 animate-page-transition">
-                        <RemoteComputerPage />
+                      <RemoteDesktopPage />
                       </div>
                     )}
                     {effectiveView === 'terminal' && remoteScoped && (

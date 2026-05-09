@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Clipboard, Hand, Keyboard, Mouse, Search, Shield } from 'lucide-react';
 
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
+
 import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
 
 type WebRtcLiveStreamHeaderControlsProps = {
@@ -64,12 +66,16 @@ export function WebRtcLiveStreamHeaderControls({
     if (typeof window === 'undefined') {
       return false;
     }
+    if (detectMobileEmbed()) {
+      return true;
+    }
     const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const noHover = window.matchMedia?.('(hover: none)').matches ?? false;
     const touchPoints =
       typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
         ? navigator.maxTouchPoints
         : 0;
-    return coarsePointer || touchPoints > 0;
+    return coarsePointer || noHover || touchPoints > 0;
   }, []);
   const panelActionButtonClass = isTouchLayout
     ? 'stream-window-icon-button-plain rounded-full px-2.5 py-1.5 text-xs font-semibold'

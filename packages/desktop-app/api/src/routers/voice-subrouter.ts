@@ -11,8 +11,8 @@
  * - POST /voice/{voiceSessionId}/stop - Stop session
  */
 import { Response, Router, RequestHandler } from 'express';
-import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { voiceSessionService, VoiceEvent } from '../services/voice/voice-session-service.js';
+import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { voiceSessionService, VoiceEvent } from '../services/voice/voice-session-service';
 
 export interface VoiceSubrouterOptions {
   /**

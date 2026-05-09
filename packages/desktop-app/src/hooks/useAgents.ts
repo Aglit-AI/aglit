@@ -6,6 +6,7 @@ import { executeTool } from './useToolsAPI';
 import { getRemoteSessionToken } from '../config/api-auth-storage';
 import { isRemoteAccessPagePath } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import { ensureAgentName } from '../utils/agentName';
 import { useAgentStore } from '../stores/agentStore';
@@ -119,7 +120,7 @@ const isRemoteControlSurface = (): boolean => {
   }
 
   const pathname = window.location?.pathname ?? '';
-  if (/^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname)) {
+  if (isCanonicalRemoteDeviceSurfacePath(pathname)) {
     return true;
   }
 

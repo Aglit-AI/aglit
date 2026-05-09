@@ -10,13 +10,13 @@ import { ALWAYS_ENABLED_TOOL_IDS, REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } fro
 import * as crypto from 'crypto';
 import { Router } from 'express';
 import { container } from 'tsyringe';
-import { getRemoteInfraConfig } from '../config/remote-config.js';
-import { getResolvedAgentId } from '../middleware/subdomain-resolver-middleware.js';
-import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider.js';
-import { RemoteMcpSessionService } from '../services/remote/remote-mcp-session-service.js';
-import { ToolsProviderService } from '../services/tool/tools-provider-service.js';
-import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates.js';
+import { getRemoteInfraConfig } from '../config/remote-config';
+import { getResolvedAgentId } from '../middleware/subdomain-resolver-middleware';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
+import { RemoteMcpSessionService } from '../services/remote/remote-mcp-session-service';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 
 // Simple configuration interface
 export interface MCPRouterConfig {
@@ -860,7 +860,7 @@ export async function createRemoteAccessMCPHttpRouter(
               name === 'p1_system_stop_session'
             ) {
               const { SystemToolsProvider } =
-                await import('../services/tool/first-party-providers/system/system-tools.js');
+                await import('../services/tool/first-party-providers/system/system-tools');
               const systemToolsProvider = container.resolve(SystemToolsProvider);
               const result = await systemToolsProvider.executeTool(name, normalizedArgs || {}, {
                 id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,

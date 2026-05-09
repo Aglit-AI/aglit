@@ -127,10 +127,23 @@ export function buildActionToolSearchPaths(options: {
   editableDistPaths: string[];
   distPaths: string[];
   preferEditableRoots: boolean;
+  preferTypeScriptEntry: boolean;
   allowSourceFallback: boolean;
 }): string[] {
-  const { sourcePaths, editableDistPaths, distPaths, preferEditableRoots, allowSourceFallback } =
-    options;
+  const {
+    sourcePaths,
+    editableDistPaths,
+    distPaths,
+    preferEditableRoots,
+    preferTypeScriptEntry,
+    allowSourceFallback,
+  } = options;
+
+  if (preferTypeScriptEntry) {
+    return preferEditableRoots
+      ? [...sourcePaths, ...editableDistPaths, ...distPaths]
+      : [...sourcePaths, ...distPaths, ...editableDistPaths];
+  }
 
   if (preferEditableRoots) {
     return allowSourceFallback
@@ -2122,6 +2135,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const candidateSourceRoots = sourcePaths.filter(
       rootPath => fs.existsSync(rootPath) && this.hasLoadableActionToolMetadata(rootPath)
     );
+    const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
     const sourceFallbackSetting =
       process.env.AGLIT_ALLOW_SOURCE_ACTION_TOOL_ROOTS?.trim().toLowerCase();
     const allowSourceFallback =
@@ -2132,6 +2146,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       editableDistPaths,
       distPaths,
       preferEditableRoots,
+      preferTypeScriptEntry,
       allowSourceFallback,
     });
 

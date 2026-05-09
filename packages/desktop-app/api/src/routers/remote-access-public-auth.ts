@@ -1,25 +1,25 @@
 import { Response } from 'express';
 import { container } from 'tsyringe';
-import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service.js';
+import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
 import {
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
-} from '../services/package/aglit-reference-api-key-service.js';
-import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service.js';
-import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+} from '../services/package/aglit-reference-api-key-service';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type {
   RemoteAccessChatConfig,
   PublicChatAuthMode,
-} from '../services/remote/remote-access-service.js';
-import { RemoteAccessService } from '../services/remote/remote-access-service.js';
+} from '../services/remote/remote-access-service';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
 import {
   RemoteSessionService,
   REMOTE_SESSION_COOKIE,
-} from '../services/remote/remote-session-service.js';
-import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
-import { createDesktopPublicApiClient } from '../utils/public-api-client.js';
-import { FileStorageManager } from '../services/core/file-storage-manager.js';
-import { ApiKeyService } from '../services/auth/api-key-service.js';
+} from '../services/remote/remote-session-service';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server';
+import { createDesktopPublicApiClient } from '../utils/public-api-client';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { ApiKeyService } from '../services/auth/api-key-service';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
@@ -241,6 +241,10 @@ const isDeviceRemoteAuthRequest = (
   req: RemoteAccessRequest,
   body?: PublicAuthRequestBody | null
 ): boolean => {
+  const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
+  if (expectedDeviceId) {
+    return typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
+  }
   if (extractExpectedAglitReferenceId(req, body ?? null)) {
     return false;
   }
@@ -1668,6 +1672,11 @@ export const handleCreatePublicRouteAuthSession = async (
     res.status(500).json({
       error: 'session_creation_failed',
       message: 'Failed to create remote chat session',
+      ...(process.env.NODE_ENV !== 'production'
+        ? {
+            details: error instanceof Error ? error.message : String(error),
+          }
+        : {}),
     });
   }
 };

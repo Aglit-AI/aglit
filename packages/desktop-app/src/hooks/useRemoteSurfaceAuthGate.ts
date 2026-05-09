@@ -64,18 +64,24 @@ const buildRemoteAuthErrorMessage = (payload: RemoteSurfaceAuthPayload | null): 
   return 'Unable to verify remote access.';
 };
 
-export function useRemoteSurfaceAuthGate(enabled: boolean) {
+export function useRemoteSurfaceAuthGate(
+  enabled: boolean,
+  routeContext?: {
+    workspaceId?: string | null;
+    deviceId?: string | null;
+  }
+) {
   const [status, setStatus] = useState<RemoteSurfaceAuthStatus>(enabled ? 'checking' : 'idle');
   const [error, setError] = useState<string | null>(null);
 
   const runAuthCheck = useCallback(
-    async (options?: { silent?: boolean }): Promise<boolean> => {
+    async (runOptions?: { silent?: boolean }): Promise<boolean> => {
       if (!enabled || typeof window === 'undefined') {
         setStatus(enabled ? 'checking' : 'idle');
         return false;
       }
 
-      if (!options?.silent) {
+      if (!runOptions?.silent) {
         setStatus('checking');
       }
       setError(null);
@@ -88,8 +94,9 @@ export function useRemoteSurfaceAuthGate(enabled: boolean) {
       });
 
       try {
-        const workspaceId = getRemoteWorkspaceIdFromLocation();
-        const deviceId = getRemoteDeviceId();
+        const workspaceId =
+          readTrimmedString(routeContext?.workspaceId) ?? getRemoteWorkspaceIdFromLocation();
+        const deviceId = readTrimmedString(routeContext?.deviceId) ?? getRemoteDeviceId();
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           ...getRemoteUserAuthHeaders(),
@@ -279,7 +286,7 @@ export function useRemoteSurfaceAuthGate(enabled: boolean) {
         return false;
       }
     },
-    [enabled]
+    [enabled, routeContext?.deviceId, routeContext?.workspaceId]
   );
 
   useEffect(() => {

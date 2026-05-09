@@ -5,9 +5,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { container } from 'tsyringe';
 
-import { BrowserService } from '../browser/browser-automation-service.js';
-import { DesktopService } from '../desktop-automation-service.js';
-import { PathManager } from '../../../utils/path-manager.js';
+import { BrowserService } from '../browser/browser-automation-service';
+import { DesktopService } from '../desktop-automation-service';
+import { PathManager } from '../../../utils/path-manager';
 
 const execFileAsync = promisify(execFile);
 const userActionWriteQueues = new Map<string, Promise<void>>();

@@ -3,9 +3,9 @@ import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
   mcpSecurity,
-} from '../middleware/remote-api-access-security-middleware.js';
-import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { RemoteAccessService } from '../services/remote/remote-access-service.js';
+} from '../middleware/remote-api-access-security-middleware';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
 
 export interface RemoteAccessMcpRouterConfig {
   enableOauth?: boolean;
@@ -37,7 +37,7 @@ class MCPRouterManager {
 
     try {
       const { createRemoteAccessMCPHttpRouter } =
-        await import('./remote-access-mcp-http-router.js');
+        await import('./remote-access-mcp-http-router');
       const router = await createRemoteAccessMCPHttpRouter({
         enableToolExecution: true,
       });

@@ -4,8 +4,8 @@ import {
   TerminalService,
   TerminalSecurityOptions,
 } from '../services/core/terminal/terminal-automation-service';
-import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { applyRemoteSseHeaders, writeRemoteSseData } from './remote-access-sse.js';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { applyRemoteSseHeaders, writeRemoteSseData } from './remote-access-sse';
 
 export interface TerminalSessionsRouterDependencies {
   terminalService: TerminalService;

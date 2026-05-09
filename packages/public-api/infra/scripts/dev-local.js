@@ -104,7 +104,7 @@ const LOCAL_OVERRIDES = {
   DEV_APP_HOST: 'localhost:8787',
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
-    'http://localhost:8787,http://localhost:6173,http://localhost:5173,http://localhost:5174,http://localhost:8081,http://127.0.0.1:5174,http://127.0.0.1:8787,http://localhost:49117,http://localhost:49118,http://localhost:49119',
+    'http://localhost:8787,http://localhost:6173,http://app.localhost:6173,http://app.localhost:8788,http://localhost:5173,http://localhost:5174,http://localhost:8081,http://127.0.0.1:5174,http://127.0.0.1:8787,http://localhost:49117,http://localhost:49118,http://localhost:49119',
   // Point to desktop-app Vite dev server for HMR support in remote chat
   // Set to empty string to use static chat-dist instead
   DEV_VITE_SERVER_URL: process.env.DEV_VITE_SERVER_URL || 'http://127.0.0.1:5174',
@@ -114,6 +114,36 @@ const RESET = '\x1b[0m';
 const YELLOW = '\x1b[33m';
 const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
+const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
+const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
+const DEFAULT_LOCAL_APP_HOST = 'app.localhost';
+
+function isLoopbackHost(hostname) {
+  const normalized = String(hostname || '')
+    .trim()
+    .toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '[::1]'
+  );
+}
+
+function resolveLocalProxyForwardedHost(requestHost) {
+  const normalizedHost = String(requestHost || '').trim();
+  if (!normalizedHost) {
+    return `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+  }
+
+  const [hostnamePart, portPart] = normalizedHost.split(':');
+  if (isLoopbackHost(hostnamePart)) {
+    const effectivePort = portPart && portPart.trim().length > 0 ? portPart.trim() : '8788';
+    return `${DEFAULT_LOCAL_APP_HOST}:${effectivePort}`;
+  }
+
+  return normalizedHost;
+}
 
 function getLatestMtimeMs(entryPath) {
   if (!fs.existsSync(entryPath)) {
@@ -393,17 +423,44 @@ function resolveWranglerCommand() {
   return 'wrangler';
 }
 
-function ensureChatDist() {
-  const chatDistDir = path.resolve(__dirname, '..', '..', 'chat-dist');
-  if (fs.existsSync(chatDistDir)) {
+function ensureRemoteAccessDist(dirName) {
+  const distDir = path.resolve(__dirname, '..', '..', dirName);
+  if (fs.existsSync(distDir)) {
     return;
   }
 
-  fs.mkdirSync(chatDistDir, { recursive: true });
+  fs.mkdirSync(distDir, { recursive: true });
   const placeholder =
     '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
-  fs.writeFileSync(path.join(chatDistDir, 'index.html'), placeholder, 'utf8');
-  console.log(`${CYAN}Created placeholder chat-dist at ${chatDistDir}${RESET}`);
+  fs.writeFileSync(path.join(distDir, 'index.html'), placeholder, 'utf8');
+  console.log(`${CYAN}Created placeholder remote access dist at ${distDir}${RESET}`);
+}
+
+function resolveRemoteAccessAssetsDir() {
+  return isProdMode ? STABLE_REMOTE_ACCESS_DIST_DIR : DEV_REMOTE_ACCESS_DIST_DIR;
+}
+
+function ensureRemoteAccessDists() {
+  ensureRemoteAccessDist(STABLE_REMOTE_ACCESS_DIST_DIR);
+  ensureRemoteAccessDist(resolveRemoteAccessAssetsDir());
+}
+
+function resolveWorkerConfigPath(worker) {
+  const cwd = path.resolve(__dirname, '..', '..');
+  const configPath = path.join(cwd, worker.config);
+  if (isProdMode || worker.name !== 'public-api') {
+    return configPath;
+  }
+
+  const source = fs.readFileSync(configPath, 'utf8');
+  const assetsDir = resolveRemoteAccessAssetsDir();
+  const rewritten = source.replace(
+    /directory\s*=\s*"\.\/(?:chat-dist|remote-access-dist|remote-access-dev-dist)"/,
+    `directory = "./${assetsDir}"`
+  );
+  const generatedConfigPath = path.join(cwd, 'wrangler.public-api.dev.toml');
+  fs.writeFileSync(generatedConfigPath, rewritten, 'utf8');
+  return generatedConfigPath;
 }
 
 function loadEnvFile(envFileName) {
@@ -560,7 +617,7 @@ function normalizeLocalStripeConfig() {
   );
 }
 
-ensureChatDist();
+ensureRemoteAccessDists();
 
 function prefixOutput(prefix, color, stream) {
   let buffer = '';
@@ -720,6 +777,7 @@ function killExistingProcesses() {
 function startWorker(worker) {
   const cwd = path.resolve(__dirname, '..', '..');
   const wranglerCmd = resolveWranglerCommand();
+  const workerConfigPath = resolveWorkerConfigPath(worker);
   const listenIp =
     process.env.PUBLIC_API_LISTEN_IP ||
     process.env.PUBLIC_API_IP ||
@@ -731,7 +789,7 @@ function startWorker(worker) {
   const wranglerArgs = [
     'dev',
     '--config',
-    worker.config,
+    workerConfigPath,
     '--port',
     String(worker.port),
     '--inspector-port',
@@ -810,10 +868,12 @@ function startWorker(worker) {
 function startLocalSubdomainHostProxy() {
   const server = http.createServer((req, res) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+    const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const upstreamHeaders = { ...req.headers };
     upstreamHeaders.host = `127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`;
-    upstreamHeaders['x-forwarded-host'] = originalHost;
+    upstreamHeaders['x-forwarded-host'] = forwardedHost;
     upstreamHeaders['x-original-host'] = originalHost;
+    upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
 
     const upstreamRequest = http.request(
       {
@@ -844,6 +904,7 @@ function startLocalSubdomainHostProxy() {
 
   server.on('upgrade', (req, socket, head) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+    const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const upstreamSocket = net.connect(LOCAL_SUBDOMAIN_UPSTREAM_PORT, '127.0.0.1', () => {
       const lines = [`GET ${req.url} HTTP/1.1`];
       for (const [key, value] of Object.entries(req.headers)) {
@@ -856,8 +917,9 @@ function startLocalSubdomainHostProxy() {
         }
         lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
       }
-      lines.push(`x-forwarded-host: ${originalHost}`);
+      lines.push(`x-forwarded-host: ${forwardedHost}`);
       lines.push(`x-original-host: ${originalHost}`);
+      lines.push(`x-aglit-proxy-target-host: ${forwardedHost}`);
       lines.push('', '');
       upstreamSocket.write(lines.join('\r\n'));
       if (head && head.length > 0) {

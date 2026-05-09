@@ -1,20 +1,20 @@
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
-import { clearAgentConfigCache } from '../middleware/remote-api-access-security-middleware.js';
+import { clearAgentConfigCache } from '../middleware/remote-api-access-security-middleware';
 import type {
   ChatStreamPreferences,
   PersistedStreamSnapshot,
   StreamSnapshotUpdates,
-} from '../services/remote/remote-access-service.js';
+} from '../services/remote/remote-access-service';
 import {
   RateLimitError,
   RegistrationError,
   RemoteAccessService,
   TunnelError,
-} from '../services/remote/remote-access-service.js';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
-import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
-import { getMCPRouterManager } from './remote-access-mcp-router.js';
+} from '../services/remote/remote-access-service';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server';
+import { getMCPRouterManager } from './remote-access-mcp-router';
 
 export interface RemoteAccessManagementRouterConfig extends BaseRouterConfig {}
 

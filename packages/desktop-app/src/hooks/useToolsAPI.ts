@@ -11,8 +11,8 @@
  */
 import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';
 
-import { getRuntimeAPI } from '../api/runtime-api';
-import { typedApi } from '../api/desktop-api';
+import { createPublicRemoteRuntimeAPI, getRuntimeAPI } from '../api/runtime-api';
+import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
 
@@ -260,8 +260,16 @@ export async function executeTool<
     // Use IPC for desktop context (REST endpoints are disabled)
     let response: ToolExecutionResponse<ToolOutput<TToolId>>;
 
-    if (isRemoteChatMode) {
-      response = (await getRuntimeAPI().executeTool(request, agentId)) as ToolExecutionResponse<
+    const shouldUseRemoteRuntimeApi =
+      isRemoteChatMode ||
+      (typeof window !== 'undefined' &&
+        !window.electronAPI?.invoke &&
+        typeof getRemoteDeviceId() === 'string' &&
+        getRemoteDeviceId()!.trim().length > 0);
+
+    if (shouldUseRemoteRuntimeApi) {
+      const runtimeApi = isRemoteChatMode ? getRuntimeAPI() : createPublicRemoteRuntimeAPI(agentId);
+      response = (await runtimeApi.executeTool(request, agentId)) as ToolExecutionResponse<
         ToolOutput<TToolId>
       >;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
@@ -272,10 +280,9 @@ export async function executeTool<
       });
       response = ipcResponse as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else {
-      // Fallback to REST for non-desktop contexts (should not happen in normal usage)
-      response = (await typedApi.post('/agents/{agentId}/tools/execute', request as any, {
-        params: { agentId },
-      })) as unknown as ToolExecutionResponse<ToolOutput<TToolId>>;
+      response = (await getRuntimeAPI().executeTool(request, agentId)) as ToolExecutionResponse<
+        ToolOutput<TToolId>
+      >;
     }
 
     if (response.error) {

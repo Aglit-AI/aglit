@@ -26,7 +26,7 @@ import {
 import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
-import { registerLocalTunnelPort } from './tunnel-providers/local-tunnel-provider.js';
+import { registerLocalTunnelPort } from './tunnel-providers/local-tunnel-provider';
 
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 import {
@@ -34,7 +34,7 @@ import {
   TryCloudflareTunnelProvider,
   TunnelProvider,
 } from './tunnel-providers';
-import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service.js';
+import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS

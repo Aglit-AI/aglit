@@ -12,6 +12,45 @@ type RemoteWorkerIdentityClaims = {
   authMode: string;
 };
 
+function verifyRemoteWorkerEmailIdentityForTest(
+  req: {
+    headers: Record<string, string | undefined>;
+  },
+  email: string
+): { ok: boolean; message?: string } {
+  const signature = req.headers['x-aglit-worker-email-signature']?.trim();
+  const timestamp = req.headers['x-aglit-worker-email-timestamp']?.trim();
+  const nonce = req.headers['x-aglit-worker-email-nonce']?.trim();
+  const algorithm = req.headers['x-aglit-worker-email-algorithm']?.trim();
+  const version = req.headers['x-aglit-worker-email-version']?.trim();
+  const publicKeyMaterial = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim();
+
+  if (!signature || !timestamp || !nonce || !algorithm || !version || !publicKeyMaterial) {
+    return { ok: false, message: 'missing worker email identity metadata' };
+  }
+
+  const payload = [
+    'version=v1',
+    `email=${email.trim().toLowerCase()}`,
+    `timestamp=${timestamp}`,
+    `nonce=${nonce}`,
+  ].join('\n');
+
+  const publicKey = createPublicKey({
+    key: Buffer.from(publicKeyMaterial, 'base64'),
+    format: 'der',
+    type: 'spki',
+  });
+  const ok = verify(
+    'sha256',
+    Buffer.from(payload, 'utf8'),
+    publicKey,
+    Buffer.from(signature, 'base64')
+  );
+
+  return ok ? { ok: true } : { ok: false, message: 'invalid email signature' };
+}
+
 function base64UrlEncode(buffer: Buffer): string {
   return buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
@@ -1944,6 +1983,24 @@ describe('Remote user proxy signing behavior', () => {
           }
         );
         expect(verification).toMatchObject({ ok: true });
+        const emailVerification = verifyRemoteWorkerEmailIdentityForTest(
+          {
+            headers: {
+              'x-aglit-worker-email-version':
+                request.headers.get('x-aglit-worker-email-version') ?? undefined,
+              'x-aglit-worker-email-algorithm':
+                request.headers.get('x-aglit-worker-email-algorithm') ?? undefined,
+              'x-aglit-worker-email-timestamp':
+                request.headers.get('x-aglit-worker-email-timestamp') ?? undefined,
+              'x-aglit-worker-email-nonce':
+                request.headers.get('x-aglit-worker-email-nonce') ?? undefined,
+              'x-aglit-worker-email-signature':
+                request.headers.get('x-aglit-worker-email-signature') ?? undefined,
+            },
+          },
+          request.headers.get('x-cloudflare-oauth-email') ?? ''
+        );
+        expect(emailVerification).toMatchObject({ ok: true });
         return new Response(
           JSON.stringify({
             jsonrpc: '2.0',
@@ -2234,6 +2291,24 @@ describe('Remote user proxy signing behavior', () => {
           }
         );
         expect(verification).toMatchObject({ ok: true });
+        const emailVerification = verifyRemoteWorkerEmailIdentityForTest(
+          {
+            headers: {
+              'x-aglit-worker-email-version':
+                request.headers.get('x-aglit-worker-email-version') ?? undefined,
+              'x-aglit-worker-email-algorithm':
+                request.headers.get('x-aglit-worker-email-algorithm') ?? undefined,
+              'x-aglit-worker-email-timestamp':
+                request.headers.get('x-aglit-worker-email-timestamp') ?? undefined,
+              'x-aglit-worker-email-nonce':
+                request.headers.get('x-aglit-worker-email-nonce') ?? undefined,
+              'x-aglit-worker-email-signature':
+                request.headers.get('x-aglit-worker-email-signature') ?? undefined,
+            },
+          },
+          request.headers.get('x-cloudflare-oauth-email') ?? ''
+        );
+        expect(emailVerification).toMatchObject({ ok: true });
         return new Response(
           JSON.stringify({
             jsonrpc: '2.0',

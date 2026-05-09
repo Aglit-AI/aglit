@@ -64,7 +64,7 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
     id: 'podman',
     name: 'Podman',
     description: 'Required virtualization runtime for managed containerized workspaces',
-    checkCommand: 'podman info --format json',
+    checkCommand: 'podman --version',
     installerScript: 'install-podman.js',
     required: true,
     fallbackPaths: buildExecutableCandidates(

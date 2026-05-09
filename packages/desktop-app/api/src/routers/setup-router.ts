@@ -704,6 +704,7 @@ async function checkSystemDependency(
   checkCommand: string,
   fallbackPaths?: string[] | null
 ): Promise<boolean> {
+  const DEPENDENCY_CHECK_TIMEOUT_MS = 2500;
   const strictLocalDependencyIds = new Set(['cloudflared', 'ffmpeg']);
 
   if (
@@ -766,11 +767,31 @@ async function checkSystemDependency(
         },
       })
     );
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve(value);
+    };
+    const timeout = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore child kill failures during dependency probe timeout cleanup.
+      }
+      console.warn(
+        `[WARN] [Setup] Dependency check timed out after ${DEPENDENCY_CHECK_TIMEOUT_MS}ms for ${id}: ${checkCommand}`
+      );
+      finish(false);
+    }, DEPENDENCY_CHECK_TIMEOUT_MS);
     child.on('close', code => {
-      resolve(code === 0);
+      finish(code === 0);
     });
     child.on('error', () => {
-      resolve(false);
+      finish(false);
     });
   });
 

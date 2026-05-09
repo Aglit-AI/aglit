@@ -5,8 +5,8 @@ import * as path from 'path';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import type { StreamStateRepository } from '../services/live-stream/stream-state-repository';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
-import { PathManager } from '../utils/path-manager.js';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { PathManager } from '../utils/path-manager';
 
 export interface SessionAssetsRouterDependencies {
   storageManager: FileStorageManager;

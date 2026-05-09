@@ -12,29 +12,32 @@ import {
   matchRoute,
 } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { ApiKeyService } from '../services/auth/api-key-service.js';
-import { FileStorageManager } from '../services/core/file-storage-manager.js';
-import { SystemSettingsService } from '../services/system-settings-service.js';
-import { RemoteSessionService } from '../services/remote/remote-session-service.js';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ApiKeyService } from '../services/auth/api-key-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { SystemSettingsService } from '../services/system-settings-service';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
-} from '../services/remote/remote-access-service.js';
-import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service.js';
-import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service.js';
-import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service.js';
+} from '../services/remote/remote-access-service';
+import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service';
+import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service';
 import {
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
   HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
-} from '../utils/home-personalization-scope.js';
-import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
-import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
-import { loadChatResources } from '../routers/remote-access-assets-server.js';
+} from '../utils/home-personalization-scope';
+import {
+  verifyRemoteWorkerEmailIdentity,
+  verifyRemoteWorkerIdentity,
+} from '../utils/remote-worker-identity';
+import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware';
+import { loadChatResources } from '../routers/remote-access-assets-server';
 import {
   isRemoteAccessAgentOptionalPath,
   isRemoteAccessAuthPath,
-} from '../routers/remote-access-public-auth.js';
+} from '../routers/remote-access-public-auth';
 
 /**
  * Canonical security modes for remote access endpoints.
@@ -51,6 +54,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     email: string;
     id?: string;
   };
+  remoteUserAccessToken?: string;
   remoteSession?: RemoteClientSession | null;
   /** Derived symmetric key for encrypting/decrypting API payloads */
   encryptionKey?: Buffer;
@@ -1362,11 +1366,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
           // Trust the signed public worker email assertion for device-bound requests.
           if (remoteUserEmail.length > 0) {
-            const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-              email: remoteUserEmail,
-              userId: null,
-              authMode: 'email',
-            });
+            const workerIdentityVerification = verifyRemoteWorkerEmailIdentity(req, remoteUserEmail);
             if (!workerIdentityVerification.ok) {
               const status =
                 workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
@@ -1424,6 +1424,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 email: verifiedUser.email,
                 id: verifiedUser.id,
               };
+              req.remoteUserAccessToken = token;
               (req.headers as Record<string, unknown>)['x-aglit-user-email'] = verifiedUser.email;
               authenticatedViaOAuth = true;
 

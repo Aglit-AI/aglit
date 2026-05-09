@@ -39,16 +39,19 @@ if (typeof window !== 'undefined') {
 const isTwoFactorMode = window.location.pathname.includes('/two-factor');
 const hasWorkspaceReferenceId = Boolean(getRemoteWorkspaceIdFromLocation());
 const startupPathname = window.location.pathname || '';
-const isLocalVanityHost =
+const isRemoteAccessPath =
+  startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
+const isVanityWorkspaceHost =
   typeof window !== 'undefined' &&
-  (window.location.hostname.endsWith('.localhost') ||
+  ((window.location.hostname.endsWith('.localhost') &&
+    window.location.hostname !== 'app.localhost') ||
     (window.location.hostname.endsWith('.aglit.ai') &&
       window.location.hostname !== 'app.aglit.ai'));
-const isLocalVanityRemotePageMode = isLocalVanityHost;
 const isRemotePageMode =
   startupPathname.startsWith('/devices/') ||
+  isRemoteAccessPath ||
   isRemoteBrowserRoutePath(startupPathname) ||
-  isLocalVanityRemotePageMode;
+  isVanityWorkspaceHost;
 if (isRemotePageMode) {
   const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
   const apiBasePath =

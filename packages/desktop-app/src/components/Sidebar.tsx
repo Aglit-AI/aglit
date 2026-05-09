@@ -946,10 +946,10 @@ export const Sidebar = memo(function Sidebar({
     {
       key: 'computer',
       view: 'computer',
-      label: 'Computer',
+      label: 'Desktop',
       Icon: Monitor,
       active: isActiveView('computer'),
-      title: 'Computer',
+      title: 'Desktop',
       onClick: remoteNavEnabled ? openRemoteComputer : undefined,
     },
     {

@@ -1,8 +1,8 @@
 import express, { Response, NextFunction } from 'express';
 import { container } from 'tsyringe';
 
-import { TaskSchedulerService } from '../services/task/task-scheduler-service.js';
-import { TaskWebhookService } from '../services/task/task-webhook-service.js';
+import { TaskSchedulerService } from '../services/task/task-scheduler-service';
+import { TaskWebhookService } from '../services/task/task-webhook-service';
 
 const sanitizeWebhookHeaders = (
   headers: Record<string, unknown> | undefined

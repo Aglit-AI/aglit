@@ -1,25 +1,25 @@
 import { CookieOptions, Response } from 'express';
 import { container } from 'tsyringe';
 import { REMOTE_ACCESS_PREFIXES, type AgentConfig, type Provider } from '@aglit-ai/types';
-import { AgentManagementService } from '../services/agent/agent-management-service.js';
+import { AgentManagementService } from '../services/agent/agent-management-service';
 import {
   RemoteAccessService,
   PUBLIC_CHAT_SESSION_COOKIE,
   PUBLIC_CHAT_SESSION_TTL_MS,
-} from '../services/remote/remote-access-service.js';
+} from '../services/remote/remote-access-service';
 import {
   REMOTE_SESSION_COOKIE,
   REMOTE_SESSION_COOKIE_MAX_AGE_MS,
-} from '../services/remote/remote-session-service.js';
+} from '../services/remote/remote-session-service';
 import type {
   ChatStreamPreferences,
   RemoteAccessChatConfig,
-} from '../services/remote/remote-access-service.js';
-import { resolveDesktopHtmlPath } from '../utils/dist-path-resolver.js';
-import { SystemSettingsService } from '../services/system-settings-service.js';
-import type { SystemSettings } from '../services/system-settings-service.js';
-import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service.js';
-import { resolveAgentProviderSettings } from '../services/agent/agent-provider-settings.js';
+} from '../services/remote/remote-access-service';
+import { resolveDesktopHtmlPath } from '../utils/dist-path-resolver';
+import { SystemSettingsService } from '../services/system-settings-service';
+import type { SystemSettings } from '../services/system-settings-service';
+import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
+import { resolveAgentProviderSettings } from '../services/agent/agent-provider-settings';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
@@ -668,8 +668,6 @@ export async function renderChatPage({
       .replace(/\$/g, '\\u0024'); // Prevent template literal ${} interpretation
 
   const serializedChatConfig = safeJsonForScript(sanitizeChatConfigForClient(_chatConfig));
-  const sanitizedAgentId = sanitizeAgentIdForBootstrap(agentId);
-  const serializedAgentId = safeJsonForScript(sanitizedAgentId);
   const serializedBasePath = safeJsonForScript(pageBasePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
   const serializedAglitAccess = safeJsonForScript(
@@ -716,7 +714,6 @@ export async function renderChatPage({
   const injectedHeadScript = `
     <link rel="icon" type="image/png" href="/favicon.png" />
     <script>
-      window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';

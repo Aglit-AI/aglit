@@ -9,13 +9,13 @@ import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
   remoteAccessSecurity,
-} from './middleware/remote-api-access-security-middleware.js';
-import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
-import { createRemoteAccessRouter } from './routers/remote-access-router.js';
-import { AgentManagementService } from './services/agent/agent-management-service.js';
-import { FileStorageManager } from './services/core/file-storage-manager.js';
-import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
-import { runWithSessionId } from './utils/logging-context.js';
+} from './middleware/remote-api-access-security-middleware';
+import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
+import { createRemoteAccessRouter } from './routers/remote-access-router';
+import { AgentManagementService } from './services/agent/agent-management-service';
+import { FileStorageManager } from './services/core/file-storage-manager';
+import { resolveDesktopDistDir } from './utils/dist-path-resolver';
+import { runWithSessionId } from './utils/logging-context';
 
 /**
  * Ensure core DI dependencies are registered before creating routers.

@@ -379,9 +379,25 @@ const getAglitPublicModelProxyBaseUrl = (): string =>
     .trim()
     .replace(/\/+$/, '');
 
+const normalizeRequestScopedAccessToken = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed.replace(/^Bearer\s+/i, '');
+};
+
 const resolveAglitPublicModelProxyAccessToken = async (
-  storageManager: FileStorageManager
+  storageManager: FileStorageManager,
+  requestScopedAccessToken?: string | null
 ): Promise<string | null> => {
+  const requestToken = normalizeRequestScopedAccessToken(requestScopedAccessToken);
+  if (requestToken) {
+    return requestToken;
+  }
   const envToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
   if (envToken) {
     return envToken.replace(/^Bearer\s+/i, '');
@@ -1480,6 +1496,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
         attachments: requestAttachments,
       } = req.body ?? {};
+      const remoteUserAccessToken =
+        typeof (req as any).remoteUserAccessToken === 'string'
+          ? ((req as any).remoteUserAccessToken as string)
+          : null;
+      const requestScopedPublicApiToken =
+        normalizeRequestScopedAccessToken(
+          typeof req.headers['x-aglit-user-token'] === 'string'
+            ? req.headers['x-aglit-user-token']
+            : typeof remoteUserAccessToken === 'string'
+              ? remoteUserAccessToken
+              : typeof req.headers.authorization === 'string'
+                ? req.headers.authorization
+                : null
+        ) ?? null;
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
@@ -3072,7 +3102,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
         const aglitPublicModelProxyToken =
-          await resolveAglitPublicModelProxyAccessToken(storageManager);
+          await resolveAglitPublicModelProxyAccessToken(
+            storageManager,
+            requestScopedPublicApiToken
+          );
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
           availableProviders

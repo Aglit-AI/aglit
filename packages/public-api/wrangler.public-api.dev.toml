@@ -1,0 +1,132 @@
+name = "aglit-public-api"
+main = "src/worker/public-api-worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+# Routes for main API worker
+routes = [
+  # Root app host should land on the worker-backed remote app shell
+  { pattern = "app.aglit.ai/", zone_name = "aglit.ai" },
+  # User management routes
+  { pattern = "app.aglit.ai/api/users/*", zone_name = "aglit.ai" },
+  # Subdomain management routes
+  { pattern = "app.aglit.ai/api/subdomains*", zone_name = "aglit.ai" },
+  # Subscription management routes
+  { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" },
+  # Push notification relay routes
+  { pattern = "app.aglit.ai/api/push/*", zone_name = "aglit.ai" },
+  # Hosted model endpoint proxy
+  { pattern = "app.aglit.ai/api/models/*", zone_name = "aglit.ai" },
+  # Marketing demo request capture
+  { pattern = "app.aglit.ai/api/demo-requests*", zone_name = "aglit.ai" },
+  # Email auth routes for public workspace verification
+  { pattern = "app.aglit.ai/auth/email/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/api/auth/email/*", zone_name = "aglit.ai" },
+  # Anywhere Access chat routes
+  { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/devices/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/remote-access", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
+  # Apple Sign In callback (Apple POSTs form data here)
+  { pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" }
+]
+
+[assets]
+binding = "ASSETS"
+directory = "./remote-access-dev-dist"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+
+# Environment variables for main API worker
+[vars]
+ENVIRONMENT = "production"
+GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
+FACEBOOK_APP_ID = "1457037565868722"
+# Datadog (logs/metrics) - set AGLIT_DATADOG_API_KEY via `wrangler secret put`
+AGLIT_DATADOG_SITE = "us5.datadoghq.com"
+AGLIT_DATADOG_SERVICE = "aglit-public-api"
+AGLIT_DATADOG_LOGS_ENABLED = "0"
+# Apple Sign In Configuration
+# APPLE_CLIENT_ID is the Services ID from Apple Developer Portal (for web auth)
+# APPLE_BUNDLE_ID is the iOS app bundle ID (for native iOS auth)
+# APPLE_TEAM_ID and APPLE_KEY_ID are from Apple Developer Portal
+# APPLE_PRIVATE_KEY should be set as a secret via `wrangler secret put APPLE_PRIVATE_KEY`
+APPLE_CLIENT_ID = "ai.aglit.signin"
+APPLE_BUNDLE_ID = "ai.aglit.mobile"
+APPLE_TEAM_ID = "8DVJD3J343"
+APPLE_KEY_ID = "4RHC67W5TM"
+# FCM Push Notification Configuration (Android)
+# Set one of:
+# - FCM_SERVICE_ACCOUNT_JSON (secret) with project_id/client_email/private_key
+# Or:
+# - FCM_PROJECT_ID (var) + FCM_CLIENT_EMAIL (var) + FCM_PRIVATE_KEY (secret)
+# Optional: FCM_TOKEN_URI (defaults to https://oauth2.googleapis.com/token)
+CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
+STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
+STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
+STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
+DOMAIN_NAME = "aglit.ai"
+MODEL_WORKER_BASE_URL = "https://mike.tailnet.ts.net"
+
+# KV namespaces for main API worker
+[[kv_namespaces]]
+binding = "USER_REGISTRY"
+id = "5d7cc882e6d54b7ba1e6a108e79055e7"
+
+[[kv_namespaces]]
+binding = "USER_TUNNELS"
+id = "cc6ac128d8d14ba59cf4f9b21e724248"
+
+[[kv_namespaces]]
+binding = "SCOPED_REMOTE_DEVICES"
+id = "99aecf1a9c394b069baf7342883406de"
+
+[[kv_namespaces]]
+binding = "USER_SESSIONS"
+id = "03110ae23ff441b2bea54cdade783591"
+
+[[kv_namespaces]]
+binding = "SUBDOMAIN_REGISTRY"
+id = "4124fec10b344c7faf0a7c7236bd7d17"
+
+[[kv_namespaces]]
+binding = "SUBSCRIPTION_REGISTRY"
+id = "8b7cbaf8212d47cfa5841df12e3f057f"
+
+# Hosted model access allowlist synced from generated enterprise workspaces.
+[[kv_namespaces]]
+binding = "MODEL_COMPANY_ALLOWLIST"
+id = "fea2f730c2eb4a8faf1b925aa0e898b4"
+
+# Demo requests from marketing site
+# Keys: demo-request:{normalizedEmail} -> DemoRequestRecord
+# Replace with the real namespace ID in Cloudflare before production deploy.
+[[kv_namespaces]]
+binding = "DEMO_REQUESTS"
+id = "53078769248548fd8b19a6412d32049d"
+
+[[r2_buckets]]
+binding = "AGLIT_ARTIFACTS"
+bucket_name = "aglit-package-artifacts"
+preview_bucket_name = "aglit-package-artifacts-preview"
+
+# Email to User ID mapping - internal lookup for OAuth flows
+# Keys: {normalizedEmail} -> internalUserId
+[[kv_namespaces]]
+binding = "EMAIL_TO_USER_ID"
+id = "a3b06746c2b44d8b88d8b332e29cd792"
+
+# Push notification device tokens
+# Keys: push-device:{userId}:{deviceId} -> RegisteredPushDevice
+# Keys: push-devices:{userId} -> string[] (list of device IDs for user)
+[[kv_namespaces]]
+binding = "PUSH_DEVICES"
+id = "f32cf82978244297becfaa91f60f542b"
+
+# Enable observability logs
+[observability]
+enabled = true

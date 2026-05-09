@@ -11,8 +11,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import { Buffer } from 'buffer';
-import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { RemoteCameraService } from '../services/core/camera/remote-camera-service.js';
+import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 
 // Multer config for camera frame uploads
 const uploadDir = path.join(os.tmpdir(), 'aglit-remote-camera');

@@ -250,30 +250,40 @@ export const buildRemoteAccessViewPath = (
     return buildRemoteChatPath(normalizedDeviceId);
   }
   if (options?.page === 'home') {
-    return buildRemoteBrowserRoutePath('deviceHome', { deviceId: normalizedDeviceId });
+    return buildRemoteBrowserRoutePath('deviceWorkspaceHome', {
+      deviceId: normalizedDeviceId,
+      workspaceId: normalizedWorkspaceId,
+    });
   }
   if (options?.page === 'container') {
-    return buildRemoteBrowserRoutePath('deviceTerminal', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceTerminal', {
       deviceId: normalizedDeviceId,
+      workspaceId: normalizedWorkspaceId,
     });
   }
   if (options?.page === 'computer') {
-    return buildRemoteBrowserRoutePath('deviceComputer', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceComputer', {
       deviceId: normalizedDeviceId,
+      workspaceId: normalizedWorkspaceId,
     });
   }
   if (options?.page === 'terminal') {
-    return buildRemoteBrowserRoutePath('deviceTerminal', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceTerminal', {
       deviceId: normalizedDeviceId,
+      workspaceId: normalizedWorkspaceId,
     });
   }
   if (options?.page === 'chat' && normalizeAgentId(options?.sessionId)) {
-    return buildRemoteBrowserRoutePath('deviceChatSession', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChatSession', {
       deviceId: normalizedDeviceId,
+      workspaceId: normalizedWorkspaceId,
       sessionId: normalizeAgentId(options?.sessionId)!,
     });
   }
-  return buildRemoteBrowserRoutePath('deviceChat', { deviceId: normalizedDeviceId });
+  return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
+    deviceId: normalizedDeviceId,
+    workspaceId: normalizedWorkspaceId,
+  });
 };
 
 export const getRemoteWorkspaceIdFromLocation = (): string | null => {
@@ -282,6 +292,7 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   const route = matchRemoteRoute(pathname);
+  const routeWorkspaceId = normalizeAgentId(route.workspaceId);
   try {
     const queryWorkspaceId = normalizeAgentId(
       new URLSearchParams(window.location.search).get('workspaceId')
@@ -292,7 +303,9 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   } catch {
     // Ignore malformed query parameters and continue through fallback resolution.
   }
-  void route;
+  if (routeWorkspaceId) {
+    return routeWorkspaceId;
+  }
   return getInjectedRemoteWorkspaceId();
 };
 
@@ -398,8 +411,16 @@ const getRemoteAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryAgentId = normalizeAgentId(params.get('agentId') ?? params.get('agent'));
+    if (queryAgentId) {
+      return queryAgentId;
+    }
+  } catch {
+    /* ignore */
+  }
   return (
-    normalizeAgentId((window as any).__AGENT_ID__) ||
     normalizeAgentId(readMetaContent('aglit-remote-agent-id'))
   );
 };
@@ -622,6 +643,13 @@ const getApiBaseUrlInternal = (): string => {
   const injected = getInjectedBaseUrl();
   if (injected) {
     return normalizeLoopbackBaseUrl(injected).replace(/\/$/, '');
+  }
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.location?.origin === 'string' &&
+    !window.location.origin.startsWith('file://')
+  ) {
+    return normalizeLoopbackBaseUrl(window.location.origin).replace(/\/$/, '');
   }
   return normalizeLoopbackBaseUrl(fallbackBaseUrl).replace(/\/$/, '');
 };

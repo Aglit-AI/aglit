@@ -178,9 +178,11 @@ const ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:6173',
+  'http://app.localhost:6173',
   'http://localhost:8081',
   'http://localhost:8787',
   'http://localhost:8788',
+  'http://app.localhost:8788',
   'http://localhost:49117',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
@@ -516,7 +518,7 @@ app.post('/auth/apple/callback', async c => {
     // so we need to redirect to a path served by Cloudflare Pages (the SPA)
     const origin = c.req.header('Origin') || c.req.header('Referer') || '';
     const isLocalDev = origin.includes('localhost');
-    const redirectBase = isLocalDev ? 'http://localhost:6173' : 'https://app.aglit.ai';
+    const redirectBase = isLocalDev ? 'http://app.localhost:6173' : 'https://app.aglit.ai';
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
   } catch (error) {

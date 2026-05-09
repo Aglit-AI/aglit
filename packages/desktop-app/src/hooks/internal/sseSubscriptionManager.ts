@@ -475,13 +475,6 @@ class SSESubscriptionManager {
    * This helps the remote server filter active sessions for the correct agent.
    */
   private resolveAgentIdHeader(): string | null {
-    if (typeof window !== 'undefined') {
-      const injected = (window as any).__AGENT_ID__;
-      if (typeof injected === 'string' && injected.trim().length > 0) {
-        return injected.trim();
-      }
-    }
-
     try {
       const apiAgentId = runtimeAPI.instance.getAgentId();
       if (typeof apiAgentId === 'string' && apiAgentId.trim().length > 0) {
@@ -491,7 +484,7 @@ class SSESubscriptionManager {
       /* ignore */
     }
 
-    return null;
+    return 'root-agent';
   }
 
   /**

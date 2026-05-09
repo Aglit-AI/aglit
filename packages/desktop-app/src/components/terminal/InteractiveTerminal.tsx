@@ -2,7 +2,7 @@ import { TerminalKeyboardPanel } from '@/components/chat/live-stream/TerminalKey
 import { TerminalStreamView } from '@/components/chat/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/chat/live-stream/useTerminalStream';
 
-import { ReactNode, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { RefreshCcw, Terminal } from 'lucide-react';
 
@@ -37,6 +37,8 @@ interface InteractiveTerminalProps {
   onBack?: () => void;
   transparentHeader?: boolean;
   showKeyboardPanel?: boolean;
+  hideHeaderTitle?: boolean;
+  forceTextInputBridge?: boolean;
 }
 
 export const InteractiveTerminal = memo(function InteractiveTerminal({
@@ -59,11 +61,14 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   onBack,
   transparentHeader = false,
   showKeyboardPanel = false,
+  hideHeaderTitle = false,
+  forceTextInputBridge = false,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasLaunched, setHasLaunched] = useState(false);
+  const autoLaunchStartedRef = useRef(false);
 
   const handleLaunch = useCallback(async () => {
     if (launching || busy) {
@@ -87,7 +92,15 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   }, [busy, launchTerminal, launching, onLaunchError]);
 
   useEffect(() => {
+    if (!autoLaunch) {
+      autoLaunchStartedRef.current = false;
+      return;
+    }
+    if (autoLaunchStartedRef.current) {
+      return;
+    }
     if (autoLaunch && !hasLaunched && !launching) {
+      autoLaunchStartedRef.current = true;
       void handleLaunch();
     }
   }, [autoLaunch, handleLaunch, hasLaunched, launching]);
@@ -159,7 +172,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
 
   const terminalViewStyle =
     inline && !showWrapper
-      ? { minHeight: '300px', height: '100%' }
+      ? { height: '100%' }
       : inline
         ? { minHeight: '220px', maxHeight: '400px' }
         : undefined;
@@ -192,14 +205,19 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
                 ‹
               </button>
             ) : null}
-            <Terminal className="h-4 w-4 shrink-0 text-slate-300" />
-            <span className="truncate">{title}</span>
+            {!hideHeaderTitle ? (
+              <>
+                <Terminal className="h-4 w-4 shrink-0 text-slate-300" />
+                <span className="truncate">{title}</span>
+              </>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             {showKeyboardPanel && session ? (
               <TerminalKeyboardPanel
                 onSendInput={terminalState.sendInput}
                 quickActions={!inline || !showWrapper}
+                forceTextInputBridge={forceTextInputBridge}
               />
             ) : null}
             {showControls ? (
@@ -241,7 +259,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             title={title}
             onInput={terminalState.sendInput}
             onResize={terminalState.resize}
-            variant={inline ? 'compact' : 'full'}
+            variant={inline && showWrapper ? 'compact' : 'full'}
           />
         </div>
       ) : (

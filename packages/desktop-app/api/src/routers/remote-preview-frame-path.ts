@@ -1,4 +1,4 @@
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme.js';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 
 const decodeUriComponentSafe = (value: string): string => {
   try {

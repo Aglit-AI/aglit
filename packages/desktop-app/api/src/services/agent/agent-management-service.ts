@@ -91,7 +91,7 @@ import {
 import { DefaultAgentService } from './default-agent-service';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
-import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution.js';
+import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import {
   buildApprovalRejectionFollowUpMessage,

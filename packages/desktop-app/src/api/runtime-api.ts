@@ -413,45 +413,42 @@ const detectContext = (): ChatContext => {
   return 'desktop';
 };
 
-const getAgentIdFromWindow = (): string | null => {
+const shouldUseBrowserPublicApiNamespace = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  if ((window as any).electronAPI && typeof (window as any).electronAPI === 'object') {
+    return false;
+  }
+
+  if (window.location.origin.startsWith('file://')) {
+    return false;
+  }
+
+  return true;
+};
+
+export const getExplicitAgentIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-
-  const injected = (window as any).__AGENT_ID__;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]');
-  const injectedAgentId =
-    typeof injected === 'string' && injected.trim().length > 0 ? injected.trim() : null;
   const metaAgentId =
     typeof meta?.content === 'string' && meta.content.trim().length > 0
       ? meta.content.trim()
       : null;
 
-  // Workspace/public routes can transition from an injected root-agent shell into a
-  // concrete workspace agent after session launch. In that case prefer the explicit
-  // URL agentId so follow-up runtime calls (desktop stream start, stream state, etc.)
-  // stay scoped to the real chat agent.
-  if (hasRemoteAccessContext()) {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const queryAgentId = normalizeRuntimeAgentId(
-        params.get('agentId')?.trim() || params.get('agent')?.trim() || null
-      );
-      if (
-        queryAgentId &&
-        queryAgentId !== PUBLIC_REMOTE_AGENT_OVERRIDE_ID &&
-        (injectedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID ||
-          metaAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID)
-      ) {
-        return queryAgentId;
-      }
-    } catch {
-      // Fall back to injected or meta agent identifiers below.
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryAgentId = normalizeRuntimeAgentId(
+      params.get('agentId')?.trim() || params.get('agent')?.trim() || null
+    );
+    if (queryAgentId) {
+      return queryAgentId;
     }
-  }
-
-  if (injectedAgentId) {
-    return normalizeRuntimeAgentId(injectedAgentId);
+  } catch {
+    // Fall through to explicit document metadata.
   }
 
   if (metaAgentId) {
@@ -471,6 +468,13 @@ const getAgentIdFromWindow = (): string | null => {
  */
 const prefixPathForContext = (context: ChatContext, path: string): string => {
   if (context === 'desktop') {
+    if (shouldUseBrowserPublicApiNamespace()) {
+      const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+      if (normalizedPath.startsWith('/api/')) {
+        return normalizedPath;
+      }
+      return `/api${normalizedPath}`;
+    }
     return path;
   }
 
@@ -1095,7 +1099,7 @@ export class RuntimeAPI {
 
   constructor(config: RuntimeAPIConfig = {}) {
     this.context = config.context ?? detectContext();
-    this.agentId = normalizeRuntimeAgentId(config.agentId ?? getAgentIdFromWindow() ?? null);
+    this.agentId = normalizeRuntimeAgentId(config.agentId ?? getExplicitAgentIdFromLocation());
     this.sessionId = config.sessionId ?? null;
   }
 
@@ -1834,7 +1838,12 @@ export class RuntimeAPI {
    * workspace auth bypass and causes stream requests to be rejected.
    */
   private appendAgentIdParam(path: string, explicitAgentId?: string | null): string {
-    const candidate = (explicitAgentId ?? this.agentId ?? getAgentIdFromWindow() ?? '').trim();
+    const candidate = (
+      explicitAgentId ??
+      this.agentId ??
+      getExplicitAgentIdFromLocation() ??
+      PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+    ).trim();
     if (!candidate) {
       return path;
     }
@@ -2320,7 +2329,7 @@ let _runtimeAPIInstance: RuntimeAPI | null = null;
 
 export const getRuntimeAPI = (): RuntimeAPI => {
   const detectedContext = detectContext();
-  const detectedAgentId = getAgentIdFromWindow();
+  const detectedAgentId = getExplicitAgentIdFromLocation() ?? PUBLIC_REMOTE_AGENT_OVERRIDE_ID;
 
   if (!_runtimeAPIInstance) {
     _runtimeAPIInstance = new RuntimeAPI({

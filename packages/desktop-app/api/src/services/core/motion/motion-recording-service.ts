@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { injectable } from 'tsyringe';
-import { PathManager } from '../../../utils/path-manager.js';
+import { PathManager } from '../../../utils/path-manager';
 
 /**
  * A single frame of motion capture data

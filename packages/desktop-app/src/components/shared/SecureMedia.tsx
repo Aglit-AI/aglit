@@ -201,10 +201,10 @@ const getCurrentRemoteAssetAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const injected =
-    typeof (window as any).__AGENT_ID__ === 'string' ? (window as any).__AGENT_ID__ : null;
   const meta = readMetaContent('aglit-remote-agent-id');
-  const candidate = typeof injected === 'string' && injected.trim().length > 0 ? injected : meta;
+  const queryAgentId = new URLSearchParams(window.location.search).get('agentId');
+  const candidate =
+    typeof queryAgentId === 'string' && queryAgentId.trim().length > 0 ? queryAgentId : meta;
   return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null;
 };
 

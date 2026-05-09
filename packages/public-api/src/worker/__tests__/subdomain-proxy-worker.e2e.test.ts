@@ -256,6 +256,50 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('routes app.localhost root requests to the local app vite server in development', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>app</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const response = await app.request('http://app.localhost:8788/', { method: 'GET' }, env);
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('http://localhost:5174/');
+  });
+
+  it('routes app.localhost remote-access requests to the local public api in development', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('ok', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const response = await app.request(
+      'http://app.localhost:8788/remote-access?workspaceId=workspace-123',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'http://localhost:8787/remote-access?workspaceId=workspace-123'
+    );
+  });
+
   it('proxies tunnel requests for registered device hashes', async () => {
     const env = createEnv();
     await env.SUBDOMAIN_REGISTRY.put('device123', JSON.stringify(createRegistration()));

@@ -364,10 +364,12 @@ export function RemoteWorkspaceDeviceSelector({
   return (
     <div ref={containerRef} className="relative w-full max-w-[18rem] shrink-0">
       <div className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))]">
-        <DevicePlatformIcon
-          platform={selectedDevice?.platform}
-          className="h-[16px] w-[16px] shrink-0 text-white"
-        />
+        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] p-1.5 ring-1 ring-white/10">
+          <DevicePlatformIcon
+            platform={selectedDevice?.platform}
+            className="h-[15px] w-[15px] text-white"
+          />
+        </span>
         <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
           <button
             type="button"
@@ -494,11 +496,11 @@ export function RemoteWorkspaceDeviceSelector({
                         }`}
                       >
                         <span
-                          className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${healthClasses.badge} ring-1 ${healthClasses.ring}`}
+                          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full p-2 ${healthClasses.badge} ring-1 ${healthClasses.ring}`}
                         >
                           <DevicePlatformIcon
                             platform={device.platform}
-                            className="h-4.5 w-4.5 text-slate-100"
+                            className="h-[18px] w-[18px] text-slate-100"
                           />
                         </span>
                         <span className="min-w-0 flex-1">

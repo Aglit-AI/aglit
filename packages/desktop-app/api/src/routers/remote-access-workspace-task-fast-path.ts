@@ -3,10 +3,10 @@ import * as path from 'path';
 import { Response } from 'express';
 import { container } from 'tsyringe';
 import type { Task } from '@aglit-ai/types';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme.js';
-import { TaskService } from '../services/task/task-service.js';
-import { TaskSchedulerService } from '../services/task/task-scheduler-service.js';
-import { getTaskWorkspaceId } from '../services/tool/first-party-providers/system/tools/workspace-scope.js';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
+import { TaskService } from '../services/task/task-service';
+import { TaskSchedulerService } from '../services/task/task-scheduler-service';
+import { getTaskWorkspaceId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)

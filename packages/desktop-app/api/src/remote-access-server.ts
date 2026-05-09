@@ -27,20 +27,20 @@ import * as os from 'os';
 import * as path from 'path';
 import { Readable } from 'stream';
 import { container } from 'tsyringe';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme.js';
-import { PathManager } from './utils/path-manager.js';
-import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
-import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme';
+import { PathManager } from './utils/path-manager';
+import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
+import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
 import {
   isRemoteAccessAuthPath,
   resolvePublicRouteAuthState,
-} from './routers/remote-access-public-auth.js';
-import { createChatsRouter } from './routers/chats-router.js';
-import { RemoteAccessAssetsServer } from './routers/remote-access-assets-server.js';
-import { createRemoteAccessRouter } from './routers/remote-access-router.js';
-import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
-import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
-import { createWorkspaceRouter } from './routers/workspaces-router.js';
+} from './routers/remote-access-public-auth';
+import { createChatsRouter } from './routers/chats-router';
+import { RemoteAccessAssetsServer } from './routers/remote-access-assets-server';
+import { createRemoteAccessRouter } from './routers/remote-access-router';
+import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router';
+import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router';
+import { createWorkspaceRouter } from './routers/workspaces-router';
 import type {
   ConversationSummary,
   RemoteClientSession,
@@ -51,26 +51,29 @@ import {
   REMOTE_ACCESS_PREFIXES,
   buildRuntimeApiPath,
 } from '@aglit-ai/types';
-import { AgentManagementService } from './services/agent/agent-management-service.js';
-import { ChatHistoryService } from './services/chat/chat-history-service.js';
-import { ComputerMetricsService } from './services/core/computer-metrics-service.js';
-import { FileStorageManager } from './services/core/file-storage-manager.js';
-import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service.js';
-import { resolveManagedWorkspacePrimaryAgentId } from './services/package/managed-aglit-pointer-service.js';
+import { AgentManagementService } from './services/agent/agent-management-service';
+import { ChatHistoryService } from './services/chat/chat-history-service';
+import { ComputerMetricsService } from './services/core/computer-metrics-service';
+import { FileStorageManager } from './services/core/file-storage-manager';
+import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
+import { resolveManagedWorkspacePrimaryAgentId } from './services/package/managed-aglit-pointer-service';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
-} from './services/remote/remote-access-service.js';
-import { RemoteSessionService } from './services/remote/remote-session-service.js';
-import { PushNotificationService } from './services/remote/push-notification-service.js';
-import { SystemSettingsService } from './services/system-settings-service.js';
-import { PausedToolService } from './services/agent/paused-tool-service.js';
-import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
-import { verifyRemoteWorkerIdentity } from './utils/remote-worker-identity.js';
-import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './routers/remote-access-public-auth.js';
-import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator.js';
+} from './services/remote/remote-access-service';
+import { RemoteSessionService } from './services/remote/remote-session-service';
+import { PushNotificationService } from './services/remote/push-notification-service';
+import { SystemSettingsService } from './services/system-settings-service';
+import { PausedToolService } from './services/agent/paused-tool-service';
+import { resolveDesktopDistDir } from './utils/dist-path-resolver';
+import {
+  verifyRemoteWorkerEmailIdentity,
+  verifyRemoteWorkerIdentity,
+} from './utils/remote-worker-identity';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './routers/remote-access-public-auth';
+import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
 import { WebSocketServer } from 'ws';
-import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
+import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import {
   PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
   PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
@@ -672,6 +675,50 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return undefined;
   };
 
+  const extractAgentIdFromApiPath = (req: any): string | null => {
+    const readPathAgentId = (pathname: string): string | null => {
+      const match = pathname.match(/(?:^|\/)agents\/([^/?#]+)(?:\/|$)/);
+      if (!match) {
+        return null;
+      }
+      try {
+        return decodeURIComponent(match[1]).trim() || null;
+      } catch {
+        return match[1]?.trim() || null;
+      }
+    };
+
+    const body = req?.body;
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      const bodyAgentId = (body as { agentId?: unknown }).agentId;
+      if (typeof bodyAgentId === 'string' && bodyAgentId.trim().length > 0) {
+        return bodyAgentId.trim();
+      }
+    }
+
+    const queryAgentId = req?.query?.agentId;
+    if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
+      return queryAgentId.trim();
+    }
+
+    const originalUrl =
+      typeof req?.originalUrl === 'string'
+        ? req.originalUrl
+        : typeof req?.url === 'string'
+          ? req.url
+          : '';
+    if (!originalUrl) {
+      return null;
+    }
+
+    try {
+      const parsed = new URL(originalUrl, 'http://localhost');
+      return readPathAgentId(parsed.pathname);
+    } catch {
+      return readPathAgentId(originalUrl);
+    }
+  };
+
   let latestLoopbackHostRemoteContext: LoopbackHostRemoteContext | null = null;
 
   const extractRequestedDeviceId = (req: any): string | null => {
@@ -1236,12 +1283,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
-    const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-      email: remoteUserEmail.toLowerCase(),
-      userId: null,
-      authMode: 'email',
-      userTokenHash: getSignedRemoteUserTokenHash(req.headers as Record<string, unknown>),
-    });
+    const workerIdentityVerification = verifyRemoteWorkerEmailIdentity(
+      req,
+      remoteUserEmail.toLowerCase()
+    );
     if (!workerIdentityVerification.ok) {
       const status =
         workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
@@ -1268,6 +1313,49 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         message: 'Unable to verify Anywhere Access status. Please retry shortly.',
       });
     }
+  };
+
+  const verifyIncomingRemoteWorkerRequest = (
+    req: any,
+    res: Response
+  ): { ok: true; remoteUserEmail: string } | { ok: false } => {
+    const remoteUserEmail =
+      (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined)?.trim() ||
+      (req.headers['x-cloudflare-oauth-email'] as string | undefined)?.trim() ||
+      (req.headers['cf-access-authenticated-user-email'] as string | undefined)?.trim() ||
+      '';
+
+    if (!remoteUserEmail) {
+      res.status(401).json({
+        error: 'remote_worker_identity_required',
+        message: 'Signed Aglit AI worker identity is required for remote API access.',
+      });
+      return { ok: false };
+    }
+
+    const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+      email: remoteUserEmail.toLowerCase(),
+      userId: null,
+      authMode: 'email',
+    });
+    if (!workerIdentityVerification.ok) {
+      const status =
+        workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+          ? 503
+          : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+              workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+            ? 401
+            : 403;
+      res.status(status).json({
+        error:
+          status === 503 ? 'remote_worker_identity_unavailable' : 'remote_worker_identity_invalid',
+        code: workerIdentityVerification.code,
+        message: workerIdentityVerification.message,
+      });
+      return { ok: false };
+    }
+
+    return { ok: true, remoteUserEmail };
   };
 
   // API Key authentication middleware for published agents
@@ -1320,6 +1408,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       typeof req.resolvedAgent?.agentId === 'string' && req.resolvedAgent.agentId.trim().length > 0
         ? req.resolvedAgent.agentId.trim()
         : null;
+
+    if (!agentId) {
+      const requestAgentId = extractAgentIdFromApiPath(req);
+      if (requestAgentId) {
+        agentId = requestAgentId;
+        req.resolvedAgent = {
+          ...(req.resolvedAgent ?? {}),
+          agentId: requestAgentId,
+          subdomainHash: req.resolvedAgent?.subdomainHash ?? requestAgentId,
+          isVerified: req.resolvedAgent?.isVerified ?? false,
+        };
+      }
+    }
 
     if (!agentId && isLoopbackHost) {
       const queryAgentId =
@@ -1579,6 +1680,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const querySuffix =
         originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
       const targetUrl = `${getMainServerUrl()}${targetPath}${querySuffix}`;
+      const verifiedRemoteWorkerRequest = verifyIncomingRemoteWorkerRequest(req, res);
+      if (!verifiedRemoteWorkerRequest.ok) {
+        return;
+      }
 
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -1598,6 +1703,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
       if (typeof req.headers['x-aglit-user-email'] === 'string') {
         headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+      }
+      for (const headerName of [
+        'x-aglit-worker-email-version',
+        'x-aglit-worker-email-algorithm',
+        'x-aglit-worker-email-timestamp',
+        'x-aglit-worker-email-nonce',
+        'x-aglit-worker-email-signature',
+      ]) {
+        if (typeof req.headers[headerName] === 'string') {
+          headers[headerName] = req.headers[headerName] as string;
+        }
       }
       if (typeof req.headers['content-type'] === 'string') {
         headers['Content-Type'] = req.headers['content-type'] as string;
@@ -2097,6 +2213,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       ) {
         return rejectReferenceScopedAccess(res, 'non-package API routes');
       }
+      const verifiedRemoteWorkerRequest = verifyIncomingRemoteWorkerRequest(req, res);
+      if (!verifiedRemoteWorkerRequest.ok) {
+        return;
+      }
       const targetUrl = `${getMainServerUrl()}${req.originalUrl}`;
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -2116,6 +2236,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
       if (typeof req.headers['x-aglit-user-email'] === 'string') {
         headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+      }
+      for (const headerName of [
+        'x-aglit-worker-email-version',
+        'x-aglit-worker-email-algorithm',
+        'x-aglit-worker-email-timestamp',
+        'x-aglit-worker-email-nonce',
+        'x-aglit-worker-email-signature',
+      ]) {
+        if (typeof req.headers[headerName] === 'string') {
+          headers[headerName] = req.headers[headerName] as string;
+        }
       }
       if (typeof req.headers['content-type'] === 'string') {
         headers['Content-Type'] = req.headers['content-type'] as string;

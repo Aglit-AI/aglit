@@ -7,7 +7,7 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import { REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation } from '../config/api';
+import { REMOTE_API_PREFIX, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -20,6 +20,8 @@ import {
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
+
+const terminalLaunchPromises = new Map<string, Promise<TerminalSessionDescriptor>>();
 
 export function RemoteTerminalPage() {
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
@@ -43,6 +45,12 @@ export function RemoteTerminalPage() {
   });
   const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurfaceLocation();
   const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
+  const effectiveWorkspaceId =
+    routeWorkspaceId?.trim() ||
+    getRemoteWorkspaceIdFromLocation() ||
+    activeWorkspaceAccess?.workspaceId?.trim() ||
+    null;
+  const effectiveDeviceId = getRemoteDeviceId();
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? null : routeSessionId
   );
@@ -53,7 +61,10 @@ export function RemoteTerminalPage() {
     requiresTwoFactor,
     refresh: refreshAuthGate,
     handleTwoFactorComplete,
-  } = useRemoteSurfaceAuthGate(remoteSurfaceReady);
+  } = useRemoteSurfaceAuthGate(remoteSurfaceReady, {
+    workspaceId: effectiveWorkspaceId,
+    deviceId: effectiveDeviceId,
+  });
   const bypassMobileSurfaceAuthGate = isMobileEmbed && hasMobileRemoteAuthMaterial();
   const effectiveAuthStatus = bypassMobileSurfaceAuthGate ? 'ready' : authStatus;
   const effectiveAuthError = bypassMobileSurfaceAuthGate ? null : authError;
@@ -69,11 +80,6 @@ export function RemoteTerminalPage() {
     }
   }, [canonicalRemoteDeviceSurface, routeSessionId, sessionId]);
 
-  const effectiveWorkspaceId =
-    routeWorkspaceId?.trim() ||
-    getRemoteWorkspaceIdFromLocation() ||
-    activeWorkspaceAccess?.workspaceId?.trim() ||
-    null;
   const sessionInitializationAgentId =
     routeSessionInitAgentId?.trim() ||
     routeAgentId?.trim() ||
@@ -215,36 +221,62 @@ export function RemoteTerminalPage() {
   ]);
 
   const launchTerminal = useCallback(async (): Promise<TerminalSessionDescriptor> => {
-    const ensured = await ensureSession();
-    const result = await executeTool({
-      toolName: 'p1_terminal',
-      args: {
-        action: 'open',
-        workingDirectory: '~',
-      },
-      agentId: ensured.agentId,
-      sessionId: ensured.sessionId,
-      x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
-      userInitiated: true,
-    });
-    if (!result.success || !result.data) {
-      throw new Error(result.error || 'Failed to open terminal.');
+    const launchKey = (() => {
+      if (typeof window !== 'undefined' && window.location.pathname.trim().length > 0) {
+        return window.location.pathname.trim();
+      }
+      return [
+        canonicalRemoteDeviceSurface ? 'canonical' : 'scoped',
+        effectiveWorkspaceId ?? 'no-workspace',
+        sessionId ?? 'no-session',
+        sessionInitializationAgentId,
+      ].join(':');
+    })();
+
+    const existingLaunch = terminalLaunchPromises.get(launchKey);
+    if (existingLaunch) {
+      return existingLaunch;
     }
-    const data = result.data as { sessionId?: string; windowId?: string };
-    const outputSessionId =
-      typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
-        ? data.sessionId.trim()
-        : ensured.sessionId;
-    const windowId =
-      typeof data.windowId === 'string' && data.windowId.trim().length > 0
-        ? data.windowId.trim()
-        : outputSessionId;
-    return {
-      sessionId: outputSessionId,
-      streamId: windowId,
-      terminalSessionId: windowId,
-      agentId: ensured.agentId,
-    };
+
+    const nextLaunch = (async (): Promise<TerminalSessionDescriptor> => {
+      const ensured = await ensureSession();
+      const result = await executeTool({
+        toolName: 'p1_terminal',
+        args: {
+          action: 'open',
+          workingDirectory: '~',
+        },
+        agentId: ensured.agentId,
+        sessionId: ensured.sessionId,
+        x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
+        userInitiated: true,
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to open terminal.');
+      }
+      const data = result.data as { sessionId?: string; windowId?: string };
+      const outputSessionId =
+        typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
+          ? data.sessionId.trim()
+          : ensured.sessionId;
+      const windowId =
+        typeof data.windowId === 'string' && data.windowId.trim().length > 0
+          ? data.windowId.trim()
+          : outputSessionId;
+      return {
+        sessionId: outputSessionId,
+        streamId: windowId,
+        terminalSessionId: windowId,
+        agentId: ensured.agentId,
+      };
+    })();
+
+    terminalLaunchPromises.set(launchKey, nextLaunch);
+    try {
+      return await nextLaunch;
+    } finally {
+      terminalLaunchPromises.delete(launchKey);
+    }
   }, [ensureSession]);
 
   if (!mobileBridgeReady || !mobileAuthReady) {
@@ -281,16 +313,17 @@ export function RemoteTerminalPage() {
   return (
     <div className="absolute inset-0 overflow-hidden bg-slate-950">
       <InteractiveTerminal
-        key={`remote-device-terminal-${sessionId ?? 'pending'}`}
         launchTerminal={launchTerminal}
         autoLaunch={effectiveAuthReady}
-        title="Terminal"
+        title=""
         inline
         showControls={false}
         showWrapper={false}
         onBack={handleRemoteSurfaceBackNavigation}
         transparentHeader={isMobileEmbed}
         showKeyboardPanel
+        hideHeaderTitle
+        forceTextInputBridge
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{ surface: 'remote-device-terminal', userInitiated: true }}
       />

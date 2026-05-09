@@ -2,8 +2,8 @@ import express, { Application } from 'express';
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
-import { FileStorageManager } from './services/core/file-storage-manager.js';
+import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router';
+import { FileStorageManager } from './services/core/file-storage-manager';
 
 function ensureCoreDependencies(): void {
   if (!container.isRegistered('StorageManager')) {

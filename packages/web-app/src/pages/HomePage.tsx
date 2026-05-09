@@ -929,7 +929,7 @@ function MarketingHomePage() {
 
     try {
       const response = await webPublicApiClient.request(
-        '/users/me/session-transfer',
+        '/me/session-transfer',
         {},
         {
           credentials: 'include',
@@ -1163,7 +1163,7 @@ function MarketingHomePage() {
           }
 
           if (data.sessionId && typeof window !== 'undefined') {
-            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
@@ -1271,7 +1271,7 @@ function MarketingHomePage() {
           }
 
           if (data.sessionId && typeof window !== 'undefined') {
-            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
@@ -1364,7 +1364,7 @@ function MarketingHomePage() {
           }
 
           if (data.sessionId && typeof window !== 'undefined') {
-            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
@@ -1859,7 +1859,7 @@ function MarketingHomePage() {
       return;
     }
 
-    const isAppHost = window.location.hostname === 'app.aglit.ai';
+    const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
     try {
       if (isAppHost) {
         ensureHostSessionCookies(payload);

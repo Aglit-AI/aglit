@@ -1,7 +1,10 @@
 import type { Request } from 'express';
 import { createHash, generateKeyPairSync, sign } from 'crypto';
 
-import { verifyRemoteWorkerIdentity } from './remote-worker-identity';
+import {
+  verifyRemoteWorkerEmailIdentity,
+  verifyRemoteWorkerIdentity,
+} from './remote-worker-identity';
 
 const base64UrlEncode = (buffer: Buffer): string =>
   buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
@@ -31,6 +34,18 @@ const buildPayload = (input: {
     `bodyHash=${input.bodyHash}`,
   ].join('\n');
 
+const buildEmailPayload = (input: {
+  email: string;
+  timestamp: string;
+  nonce: string;
+}): string =>
+  [
+    'version=v1',
+    `email=${input.email}`,
+    `timestamp=${input.timestamp}`,
+    `nonce=${input.nonce}`,
+  ].join('\n');
+
 describe('verifyRemoteWorkerIdentity', () => {
   const originalPublicKey = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY;
 
@@ -49,6 +64,7 @@ describe('verifyRemoteWorkerIdentity', () => {
     authMode?: string;
     body?: unknown;
     path?: string;
+    requestPath?: string;
     method?: string;
     nonce?: string;
   }) => {
@@ -61,6 +77,7 @@ describe('verifyRemoteWorkerIdentity', () => {
 
     const method = input.method ?? 'POST';
     const path = input.path ?? '/remote-access/user/api/settings';
+    const requestPath = input.requestPath ?? path;
     const authMode = input.authMode ?? 'oauth';
     const body = input.body ?? { hello: 'world' };
     const timestamp = String(Date.now());
@@ -85,20 +102,61 @@ describe('verifyRemoteWorkerIdentity', () => {
 
     const req = {
       method,
-      originalUrl: path,
-      url: path,
-      path,
+      originalUrl: requestPath,
+      url: requestPath,
+      path: requestPath,
       body,
       headers: {
         'x-aglit-worker-identity-version': 'v1',
         'x-aglit-worker-identity-algorithm': 'RSA-SHA256',
         'x-aglit-worker-identity-timestamp': timestamp,
         'x-aglit-worker-identity-nonce': nonce,
+        'x-aglit-worker-identity-path': path,
         'x-aglit-worker-identity-signature': signature,
       },
     } as unknown as Request;
 
     return req;
+  };
+
+  const attachSignedEmailIdentity = (
+    req: Request,
+    input: {
+      email: string;
+      nonce?: string;
+    }
+  ): Request => {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+    });
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY = publicKey
+      .export({ type: 'spki', format: 'der' })
+      .toString('base64');
+
+    const timestamp = String(Date.now());
+    const nonce = input.nonce ?? `email-nonce-${Math.random().toString(16).slice(2)}`;
+    const payload = buildEmailPayload({
+      email: input.email,
+      timestamp,
+      nonce,
+    });
+    const signature = sign(
+      'sha256',
+      Buffer.from(payload, 'utf8'),
+      privateKey.export({ type: 'pkcs8', format: 'pem' })
+    ).toString('base64');
+
+    return {
+      ...req,
+      headers: {
+        ...((req.headers as Record<string, string>) ?? {}),
+        'x-aglit-worker-email-version': 'v1',
+        'x-aglit-worker-email-algorithm': 'RSA-SHA256',
+        'x-aglit-worker-email-timestamp': timestamp,
+        'x-aglit-worker-email-nonce': nonce,
+        'x-aglit-worker-email-signature': signature,
+      },
+    } as Request;
   };
 
   it('accepts a valid signed email claim', () => {
@@ -371,6 +429,91 @@ describe('verifyRemoteWorkerIdentity', () => {
         userId,
         authMode,
       },
+    });
+  });
+
+  it('rejects a remote-access signed path when the final verified hop is a rewritten /api alias', () => {
+    const req = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      path: '/remote-access/api/chats/init',
+      requestPath: '/api/chats/init',
+    });
+
+    const result = verifyRemoteWorkerIdentity(req, {
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      authMode: 'oauth',
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker identity signed path does not match request path',
+    });
+  });
+
+  it('still rejects a signed path for a different API route', () => {
+    const req = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      path: '/remote-access/api/chats/init',
+      requestPath: '/api/chats/stream',
+    });
+
+    const result = verifyRemoteWorkerIdentity(req, {
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      authMode: 'oauth',
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker identity signed path does not match request path',
+    });
+  });
+
+  it('accepts signed worker email identity through a double-proxy path rewrite', () => {
+    const baseReq = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      path: '/remote-access/api/chats/init',
+      requestPath: '/api/chats/init',
+    });
+    const req = attachSignedEmailIdentity(baseReq, {
+      email: 'allen@aglit.ai',
+      nonce: 'email-double-proxy',
+    });
+
+    const result = verifyRemoteWorkerEmailIdentity(req, 'allen@aglit.ai');
+
+    expect(result).toEqual({
+      ok: true,
+      claims: {
+        email: 'allen@aglit.ai',
+        userId: null,
+        authMode: 'email',
+      },
+    });
+  });
+
+  it('rejects signed worker email identity when the forwarded email does not match', () => {
+    const baseReq = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+    const req = attachSignedEmailIdentity(baseReq, {
+      email: 'allen@aglit.ai',
+      nonce: 'email-mismatch',
+    });
+
+    const result = verifyRemoteWorkerEmailIdentity(req, 'allen@aglit.ai');
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker email identity signature verification failed',
     });
   });
 });

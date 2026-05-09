@@ -1,11 +1,12 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useCallback, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useMemo, useState } from 'react';
 
 import { Keyboard } from 'lucide-react';
 
 import {
   TERMINAL_FUNCTION_KEYS,
+  isMobileLikeClient,
   isMacClient,
   terminalFunctionKeySequence,
   terminalModifierKeyRows,
@@ -15,6 +16,7 @@ import {
 type TerminalKeyboardPanelProps = {
   onSendInput: (data: string) => void;
   quickActions?: boolean;
+  forceTextInputBridge?: boolean;
 };
 
 const QUICK_ACTIONS = [
@@ -28,10 +30,12 @@ const QUICK_ACTIONS = [
 export function TerminalKeyboardPanel({
   onSendInput,
   quickActions = false,
+  forceTextInputBridge = false,
 }: TerminalKeyboardPanelProps) {
   const { t } = useTypedTranslation();
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
+  const [mobileInputValue, setMobileInputValue] = useState('');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
 
   const handleTerminalPanelKey = useCallback(
@@ -92,6 +96,41 @@ export function TerminalKeyboardPanel({
       text: typeInput || '...',
     });
   }, [pendingModifierLabel, t, typeInput]);
+  const showMobileInputBridge = useMemo(
+    () => quickActions && (forceTextInputBridge || isMobileLikeClient()),
+    [forceTextInputBridge, quickActions]
+  );
+
+  const handleMobileInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const nextValue = event.target.value;
+      const previousValue = mobileInputValue;
+      setMobileInputValue(nextValue);
+
+      if (nextValue.length > previousValue.length) {
+        const appended = nextValue.slice(previousValue.length);
+        if (appended) {
+          onSendInput(appended);
+        }
+        return;
+      }
+
+      if (nextValue.length < previousValue.length) {
+        const removedCount = previousValue.length - nextValue.length;
+        onSendInput('\u007f'.repeat(removedCount));
+      }
+    },
+    [mobileInputValue, onSendInput]
+  );
+
+  const handleMobileInputSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      onSendInput('\r');
+      setMobileInputValue('');
+    },
+    [onSendInput]
+  );
 
   return (
     <div className="relative flex items-center gap-2">
@@ -109,16 +148,33 @@ export function TerminalKeyboardPanel({
               <span className="text-slate-400">{action.secondaryLabel}</span>
             </button>
           ))}
+          {showMobileInputBridge ? (
+            <form onSubmit={handleMobileInputSubmit} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={mobileInputValue}
+                onChange={handleMobileInputChange}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="send"
+                className="min-w-[7rem] rounded-md border border-slate-600/70 bg-slate-950/90 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                placeholder="Type"
+              />
+            </form>
+          ) : null}
         </div>
       ) : null}
-      <button
-        type="button"
-        onClick={() => setShowTypePanel(value => !value)}
-        className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
-        title={t('liveStream.terminalWindow.terminalKeysTitle')}
-      >
-        <Keyboard className="h-4 w-4" />
-      </button>
+      {!quickActions ? (
+        <button
+          type="button"
+          onClick={() => setShowTypePanel(value => !value)}
+          className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
+          title={t('liveStream.terminalWindow.terminalKeysTitle')}
+        >
+          <Keyboard className="h-4 w-4" />
+        </button>
+      ) : null}
       {showTypePanel ? (
         <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
           <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">

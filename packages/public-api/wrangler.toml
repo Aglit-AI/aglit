@@ -36,7 +36,7 @@ routes = [
 
 [assets]
 binding = "ASSETS"
-directory = "./chat-dist"
+directory = "./remote-access-dist"
 not_found_handling = "single-page-application"
 run_worker_first = true
 

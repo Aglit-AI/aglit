@@ -26,6 +26,17 @@ export const isMacClient = (): boolean => {
   return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
 };
 
+export const isMobileLikeClient = (): boolean => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return false;
+  }
+  const userAgent = navigator.userAgent || '';
+  const coarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return /iPhone|iPad|iPod|Android/i.test(userAgent) || coarsePointer;
+};
+
 export const toTerminalControlChar = (value: string): string => {
   const upper = value.toUpperCase();
   if (!/^[A-Z]$/.test(upper)) return value;

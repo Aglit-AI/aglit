@@ -742,17 +742,10 @@ class SessionEventsManager {
 
       try {
         const resolvedAgentId = (() => {
-          const injected =
-            typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
-              ? ((window as any).__AGENT_ID__ as string).trim()
-              : '';
-          if (injected) {
-            return injected;
-          }
           if (agentId && agentId.trim().length > 0) {
             return agentId.trim();
           }
-          return null;
+          return 'root-agent';
         })();
 
         // Use RuntimeAPI for consistent URL generation across all contexts

@@ -2,7 +2,7 @@ import {
   redactDatadogAttributes,
   redactDatadogTag,
   redactDatadogText,
-} from './datadog-redaction.js';
+} from './datadog-redaction';
 
 export type DatadogLogLevel = 'info' | 'warn' | 'error';
 

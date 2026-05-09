@@ -3,38 +3,38 @@ import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
   remoteAccessSecurity,
-} from '../middleware/remote-api-access-security-middleware.js';
-import { createChatsRouter } from './chats-router.js';
-import { createDesktopSessionRouter } from './desktop-session-router.js';
-import { createTerminalSessionsRouter } from './terminal-sessions-router.js';
-import { createSessionAssetsRouter } from './session-assets-router.js';
-import { createSessionLiveStreamRouter } from './session-live-stream-router.js';
-import { createWorkspaceRouter } from './workspaces-router.js';
-import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
-import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter.js';
-import { addVoiceRoutes } from './voice-subrouter.js';
-import { addMimicRoutes } from './mimic-subrouter.js';
-import { DesktopService } from '../services/core/desktop-automation-service.js';
-import { WindowRecordingService } from '../services/core/window/window-recording-service.js';
-import { TerminalService } from '../services/core/terminal/terminal-automation-service.js';
-import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { PausedToolService } from '../services/agent/paused-tool-service.js';
-import { ChatHistoryService } from '../services/chat/chat-history-service.js';
-import { updateSessionVoiceMode } from '../services/chat/chat-history-service.js';
-import { FileStorageManager } from '../services/core/file-storage-manager.js';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store.js';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository.js';
-import { RemoteSessionService } from '../services/remote/remote-session-service.js';
+} from '../middleware/remote-api-access-security-middleware';
+import { createChatsRouter } from './chats-router';
+import { createDesktopSessionRouter } from './desktop-session-router';
+import { createTerminalSessionsRouter } from './terminal-sessions-router';
+import { createSessionAssetsRouter } from './session-assets-router';
+import { createSessionLiveStreamRouter } from './session-live-stream-router';
+import { createWorkspaceRouter } from './workspaces-router';
+import { addRemoteCameraRoutes } from './remote-camera-subrouter';
+import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
+import { addVoiceRoutes } from './voice-subrouter';
+import { addMimicRoutes } from './mimic-subrouter';
+import { DesktopService } from '../services/core/desktop-automation-service';
+import { WindowRecordingService } from '../services/core/window/window-recording-service';
+import { TerminalService } from '../services/core/terminal/terminal-automation-service';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { PausedToolService } from '../services/agent/paused-tool-service';
+import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
 import {
   getManagedResourcesSnapshot,
   resolveManagedWorkspacePrimaryAgentId,
-} from '../services/package/managed-aglit-pointer-service.js';
+} from '../services/package/managed-aglit-pointer-service';
 import {
   handleCreatePublicRouteAuthSession,
   handleGetPublicRouteAuthState,
-} from './remote-access-public-auth.js';
-import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
-import { requireTwoFactorSession } from './remote-access-two-factor-middleware.js';
+} from './remote-access-public-auth';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server';
+import { requireTwoFactorSession } from './remote-access-two-factor-middleware';
 
 export type RemoteAccessRouters = {
   staticRouter: Router;

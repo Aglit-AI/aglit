@@ -13,7 +13,7 @@ describe('buildActionToolSearchPaths', () => {
         distPaths,
         preferEditableRoots: false,
         preferTypeScriptEntry: false,
-        shouldPrioritizeSourceRoots: false,
+        allowSourceFallback: false,
       })
     ).toEqual(['/resources/action-tools/tools', '/userdata/action-tools/tools']);
   });
@@ -26,9 +26,9 @@ describe('buildActionToolSearchPaths', () => {
         distPaths,
         preferEditableRoots: true,
         preferTypeScriptEntry: false,
-        shouldPrioritizeSourceRoots: false,
+        allowSourceFallback: false,
       })
-    ).toEqual(['/userdata/action-tools/tools', '/src/tools', '/resources/action-tools/tools']);
+    ).toEqual(['/userdata/action-tools/tools', '/resources/action-tools/tools']);
   });
 
   it('keeps source roots first when TypeScript entry preference is enabled', () => {
@@ -39,12 +39,12 @@ describe('buildActionToolSearchPaths', () => {
         distPaths,
         preferEditableRoots: false,
         preferTypeScriptEntry: true,
-        shouldPrioritizeSourceRoots: false,
+        allowSourceFallback: false,
       })
     ).toEqual(['/src/tools', '/resources/action-tools/tools', '/userdata/action-tools/tools']);
   });
 
-  it('keeps source roots first when runtime can execute source tools directly', () => {
+  it('keeps source roots as fallback when explicitly enabled', () => {
     expect(
       buildActionToolSearchPaths({
         sourcePaths,
@@ -52,8 +52,8 @@ describe('buildActionToolSearchPaths', () => {
         distPaths,
         preferEditableRoots: false,
         preferTypeScriptEntry: false,
-        shouldPrioritizeSourceRoots: true,
+        allowSourceFallback: true,
       })
-    ).toEqual(['/src/tools', '/userdata/action-tools/tools', '/resources/action-tools/tools']);
+    ).toEqual(['/resources/action-tools/tools', '/userdata/action-tools/tools', '/src/tools']);
   });
 });

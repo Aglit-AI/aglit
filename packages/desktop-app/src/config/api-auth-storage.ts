@@ -193,8 +193,8 @@ const getPublicChatStorageScope = (): string | null => {
     }
     const agentId =
       sanitizeToken(params.get('agentId')) ??
-      sanitizeToken((window as any).__AGENT_ID__) ??
-      sanitizeToken(readMetaContent('aglit-remote-agent-id'));
+      sanitizeToken(readMetaContent('aglit-remote-agent-id')) ??
+      'root-agent';
     if (agentId) {
       return `agent:${agentId}`;
     }
@@ -416,7 +416,7 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
     try {
       const pathname =
         typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-      if (pathname.startsWith('/remote-access/')) {
+      if (isRemoteAccessPagePath(pathname)) {
         const url = new URL(window.location.href);
         let mutated = false;
         for (const key of [REMOTE_AUTH_SESSION_QUERY_PARAM, 'sessionOwnerToken']) {

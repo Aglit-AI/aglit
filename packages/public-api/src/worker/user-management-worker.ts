@@ -3613,8 +3613,10 @@ const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
   'http://localhost:49218',
   'http://127.0.0.1:49218',
   'http://localhost:6173',
+  'http://app.localhost:6173',
   'http://127.0.0.1:6173',
   'http://localhost:8787',
+  'http://app.localhost:8788',
   'http://127.0.0.1:8787',
   'http://10.0.2.2:8787',
 ]);

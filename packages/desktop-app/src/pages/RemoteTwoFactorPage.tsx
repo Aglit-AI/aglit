@@ -14,6 +14,7 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
+import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import {
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
@@ -192,11 +193,11 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
         const response = await requestRuntimeApi({
           baseUrl: window.location.origin,
-          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
+          endpoint: RuntimeApiEndpoint.CHECK_AUTH,
           params: {},
+          query: buildRemoteWorkspaceAuthQuery({}),
           context: 'remote',
           headers,
-          body: {},
           credentials: 'include',
         });
 

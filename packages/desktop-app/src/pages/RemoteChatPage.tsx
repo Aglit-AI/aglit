@@ -83,6 +83,7 @@ import {
 import {
   generateKeyPair,
   getSigningHeaders,
+  hasSigningKey,
   importAndStoreKeyPair,
   storeKeyPair,
 } from '../utils/requestSigning';
@@ -222,8 +223,14 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     return false;
   }
 
+  const matchedRemoteRoute = matchRemoteRoute(window.location.pathname ?? '');
+  const hasConcreteSessionRoute = Boolean(matchedRemoteRoute.sessionId);
+
   const hostname = window.location.hostname.trim().toLowerCase();
-  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost')) {
+  if (
+    hasConcreteSessionRoute &&
+    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost'))
+  ) {
     return true;
   }
 
@@ -231,7 +238,7 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
   // remote-access runtime. Re-running the legacy RemoteChatPage auth gate here
   // causes false 401/403 states, "Failed to load", and sign-in prompts while the
   // real session history is still hydrating successfully through the proxy.
-  return isScopedRemoteChatReady();
+  return hasConcreteSessionRoute && isScopedRemoteChatReady();
 };
 
 interface TwoFactorChallengePayload {
@@ -568,9 +575,18 @@ const readInjectedAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const injectedAgentId = (window as any).__AGENT_ID__;
-  return typeof injectedAgentId === 'string' && injectedAgentId.trim().length > 0
-    ? injectedAgentId.trim()
+  const params = new URLSearchParams(window.location.search);
+  const queryAgentId = params.get('agentId') || params.get('agent');
+  if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
+    return queryAgentId.trim();
+  }
+  const metaElement =
+    typeof document !== 'undefined'
+      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
+      : null;
+  const metaAgentId = metaElement?.getAttribute('content') ?? null;
+  return typeof metaAgentId === 'string' && metaAgentId.trim().length > 0
+    ? metaAgentId.trim()
     : null;
 };
 
@@ -738,7 +754,7 @@ const normalizeRemoteAgentDisplayName = (value: string | null | undefined): stri
 };
 
 const resolveRemoteConversationAgentId = (
-  _pathname: string,
+  pathname: string,
   explicitAgentId: string | null,
   fallbackAgentId: string | null
 ): string | null => {
@@ -755,6 +771,9 @@ const resolveRemoteConversationAgentId = (
     normalizedFallbackAgentId.trim().length > 0
   ) {
     return normalizedFallbackAgentId.trim();
+  }
+  if (isRemoteAccessPagePath(pathname)) {
+    return 'root-agent';
   }
   return null;
 };
@@ -947,6 +966,11 @@ export function RemoteChatPage() {
       return 'public';
     }
 
+    const path = window.location?.pathname ?? '';
+    if (path.startsWith('/devices/')) {
+      return 'public';
+    }
+
     const runtime = getRemoteRuntime();
     if (hasRemoteWorkspaceContext(runtime) || isUserRemoteRuntime(runtime)) {
       return 'user';
@@ -954,16 +978,11 @@ export function RemoteChatPage() {
     if (runtime.enabled) {
       return 'public';
     }
-
-    const path = window.location?.pathname ?? '';
-    if (path.startsWith('/devices/')) {
-      return 'user';
-    }
     if (isRemoteChatPagePath(path)) {
       return 'public';
     }
     if (isRemoteAccessPagePath(path)) {
-      return 'user';
+      return 'public';
     }
 
     return 'public';
@@ -2827,23 +2846,146 @@ export function RemoteChatPage() {
           missingDeviceVerificationRecoveryRef.current = false;
 
           if (isPublicChat) {
-            if (sessionIdFromPayload) {
-              const hasPublicSessionKey = await hasCryptoKey(sessionIdFromPayload);
-              if (!hasPublicSessionKey) {
+            const [hasPublicSigningKey, hasPublicEncryptionKey] = await Promise.all([
+              hasSigningKey().catch(() => false),
+              hasEncryptionKey().catch(() => false),
+            ]);
+            if (!hasPublicSigningKey || !hasPublicEncryptionKey) {
                 clearRetryState();
-                if (shouldPreserveVerifiedWorkspaceSession()) {
-                  setError(null);
-                  setShowLoginDialog(false);
-                  setIsAuthenticated(true);
-                  setRequiresTwoFactor(false);
-                  return;
+                try {
+                  let generatedKeyPair: {
+                    publicKeyBase64: string;
+                    privateKey: CryptoKey;
+                    privateKeyBase64?: string;
+                    algorithm: 'Ed25519' | 'RSA-SHA256';
+                  } | null = null;
+                  let encryptionKeyPair: {
+                    privateKey: CryptoKey;
+                    publicKeyBase64: string;
+                  } | null = null;
+                  const restoredSigningKeys = restoredSigningKeysRef.current;
+                  const usingRestoredSigningKeys =
+                    isMobileEmbed &&
+                    !!restoredSigningKeys?.publicKeyBase64 &&
+                    !!restoredSigningKeys?.algorithm;
+
+                  if (usingRestoredSigningKeys) {
+                    console.log('[RemoteChat] Reusing restored signing keys for public session repair');
+                  } else {
+                    generatedKeyPair = await generateKeyPair(isMobileEmbed, isMobileEmbed ? 'RSA-SHA256' : undefined);
+                  }
+                  encryptionKeyPair = await generateEncryptionKeyPair();
+
+                  const repairHeaders: Record<string, string> = {
+                    'Content-Type': 'application/json',
+                    ...getRemoteUserAuthHeaders(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                  };
+                  const repairClientInstanceId = clientInstanceIdRef.current;
+                  if (repairClientInstanceId) {
+                    repairHeaders['X-Aglit-Client-Instance'] = repairClientInstanceId;
+                  }
+                  repairHeaders['X-Aglit-Device-Label'] = resolvedLabel;
+
+                  const existingRepairToken = getRemoteSessionToken();
+                  if (existingRepairToken) {
+                    repairHeaders['X-Aglit-Remote-Session'] = existingRepairToken;
+                  }
+
+                  const repairResponse = await fetch(remoteChatAuthPath, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: repairHeaders,
+                    body: JSON.stringify({
+                      clientInstanceId: repairClientInstanceId ?? undefined,
+                      deviceLabel: resolvedLabel,
+                      signingPublicKey: usingRestoredSigningKeys
+                        ? restoredSigningKeys?.publicKeyBase64
+                        : generatedKeyPair?.publicKeyBase64,
+                      signingKeyAlgorithm: usingRestoredSigningKeys
+                        ? restoredSigningKeys?.algorithm
+                        : generatedKeyPair?.algorithm,
+                      encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
+                    }),
+                  });
+
+                  let repairedPayload: any = null;
+                  try {
+                    repairedPayload = await repairResponse.json();
+                  } catch {
+                    repairedPayload = null;
+                  }
+
+                  if (repairResponse.ok && repairedPayload?.authenticated === true) {
+                    const repairedBootstrap = await applyRemoteSessionBootstrapPayload(
+                      repairedPayload,
+                      {
+                        logPrefix: '[RemoteChat]',
+                        persistChatAuthSession: true,
+                      }
+                    );
+                    const repairedSessionId =
+                      repairedBootstrap.sessionId ?? getRemoteSessionId();
+                    const repairedEmail =
+                      repairedBootstrap.authenticatedEmail ??
+                      (typeof repairedPayload?.authenticatedEmail === 'string'
+                        ? repairedPayload.authenticatedEmail.trim().toLowerCase()
+                        : null) ??
+                      'remote-user';
+
+                    if (generatedKeyPair) {
+                      await storeKeyPair(
+                        repairedEmail,
+                        generatedKeyPair.privateKey,
+                        generatedKeyPair.publicKeyBase64,
+                        generatedKeyPair.algorithm
+                      ).catch(error =>
+                        console.warn('[RemoteChat] Failed to store repaired signing keypair:', error)
+                      );
+                    }
+
+                    if (repairedBootstrap.serverEncryptionPublicKey) {
+                      await storeEncryptionKeyPair(
+                        repairedEmail,
+                        encryptionKeyPair.privateKey,
+                        encryptionKeyPair.publicKeyBase64,
+                        {
+                          serverPublicKeyBase64: repairedBootstrap.serverEncryptionPublicKey,
+                        }
+                      ).catch(error =>
+                        console.warn(
+                          '[RemoteChat] Failed to store repaired encryption keypair:',
+                          error
+                        )
+                      );
+                    }
+
+                    const [repairedSigningKeyReady, repairedEncryptionKeyReady] = await Promise.all([
+                      hasSigningKey().catch(() => false),
+                      hasEncryptionKey().catch(() => false),
+                    ]);
+
+                    if (
+                      repairedSessionId &&
+                      repairedSigningKeyReady &&
+                      repairedEncryptionKeyReady
+                    ) {
+                      setError(null);
+                      setShowLoginDialog(false);
+                      setIsAuthenticated(true);
+                      setRequiresTwoFactor(false);
+                      return;
+                    }
+                  }
+                } catch (repairError) {
+                  console.warn('[RemoteChat] Failed to repair public session crypto state:', repairError);
                 }
+
                 clearPublicChatAuthSessionId();
                 setShowLoginDialog(true);
                 setIsAuthenticated(false);
                 setRequiresTwoFactor(false);
                 return;
-              }
             }
           } else {
             const serverPublicKey = bootstrapResult.serverEncryptionPublicKey;
@@ -4556,10 +4698,6 @@ export function RemoteChatPage() {
       try {
         setIsInitializing(true);
 
-        const injectedId =
-          typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
-            ? ((window as any).__AGENT_ID__ as string).trim()
-            : null;
         const searchParams = new URLSearchParams(window.location.search);
         const queryId = searchParams.get('agent') || searchParams.get('agentId');
         const pathParams = extractChatRouteParams(window.location.pathname);
@@ -4574,7 +4712,7 @@ export function RemoteChatPage() {
         const effectiveId = (
           resolveRemoteConversationAgentId(
             window.location.pathname,
-            injectedId || derivedPathId || fallbackId || null,
+            derivedPathId || fallbackId || null,
             workspaceFallbackAgentId
           ) || ''
         ).trim();

@@ -31,7 +31,7 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
   return parsed;
 };
 
-export default defineConfig(async ({ mode }) => {
+export default defineConfig(async ({ mode, command }) => {
   // Load env file based on mode
   const monorepoEnv = loadMonorepoEnv(mode);
   const baseEnv = loadEnv(mode, process.cwd(), '');
@@ -65,7 +65,7 @@ export default defineConfig(async ({ mode }) => {
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
-      ...(mode === 'development'
+      ...(mode === 'development' && command === 'serve'
         ? [
             // Dynamic import to avoid ESM/CJS issues in prod build
             (await import('vite-plugin-checker')).default({

@@ -22,7 +22,7 @@ describe('remoteWorkspaceAuthRedirect', () => {
         'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123'
       )
     ).toBe(
-      'http://localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fremote-access%3FworkspaceId%3Dworkspace123%26deviceId%3Ddevice123&login=1'
+      'http://app.localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fremote-access%3FworkspaceId%3Dworkspace123%26deviceId%3Ddevice123&login=1'
     );
   });
 

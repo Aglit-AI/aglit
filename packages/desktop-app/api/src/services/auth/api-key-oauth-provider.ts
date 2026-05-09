@@ -12,10 +12,10 @@ import {
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import * as crypto from 'crypto';
 import { inject, singleton } from 'tsyringe';
-import { getResolvedAgentId } from '../../middleware/subdomain-resolver-middleware.js';
-import { FileStorageManager } from '../core/file-storage-manager.js';
-import { DynamicClientRegistry } from '../remote/dynamic-client-registry.js';
-import { ApiKeyService } from './api-key-service.js';
+import { getResolvedAgentId } from '../../middleware/subdomain-resolver-middleware';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { DynamicClientRegistry } from '../remote/dynamic-client-registry';
+import { ApiKeyService } from './api-key-service';
 
 // Configuration for OAuth debugging
 export interface OAuthConfig {

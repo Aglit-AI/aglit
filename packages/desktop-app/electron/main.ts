@@ -15,13 +15,13 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
-import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
+import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import {
   dispatchWebRtcInput,
   tryDispatchDirectDesktopWebRtcInput,
   type WebRtcInputMessage,
-} from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch.js';
-import { subscribeRemoteDesktopWebRtcRequest } from '../api/src/services/core/desktop/remote-desktop-webrtc-request-bus.js';
+} from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch';
+import { subscribeRemoteDesktopWebRtcRequest } from '../api/src/services/core/desktop/remote-desktop-webrtc-request-bus';
 import {
   startLocalSdkServer,
   stopLocalSdkServer,
@@ -41,7 +41,7 @@ import {
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
-import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service.js';
+import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 export const logger = log;
 const execAsync = promisify(exec);
 const WINDOWS_STARTUP_PROCESS_COMMAND_TIMEOUT_MS = 2500;
@@ -1973,7 +1973,7 @@ import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 import { fixAllVenvConfigs } from '../api/src/utils/python-env';
-import { resolveDesktopDistDir } from '../api/src/utils/dist-path-resolver.js';
+import { resolveDesktopDistDir } from '../api/src/utils/dist-path-resolver';
 
 // Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
 // This must run before any venv is used
@@ -8689,9 +8689,15 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     };
 
+    const allowDevFrontendFallback =
+      String(process.env.AGLIT_DEV_ALLOW_UI_FALLBACK || '0') === '1';
     const devFrontendInitialRetryCount = Math.max(
       1,
-      Number.parseInt(process.env.AGLIT_DEV_FRONTEND_CONNECT_RETRIES || '30', 10) || 30
+      Number.parseInt(
+        process.env.AGLIT_DEV_FRONTEND_CONNECT_RETRIES ||
+          (allowDevFrontendFallback ? '30' : '120'),
+        10
+      ) || (allowDevFrontendFallback ? 30 : 120)
     );
     const devFrontendInitialRetryDelayMs = Math.max(
       100,
@@ -8758,6 +8764,13 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     try {
       await waitForFrontend(devURL, devFrontendInitialRetryCount, devFrontendInitialRetryDelayMs);
     } catch (error) {
+      if (!allowDevFrontendFallback) {
+        console.error(
+          `❌ Dev frontend unavailable at ${devURL}. Refusing to fall back to the non-HMR Express UI in dev mode.`,
+          error
+        );
+        throw error;
+      }
       console.warn(
         `⚠️ Dev frontend unavailable at ${devURL}. Falling back to local Express UI at ${devFallbackUrl}.`,
         error

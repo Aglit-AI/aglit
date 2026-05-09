@@ -49,17 +49,32 @@ x-aglit-browser-routes:
   deviceHome:
     path: /devices/{deviceId}
     page: home
+  deviceWorkspaceHome:
+    path: /devices/{deviceId}/workspaces/{workspaceId}
+    page: home
   deviceComputer:
     path: /devices/{deviceId}/computer
+    page: computer
+  deviceWorkspaceComputer:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/computer
     page: computer
   deviceTerminal:
     path: /devices/{deviceId}/terminal
     page: terminal
+  deviceWorkspaceTerminal:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/terminal
+    page: terminal
   deviceChat:
     path: /devices/{deviceId}/chats
     page: new-chat
+  deviceWorkspaceChat:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/chats
+    page: new-chat
   deviceChatSession:
     path: /devices/{deviceId}/chats/{sessionId}
+    page: chat
+  deviceWorkspaceChatSession:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}
     page: chat
 components:
   securitySchemes:

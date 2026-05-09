@@ -138,7 +138,9 @@ function hasFreshOutputs(minMtimeMs) {
   const safariExtensionIconsDir = path.join(repoRoot, 'packages', 'safari-extension', 'icons');
   const hasMobileAndroidRes = fs.existsSync(mobileAndroidResDir);
   const hasMobileIosAppIcon = fs.existsSync(mobileIosAppIcon);
-  const hasChatDist = fs.existsSync(path.join(repoRoot, 'packages', 'public-api', 'chat-dist'));
+  const hasRemoteAccessDist = fs.existsSync(
+    path.join(repoRoot, 'packages', 'public-api', 'remote-access-dist')
+  );
   const hasIcnsOutput = fs.existsSync(path.join(repoRoot, 'assets', 'icons', 'icon.icns'));
   const hasChromeExtensionIcons = fs.existsSync(chromeExtensionIconsDir);
   const hasSafariExtensionIcons = fs.existsSync(safariExtensionIconsDir);
@@ -209,12 +211,12 @@ function hasFreshOutputs(minMtimeMs) {
     requiredOutputs.push(mobileIosAppIcon);
   }
 
-  if (hasChatDist) {
-    const chatDistDir = path.join(repoRoot, 'packages', 'public-api', 'chat-dist');
+  if (hasRemoteAccessDist) {
+    const remoteAccessDistDir = path.join(repoRoot, 'packages', 'public-api', 'remote-access-dist');
     requiredOutputs.push(
-      path.join(chatDistDir, 'favicon.png'),
-      path.join(chatDistDir, 'logo.png'),
-      path.join(chatDistDir, 'logo-icon.png')
+      path.join(remoteAccessDistDir, 'favicon.png'),
+      path.join(remoteAccessDistDir, 'logo.png'),
+      path.join(remoteAccessDistDir, 'logo-icon.png')
     );
   }
 
@@ -679,11 +681,11 @@ function copyOutputs() {
       copyFile(faviconSource, path.join(distDir, 'favicon.png'));
     });
 
-  // Public API chat-dist (built output checked into repo)
-  const chatDistDir = path.join(repoRoot, 'packages', 'public-api', 'chat-dist');
-  if (fs.existsSync(chatDistDir)) {
-    copyFile(faviconSource, path.join(chatDistDir, 'favicon.png'));
-    copyFile(logoSource, path.join(chatDistDir, 'logo.png'));
+  // Public API remote-access-dist (built output checked into repo)
+  const remoteAccessDistDir = path.join(repoRoot, 'packages', 'public-api', 'remote-access-dist');
+  if (fs.existsSync(remoteAccessDistDir)) {
+    copyFile(faviconSource, path.join(remoteAccessDistDir, 'favicon.png'));
+    copyFile(logoSource, path.join(remoteAccessDistDir, 'logo.png'));
   }
 
   // Create tray icon as a template glyph (transparent background with A silhouette).
@@ -703,8 +705,8 @@ function copyOutputs() {
     logoIconTarget,
     path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png')
   );
-  if (fs.existsSync(chatDistDir)) {
-    copyFile(logoIconTarget, path.join(chatDistDir, 'logo-icon.png'));
+  if (fs.existsSync(remoteAccessDistDir)) {
+    copyFile(logoIconTarget, path.join(remoteAccessDistDir, 'logo-icon.png'));
   }
   runtimeDistDirs
     .filter(distDir => fs.existsSync(distDir))

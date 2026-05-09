@@ -176,8 +176,13 @@ const resolveRedirectBase = (): string => {
     return DEFAULT_REDIRECT_BASE;
   }
 
-  if (window.location.hostname === 'localhost') {
-    return 'http://localhost:6173';
+  if (
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname === '0.0.0.0' ||
+    window.location.hostname === 'app.localhost'
+  ) {
+    return 'http://app.localhost:6173';
   }
 
   return DEFAULT_REDIRECT_BASE;
@@ -204,20 +209,30 @@ type HostSessionPayload = {
   accessTokenExpiresAt?: string | null;
 };
 
+const isLocalAppHostname = (hostname: string): boolean => hostname === 'app.localhost';
+
+const isLoopbackHostname = (hostname: string): boolean =>
+  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+
 export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   if (typeof window === 'undefined') {
     return;
   }
 
-  const { hostname } = window.location;
-  if (!hostname.endsWith('aglit.ai')) {
+  const { hostname, protocol } = window.location;
+  const isProdAppHost = hostname.endsWith('aglit.ai');
+  const isLocalAppHost = isLocalAppHostname(hostname);
+  if (!isProdAppHost && !isLocalAppHost) {
     return;
   }
 
   const setCookie = (name: string, value: string) => {
-    // Host-only cookies keep app.aglit.ai isolated from vanity subdomains.
-    const secureAttributes = 'path=/; secure; SameSite=Lax';
-    document.cookie = `${name}=${encodeURIComponent(value)}; ${secureAttributes}`;
+    // Host-only cookies keep the app host isolated from vanity subdomains.
+    const attributes = ['path=/', 'SameSite=Lax'];
+    if (protocol === 'https:') {
+      attributes.push('Secure');
+    }
+    document.cookie = `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
   };
 
   if (payload.sessionId) {
@@ -234,14 +249,7 @@ export const redirectToLogin = () => {
   }
 
   const { hostname, origin, pathname, search, hash } = window.location;
-  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0') {
-    if (pathname === '/') {
-      return;
-    }
-    window.location.href = `${origin}/`;
-    return;
-  }
-  if (hostname === 'app.aglit.ai') {
+  if (hostname === 'app.aglit.ai' || isLocalAppHostname(hostname)) {
     const currentUrl = new URL(`${pathname}${search}${hash}`, origin);
     const currentParams = currentUrl.searchParams;
     if (currentParams.get('login') === '1') {
@@ -251,6 +259,14 @@ export const redirectToLogin = () => {
     loginUrl.searchParams.set('redirectTo', currentUrl.toString());
     loginUrl.searchParams.set('login', '1');
     window.location.href = loginUrl.toString();
+    return;
+  }
+
+  if (isLoopbackHostname(hostname)) {
+    if (pathname === '/') {
+      return;
+    }
+    window.location.href = `${origin}/`;
   }
 };
 

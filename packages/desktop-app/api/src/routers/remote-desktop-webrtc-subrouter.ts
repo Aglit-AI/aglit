@@ -1,23 +1,23 @@
 import { Response, Router, RequestHandler } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { emitEventToSession } from '../services/chat/chat-orchestrator-service.js';
+import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,
   type RemoteDesktopWebRtcSessionTarget,
-} from '../services/core/desktop/remote-desktop-webrtc-service.js';
-import { BrowserService } from '../services/core/browser/browser-automation-service.js';
-import { DesktopService } from '../services/core/desktop-automation-service.js';
+} from '../services/core/desktop/remote-desktop-webrtc-service';
+import { BrowserService } from '../services/core/browser/browser-automation-service';
+import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   dispatchWebRtcInput,
   tryDispatchDirectDesktopWebRtcInput,
   type WebRtcInputCoordinateSystem,
   type WebRtcInputMessage,
   type WebRtcInputTarget,
-} from '../services/core/desktop/remote-desktop-webrtc-input-dispatch.js';
-import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus.js';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository.js';
-import { RemoteSessionService } from '../services/remote/remote-session-service.js';
+} from '../services/core/desktop/remote-desktop-webrtc-input-dispatch';
+import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];

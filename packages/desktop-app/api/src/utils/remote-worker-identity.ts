@@ -17,9 +17,18 @@ const HEADER_WORKER_IDENTITY_NONCE = 'x-aglit-worker-identity-nonce';
 const HEADER_WORKER_IDENTITY_ALGORITHM = 'x-aglit-worker-identity-algorithm';
 const HEADER_WORKER_IDENTITY_VERSION = 'x-aglit-worker-identity-version';
 const HEADER_WORKER_IDENTITY_PATH = 'x-aglit-worker-identity-path';
+const HEADER_WORKER_EMAIL_IDENTITY_SIGNATURE = 'x-aglit-worker-email-signature';
+const HEADER_WORKER_EMAIL_IDENTITY_TIMESTAMP = 'x-aglit-worker-email-timestamp';
+const HEADER_WORKER_EMAIL_IDENTITY_NONCE = 'x-aglit-worker-email-nonce';
+const HEADER_WORKER_EMAIL_IDENTITY_ALGORITHM = 'x-aglit-worker-email-algorithm';
+const HEADER_WORKER_EMAIL_IDENTITY_VERSION = 'x-aglit-worker-email-version';
 const VERIFIED_WORKER_IDENTITY_CACHE_KEY = Symbol.for('aglit.remoteWorkerIdentityVerification');
+const VERIFIED_WORKER_EMAIL_IDENTITY_CACHE_KEY = Symbol.for(
+  'aglit.remoteWorkerEmailIdentityVerification'
+);
 
 const seenNonces = new Map<string, number>();
+const seenEmailNonces = new Map<string, number>();
 
 type RequestWithRawBody = Request & {
   rawBody?: string | Buffer | Uint8Array;
@@ -150,6 +159,19 @@ function buildWorkerIdentityPayload(input: {
   ].join('\n');
 }
 
+function buildWorkerEmailIdentityPayload(input: {
+  email: string;
+  timestamp: string;
+  nonce: string;
+}): string {
+  return [
+    `version=${WORKER_IDENTITY_VERSION}`,
+    `email=${input.email}`,
+    `timestamp=${input.timestamp}`,
+    `nonce=${input.nonce}`,
+  ].join('\n');
+}
+
 function cleanupSeenNonces(now: number): void {
   for (const [nonce, expiresAt] of seenNonces.entries()) {
     if (expiresAt <= now) {
@@ -163,6 +185,13 @@ type VerifiedWorkerIdentityCacheEntry = {
   timestamp: string;
   nonce: string;
   claims: RemoteWorkerIdentityClaims;
+};
+
+type VerifiedWorkerEmailIdentityCacheEntry = {
+  signature: string;
+  timestamp: string;
+  nonce: string;
+  email: string;
 };
 
 function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdentityClaims): boolean {
@@ -333,5 +362,145 @@ export function verifyRemoteWorkerIdentity(
   return {
     ok: true,
     claims,
+  };
+}
+
+export function verifyRemoteWorkerEmailIdentity(
+  req: Request,
+  email: string
+): RemoteWorkerIdentityVerificationResult {
+  const signature = normalizeHeaderValue(req.headers[HEADER_WORKER_EMAIL_IDENTITY_SIGNATURE]);
+  const timestamp = normalizeHeaderValue(req.headers[HEADER_WORKER_EMAIL_IDENTITY_TIMESTAMP]);
+  const nonce = normalizeHeaderValue(req.headers[HEADER_WORKER_EMAIL_IDENTITY_NONCE]);
+  const algorithm = normalizeHeaderValue(req.headers[HEADER_WORKER_EMAIL_IDENTITY_ALGORITHM]);
+  const version = normalizeHeaderValue(req.headers[HEADER_WORKER_EMAIL_IDENTITY_VERSION]);
+
+  if (!signature || !timestamp || !nonce || !algorithm || !version) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_MISSING',
+      message: 'Missing signed worker email identity headers',
+    };
+  }
+
+  if (algorithm !== WORKER_IDENTITY_ALGORITHM || version !== WORKER_IDENTITY_VERSION) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Unsupported worker email identity signature metadata',
+    };
+  }
+
+  const publicKeyMaterial = getWorkerIdentityPublicKeyMaterial();
+  if (!publicKeyMaterial) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING',
+      message: `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`,
+    };
+  }
+
+  const issuedAt = Number.parseInt(timestamp, 10);
+  if (!Number.isFinite(issuedAt)) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker email identity timestamp is invalid',
+    };
+  }
+
+  const now = Date.now();
+  if (
+    issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS ||
+    issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS
+  ) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_EXPIRED',
+      message: 'Worker email identity signature expired',
+    };
+  }
+
+  const cachedVerification = (
+    req as Request & {
+      [VERIFIED_WORKER_EMAIL_IDENTITY_CACHE_KEY]?: VerifiedWorkerEmailIdentityCacheEntry;
+    }
+  )[VERIFIED_WORKER_EMAIL_IDENTITY_CACHE_KEY];
+  if (
+    cachedVerification &&
+    cachedVerification.signature === signature &&
+    cachedVerification.timestamp === timestamp &&
+    cachedVerification.nonce === nonce &&
+    cachedVerification.email === email
+  ) {
+    return {
+      ok: true,
+      claims: { email, userId: null, authMode: 'email' },
+    };
+  }
+
+  cleanupSeenNonces(now);
+  for (const [seenNonce, expiresAt] of seenEmailNonces.entries()) {
+    if (expiresAt <= now) {
+      seenEmailNonces.delete(seenNonce);
+    }
+  }
+  if (seenEmailNonces.has(nonce)) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_REPLAYED',
+      message: 'Worker email identity nonce was already used',
+    };
+  }
+
+  const payload = buildWorkerEmailIdentityPayload({
+    email,
+    timestamp,
+    nonce,
+  });
+
+  try {
+    const publicKey = createPublicKey({
+      key: normalizeBase64Der(publicKeyMaterial),
+      format: 'der',
+      type: 'spki',
+    });
+    const isValid = verify(
+      'sha256',
+      Buffer.from(payload, 'utf8'),
+      publicKey,
+      Buffer.from(signature, 'base64')
+    );
+
+    if (!isValid) {
+      return {
+        ok: false,
+        code: 'REMOTE_WORKER_IDENTITY_INVALID',
+        message: 'Worker email identity signature verification failed',
+      };
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message:
+        error instanceof Error ? error.message : 'Worker email identity verification failed',
+    };
+  }
+
+  seenEmailNonces.set(nonce, now + WORKER_IDENTITY_NONCE_TTL_MS);
+  (
+    req as Request & {
+      [VERIFIED_WORKER_EMAIL_IDENTITY_CACHE_KEY]?: VerifiedWorkerEmailIdentityCacheEntry;
+    }
+  )[VERIFIED_WORKER_EMAIL_IDENTITY_CACHE_KEY] = {
+    signature,
+    timestamp,
+    nonce,
+    email,
+  };
+  return {
+    ok: true,
+    claims: { email, userId: null, authMode: 'email' },
   };
 }

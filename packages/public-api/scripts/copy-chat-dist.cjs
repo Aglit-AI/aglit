@@ -7,14 +7,25 @@ const {
   writeFileSync,
   mkdirSync,
   readdirSync,
+  renameSync,
 } = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+const args = new Set(process.argv.slice(2));
 const repoRoot = path.resolve(__dirname, '../../..');
-const desktopDist = path.resolve(__dirname, '../../desktop-app/dist');
+const desktopDist = path.resolve(
+  __dirname,
+  args.has('--dev') ? '../../desktop-app/dist-dev' : '../../desktop-app/dist'
+);
 const webAppPublicDir = path.resolve(__dirname, '../../web-app/public');
-const targetDir = path.resolve(__dirname, '../chat-dist');
+const targetDirName =
+  (args.has('--dev')
+    ? 'remote-access-dev-dist'
+    : process.env.AGLIT_REMOTE_ACCESS_DIST_DIR?.trim()) || 'remote-access-dist';
+const targetDir = path.resolve(__dirname, '..', targetDirName);
+const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`);
+const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
 const generatedWorkspacesPath = path.resolve(
   __dirname,
   '../src/worker/generated-enterprise-workspaces.json'
@@ -49,8 +60,8 @@ function resolveExistingHtmlEntry(baseDir) {
   }
   return null;
 }
-const desktopDistIndex = resolveExistingHtmlEntry(desktopDist);
-const publicDistIndex = resolveExistingHtmlEntry(targetDir);
+const getDesktopDistIndex = () => resolveExistingHtmlEntry(desktopDist);
+const getPublicDistIndex = () => resolveExistingHtmlEntry(targetDir);
 function readFileSafe(filePath) {
   try {
     return readFileSync(filePath);
@@ -60,12 +71,14 @@ function readFileSafe(filePath) {
 }
 
 function hasUsableDesktopBundle() {
-  return Boolean(desktopDistIndex);
+  return Boolean(getDesktopDistIndex());
 }
 
 function bundlesMatch() {
-  const desktopIndex = readFileSafe(desktopDistIndex);
-  const publicIndex = readFileSafe(publicDistIndex);
+  const desktopIndexPath = getDesktopDistIndex();
+  const publicIndexPath = getPublicDistIndex();
+  const desktopIndex = readFileSafe(desktopIndexPath);
+  const publicIndex = readFileSafe(publicIndexPath);
   if (!desktopIndex || !publicIndex) {
     return false;
   }
@@ -116,7 +129,7 @@ if (shouldBuildDesktopBundle) {
   process.exit(1);
 }
 
-const reuseExistingChatDist = shouldSkipBuild && !existsSync(desktopDist) && publicDistIndex;
+const reuseExistingChatDist = shouldSkipBuild && !existsSync(desktopDist) && getPublicDistIndex();
 
 if (!reuseExistingChatDist && !existsSync(desktopDist)) {
   console.error('[copy-chat-dist] Desktop dist not found at', desktopDist);
@@ -124,16 +137,26 @@ if (!reuseExistingChatDist && !existsSync(desktopDist)) {
 }
 
 if (!reuseExistingChatDist) {
-  rmSync(targetDir, { recursive: true, force: true });
-  cpSync(desktopDist, targetDir, { recursive: true });
-  if (desktopDistIndex && path.basename(desktopDistIndex) !== 'index.html') {
-    cpSync(desktopDistIndex, path.join(targetDir, 'index.html'));
+  rmSync(stagingDir, { recursive: true, force: true });
+  rmSync(backupDir, { recursive: true, force: true });
+  cpSync(desktopDist, stagingDir, { recursive: true });
+  const currentDesktopDistIndex = getDesktopDistIndex();
+  if (currentDesktopDistIndex && path.basename(currentDesktopDistIndex) !== 'index.html') {
+    cpSync(currentDesktopDistIndex, path.join(stagingDir, 'index.html'));
+  }
+  const desktopAssetsDir = path.join(desktopDist, 'assets');
+  if (existsSync(desktopAssetsDir)) {
+    const stagingAssetsDir = path.join(stagingDir, 'assets');
+    rmSync(stagingAssetsDir, { recursive: true, force: true });
+    cpSync(desktopAssetsDir, stagingAssetsDir, { recursive: true });
   }
 }
 
-const rewriteRootServedRemoteAccessPageEntries = () => {
+const activeOutputDir = reuseExistingChatDist ? targetDir : stagingDir;
+
+const rewriteRootServedRemoteAccessPageEntries = outputDir => {
   for (const htmlEntry of HTML_ENTRY_CANDIDATES) {
-    const htmlPath = path.join(targetDir, htmlEntry);
+    const htmlPath = path.join(outputDir, htmlEntry);
     if (!existsSync(htmlPath)) {
       continue;
     }
@@ -148,20 +171,20 @@ const rewriteRootServedRemoteAccessPageEntries = () => {
   }
 };
 
-rewriteRootServedRemoteAccessPageEntries();
+rewriteRootServedRemoteAccessPageEntries(activeOutputDir);
 
 const oauthCallbackBridgeSrc = path.join(webAppPublicDir, 'oauth-callback-bridge.js');
 if (existsSync(oauthCallbackBridgeSrc)) {
-  cpSync(oauthCallbackBridgeSrc, path.join(targetDir, 'oauth-callback-bridge.js'));
+  cpSync(oauthCallbackBridgeSrc, path.join(activeOutputDir, 'oauth-callback-bridge.js'));
 }
 const startupBootstrapSrc = path.join(webAppPublicDir, 'startup-bootstrap.js');
 if (existsSync(startupBootstrapSrc)) {
-  cpSync(startupBootstrapSrc, path.join(targetDir, 'startup-bootstrap.js'));
+  cpSync(startupBootstrapSrc, path.join(activeOutputDir, 'startup-bootstrap.js'));
 }
 
 const generatedWorkspaces = require(generatedWorkspacesPath);
-rmSync(path.join(targetDir, 'company-assets'), { recursive: true, force: true });
-const staticCompanyAssetsDir = path.join(targetDir, 'assets', 'company-assets');
+rmSync(path.join(activeOutputDir, 'company-assets'), { recursive: true, force: true });
+const staticCompanyAssetsDir = path.join(activeOutputDir, 'assets', 'company-assets');
 rmSync(staticCompanyAssetsDir, { recursive: true, force: true });
 mkdirSync(staticCompanyAssetsDir, { recursive: true });
 
@@ -227,4 +250,13 @@ if (existsSync(publicApiCompanyAssetsRoot)) {
   }
 }
 
-console.log('[copy-chat-dist] Synced chat bundle to', targetDir);
+if (!reuseExistingChatDist) {
+  rmSync(backupDir, { recursive: true, force: true });
+  if (existsSync(targetDir)) {
+    renameSync(targetDir, backupDir);
+  }
+  renameSync(stagingDir, targetDir);
+  rmSync(backupDir, { recursive: true, force: true });
+}
+
+console.log('[copy-chat-dist] Synced remote access bundle to', targetDir);

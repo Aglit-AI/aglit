@@ -57,9 +57,9 @@ const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const injected = (window as any).__AGENT_ID__;
-  if (typeof injected === 'string' && injected.trim().length > 0) {
-    return injected.trim();
+  const queryAgentId = new URLSearchParams(window.location.search).get('agentId');
+  if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
+    return queryAgentId.trim();
   }
   const metaElement =
     typeof document !== 'undefined'
@@ -130,14 +130,11 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
     }
   }
 
-  if (!candidate && typeof window !== 'undefined') {
-    const injectedAgentId = (window as any).__AGENT_ID__;
-    if (typeof injectedAgentId === 'string' && injectedAgentId.trim().length > 0) {
-      candidate = injectedAgentId.trim();
-    }
+  if (!candidate) {
+    candidate = getGlobalAgentId() ?? undefined;
   }
 
-  return candidate ?? null;
+  return candidate ?? 'root-agent';
 };
 
 /**

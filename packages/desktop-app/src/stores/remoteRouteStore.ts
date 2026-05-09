@@ -131,7 +131,10 @@ const writeRemoteRouteToHistory = (
   url.searchParams.delete('workspaceId');
   url.searchParams.delete('deviceId');
   url.searchParams.delete('surface');
+  url.searchParams.delete('session');
   url.searchParams.delete('sessionId');
+  url.searchParams.delete('sessionOwnerToken');
+  url.searchParams.delete('auditToken');
   url.searchParams.delete('scenarioId');
   url.searchParams.delete('scenario');
   url.searchParams.delete('sceenario');

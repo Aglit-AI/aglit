@@ -331,7 +331,7 @@ describe('DesktopChatHeader', () => {
       />
     );
 
-    const computerButton = host.querySelector('button[aria-label="Open computer"]');
+    const computerButton = host.querySelector('button[aria-label="Open desktop"]');
     expect(computerButton).not.toBeNull();
     expect(computerButton?.getAttribute('aria-pressed')).toBe('true');
 

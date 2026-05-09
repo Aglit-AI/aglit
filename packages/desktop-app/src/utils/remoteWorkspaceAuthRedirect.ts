@@ -19,7 +19,7 @@ export const buildRemoteWorkspaceLoginUrl = (
 ): string => {
   const workspaceUrl = new URL(currentUrl);
   const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
-    ? (options?.localAppOrigin ?? 'http://localhost:6173')
+    ? (options?.localAppOrigin ?? 'http://app.localhost:6173')
     : (options?.productionAppOrigin ?? 'https://app.aglit.ai');
   const loginUrl = new URL('/', loginOrigin);
   loginUrl.searchParams.set('redirectTo', workspaceUrl.toString());

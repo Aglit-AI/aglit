@@ -6,14 +6,14 @@ import type {
   RemoteClientSession,
   RemoteSessionFailureReason,
 } from '@aglit-ai/types';
-import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { SystemSettingsService } from '../services/system-settings-service.js';
+import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { SystemSettingsService } from '../services/system-settings-service';
 import {
   REMOTE_SESSION_COOKIE,
   RemoteSessionService,
-} from '../services/remote/remote-session-service.js';
-import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
-import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
+} from '../services/remote/remote-session-service';
+import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 
 const AUTH_ROUTE = '/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';

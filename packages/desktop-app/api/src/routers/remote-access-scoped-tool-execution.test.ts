@@ -2,7 +2,7 @@ import {
   getRequestedScopedToolExecutionAgentId,
   getEffectiveScopedToolExecutionAgentId,
   shouldHonorRootAgentForScopedToolExecution,
-} from './remote-access-scoped-tool-execution.js';
+} from './remote-access-scoped-tool-execution';
 
 describe('remote-access-scoped-tool-execution', () => {
   test('honors root-agent for workspace-scoped p1_task runs', () => {

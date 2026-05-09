@@ -395,6 +395,7 @@
         var startupFrameSyncHandle = null;
         var startupFrameSyncStopped = false;
         var lastShellColor = null;
+        var startupHardTimeoutMs = 15000;
 
         function averageChannel(currentValue, nextValue) {
           return Math.round(currentValue * 0.72 + nextValue * 0.28);
@@ -534,7 +535,11 @@
           }, 900);
         }
 
-        function maybeHideStartupScreen() {
+        function maybeHideStartupScreen(force) {
+          if (force === true) {
+            hideStartupScreen();
+            return;
+          }
           if (splashReadyToHide && splashVideoCompleted) {
             hideStartupScreen();
           }
@@ -542,8 +547,17 @@
 
         window.__AGLIT_REQUEST_STARTUP_HIDE__ = function() {
           splashReadyToHide = true;
-          maybeHideStartupScreen();
+          // The startup video is decorative. If it fails to complete or stalls
+          // under Electron/Vite startup timing, do not block the app shell.
+          maybeHideStartupScreen(true);
         };
+
+        window.setTimeout(function() {
+          if (document.getElementById('initial-startup-screen')) {
+            console.warn('[StartupSplash] forcing hide after timeout');
+            hideStartupScreen();
+          }
+        }, startupHardTimeoutMs);
 
         var startupVideo = document.getElementById('initial-startup-video');
         if (!startupVideo) {

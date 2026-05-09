@@ -3,6 +3,7 @@ import { useCallback, useEffect } from 'react';
 import { type User as UserType } from '@aglit-ai/types';
 import { create } from 'zustand';
 
+import { rawApiCall } from '@/api/desktop-api';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 
@@ -64,21 +65,69 @@ export function useAuth(): UseAuthResult {
     const electronAPI = window.electronAPI as
       | { invoke?: (channel: string, request: any) => Promise<any> }
       | undefined;
-    if (!electronAPI?.invoke) {
-      throw new Error('Electron IPC invoke not available in this environment');
-    }
-    return electronAPI.invoke;
+    return electronAPI?.invoke ?? null;
   }, []);
+
+  const callAuthApi = useCallback(
+    async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
+      const invoke = resolveElectronInvoke();
+      if (invoke) {
+        return invoke('api', request) as Promise<T>;
+      }
+      return rawApiCall<T>(request);
+    },
+    [resolveElectronInvoke]
+  );
+
+  const openExternalUrl = useCallback(
+    async (url: string): Promise<void> => {
+      const invoke = resolveElectronInvoke();
+      if (invoke) {
+        await invoke('api', {
+          method: 'POST',
+          path: '/system/open-external',
+          body: { url },
+        });
+        return;
+      }
+
+      if (typeof window !== 'undefined') {
+        window.location.assign(url);
+      }
+    },
+    [resolveElectronInvoke]
+  );
+
+  const pollForAuthCompletion = useCallback(() => {
+    const checkForUser = async () => {
+      try {
+        const userResponse = await callAuthApi<{ user?: UserType | null }>({
+          method: 'GET',
+          path: '/oauth/user',
+        });
+        if (userResponse.user) {
+          setUser(userResponse.user);
+          setIsAuthResolved(true);
+          setIsSigningIn(false);
+          return;
+        }
+      } catch {
+        // No user found yet, continue polling.
+      }
+      setTimeout(checkForUser, 2000);
+    };
+
+    checkForUser();
+  }, [callAuthApi, setIsAuthResolved, setIsSigningIn, setUser]);
 
   const checkAuth = useCallback(async () => {
     try {
-      const invoke = resolveElectronInvoke();
-      const response = await invoke('api', {
+      const response = await callAuthApi<{ user?: UserType | null }>({
         method: 'GET',
         path: '/oauth/user',
       });
       if (response.user) {
-        setUser(response.user as UserType);
+        setUser(response.user);
       } else {
         setUser(null);
       }
@@ -88,287 +137,96 @@ export function useAuth(): UseAuthResult {
     } finally {
       setIsAuthResolved(true);
     }
-  }, [resolveElectronInvoke]);
+  }, [callAuthApi, setIsAuthResolved, setUser]);
+
+  const signInWithProvider = useCallback(
+    async (path: string, failureMessage: string) => {
+      try {
+        setIsSigningIn(true);
+
+        const response = await callAuthApi<{ authUrl?: string }>({
+          method: 'GET',
+          path,
+        });
+
+        if (!response.authUrl) {
+          throw new Error(failureMessage);
+        }
+
+        await openExternalUrl(response.authUrl);
+        pollForAuthCompletion();
+      } catch (error) {
+        console.error(failureMessage, error);
+        setIsSigningIn(false);
+        throw error;
+      }
+    },
+    [callAuthApi, openExternalUrl, pollForAuthCompletion, setIsSigningIn]
+  );
 
   const signIn = useCallback(async () => {
     try {
-      setIsSigningIn(true);
-
-      const invoke = resolveElectronInvoke();
-
-      // Get OAuth URL
-      const response = await invoke('api', {
-        method: 'GET',
-        path: '/oauth/google/auth-url',
-      });
-
-      if (!response.authUrl) {
-        throw new Error('Failed to get authorization URL');
-      }
-
-      // Open OAuth flow in default browser
-      await invoke('api', {
-        method: 'POST',
-        path: '/system/open-external',
-        body: { url: response.authUrl },
-      });
-
-      // Poll for authentication completion
-      const pollForAuthCompletion = () => {
-        const checkForUser = async () => {
-          try {
-            const pollInvoke = resolveElectronInvoke();
-            const userResponse = await pollInvoke('api', {
-              method: 'GET',
-              path: '/oauth/user',
-            });
-            if (userResponse.user) {
-              const user = userResponse.user as UserType;
-              setUser(user);
-              setIsAuthResolved(true);
-              setIsSigningIn(false);
-              return;
-            }
-          } catch {
-            // No user cookie found yet, continuing to poll
-          }
-
-          // Continue polling every 2 seconds for up to 2 minutes
-          setTimeout(checkForUser, 2000);
-        };
-
-        checkForUser();
-      };
-
-      pollForAuthCompletion();
+      await signInWithProvider('/oauth/google/auth-url', 'Failed to get authorization URL');
     } catch (error) {
       console.error('Sign in failed:', error);
       setIsSigningIn(false);
       throw error;
     }
-  }, [resolveElectronInvoke]);
+  }, [setIsSigningIn, signInWithProvider]);
 
   const signInWithApple = useCallback(async () => {
     try {
-      setIsSigningIn(true);
-
-      const invoke = resolveElectronInvoke();
-
-      // Get Apple OAuth URL
-      const response = await invoke('api', {
-        method: 'GET',
-        path: '/oauth/apple/auth-url',
-      });
-
-      if (!response.authUrl) {
-        throw new Error('Failed to get Apple authorization URL');
-      }
-
-      // Open Apple OAuth flow in default browser
-      // The web app will handle the callback and token exchange
-      await invoke('api', {
-        method: 'POST',
-        path: '/system/open-external',
-        body: { url: response.authUrl },
-      });
-
-      // Poll for authentication completion
-      // Apple Sign In goes through the web app, so we poll /oauth/user to check for the user
-      const pollForAuthCompletion = () => {
-        const checkForUser = async () => {
-          try {
-            const pollInvoke = resolveElectronInvoke();
-            const userResponse = await pollInvoke('api', {
-              method: 'GET',
-              path: '/oauth/user',
-            });
-            if (userResponse.user) {
-              const user = userResponse.user as UserType;
-              setUser(user);
-              setIsAuthResolved(true);
-              setIsSigningIn(false);
-              return;
-            }
-          } catch {
-            // No user found yet, continuing to poll for Apple Sign In
-          }
-
-          // Continue polling every 2 seconds for up to 2 minutes
-          setTimeout(checkForUser, 2000);
-        };
-
-        checkForUser();
-      };
-
-      pollForAuthCompletion();
+      await signInWithProvider(
+        '/oauth/apple/auth-url',
+        'Failed to get Apple authorization URL'
+      );
     } catch (error) {
       console.error('Apple Sign in failed:', error);
       setIsSigningIn(false);
       throw error;
     }
-  }, [resolveElectronInvoke]);
+  }, [setIsSigningIn, signInWithProvider]);
 
   const signInWithX = useCallback(async () => {
     try {
-      setIsSigningIn(true);
-
-      const invoke = resolveElectronInvoke();
-      const response = await invoke('api', {
-        method: 'GET',
-        path: '/oauth/x/auth-url',
-      });
-
-      if (!response.authUrl) {
-        throw new Error('Failed to get X authorization URL');
-      }
-
-      await invoke('api', {
-        method: 'POST',
-        path: '/system/open-external',
-        body: { url: response.authUrl },
-      });
-
-      const pollForAuthCompletion = () => {
-        const checkForUser = async () => {
-          try {
-            const pollInvoke = resolveElectronInvoke();
-            const userResponse = await pollInvoke('api', {
-              method: 'GET',
-              path: '/oauth/user',
-            });
-            if (userResponse.user) {
-              const user = userResponse.user as UserType;
-              setUser(user);
-              setIsAuthResolved(true);
-              setIsSigningIn(false);
-              return;
-            }
-          } catch {
-            // No user found yet, continue polling.
-          }
-          setTimeout(checkForUser, 2000);
-        };
-
-        checkForUser();
-      };
-
-      pollForAuthCompletion();
+      await signInWithProvider('/oauth/x/auth-url', 'Failed to get X authorization URL');
     } catch (error) {
       console.error('X Sign in failed:', error);
       setIsSigningIn(false);
       throw error;
     }
-  }, [resolveElectronInvoke]);
+  }, [setIsSigningIn, signInWithProvider]);
 
   const signInWithFacebook = useCallback(async () => {
     try {
-      setIsSigningIn(true);
-
-      const invoke = resolveElectronInvoke();
-      const response = await invoke('api', {
-        method: 'GET',
-        path: '/oauth/facebook/auth-url',
-      });
-
-      if (!response.authUrl) {
-        throw new Error('Failed to get Facebook authorization URL');
-      }
-
-      await invoke('api', {
-        method: 'POST',
-        path: '/system/open-external',
-        body: { url: response.authUrl },
-      });
-
-      const pollForAuthCompletion = () => {
-        const checkForUser = async () => {
-          try {
-            const pollInvoke = resolveElectronInvoke();
-            const userResponse = await pollInvoke('api', {
-              method: 'GET',
-              path: '/oauth/user',
-            });
-            if (userResponse.user) {
-              const user = userResponse.user as UserType;
-              setUser(user);
-              setIsAuthResolved(true);
-              setIsSigningIn(false);
-              return;
-            }
-          } catch {
-            // No user found yet, continue polling.
-          }
-          setTimeout(checkForUser, 2000);
-        };
-
-        checkForUser();
-      };
-
-      pollForAuthCompletion();
+      await signInWithProvider(
+        '/oauth/facebook/auth-url',
+        'Failed to get Facebook authorization URL'
+      );
     } catch (error) {
       console.error('Facebook Sign in failed:', error);
       setIsSigningIn(false);
       throw error;
     }
-  }, [resolveElectronInvoke]);
+  }, [setIsSigningIn, signInWithProvider]);
 
   const signInWithMicrosoft = useCallback(async () => {
     try {
-      setIsSigningIn(true);
-
-      const invoke = resolveElectronInvoke();
-      const response = await invoke('api', {
-        method: 'GET',
-        path: '/oauth/microsoft/auth-url',
-      });
-
-      if (!response.authUrl) {
-        throw new Error('Failed to get Microsoft authorization URL');
-      }
-
-      await invoke('api', {
-        method: 'POST',
-        path: '/system/open-external',
-        body: { url: response.authUrl },
-      });
-
-      const pollForAuthCompletion = () => {
-        const checkForUser = async () => {
-          try {
-            const pollInvoke = resolveElectronInvoke();
-            const userResponse = await pollInvoke('api', {
-              method: 'GET',
-              path: '/oauth/user',
-            });
-            if (userResponse.user) {
-              const user = userResponse.user as UserType;
-              setUser(user);
-              setIsAuthResolved(true);
-              setIsSigningIn(false);
-              return;
-            }
-          } catch {
-            // No user found yet, continue polling.
-          }
-          setTimeout(checkForUser, 2000);
-        };
-
-        checkForUser();
-      };
-
-      pollForAuthCompletion();
+      await signInWithProvider(
+        '/oauth/microsoft/auth-url',
+        'Failed to get Microsoft authorization URL'
+      );
     } catch (error) {
       console.error('Microsoft Sign in failed:', error);
       setIsSigningIn(false);
       throw error;
     }
-  }, [resolveElectronInvoke]);
+  }, [setIsSigningIn, signInWithProvider]);
 
   const signOut = useCallback(async () => {
     try {
       // Clear authentication via backend
-      const invoke = resolveElectronInvoke();
-      await invoke('api', {
+      await callAuthApi({
         method: 'POST',
         path: '/oauth/logout',
       });
@@ -390,10 +248,10 @@ export function useAuth(): UseAuthResult {
       clearSelectedWorkspaceState();
     }
   }, [
+    callAuthApi,
     clearActiveAccess,
     clearSelectedWorkspaceState,
     clearSubscriptionData,
-    resolveElectronInvoke,
   ]);
 
   // Check authentication status once on mount (deferred to not block initial render)

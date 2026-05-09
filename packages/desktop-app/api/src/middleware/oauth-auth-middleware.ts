@@ -5,7 +5,6 @@
  * Validates tokens, handles auto-refresh, and attaches user session to the request.
  */
 
-import { createHash } from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
@@ -17,8 +16,8 @@ import {
   createDesktopPublicApiClient,
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
-import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
-import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../routers/remote-access-public-auth.js';
+import { verifyRemoteWorkerEmailIdentity } from '../utils/remote-worker-identity';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../routers/remote-access-public-auth';
 
 /**
  * Extended request interface with authenticated user session
@@ -71,18 +70,10 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
         undefined;
 
       if (remoteUserEmail) {
-        const remoteUserToken =
-          typeof req.headers['x-aglit-user-token'] === 'string'
-            ? req.headers['x-aglit-user-token'].trim()
-            : undefined;
-        const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-          email: remoteUserEmail.toLowerCase(),
-          userId: null,
-          authMode: 'email',
-          userTokenHash: remoteUserToken
-            ? createHash('sha256').update(remoteUserToken, 'utf8').digest('base64url')
-            : null,
-        });
+        const workerIdentityVerification = verifyRemoteWorkerEmailIdentity(
+          req,
+          remoteUserEmail.toLowerCase()
+        );
         if (!workerIdentityVerification.ok) {
           const status =
             workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'

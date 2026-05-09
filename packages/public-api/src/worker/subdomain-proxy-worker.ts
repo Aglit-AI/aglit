@@ -63,6 +63,8 @@ const getDefaultDemoDomainRoot = (env: Env): string =>
 const getLocalPublicApiOrigin = (): string => 'http://localhost:8787';
 const getLocalDesktopViteOrigin = (): string => 'http://localhost:5174';
 const getHostedPublicApiOrigin = (): string => 'https://app.aglit.ai';
+const isLocalAppHost = (hostname: string, env: Env): boolean =>
+  env.ENVIRONMENT !== 'production' && hostname.trim().toLowerCase() === 'app.localhost';
 
 const getModelsProxyTunnelOrigin = (env: Env): string =>
   (env.MODELS_PROXY_TUNNEL_URL || DEFAULT_MODELS_PROXY_TUNNEL_URL).trim().replace(/\/+$/, '');
@@ -476,12 +478,34 @@ const isLocalViteAssetPath = (pathname: string): boolean => {
   );
 };
 
+const isLocalPublicApiPath = (pathname: string): boolean => {
+  return (
+    pathname.startsWith('/remote-access') ||
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/') ||
+    pathname === '/oauth' ||
+    pathname.startsWith('/oauth/') ||
+    pathname === '/users' ||
+    pathname.startsWith('/users/') ||
+    pathname === '/me' ||
+    pathname.startsWith('/me/') ||
+    pathname === '/companies' ||
+    pathname.startsWith('/companies/') ||
+    pathname === '/workspace-branding' ||
+    pathname.startsWith('/workspace-branding/') ||
+    pathname === '/session' ||
+    pathname.startsWith('/session/')
+  );
+};
+
 const buildDevelopmentProxyUrl = (url: URL): URL => {
   const proxyOrigin = isLocalViteAssetPath(url.pathname)
     ? getLocalDesktopViteOrigin()
-    : url.pathname.startsWith('/remote-access')
+    : isLocalPublicApiPath(url.pathname)
       ? getLocalPublicApiOrigin()
-      : getLocalPublicApiOrigin();
+      : getLocalDesktopViteOrigin();
   const proxyUrl = new URL(`${proxyOrigin}${url.pathname}`);
   proxyUrl.search = url.search;
   return proxyUrl;
@@ -683,6 +707,19 @@ app.all('*', async c => {
     referer: c.req.header('referer'),
     ip: c.req.header('cf-connecting-ip'),
   });
+
+  if (isLocalAppHost(hostname, c.env as Env)) {
+    const proxyUrl = buildDevelopmentProxyUrl(url);
+    logEvent(c, 'LOCAL_APP_HOST_PROXY', {
+      hostname,
+      proxyUrl: proxyUrl.toString(),
+      path: url.pathname,
+      query: url.search,
+    });
+
+    const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+    return fetch(proxiedRequest);
+  }
 
   const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname, c.env as Env);
   const workspaceRoutingEntry = resolveGeneratedWorkspaceRoutingEntryByVanitySubdomain(

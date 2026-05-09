@@ -1,4 +1,4 @@
-import { redactDatadogTag } from './datadog-redaction.js';
+import { redactDatadogTag } from './datadog-redaction';
 export type DatadogMetricType = 'count' | 'gauge' | 'rate' | 'distribution';
 
 export interface DatadogMetricInput {

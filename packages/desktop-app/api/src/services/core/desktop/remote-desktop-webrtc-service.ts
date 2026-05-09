@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { singleton } from 'tsyringe';
 
-import { PathManager } from '../../../utils/path-manager.js';
+import { PathManager } from '../../../utils/path-manager';
 
 type WebRtcRole = 'host' | 'viewer';
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
