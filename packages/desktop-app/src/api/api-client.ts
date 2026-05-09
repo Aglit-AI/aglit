@@ -140,7 +140,16 @@ class ApiClient {
       }
     };
     const scopedAgentId =
-      extractAgentIdFromPath(requestPath) || sanitizeToken(new URLSearchParams(window.location.search).get('agentId')) || 'root-agent';
+      extractAgentIdFromPath(requestPath) ||
+      (() => {
+        const value = new URLSearchParams(window.location.search).get('agentId');
+        if (typeof value !== 'string') {
+          return null;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      })() ||
+      'root-agent';
     const extractWorkspaceContextFromPath = (
       candidatePath?: string
     ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {
@@ -398,10 +407,9 @@ class ApiClient {
       this.hostSessionHydrationPromise = (async () => {
         try {
           const payload = await this.publicApiClient.invoke('/me/session-transfer', {}, {
-            resolveHeaders: ({ headers }) => ({
-              ...headers,
+            headers: {
               ...getRemoteUserAuthHeaders(),
-            }),
+            },
           });
           const sessionId =
             typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0

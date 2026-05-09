@@ -39,6 +39,7 @@ interface InteractiveTerminalProps {
   showKeyboardPanel?: boolean;
   hideHeaderTitle?: boolean;
   forceTextInputBridge?: boolean;
+  mobileEmbedMode?: boolean;
 }
 
 export const InteractiveTerminal = memo(function InteractiveTerminal({
@@ -63,6 +64,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   showKeyboardPanel = false,
   hideHeaderTitle = false,
   forceTextInputBridge = false,
+  mobileEmbedMode = false,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -161,10 +163,12 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
       return base;
     }
     if (!showWrapper) {
-      return `${base} flex h-full min-h-[300px] flex-col`;
+      return mobileEmbedMode
+        ? 'overflow-hidden flex h-full min-h-0 flex-col border-x-0 border-b-0 border-t border-slate-800/60 bg-black'
+        : `${base} flex h-full min-h-0 flex-col`;
     }
     return `${base} min-h-[220px] h-full max-h-[400px]`;
-  }, [inline, showWrapper]);
+  }, [inline, mobileEmbedMode, showWrapper]);
 
   const placeholderClasses = inline
     ? 'flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400'
@@ -185,7 +189,9 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
       {shouldShowHeader && (
         <div
           className={`flex items-center justify-between gap-3 ${
-            transparentHeader
+            mobileEmbedMode
+              ? 'sticky top-0 z-20 border-b border-slate-800/80 bg-black/95 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
+              : transparentHeader
               ? 'sticky top-0 z-20 bg-slate-950/70 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
               : ''
           }`}
@@ -218,6 +224,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
                 onSendInput={terminalState.sendInput}
                 quickActions={!inline || !showWrapper}
                 forceTextInputBridge={forceTextInputBridge}
+                mobileLayout={mobileEmbedMode}
               />
             ) : null}
             {showControls ? (

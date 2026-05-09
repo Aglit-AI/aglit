@@ -483,18 +483,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
-  /api/users/me/session-transfer:
-    get:
-      operationId: get_api_users_me_session_transfer
-      summary: GET /api/users/me/session-transfer
-      description: Schema entry for GET /api/users/me/session-transfer.
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublicApiSessionTransferResponse"
   /api/users/me/desktop/releases/{platform}:
     get:
       operationId: get_api_users_me_desktop_releases_platform

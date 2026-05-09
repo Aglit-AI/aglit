@@ -17,6 +17,7 @@ type TerminalKeyboardPanelProps = {
   onSendInput: (data: string) => void;
   quickActions?: boolean;
   forceTextInputBridge?: boolean;
+  mobileLayout?: boolean;
 };
 
 const QUICK_ACTIONS = [
@@ -31,6 +32,7 @@ export function TerminalKeyboardPanel({
   onSendInput,
   quickActions = false,
   forceTextInputBridge = false,
+  mobileLayout = false,
 }: TerminalKeyboardPanelProps) {
   const { t } = useTypedTranslation();
   const [showTypePanel, setShowTypePanel] = useState(false);
@@ -135,13 +137,17 @@ export function TerminalKeyboardPanel({
   return (
     <div className="relative flex items-center gap-2">
       {quickActions ? (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className={mobileLayout ? 'flex w-full flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-1.5'}>
           {QUICK_ACTIONS.map(action => (
             <button
               key={action.id}
               type="button"
               onClick={() => onSendInput(action.input)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800"
+              className={
+                mobileLayout
+                  ? 'inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-100 transition hover:bg-slate-800'
+                  : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
+              }
               title={`${action.label} ${action.secondaryLabel}`}
             >
               <span>{action.label}</span>
@@ -149,7 +155,10 @@ export function TerminalKeyboardPanel({
             </button>
           ))}
           {showMobileInputBridge ? (
-            <form onSubmit={handleMobileInputSubmit} className="flex items-center gap-1.5">
+            <form
+              onSubmit={handleMobileInputSubmit}
+              className={mobileLayout ? 'flex min-w-0 flex-1 items-center gap-2' : 'flex items-center gap-1.5'}
+            >
               <input
                 type="text"
                 value={mobileInputValue}
@@ -158,7 +167,11 @@ export function TerminalKeyboardPanel({
                 autoCorrect="off"
                 spellCheck={false}
                 enterKeyHint="send"
-                className="min-w-[7rem] rounded-md border border-slate-600/70 bg-slate-950/90 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500"
+                className={
+                  mobileLayout
+                    ? 'min-w-0 flex-1 rounded-xl border border-slate-600/70 bg-slate-950/95 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500'
+                    : 'min-w-[7rem] rounded-md border border-slate-600/70 bg-slate-950/90 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500'
+                }
                 placeholder="Type"
               />
             </form>
