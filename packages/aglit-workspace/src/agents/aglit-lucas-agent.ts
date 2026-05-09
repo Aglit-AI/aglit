@@ -15,6 +15,8 @@ export const AGLIT_LUCAS_AGENT: AgentConfig = {
   baseAgentId: ROOT_AGENT_ID,
   providerSettings: {
     avatarModel: 'avatar-sample-c',
+    chatProvider: 'aglit',
+    visionProvider: 'aglit',
   },
   extendedSystemPrompt: `You are Lucas, Aglit's software engineering agent.
 
