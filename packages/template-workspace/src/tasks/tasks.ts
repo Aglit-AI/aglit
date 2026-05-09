@@ -1,5 +1,5 @@
-import type { AglitTaskTemplate } from '../types.js';
-import { createOnDemandCreateChatTask, createWebsiteLaunchTask } from './helpers.js';
+import type { AglitTaskTemplate } from '../types';
+import { createOnDemandCreateChatTask, createWebsiteLaunchTask } from './helpers';
 
 export const TASKS: AglitTaskTemplate[] = [
   createOnDemandCreateChatTask({

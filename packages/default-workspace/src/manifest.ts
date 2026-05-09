@@ -1,14 +1,14 @@
 import { DEFAULT_BROWSER_PROFILE_IDS, MANAGED_BROWSER_PROFILE_DEFINITIONS } from '@aglit-ai/types';
 
-import { GIZMO_AGENT } from './agents/gizmo.js';
+import { GIZMO_AGENT } from './agents/gizmo';
 import {
   MYRA_PERSONALIZATION_AGENT,
   MYRA_PERSONALIZATION_PROFILES,
-} from './agents/myra-personalization.js';
-import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-agent.js';
-import { DEFAULT_WORKSPACE_TASKS } from './tasks/index.js';
-import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools.js';
-import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools.js';
+} from './agents/myra-personalization';
+import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-agent';
+import { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
+import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools';
+import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
 type ResourceWithId = {
   id: string;

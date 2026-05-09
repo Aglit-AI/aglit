@@ -7,7 +7,7 @@ import {
   closeTrackedTabs,
   invokeCustomTool,
   trackTabId,
-} from '../shared/genai-e2e-helpers.js';
+} from '../shared/genai-e2e-helpers';
 
 const harness = new TestHarness();
 const GROK_TOOL_ID = 'custom_web_grok';

@@ -1,4 +1,4 @@
-import { MYRA_PERSONALIZATION_AGENT_ID } from '../agents/myra-personalization.js';
+import { MYRA_PERSONALIZATION_AGENT_ID } from '../agents/myra-personalization';
 
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 

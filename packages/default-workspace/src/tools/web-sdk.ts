@@ -1,1 +1,1 @@
-export * from './web-sdk/index.js';
+export * from './web-sdk/index';

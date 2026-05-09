@@ -1,5 +1,5 @@
 import { DEFAULT_BROWSER_APP_BUNDLE_IDS, type DesktopAppProfile } from '@aglit-ai/types';
-import { TEMPLATE_PROFILE_IDS } from './profile-ids.js';
+import { TEMPLATE_PROFILE_IDS } from './profile-ids';
 
 const TIMESTAMP = '2026-02-27T00:00:00.000Z';
 

@@ -1,4 +1,4 @@
-import { AGLIT_AGLIT_PACKAGE } from './manifest.js';
+import { AGLIT_AGLIT_PACKAGE } from './manifest';
 
 export interface AglitAglitExample {
   slug: string;

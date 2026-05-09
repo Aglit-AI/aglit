@@ -1,1 +1,1 @@
-export * from './aglit-tasks.js';
+export * from './aglit-tasks';

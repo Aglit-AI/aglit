@@ -1,4 +1,4 @@
-import type { AglitTaskTemplate } from '../types.js';
+import type { AglitTaskTemplate } from '../types';
 
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 const EMAIL_RESPONSE_INSTRUCTIONS = `\n\nEmail response rule:\n- If you send an email as part of the task, include a short note that the recipient can use the Aglit link in the email reply to interact with the live computer for manual steps such as login.`;

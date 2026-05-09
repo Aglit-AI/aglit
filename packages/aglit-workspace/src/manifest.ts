@@ -1,15 +1,15 @@
 import type { AglitRepoPackageManifest } from '@aglit-ai/template-workspace';
-import { AGLIT_AGLE_AGENT, AGLIT_LUCAS_AGENT } from './agents/index.js';
-import { AGLIT_AGLIT_CONVENTIONS } from './conventions/index.js';
+import { AGLIT_AGLE_AGENT, AGLIT_LUCAS_AGENT } from './agents/index';
+import { AGLIT_AGLIT_CONVENTIONS } from './conventions/index';
 import {
   AGLIT_BROWSER_PROFILES,
   AGLIT_CONTAINER_PROFILES,
   AGLIT_DESKTOP_APP_PROFILES,
-} from './profiles/index.js';
-import { AGLIT_TASKS } from './tasks/index.js';
-import { AGLIT_CUSTOM_TOOLS } from './tools/index.js';
-import { AGLIT_WIDGETS } from './widgets/index.js';
-import { AGLIT_AGENT_OVERRIDES } from './agent-overrides.js';
+} from './profiles/index';
+import { AGLIT_TASKS } from './tasks/index';
+import { AGLIT_CUSTOM_TOOLS } from './tools/index';
+import { AGLIT_WIDGETS } from './widgets/index';
+import { AGLIT_AGENT_OVERRIDES } from './agent-overrides';
 
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'aglit-workspace',

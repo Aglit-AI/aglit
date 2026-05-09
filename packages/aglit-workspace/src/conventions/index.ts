@@ -1,1 +1,1 @@
-export * from './aglit-conventions.js';
+export * from './aglit-conventions';

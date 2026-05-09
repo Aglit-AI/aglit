@@ -18,7 +18,7 @@ import {
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
   MANAGED_TERMINAL_PROFILE_DEFINITIONS,
 } from '@aglit-ai/types';
-import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-benchmark-prompts.js';
+import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-benchmark-prompts';
 
 const BASE_SYSTEM_PROMPT = `You are Lucas, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 

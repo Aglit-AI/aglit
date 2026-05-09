@@ -1,1 +1,1 @@
-export * from './custom-tools.js';
+export * from './custom-tools';

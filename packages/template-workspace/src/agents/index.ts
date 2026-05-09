@@ -1,3 +1,3 @@
-export * from './cloudflare-security-agent.js';
-export * from './reddit-moderation-agent.js';
-export * from './agent.js';
+export * from './cloudflare-security-agent';
+export * from './reddit-moderation-agent';
+export * from './agent';

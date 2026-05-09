@@ -12,7 +12,7 @@ import AdmZip from 'adm-zip';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentConfig, PublishableAgentInfo } from '@aglit-ai/types';
-import type { DefaultWorkspaceAgent } from './index.js';
+import type { DefaultWorkspaceAgent } from './index';
 
 export interface AgentArchiveMetadata {
   generatedAt: string;

@@ -1,5 +1,5 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
-import { AGLIT_PROFILE_IDS } from '../profiles/aglit-profiles.js';
+import { AGLIT_PROFILE_IDS } from '../profiles/aglit-profiles';
 
 const REDDIT_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_browser', 'p1_terminal', 'p1_file'];
 

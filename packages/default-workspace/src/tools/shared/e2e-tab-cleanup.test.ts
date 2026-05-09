@@ -4,7 +4,7 @@ import {
   cleanupTrackedBrowserTabs,
   createBrowserTabCleanupTracker,
   trackBrowserResult,
-} from './e2e-tab-cleanup.js';
+} from './e2e-tab-cleanup';
 
 describe('e2e-tab-cleanup', () => {
   it('tracks nested windowId/tabId pairs from tool metadata', () => {

@@ -1,1 +1,1 @@
-export * from './conventions.js';
+export * from './conventions';

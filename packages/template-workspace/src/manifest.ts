@@ -1,10 +1,10 @@
-import { SPECIAL_RISK_AGENTS } from './agents/index.js';
-import { TEMPLATE_CLOUDFLARE_SECURITY_AGENT } from './agents/cloudflare-security-agent.js';
-import { CONVENTIONS } from './conventions/index.js';
-import { BROWSER_PROFILES, CONTAINER_PROFILES, DESKTOP_APP_PROFILES } from './profiles/index.js';
-import { TASKS } from './tasks/index.js';
-import { CUSTOM_TOOLS } from './tools/index.js';
-import type { AglitRepoPackageManifest } from './types.js';
+import { SPECIAL_RISK_AGENTS } from './agents/index';
+import { TEMPLATE_CLOUDFLARE_SECURITY_AGENT } from './agents/cloudflare-security-agent';
+import { CONVENTIONS } from './conventions/index';
+import { BROWSER_PROFILES, CONTAINER_PROFILES, DESKTOP_APP_PROFILES } from './profiles/index';
+import { TASKS } from './tasks/index';
+import { CUSTOM_TOOLS } from './tools/index';
+import type { AglitRepoPackageManifest } from './types';
 
 export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
   slug: 'template-workspace',

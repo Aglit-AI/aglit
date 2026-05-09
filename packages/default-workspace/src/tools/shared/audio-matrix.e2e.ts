@@ -9,7 +9,7 @@ import {
   closeTrackedTabs,
   invokeCustomTool,
   trackTabId,
-} from './genai-e2e-helpers.js';
+} from './genai-e2e-helpers';
 
 type Provider = 'suno' | 'gemini' | 'grok';
 

@@ -7,7 +7,7 @@
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node ../../scripts/build/fix-esm-imports.js",
     "watch": "tsc --watch --preserveWatchOutput",
     "type-check": "tsc --noEmit",
     "validate:configs": "node --experimental-strip-types scripts/validate-configs.ts",

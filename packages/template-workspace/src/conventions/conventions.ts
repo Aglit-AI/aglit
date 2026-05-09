@@ -1,4 +1,4 @@
-import type { AglitRepoConventions } from '../types.js';
+import type { AglitRepoConventions } from '../types';
 
 export const CONVENTIONS: AglitRepoConventions = {
   packageSlug: 'template-workspace',

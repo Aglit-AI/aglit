@@ -1,1 +1,1 @@
-export * from './myra-personalization-tasks.js';
+export * from './myra-personalization-tasks';

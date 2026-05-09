@@ -1,1 +1,1 @@
-export * from './aglit-profiles.js';
+export * from './aglit-profiles';

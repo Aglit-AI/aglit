@@ -1,2 +1,2 @@
-export * from './helpers.js';
-export * from './tasks.js';
+export * from './helpers';
+export * from './tasks';

@@ -12,7 +12,7 @@ import {
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
   MANAGED_TERMINAL_PROFILE_DEFINITIONS,
 } from '@aglit-ai/types';
-import { ROOT_AGENT_FILLER_PHRASES } from './root-agent.js';
+import { ROOT_AGENT_FILLER_PHRASES } from './root-agent';
 
 export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 export const MYRA_LINKED_GLOBAL_SKILL_IDS = [

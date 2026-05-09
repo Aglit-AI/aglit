@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MYRA_PERSONALIZATION_AGENT } from './myra-personalization.js';
+import { MYRA_PERSONALIZATION_AGENT } from './myra-personalization';
 
 const prompt = MYRA_PERSONALIZATION_AGENT.systemPrompt ?? '';
 
@@ -87,7 +87,8 @@ test('Myra includes context for the random art style custom tool', () => {
 });
 
 test('Myra Spotify context allows most-played listing action', () => {
-  const spotifyContext = MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.custom_spotify;
+  const spotifyContext =
+    MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.custom_spotify;
   const actions = spotifyContext?.allowedActions ?? [];
   assert.ok(spotifyContext);
   assert.ok(actions.includes('list_most_played_songs'));

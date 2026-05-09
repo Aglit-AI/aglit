@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { TestHarness } from '@aglit-ai/testing';
-import { assertStandardIds, invokeCustomTool, trackTabId } from '../shared/genai-e2e-helpers.js';
+import { assertStandardIds, invokeCustomTool, trackTabId } from '../shared/genai-e2e-helpers';
 
 const harness = new TestHarness();
 const TOOL_ID = 'custom_web_suno';

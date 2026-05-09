@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { GIZMO_AGENT } from './gizmo.js';
-import { DEFAULT_WORKSPACE_PACKAGE } from '../manifest.js';
+import { GIZMO_AGENT } from './gizmo';
+import { DEFAULT_WORKSPACE_PACKAGE } from '../manifest';
 
 const prompt = GIZMO_AGENT.systemPrompt ?? '';
 const gizmoTools = new Set<string>((GIZMO_AGENT.toolIds ?? []) as string[]);

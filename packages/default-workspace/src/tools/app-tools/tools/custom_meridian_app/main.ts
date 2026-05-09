@@ -22,19 +22,19 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
-import { runViewAction } from './actions/view.js';
-import { runOpenAction } from './actions/open.js';
-import { runAskMeridianAction } from './actions/ask-meridian.js';
-import { runSendMessageAction } from './actions/send-message.js';
-import { runClickAction } from './actions/click.js';
-import { runTypeAction } from './actions/type.js';
-import { runExportCsvAction } from './actions/export-csv.js';
-import { runGetChatHistoryAction } from './actions/get-chat-history.js';
-import { runNewWindowAction } from './actions/new-window.js';
+import { runViewAction } from './actions/view';
+import { runOpenAction } from './actions/open';
+import { runAskMeridianAction } from './actions/ask-meridian';
+import { runSendMessageAction } from './actions/send-message';
+import { runClickAction } from './actions/click';
+import { runTypeAction } from './actions/type';
+import { runExportCsvAction } from './actions/export-csv';
+import { runGetChatHistoryAction } from './actions/get-chat-history';
+import { runNewWindowAction } from './actions/new-window';
 import {
   captureMeridianProofWithDesktopFallback as captureMeridianProofWithDesktopFallbackHelper,
   describeMeridianProofSource as describeMeridianProofSourceHelper,
-} from './proof.js';
+} from './proof';
 
 type MeridianAppAction =
   | 'view'

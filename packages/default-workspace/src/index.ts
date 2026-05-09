@@ -19,14 +19,14 @@ export {
   BASE_SYSTEM_PROMPT,
   OSWORLD_BENCHMARK_PROMPTS,
   OSWORLD_STATS,
-} from './agents/root-agent.js';
+} from './agents/root-agent';
 export {
   MYRA_PERSONALIZATION_AGENT,
   MYRA_PERSONALIZATION_AGENT_ID,
   MYRA_LINKED_GLOBAL_SKILL_IDS,
   MYRA_PERSONALIZATION_PROFILES,
-} from './agents/myra-personalization.js';
-export { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo.js';
+} from './agents/myra-personalization';
+export { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
 export {
   DEFAULT_WORKSPACE_TASKS,
   MYRA_PERSONALIZATION_REFRESH_TASK_ID,
@@ -40,8 +40,8 @@ export {
   MYRA_DAILY_GLINT_TASK_NAME,
   MYRA_DAILY_GLINT_TASK_DESCRIPTION,
   MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE,
-} from './tasks/index.js';
-export { DEFAULT_WORKSPACE_PACKAGE } from './manifest.js';
+} from './tasks/index';
+export { DEFAULT_WORKSPACE_PACKAGE } from './manifest';
 
 // Re-export the agent archive builder and utilities
 export {
@@ -56,26 +56,26 @@ export {
   type AgentArchiveMetadata,
   type AgentArchiveInput,
   type DefaultsArchiveInput,
-} from './archive-builder.js';
+} from './archive-builder';
 
 // Export list of all default workspace agents
 import type { AgentConfig, AgentScenario } from '@aglit-ai/types';
-import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools.js';
+import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools';
 import {
   ROOT_PUBLISHED_AGENT,
   ROOT_PUBLISHED_SCENARIOS,
   ROOT_PUBLISHED_AGENT_ID,
   ROOT_AGENT_PROFILES,
-} from './agents/root-agent.js';
+} from './agents/root-agent';
 import {
   MYRA_PERSONALIZATION_AGENT,
   MYRA_PERSONALIZATION_AGENT_ID,
   MYRA_PERSONALIZATION_PROFILES,
-} from './agents/myra-personalization.js';
-import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo.js';
-import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools.js';
+} from './agents/myra-personalization';
+import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
+import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
-export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools.js';
+export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools';
 
 type ProfileSecuritySettings = {
   allowedOrigins?: string[];

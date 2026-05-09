@@ -1,5 +1,5 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
-import { TEMPLATE_PROFILE_IDS } from '../profiles/profile-ids.js';
+import { TEMPLATE_PROFILE_IDS } from '../profiles/profile-ids';
 
 const CLOUDFLARE_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_browser', 'p1_terminal', 'p1_file'];
 
