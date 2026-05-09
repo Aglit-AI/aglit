@@ -1,4 +1,10 @@
 import { Platform } from 'react-native';
+import {
+  getLocalPublicApiOrigin,
+  LOCAL_APP_HOSTNAME,
+  LOCAL_PUBLIC_API_PORT,
+  REMOTE_ACCESS_SESSION_SYNC_PATH,
+} from '@aglit-ai/types';
 
 const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {
@@ -92,7 +98,11 @@ const forceLocalhostForAndroidDev = (value: string): string => {
   return value;
 };
 
-const RAW_API_BASE_URL = resolvePlatformEnv('API_BASE_URL', 'https://app.aglit.ai/api');
+const DEFAULT_LOCAL_PUBLIC_API_BASE_URL = `${getLocalPublicApiOrigin('127.0.0.1')}/api`;
+const RAW_API_BASE_URL = resolvePlatformEnv(
+  'API_BASE_URL',
+  __DEV__ ? DEFAULT_LOCAL_PUBLIC_API_BASE_URL : 'https://app.aglit.ai/api'
+);
 const RAW_REMOTE_ACCESS_API_URL = resolvePlatformEnv('REMOTE_ACCESS_API_URL') || undefined;
 
 let resolvedApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
@@ -116,6 +126,9 @@ resolvedAppHostUrl = stripTrailingSlashes(resolvedAppHostUrl);
 export const API_BASE_URL = resolvedApiBaseUrl;
 export const APP_HOST_URL = resolvedAppHostUrl;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
+export const REMOTE_ACCESS_SESSION_SYNC_ENDPOINT = REMOTE_ACCESS_SESSION_SYNC_PATH;
+export const LOCAL_PUBLIC_API_DEFAULT_PORT = LOCAL_PUBLIC_API_PORT;
+export const LOCAL_APP_DEFAULT_HOSTNAME = LOCAL_APP_HOSTNAME;
 const resolvePublicApiOrigin = (apiBaseUrl: string, appHostUrl: string): string => {
   try {
     return new URL(apiBaseUrl).origin.replace(/\/+$/, '');

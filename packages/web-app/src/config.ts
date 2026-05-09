@@ -1,3 +1,5 @@
+import { isLocalAppHostname, isLoopbackHostname } from '@aglit-ai/types';
+
 const apiBaseEnv =
   typeof import.meta !== 'undefined'
     ? (import.meta.env?.VITE_PUBLIC_API_BASE_URL ?? '').trim()
@@ -15,7 +17,7 @@ const chatBaseEnv =
  */
 /** Check if the hostname is a local development address */
 const isLocalDevHost = (hostname: string): boolean =>
-  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+  isLoopbackHostname(hostname) || isLocalAppHostname(hostname);
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();

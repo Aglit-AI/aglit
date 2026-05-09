@@ -6,6 +6,12 @@
  */
 
 import { SubdomainRegistration } from '@aglit-ai/types';
+import {
+  getLocalAppViteOrigin,
+  getLocalDesktopViteOrigin,
+  getLocalPublicApiOrigin,
+  isLocalAppHostname,
+} from '@aglit-ai/types';
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
@@ -60,11 +66,9 @@ const VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS = new Set([
 const getDefaultDemoDomainRoot = (env: Env): string =>
   env.ENVIRONMENT === 'production' ? 'aglit.ai' : 'localhost';
 
-const getLocalPublicApiOrigin = (): string => 'http://localhost:8787';
-const getLocalDesktopViteOrigin = (): string => 'http://localhost:5174';
 const getHostedPublicApiOrigin = (): string => 'https://app.aglit.ai';
 const isLocalAppHost = (hostname: string, env: Env): boolean =>
-  env.ENVIRONMENT !== 'production' && hostname.trim().toLowerCase() === 'app.localhost';
+  env.ENVIRONMENT !== 'production' && isLocalAppHostname(hostname);
 
 const getModelsProxyTunnelOrigin = (env: Env): string =>
   (env.MODELS_PROXY_TUNNEL_URL || DEFAULT_MODELS_PROXY_TUNNEL_URL).trim().replace(/\/+$/, '');
@@ -500,12 +504,16 @@ const isLocalPublicApiPath = (pathname: string): boolean => {
   );
 };
 
-const buildDevelopmentProxyUrl = (url: URL): URL => {
-  const proxyOrigin = isLocalViteAssetPath(url.pathname)
-    ? getLocalDesktopViteOrigin()
-    : isLocalPublicApiPath(url.pathname)
-      ? getLocalPublicApiOrigin()
-      : getLocalDesktopViteOrigin();
+const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
+  const isLocalAppRequest = isLocalAppHost(url.hostname, env);
+  const defaultViteOrigin = isLocalAppRequest
+    ? getLocalAppViteOrigin()
+    : getLocalDesktopViteOrigin();
+  const proxyOrigin = isLocalPublicApiPath(url.pathname)
+    ? getLocalPublicApiOrigin()
+    : isLocalViteAssetPath(url.pathname)
+      ? defaultViteOrigin
+      : defaultViteOrigin;
   const proxyUrl = new URL(`${proxyOrigin}${url.pathname}`);
   proxyUrl.search = url.search;
   return proxyUrl;
@@ -709,7 +717,7 @@ app.all('*', async c => {
   });
 
   if (isLocalAppHost(hostname, c.env as Env)) {
-    const proxyUrl = buildDevelopmentProxyUrl(url);
+    const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
     logEvent(c, 'LOCAL_APP_HOST_PROXY', {
       hostname,
       proxyUrl: proxyUrl.toString(),
@@ -769,7 +777,7 @@ app.all('*', async c => {
     (c.env as Env).ENVIRONMENT !== 'production' &&
     (isLocalViteAssetPath(url.pathname) || url.pathname.startsWith('/remote-access'))
   ) {
-    const proxyUrl = buildDevelopmentProxyUrl(url);
+    const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
     logEvent(c, 'DEV_PROXY', {
       hostname,
       subdomainHash,

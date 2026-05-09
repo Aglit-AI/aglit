@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { ChartColumn, Link2, Loader2, X } from 'lucide-react';
 
 import { APP_CHAT_BASE_URL } from '../../config';
 import {
-  fetchRemoteSessionJson,
+  invokeRemoteRuntime,
   isRemoteSessionSetupRequiredError,
 } from '../../utils/remoteSessionApi';
 import { MarkdownRenderer } from '../MarkdownRenderer';
@@ -584,14 +585,15 @@ export function HomeWidgetsSection({ enabled }: { enabled: boolean }) {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetchRemoteSessionJson<HomeWidgetsResponse>(
-        `/remote-access/api/system/package-resources/home-widgets?agentId=${encodeURIComponent(
-          ROOT_AGENT_ID
-        )}`,
-        {
-          method: 'GET',
-        }
-      );
+      const response = await invokeRemoteRuntime<
+        typeof RuntimeApiEndpoint.LIST_WORKSPACE_HOME_WIDGETS,
+        HomeWidgetsResponse
+      >(RuntimeApiEndpoint.LIST_WORKSPACE_HOME_WIDGETS, {
+        input: {},
+        query: {
+          agentId: ROOT_AGENT_ID,
+        },
+      });
       if (!response?.success) {
         throw new Error(t('home.widgets.loadError'));
       }

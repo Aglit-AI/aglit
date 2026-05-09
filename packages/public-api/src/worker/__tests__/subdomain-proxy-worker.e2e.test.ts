@@ -272,7 +272,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('http://localhost:5174/');
+    expect((request as Request).url).toBe('http://localhost:6173/');
   });
 
   it('routes app.localhost remote-access requests to the local public api in development', async () => {

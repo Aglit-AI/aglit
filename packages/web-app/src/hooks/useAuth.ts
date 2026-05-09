@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
+import {
+  getLocalAppPublicOrigin,
+  isLocalAppHostname as isSharedLocalAppHostname,
+  isLoopbackHostname,
+} from '@aglit-ai/types';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
@@ -177,12 +182,10 @@ const resolveRedirectBase = (): string => {
   }
 
   if (
-    window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1' ||
-    window.location.hostname === '0.0.0.0' ||
-    window.location.hostname === 'app.localhost'
+    isLoopbackHostname(window.location.hostname) ||
+    isSharedLocalAppHostname(window.location.hostname)
   ) {
-    return 'http://app.localhost:6173';
+    return getLocalAppPublicOrigin();
   }
 
   return DEFAULT_REDIRECT_BASE;
@@ -209,10 +212,7 @@ type HostSessionPayload = {
   accessTokenExpiresAt?: string | null;
 };
 
-const isLocalAppHostname = (hostname: string): boolean => hostname === 'app.localhost';
-
-const isLoopbackHostname = (hostname: string): boolean =>
-  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+const isLocalAppHostname = (hostname: string): boolean => isSharedLocalAppHostname(hostname);
 
 export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   if (typeof window === 'undefined') {

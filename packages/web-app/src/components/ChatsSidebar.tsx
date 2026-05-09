@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types';
 
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
@@ -11,10 +12,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
 import { useTypedTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
-import {
-  fetchRemoteSessionJson,
-  isRemoteSessionSetupRequiredError,
-} from '../utils/remoteSessionApi';
+import { invokeRemoteRuntime, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { AnywhereAccessHint } from './AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
@@ -160,11 +158,18 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       }
 
       try {
-        const data = await fetchRemoteSessionJson<{
-          success?: boolean;
-          conversations?: components['schemas']['RemoteConversationSummary'][];
-          totalCount?: number;
-        }>(`/remote-access/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
+        const data = await invokeRemoteRuntime<
+          typeof RuntimeApiEndpoint.LIST_CHATS,
+          {
+            success?: boolean;
+            conversations?: components['schemas']['RemoteConversationSummary'][];
+            totalCount?: number;
+          }
+        >(RuntimeApiEndpoint.LIST_CHATS, {
+          input: {
+            limit: effectiveLimit,
+          },
+        });
 
         if (data.success === false) {
           if (!incremental) {

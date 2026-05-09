@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
 import { decryptPayload, isEncryptedEnvelope } from '../utils/requestEncryption';
@@ -32,6 +33,7 @@ export type SSEConnectionState = 'disconnected' | 'connecting' | 'connected' | '
 
 const MIN_RETRY_DELAY_MS = 10000;
 const MAX_RETRY_DELAY_MS = 30000;
+const remoteRuntimeClient = createRuntimeApiClient({ context: 'remote' });
 
 interface UseActiveSessionsStreamOptions {
   agentId?: string | null;
@@ -101,8 +103,14 @@ export function useActiveSessionsStream(
         params.set('agentId', agentId.trim());
       }
       const query = params.toString();
-      const pathWithQuery = `/remote-access/api/chats/active${query ? `?${query}` : ''}`;
-      const url = `${baseUrl}${pathWithQuery}`;
+      const url = remoteRuntimeClient.url(
+        RuntimeApiEndpoint.ACTIVE_CHATS_STREAM,
+        {},
+        {
+          baseUrl,
+          query: query ? { agentId: agentId?.trim() } : undefined,
+        }
+      );
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();
       if (!remoteSessionId || !remoteSessionToken) {

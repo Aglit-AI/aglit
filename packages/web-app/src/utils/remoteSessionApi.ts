@@ -5,6 +5,11 @@ import {
   withRemoteSessionDecryption,
   withRemoteSessionEncryption,
 } from '@aglit-ai/public-api-client';
+import {
+  createRuntimeApiClient,
+  type RuntimeApiEndpointType,
+  type RuntimeApi,
+} from '@aglit-ai/types';
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from './requestSigning';
 import {
@@ -17,6 +22,15 @@ import {
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
+export const webRemoteRuntimeClient = createRuntimeApiClient({
+  context: 'remote',
+  async transport(preparedRequest) {
+    return fetchRemoteSessionJson(preparedRequest.path, {
+      method: preparedRequest.method,
+      body: preparedRequest.body,
+    });
+  },
+});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -281,4 +295,19 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   }
 
   return parsedBody as TResponse;
+}
+
+export async function invokeRemoteRuntime<
+  TEndpoint extends RuntimeApiEndpointType,
+  TResponse = RuntimeApi.RuntimeApiOutput<TEndpoint>,
+>(
+  endpoint: TEndpoint,
+  options: {
+    input: RuntimeApi.RuntimeApiInput<TEndpoint>;
+    query?: RuntimeApi.RuntimeApiQueryParams;
+  }
+): Promise<TResponse> {
+  return webRemoteRuntimeClient.execute(endpoint, options.input, {
+    query: options.query,
+  }) as Promise<TResponse>;
 }

@@ -194,6 +194,7 @@ export * from './aglit-widget-types';
 export * from './home-personalization';
 export * from './personalization-inspirations';
 export * from './workspace-orchestration-types';
+export * from './local-dev-origins';
 
 // i18n exports (translations, language utilities)
 export {

@@ -3,15 +3,14 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useAuth } from '../hooks/useAuth';
 import { useTypedTranslation } from '../i18n';
 import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import { buildUserChatPath } from '../utils/chatPaths';
-import {
-  fetchRemoteSessionJson,
-  isRemoteSessionSetupRequiredError,
-} from '../utils/remoteSessionApi';
+import { invokeRemoteRuntime, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { AnywhereAccessHint } from './AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
@@ -84,10 +83,12 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
     try {
       setIsLoading(true);
       setError(null);
-      const data = await fetchRemoteSessionJson<{ success?: boolean; agents?: Agent[] }>(
-        '/remote-access/api/agents',
-        { method: 'GET' }
-      );
+      const data = await invokeRemoteRuntime<
+        typeof RuntimeApiEndpoint.LIST_AGENTS,
+        { success?: boolean; agents?: Agent[] }
+      >(RuntimeApiEndpoint.LIST_AGENTS, {
+        input: { workspaceId: 'personal' },
+      });
       if (data.success) {
         const agentList = Array.isArray(data.agents) ? data.agents : [];
         // With user-level anywhere access, all agents are available

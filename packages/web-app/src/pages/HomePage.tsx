@@ -5,6 +5,14 @@ import {
   type PublicApiCreateUserWithOAuthResponse,
   type PublicApiRouteOutput,
 } from '@aglit-ai/public-api-client';
+import {
+  LOCAL_DESKTOP_RUNTIME_PORT,
+  LOCAL_SUBDOMAIN_PROXY_PORT,
+  REMOTE_ACCESS_SESSION_SYNC_PATH,
+  buildWorkspacePackageReferencesPath,
+  getLocalPublicApiOrigin,
+  isLocalAppHostname,
+} from '@aglit-ai/types';
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
@@ -39,13 +47,15 @@ import {
   normalizePostLoginRedirect,
 } from '../utils/postLoginRedirect';
 
-const USER_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
+const USER_SESSION_SYNC_PATH = REMOTE_ACCESS_SESSION_SYNC_PATH;
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const REMOTE_DESKTOP_HOME_PATH = '/remote-access';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
-const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
+const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', 'app.localhost']);
+const isAuthenticatedAppHost = (hostname: string): boolean =>
+  hostname === 'app.aglit.ai' || isLocalAppHostname(hostname);
 const isWorkspaceVanityHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -262,11 +272,11 @@ const BACKGROUND_SPARKLES = [
 const getFacebookDesktopCallbackPort = (state: string): string => {
   const markerIndex = state.indexOf(FACEBOOK_DESKTOP_STATE_MARKER);
   if (markerIndex === -1) {
-    return '49217';
+    return LOCAL_DESKTOP_RUNTIME_PORT;
   }
   const encodedConfig = state.slice(markerIndex + FACEBOOK_DESKTOP_STATE_MARKER.length).trim();
   const port = encodedConfig.split('::')[1]?.trim() ?? '';
-  return /^\d+$/.test(port) ? port : '49217';
+  return /^\d+$/.test(port) ? port : LOCAL_DESKTOP_RUNTIME_PORT;
 };
 
 const getFacebookDesktopCallbackPath = (state: string): string => {
@@ -291,7 +301,7 @@ const getDemoOrigin = (demoAccountHash: string): string => {
   if (typeof window !== 'undefined' && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
     const protocol = window.location.protocol || 'http:';
     const host = demoAccountHash ? `${demoAccountHash}.localhost` : 'localhost';
-    return `${protocol}//${host}:8788`;
+    return `${protocol}//${host}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
   }
 
   if (demoAccountHash) {
@@ -338,12 +348,10 @@ const loadRemoteWorkspaceReferences = async (
   }
 
   const url = new URL(
-    '/remote-access/api/system/package-resources/references',
+    buildWorkspacePackageReferencesPath({}),
     getPreferredDemoOrigin(normalizedDeviceId)
   );
-  if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-    url.searchParams.set('deviceId', normalizedDeviceId);
-  }
+  url.searchParams.set('deviceId', normalizedDeviceId);
   url.searchParams.set('includeInternal', '1');
   const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
   if (normalizedCompanyId) {
@@ -470,9 +478,12 @@ const isPublicApiClientError = (
   );
 };
 
-const LOCAL_PUBLIC_API_ORIGINS = ['http://127.0.0.1:8787', 'http://localhost:8787'] as const;
+const LOCAL_PUBLIC_API_ORIGINS = [
+  getLocalPublicApiOrigin('127.0.0.1'),
+  getLocalPublicApiOrigin('localhost'),
+] as const;
 
-const getLocalPublicApiOrigin = (): string | null => {
+const getCurrentLocalPublicApiOrigin = (): string | null => {
   if (typeof window === 'undefined' || !LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
     return null;
   }
@@ -486,14 +497,16 @@ const getLocalPublicApiOrigin = (): string | null => {
     }
   }
 
-  return LOCAL_PUBLIC_API_ORIGINS[0];
+  return getLocalPublicApiOrigin(
+    isLocalAppHostname(window.location.hostname) ? 'localhost' : '127.0.0.1'
+  );
 };
 
 async function invokeLocalRootJson<TOutput>(
   path: '/auth/email/demo-eligibility' | '/auth/email/request-code' | '/auth/email/verify-code',
   body: Record<string, unknown>
 ): Promise<TOutput> {
-  const localOrigin = getLocalPublicApiOrigin();
+  const localOrigin = getCurrentLocalPublicApiOrigin();
   if (!localOrigin) {
     throw new Error('Local public API origin is unavailable.');
   }
@@ -1088,7 +1101,9 @@ function MarketingHomePage() {
         nextParams: Record<string, string | null | undefined>
       ) => {
         const callbackPort =
-          typeof state === 'string' ? getFacebookDesktopCallbackPort(state) : '49217';
+          typeof state === 'string'
+            ? getFacebookDesktopCallbackPort(state)
+            : LOCAL_DESKTOP_RUNTIME_PORT;
         const callbackPath =
           typeof state === 'string'
             ? getFacebookDesktopCallbackPath(state)
@@ -1163,7 +1178,7 @@ function MarketingHomePage() {
           }
 
           if (data.sessionId && typeof window !== 'undefined') {
-            const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
+            const isAppHost = isAuthenticatedAppHost(window.location.hostname);
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
@@ -1271,7 +1286,7 @@ function MarketingHomePage() {
           }
 
           if (data.sessionId && typeof window !== 'undefined') {
-            const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
+            const isAppHost = isAuthenticatedAppHost(window.location.hostname);
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
@@ -1364,7 +1379,7 @@ function MarketingHomePage() {
           }
 
           if (data.sessionId && typeof window !== 'undefined') {
-            const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
+            const isAppHost = isAuthenticatedAppHost(window.location.hostname);
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
@@ -1859,7 +1874,7 @@ function MarketingHomePage() {
       return;
     }
 
-    const isAppHost = window.location.hostname === 'app.aglit.ai' || window.location.hostname === 'app.localhost';
+    const isAppHost = isAuthenticatedAppHost(window.location.hostname);
     try {
       if (isAppHost) {
         ensureHostSessionCookies(payload);
