@@ -2914,17 +2914,6 @@ const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
   return html.replace(vitePathPattern, `$1${viteServerUrl}$2`);
 };
 
-const shouldServeAssetViaViteDevServer = (assetKey: string): boolean => {
-  const normalizedKey = assetKey.replace(/^\/+/, '');
-  return (
-    normalizedKey.startsWith('src/') ||
-    normalizedKey.startsWith('@vite') ||
-    normalizedKey.startsWith('@react-refresh') ||
-    normalizedKey.startsWith('@fs/') ||
-    normalizedKey.startsWith('node_modules/.vite/')
-  );
-};
-
 const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
   const normalizedKey = assetKey.replace(/^\/+/, '');
   if (!normalizedKey.startsWith('assets/')) {
@@ -5688,8 +5677,6 @@ const serveRemoteAccessPageEntry = async (
       );
     }
   }
-  const workspacePrimaryAssistantAgentId =
-    trimOptionalString(publishedWorkspaceAccessPayload?.primaryAssistantAgentId) || null;
   const workspaceBrandLabel =
     trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
     trimOptionalString(publishedWorkspaceAccessPayload?.companyName) ||
