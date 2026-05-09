@@ -1,4 +1,5 @@
 import {
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
   appendQueryParamIfMissing,
   buildRemoteSessionHeaders,
   deriveRemoteSessionAesKeyFromEcdh,
@@ -44,7 +45,7 @@ export function useMobileRemoteAuthTransport(props: any) {
           ? 'no_encryption_key'
           : fallbackReason;
       if (reason === 'no_encryption_key') {
-        resetRemoteAccessCredentials(reason);
+        resetRemoteAccessCredentials?.(reason);
       }
       const nextError = new Error(
         normalizedMessage.length > 0 ? normalizedMessage : 'Remote session ECDH material is missing'
@@ -58,20 +59,19 @@ export function useMobileRemoteAuthTransport(props: any) {
   const buildBearerAuthHeaders = useCallback((): Record<string, string> => {
     const sessionId = publicSessionIdRef.current;
     const csrfToken = csrfTokenRef.current;
-    const cookieHeaders: Record<string, string> = {};
+    const sessionHeaders: Record<string, string> = {};
     if (sessionId && sessionId.length > 0) {
-      const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
-      if (csrfToken && csrfToken.length > 0) {
-        cookieParts.push(`aglit_csrf_token=${encodeURIComponent(csrfToken)}`);
-      }
-      cookieHeaders.Cookie = cookieParts.join('; ');
+      sessionHeaders[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER] = sessionId;
+    }
+    if (csrfToken && csrfToken.length > 0) {
+      sessionHeaders['X-AGLIT-CSRF'] = csrfToken;
     }
 
     const spoofToken = spoofTokenRef.current;
     if (spoofToken && spoofToken.length > 0) {
       const bearerToken = spoofToken.startsWith('Bearer ') ? spoofToken : `Bearer ${spoofToken}`;
       return {
-        ...cookieHeaders,
+        ...sessionHeaders,
         Authorization: bearerToken,
         'X-Aglit-Authorization': bearerToken,
       };
@@ -81,13 +81,13 @@ export function useMobileRemoteAuthTransport(props: any) {
     if (token && token.length > 0) {
       const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
       return {
-        ...cookieHeaders,
+        ...sessionHeaders,
         Authorization: bearerToken,
         'X-Aglit-Authorization': bearerToken,
       };
     }
 
-    return cookieHeaders;
+    return sessionHeaders;
   }, [accessTokenRef, csrfTokenRef, oauthProviderRef, publicSessionIdRef, spoofTokenRef]);
 
   const buildRemoteAccessMetadataHeaders = useCallback((): Record<string, string> => {
@@ -134,7 +134,7 @@ export function useMobileRemoteAuthTransport(props: any) {
           '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
           error
         );
-        resetRemoteAccessCredentials('signing_failed');
+        resetRemoteAccessCredentials?.('signing_failed');
       }
 
       return buildRemoteSessionHeaders({
@@ -192,7 +192,7 @@ export function useMobileRemoteAuthTransport(props: any) {
           '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
           error
         );
-        resetRemoteAccessCredentials('signing_failed');
+        resetRemoteAccessCredentials?.('signing_failed');
         return {};
       }
     },
@@ -448,7 +448,7 @@ export function useMobileRemoteAuthTransport(props: any) {
           '[prepareRemoteSessionRequest] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
           error
         );
-        resetRemoteAccessCredentials('signing_failed');
+        resetRemoteAccessCredentials?.('signing_failed');
         return {
           headers: buildRemoteSessionHeaders({
             headers: {

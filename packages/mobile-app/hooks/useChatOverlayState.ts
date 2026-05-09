@@ -19,6 +19,7 @@ import type { ActiveChatTarget } from '../types/mobileApp';
 
 type ChatPathOptions = {
   sessionId?: string | null;
+  workspaceId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
@@ -138,6 +139,9 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   if (typeof options.deviceId === 'string' && options.deviceId.trim().length > 0) {
     params.set('deviceId', options.deviceId.trim());
   }
+  if (typeof options.workspaceId === 'string' && options.workspaceId.trim().length > 0) {
+    params.set('workspaceId', options.workspaceId.trim());
+  }
   appendContextParams(params, options);
   params.set('client', 'mobile');
   return `/remote-access?${params.toString()}`;
@@ -159,6 +163,7 @@ const buildChatTargetCacheKey = (
   return JSON.stringify({
     agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
+    workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
@@ -190,6 +195,13 @@ const buildRemoteSurfaceUrl = (
   const resolvedDeviceId = resolveTargetDeviceId(target, fallbackDeviceId);
   if (resolvedDeviceId && !url.searchParams.has('deviceId')) {
     url.searchParams.set('deviceId', resolvedDeviceId);
+  }
+  if (
+    typeof target.workspaceId === 'string' &&
+    target.workspaceId.trim().length > 0 &&
+    !url.searchParams.has('workspaceId')
+  ) {
+    url.searchParams.set('workspaceId', target.workspaceId.trim());
   }
   return url.toString();
 };
@@ -273,11 +285,7 @@ export function useChatOverlayState({
   const effectiveChatHtmlBaseUrl = cachedPrefetchedHtmlEntry?.baseUrl ?? null;
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
   const isRemoteControlSurface = (renderedChatTarget?.surface ?? 'chat') !== 'chat';
-  const shouldPreferPrefetchedHtml =
-    Platform.OS !== 'web' &&
-    Boolean(activeChat) &&
-    !isRemoteControlSurface &&
-    Boolean(renderedChatTarget?.sessionId);
+  const shouldPreferPrefetchedHtml = Platform.OS !== 'web' && Boolean(activeChat);
 
   const chatSource = useMemo(() => {
     if (!renderedChatTarget) {
@@ -289,12 +297,13 @@ export function useChatOverlayState({
       return null;
     }
 
-    if (Platform.OS !== 'web' && hasPrefetchedHtml && !isRemoteControlSurface) {
+    if (Platform.OS !== 'web' && hasPrefetchedHtml && shouldPreferPrefetchedHtml) {
       const prefetchedBaseUrl =
         effectiveChatHtmlBaseUrl ??
         ((renderedChatTarget.surface ?? 'chat') === 'chat'
           ? buildChatUrl(renderedChatTarget.agentId, {
               sessionId: renderedChatTarget.sessionId,
+              workspaceId: renderedChatTarget.workspaceId,
               context: renderedChatTarget.context,
               examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
               mode: renderedChatTarget.mode ?? undefined,
@@ -322,6 +331,7 @@ export function useChatOverlayState({
 
     const uri = buildChatUrl(renderedChatTarget.agentId, {
       sessionId: renderedChatTarget.sessionId,
+      workspaceId: renderedChatTarget.workspaceId,
       context: renderedChatTarget.context,
       examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
       mode: renderedChatTarget.mode ?? undefined,

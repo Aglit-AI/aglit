@@ -113,11 +113,14 @@ export function useMobileChatWebViewBridge(props: any) {
           typeof parsed.colno === 'number' ? String(parsed.colno) : null,
         ].filter(Boolean);
         const locationSuffix = locationParts.length > 0 ? ` @ ${locationParts.join(':')}` : '';
-        console.warn(`[WebViewRuntimeError] ${String(parsed.message ?? 'unknown_error')}${locationSuffix}`, {
-          errorName: parsed.errorName ?? null,
-          stack: parsed.stack ?? null,
-          recentErrors: Array.isArray(parsed.recentErrors) ? parsed.recentErrors : [],
-        });
+        console.warn(
+          `[WebViewRuntimeError] ${String(parsed.message ?? 'unknown_error')}${locationSuffix}`,
+          {
+            errorName: parsed.errorName ?? null,
+            stack: parsed.stack ?? null,
+            recentErrors: Array.isArray(parsed.recentErrors) ? parsed.recentErrors : [],
+          }
+        );
         return;
       }
 
@@ -246,39 +249,6 @@ export function useMobileChatWebViewBridge(props: any) {
           renderedChatTargetKey,
         });
         if (!showAnywhereAccessDialog) {
-          const canAttemptSilentReconnect =
-            typeof dialogBindings.requestChallenge === 'function' &&
-            (Boolean(remoteSessionTokenRef.current) || Boolean(remoteSessionIdRef.current));
-
-          if (canAttemptSilentReconnect) {
-            console.log('[2FA] Attempting silent Anywhere Access reconnect before showing dialog', {
-              renderedChatTargetKey,
-              hasRemoteSessionToken: Boolean(remoteSessionTokenRef.current),
-              hasRemoteSessionId: Boolean(remoteSessionIdRef.current),
-            });
-            allowAnyDeviceForTwoFactorRef.current = true;
-            twoFactorFlowRef.current = 'connect';
-            setTwoFactorChallenge(null);
-            setTwoFactorCode('');
-            setTwoFactorError(null);
-            autoTwoFactorRequestedRef.current = false;
-            await dialogBindings.requestChallenge();
-
-            const nextState = useAnywhereAccessStore.getState();
-            if (!nextState.twoFactorChallenge && !nextState.twoFactorError) {
-              suppressAutoTwoFactorDialogRef.current = true;
-              openedAnywhereAccessDialogRef.current = false;
-              setShowAnywhereAccessDialog(false);
-              console.log(
-                '[2FA] Silent Anywhere Access reconnect completed without challenge; keeping dialog closed',
-                {
-                  renderedChatTargetKey,
-                }
-              );
-              return;
-            }
-          }
-
           allowAnyDeviceForTwoFactorRef.current = true;
           twoFactorFlowRef.current = 'connect';
           setTwoFactorChallenge(null);
@@ -579,8 +549,56 @@ export function useMobileChatWebViewBridge(props: any) {
         if (
           hasSigningKeysInMemory &&
           hasEncryptionKeysInMemory &&
-          (reason === 'no_encryption_key' || reason === 'signature_required')
+          reason === 'signature_required'
         ) {
+          if (typeof dialogBindings.bootstrapKeys === 'function') {
+            try {
+              console.log(
+                '[2FA] Attempting silent session bootstrap after signature_required to refresh signing material'
+              );
+              const bootstrapped = await dialogBindings.bootstrapKeys();
+              if (
+                bootstrapped &&
+                signingKeysRef.current?.privateKeyBase64 &&
+                encryptionKeysRef.current?.privateKeyBase64 &&
+                derivedAesKeyRef.current
+              ) {
+                console.log('[2FA] Silent session bootstrap succeeded after signature_required');
+                reconnectAttemptRef.current = 1;
+                setWebViewReloadKey((prev: number) => prev + 1);
+                return;
+              }
+            } catch (bootstrapError) {
+              console.warn(
+                '[2FA] Silent session bootstrap failed after signature_required:',
+                bootstrapError
+              );
+            }
+          }
+
+          if (currentAttempt === 0) {
+            console.log('[2FA] Falling back to re-injecting existing auth material', {
+              reason,
+            });
+            reconnectAttemptRef.current = 1;
+            setWebViewReloadKey((prev: number) => prev + 1);
+            return;
+          }
+
+          reconnectAttemptRef.current = currentAttempt + 1;
+          const backoffDelay =
+            RECONNECT_BACKOFF_MS[Math.min(currentAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+          console.log(
+            `[2FA] Signature repair retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
+          );
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectTimeoutRef.current = null;
+            setWebViewReloadKey((prev: number) => prev + 1);
+          }, backoffDelay);
+          return;
+        }
+
+        if (hasSigningKeysInMemory && hasEncryptionKeysInMemory && reason === 'no_encryption_key') {
           if (currentAttempt === 0) {
             console.log('[2FA] Attempting repair by re-injecting existing auth material', {
               reason,
@@ -611,7 +629,9 @@ export function useMobileChatWebViewBridge(props: any) {
         void (async () => {
           try {
             if (
-              (reason === 'invalid_signature' || reason === 'invalid_session') &&
+              (reason === 'invalid_signature' ||
+                reason === 'invalid_session' ||
+                reason === 'signature_required') &&
               typeof dialogBindings.bootstrapKeys === 'function'
             ) {
               try {
@@ -625,7 +645,9 @@ export function useMobileChatWebViewBridge(props: any) {
                   encryptionKeysRef.current?.privateKeyBase64 &&
                   derivedAesKeyRef.current
                 ) {
-                  console.log('[2FA] Silent session bootstrap succeeded after WebView auth failure');
+                  console.log(
+                    '[2FA] Silent session bootstrap succeeded after WebView auth failure'
+                  );
                   authRepairInProgressRef.current = false;
                   reconnectAttemptRef.current = 1;
                   setWebViewReloadKey((prev: number) => prev + 1);

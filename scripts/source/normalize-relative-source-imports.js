@@ -23,6 +23,11 @@ const IGNORED_SEGMENTS = new Set([
   'android',
 ]);
 
+const IGNORED_FILE_SUFFIXES = [
+  path.join('packages', 'model-proxy-service', 'scripts', 'smoke.ts'),
+  path.join('packages', 'public-api', 'scripts', 'smoke-model-proxy.ts'),
+];
+
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts'];
 const FROM_RE = /(from\s*['"])(\.{1,2}\/[^'"]+?\.js)(['"])/g;
 const DYNAMIC_IMPORT_RE = /(\bimport\s*\(\s*['"])(\.{1,2}\/[^'"]+?\.js)(['"]\s*\))/g;
@@ -31,6 +36,10 @@ const hasIgnoredSegment = targetPath =>
   targetPath.split(path.sep).some(segment => IGNORED_SEGMENTS.has(segment));
 
 const isSourceFile = filePath => {
+  const relativePath = path.relative(repoRoot, filePath);
+  if (IGNORED_FILE_SUFFIXES.some(suffix => relativePath === suffix)) {
+    return false;
+  }
   if (filePath.endsWith('.d.ts')) {
     return false;
   }

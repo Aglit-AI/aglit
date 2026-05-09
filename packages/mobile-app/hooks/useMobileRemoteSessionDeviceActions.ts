@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as SecureStore from 'expo-secure-store';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
 
 type RemoteSessionReuseResult =
@@ -19,7 +20,6 @@ type RemoteSessionReuseResult =
 
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
-    buildAuthHeaders,
     logAppEvent,
     remoteDevicesRef,
     setRemoteDevices,
@@ -40,8 +40,10 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     clientInstanceIdRef,
     generateNonce,
     clientInstanceStorageKey,
-    getSigningHeaders,
     remoteAccessApiUrl,
+    prepareRemoteSessionRequest,
+    refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
     applyChallengeTargetFromPayload,
     encryptionKeysRef,
     remoteSessionTokenRef,
@@ -70,6 +72,13 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }),
     [getRemoteRuntimeBaseUrl]
   );
+  const remoteRequester = createMobileRemoteRuntimeRequester({
+    client: remoteRuntimeClient(),
+    prepareRemoteSessionRequest,
+    parseRemoteJsonResponse: async <T>(response: Response) => (await response.json()) as T,
+    refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
+  });
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
@@ -176,15 +185,13 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           'X-Requested-With': 'XMLHttpRequest',
           'Cache-Control': 'no-cache',
           'X-Aglit-Client-Instance': clientInstanceId,
-          ...buildAuthHeaders({}),
-          ...getSigningHeaders({}),
         };
         const targetDeviceToken = remoteSessionByDeviceRef.current[trimmedDeviceId]?.sessionToken;
         if (targetDeviceToken) {
-          headers['X-Aglit-Remote-Session'] = targetDeviceToken;
+          headers['x-aglit-remote-session'] = targetDeviceToken;
         }
 
-        const response = await fetch(
+        const response = await remoteRequester.request(
           remoteRuntimeClient().url(
             RuntimeApiEndpoint.CHECK_AUTH,
             {},
@@ -194,8 +201,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           ),
           {
             method: 'GET',
-            headers,
-            credentials: 'include',
+            extraHeaders: headers,
           }
         );
         if (!response.ok) {
@@ -294,7 +300,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     [
       applyChallengeTargetFromPayload,
       applyRemoteSessionForDevice,
-      buildAuthHeaders,
       clientInstanceIdRef,
       clientInstanceStorageKey,
       deriveAESKey,
@@ -302,10 +307,11 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       encryptionKeysStorageKey,
       encryptionKeysRef,
       generateNonce,
-      getRemoteRuntimeBaseUrl,
-      getSigningHeaders,
+      prepareRemoteSessionRequest,
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
+      refreshAccessTokenSafely,
+      remoteRequester,
       remoteRuntimeClient,
       remoteSessionByDeviceRef,
       remoteSessionIdRef,

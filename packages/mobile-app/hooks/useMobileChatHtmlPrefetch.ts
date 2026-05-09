@@ -24,6 +24,7 @@ export const getCachedChatHtmlBySession = (
 
 type ChatPathOptions = {
   sessionId?: string | null;
+  workspaceId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
@@ -83,6 +84,9 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   if (typeof options.deviceId === 'string' && options.deviceId.trim().length > 0) {
     params.set('deviceId', options.deviceId.trim());
   }
+  if (typeof options.workspaceId === 'string' && options.workspaceId.trim().length > 0) {
+    params.set('workspaceId', options.workspaceId.trim());
+  }
   appendContextParams(params, options);
   params.set('client', 'mobile');
   return `/remote-access?${params.toString()}`;
@@ -101,6 +105,7 @@ const buildChatTargetCacheKey = (
     mode?: string | null;
     surface?: 'chat' | 'computer' | 'terminal';
     deviceId?: string | null;
+    workspaceId?: string | null;
     urlPath?: string | null;
   } | null,
   deviceId: string | null
@@ -113,6 +118,7 @@ const buildChatTargetCacheKey = (
   return JSON.stringify({
     agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
+    workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
@@ -127,6 +133,7 @@ const buildRemoteSurfaceUrl = (
     surface?: 'chat' | 'computer' | 'terminal';
     urlPath?: string | null;
     deviceId?: string | null;
+    workspaceId?: string | null;
   },
   fallbackDeviceId: string | null
 ): string | null => {
@@ -149,6 +156,13 @@ const buildRemoteSurfaceUrl = (
   if (resolvedDeviceId && !url.searchParams.has('deviceId')) {
     url.searchParams.set('deviceId', resolvedDeviceId);
   }
+  if (
+    typeof target.workspaceId === 'string' &&
+    target.workspaceId.trim().length > 0 &&
+    !url.searchParams.has('workspaceId')
+  ) {
+    url.searchParams.set('workspaceId', target.workspaceId.trim());
+  }
   return url.toString();
 };
 
@@ -156,6 +170,7 @@ const buildTargetUrl = (
   target: {
     agentId: string;
     sessionId?: string;
+    workspaceId?: string | null;
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: ChatModeParam | null;
@@ -170,6 +185,7 @@ const buildTargetUrl = (
   }
   return buildChatUrl(target.agentId, {
     sessionId: target.sessionId,
+    workspaceId: target.workspaceId,
     context: target.context,
     examplePhraseFilter: target.examplePhraseFilter,
     mode: target.mode ?? undefined,
@@ -216,9 +232,6 @@ export function useMobileChatHtmlPrefetch(props: any) {
   const prefetchChatHtml = useCallback(
     async (target: any | null) => {
       if (!target || !hasSession) {
-        return;
-      }
-      if ((target.surface ?? 'chat') !== 'chat') {
         return;
       }
 
@@ -288,6 +301,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
 
         console.log('[chatHtml] Prefetch ready:', {
           target: target.title,
+          surface: target.surface ?? 'chat',
           sessionId: target.sessionId,
           length: html.length,
         });

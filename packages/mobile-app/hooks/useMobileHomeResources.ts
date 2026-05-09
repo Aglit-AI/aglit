@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
@@ -150,17 +151,16 @@ const dedupeHomeReferences = (
 export function useMobileHomeResources(props: any) {
   const {
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     executeTaskTool,
     selectedWorkspaceIdRef,
     selectedWorkspaceId,
     preferredWorkspaceId,
-    fetchWithRetry,
-    buildAuthHeaders,
-    decryptResponseData,
     parseRemoteJsonResponse,
-    handleAccountDeleted,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
     resetRemoteAccessCredentials,
     getRemoteSessionErrorReason,
     isEncryptionKeyMismatchError,
@@ -177,7 +177,6 @@ export function useMobileHomeResources(props: any) {
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     remoteDevicesCount,
-    apiBaseUrl,
     remoteAccessApiUrl,
     rootAgentId,
     desktopUnreachable,
@@ -207,6 +206,23 @@ export function useMobileHomeResources(props: any) {
       }),
     [remoteRuntimeBaseUrl]
   );
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      parseRemoteJsonResponse,
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
+      remoteRuntimeClient,
+    ]
+  );
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
     if (typeof setAgentsError === 'function') {
       setAgentsError((current: string | null) => (current === desktopUnreachable ? null : current));
@@ -225,29 +241,10 @@ export function useMobileHomeResources(props: any) {
     }
   }, [clearDesktopUnreachableIfHealthy, hasSession, remoteDevicesCount]);
 
-  const appendRootAgentId = useCallback(
-    (url: string): string => {
-      const trimmedRootAgentId = typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
-      if (!trimmedRootAgentId) {
-        return url;
-      }
-      try {
-        const nextUrl = new URL(url);
-        if (!nextUrl.searchParams.get('agentId')) {
-          nextUrl.searchParams.set('agentId', trimmedRootAgentId);
-        }
-        return nextUrl.toString();
-      } catch {
-        const separator = url.includes('?') ? '&' : '?';
-        return `${url}${separator}agentId=${encodeURIComponent(trimmedRootAgentId)}`;
-      }
-    },
-    [rootAgentId]
-  );
-
   const loadTasks = useCallback(async () => {
-    if (!hasSession) {
+    if (!hasSession || !remoteAuthBootstrapReady) {
       setTasks([]);
+      setTasksLoading(false);
       return;
     }
     if (showAnywhereAccessDialog) {
@@ -288,7 +285,7 @@ export function useMobileHomeResources(props: any) {
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
       if (needsKeyReset) {
-        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
       }
       setTasks([]);
     } finally {
@@ -298,6 +295,7 @@ export function useMobileHomeResources(props: any) {
     executeTaskTool,
     getRemoteSessionErrorReason,
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
@@ -312,14 +310,11 @@ export function useMobileHomeResources(props: any) {
   ]);
 
   const loadHomeReferences = useCallback(async () => {
-    if (!hasSession) {
+    if (!hasSession || !remoteAuthBootstrapReady) {
       setAvailableHomeReferences([]);
       return;
     }
     if (showAnywhereAccessDialog) {
-      return;
-    }
-    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
       return;
     }
 
@@ -333,30 +328,12 @@ export function useMobileHomeResources(props: any) {
             : undefined,
         }
       );
-      const response = await fetchWithRetry(
-        referencesUrl,
-        () => {
-          const headers = {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders({}),
-          };
-          delete headers['x-aglit-request-nonce'];
-          delete headers['x-aglit-request-signature'];
-          return {
-            method: 'GET',
-            headers,
-            credentials: 'include',
-          };
+      const response = await remoteRequester.request(referencesUrl, {
+        method: 'GET',
+        extraHeaders: {
+          'Cache-Control': 'no-cache',
         },
-        {
-          onRetry: async (_attempt: number, res: Response | undefined) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-          onAccountDeleted: handleAccountDeleted,
-        }
-      );
+      });
       if (response.status === 304) {
         console.log('[home-references] Preserving cached references after 304', {
           deviceId: activeRemoteDeviceIdRef.current || null,
@@ -486,7 +463,7 @@ export function useMobileHomeResources(props: any) {
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
       if (needsKeyReset) {
-        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
       }
       try {
         const stored = await SecureStore.getItemAsync(LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY);
@@ -502,28 +479,24 @@ export function useMobileHomeResources(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
-    buildAuthHeaders,
-    dedupeHomeReferences,
     clearDesktopUnreachableIfHealthy,
-    fetchWithRetry,
     getRemoteSessionErrorReason,
-    handleAccountDeleted,
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
-    refreshAccessTokenSafely,
+    parseRemoteJsonResponse,
+    remoteRequester,
     remoteRuntimeClient,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
-    setAgentsError,
-    setChatsError,
     showAnywhereAccessDialog,
     rootAgentId,
   ]);
 
   const refreshChatLandingAglits = useCallback(async () => {
-    if (!hasSession || chatLandingAglitRefreshing) {
+    if (!hasSession || !remoteAuthBootstrapReady || chatLandingAglitRefreshing) {
       return;
     }
 
@@ -552,7 +525,7 @@ export function useMobileHomeResources(props: any) {
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
       if (needsKeyReset) {
-        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
       }
 
       void loadHomeReferences().catch((reloadError: unknown) => {
@@ -568,6 +541,7 @@ export function useMobileHomeResources(props: any) {
     chatLandingAglitRefreshing,
     getRemoteSessionErrorReason,
     hasSession,
+    remoteAuthBootstrapReady,
     isEncryptionKeyMismatchError,
     loadAgents,
     loadHomeReferences,
@@ -578,7 +552,7 @@ export function useMobileHomeResources(props: any) {
 
   const loadHomeWidgets = useCallback(
     async (options?: { silent?: boolean }) => {
-      if (!hasSession) {
+      if (!hasSession || !remoteAuthBootstrapReady) {
         setHomeWidgets([]);
         setHomeWidgetsLoading(false);
         return;
@@ -614,30 +588,12 @@ export function useMobileHomeResources(props: any) {
             },
           }
         );
-        const response = await fetchWithRetry(
-          widgetsUrl,
-          () => {
-            const headers = {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders({}),
-            };
-            delete headers['x-aglit-request-nonce'];
-            delete headers['x-aglit-request-signature'];
-            return {
-              method: 'GET',
-              headers,
-              credentials: 'include',
-            };
+        const response = await remoteRequester.request(widgetsUrl, {
+          method: 'GET',
+          extraHeaders: {
+            'Cache-Control': 'no-cache',
           },
-          {
-            onRetry: async (_attempt: number, res: Response | undefined) => {
-              if (res?.status === 401) {
-                await refreshAccessTokenSafely();
-              }
-            },
-            onAccountDeleted: handleAccountDeleted,
-          }
-        );
+        });
 
         if (!response.ok) {
           const errorPayload = await response.json().catch(() => null);
@@ -675,7 +631,7 @@ export function useMobileHomeResources(props: any) {
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
           isEncryptionKeyMismatchError(error);
         if (needsKeyReset) {
-          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
         }
       } finally {
         if (!silent) {
@@ -686,17 +642,15 @@ export function useMobileHomeResources(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      buildAuthHeaders,
-      decryptResponseData,
       parseRemoteJsonResponse,
       clearDesktopUnreachableIfHealthy,
-      fetchWithRetry,
       getRemoteSessionErrorReason,
       hasSession,
+      remoteAuthBootstrapReady,
       hasActiveRemoteSessionContext,
       homeWidgetsRefreshInFlightRef,
       isEncryptionKeyMismatchError,
-      refreshAccessTokenSafely,
+      remoteRequester,
       remoteRuntimeClient,
       remoteCredentialResetReasons,
       resetRemoteAccessCredentials,

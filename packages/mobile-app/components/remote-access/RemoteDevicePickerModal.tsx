@@ -207,7 +207,7 @@ export function RemoteDevicePickerModal({
           <TouchableWithoutFeedback>
             <View style={styles.devicePickerContainer}>
               <View style={styles.devicePickerHeader}>
-                <Text style={styles.devicePickerTitle}>Switch to another computer</Text>
+                <Text style={styles.devicePickerTitle}>Switch to another desktop</Text>
                 <TouchableOpacity style={styles.menuCloseButton} onPress={onClose}>
                   <X size={20} color="#94a3b8" strokeWidth={2.2} />
                 </TouchableOpacity>
@@ -220,7 +220,7 @@ export function RemoteDevicePickerModal({
                 </View>
               ) : devices.length === 0 ? (
                 <View style={styles.devicePickerEmpty}>
-                  <Text style={styles.devicePickerEmptyText}>No computers registered.</Text>
+                  <Text style={styles.devicePickerEmptyText}>No desktops registered.</Text>
                   <TouchableOpacity
                     style={styles.devicePickerEmptyLinkButton}
                     onPress={onOpenComputerSetup}

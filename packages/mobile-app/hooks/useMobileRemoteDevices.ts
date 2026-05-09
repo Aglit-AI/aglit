@@ -22,7 +22,7 @@ const normalizeDeviceName = (deviceName: string | null | undefined, deviceId: st
   if (normalizedName.length > 0 && normalizedName !== deviceId) {
     return normalizedName;
   }
-  return 'Computer';
+  return 'Desktop';
 };
 
 const normalizeRemoteDesktopDevice = (

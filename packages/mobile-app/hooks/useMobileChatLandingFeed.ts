@@ -7,6 +7,7 @@ import {
 } from '@aglit-ai/types';
 import type { HomePersonalization } from '@aglit-ai/types';
 import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 
 type CachedChatLandingFeed = {
@@ -100,6 +101,7 @@ const parseHomePersonalizationText = (text: string): HomePersonalization | null 
 export function useMobileChatLandingFeed(props: any) {
   const {
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
@@ -111,10 +113,9 @@ export function useMobileChatLandingFeed(props: any) {
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     remoteAccessApiUrl,
-    fetchWithRetry,
-    buildAuthHeaders,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
-    handleAccountDeleted,
+    repairRemoteSessionAuth,
     decryptResponseData,
     parseRemoteJsonResponse,
     homePersonalizationSessionId,
@@ -140,6 +141,23 @@ export function useMobileChatLandingFeed(props: any) {
       }),
     [remoteRuntimeBaseUrl]
   );
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      parseRemoteJsonResponse,
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
+      remoteRuntimeClient,
+    ]
+  );
 
   const loadChatLandingFeed = useCallback(
     async (agentId?: string | null, workspaceId?: string | null) => {
@@ -164,7 +182,7 @@ export function useMobileChatLandingFeed(props: any) {
         setChatLandingUseWorkspaceTaskRailOnly(cachedFeed.useWorkspaceTaskRailOnly);
         return true;
       };
-      if (!hasSession || !normalizedAgentId) {
+      if (!hasSession || !remoteAuthBootstrapReady || !normalizedAgentId) {
         setChatLandingPersonalization(null);
         setChatLandingFeedTaskItems([]);
         setChatLandingUseWorkspaceTaskRailOnly(false);
@@ -206,25 +224,7 @@ export function useMobileChatLandingFeed(props: any) {
             }
           );
           try {
-            const response = await fetchWithRetry(
-              personalizationUrl,
-              () => ({
-                method: 'GET',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...buildAuthHeaders({}),
-                },
-                credentials: 'include',
-              }),
-              {
-                onRetry: async (_: number, res: Response | undefined) => {
-                  if (res?.status === 401) {
-                    await refreshAccessTokenSafely();
-                  }
-                },
-                onAccountDeleted: handleAccountDeleted,
-              }
-            );
+            const response = await remoteRequester.request(personalizationUrl);
             if (!response.ok) {
               throw new Error(
                 (await response.text().catch(() => '')).trim() || response.statusText
@@ -276,25 +276,7 @@ export function useMobileChatLandingFeed(props: any) {
           }
         );
         const [response, primaryPersonalization] = await Promise.all([
-          fetchWithRetry(
-            feedUrl,
-            () => ({
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-                ...buildAuthHeaders({}),
-              },
-              credentials: 'include',
-            }),
-            {
-              onRetry: async (_: number, res: Response | undefined) => {
-                if (res?.status === 401) {
-                  await refreshAccessTokenSafely();
-                }
-              },
-              onAccountDeleted: handleAccountDeleted,
-            }
-          ),
+          remoteRequester.request(feedUrl),
           fetchHomePersonalization(),
         ]);
 
@@ -347,7 +329,7 @@ export function useMobileChatLandingFeed(props: any) {
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
           isEncryptionKeyMismatchError(error);
         if (needsKeyReset) {
-          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
         }
         if (applyCachedFeed()) {
           return;
@@ -367,21 +349,21 @@ export function useMobileChatLandingFeed(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      buildAuthHeaders,
       chatLandingFeedRequestIdRef,
       chatLandingLastResolvedFeedKeyRef,
       decryptResponseData,
       defaultWorkspaceId,
-      fetchWithRetry,
-      getRemoteSessionErrorReason,
-      handleAccountDeleted,
       hasSession,
+      remoteAuthBootstrapReady,
       hasActiveRemoteSessionContext,
       homePersonalizationSessionId,
       isEncryptionKeyMismatchError,
       parseRemoteJsonResponse,
+      prepareRemoteSessionRequest,
       refreshAccessTokenSafely,
       remoteRuntimeClient,
+      remoteRequester,
+      getRemoteSessionErrorReason,
       remoteCredentialResetReasons,
       resetRemoteAccessCredentials,
       resolveAgentTarget,

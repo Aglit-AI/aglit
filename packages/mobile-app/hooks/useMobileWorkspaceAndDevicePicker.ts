@@ -100,11 +100,11 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   const fallbackLinkedDevices = useMemo(() => {
     return Object.keys(remoteSessionByDevice).map(deviceId => ({
       deviceId,
-      deviceName: 'Computer',
+      deviceName: 'Desktop',
     }));
   }, [activeRemoteDeviceId, remoteSessionByDevice]);
   const fallbackActiveDeviceName = useMemo(() => {
-    return 'Computer';
+    return 'Desktop';
   }, []);
   const activeRemoteDeviceName = useMemo(() => {
     const activeId = activeRemoteDeviceId?.trim();
@@ -123,7 +123,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       if (device?.deviceId) {
         byId.set(device.deviceId, {
           ...device,
-          deviceName: normalizeMobileDeviceName(device.deviceName) ?? 'Computer',
+          deviceName: normalizeMobileDeviceName(device.deviceName) ?? 'Desktop',
         });
       }
     }
@@ -138,7 +138,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     if (activeId && !byId.has(activeId)) {
       byId.set(activeId, {
         deviceId: activeId,
-        deviceName: activeRemoteDeviceName ?? 'Computer',
+        deviceName: activeRemoteDeviceName ?? 'Desktop',
       });
     }
 

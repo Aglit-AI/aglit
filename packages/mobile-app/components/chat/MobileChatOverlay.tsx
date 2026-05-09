@@ -2,8 +2,8 @@ import { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-import { MobileAppModal } from '../common/MobileAppModal';
 import { OrientationLockModule } from '../../config/mobileAppConstants';
+import { MobileAppModal } from '../common/MobileAppModal';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -46,18 +46,23 @@ export function MobileChatOverlay(props: any) {
   const isComputerSurface = (renderedChatTarget.surface ?? 'chat') === 'computer';
 
   useEffect(() => {
-    if (!OrientationLockModule) {
+    const orientationLockModule = OrientationLockModule;
+    if (
+      !orientationLockModule ||
+      typeof orientationLockModule.lockLandscape !== 'function' ||
+      typeof orientationLockModule.unlockAll !== 'function'
+    ) {
       return;
     }
     if (!isVisible || !isComputerSurface) {
-      void OrientationLockModule.unlockAll().catch(() => {});
+      void orientationLockModule.unlockAll().catch(() => {});
       return;
     }
 
-    void OrientationLockModule.lockLandscape().catch(() => {});
+    void orientationLockModule.lockLandscape().catch(() => {});
 
     return () => {
-      void OrientationLockModule.unlockAll().catch(() => {});
+      void orientationLockModule.unlockAll().catch(() => {});
     };
   }, [isComputerSurface, isVisible]);
 
@@ -104,7 +109,7 @@ export function MobileChatOverlay(props: any) {
                   : null,
               ]}
               injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
-              injectedJavaScript={webViewBridgeScript}
+              injectedJavaScript={'true;'}
               javaScriptEnabled
               domStorageEnabled
               allowsInlineMediaPlayback
@@ -189,14 +194,6 @@ export function MobileChatOverlay(props: any) {
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                if (chatWebViewRef.current?.injectJavaScript) {
-                  chatWebViewRef.current.injectJavaScript(
-                    `(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewOnLoadEndPing' })); } } catch {} return true; })();`
-                  );
-                  chatWebViewRef.current.injectJavaScript(
-                    `(function () { setTimeout(function () { try { if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'webViewDocumentState', hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__), mainDebug: window.__AGLIT_MAIN_DEBUG__ || null, remoteComputerDebug: window.__AGLIT_REMOTE_COMPUTER_DEBUG__ || null, remoteDesktopWebRtcDebug: window.__aglitRemoteDesktopWebRtcDebugState || null, title: document.title || null, text: typeof document.body?.innerText === 'string' ? document.body.innerText.slice(0, 200) : null })); } } catch {} }, 1500); return true; })();`
-                  );
-                }
                 if (webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;

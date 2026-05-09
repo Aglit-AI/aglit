@@ -2,6 +2,7 @@ import type { MutableRefObject } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 
 import type { TypedTFunction } from '../i18n';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
@@ -11,36 +12,10 @@ import { useStopAllDialogStateStore } from '../stores/stop-all-dialog-state-stor
 
 type AnalyticsValue = string | number | boolean | null | undefined;
 
-type FetchRetryOptions = {
-  onRetry?: (
-    attempt: number,
-    response?: Response | null | undefined,
-    error?: unknown
-  ) => Promise<void> | void;
-};
-
-type FetchInit = Parameters<typeof fetch>[1];
-type FetchInitFactory = (() => FetchInit) | FetchInit;
-type FetchWithRetry = (
-  input: Parameters<typeof fetch>[0],
-  init?: FetchInitFactory,
-  options?: FetchRetryOptions
-) => Promise<Response>;
-
-type BuildSignedRequest = (
-  method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
-  body: unknown,
-  options?: { encrypt?: boolean }
-) => {
-  headers: Record<string, string>;
-  body: string;
-};
-
 type UseMobileActiveSessionControlsProps = {
   logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
-  buildAuthHeaders: () => Record<string, string>;
   loadChats: (
     limit?: number,
     options?: {
@@ -50,10 +25,12 @@ type UseMobileActiveSessionControlsProps = {
   ) => Promise<void>;
   chatFetchLimit: number;
   hasSession: boolean;
-  accessTokenRef: MutableRefObject<string | null>;
   refreshAccessTokenSafely: () => Promise<void>;
-  fetchWithRetry: FetchWithRetry;
-  buildSignedRequest: BuildSignedRequest;
+  repairRemoteSessionAuth: (reason?: string) => Promise<boolean>;
+  prepareRemoteSessionRequest: (
+    body: unknown,
+    options?: { encrypt?: boolean }
+  ) => { headers: Record<string, string>; jsonBody: unknown };
   t: TypedTFunction;
 };
 
@@ -62,14 +39,12 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     logAppEvent,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
-    buildAuthHeaders,
     loadChats,
     chatFetchLimit,
     hasSession,
-    accessTokenRef,
     refreshAccessTokenSafely,
-    fetchWithRetry,
-    buildSignedRequest,
+    repairRemoteSessionAuth,
+    prepareRemoteSessionRequest,
     t,
   } = props;
   const activeSessions = useMobileActiveSessionsStore(state => state.activeSessions);
@@ -96,6 +71,22 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
         context: 'remote',
       }),
     [remoteRuntimeBaseUrl]
+  );
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse: async <T>(response: Response) => (await response.json()) as T,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
+      remoteRuntimeClient,
+    ]
   );
 
   const pendingApprovals = useMemo(() => {
@@ -132,9 +123,9 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
       const sessionEntries = Array.from(activeSessions.entries());
       const cancelPromises = sessionEntries.map(async ([sessionId]) => {
         const stopUrl = remoteRuntimeClient.url(RuntimeApiEndpoint.STOP_CHAT, { sessionId });
-        await fetch(stopUrl, {
+        await remoteRequester.request(stopUrl, {
           method: 'POST',
-          headers: buildAuthHeaders(),
+          body: {},
         });
       });
 
@@ -154,10 +145,10 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     }
   }, [
     activeSessions,
-    buildAuthHeaders,
     chatFetchLimit,
     loadChats,
     logAppEvent,
+    remoteRequester,
     remoteRuntimeClient,
     setIsStoppingAll,
     setShowStopAllConfirm,
@@ -179,43 +170,11 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
         trigger: 'mobile_emergency_kill_switch',
         requestedAt: new Date().toISOString(),
       };
-      if (!accessTokenRef.current) {
-        await refreshAccessTokenSafely();
-      }
-      const response = await fetchWithRetry(
-        killUrl,
-        () => {
-          const signedRequest = buildSignedRequest('POST', requestPayload, {
-            encrypt: true,
-          });
-          const bearerToken = accessTokenRef.current
-            ? accessTokenRef.current.startsWith('Bearer ')
-              ? accessTokenRef.current
-              : `Bearer ${accessTokenRef.current}`
-            : null;
-          const headers = { ...signedRequest.headers };
-          if (bearerToken) {
-            if (!headers.Authorization) {
-              headers.Authorization = bearerToken;
-            }
-            if (!headers['X-Aglit-Authorization']) {
-              headers['X-Aglit-Authorization'] = bearerToken;
-            }
-          }
-          return {
-            method: 'POST',
-            headers,
-            body: signedRequest.body,
-          };
-        },
-        {
-          onRetry: async (_: number, res: Response | null | undefined) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-        }
-      );
+      const response = await remoteRequester.request(killUrl, {
+        method: 'POST',
+        body: requestPayload,
+        encrypt: true,
+      });
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -239,14 +198,11 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
       setIsEmergencyKillInFlight(false);
     }
   }, [
-    accessTokenRef,
     appendRemoteAccessDeviceId,
-    buildSignedRequest,
-    fetchWithRetry,
     hasSession,
     isEmergencyKillInFlight,
     logAppEvent,
-    refreshAccessTokenSafely,
+    remoteRequester,
     remoteRuntimeClient,
     setIsEmergencyKillInFlight,
     t,

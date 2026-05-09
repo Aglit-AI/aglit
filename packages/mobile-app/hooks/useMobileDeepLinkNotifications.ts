@@ -78,6 +78,10 @@ export function useMobileDeepLinkNotifications(props: any) {
 
   const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
   const linkingListenerRef = useRef<{ remove: () => void } | null>(null);
+  const initialUrlProcessedRef = useRef(false);
+  const initialUrlResolvedRef = useRef(false);
+  const initialUrlProbeTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const recentDeepLinkRef = useRef<{ url: string; handledAt: number } | null>(null);
 
   const resolveAgentTitle = useCallback(
     (agentId?: string | null) => {
@@ -162,9 +166,9 @@ export function useMobileDeepLinkNotifications(props: any) {
       }
       return Boolean(
         remoteSessionTokenRef.current &&
-          signingKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.serverPublicKeyBase64
+        signingKeysRef.current?.privateKeyBase64 &&
+        encryptionKeysRef.current?.privateKeyBase64 &&
+        encryptionKeysRef.current?.serverPublicKeyBase64
       );
     },
     [encryptionKeysRef, remoteSessionTokenRef, signingKeysRef]
@@ -240,8 +244,22 @@ export function useMobileDeepLinkNotifications(props: any) {
       if (!url) {
         return;
       }
+      const normalizedUrl = url.trim();
+      if (!normalizedUrl) {
+        return;
+      }
+      const recent = recentDeepLinkRef.current;
+      const now = Date.now();
+      if (recent && recent.url === normalizedUrl && now - recent.handledAt < 1500) {
+        return;
+      }
+      recentDeepLinkRef.current = {
+        url: normalizedUrl,
+        handledAt: now,
+      };
+      initialUrlResolvedRef.current = true;
 
-      const googleOAuthPayload = parseGoogleOAuthDeepLink(url);
+      const googleOAuthPayload = parseGoogleOAuthDeepLink(normalizedUrl);
       if (googleOAuthPayload) {
         const callbackState = googleOAuthPayload.state;
         const pendingBrowserOAuthState = pendingGoogleBrowserOAuthStateRef.current;
@@ -476,7 +494,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         return;
       }
 
-      const target = parseDeepLink(url);
+      const target = parseDeepLink(normalizedUrl);
       if (!target) {
         console.log('[DeepLink] Could not parse URL:', url);
         logAppEvent('deep_link_failed', { reason: 'parse_failed' });
@@ -588,7 +606,12 @@ export function useMobileDeepLinkNotifications(props: any) {
       console.log('[DeepLink] Processing pending deep link after session ready:', target);
       openDeepLinkTarget(target);
     }
-  }, [canOpenRemoteSurfaceWithoutPublicSession, hasSession, openDeepLinkTarget, pendingDeepLinkRef]);
+  }, [
+    canOpenRemoteSurfaceWithoutPublicSession,
+    hasSession,
+    openDeepLinkTarget,
+    pendingDeepLinkRef,
+  ]);
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -841,11 +864,25 @@ export function useMobileDeepLinkNotifications(props: any) {
       handleDeepLink(event.url);
     });
 
-    void Linking.getInitialURL().then(url => {
-      if (url) {
-        handleDeepLink(url);
-      }
-    });
+    if (!initialUrlProcessedRef.current) {
+      initialUrlProcessedRef.current = true;
+      const probeInitialUrl = () => {
+        if (initialUrlResolvedRef.current) {
+          return;
+        }
+        void Linking.getInitialURL().then(url => {
+          if (url) {
+            handleDeepLink(url);
+          }
+        });
+      };
+      probeInitialUrl();
+      initialUrlProbeTimeoutsRef.current = [750, 2000].map(delayMs =>
+        setTimeout(() => {
+          probeInitialUrl();
+        }, delayMs)
+      );
+    }
 
     void Notifications.getLastNotificationResponseAsync().then(async response => {
       if (!response) {
@@ -897,6 +934,10 @@ export function useMobileDeepLinkNotifications(props: any) {
         linkingListenerRef.current.remove();
         linkingListenerRef.current = null;
       }
+      for (const timeout of initialUrlProbeTimeoutsRef.current) {
+        clearTimeout(timeout);
+      }
+      initialUrlProbeTimeoutsRef.current = [];
     };
   }, [
     activeRemoteDeviceIdRef,

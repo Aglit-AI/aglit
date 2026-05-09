@@ -20,6 +20,7 @@ type LoadChatsOptions = {
 export type UseHomePageLifecycleProps = {
   hasSession: boolean;
   isRestoringSession: boolean;
+  remoteAuthBootstrapReady: boolean;
   hasActiveRemoteSessionContext: boolean;
   activeChat: ActiveChatTarget | null;
   activeRemoteDeviceId: string | null;
@@ -49,6 +50,7 @@ export type UseHomePageLifecycleProps = {
 export function useHomePageLifecycle({
   hasSession,
   isRestoringSession,
+  remoteAuthBootstrapReady,
   hasActiveRemoteSessionContext,
   activeChat,
   activeRemoteDeviceId,
@@ -116,7 +118,8 @@ export function useHomePageLifecycle({
       return;
     }
 
-    if (isRestoringSession) {
+    if (isRestoringSession || !remoteAuthBootstrapReady) {
+      lastHomeBootstrapKeyRef.current = null;
       return;
     }
 
@@ -125,12 +128,9 @@ export function useHomePageLifecycle({
       return;
     }
 
-    if (resolvedActiveDeviceId && !hasActiveRemoteSessionContext) {
-      lastHomeBootstrapKeyRef.current = null;
-      return;
-    }
-
-    const bootstrapKey = resolvedActiveDeviceId ?? 'no-device';
+    const bootstrapKey = resolvedActiveDeviceId
+      ? `${resolvedActiveDeviceId}:${hasActiveRemoteSessionContext ? 'ready' : 'pending'}`
+      : 'no-device';
     if (lastHomeBootstrapKeyRef.current === bootstrapKey) {
       return;
     }
@@ -143,6 +143,10 @@ export function useHomePageLifecycle({
       loadHomeReferences: runLoadHomeReferences,
       loadHomeWidgets: runLoadHomeWidgets,
     } = homeResourceLoadersRef.current;
+    if (resolvedActiveDeviceId && !hasActiveRemoteSessionContext) {
+      void runLoadHomeReferences();
+      return;
+    }
     if (resolvedActiveDeviceId) {
       void runLoadAgents();
       void runLoadChats(chatFetchLimitDefault, { reset: true });
@@ -158,6 +162,7 @@ export function useHomePageLifecycle({
     hasSession,
     hasActiveRemoteSessionContext,
     isRestoringSession,
+    remoteAuthBootstrapReady,
     resetChatPage,
     setAgents,
     setAgentsPage,
@@ -181,7 +186,7 @@ export function useHomePageLifecycle({
   }, [activeChat, clearRefreshState, setAgentsLoading, setChatsLoading, setIsRestoringSession]);
 
   const handlePullToRefresh = useCallback(async () => {
-    if (!hasSession || isRestoringSession || refreshingRef.current) {
+    if (!hasSession || isRestoringSession || !remoteAuthBootstrapReady || refreshingRef.current) {
       return;
     }
     if (showAnywhereAccessDialog) {
@@ -224,6 +229,7 @@ export function useHomePageLifecycle({
     chatFetchLimit,
     hasSession,
     isRestoringSession,
+    remoteAuthBootstrapReady,
     loadAgents,
     loadChats,
     loadHomeReferences,

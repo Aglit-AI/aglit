@@ -1,12 +1,14 @@
 import { useCallback, useMemo } from 'react';
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 export function useMobileAgentsAndChats(props: any) {
   const {
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     chatFetchLimit,
     chatFetchLimitDefault,
@@ -14,7 +16,10 @@ export function useMobileAgentsAndChats(props: any) {
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
     decryptResponseData,
+    parseRemoteJsonResponse,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
     handleAccountDeleted,
     applyRemoteSessionForDevice,
     activeRemoteDeviceIdRef,
@@ -111,36 +116,29 @@ export function useMobileAgentsAndChats(props: any) {
         ) ?? '';
     return resolvedWorkspaceId || 'personal';
   }, [defaultWorkspaceId, selectedWorkspaceId, selectedWorkspaceIdRef, selectedRemoteWorkspaceId]);
-  const fetchRemoteRuntime = useCallback(
-    async (url: string) => {
-      let authHeaders = buildAuthHeaders({});
-      const hasPublicAuth =
-        Boolean(authHeaders.Authorization) ||
-        Boolean(authHeaders['X-Aglit-Authorization']) ||
-        Boolean(authHeaders.Cookie);
-      if (!hasPublicAuth) {
-        await refreshAccessTokenSafely();
-        authHeaders = buildAuthHeaders({});
-      }
-      const headers = {
-        'Content-Type': 'application/json',
-        ...authHeaders,
-      };
-      delete headers['x-aglit-request-nonce'];
-      delete headers['x-aglit-request-signature'];
-      return fetch(url, {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-      });
-    },
-    [buildAuthHeaders, refreshAccessTokenSafely]
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      parseRemoteJsonResponse,
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
+      remoteRuntimeClient,
+    ]
   );
 
   const loadAgents = useCallback(async () => {
-    if (!hasSession) {
+    if (!hasSession || !remoteAuthBootstrapReady) {
       setAgentsPage(0);
       setAgents([]);
+      setAgentsLoading(false);
       return;
     }
     if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
@@ -174,7 +172,7 @@ export function useMobileAgentsAndChats(props: any) {
         const attempts = 3;
         let response: Response | null = null;
         for (let attempt = 0; attempt < attempts; attempt += 1) {
-          response = await fetchRemoteRuntime(agentsUrl);
+          response = await remoteRequester.request(agentsUrl);
 
           if (response.status === 403) {
             const body = await response
@@ -198,7 +196,7 @@ export function useMobileAgentsAndChats(props: any) {
           });
         }
 
-        return response ?? (await fetchRemoteRuntime(agentsUrl));
+        return response ?? (await remoteRequester.request(agentsUrl));
       };
 
       const initialDeviceId = activeRemoteDeviceIdRef.current;
@@ -355,7 +353,7 @@ export function useMobileAgentsAndChats(props: any) {
         console.warn(
           '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
         );
-        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
         setAgentsError(deviceSetupRequired);
         setAgents([]);
         return;
@@ -376,7 +374,6 @@ export function useMobileAgentsAndChats(props: any) {
     appendRemoteAccessDeviceId,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
-    buildAuthHeaders,
     builderAgentIds,
     decryptResponseData,
     desktopUnreachable,
@@ -385,13 +382,16 @@ export function useMobileAgentsAndChats(props: any) {
     getRemoteSessionErrorReason,
     handleAccountDeleted,
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     buildRemoteRuntimeUrl,
-    fetchRemoteRuntime,
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
+    parseRemoteJsonResponse,
     parseCompositeAgentId,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
+    remoteRequester,
     remoteCredentialResetReasons,
     remoteSessionIdRef,
     remoteSessionTokenRef,
@@ -408,7 +408,7 @@ export function useMobileAgentsAndChats(props: any) {
 
   const loadChats = useCallback(
     async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
-      if (!hasSession) {
+      if (!hasSession || !remoteAuthBootstrapReady) {
         setChats([]);
         setTotalChatCount(0);
         setChatFetchLimit(chatFetchLimitDefault);
@@ -481,7 +481,7 @@ export function useMobileAgentsAndChats(props: any) {
           const attempts = 3;
           let response: Response | null = null;
           for (let attempt = 0; attempt < attempts; attempt += 1) {
-            response = await fetchRemoteRuntime(chatsUrl);
+            response = await remoteRequester.request(chatsUrl);
 
             if (response.status === 403) {
               const body = await response
@@ -505,7 +505,7 @@ export function useMobileAgentsAndChats(props: any) {
             });
           }
 
-          return response ?? (await fetchRemoteRuntime(chatsUrl));
+          return response ?? (await remoteRequester.request(chatsUrl));
         };
 
         const chatsFetchTimeoutMs = 60000;
@@ -815,7 +815,7 @@ export function useMobileAgentsAndChats(props: any) {
           console.warn(
             '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
           );
-          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
           setChatsError(deviceSetupRequired);
           setChats([]);
           setTotalChatCount(0);
@@ -847,7 +847,6 @@ export function useMobileAgentsAndChats(props: any) {
       appendRemoteAccessDeviceId,
       applyChallengeTargetFromPayload,
       applyRemoteSessionForDevice,
-      buildAuthHeaders,
       chatFetchInFlightRef,
       chatFetchLimit,
       chatFetchLimitDefault,
@@ -860,16 +859,19 @@ export function useMobileAgentsAndChats(props: any) {
       getRemoteSessionErrorReason,
       handleAccountDeleted,
       hasSession,
+      remoteAuthBootstrapReady,
       hasActiveRemoteSessionContext,
       hasOpenChatTarget,
       hasStoredRemoteSessionForDevice,
       buildRemoteRuntimeUrl,
-      fetchRemoteRuntime,
       isEncryptionKeyMismatchError,
       isRemoteSessionSetupRequiredError,
       logAppEvent,
+      parseRemoteJsonResponse,
       previewDebug,
+      prepareRemoteSessionRequest,
       refreshAccessTokenSafely,
+      remoteRequester,
       remoteCredentialResetReasons,
       remoteSessionByDeviceRef,
       remoteSessionIdRef,

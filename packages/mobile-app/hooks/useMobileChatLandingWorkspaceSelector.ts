@@ -641,6 +641,31 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
   const chatLandingBadgeSubtitle =
     selectedChatLandingAglit.primaryLabel ?? selectedChatLandingAglit.label;
 
+  useEffect(() => {
+    if (!__DEV__) {
+      return;
+    }
+    console.log('[mobile workspace selector]', {
+      referenceCount: availableHomeReferences.length,
+      visibleReferenceCount: stableVisibleHomeReferences.length,
+      optionCount: chatLandingAglitOptions.length,
+      selectedWorkspaceId,
+      preferredWorkspaceId,
+      optionIds: chatLandingAglitOptions.map(option => ({
+        id: option.id,
+        kind: option.kind,
+        scopeLabel: option.scopeLabel ?? null,
+        primaryLabel: option.primaryLabel ?? null,
+      })),
+    });
+  }, [
+    availableHomeReferences.length,
+    chatLandingAglitOptions,
+    preferredWorkspaceId,
+    selectedWorkspaceId,
+    stableVisibleHomeReferences.length,
+  ]);
+
   return {
     chatLandingAglitOptions,
     chatLandingAglitSections,

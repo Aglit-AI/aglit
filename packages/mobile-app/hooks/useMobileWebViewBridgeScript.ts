@@ -64,6 +64,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return `
 (function () {
+  const embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
   const apply = () => {
     // Seed the embedded remote chat with the first known session state so the
     // page can render immediately instead of waiting on its initial getChat call.
@@ -248,7 +249,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
     // Inject remote session ID separately (for signing header generation)
     try {
-      var remoteSessionId = ${JSON.stringify(remoteSessionIdToRestore)};
+      var remoteSessionId =
+        ${JSON.stringify(remoteSessionIdToRestore)} || ${JSON.stringify(embeddedSnapshotSessionId)};
       if (remoteSessionId) {
         var existingRemoteSessionId = null;
         try {
@@ -515,6 +517,38 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-applied-signal-error', error);
     }
 
+    try {
+      var postDocumentState = function() {
+        try {
+          if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+            return;
+          }
+          var bodyText =
+            document && document.body && typeof document.body.innerText === 'string'
+              ? document.body.innerText.trim().slice(0, 500)
+              : '';
+          window.ReactNativeWebView.postMessage(
+            JSON.stringify({
+              type: 'webViewDocumentState',
+              title: typeof document.title === 'string' ? document.title : '',
+              text: bodyText,
+              hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
+              mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
+              remoteComputerDebug: window.__AGLIT_REMOTE_COMPUTER_DEBUG__ || null,
+              remoteDesktopWebRtcDebug: window.__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ || null,
+            })
+          );
+        } catch (postStateError) {
+          console.warn('aglit-mobile-bridge-document-state-error', postStateError);
+        }
+      };
+      setTimeout(postDocumentState, 250);
+      setTimeout(postDocumentState, 1000);
+      setTimeout(postDocumentState, 3000);
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-document-state-setup-error', error);
+    }
+
     // iOS WKWebView sometimes fails to reflow vh/vw on rotation inside a WebView.
     // Use a JS-driven viewport unit and apply it to the main chat container.
     try {
@@ -666,16 +700,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   window.__aglitMobileBridgeApply = apply;
   apply();
 
-  if (!window.__aglitMobileBridgeObserver) {
-    window.__aglitMobileBridgeObserver = new MutationObserver(() => apply());
-    window.__aglitMobileBridgeObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true
-    });
-  }
-
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', apply);
+  } else {
+    setTimeout(apply, 0);
+  }
+
+  if (!window.__aglitMobileBridgeLoadListenerInstalled) {
+    window.__aglitMobileBridgeLoadListenerInstalled = true;
+    window.addEventListener('load', function () {
+      setTimeout(apply, 0);
+      setTimeout(apply, 250);
+      setTimeout(apply, 1000);
+    });
   }
 
   return true;

@@ -5,6 +5,7 @@ import {
   type ToolExecutionRequest,
   type ToolExecutionResponse,
 } from '@aglit-ai/types';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 
 type RemoteSessionRequest = {
   headers: Record<string, string>;
@@ -27,6 +28,7 @@ type UseMobileToolExecutorsProps = {
     options?: { encrypt?: boolean }
   ) => RemoteSessionRequest;
   refreshAccessTokenSafely: () => Promise<void>;
+  repairRemoteSessionAuth: (reason?: string) => Promise<boolean>;
   resolveAgentTarget: (agentId: string, fallbackDeviceId: string | null) => ResolvedAgentTarget;
   rootAgentId: string;
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
@@ -46,6 +48,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
     remoteAccessApiUrl,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
     resolveAgentTarget,
     rootAgentId,
     activeRemoteDeviceIdRef,
@@ -61,6 +64,22 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         context: 'remote',
       }),
     [remoteAccessRootUrl]
+  );
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse: async <T>(response: Response) => (await response.json()) as T,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      remoteRuntimeClient,
+      repairRemoteSessionAuth,
+    ]
   );
 
   const parseToolExecutionResult = useCallback(
@@ -164,7 +183,6 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
             },
           },
         };
-        const request = prepareRemoteSessionRequest(requestPayload, { encrypt: true });
         const query: Record<string, string> = {};
         if (resolvedAgent.deviceId) {
           query.deviceId = resolvedAgent.deviceId;
@@ -179,23 +197,15 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
             query: Object.keys(query).length > 0 ? query : undefined,
           }
         );
-        const headers = {
-          ...request.headers,
-          ...(workspaceId ? { 'x-aglit-workspace-id': workspaceId } : {}),
-        };
-        return fetch(url, {
+        return remoteRequester.request(url, {
           method: 'POST',
-          headers,
-          credentials: 'include',
-          body: JSON.stringify(request.jsonBody),
+          body: requestPayload,
+          encrypt: true,
+          extraHeaders: workspaceId ? { 'x-aglit-workspace-id': workspaceId } : undefined,
         });
       };
 
-      let response = await executeOnce();
-      if (response.status === 401) {
-        await refreshAccessTokenSafely();
-        response = await executeOnce();
-      }
+      const response = await executeOnce();
 
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => null);
@@ -237,8 +247,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       activeRemoteDeviceIdRef,
       hasSession,
       parseToolExecutionResult,
-      prepareRemoteSessionRequest,
-      refreshAccessTokenSafely,
+      remoteRequester,
       remoteRuntimeClient,
       resolveAgentTarget,
       rootAgentId,

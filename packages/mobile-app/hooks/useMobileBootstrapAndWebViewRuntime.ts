@@ -63,6 +63,9 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
 
   const syncMountedWebViewBridgeState = useCallback(
     (reason: string): boolean => {
+      if (Platform.OS === 'ios') {
+        return false;
+      }
       if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
         return false;
       }
@@ -188,6 +191,9 @@ true;
 
   const syncMountedWebViewAppState = useCallback(
     (nextState: string, reason: string): boolean => {
+      if (Platform.OS === 'ios') {
+        return false;
+      }
       if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
         return false;
       }
@@ -492,7 +498,7 @@ true;
 
           try {
             const response = await publicApiClient.request(
-              '/users/me/session-transfer',
+              '/me/session-transfer',
               {},
               {
                 headers: cookieHeaders,
@@ -503,7 +509,7 @@ true;
               const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
               if (isExplicitlyInvalidSession) {
                 console.warn(
-                  `[auth] Stored cookie-backed session was rejected by /users/me/session-transfer (${response.status}), clearing it`
+                  `[auth] Stored cookie-backed session was rejected by /me/session-transfer (${response.status}), clearing it`
                 );
                 publicSessionIdRef.current = null;
                 csrfTokenRef.current = null;

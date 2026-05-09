@@ -7,6 +7,7 @@ export type DialogBindings = {
   chatsError: string | null;
   requestChallenge: () => Promise<void>;
   bootstrapKeys: () => Promise<boolean>;
+  repairSessionAuth: (reason?: string) => Promise<boolean>;
   verifyCode: () => Promise<void>;
   onClose: () => void;
   onRetry: () => void;
@@ -62,6 +63,7 @@ export const useAnywhereAccessStore = create<AnywhereAccessStoreState>(set => ({
     chatsError: null,
     requestChallenge: async () => {},
     bootstrapKeys: async () => false,
+    repairSessionAuth: async () => false,
     verifyCode: async () => {},
     onClose: () => {},
     onRetry: () => {},

@@ -940,10 +940,7 @@ export function useAnywhereAccessVerification(props: any) {
             return;
           }
 
-          if (
-            authSatisfiedWithoutChallenge &&
-            (!hasLocalKeys || !hasReusableDeviceKeys)
-          ) {
+          if (authSatisfiedWithoutChallenge && (!hasLocalKeys || !hasReusableDeviceKeys)) {
             if (
               await bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'request-challenge:add-flow')
             ) {
@@ -1655,6 +1652,43 @@ export function useAnywhereAccessVerification(props: any) {
     twoFactorTargetDeviceIdRef,
   ]);
 
+  const handleDialogRepairSessionAuth = useCallback(
+    async (reason?: string) => {
+      const targetDeviceId =
+        pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
+        twoFactorTargetDeviceIdRef.current ??
+        pinnedRemoteDeviceIdRef.current ??
+        activeRemoteDeviceIdRef.current;
+
+      resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+      const bootstrapped = await bootstrapRemoteSessionKeys(
+        targetDeviceId ?? null,
+        'dialog-repair'
+      );
+      if (bootstrapped) {
+        if (targetDeviceId && targetDeviceId !== activeRemoteDeviceIdRef.current) {
+          applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+        }
+        return true;
+      }
+
+      suppressAutoTwoFactorDialogRef.current = false;
+      setShowAnywhereAccessDialog(true);
+      return false;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      applyRemoteSessionForDevice,
+      bootstrapRemoteSessionKeys,
+      pickPreferredRemoteDeviceId,
+      pinnedRemoteDeviceIdRef,
+      resetRemoteAccessCredentials,
+      setShowAnywhereAccessDialog,
+      suppressAutoTwoFactorDialogRef,
+      twoFactorTargetDeviceIdRef,
+    ]
+  );
+
   const handleDialogVerifyCode = useCallback(async () => {
     await verifyTwoFactorCodeRef.current();
   }, []);
@@ -1665,11 +1699,13 @@ export function useAnywhereAccessVerification(props: any) {
       chatsError,
       requestChallenge: handleDialogRequestChallenge,
       bootstrapKeys: handleDialogBootstrapKeys,
+      repairSessionAuth: handleDialogRepairSessionAuth,
       verifyCode: handleDialogVerifyCode,
     });
   }, [
     agentsError,
     handleDialogBootstrapKeys,
+    handleDialogRepairSessionAuth,
     chatsError,
     handleDialogRequestChallenge,
     handleDialogVerifyCode,
