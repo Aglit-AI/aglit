@@ -519,7 +519,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     windowName,
   ]);
 
-  const canFocusWindow = Boolean(appId && sessionId && agentId);
+  const canFocusWindow = Boolean(appId && sessionId && agentId && streamType !== 'desktop');
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
     return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;

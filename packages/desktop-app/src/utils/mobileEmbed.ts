@@ -20,13 +20,7 @@ export const detectMobileEmbed = (): boolean => {
   ) {
     return true;
   }
-
-  try {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('client') === 'mobile';
-  } catch {
-    return false;
-  }
+  return false;
 };
 
 export const hasMobileBridgeReady = (): boolean => {

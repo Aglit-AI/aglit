@@ -25,7 +25,7 @@ export function RemoteSurfaceStatusScreen({
         <button
           type="button"
           onClick={handleRemoteSurfaceBackNavigation}
-          className="absolute left-4 top-4 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-slate-800"
+          className="absolute left-[calc(env(safe-area-inset-left)+1rem)] top-[calc(env(safe-area-inset-top)+0.75rem)] z-10 rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-slate-800"
         >
           Back
         </button>

@@ -87,8 +87,8 @@ jest.mock('./remote-desktop-webrtc-subrouter.js', () => ({
 }));
 jest.mock('./voice-subrouter.js', () => ({ addVoiceRoutes: jest.fn() }));
 jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
-jest.mock('./remote-access-chat-page-service', () => ({
-  RemoteAccessChatPageService: {
+jest.mock('./remote-access-assets-server', () => ({
+  RemoteAccessAssetsServer: {
     loadChatResources: jest.fn(),
     setPublicChatSessionCookie: jest.fn(),
     clearPublicChatSessionCookie: jest.fn(),

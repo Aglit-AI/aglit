@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI, type InitSessionParams } from '../api/runtime-api';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
+import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import { REMOTE_API_PREFIX } from '../config/api';
+import { REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -18,22 +19,15 @@ import {
   handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-
-const REMOTE_DEVICE_FALLBACK_AGENT_ID = 'root-agent';
-const isCanonicalRemoteDeviceSurface = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  return /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname);
-};
+import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 export function RemoteTerminalPage() {
-  const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
+  const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
     if (typeof window === 'undefined') {
@@ -47,7 +41,7 @@ export function RemoteTerminalPage() {
     }
     return !isMobileEmbed || hasMobileRemoteAuthMaterial();
   });
-  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurface();
+  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurfaceLocation();
   const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? null : routeSessionId
@@ -75,24 +69,27 @@ export function RemoteTerminalPage() {
     }
   }, [canonicalRemoteDeviceSurface, routeSessionId, sessionId]);
 
-  const effectiveAgentId = canonicalRemoteDeviceSurface
-    ? REMOTE_DEVICE_FALLBACK_AGENT_ID
-    : routeAgentId?.trim() ||
-      activeAccess?.primaryAssistantAgentId?.trim() ||
-      REMOTE_DEVICE_FALLBACK_AGENT_ID;
-  const explicitAgentId =
-    effectiveAgentId && effectiveAgentId !== REMOTE_DEVICE_FALLBACK_AGENT_ID
-      ? effectiveAgentId
-      : null;
+  const effectiveWorkspaceId =
+    routeWorkspaceId?.trim() ||
+    getRemoteWorkspaceIdFromLocation() ||
+    activeWorkspaceAccess?.workspaceId?.trim() ||
+    null;
+  const sessionInitializationAgentId =
+    routeSessionInitAgentId?.trim() ||
+    routeAgentId?.trim() ||
+    activeWorkspaceAccess?.primaryAssistantAgentId?.trim() ||
+    ROOT_AGENT_ID;
+  const effectiveAgentId = canonicalRemoteDeviceSurface ? null : sessionInitializationAgentId;
+  const explicitAgentId = effectiveAgentId ?? undefined;
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
-      workspaceId: routeWorkspaceId ?? null,
+      workspaceId: effectiveWorkspaceId,
       apiBasePath: REMOTE_API_PREFIX,
       pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
       authReady: true,
     });
-  }, [routeWorkspaceId]);
+  }, [effectiveWorkspaceId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -176,32 +173,45 @@ export function RemoteTerminalPage() {
   }, [isMobileEmbed]);
 
   const ensureSession = useCallback(async (): Promise<{ sessionId: string; agentId: string }> => {
-    if (!effectiveAgentId) {
-      throw new Error('No primary assistant is available for this device.');
-    }
     if (sessionId) {
-      return { sessionId, agentId: effectiveAgentId };
+      return { sessionId, agentId: effectiveAgentId ?? sessionInitializationAgentId };
     }
-    const initResult = await runtimeAPI.initSession({
-      agentId: effectiveAgentId,
-      ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
-      userInitiated: true,
-    });
+    const initParams: InitSessionParams = canonicalRemoteDeviceSurface
+      ? {
+          useDefaultAgent: true,
+          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          userInitiated: true,
+        }
+      : sessionInitializationAgentId
+        ? {
+            agentId: sessionInitializationAgentId,
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            userInitiated: true,
+          }
+        : {
+            workspaceId: effectiveWorkspaceId as string,
+            userInitiated: true,
+          };
+    const initResult = await runtimeAPI.initSession(initParams);
     setSessionId(initResult.sessionId);
     replaceRoute({
       sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
       agentId: explicitAgentId,
-      ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
+      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       view: 'terminal',
     });
-    return { sessionId: initResult.sessionId, agentId: effectiveAgentId };
+    return {
+      sessionId: initResult.sessionId,
+      agentId: effectiveAgentId ?? sessionInitializationAgentId,
+    };
   }, [
     canonicalRemoteDeviceSurface,
     effectiveAgentId,
     explicitAgentId,
     replaceRoute,
-    routeWorkspaceId,
+    effectiveWorkspaceId,
     sessionId,
+    sessionInitializationAgentId,
   ]);
 
   const launchTerminal = useCallback(async (): Promise<TerminalSessionDescriptor> => {
@@ -280,7 +290,7 @@ export function RemoteTerminalPage() {
         showWrapper={false}
         onBack={handleRemoteSurfaceBackNavigation}
         transparentHeader={isMobileEmbed}
-        showKeyboardPanel={isMobileEmbed}
+        showKeyboardPanel
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{ surface: 'remote-device-terminal', userInitiated: true }}
       />

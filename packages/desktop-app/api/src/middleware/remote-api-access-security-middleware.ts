@@ -30,7 +30,7 @@ import {
 } from '../utils/home-personalization-scope.js';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
-import { loadChatResources } from '../routers/remote-access-chat-page-service.js';
+import { loadChatResources } from '../routers/remote-access-assets-server.js';
 import {
   isRemoteAccessAgentOptionalPath,
   isRemoteAccessAuthPath,

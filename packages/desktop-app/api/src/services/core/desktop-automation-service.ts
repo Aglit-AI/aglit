@@ -466,13 +466,29 @@ export class DesktopService {
 
   private async savePersistedRecordings(): Promise<void> {
     const registryPath = this.getRecordingRegistryPath();
+    const registryDir = path.dirname(registryPath);
+    const payload = JSON.stringify(Array.from(this.persistedRecordings.values()), null, 2);
+    const tempPath = `${registryPath}.${process.pid}.${Date.now()}.tmp`;
     try {
-      await fs.promises.mkdir(path.dirname(registryPath), { recursive: true });
-      const payload = JSON.stringify(Array.from(this.persistedRecordings.values()), null, 2);
-      const tempPath = `${registryPath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.promises.mkdir(registryDir, { recursive: true });
       await fs.promises.writeFile(tempPath, payload, 'utf8');
       await fs.promises.rename(tempPath, registryPath);
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT' || code === 'EXDEV') {
+        try {
+          await fs.promises.mkdir(registryDir, { recursive: true });
+          await fs.promises.writeFile(registryPath, payload, 'utf8');
+          await fs.promises.rm(tempPath, { force: true });
+          return;
+        } catch (fallbackError) {
+          console.warn(
+            '⚠️ [DesktopService] Failed to save persisted recordings after fallback write:',
+            fallbackError
+          );
+          return;
+        }
+      }
       console.warn('⚠️ [DesktopService] Failed to save persisted recordings:', error);
     }
   }

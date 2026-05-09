@@ -117,8 +117,8 @@ jest.mock('../config/remote-config.js', () => ({
   getAppBaseUrl: () => 'https://app.aglit.ai',
 }));
 
-jest.mock('./remote-access-chat-page-service', () => ({
-  RemoteAccessChatPageService: {
+jest.mock('./remote-access-assets-server', () => ({
+  RemoteAccessAssetsServer: {
     loadChatResources: mockLoadChatResources,
     setPublicChatSessionCookie: mockSetPublicChatSessionCookie,
     clearPublicChatSessionCookie: jest.fn(),

@@ -15,7 +15,6 @@ export interface RemoteHeaderDeviceOption {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
-    isVirtualMachine?: boolean;
   };
   isHealthy?: boolean;
   lastSeen?: string;

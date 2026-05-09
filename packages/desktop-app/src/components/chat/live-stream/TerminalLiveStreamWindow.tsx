@@ -440,7 +440,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   );
 
   const headerRightContent =
-    !isPreview && isInteractive ? <TerminalKeyboardPanel onSendInput={handleInput} /> : undefined;
+    !isPreview && isInteractive ? (
+      <TerminalKeyboardPanel onSendInput={handleInput} quickActions />
+    ) : undefined;
 
   // Handle frame strip scroll
   const handleFrameStripScroll = useCallback(() => {

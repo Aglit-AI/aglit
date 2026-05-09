@@ -13,7 +13,6 @@ export type RegisteredDeviceSpecs = {
   cpuCores?: number;
   memoryGb?: number;
   storageGb?: number;
-  isVirtualMachine?: boolean;
 };
 
 export type DeviceRegistration = {

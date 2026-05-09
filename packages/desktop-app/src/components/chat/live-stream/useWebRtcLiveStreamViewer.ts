@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { apiClient } from '../../../api/api-client';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
+import { isCanonicalRemoteDeviceSurfaceLocation } from '../../../utils/remoteSurfaceScope';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
@@ -87,6 +88,7 @@ export const useWebRtcLiveStreamViewer = ({
   const viewerTargetKeyRef = useRef<string | null>(null);
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
+  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurfaceLocation();
   const preferStableFrameFallback = allowFrameFallback && hasVisualFrames;
   const recordViewerDebugStep = useCallback(
     (step: string, extra?: Record<string, unknown>) => {
@@ -147,7 +149,7 @@ export const useWebRtcLiveStreamViewer = ({
   const buildScopedWebRtcPath = useCallback(
     (path: string): string => {
       const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-      if (!isScopedRemoteChat()) {
+      if (!isScopedRemoteChat() && !canonicalRemoteDeviceSurface) {
         return appendScopedAgentId(normalizedPath);
       }
 
@@ -161,7 +163,7 @@ export const useWebRtcLiveStreamViewer = ({
         : normalizedPath;
       return appendScopedAgentId(scopedPath);
     },
-    [appendScopedAgentId]
+    [appendScopedAgentId, canonicalRemoteDeviceSurface]
   );
   const getLiveStreamStateEntry = useCallback(
     (streamState: Record<string, any>): Record<string, unknown> | null => {
@@ -220,7 +222,7 @@ export const useWebRtcLiveStreamViewer = ({
     }
     const streamState = await getRuntimeAPI().getLiveStreamState(
       sessionId,
-      typeof agentId === 'string' ? agentId : undefined
+      canonicalRemoteDeviceSurface ? undefined : (typeof agentId === 'string' ? agentId : undefined)
     );
     if (!streamState || typeof streamState !== 'object') {
       throw new Error(
@@ -243,7 +245,14 @@ export const useWebRtcLiveStreamViewer = ({
     if (status === 'ended' || status === 'error') {
       throw new Error(`WebRTC stream not ready: stream ${streamId} is ${status}`);
     }
-  }, [agentId, getLiveStreamStateEntry, sessionId, streamId, webRtcRemoteCryptoReady]);
+  }, [
+    agentId,
+    canonicalRemoteDeviceSurface,
+    getLiveStreamStateEntry,
+    sessionId,
+    streamId,
+    webRtcRemoteCryptoReady,
+  ]);
 
   const stopWebRtcViewer = useCallback(
     (options?: { terminateRemoteSession?: boolean; reason?: string }) => {

@@ -314,9 +314,6 @@ const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs |
     ...(normalizePositiveNumber(record.storageGb)
       ? { storageGb: normalizePositiveNumber(record.storageGb) }
       : {}),
-    ...(typeof record.isVirtualMachine === 'boolean'
-      ? { isVirtualMachine: record.isVirtualMachine }
-      : {}),
   };
 
   return Object.keys(specs).length > 0 ? specs : undefined;

@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useEffect, useMemo, useRef } from 'react';
 
-import { Clipboard, Hand, Keyboard, MousePointer2, Search, Shield } from 'lucide-react';
+import { Clipboard, Hand, Keyboard, Mouse, Search, Shield } from 'lucide-react';
 
 import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
 
@@ -60,38 +60,50 @@ export function WebRtcLiveStreamHeaderControls({
   const { t } = useTypedTranslation();
   const sensitiveTypeInputRef = useRef<HTMLInputElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
-  const isMobileLayout = useMemo(() => {
+  const isTouchLayout = useMemo(() => {
     if (typeof window === 'undefined') {
       return false;
     }
-    return window.matchMedia('(max-width: 768px)').matches;
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const touchPoints =
+      typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
+        ? navigator.maxTouchPoints
+        : 0;
+    return coarsePointer || touchPoints > 0;
   }, []);
+  const panelActionButtonClass = isTouchLayout
+    ? 'stream-window-icon-button-plain rounded-full px-2.5 py-1.5 text-xs font-semibold'
+    : 'stream-window-control-button rounded px-2 py-1 text-xs';
 
   useEffect(() => {
     if (!showTypePanel) {
       return;
     }
     const timer = window.setTimeout(() => {
-      typeInputRef.current?.focus();
-      typeInputRef.current?.select();
+      typeInputRef.current?.focus({ preventScroll: true });
+      if (!isTouchLayout) {
+        typeInputRef.current?.select();
+      }
     }, 0);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [showTypePanel, typeInputRef]);
+  }, [isTouchLayout, showTypePanel, typeInputRef]);
 
   useEffect(() => {
     if (!showSensitiveTypePanel) {
       return;
     }
     const timer = window.setTimeout(() => {
-      sensitiveTypeInputRef.current?.focus();
-      sensitiveTypeInputRef.current?.select();
+      sensitiveTypeInputRef.current?.focus({ preventScroll: true });
+      if (!isTouchLayout) {
+        sensitiveTypeInputRef.current?.select();
+      }
     }, 0);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [showSensitiveTypePanel]);
+  }, [isTouchLayout, showSensitiveTypePanel]);
 
   if (isPreview || !isInteractive) {
     return undefined;
@@ -120,21 +132,34 @@ export function WebRtcLiveStreamHeaderControls({
     }
   };
 
+  const renderMobileControlContent = (
+    label: string,
+    icon: React.ReactNode
+  ): React.ReactNode => (
+    <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
+      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">
+        {label}
+      </span>
+      {icon}
+    </span>
+  );
+
   return (
     <div className="relative flex items-center gap-1 overflow-x-auto pr-1 scrollbar-none">
       <button
+        type="button"
         onClick={() => setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))}
         className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
         }`}
         title={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
         aria-label={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
       >
-        {isMobileLayout ? (
+        {isTouchLayout ? (
           pointerMode === 'touch' ? (
-            <Hand className="h-4 w-4" />
+            renderMobileControlContent('Touch', <Hand className="h-4 w-4" />)
           ) : (
-            <MousePointer2 className="h-4 w-4" />
+            renderMobileControlContent('Trackpad', <Mouse className="h-4 w-4" />)
           )
         ) : pointerMode === 'touch' ? (
           'Touch'
@@ -143,45 +168,60 @@ export function WebRtcLiveStreamHeaderControls({
         )}
       </button>
       <button
+        type="button"
         onClick={handleSearchShortcut}
         className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
         }`}
         title="Open search"
         aria-label="Open apps or search"
       >
-        <Search className="h-4 w-4" />
+        {isTouchLayout ? (
+          renderMobileControlContent('Search', <Search className="h-4 w-4" />)
+        ) : (
+          <Search className="h-4 w-4" />
+        )}
       </button>
       <button
+        type="button"
         onClick={() => {
           setShowTypePanel(false);
           setShowSensitiveTypePanel(value => !value);
         }}
         className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
         }`}
         title="Type sensitive text"
         aria-label="Type password or sensitive text"
       >
-        <Shield className="h-4 w-4" />
+        {isTouchLayout ? (
+          renderMobileControlContent('Password', <Shield className="h-4 w-4" />)
+        ) : (
+          <Shield className="h-4 w-4" />
+        )}
       </button>
       <button
+        type="button"
         onClick={() => {
           setShowSensitiveTypePanel(false);
           setShowTypePanel(value => !value);
         }}
         className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
         }`}
         title={t('liveStream.visualWindow.typeAndKeysTitle')}
         aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
       >
-        <Keyboard className="h-4 w-4" />
+        {isTouchLayout ? (
+          renderMobileControlContent('Keyboard', <Keyboard className="h-4 w-4" />)
+        ) : (
+          <Keyboard className="h-4 w-4" />
+        )}
       </button>
       {showSensitiveTypePanel ? (
         <div
           className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${
-            isMobileLayout ? 'w-[min(24rem,calc(100vw-1.5rem))]' : 'w-[20rem]'
+            isTouchLayout ? 'w-[min(24rem,calc(100vw-1.5rem))]' : 'w-[20rem]'
           }`}
         >
           <div className="mb-2 text-[11px] text-slate-300">Type sensitive text</div>
@@ -198,24 +238,30 @@ export function WebRtcLiveStreamHeaderControls({
                 }
               }}
               placeholder="Sensitive text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              inputMode="text"
+              enterKeyHint="send"
               className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
             />
             <button
               onClick={() => void handlePasteIntoTypeInput(true)}
-              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              className={panelActionButtonClass}
               title="Paste from clipboard"
             >
               <Clipboard className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={() => handleSensitiveTypeSubmit()}
-              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              className={panelActionButtonClass}
             >
               {t('common.action.send')}
             </button>
             <button
               onClick={() => handleSensitiveTypeSubmit(true)}
-              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              className={panelActionButtonClass}
             >
               Send + Return
             </button>
@@ -228,7 +274,7 @@ export function WebRtcLiveStreamHeaderControls({
       {showTypePanel ? (
         <div
           className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${
-            isMobileLayout ? 'w-[min(28rem,calc(100vw-1.5rem))]' : 'w-[24rem]'
+            isTouchLayout ? 'w-[min(28rem,calc(100vw-1.5rem))]' : 'w-[24rem]'
           }`}
         >
           <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
@@ -277,24 +323,30 @@ export function WebRtcLiveStreamHeaderControls({
                     })
                   : t('liveStream.visualWindow.typeTextPlaceholder')
               }
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              inputMode="text"
+              enterKeyHint="send"
               className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
             />
             <button
               onClick={() => void handlePasteIntoTypeInput(false)}
-              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              className={panelActionButtonClass}
               title="Paste from clipboard"
             >
               <Clipboard className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={handleTypeSubmit}
-              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              className={panelActionButtonClass}
             >
               {sendPreviewLabel}
             </button>
             <button
               onClick={handleReturnKeySubmit}
-              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              className={panelActionButtonClass}
             >
               Return
             </button>

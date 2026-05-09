@@ -2,7 +2,7 @@ import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
-import { existsSync, promises as fs, readdirSync, statSync } from 'fs';
+import { existsSync, mkdirSync, promises as fs, readdirSync, statSync, writeFileSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -25,6 +25,11 @@ import { SessionManager } from '../session-manager';
 import { WarmSessionManager } from '../warm-session-manager';
 import { TerminalSecurityService } from './terminal-security-service';
 import { TerminalBacklogService } from './terminal-backlog-service';
+import {
+  buildShellBootstrapFiles,
+  detectTerminalShellKind,
+  getBootstrapShellArgs,
+} from './terminal-shell-bootstrap';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
 import type {
   ExternalTerminalWindow,
@@ -925,6 +930,63 @@ export class TerminalService {
     return Array.from(candidates);
   }
 
+  private prepareShellBootstrap(
+    session: TerminalSession,
+    shellBinary: string
+  ): { envOverrides: NodeJS.ProcessEnv; shellArgs: string[] } | null {
+    if (process.platform === 'win32') {
+      return null;
+    }
+
+    const shellKind = detectTerminalShellKind(shellBinary, process.platform);
+    const shellArgs = getBootstrapShellArgs(shellKind);
+    if (!shellArgs) {
+      return null;
+    }
+
+    const bootstrapFiles = buildShellBootstrapFiles(shellKind);
+    if (bootstrapFiles.length === 0) {
+      return null;
+    }
+
+    const bootstrapRoot = path.join(
+      os.tmpdir(),
+      'aglit-terminal-shell-bootstrap',
+      session.windowId,
+      shellKind
+    );
+    mkdirSync(bootstrapRoot, { recursive: true });
+
+    for (const file of bootstrapFiles) {
+      const destination = path.join(bootstrapRoot, file.relativePath);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      writeFileSync(destination, file.content, 'utf8');
+    }
+
+    if (shellKind === 'zsh') {
+      return {
+        shellArgs,
+        envOverrides: {
+          ZDOTDIR: bootstrapRoot,
+        },
+      };
+    }
+
+    if (shellKind === 'fish') {
+      return {
+        shellArgs,
+        envOverrides: {
+          XDG_CONFIG_HOME: bootstrapRoot,
+        },
+      };
+    }
+
+    return {
+      shellArgs: shellArgs.map(arg => (arg === 'bashrc' ? path.join(bootstrapRoot, 'bashrc') : arg)),
+      envOverrides: {},
+    };
+  }
+
   /**
    * Check if command is allowed based on security options
    */
@@ -1119,7 +1181,10 @@ export class TerminalService {
     // Prepare session profile directory
     try {
       const headless = true;
-      const shell = this.getDefaultShell();
+      const shell =
+        typeof options.shell === 'string' && options.shell.trim().length > 0
+          ? options.shell.trim()
+          : this.getDefaultShell();
       const mergedEnv: Record<string, string> = {};
 
       // Merge with provided environment variables only
@@ -3236,9 +3301,15 @@ This README is generated once per session and provides guidance for analyzing te
     const spawnErrors: string[] = [];
 
     for (const shellBinary of shellCandidates) {
+      const bootstrap =
+        !hasShellArgs && !options?.autoRunCommand
+          ? this.prepareShellBootstrap(session, shellBinary)
+          : null;
       const initialArgs: string[] = hasShellArgs
         ? [...(options?.shellArgs || [])]
-        : [...this.getShellLoginArgs()];
+        : bootstrap?.shellArgs
+          ? [...bootstrap.shellArgs]
+          : [...this.getShellLoginArgs()];
       if (!hasShellArgs && options?.autoRunCommand) {
         initialArgs.push(...this.getShellExecArgs(options.autoRunCommand, shellBinary));
       }
@@ -3249,7 +3320,7 @@ This README is generated once per session and provides guidance for analyzing te
           cols: 120,
           rows: 32,
           cwd: session.workingDirectory,
-          env,
+          env: bootstrap ? { ...env, ...bootstrap.envOverrides } : env,
         });
         session.shell = shellBinary;
         return this.attachPtyToSession(session, pty);
@@ -3311,9 +3382,17 @@ This README is generated once per session and provides guidance for analyzing te
     if (options?.autoRunCommand) {
       shellSteps.push(`eval ${shellQuote(options.autoRunCommand)}`);
     }
-    shellSteps.push('exec bash -l');
-
-    const script = shellSteps.join(' && ');
+    const containerBashBootstrap = buildShellBootstrapFiles('bash').find(
+      file => file.relativePath === 'bashrc'
+    )?.content;
+    const scriptPrefix = shellSteps.join(' && ');
+    const script = containerBashBootstrap
+      ? `${scriptPrefix}
+cat <<'AGLIT_BASHRC' >/tmp/aglit-terminal-bashrc
+${containerBashBootstrap.trimEnd()}
+AGLIT_BASHRC
+exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
+      : `${scriptPrefix} && exec bash -l`;
     const podmanArgs = [
       'exec',
       '--interactive',

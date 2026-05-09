@@ -21,18 +21,31 @@ export type RemoteRouteState = {
   sessionId: string | null;
   mode: ChatUIMode;
   agentId: string | null;
+  sessionInitAgentId: string | null;
   hydrateFromLocation: () => void;
+  setSessionInitAgentId: (agentId: string | null) => void;
   replaceRoute: (
     patch: Partial<
-      Pick<RemoteRouteState, 'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId'>
+      Pick<
+        RemoteRouteState,
+        'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId' | 'sessionInitAgentId'
+      >
     >
   ) => void;
   pushRoute: (
     patch: Partial<
-      Pick<RemoteRouteState, 'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId'>
+      Pick<
+        RemoteRouteState,
+        'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId' | 'sessionInitAgentId'
+      >
     >
   ) => void;
 };
+
+type RemoteRouteSnapshot = Omit<
+  RemoteRouteState,
+  'hydrateFromLocation' | 'setSessionInitAgentId' | 'replaceRoute' | 'pushRoute'
+>;
 
 const trimString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -42,27 +55,30 @@ const trimString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const normalizeRemoteRouteState = (
-  nextState: Omit<RemoteRouteState, 'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'>
-): Omit<RemoteRouteState, 'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'> => {
+const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
   if (
     nextState.deviceId &&
     !nextState.workspaceId &&
     (nextState.view === 'computer' || nextState.view === 'terminal')
   ) {
+    const normalizedAgentId = trimString(nextState.agentId) || ROOT_AGENT_ID;
+    const normalizedSessionInitAgentId =
+      trimString(nextState.sessionInitAgentId) || normalizedAgentId;
     return {
       ...nextState,
       sessionId: null,
-      agentId: null,
+      agentId: normalizedAgentId,
+      sessionInitAgentId: normalizedSessionInitAgentId,
     };
   }
   return nextState;
 };
 
-export const parseRemoteRouteFromWindow = (): Omit<
-  RemoteRouteState,
-  'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'
-> => {
+const normalizeSessionInitAgentId = (value: unknown): string | null => {
+  return trimString(value);
+};
+
+export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   if (typeof window === 'undefined') {
     return {
       deviceId: null,
@@ -71,6 +87,7 @@ export const parseRemoteRouteFromWindow = (): Omit<
       sessionId: null,
       mode: 'text',
       agentId: null,
+      sessionInitAgentId: null,
     };
   }
 
@@ -79,23 +96,19 @@ export const parseRemoteRouteFromWindow = (): Omit<
   const deviceId = getRemoteDeviceId();
   const workspaceIdFromLocation = getRemoteWorkspaceIdFromLocation();
   const runtimeWorkspaceId = getRemoteRuntime().workspaceId;
-  const isCanonicalDeviceSurface =
-    Boolean(deviceId) &&
-    !workspaceIdFromLocation &&
-    (routeState.page === 'computer' || routeState.page === 'terminal');
-
   return normalizeRemoteRouteState({
     deviceId,
-    workspaceId: isCanonicalDeviceSurface ? null : (workspaceIdFromLocation ?? runtimeWorkspaceId),
+    workspaceId: workspaceIdFromLocation ?? runtimeWorkspaceId,
     view: routeState.page,
     sessionId: routeState.sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     agentId: trimString(url.searchParams.get('agentId')),
+    sessionInitAgentId: trimString(url.searchParams.get('agentId')),
   });
 };
 
 const writeRemoteRouteToHistory = (
-  nextState: Omit<RemoteRouteState, 'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'>,
+  nextState: RemoteRouteSnapshot,
   replace: boolean
 ): void => {
   if (typeof window === 'undefined') {
@@ -160,23 +173,55 @@ const writeRemoteRouteToHistory = (
 
 const initialState = parseRemoteRouteFromWindow();
 
+const toRemoteRouteSnapshot = (state: RemoteRouteState): RemoteRouteSnapshot => ({
+  deviceId: state.deviceId,
+  workspaceId: state.workspaceId,
+  view: state.view,
+  sessionId: state.sessionId,
+  mode: state.mode,
+  agentId: state.agentId,
+  sessionInitAgentId: state.sessionInitAgentId,
+});
+
 export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
   hydrateFromLocation: () => {
-    set(normalizeRemoteRouteState(parseRemoteRouteFromWindow()));
+    const parsed = parseRemoteRouteFromWindow();
+    set(current =>
+      normalizeRemoteRouteState({
+        ...parsed,
+        sessionInitAgentId:
+          normalizeSessionInitAgentId(parsed.sessionInitAgentId) ??
+          normalizeSessionInitAgentId(current.sessionInitAgentId),
+      })
+    );
+  },
+  setSessionInitAgentId: agentId => {
+    set(current => ({
+      ...current,
+      sessionInitAgentId: normalizeSessionInitAgentId(agentId),
+    }));
   },
   replaceRoute: patch => {
+    const currentSnapshot = toRemoteRouteSnapshot(get());
     const nextState = normalizeRemoteRouteState({
-      ...get(),
+      ...currentSnapshot,
       ...patch,
+      sessionInitAgentId:
+        normalizeSessionInitAgentId(patch.sessionInitAgentId) ??
+        normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
     });
     writeRemoteRouteToHistory(nextState, true);
     set(nextState);
   },
   pushRoute: patch => {
+    const currentSnapshot = toRemoteRouteSnapshot(get());
     const nextState = normalizeRemoteRouteState({
-      ...get(),
+      ...currentSnapshot,
       ...patch,
+      sessionInitAgentId:
+        normalizeSessionInitAgentId(patch.sessionInitAgentId) ??
+        normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
     });
     writeRemoteRouteToHistory(nextState, false);
     set(nextState);

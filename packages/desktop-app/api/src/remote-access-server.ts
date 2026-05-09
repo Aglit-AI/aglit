@@ -16,7 +16,12 @@
  */
 
 import cookieParser from 'cookie-parser';
-import express, { Application, NextFunction, Response, RequestHandler } from 'express';
+import express, {
+  Application,
+  NextFunction,
+  Response,
+  RequestHandler,
+} from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -31,7 +36,7 @@ import {
   resolvePublicRouteAuthState,
 } from './routers/remote-access-public-auth.js';
 import { createChatsRouter } from './routers/chats-router.js';
-import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
+import { RemoteAccessAssetsServer } from './routers/remote-access-assets-server.js';
 import { createRemoteAccessRouter } from './routers/remote-access-router.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
@@ -1235,6 +1240,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       email: remoteUserEmail.toLowerCase(),
       userId: null,
       authMode: 'email',
+      userTokenHash: getSignedRemoteUserTokenHash(req.headers as Record<string, unknown>),
     });
     if (!workerIdentityVerification.ok) {
       const status =
@@ -1366,7 +1372,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     req.agentId = agentId;
 
     try {
-      const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+      const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
       const authState = await resolvePublicRouteAuthState(req, res, chatConfig);
 
       if (!authState.authenticated) {
@@ -1573,14 +1579,55 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const querySuffix =
         originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
       const targetUrl = `${getMainServerUrl()}${targetPath}${querySuffix}`;
+      const signedRemoteUserToken = resolveSignedRemoteUserToken(req);
 
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
         ...(req.headers['x-aglit-authorization']
           ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
           : {}),
-        ...(req.headers['x-aglit-user-token']
-          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+        ...(signedRemoteUserToken ? { 'x-aglit-user-token': signedRemoteUserToken } : {}),
+        ...(req.headers['x-aglit-worker-identity-version']
+          ? {
+              'x-aglit-worker-identity-version': req.headers[
+                'x-aglit-worker-identity-version'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-algorithm']
+          ? {
+              'x-aglit-worker-identity-algorithm': req.headers[
+                'x-aglit-worker-identity-algorithm'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-timestamp']
+          ? {
+              'x-aglit-worker-identity-timestamp': req.headers[
+                'x-aglit-worker-identity-timestamp'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-nonce']
+          ? {
+              'x-aglit-worker-identity-nonce': req.headers[
+                'x-aglit-worker-identity-nonce'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-path']
+          ? {
+              'x-aglit-worker-identity-path': req.headers[
+                'x-aglit-worker-identity-path'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-signature']
+          ? {
+              'x-aglit-worker-identity-signature': req.headers[
+                'x-aglit-worker-identity-signature'
+              ] as string,
+            }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
@@ -1597,19 +1644,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         headers['Content-Type'] = req.headers['content-type'] as string;
       }
 
-      const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
-      const body = bodyAllowed
-        ? typeof req.body === 'string' || req.body instanceof Buffer
-          ? req.body
-          : req.body && Object.keys(req.body).length > 0
-            ? JSON.stringify(req.body)
-            : undefined
-        : undefined;
-
       const response = await fetch(targetUrl, {
         method: req.method,
         headers,
-        body,
+        body: buildProxyRequestBody(req),
       });
 
       res.status(response.status);
@@ -1766,13 +1804,32 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const distDir = resolveDesktopDistDir();
 
+  const isVersionedRemoteAssetPath = (relativePath: string): boolean => {
+    const normalizedPath = relativePath.replace(/^\/+/, '');
+    if (normalizedPath.startsWith('company-assets/')) {
+      return false;
+    }
+    const filename = normalizedPath.split('/').pop() ?? '';
+    const extensionIndex = filename.lastIndexOf('.');
+    if (extensionIndex <= 0) {
+      return false;
+    }
+    const basename = filename.slice(0, extensionIndex);
+    return /^[A-Za-z0-9_-]{8,}$/.test(basename);
+  };
+
   // Serve built assets ahead of auth-protected routers so hashed bundles bypass authentication
   // middleware. Resolve the dist directory per request because dev rebuilds can swap between
   // dist-dev and dist after the server has already booted.
-  const applyRemoteAssetHeaders = (res: Response): void => {
+  const applyRemoteAssetHeaders = (res: Response, relativePath: string): void => {
     res.set('Access-Control-Allow-Origin', '*');
     res.set('Access-Control-Allow-Methods', 'GET');
     res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
+    if (isVersionedRemoteAssetPath(relativePath)) {
+      res.set('Cache-Control', 'public, max-age=31536000, immutable');
+      res.removeHeader('Pragma');
+      return;
+    }
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.set('Pragma', 'no-cache');
   };
@@ -1829,7 +1886,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           return;
         }
 
-        applyRemoteAssetHeaders(res);
+        applyRemoteAssetHeaders(res, relativePath);
         res.sendFile(assetPath, error => {
           if (error) {
             next(error);
@@ -2077,13 +2134,54 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return rejectReferenceScopedAccess(res, 'non-package API routes');
       }
       const targetUrl = `${getMainServerUrl()}${req.originalUrl}`;
+      const signedRemoteUserToken = resolveSignedRemoteUserToken(req);
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
         ...(req.headers['x-aglit-authorization']
           ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
           : {}),
-        ...(req.headers['x-aglit-user-token']
-          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+        ...(signedRemoteUserToken ? { 'x-aglit-user-token': signedRemoteUserToken } : {}),
+        ...(req.headers['x-aglit-worker-identity-version']
+          ? {
+              'x-aglit-worker-identity-version': req.headers[
+                'x-aglit-worker-identity-version'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-algorithm']
+          ? {
+              'x-aglit-worker-identity-algorithm': req.headers[
+                'x-aglit-worker-identity-algorithm'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-timestamp']
+          ? {
+              'x-aglit-worker-identity-timestamp': req.headers[
+                'x-aglit-worker-identity-timestamp'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-nonce']
+          ? {
+              'x-aglit-worker-identity-nonce': req.headers[
+                'x-aglit-worker-identity-nonce'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-path']
+          ? {
+              'x-aglit-worker-identity-path': req.headers[
+                'x-aglit-worker-identity-path'
+              ] as string,
+            }
+          : {}),
+        ...(req.headers['x-aglit-worker-identity-signature']
+          ? {
+              'x-aglit-worker-identity-signature': req.headers[
+                'x-aglit-worker-identity-signature'
+              ] as string,
+            }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
@@ -2100,19 +2198,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         headers['Content-Type'] = req.headers['content-type'] as string;
       }
 
-      const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
-      const body = bodyAllowed
-        ? typeof req.body === 'string' || req.body instanceof Buffer
-          ? req.body
-          : req.body && Object.keys(req.body).length > 0
-            ? JSON.stringify(req.body)
-            : undefined
-        : undefined;
-
       const response = await fetch(targetUrl, {
         method: req.method,
         headers,
-        body,
+        body: buildProxyRequestBody(req),
       });
 
       res.status(response.status);

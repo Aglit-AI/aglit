@@ -603,7 +603,7 @@ const buildDefaultDeviceLabel = (preferredLabel?: string | null): string => {
 /**
  * Detect if we're running inside a React Native WebView.
  * This must be computed synchronously to avoid race conditions with error rendering.
- * Checks both the ReactNativeWebView bridge and the client=mobile query param.
+ * Checks the actual bridge/injected mobile capabilities only.
  */
 const detectMobileEmbed = (): boolean => {
   if (typeof window === 'undefined') {
@@ -620,15 +620,6 @@ const detectMobileEmbed = (): boolean => {
   }
   if (typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') {
     return true;
-  }
-  // Fallback: check for client=mobile query param
-  try {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('client') === 'mobile') {
-      return true;
-    }
-  } catch {
-    // Ignore URL parsing errors
   }
   return false;
 };

@@ -281,7 +281,7 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
     return null;
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  void pathname;
+  const route = matchRemoteRoute(pathname);
   try {
     const queryWorkspaceId = normalizeAgentId(
       new URLSearchParams(window.location.search).get('workspaceId')
@@ -292,6 +292,7 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   } catch {
     // Ignore malformed query parameters and continue through fallback resolution.
   }
+  void route;
   return getInjectedRemoteWorkspaceId();
 };
 

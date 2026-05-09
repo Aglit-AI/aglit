@@ -1115,10 +1115,7 @@ export const NewChatPage = React.memo(function NewChatPage({
   }, [selectedAssistantId, workspaceAgents]);
   const themedAgentId =
     selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_AGENT_ID;
-  const agentId =
-    isRemoteScopedLocation() && selectedWorkspace.kind === 'reference'
-      ? ROOT_AGENT_ID
-      : themedAgentId;
+  const agentId = themedAgentId;
   const sessionLaunchAgentId = agentId;
   const selectedAgentRecord = React.useMemo(
     () => agents.find(candidate => candidate.id === agentId) || null,

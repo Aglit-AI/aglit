@@ -14,9 +14,21 @@ import {
 
 type TerminalKeyboardPanelProps = {
   onSendInput: (data: string) => void;
+  quickActions?: boolean;
 };
 
-export function TerminalKeyboardPanel({ onSendInput }: TerminalKeyboardPanelProps) {
+const QUICK_ACTIONS = [
+  { id: 'tab', label: 'Tab', secondaryLabel: 'Auto complete', input: '\t' },
+  { id: 'ctrl-c', label: 'Ctrl+C', secondaryLabel: 'Terminate', input: toTerminalControlChar('c') },
+  { id: 'enter', label: 'Enter', secondaryLabel: 'Run', input: '\r' },
+  { id: 'up', label: 'Up', secondaryLabel: 'History', input: '\u001b[A' },
+  { id: 'down', label: 'Down', secondaryLabel: 'Next', input: '\u001b[B' },
+];
+
+export function TerminalKeyboardPanel({
+  onSendInput,
+  quickActions = false,
+}: TerminalKeyboardPanelProps) {
   const { t } = useTypedTranslation();
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
@@ -82,8 +94,25 @@ export function TerminalKeyboardPanel({ onSendInput }: TerminalKeyboardPanelProp
   }, [pendingModifierLabel, t, typeInput]);
 
   return (
-    <div className="relative">
+    <div className="relative flex items-center gap-2">
+      {quickActions ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {QUICK_ACTIONS.map(action => (
+            <button
+              key={action.id}
+              type="button"
+              onClick={() => onSendInput(action.input)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800"
+              title={`${action.label} ${action.secondaryLabel}`}
+            >
+              <span>{action.label}</span>
+              <span className="text-slate-400">{action.secondaryLabel}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <button
+        type="button"
         onClick={() => setShowTypePanel(value => !value)}
         className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
         title={t('liveStream.terminalWindow.terminalKeysTitle')}

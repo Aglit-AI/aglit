@@ -95,8 +95,8 @@ jest.mock('tsyringe', () => ({
 }));
 
 // Avoid cookie side-effects in tests.
-jest.mock('./remote-access-chat-page-service', () => ({
-  RemoteAccessChatPageService: { setRemoteSessionCookie: jest.fn() },
+jest.mock('./remote-access-assets-server', () => ({
+  RemoteAccessAssetsServer: { setRemoteSessionCookie: jest.fn() },
 }));
 
 const invoke = async (handler: RequestHandler, req: any) => {

@@ -131,7 +131,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
     ? 'stream-window-header-theme flex items-center justify-between px-2 py-1 shrink-0'
     : `stream-window-header-theme flex items-center justify-between shrink-0 cursor-default select-none backdrop-blur-xl ${
         transparent
-          ? 'border-b-0 bg-slate-950/15 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)]'
+          ? 'border-b-0 bg-transparent px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)]'
           : 'px-3 py-2'
       }`;
 
@@ -143,7 +143,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <button
             type="button"
             onClick={onBack}
-            className="aglit-accent-text inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none transition hover:text-white focus-visible:outline-none"
+            className="inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none text-white/95 transition hover:text-white focus-visible:outline-none"
             aria-label={t('chatHeader.goBack')}
             style={noDragStyle}
           >
@@ -178,7 +178,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
       </div>
 
       {/* Right side: controls */}
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1 pointer-events-auto" style={noDragStyle}>
         {isError && (
           <span
             className={`${isPreview ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5'} rounded-full bg-red-500`}

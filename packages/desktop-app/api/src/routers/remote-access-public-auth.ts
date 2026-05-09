@@ -16,7 +16,7 @@ import {
   RemoteSessionService,
   REMOTE_SESSION_COOKIE,
 } from '../services/remote/remote-session-service.js';
-import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
 import { createDesktopPublicApiClient } from '../utils/public-api-client.js';
 import { FileStorageManager } from '../services/core/file-storage-manager.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
@@ -322,7 +322,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
       ipAddress: clientIp,
     });
     if (tokenResult.session) {
-      RemoteAccessChatPageService.setRemoteSessionCookie(res, existingToken, host);
+      RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
       return buildWorkspaceRemoteSessionBootstrapPayload(tokenResult.session, existingToken);
     }
   }
@@ -339,7 +339,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
         deviceResult.session.sessionId
       );
       if (rotatedToken) {
-        RemoteAccessChatPageService.setRemoteSessionCookie(res, rotatedToken, host);
+        RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
       }
       return buildWorkspaceRemoteSessionBootstrapPayload(deviceResult.session, rotatedToken);
     }
@@ -377,7 +377,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     throw new Error(result.message ?? 'Failed to create remote session.');
   }
 
-  RemoteAccessChatPageService.setRemoteSessionCookie(res, result.sessionToken, host);
+  RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, host);
   return {
     ...buildWorkspaceRemoteSessionBootstrapPayload(result.session, result.sessionToken),
     ...(result.serverEncryptionPublicKey
@@ -424,7 +424,7 @@ const handleDeviceRemoteRouteAuthState = async (
       ipAddress: clientIp,
     });
     if (tokenResult.session) {
-      RemoteAccessChatPageService.setRemoteSessionCookie(res, existingToken, host);
+      RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
       res.json(buildRemoteSessionAuthSuccessPayload(tokenResult.session, existingToken));
       return true;
     }
@@ -442,7 +442,7 @@ const handleDeviceRemoteRouteAuthState = async (
         deviceResult.session.sessionId
       );
       if (rotatedToken) {
-        RemoteAccessChatPageService.setRemoteSessionCookie(res, rotatedToken, host);
+        RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
       }
       res.json(buildRemoteSessionAuthSuccessPayload(deviceResult.session, rotatedToken));
       return true;
@@ -549,7 +549,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         });
 
   if (result.success && result.session && result.sessionToken) {
-    RemoteAccessChatPageService.setRemoteSessionCookie(res, result.sessionToken, host);
+    RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, host);
     res.status(challengeId && code ? 200 : 201).json({
       ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken),
       ...(result.serverEncryptionPublicKey
@@ -564,7 +564,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   if (result.reason === 'already_verified' && result.session) {
     const rotatedToken = await remoteSessionService.rotateSessionToken(result.session.sessionId);
     if (rotatedToken) {
-      RemoteAccessChatPageService.setRemoteSessionCookie(res, rotatedToken, host);
+      RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
     }
     res.status(200).json(buildRemoteSessionAuthSuccessPayload(result.session, rotatedToken));
     return true;
@@ -1145,7 +1145,7 @@ async function resolveSessionApiKey(
 
   if (isRemoteScopedRequest) {
     if (req.cookies?.[PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE]) {
-      RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+      RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
     }
     if (!authMode && apiKey) {
       authMode = 'api_key';
@@ -1182,9 +1182,9 @@ async function resolveSessionApiKey(
       if (authenticatedEmail) {
         req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] = authenticatedEmail;
       }
-      RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+      RemoteAccessAssetsServer.setPublicChatSessionCookie(res, cookieSessionId, host);
     } else {
-      RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+      RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
     }
   }
 
@@ -1238,7 +1238,7 @@ const tryRestorePublicEmailSessionFromLoginLink = async (
       ttlMs: remainingTtlMs,
     }
   );
-  RemoteAccessChatPageService.setPublicChatSessionCookie(res, restored.sessionId, host);
+  RemoteAccessAssetsServer.setPublicChatSessionCookie(res, restored.sessionId, host);
   req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] = payload.authenticatedEmail;
   return {
     sessionId: restored.sessionId,
@@ -1386,7 +1386,7 @@ export const resolvePublicRouteAuthState = async (
         trustedOAuthEmail,
         { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
       );
-      RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
+      RemoteAccessAssetsServer.setPublicChatSessionCookie(res, created.sessionId, host);
       clearRequestApiKey(req);
       writeResolvedDeviceId(req, expectedDeviceId ?? null);
       req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] = trustedOAuthEmail;
@@ -1429,7 +1429,7 @@ export const resolvePublicRouteAuthState = async (
     if (isRemoteScopedRequest) {
       if (sessionId) {
         getRemoteAccessService().revokePublicChatSession(resolvedAgentId, sessionId);
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+        RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
       }
       return {
         authenticated: false,
@@ -1445,7 +1445,7 @@ export const resolvePublicRouteAuthState = async (
 
     if (sessionId) {
       getRemoteAccessService().revokePublicChatSession(resolvedAgentId, sessionId);
-      RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+      RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
     }
     return {
       authenticated: false,
@@ -1511,7 +1511,7 @@ const createPublicRouteAuthSession = async (
   const host = req.get('Host') ?? undefined;
   const isRemoteScopedRequest = isRemoteScopedAuthRequest(req, body ?? null);
   if (isRemoteScopedRequest) {
-    RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+    RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
   }
   const {
     authMode: resolvedAuthMode,
@@ -1661,7 +1661,7 @@ export const handleCreatePublicRouteAuthSession = async (
       });
       return;
     }
-    const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+    const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
     await createPublicRouteAuthSession(req, res, chatConfig, body);
   } catch (error) {
     console.error('❌ [RemoteAccessAuth] Failed to create session:', error);
@@ -1688,7 +1688,7 @@ export const handleGetPublicRouteAuthState = async (
       });
       return;
     }
-    const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+    const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
     const { allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
       remoteReq,
       chatConfig

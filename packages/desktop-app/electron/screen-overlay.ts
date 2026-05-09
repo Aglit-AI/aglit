@@ -23,6 +23,7 @@ interface CursorPosition {
 interface ScreenOverlayWindowState {
   displayId: number;
   window: BrowserWindow;
+  lastBroadcastStateKey: string | null;
 }
 
 interface ScreenOverlayManagerState {
@@ -159,9 +160,17 @@ const getScreenOverlayUrl = (): string => {
   return `http://localhost:${serverPort}/screen-overlay.html`;
 };
 
+const getOverlayStateKey = (overlayState: ScreenOverlayState | null): string =>
+  overlayState ? JSON.stringify(overlayState) : '__cleared__';
+
 const broadcastOverlayState = (): void => {
-  for (const { window } of state.windows.values()) {
+  const nextStateKey = getOverlayStateKey(state.currentState);
+  for (const windowState of state.windows.values()) {
+    const { window } = windowState;
     if (window.isDestroyed()) {
+      continue;
+    }
+    if (windowState.lastBroadcastStateKey === nextStateKey) {
       continue;
     }
     if (state.currentState) {
@@ -169,6 +178,7 @@ const broadcastOverlayState = (): void => {
     } else {
       window.webContents.send('screen-overlay:clear-state');
     }
+    windowState.lastBroadcastStateKey = nextStateKey;
   }
 };
 
@@ -278,9 +288,11 @@ const createScreenOverlayWindow = async (displayId: number): Promise<BrowserWind
     if (overlayWindow.isDestroyed()) {
       return;
     }
-    if (state.currentState) {
-      overlayWindow.webContents.send('screen-overlay:set-state', state.currentState);
+    const windowState = state.windows.get(displayId);
+    if (windowState) {
+      windowState.lastBroadcastStateKey = null;
     }
+    broadcastOverlayState();
   });
 
   await overlayWindow.loadURL(getScreenOverlayUrl());
@@ -331,7 +343,11 @@ const syncWindowsToDisplaysInternal = async (): Promise<void> => {
       continue;
     }
     const overlayWindow = await createScreenOverlayWindow(display.id);
-    state.windows.set(display.id, { displayId: display.id, window: overlayWindow });
+    state.windows.set(display.id, {
+      displayId: display.id,
+      window: overlayWindow,
+      lastBroadcastStateKey: null,
+    });
   }
 
   closeOrphanOverlayWindows();

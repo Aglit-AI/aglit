@@ -1,7 +1,7 @@
 import {
   getApiUrl,
   getRemoteAuthSessionId,
-  getRemoteSessionOwnerToken,
+  getRemoteOwnerSessionContext,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
   REMOTE_API_PREFIX,
@@ -107,7 +107,8 @@ class ApiClient {
         const parsed = new URL(candidatePath, 'http://localhost');
         const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
         const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
-        const isScopedRemote = Boolean(workspaceId);
+        const isCanonicalDeviceRoute = parsed.pathname.startsWith('/devices/');
+        const isScopedRemote = Boolean(workspaceId) && !isCanonicalDeviceRoute;
         return {
           workspaceId: workspaceId || null,
           deviceId: deviceId || null,
@@ -516,43 +517,45 @@ class ApiClient {
         typeof window !== 'undefined' &&
         ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
           Boolean(remoteRuntime?.enabled && !remoteRuntime.workspaceId));
-      const isSymmetricRemoteMode = isRemoteChatMode;
       if (isRemoteSessionMode) {
         const clientInstanceId = getRemoteSessionClientId();
         if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {
           headers['X-Aglit-Client-Instance'] = clientInstanceId;
         }
       }
-      const remoteAuthSessionId = getRemoteAuthSessionId();
+      const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
+      const ownerContext = getRemoteOwnerSessionContext(chatSessionId);
+      const ownerAuthSessionId = ownerContext.authSessionId;
+      const ownerTokenForSession = ownerContext.sessionOwnerToken;
+      const hasAuthenticatedOwner = ownerContext.hasAuthenticatedOwner;
+      const ownerAuthenticatedDeviceMode = isDeviceRemoteMode && hasAuthenticatedOwner;
+      const usesOwnerScopedRemoteAuth = isRemoteChatMode || ownerAuthenticatedDeviceMode;
+      const isSymmetricRemoteMode = usesOwnerScopedRemoteAuth;
       const hasPublicSymmetricKey =
-        isSymmetricRemoteMode && remoteAuthSessionId
-          ? await hasCryptoKey(remoteAuthSessionId)
+        isSymmetricRemoteMode && ownerAuthSessionId
+          ? await hasCryptoKey(ownerAuthSessionId)
           : false;
       const useSymmetricRemoteCrypto =
         isSymmetricRemoteMode &&
         !isRemoteSessionMode &&
-        Boolean(remoteAuthSessionId) &&
+        Boolean(ownerAuthSessionId) &&
         hasPublicSymmetricKey;
       const isPublicAuthPath =
         normalizedResolvedPath === '/auth' ||
         normalizedResolvedPath === `${REMOTE_API_PREFIX}/auth`;
-      const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
-      const ownerTokenForSession = chatSessionId ? getRemoteSessionOwnerToken(chatSessionId) : null;
       void isPublicAuthPath;
-      void ownerTokenForSession;
       if (useSymmetricRemoteCrypto) {
         if (
-          remoteAuthSessionId &&
+          ownerAuthSessionId &&
           !hasHeader(headers, ApiClient.REMOTE_SESSION_HEADER) &&
           this.shouldAttachRemoteApiKey(resolvedPath)
         ) {
-          headers[ApiClient.REMOTE_SESSION_HEADER] = remoteAuthSessionId;
+          headers[ApiClient.REMOTE_SESSION_HEADER] = ownerAuthSessionId;
         }
         if (
           chatSessionId &&
-          !isDeviceRemoteMode &&
           !hasHeader(headers, 'x-aglit-session-owner') &&
-          isRemoteChatMode
+          usesOwnerScopedRemoteAuth
         ) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;
@@ -600,8 +603,8 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          if (useSymmetricRemoteCrypto && remoteAuthSessionId) {
-            payloadToSend = await encryptSymmetricBody(remoteAuthSessionId, payloadToSend);
+          if (useSymmetricRemoteCrypto && ownerAuthSessionId) {
+            payloadToSend = await encryptSymmetricBody(ownerAuthSessionId, payloadToSend);
           } else {
             payloadToSend = await encryptPayload(payloadToSend);
           }
@@ -644,8 +647,8 @@ class ApiClient {
                 ? canonicalBody
                 : {};
           const signingHeaders =
-            useSymmetricRemoteCrypto && remoteAuthSessionId
-              ? await getSymmetricSigningHeaders(remoteAuthSessionId, signingTarget ?? {})
+            useSymmetricRemoteCrypto && ownerAuthSessionId
+              ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
               : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
@@ -756,7 +759,7 @@ class ApiClient {
         }
 
         const shouldRetryWithFreshOwnerToken =
-          isRemoteChatMode &&
+          usesOwnerScopedRemoteAuth &&
           Boolean(chatSessionId) &&
           request.sessionOwnerRetryAttempted !== true &&
           !normalizedResolvedPath.includes('/auth') &&

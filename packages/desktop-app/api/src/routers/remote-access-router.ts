@@ -33,7 +33,7 @@ import {
   handleCreatePublicRouteAuthSession,
   handleGetPublicRouteAuthState,
 } from './remote-access-public-auth.js';
-import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
 import { requireTwoFactorSession } from './remote-access-two-factor-middleware.js';
 
 export type RemoteAccessRouters = {
@@ -431,7 +431,8 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     'root-agent';
   const displayId =
     typeof body.displayId === 'number' && Number.isFinite(body.displayId) ? body.displayId : 1;
-  const streamTransport = body.streamTransport === 'frames' ? 'frames' : 'webrtc';
+  const streamTransport =
+    body.streamTransport === 'frames' || body.streamTransport === 'frame' ? 'frames' : 'webrtc';
   const streamId = `display-${displayId}`;
   const label = `Desktop #${displayId}`;
   const captureTarget = { type: 'display' as const, displayId };
@@ -796,13 +797,13 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       }
 
       const { chatConfig, fullAgentConfig } =
-        await RemoteAccessChatPageService.loadChatResources(agentId);
+        await RemoteAccessAssetsServer.loadChatResources(agentId);
       const resolvedChatConfig = { ...(chatConfig ?? {}), requireApiKey: false };
 
       const preferBundledIndexHtml =
         typeof req.query.client === 'string' && req.query.client.trim().toLowerCase() === 'mobile';
 
-      await RemoteAccessChatPageService.renderChatPage({
+      await RemoteAccessAssetsServer.renderChatPage({
         agentId,
         agent: fullAgentConfig ?? remoteReq.agent ?? fullAgentConfig,
         chatConfig: resolvedChatConfig ?? null,
@@ -825,7 +826,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
         typeof req.query.publicKey === 'string' && req.query.publicKey.trim().length > 0
           ? req.query.publicKey.trim()
           : undefined;
-      await RemoteAccessChatPageService.render2FAPage({
+      await RemoteAccessAssetsServer.render2FAPage({
         res,
         externalPublicKey,
       });

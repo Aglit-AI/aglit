@@ -11,6 +11,7 @@ import {
   type RefObject,
   type TouchEvent,
   type WheelEvent,
+  useMemo,
   memo,
   useCallback,
   useEffect,
@@ -19,7 +20,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Loader2, MousePointer2 } from 'lucide-react';
+import { ChevronDown, GripHorizontal, Loader2, MousePointer2 } from 'lucide-react';
 
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -156,6 +157,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
+  const [desktopDockCollapsed, setDesktopDockCollapsed] = useState(false);
+  const [desktopDockPosition, setDesktopDockPosition] = useState({ x: 16, y: 16 });
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
@@ -166,6 +169,21 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   } | null>(null);
   const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
   const webRtcBackgroundVideoRef = useRef<HTMLVideoElement | null>(null);
+  const desktopDockDragStateRef = useRef<{
+    pointerId: number;
+    originX: number;
+    originY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!hideWindowChrome) {
+      return;
+    }
+    setDesktopDockCollapsed(false);
+    setDesktopDockPosition({ x: 16, y: 16 });
+  }, [hideWindowChrome, stream.sessionId, stream.streamId]);
 
   useEffect(() => {
     setStableLastVisibleFramePath(lastVisibleFramePath ?? null);
@@ -187,14 +205,22 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!video) {
       return;
     }
-    const hasLiveVideoTrack = Boolean(
-      webRtcRemoteStream?.getVideoTracks().some(track => track.readyState === 'live')
-    );
+    const decodedFrameCount =
+      typeof (video as HTMLVideoElement & { webkitDecodedFrameCount?: number })
+        .webkitDecodedFrameCount === 'number'
+        ? (video as HTMLVideoElement & { webkitDecodedFrameCount?: number })
+            .webkitDecodedFrameCount ?? 0
+        : 0;
+    const playbackQualityFrames =
+      typeof video.getVideoPlaybackQuality === 'function'
+        ? video.getVideoPlaybackQuality().totalVideoFrames
+        : 0;
+    const hasDecodedVideoFrames =
+      decodedFrameCount > 0 || playbackQualityFrames > 0 || video.currentTime > 0;
     const renderable =
-      (video.videoWidth > 0 &&
-        video.videoHeight > 0 &&
-        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) ||
-      (webRtcConnected && hasLiveVideoTrack && video.srcObject === webRtcRemoteStream);
+      video.videoWidth > 0 &&
+      video.videoHeight > 0 &&
+      (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA || hasDecodedVideoFrames);
     setHasRenderableVideo(renderable);
     if (video.videoWidth > 0 && video.videoHeight > 0) {
       setRenderSurfaceSize(prev =>
@@ -416,7 +442,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     ? resolveSessionAssetSrc([displayFallbackFramePath])
     : undefined;
   const lastVisibleFrameSrc =
-    scopedLatestFrameSrc ?? appendFrameRefreshTick(resolvedDisplayFallbackFrameSrc);
+    appendFrameRefreshTick(resolvedDisplayFallbackFrameSrc) ?? scopedLatestFrameSrc;
   const renderSurfaceAspectRatio =
     renderSurfaceSize && renderSurfaceSize.width > 0 && renderSurfaceSize.height > 0
       ? `${renderSurfaceSize.width} / ${renderSurfaceSize.height}`
@@ -439,7 +465,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     shouldUseImageFallback && Boolean(lastVisibleFrameSrc) && !prefersConnectedVideoSurface;
   const showStatusOverlay =
     !isPreview &&
-    (Boolean(webRtcUnavailableMessage) || !(showFallbackFrame || prefersConnectedVideoSurface));
+    !showFallbackFrame &&
+    (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface);
   const statusOverlay = showStatusOverlay ? (
     <div
       className={`relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300 ${
@@ -454,6 +481,138 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       </span>
     </div>
   ) : null;
+
+  const clampDesktopDockPosition = useCallback((x: number, y: number) => {
+    if (typeof window === 'undefined') {
+      return { x, y };
+    }
+    const maxX = Math.max(8, window.innerWidth - 240);
+    const maxY = Math.max(8, window.innerHeight - 72);
+    return {
+      x: Math.min(Math.max(8, x), maxX),
+      y: Math.min(Math.max(8, y), maxY),
+    };
+  }, []);
+
+  const handleDesktopDockPointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!hideWindowChrome) {
+        return;
+      }
+      if ((event.target as HTMLElement | null)?.closest('[data-dock-action="true"]')) {
+        return;
+      }
+      desktopDockDragStateRef.current = {
+        pointerId: event.pointerId,
+        originX: desktopDockPosition.x,
+        originY: desktopDockPosition.y,
+        startX: event.clientX,
+        startY: event.clientY,
+      };
+      (event.currentTarget as HTMLDivElement).setPointerCapture(event.pointerId);
+    },
+    [desktopDockPosition.x, desktopDockPosition.y, hideWindowChrome]
+  );
+
+  const handleDesktopDockPointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const dragState = desktopDockDragStateRef.current;
+      if (!dragState || dragState.pointerId !== event.pointerId) {
+        return;
+      }
+      const nextX = dragState.originX + (event.clientX - dragState.startX);
+      const nextY = dragState.originY + (event.clientY - dragState.startY);
+      setDesktopDockPosition(clampDesktopDockPosition(nextX, nextY));
+    },
+    [clampDesktopDockPosition]
+  );
+
+  const handleDesktopDockPointerUp = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const dragState = desktopDockDragStateRef.current;
+    if (!dragState || dragState.pointerId !== event.pointerId) {
+      return;
+    }
+    desktopDockDragStateRef.current = null;
+    if ((event.currentTarget as HTMLDivElement).hasPointerCapture(event.pointerId)) {
+      (event.currentTarget as HTMLDivElement).releasePointerCapture(event.pointerId);
+    }
+  }, []);
+
+  const floatingDesktopControls = useMemo(() => {
+    if (!hideWindowChrome || !showControls) {
+      return null;
+    }
+    const dockStyle = {
+      left: `${desktopDockPosition.x}px`,
+      top: `${desktopDockPosition.y}px`,
+    };
+    return (
+      <div
+        className="absolute z-40 pointer-events-auto"
+        style={dockStyle}
+      >
+        <div
+          className="flex flex-col items-start gap-2 rounded-[1.4rem] border border-white/12 bg-slate-950/72 px-2 py-2 text-white shadow-2xl backdrop-blur-xl"
+          onPointerDown={handleDesktopDockPointerDown}
+          onPointerMove={handleDesktopDockPointerMove}
+          onPointerUp={handleDesktopDockPointerUp}
+          onPointerCancel={handleDesktopDockPointerUp}
+        >
+          <div className="flex items-center gap-1">
+            <div
+              className="flex cursor-grab items-center justify-center rounded-full px-1.5 py-1 text-slate-300 active:cursor-grabbing"
+              aria-hidden="true"
+            >
+              <GripHorizontal className="h-4 w-4" />
+            </div>
+            {onBack ? (
+              <button
+                type="button"
+                data-dock-action="true"
+                onClick={onBack}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white/95 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
+                aria-label={t('chatHeader.goBack')}
+              >
+                <span className="text-2xl leading-none">‹</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-dock-action="true"
+              onClick={() => setDesktopDockCollapsed(current => !current)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
+              aria-expanded={!desktopDockCollapsed}
+              aria-label={desktopDockCollapsed ? 'Open controls menu' : 'Collapse controls menu'}
+            >
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${desktopDockCollapsed ? '' : 'rotate-180'}`}
+              />
+            </button>
+          </div>
+          {!desktopDockCollapsed ? (
+            <div
+              data-dock-action="true"
+              className="flex w-full flex-col items-stretch gap-1 border-t border-white/10 pt-2"
+            >
+              {rightContent}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }, [
+    desktopDockCollapsed,
+    desktopDockPosition.x,
+    desktopDockPosition.y,
+    handleDesktopDockPointerDown,
+    handleDesktopDockPointerMove,
+    handleDesktopDockPointerUp,
+    hideWindowChrome,
+    onBack,
+    rightContent,
+    showControls,
+    t,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -523,6 +682,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >
+      {floatingDesktopControls}
       {!borderless && !hideWindowChrome && (
         <LiveStreamWindowHeader
           title={title}

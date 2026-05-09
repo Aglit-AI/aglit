@@ -144,6 +144,18 @@ export class SemanticMatchingService {
    * Useful to call when tools are loaded.
    */
   async cacheEmbeddings(texts: string[]): Promise<void> {
+    if (!this.pipeline && !this.initializationPromise) {
+      return;
+    }
+
+    if (!this.pipeline) {
+      await this.initialize();
+    }
+
+    if (!this.pipeline) {
+      return;
+    }
+
     // Process in chunks to avoid blocking too long
     const CHUNK_SIZE = 10;
     for (let i = 0; i < texts.length; i += CHUNK_SIZE) {

@@ -206,9 +206,6 @@ const formatDeviceSpecsLine = (device: RemoteHeaderDeviceOption): string | null 
   if (device.platform) {
     parts.push(osVersion ? `${osLabel} ${osVersion}` : osLabel);
   }
-  if (device.specs?.isVirtualMachine) {
-    parts.push('VM');
-  }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 

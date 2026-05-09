@@ -4,6 +4,7 @@ import {
   setRemoteSessionToken,
   setRemoteUserEmail,
 } from '../config/api';
+import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import { setServerEncryptionPublicKey } from './requestEncryption';
 
 type RemoteSessionBootstrapPayload = {
@@ -12,6 +13,7 @@ type RemoteSessionBootstrapPayload = {
   remoteSessionId?: unknown;
   authenticatedEmail?: unknown;
   serverEncryptionPublicKey?: unknown;
+  aglitAccess?: unknown;
 };
 
 type ApplyRemoteSessionBootstrapOptions = {
@@ -47,6 +49,9 @@ export const applyRemoteSessionBootstrapPayload = async (
   }
   if (sessionId && options.persistChatAuthSession) {
     setPublicChatAuthSessionId(sessionId);
+  }
+  if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
+    applyWorkspaceAccessPayload(payload.aglitAccess);
   }
 
   if (serverEncryptionPublicKey) {

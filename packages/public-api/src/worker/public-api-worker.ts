@@ -51,6 +51,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  DEV_VITE_SERVER_URL?: string;
   DEMO_REQUESTS: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
@@ -131,6 +132,43 @@ const APP_HOST_DEFAULT_WORKSPACE_ID =
       workspace.vanitySubdomains.includes(APP_HOST_DEFAULT_VANITY_SUBDOMAIN)
   )?.workspaceId ?? null;
 
+const DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
+  '/favicon.png',
+  '/logo-icon.png',
+  '/aglit-splash-screen.mp4',
+  '/startup-triangle-overlay-vertical.svg',
+  '/startup-bootstrap.js',
+  '/oauth-callback-bridge.js',
+]);
+
+const isLocalViteAssetPath = (pathname: string): boolean =>
+  pathname.startsWith('/src/') ||
+  pathname.startsWith('/shared/') ||
+  pathname.startsWith('/@vite/') ||
+  pathname === '/@react-refresh' ||
+  pathname === '/@vite-plugin-checker-runtime' ||
+  pathname.startsWith('/@fs/') ||
+  pathname.startsWith('/node_modules/') ||
+  pathname.startsWith('/models/') ||
+  DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS.has(pathname);
+
+const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
+  pathname === '/system/package-resources/references' ||
+  pathname.startsWith('/system/package-resources/references/') ||
+  pathname === '/system/package-resources/home-widgets' ||
+  pathname.startsWith('/workspaces/');
+
+const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
+  if (isLocalViteAssetPath(url.pathname)) {
+    const viteOrigin = env.DEV_VITE_SERVER_URL?.trim() || 'http://127.0.0.1:5174';
+    return new URL(`${viteOrigin}${url.pathname}${url.search}`);
+  }
+  if (isDevRemoteSurfaceApiPath(url.pathname)) {
+    return new URL(`http://127.0.0.1:49218/remote-access/api${url.pathname}${url.search}`);
+  }
+  return null;
+};
+
 // Allowed CORS origins
 const ALLOWED_ORIGINS = [
   // Production
@@ -192,6 +230,22 @@ app.use(
     logPrefix: '[PublicAPI]',
   })
 );
+
+app.use('*', async (c, next) => {
+  const env = c.env;
+  if (env.ENVIRONMENT === 'production') {
+    return next();
+  }
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    return next();
+  }
+  const url = new URL(c.req.url);
+  const proxyUrl = buildDevRemoteSurfaceProxyUrl(url, env);
+  if (!proxyUrl) {
+    return next();
+  }
+  return fetch(new Request(proxyUrl.toString(), c.req.raw));
+});
 
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);

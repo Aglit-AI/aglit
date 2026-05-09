@@ -127,33 +127,20 @@ export function buildActionToolSearchPaths(options: {
   editableDistPaths: string[];
   distPaths: string[];
   preferEditableRoots: boolean;
-  preferTypeScriptEntry: boolean;
-  shouldPrioritizeSourceRoots: boolean;
+  allowSourceFallback: boolean;
 }): string[] {
-  const {
-    sourcePaths,
-    editableDistPaths,
-    distPaths,
-    preferEditableRoots,
-    preferTypeScriptEntry,
-    shouldPrioritizeSourceRoots,
-  } = options;
-
-  if (shouldPrioritizeSourceRoots) {
-    return [...sourcePaths, ...editableDistPaths, ...distPaths];
-  }
+  const { sourcePaths, editableDistPaths, distPaths, preferEditableRoots, allowSourceFallback } =
+    options;
 
   if (preferEditableRoots) {
-    return [...editableDistPaths, ...sourcePaths, ...distPaths];
+    return allowSourceFallback
+      ? [...editableDistPaths, ...distPaths, ...sourcePaths]
+      : [...editableDistPaths, ...distPaths];
   }
 
-  if (preferTypeScriptEntry) {
-    return [...sourcePaths, ...distPaths, ...editableDistPaths];
-  }
-
-  // In packaged/runtime mode, packaged dist roots are the source of truth unless an explicit
-  // editable or remote-update preference is active. Keep editable overlays only as a fallback.
-  return [...distPaths, ...editableDistPaths];
+  return allowSourceFallback
+    ? [...distPaths, ...editableDistPaths, ...sourcePaths]
+    : [...distPaths, ...editableDistPaths];
 }
 
 const previewDebugLog = (...args: unknown[]): void => {
@@ -2050,7 +2037,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const projectRoot = findProjectRoot();
     const preferEditableRoots = this.shouldPreferEditableActionToolsRoots();
     const editableDistPaths = this.prepareEditableActionToolsDistRoots();
-    const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
     const sourcePaths = [
       // From discovered project root
       projectRoot ? path.join(projectRoot, 'packages', 'default-workspace', 'src', 'tools') : null,
@@ -2136,53 +2122,37 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const candidateSourceRoots = sourcePaths.filter(
       rootPath => fs.existsSync(rootPath) && this.hasLoadableActionToolMetadata(rootPath)
     );
-    const canExecuteTypeScriptTools = Boolean(this.resolveTsxBinary());
-    const shouldPrioritizeSourceRoots =
-      !preferEditableRoots && candidateSourceRoots.length > 0 && canExecuteTypeScriptTools;
+    const sourceFallbackSetting =
+      process.env.AGLIT_ALLOW_SOURCE_ACTION_TOOL_ROOTS?.trim().toLowerCase();
+    const allowSourceFallback =
+      sourceFallbackSetting === '1' || sourceFallbackSetting === 'true';
 
     const possiblePaths = buildActionToolSearchPaths({
       sourcePaths,
       editableDistPaths,
       distPaths,
       preferEditableRoots,
-      preferTypeScriptEntry,
-      shouldPrioritizeSourceRoots,
+      allowSourceFallback,
     });
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
     console.log(`[ACTION-TOOLS] projectRoot: ${projectRoot}`);
-    if (shouldPrioritizeSourceRoots) {
-      console.log(
-        `[ACTION-TOOLS] Prioritizing source tool roots (${candidateSourceRoots.length}) to keep runtime actions aligned with workspace code`
-      );
-    } else if (preferEditableRoots) {
+    if (preferEditableRoots) {
       console.log('[ACTION-TOOLS] Prioritizing editable action-tools overlay roots');
-    } else if (candidateSourceRoots.length > 0 && !canExecuteTypeScriptTools) {
+    } else if (allowSourceFallback && candidateSourceRoots.length > 0) {
       console.warn(
-        '[ACTION-TOOLS] Source tool roots detected but tsx runtime is unavailable; falling back to dist/packaged tools'
+        `[ACTION-TOOLS] Source tool roots are enabled as fallback (${candidateSourceRoots.length}); built dist roots remain canonical`
+      );
+    } else if (candidateSourceRoots.length > 0) {
+      console.log(
+        '[ACTION-TOOLS] Source tool roots detected but ignored; using built dist/packaged tool roots'
       );
     }
 
     const uniquePaths = Array.from(new Set(possiblePaths));
     for (const toolsPath of uniquePaths) {
       console.log(`[ACTION-TOOLS] Checking: ${toolsPath}`);
-      if (preferTypeScriptEntry && toolsPath.includes(`${path.sep}dist${path.sep}tools`)) {
-        const sourcePeerPath = toolsPath.replace(
-          `${path.sep}dist${path.sep}tools`,
-          `${path.sep}src${path.sep}tools`
-        );
-        if (
-          sourcePeerPath !== toolsPath &&
-          fs.existsSync(sourcePeerPath) &&
-          this.hasLoadableActionToolMetadata(sourcePeerPath)
-        ) {
-          console.log(
-            `[ACTION-TOOLS] Skipping dist tools root (using source for HMR): ${toolsPath}`
-          );
-          continue;
-        }
-      }
       if (!fs.existsSync(toolsPath)) {
         continue;
       }
@@ -3363,7 +3333,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (forcedPreference === '0' || forcedPreference === 'false') {
       return false;
     }
-    return process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV === 'development';
+    return false;
   }
 
   private resolvePreferredActionToolEntryPoint(toolDirectory: string): string {

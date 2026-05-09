@@ -1,46 +1,110 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import type { LiveStream } from '@aglit-ai/types';
 
 import { apiClient } from '../api/api-client';
-import { runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI, type InitSessionParams } from '../api/runtime-api';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
+import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
-import { REMOTE_API_PREFIX, getRemoteDeviceId, getRemoteUserAuthHeaders } from '../config/api';
+import {
+  REMOTE_API_PREFIX,
+  getRemoteDeviceId,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteWorkspaceIdFromLocation,
+  getRemoteUserAuthHeaders,
+} from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
+import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import {
   detectMobileEmbed,
   handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-
-const REMOTE_DEVICE_FALLBACK_AGENT_ID = 'root-agent';
-const isCanonicalRemoteDeviceSurface = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  return /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname);
-};
+import {
+  generateEncryptionKeyPair,
+  hasEncryptionKey,
+  storeEncryptionKeyPair,
+} from '../utils/requestEncryption';
+import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 
 const buildUnavailableDeviceMessage = (deviceId: string | null): string => {
   void deviceId;
   return 'No desktop device is available right now. Open Aglit on a desktop device and retry.';
 };
 
+const buildPendingDesktopStream = (
+  sessionId: string,
+  streamId: string,
+  agentId?: string | null
+): LiveStream => {
+  const timestamp = Date.now();
+  return {
+    streamId,
+    appId: 'desktop',
+    appName: 'Desktop',
+    appIcon: null,
+    windowId: 'display:1',
+    windowName: 'Desktop',
+    timestamp,
+    sessionId,
+    agentId: agentId?.trim() || 'root-agent',
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    status: 'running',
+    frames: [],
+    annotations: [],
+  };
+};
+
+const inferRestoredSigningAlgorithm = (
+  publicKeyBase64?: string | null
+): 'Ed25519' | 'RSA-SHA256' | undefined => {
+  if (!publicKeyBase64) {
+    return undefined;
+  }
+  const trimmed = publicKeyBase64.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.startsWith('MCowBQYDK2Vw')) {
+    return 'Ed25519';
+  }
+  if (trimmed.startsWith('MIIBIjANBgkq')) {
+    return 'RSA-SHA256';
+  }
+  return undefined;
+};
+
+const isEncryptedEnvelopeErrorMessage = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    message.includes('_aglitEncrypted') ||
+    message.includes('"algorithm":"AES-256-GCM"') ||
+    message.includes('Failed to decrypt encrypted response') ||
+    message.includes('Failed to decrypt public chat response') ||
+    message.includes('Encryption key missing or invalid')
+  );
+};
+
 export function RemoteComputerPage() {
-  const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
+  const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const [streamId, setStreamId] = useState<string | null>(null);
   const [hydratedStream, setHydratedStream] = useState<LiveStream | null>(null);
   const [starting, setStarting] = useState(false);
@@ -59,7 +123,7 @@ export function RemoteComputerPage() {
     }
     return !isMobileEmbed || hasMobileRemoteAuthMaterial();
   });
-  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurface();
+  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurfaceLocation();
   const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? null : routeSessionId
@@ -72,10 +136,11 @@ export function RemoteComputerPage() {
     refresh: refreshAuthGate,
     handleTwoFactorComplete,
   } = useRemoteSurfaceAuthGate(remoteSurfaceReady);
-  const effectiveAuthStatus = authStatus;
-  const effectiveAuthError = authError;
-  const effectiveAuthReady = authReady;
-  const effectiveRequiresTwoFactor = requiresTwoFactor;
+  const bypassMobileSurfaceAuthGate = isMobileEmbed && hasMobileRemoteAuthMaterial();
+  const effectiveAuthStatus = bypassMobileSurfaceAuthGate ? 'ready' : authStatus;
+  const effectiveAuthError = bypassMobileSurfaceAuthGate ? null : authError;
+  const effectiveAuthReady = bypassMobileSurfaceAuthGate || authReady;
+  const effectiveRequiresTwoFactor = bypassMobileSurfaceAuthGate ? false : requiresTwoFactor;
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -86,25 +151,246 @@ export function RemoteComputerPage() {
     }
   }, [canonicalRemoteDeviceSurface, routeSessionId, sessionId]);
 
-  const effectiveAgentId = canonicalRemoteDeviceSurface
-    ? REMOTE_DEVICE_FALLBACK_AGENT_ID
-    : routeAgentId?.trim() ||
-      activeAccess?.primaryAssistantAgentId?.trim() ||
-      REMOTE_DEVICE_FALLBACK_AGENT_ID;
+  const effectiveWorkspaceId =
+    routeWorkspaceId?.trim() ||
+    getRemoteWorkspaceIdFromLocation() ||
+    activeWorkspaceAccess?.workspaceId?.trim() ||
+    null;
+  const sessionInitializationAgentId =
+    routeSessionInitAgentId?.trim() ||
+    routeAgentId?.trim() ||
+    activeWorkspaceAccess?.primaryAssistantAgentId?.trim() ||
+    ROOT_AGENT_ID;
+  const effectiveAgentId = canonicalRemoteDeviceSurface ? null : sessionInitializationAgentId;
   const effectiveDeviceId = routeDeviceId?.trim() || getRemoteDeviceId() || null;
-  const explicitAgentId =
-    effectiveAgentId && effectiveAgentId !== REMOTE_DEVICE_FALLBACK_AGENT_ID
-      ? effectiveAgentId
-      : null;
+  const explicitAgentId = effectiveAgentId ?? undefined;
+  const liveStreamStateAgentId = canonicalRemoteDeviceSurface ? undefined : effectiveAgentId;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    (window as any).__AGLIT_REMOTE_COMPUTER_DEBUG__ = {
+      routeDeviceId,
+      routeWorkspaceId,
+      routeSessionId,
+      routeAgentId,
+      canonicalRemoteDeviceSurface,
+      effectiveWorkspaceId,
+      effectiveAgentId,
+      effectiveDeviceId,
+      explicitAgentId,
+      sessionId,
+      streamId,
+      starting,
+      error,
+      authStatus: effectiveAuthStatus,
+      authReady: effectiveAuthReady,
+      requiresTwoFactor: effectiveRequiresTwoFactor,
+      activeWorkspaceAccessId: activeWorkspaceAccess?.workspaceId ?? null,
+      hydratedStreamId: hydratedStream?.streamId ?? null,
+      hydratedStreamStatus: hydratedStream?.status ?? null,
+      hydratedFrameCount: hydratedStream?.frames?.length ?? 0,
+    };
+  }, [
+    activeWorkspaceAccess?.workspaceId,
+    canonicalRemoteDeviceSurface,
+    effectiveAgentId,
+    effectiveAuthReady,
+    effectiveAuthStatus,
+    effectiveDeviceId,
+    effectiveRequiresTwoFactor,
+    effectiveWorkspaceId,
+    error,
+    explicitAgentId,
+    hydratedStream,
+    routeAgentId,
+    routeDeviceId,
+    routeSessionId,
+    routeWorkspaceId,
+    sessionId,
+    starting,
+    streamId,
+  ]);
+
+  const ensureRemoteBrowserSession = useCallback(async (): Promise<boolean> => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    const clientInstanceId = getRemoteSessionClientId();
+    const existingRemoteSessionToken = getRemoteSessionToken();
+    const restoredSigningKeys =
+      typeof window !== 'undefined' ? (window as any).__AGLIT_RESTORED_SIGNING_KEYS__ : null;
+    const restoredEncryptionKeys =
+      typeof window !== 'undefined' ? (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ : null;
+    const hasMobileSigner =
+      typeof window !== 'undefined' &&
+      typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function';
+    const restoredSigningAlgorithm =
+      restoredSigningKeys?.algorithm === 'RSA-SHA256'
+        ? 'RSA-SHA256'
+        : restoredSigningKeys?.algorithm === 'Ed25519'
+          ? 'Ed25519'
+          : inferRestoredSigningAlgorithm(restoredSigningKeys?.publicKeyBase64);
+    const usingRestoredSigningKeys =
+      hasMobileSigner &&
+      typeof restoredSigningKeys?.publicKeyBase64 === 'string' &&
+      restoredSigningKeys.publicKeyBase64.trim().length > 0 &&
+      !!restoredSigningAlgorithm;
+
+    let signingKeyPair:
+      | {
+          privateKey: CryptoKey;
+          publicKeyBase64: string;
+          algorithm: 'Ed25519' | 'RSA-SHA256';
+        }
+      | undefined;
+    if (!usingRestoredSigningKeys) {
+      try {
+        signingKeyPair = await generateKeyPair();
+      } catch (error) {
+        console.warn('[RemoteComputerPage] Failed to generate signing keypair:', error);
+      }
+    }
+
+    const usingRestoredEncryptionKeys =
+      typeof restoredEncryptionKeys?.publicKeyBase64 === 'string' &&
+      restoredEncryptionKeys.publicKeyBase64.trim().length > 0 &&
+      typeof restoredEncryptionKeys?.privateKeyBase64 === 'string' &&
+      restoredEncryptionKeys.privateKeyBase64.trim().length > 0;
+    const encryptionKeyPair = usingRestoredEncryptionKeys
+      ? null
+      : await generateEncryptionKeyPair();
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...getRemoteUserAuthHeaders(),
+    };
+    if (clientInstanceId) {
+      headers['X-Aglit-Client-Instance'] = clientInstanceId;
+    }
+    if (effectiveDeviceId) {
+      headers['X-Aglit-Device-Label'] = `remote-device:${effectiveDeviceId}`;
+    }
+    if (existingRemoteSessionToken) {
+      headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
+    }
+
+    const authCheckResponse = await requestRuntimeApi({
+      baseUrl: window.location.origin,
+      endpoint: RuntimeApiEndpoint.CHECK_AUTH,
+      params: {},
+      query: buildRemoteWorkspaceAuthQuery({
+        workspaceId: effectiveWorkspaceId ?? undefined,
+        deviceId: effectiveDeviceId ?? undefined,
+      }),
+      context: 'remote',
+      headers,
+      credentials: 'include',
+    });
+
+    let authCheckPayload: any = null;
+    try {
+      authCheckPayload = await authCheckResponse.json();
+    } catch {
+      authCheckPayload = null;
+    }
+
+    if (authCheckResponse.ok && authCheckPayload?.authenticated === true) {
+      const bootstrapResult = await applyRemoteSessionBootstrapPayload(authCheckPayload, {
+        logPrefix: '[RemoteComputerPage]',
+      });
+      const encryptionReady = await hasEncryptionKey();
+      if (bootstrapResult.sessionId && bootstrapResult.sessionToken && encryptionReady) {
+        return true;
+      }
+    }
+
+    const response = await requestRuntimeApi({
+      baseUrl: window.location.origin,
+      endpoint: RuntimeApiEndpoint.AUTHENTICATE,
+      params: {},
+      query: buildRemoteWorkspaceAuthQuery({
+        workspaceId: effectiveWorkspaceId ?? undefined,
+        deviceId: effectiveDeviceId ?? undefined,
+      }),
+      context: 'remote',
+      headers,
+      body: {
+        clientInstanceId,
+        signingPublicKey: usingRestoredSigningKeys
+          ? restoredSigningKeys.publicKeyBase64
+          : signingKeyPair?.publicKeyBase64,
+        signingKeyAlgorithm: usingRestoredSigningKeys
+          ? restoredSigningAlgorithm
+          : signingKeyPair?.algorithm,
+        encryptionPublicKey: usingRestoredEncryptionKeys
+          ? restoredEncryptionKeys.publicKeyBase64
+          : encryptionKeyPair?.publicKeyBase64,
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+        ...(effectiveDeviceId ? { deviceId: effectiveDeviceId } : {}),
+      },
+      credentials: 'include',
+    });
+
+    let payload: any = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok || payload?.authenticated !== true) {
+      console.warn('[RemoteComputerPage] Browser-side auth bootstrap failed', {
+        status: response.status,
+        payload,
+      });
+      return false;
+    }
+
+    const bootstrapResult = await applyRemoteSessionBootstrapPayload(payload, {
+      logPrefix: '[RemoteComputerPage]',
+    });
+    const authenticatedEmail =
+      typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail.trim() : '';
+    if (signingKeyPair && authenticatedEmail) {
+      await storeKeyPair(
+        authenticatedEmail,
+        signingKeyPair.privateKey,
+        signingKeyPair.publicKeyBase64,
+        signingKeyPair.algorithm
+      ).catch(error =>
+        console.warn('[RemoteComputerPage] Failed to store signing keypair:', error)
+      );
+    }
+    if (
+      encryptionKeyPair &&
+      authenticatedEmail &&
+      bootstrapResult.serverEncryptionPublicKey
+    ) {
+      await storeEncryptionKeyPair(
+        authenticatedEmail,
+        encryptionKeyPair.privateKey,
+        encryptionKeyPair.publicKeyBase64,
+        {
+          serverPublicKeyBase64: bootstrapResult.serverEncryptionPublicKey,
+        }
+      ).catch(error =>
+        console.warn('[RemoteComputerPage] Failed to store encryption keypair:', error)
+      );
+    }
+
+    return Boolean(bootstrapResult.sessionId && bootstrapResult.sessionToken);
+  }, [effectiveDeviceId, effectiveWorkspaceId]);
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
-      workspaceId: routeWorkspaceId ?? null,
+      workspaceId: effectiveWorkspaceId,
       apiBasePath: REMOTE_API_PREFIX,
       pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
       authReady: true,
     });
-  }, [routeWorkspaceId]);
+  }, [effectiveWorkspaceId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -198,14 +484,16 @@ export function RemoteComputerPage() {
     )
   );
 
-  const activeStream = storeStream ?? hydratedStream;
-  const usingPlaceholderStream = Boolean(
-    !storeStream &&
-    hydratedStream &&
-    hydratedStream.appId === 'desktop' &&
-    (hydratedStream.frames?.length ?? 0) === 0 &&
-    hydratedStream.streamId === streamId
+  const optimisticStream = useMemo(
+    () =>
+      sessionId && streamId
+        ? buildPendingDesktopStream(sessionId, streamId, liveStreamStateAgentId)
+        : null,
+    [liveStreamStateAgentId, sessionId, streamId]
   );
+  const activeStream = storeStream ?? hydratedStream ?? optimisticStream;
+  const hasResolvedStreamState = Boolean(storeStream || hydratedStream);
+  const usingPlaceholderStream = Boolean(!hasResolvedStreamState && optimisticStream);
 
   const hydrateDesktopStream = useCallback(
     async (targetSessionId: string, targetAgentId: string | null | undefined) => {
@@ -220,7 +508,7 @@ export function RemoteComputerPage() {
       if (!rawSnapshots || Object.keys(rawSnapshots).length === 0) {
         const response = await runtimeAPI.getLiveStreamSnapshots(
           targetSessionId,
-          targetAgentId ?? undefined,
+          canonicalRemoteDeviceSurface ? undefined : (targetAgentId ?? undefined),
           {
             tail: 20,
             includeSnapshots: true,
@@ -238,7 +526,7 @@ export function RemoteComputerPage() {
       if (!rawSnapshots || Object.keys(rawSnapshots).length === 0) {
         const state = await runtimeAPI.getLiveStreamState(
           targetSessionId,
-          targetAgentId ?? undefined
+          canonicalRemoteDeviceSurface ? undefined : (targetAgentId ?? undefined)
         );
         rawSnapshots =
           state && typeof state === 'object'
@@ -264,7 +552,11 @@ export function RemoteComputerPage() {
               : `/session-assets/${encodeURIComponent(targetSessionId)}/live-streams/state.json`,
             window.location.origin
           );
-          if (routeWorkspaceId && !directAssetUrl.searchParams.has('workspaceId')) {
+          if (
+            !canonicalRemoteDeviceSurface &&
+            routeWorkspaceId &&
+            !directAssetUrl.searchParams.has('workspaceId')
+          ) {
             directAssetUrl.searchParams.set('workspaceId', routeWorkspaceId);
           }
           if (effectiveDeviceId && !directAssetUrl.searchParams.has('deviceId')) {
@@ -337,26 +629,38 @@ export function RemoteComputerPage() {
         }
       }
     },
-    [effectiveDeviceId, streamId]
+    [canonicalRemoteDeviceSurface, effectiveDeviceId, routeWorkspaceId, streamId]
   );
 
   const ensureSession = useCallback(async (): Promise<string> => {
     if (sessionId) {
       return sessionId;
     }
-    if (!effectiveAgentId) {
+    if (!sessionInitializationAgentId && !effectiveWorkspaceId) {
       throw new Error('No primary assistant is available for this device.');
     }
-    const initResult = await runtimeAPI.initSession({
-      agentId: effectiveAgentId,
-      ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
-      userInitiated: true,
-    });
+    const initParams: InitSessionParams = canonicalRemoteDeviceSurface
+      ? {
+          useDefaultAgent: true,
+          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          userInitiated: true,
+        }
+      : sessionInitializationAgentId
+        ? {
+            agentId: sessionInitializationAgentId,
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            userInitiated: true,
+          }
+        : {
+            workspaceId: effectiveWorkspaceId as string,
+            userInitiated: true,
+          };
+    const initResult = await runtimeAPI.initSession(initParams);
     setSessionId(initResult.sessionId);
     replaceRoute({
       sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
       agentId: explicitAgentId,
-      ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
+      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       view: 'computer',
     });
     return initResult.sessionId;
@@ -365,8 +669,9 @@ export function RemoteComputerPage() {
     effectiveAgentId,
     explicitAgentId,
     replaceRoute,
-    routeWorkspaceId,
+    effectiveWorkspaceId,
     sessionId,
+    sessionInitializationAgentId,
   ]);
 
   const startStream = useCallback(async () => {
@@ -376,6 +681,63 @@ export function RemoteComputerPage() {
     setStarting(true);
     setError(null);
     try {
+      const attemptStart = async (): Promise<void> => {
+        const shouldSkipRemoteBrowserSessionPreflight =
+          bypassMobileSurfaceAuthGate &&
+          Boolean(getRemoteSessionToken()) &&
+          hasMobileRemoteAuthMaterial();
+
+        const repaired = shouldSkipRemoteBrowserSessionPreflight
+          ? true
+          : await ensureRemoteBrowserSession();
+        if (!repaired) {
+          const preflightAuthCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+          if (preflightAuthCheck?.authenticated) {
+            await applyRemoteSessionBootstrapPayload(preflightAuthCheck, {
+              logPrefix: '[RemoteComputerPage]',
+            });
+          } else {
+            throw new Error('Failed to establish remote session.');
+          }
+        }
+
+        const resolvedSessionId = await ensureSession();
+        console.error('[RemoteComputerPage] startStream:session-ready', {
+          resolvedSessionId,
+          effectiveAgentId,
+        });
+        const result = await apiClient.call<{
+          success?: boolean;
+          error?: string;
+          streamId?: string;
+        }>({
+          method: 'POST',
+          path: `/chats/${encodeURIComponent(resolvedSessionId)}/live-streams/desktop/start${
+            explicitAgentId ? `?agentId=${encodeURIComponent(explicitAgentId)}` : ''
+          }`,
+          body: {
+            displayId: 1,
+            streamTransport: 'webrtc',
+            reason: 'UI: Open remote computer page',
+            ...(explicitAgentId ? { agentId: explicitAgentId } : {}),
+          },
+        });
+        if (!result?.success) {
+          throw new Error(result?.error || 'Failed to start desktop stream.');
+        }
+        console.error('[RemoteComputerPage] startStream:api-result', {
+          resolvedSessionId,
+          effectiveAgentId,
+          result,
+        });
+        const nextStreamId =
+          typeof result.streamId === 'string' && result.streamId.trim().length > 0
+            ? result.streamId.trim()
+            : 'display-1';
+        setStreamId(nextStreamId);
+        await hydrateDesktopStream(resolvedSessionId, liveStreamStateAgentId);
+      };
+
       console.error('[RemoteComputerPage] startStream:begin', {
         routeSessionId,
         routeAgentId,
@@ -399,42 +761,28 @@ export function RemoteComputerPage() {
           typeof getRemoteUserAuthHeaders().Authorization === 'string' &&
           getRemoteUserAuthHeaders().Authorization.length > 0,
       });
-      const resolvedSessionId = await ensureSession();
-      console.error('[RemoteComputerPage] startStream:session-ready', {
-        resolvedSessionId,
-        effectiveAgentId,
-      });
-      await runtimeAPI.checkAuth(resolvedSessionId).catch(() => undefined);
-      const result = await apiClient.call<{
-        success?: boolean;
-        error?: string;
-        streamId?: string;
-      }>({
-        method: 'POST',
-        path: `/chats/${encodeURIComponent(resolvedSessionId)}/live-streams/desktop/start${
-          explicitAgentId ? `?agentId=${encodeURIComponent(explicitAgentId)}` : ''
-        }`,
-        body: {
-          displayId: 1,
-          streamTransport: 'webrtc',
-          reason: 'UI: Open remote computer page',
-          ...(explicitAgentId ? { agentId: explicitAgentId } : {}),
-        },
-      });
-      if (!result?.success) {
-        throw new Error(result?.error || 'Failed to start desktop stream.');
+      try {
+        await attemptStart();
+      } catch (initialError) {
+        const status =
+          typeof (initialError as { status?: unknown })?.status === 'number'
+            ? ((initialError as { status: number }).status as number)
+            : null;
+        if (status === 401 || isEncryptedEnvelopeErrorMessage(initialError)) {
+          console.warn('[RemoteComputerPage] startStream:auth-retrying-after-401');
+          setSessionId(null);
+          setHydratedStream(null);
+          setStreamId(null);
+          const repairedByAuthGate = await refreshAuthGate({ silent: true }).catch(() => false);
+          if (!repairedByAuthGate) {
+            await runtimeAPI.checkAuth(sessionId ?? undefined).catch(() => null);
+            await ensureRemoteBrowserSession().catch(() => false);
+          }
+          await attemptStart();
+        } else {
+          throw initialError;
+        }
       }
-      console.error('[RemoteComputerPage] startStream:api-result', {
-        resolvedSessionId,
-        effectiveAgentId,
-        result,
-      });
-      const nextStreamId =
-        typeof result.streamId === 'string' && result.streamId.trim().length > 0
-          ? result.streamId.trim()
-          : 'display-1';
-      setStreamId(nextStreamId);
-      await hydrateDesktopStream(resolvedSessionId, effectiveAgentId);
     } catch (streamError) {
       console.error('[RemoteComputerPage] startStream:error', {
         name: streamError instanceof Error ? streamError.name : null,
@@ -446,15 +794,29 @@ export function RemoteComputerPage() {
       setStarting(false);
     }
   }, [
+    ensureRemoteBrowserSession,
     effectiveAgentId,
     effectiveDeviceId,
     explicitAgentId,
     ensureSession,
+    refreshAuthGate,
     hydrateDesktopStream,
+    bypassMobileSurfaceAuthGate,
+    isMobileEmbed,
     routeAgentId,
     routeSessionId,
     starting,
   ]);
+
+  useEffect(() => {
+    if (!effectiveAuthReady || !error || starting) {
+      return;
+    }
+    if (!isEncryptedEnvelopeErrorMessage(error)) {
+      return;
+    }
+    setError(null);
+  }, [effectiveAuthReady, error, starting]);
 
   const resetStreamBootstrapState = useCallback(
     (reason?: string, options?: { recreateSession?: boolean }) => {
@@ -469,13 +831,13 @@ export function RemoteComputerPage() {
           replaceRoute({
             sessionId: null,
             agentId: explicitAgentId,
-            ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
             view: 'computer',
           });
         }
       }
     },
-    [canonicalRemoteDeviceSurface, explicitAgentId, replaceRoute, routeWorkspaceId]
+    [canonicalRemoteDeviceSurface, explicitAgentId, replaceRoute, effectiveWorkspaceId]
   );
 
   useEffect(() => {
@@ -493,7 +855,7 @@ export function RemoteComputerPage() {
       !mobileAuthReady ||
       !sessionId ||
       starting ||
-      (activeStream && !usingPlaceholderStream)
+      hasResolvedStreamState
     ) {
       return;
     }
@@ -505,7 +867,7 @@ export function RemoteComputerPage() {
     const poll = async () => {
       while (!cancelled && attempts < maxAttempts) {
         attempts += 1;
-        await hydrateDesktopStream(sessionId, effectiveAgentId);
+        await hydrateDesktopStream(sessionId, liveStreamStateAgentId);
         const resolvedStream =
           useLiveStreamStore
             .getState()
@@ -519,6 +881,17 @@ export function RemoteComputerPage() {
 
       if (!cancelled) {
         const sessionRecoveryKey = sessionId;
+        if (canonicalRemoteDeviceSurface && streamId) {
+          console.warn(
+            '[RemoteComputerPage] No hydrated desktop snapshot yet; keeping optimistic WebRTC stream mounted for canonical device surface',
+            {
+              sessionId,
+              streamId,
+              attempts,
+            }
+          );
+          return;
+        }
         if (
           canonicalRemoteDeviceSurface &&
           autoRecoveryAttemptedSessionRef.current !== sessionRecoveryKey
@@ -546,11 +919,12 @@ export function RemoteComputerPage() {
       cancelled = true;
     };
   }, [
-    activeStream,
     effectiveAgentId,
     effectiveDeviceId,
+    hasResolvedStreamState,
     hydrateDesktopStream,
     canonicalRemoteDeviceSurface,
+    liveStreamStateAgentId,
     resetStreamBootstrapState,
     routeDeviceId,
     sessionId,
@@ -604,14 +978,14 @@ export function RemoteComputerPage() {
       );
     }
 
-    if (activeStream && !usingPlaceholderStream) {
+    if (activeStream) {
       return (
         <WebRTCLiveStreamWindow
           event={activeStream}
           variant="full"
           showControls
           onBack={handleRemoteSurfaceBackNavigation}
-          forceWindowChrome={isMobileEmbed}
+          forceWindowChrome={isMobileEmbed ? false : undefined}
           transparentHeader={isMobileEmbed}
           showFooter={false}
           className="h-full w-full rounded-none border-0 bg-transparent shadow-none"

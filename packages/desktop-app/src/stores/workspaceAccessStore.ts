@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceModel';
+import { useSelectedWorkspaceStore } from './selectedWorkspaceStore';
 
 const STORAGE_KEY = 'aglit-active-access';
 
@@ -26,6 +27,29 @@ export interface ActiveWorkspaceAccess {
   bootstrapResources?: unknown;
   activatedAt: number;
 }
+
+type WorkspaceAccessPayloadLike = Partial<{
+  workspaceId: string;
+  slug: string;
+  displayName: string;
+  companyId: string;
+  organizationId: string;
+  teamId: string;
+  companyName: string;
+  organizationName: string;
+  teamName: string;
+  companyLogoUrl: string;
+  documentIconUrl: string;
+  remoteAccessAllowedEmailPatterns: string[];
+  websiteBranding: AglitWebsiteBranding;
+  primaryAssistantAgentId: string;
+  primaryAssistantName: string;
+  primaryAssistantShortDescription: string;
+  primaryAssistantExamplePhrases: string[];
+  apiKeyId: string;
+  apiKeyName: string;
+  bootstrapResources: unknown;
+}>;
 
 interface WorkspaceAccessState {
   activeAccess: ActiveWorkspaceAccess | null;
@@ -111,6 +135,49 @@ export const getPersistedWorkspaceAccess = (
     return activeAccess;
   }
   return activeAccess.workspaceId === normalizedWorkspaceId ? activeAccess : null;
+};
+
+export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAccess | null => {
+  if (!value || typeof value !== 'object') {
+    useWorkspaceAccessStore.getState().clearActiveAccess();
+    return null;
+  }
+  const payload = value as WorkspaceAccessPayloadLike;
+  const workspaceId =
+    typeof payload.workspaceId === 'string' ? payload.workspaceId.trim() : '';
+  const slug = typeof payload.slug === 'string' ? payload.slug.trim() : '';
+  if (!workspaceId || !slug) {
+    useWorkspaceAccessStore.getState().clearActiveAccess();
+    return null;
+  }
+  const normalized: ActiveWorkspaceAccess = {
+    workspaceId,
+    slug,
+    displayName: payload.displayName,
+    companyId: payload.companyId,
+    organizationId: payload.organizationId,
+    teamId: payload.teamId,
+    companyName: payload.companyName,
+    organizationName: payload.organizationName,
+    teamName: payload.teamName,
+    companyLogoUrl: payload.companyLogoUrl,
+    documentIconUrl: payload.documentIconUrl,
+    remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
+    websiteBranding: payload.websiteBranding,
+    primaryAssistantAgentId: payload.primaryAssistantAgentId,
+    primaryAssistantName: payload.primaryAssistantName,
+    primaryAssistantShortDescription: payload.primaryAssistantShortDescription,
+    primaryAssistantExamplePhrases: payload.primaryAssistantExamplePhrases,
+    apiKeyId: payload.apiKeyId,
+    apiKeyName: payload.apiKeyName,
+    bootstrapResources: payload.bootstrapResources,
+    activatedAt: Date.now(),
+  };
+  useWorkspaceAccessStore.getState().setActiveAccess(normalized);
+  useSelectedWorkspaceStore.getState().setSelectedWorkspaceId(workspaceId, {
+    selectionMode: 'manual',
+  });
+  return normalized;
 };
 
 export const useWorkspaceAccessStore = create<WorkspaceAccessState>(set => ({

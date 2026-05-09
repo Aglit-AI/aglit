@@ -16,7 +16,8 @@ const EMAIL_LOGIN_CODE_RE = /^\d{6}$/;
 
 type EmailLoginChallengeRecord = {
   email: string;
-  codeHash: string;
+  code?: string;
+  codeHash?: string;
   createdAt: number;
   expiresAt: number;
   attempts: number;
@@ -375,8 +376,16 @@ export const verifyEmailLoginChallengeCode = async (
     });
   }
 
-  const expectedHash = await hashEmailLoginCode(signingSecret, normalizedEmail, normalizedCode);
-  const matches = timingSafeEqualHex(expectedHash, challenge.codeHash);
+  const storedCode = typeof challenge.code === 'string' ? challenge.code.trim() : '';
+  const matches =
+    storedCode.length > 0
+      ? timingSafeEqualHex(storedCode, normalizedCode)
+      : typeof challenge.codeHash === 'string' && challenge.codeHash.trim().length > 0
+        ? timingSafeEqualHex(
+            await hashEmailLoginCode(signingSecret, normalizedEmail, normalizedCode),
+            challenge.codeHash.trim()
+          )
+        : false;
   if (!matches) {
     challenge.attempts = Number.isFinite(challenge.attempts) ? challenge.attempts + 1 : 1;
     if (challenge.attempts >= EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS) {

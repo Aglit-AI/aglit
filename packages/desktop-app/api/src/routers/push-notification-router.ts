@@ -16,6 +16,7 @@
  */
 
 import { Request, Response, NextFunction, RequestHandler } from 'express';
+import { createHash } from 'crypto';
 import type { DeviceRegistrationRequest } from '@aglit-ai/types';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -30,6 +31,17 @@ import {
 import { getRemoteInfraConfig } from '../config/remote-config';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './remote-access-public-auth.js';
+
+const getSignedRemoteUserTokenHash = (
+  headers: Record<string, unknown>
+): string | null => {
+  const userToken =
+    typeof headers['x-aglit-user-token'] === 'string' ? headers['x-aglit-user-token'].trim() : '';
+  if (!userToken) {
+    return null;
+  }
+  return createHash('sha256').update(userToken, 'utf8').digest('base64url');
+};
 
 const USER_CHAT_ENABLED = getRemoteInfraConfig().features.userChatEnabled;
 
@@ -105,6 +117,7 @@ export function createPushNotificationRouter(
       email: email.toLowerCase(),
       userId: null,
       authMode: 'email',
+      userTokenHash: getSignedRemoteUserTokenHash(req.headers as Record<string, unknown>),
     });
     if (!workerIdentityVerification.ok) {
       const status =

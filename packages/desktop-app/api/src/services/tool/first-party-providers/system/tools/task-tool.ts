@@ -1105,16 +1105,20 @@ export class TaskTool extends BaseTool {
       taskExecution: {
         autoApproveTools,
       },
-      toolExecutionContext: {
-        ...(typeof executionContext?.agentId === 'string'
-          ? { agentId: executionContext.agentId }
-          : {}),
-        ...(typeof executionContext?.sessionId === 'string'
-          ? { sessionId: executionContext.sessionId }
-          : {}),
-        ...(typeof executionContext?.userHidden === 'boolean'
-          ? { userHidden: executionContext.userHidden }
-          : {}),
+        toolExecutionContext: {
+          ...(typeof executionContext?.agentId === 'string'
+            ? { agentId: executionContext.agentId }
+            : {}),
+          ...(typeof executionContext?.sessionId === 'string'
+            ? { sessionId: executionContext.sessionId }
+            : {}),
+          ...(typeof executionContext?.publicApiAccessToken === 'string' &&
+          executionContext.publicApiAccessToken.trim().length > 0
+            ? { publicApiAccessToken: executionContext.publicApiAccessToken.trim() }
+            : {}),
+          ...(typeof executionContext?.userHidden === 'boolean'
+            ? { userHidden: executionContext.userHidden }
+            : {}),
         ...(typeof executionContext?.hiddenFromConversation === 'boolean'
           ? { hiddenFromConversation: executionContext.hiddenFromConversation }
           : {}),

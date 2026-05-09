@@ -27,7 +27,7 @@ import {
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
-import { RemoteAppPage } from './pages/RemoteAppPage';
+import { RemoteApp } from './pages/RemoteApp';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { WebRtcLiveStreamE2EPage } from './pages/WebRtcLiveStreamE2EPage';
 import { useThemeStore } from './stores/themeStore';
@@ -246,7 +246,7 @@ root.render(
       <RemoteDesktopWebRtcHostProvider sessionId={null}>
         <BrowserRouter>
           <Routes>
-            <Route path="*" element={<RemoteAppPage />} />
+            <Route path="*" element={<RemoteApp />} />
           </Routes>
         </BrowserRouter>
       </RemoteDesktopWebRtcHostProvider>

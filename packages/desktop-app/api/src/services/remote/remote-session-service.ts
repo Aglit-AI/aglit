@@ -205,25 +205,6 @@ export class RemoteSessionService {
     const nowIso = this.now();
     const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
 
-    for (const session of this.sessions.values()) {
-      if (
-        session.userEmail === normalizedEmail &&
-        session.deviceFingerprint === context.deviceFingerprint &&
-        session.status === 'active'
-      ) {
-        session.status = 'revoked';
-        session.revokedAt = nowIso;
-      }
-    }
-
-    const token = this.generateSessionToken();
-    const sessionId = randomUUID();
-    const summary =
-      this.inferUserAgentSummary(context.userAgent) ?? context.userAgentSummary ?? null;
-    const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
-    const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? null);
-    const location = this.lookupLocationForIp(normalizedIp);
-
     let validatedSigningKey: string | null = null;
     let validatedKeyAlgorithm: SigningKeyAlgorithm | null = null;
     if (context.signingPublicKey) {
@@ -235,6 +216,36 @@ export class RemoteSessionService {
         console.warn('⚠️ [RemoteSessionService] Invalid signing public key provided, ignoring');
       }
     }
+
+    for (const session of this.sessions.values()) {
+      if (session.userEmail !== normalizedEmail || session.status !== 'active') {
+        continue;
+      }
+      const sameDeviceFingerprint = session.deviceFingerprint === context.deviceFingerprint;
+      const sameSigningIdentity =
+        !!validatedSigningKey &&
+        !!session.signingPublicKey &&
+        session.signingPublicKey === validatedSigningKey;
+      if (!sameDeviceFingerprint && !sameSigningIdentity) {
+        continue;
+      }
+      session.status = 'revoked';
+      session.revokedAt = nowIso;
+    }
+    if (validatedSigningKey) {
+      console.log('[RemoteSessionService] Revoked prior sessions for signing identity', {
+        userEmail: normalizedEmail,
+        signingKeyPrefix: validatedSigningKey.slice(0, 20),
+      });
+    }
+
+    const token = this.generateSessionToken();
+    const sessionId = randomUUID();
+    const summary =
+      this.inferUserAgentSummary(context.userAgent) ?? context.userAgentSummary ?? null;
+    const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
+    const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? null);
+    const location = this.lookupLocationForIp(normalizedIp);
 
     const session: StoredSession = {
       sessionId,
@@ -681,6 +692,8 @@ export class RemoteSessionService {
 
     let hasSigningKey = false;
     let lastReason: RemoteSessionFailureReason | undefined;
+    let matchedSession: StoredSession | null = null;
+    let matchedTimestamp = -1;
 
     for (const session of this.sessions.values()) {
       if (session.userEmail !== normalizedEmail) {
@@ -725,35 +738,46 @@ export class RemoteSessionService {
         continue;
       }
 
+      const timestampSource = session.lastAccessedAt ?? session.createdAt;
+      const timestamp = timestampSource ? Date.parse(timestampSource) : 0;
+      if (!matchedSession || timestamp >= matchedTimestamp) {
+        matchedSession = session;
+        matchedTimestamp = timestamp;
+      }
+    }
+
+    if (matchedSession) {
       console.log('[RemoteSessionService] Signature matched session', {
         userEmail: normalizedEmail,
-        sessionId: session.sessionId.slice(0, 8),
+        sessionId: matchedSession.sessionId.slice(0, 8),
         source: context.source,
       });
 
       const previousActivity = {
-        lastAccessedAt: session.lastAccessedAt,
-        ipAddress: session.ipAddress,
-        userAgent: session.userAgent,
-        userAgentSummary: session.userAgentSummary,
-        expiresAt: session.expiresAt,
+        lastAccessedAt: matchedSession.lastAccessedAt,
+        ipAddress: matchedSession.ipAddress,
+        userAgent: matchedSession.userAgent,
+        userAgentSummary: matchedSession.userAgentSummary,
+        expiresAt: matchedSession.expiresAt,
       };
 
-      session.lastAccessedAt = nowIso;
-      this.applyIpMetadata(session, context.ipAddress);
+      matchedSession.lastAccessedAt = nowIso;
+      this.applyIpMetadata(matchedSession, context.ipAddress);
       const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
-      session.userAgent = sanitizedUA ?? session.userAgent ?? null;
-      session.userAgentSummary =
-        this.inferUserAgentSummary(session.userAgent) ?? session.userAgentSummary ?? null;
-      session.expiresAt = session.expiresAt ?? this.calculateSessionExpiry();
+      matchedSession.userAgent = sanitizedUA ?? matchedSession.userAgent ?? null;
+      matchedSession.userAgentSummary =
+        this.inferUserAgentSummary(matchedSession.userAgent) ??
+        matchedSession.userAgentSummary ??
+        null;
+      matchedSession.expiresAt = matchedSession.expiresAt ?? this.calculateSessionExpiry();
 
-      if (this.shouldPersistSessionActivity(previousActivity, session, nowMs)) {
+      if (this.shouldPersistSessionActivity(previousActivity, matchedSession, nowMs)) {
         this.markDirty();
         await this.persistState();
         this.emitSummaryUpdate();
       }
 
-      return { session: this.toClientSession(session) };
+      return { session: this.toClientSession(matchedSession) };
     }
 
     if (!hasSigningKey) {

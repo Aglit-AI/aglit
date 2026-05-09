@@ -5,6 +5,7 @@
  * Validates tokens, handles auto-refresh, and attaches user session to the request.
  */
 
+import { createHash } from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
@@ -70,10 +71,17 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
         undefined;
 
       if (remoteUserEmail) {
+        const remoteUserToken =
+          typeof req.headers['x-aglit-user-token'] === 'string'
+            ? req.headers['x-aglit-user-token'].trim()
+            : undefined;
         const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
           email: remoteUserEmail.toLowerCase(),
           userId: null,
           authMode: 'email',
+          userTokenHash: remoteUserToken
+            ? createHash('sha256').update(remoteUserToken, 'utf8').digest('base64url')
+            : null,
         });
         if (!workerIdentityVerification.ok) {
           const status =

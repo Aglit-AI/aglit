@@ -75,6 +75,7 @@ export type TaskExecutionRuntimeOptions = {
     userHidden?: boolean;
     hiddenFromConversation?: boolean;
     suppressDesktopFocus?: boolean;
+    publicApiAccessToken?: string;
   };
 };
 
@@ -1631,6 +1632,10 @@ export class TaskSchedulerService {
           context.sessionId),
       ...(typeof runtimeExecutionContext.userHidden === 'boolean'
         ? { userHidden: runtimeExecutionContext.userHidden }
+        : {}),
+      ...(typeof runtimeExecutionContext.publicApiAccessToken === 'string' &&
+      runtimeExecutionContext.publicApiAccessToken.trim().length > 0
+        ? { publicApiAccessToken: runtimeExecutionContext.publicApiAccessToken.trim() }
         : {}),
       ...(typeof runtimeExecutionContext.hiddenFromConversation === 'boolean'
         ? { hiddenFromConversation: runtimeExecutionContext.hiddenFromConversation }

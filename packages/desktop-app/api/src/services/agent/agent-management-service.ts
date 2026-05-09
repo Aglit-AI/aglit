@@ -6226,12 +6226,24 @@ try {
           (typeof resolvedProviderSettings?.chatModel === 'string' &&
             resolvedProviderSettings.chatModel) ||
           (typeof _meta?.chatModel === 'string' ? (_meta.chatModel as string) : undefined);
+        const remoteUserAccessToken =
+          typeof (req as any).remoteUserAccessToken === 'string'
+            ? ((req as any).remoteUserAccessToken as string)
+            : undefined;
         const executionContext = {
           id: toolExecutionId,
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
           isRemoteSession: Boolean((req as any).remoteSession),
+          publicApiAccessToken:
+            typeof req.headers['x-aglit-user-token'] === 'string' &&
+            req.headers['x-aglit-user-token'].trim().length > 0
+              ? req.headers['x-aglit-user-token'].trim()
+              : typeof remoteUserAccessToken === 'string' &&
+                  remoteUserAccessToken.trim().length > 0
+                ? remoteUserAccessToken.trim()
+              : undefined,
           provider: resolvedChatProvider,
           model: resolvedChatModel,
           visionProvider:
@@ -6249,6 +6261,17 @@ try {
           ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           toolId: resolvedToolIdForMetadata,
         };
+        if (resolvedChatProvider === 'aglit' || toolName === 'p1_chat' || toolName === 'p1_task') {
+          appendAglitProxyDebugLog('agent_management_execute_tool', {
+            toolName,
+            agentId,
+            requestSessionId,
+            resolvedChatProvider,
+            hasPublicApiAccessToken:
+              typeof executionContext.publicApiAccessToken === 'string' &&
+              executionContext.publicApiAccessToken.length > 0,
+          });
+        }
         // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
         //   toolName,
         //   contextAgentId: executionContext.agentId,
@@ -11754,3 +11777,12 @@ try {
     return segments.length > 0 ? segments[segments.length - 1] : trimmed;
   }
 }
+const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
+  try {
+    fs.appendFileSync(
+      '/tmp/aglit-proxy-debug.log',
+      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
+      'utf8'
+    );
+  } catch {}
+};

@@ -139,7 +139,6 @@ export type RegisteredDeviceSpecs = {
   cpuCores?: number;
   memoryGb?: number;
   storageGb?: number;
-  isVirtualMachine?: boolean;
 };
 
 const toRegisteredDevicePlatform = (): RegisteredDevicePlatform => {
@@ -160,17 +159,6 @@ const resolveRootStoragePath = (): string => {
     return process.env.SystemDrive || 'C:\\';
   }
   return '/';
-};
-
-const detectVirtualMachine = (): boolean => {
-  const hostname = os.hostname().toLowerCase();
-  return (
-    hostname.includes('vm') ||
-    hostname.includes('virtual') ||
-    hostname.includes('tart') ||
-    !!process.env.TART_VM_NAME ||
-    !!process.env.AGLIT_VM_PROVIDER
-  );
 };
 
 export async function getDetailedDeviceInfo(deviceNameOverride?: string | null): Promise<{
@@ -205,7 +193,6 @@ export async function getDetailedDeviceInfo(deviceNameOverride?: string | null):
       ...(os.cpus().length > 0 ? { cpuCores: os.cpus().length } : {}),
       memoryGb: roundSpecNumber(os.totalmem() / 1024 ** 3),
       ...(storageGb ? { storageGb } : {}),
-      isVirtualMachine: detectVirtualMachine(),
     },
   };
 }
@@ -629,6 +616,54 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
+  private async getFallbackAnywhereAccessUserId(): Promise<string | null> {
+    try {
+      if (typeof this.storageManager.get !== 'function') {
+        return null;
+      }
+
+      const defaultUser = await this.storageManager.get<any>('users', 'default-user');
+      if (defaultUser?.enableAnywhereAccess === true) {
+        return 'default-user';
+      }
+
+      if (typeof this.storageManager.list === 'function') {
+        const userIds = (await this.storageManager.list('users')) ?? [];
+        for (const userId of userIds) {
+          if (typeof userId !== 'string' || userId.trim().length === 0 || userId === 'default-user') {
+            continue;
+          }
+          const user = await this.storageManager.get<any>('users', userId);
+          if (
+            user &&
+            typeof user.id === 'string' &&
+            user.id.trim().length > 0 &&
+            user.enableAnywhereAccess === true
+          ) {
+            return user.id.trim();
+          }
+        }
+      }
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to resolve fallback anywhere-access user: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
+
+    return null;
+  }
+
+  private async resolveUserRemoteAccessOwnerId(): Promise<string | null> {
+    return (
+      this.userRemoteAccessUserId ??
+      (await this.getUserIdFromContext()) ??
+      (await this.getPrimaryUserId()) ??
+      (await this.getFallbackAnywhereAccessUserId())
+    );
+  }
+
   private isRateLimitedError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error ?? '');
     if (!message) {
@@ -965,7 +1000,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     try {
-      const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
+      const userId = await this.resolveUserRemoteAccessOwnerId();
       if (!userId) {
         this.agentTunnelProvisioningAllowed = false;
         return;
@@ -1026,7 +1061,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private async disableUserRemoteAccessForOwner(force: boolean = false): Promise<void> {
     try {
-      const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
+      const userId = await this.resolveUserRemoteAccessOwnerId();
       if (!userId) {
         this.agentTunnelProvisioningAllowed = false;
         return;
@@ -1091,7 +1126,7 @@ export class RemoteAccessService extends EventEmitter {
 
       const { container } = await import('tsyringe');
       if (!container.isRegistered('UserInformationService')) {
-        const fallbackUserId = await this.getPrimaryUserId();
+        const fallbackUserId = await this.resolveUserRemoteAccessOwnerId();
         if (fallbackUserId) {
           const enabled = await this.getUserRemoteAccessSetting(fallbackUserId);
           if (!enabled) {
@@ -1110,7 +1145,7 @@ export class RemoteAccessService extends EventEmitter {
       const userService = container.resolve('UserInformationService') as any;
 
       // Get the current user and check if they have anywhere access enabled
-      const userId = await this.getUserIdFromContext();
+      const userId = (await this.getUserIdFromContext()) ?? (await this.getFallbackAnywhereAccessUserId());
       if (!userId) {
         return false;
       }
@@ -1132,21 +1167,21 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const { container } = await import('tsyringe');
       if (!container.isRegistered('UserInformationService')) {
-        return await this.getPrimaryUserId();
+        return (await this.getPrimaryUserId()) ?? (await this.getFallbackAnywhereAccessUserId());
       }
       const userService = container.resolve('UserInformationService') as any;
       if (typeof userService?.getCurrentUser === 'function') {
         const user = await userService.getCurrentUser();
-        return user?.id || (await this.getPrimaryUserId());
+        return user?.id || (await this.getPrimaryUserId()) || (await this.getFallbackAnywhereAccessUserId());
       }
-      return await this.getPrimaryUserId();
+      return (await this.getPrimaryUserId()) ?? (await this.getFallbackAnywhereAccessUserId());
     } catch {
-      return null;
+      return await this.getFallbackAnywhereAccessUserId();
     }
   }
 
   async getUserRemoteAccessInfo(): Promise<{ enabled: boolean; tunnelUrl: string | null }> {
-    const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
+    const userId = await this.resolveUserRemoteAccessOwnerId();
     if (!userId) {
       return { enabled: false, tunnelUrl: null };
     }
@@ -7046,6 +7081,7 @@ export class RemoteAccessService extends EventEmitter {
             '❌ [UserRemoteAccess] Failed to restart user remote access tunnel:',
             error
           );
+          await this.clearBrokenUserRemoteAccessRegistration(userId);
           if (this.isRateLimitedError(error)) {
             this.setUserTunnelCooldown(2 * 60 * 1000);
           }
@@ -7326,8 +7362,9 @@ export class RemoteAccessService extends EventEmitter {
           this.log(
             `⚠️ Failed to setup tunnel for user remote access: ${tunnelError instanceof Error ? tunnelError.message : 'Unknown error'}`
           );
-          // Don't fail the entire operation - user setting is still updated
-          // They can access via localhost in development
+          this.userRemoteAccessUserId = userId;
+          this.startUserRemoteAccessHeartbeat();
+          void this.clearBrokenUserRemoteAccessRegistration(userId);
         }
       } else {
         // Disable remote access - cleanup tunnels
@@ -7615,6 +7652,24 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Cleanup on service destruction
    */
+
+  private async clearBrokenUserRemoteAccessRegistration(userId: string): Promise<void> {
+    try {
+      await this.clearUserTunnelState(userId);
+    } catch (error) {
+      this.log(
+        `⚠️ Failed to clear saved user tunnel state for ${userId}: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+
+    try {
+      await this.deregisterUserRemoteAccessFromAPI(userId);
+    } catch (error) {
+      this.log(
+        `⚠️ Failed to deregister broken user remote access for ${userId}: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
 
   destroy(): void {
     // Clean up all agent heartbeats

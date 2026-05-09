@@ -1158,6 +1158,52 @@ export function useLiveStreamUI({
             (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
             urlAgentId ??
             'root-agent';
+          const recoverRunningDesktopStream = async (): Promise<{
+            started: boolean;
+            streamId: string | null;
+          } | null> => {
+            try {
+              const state = await getRuntimeAPI().getLiveStreamState(targetSessionId, targetAgentId);
+              if (!state || typeof state !== 'object') {
+                return null;
+              }
+              const runningDesktopStream =
+                Object.values(state)
+                  .map(entry =>
+                    entry && typeof entry === 'object'
+                      ? normalizePublicStateStream(
+                          entry as Record<string, unknown>,
+                          targetSessionId,
+                          targetAgentId
+                        )
+                      : null
+                  )
+                  .find(
+                    (entry): entry is LiveStream => {
+                      if (!entry) {
+                        return false;
+                      }
+                      return isDesktopStream(entry) && isStreamRunning(entry);
+                    }
+                  ) ?? null;
+              if (!runningDesktopStream) {
+                return null;
+              }
+              if (isPublicLayout) {
+                setPublicDesktopStreamError(null);
+              }
+              return {
+                started: true,
+                streamId: runningDesktopStream.streamId,
+              };
+            } catch (recoveryError) {
+              console.warn(
+                '[useLiveStreamUI] Failed to recover existing desktop stream after start failure:',
+                recoveryError
+              );
+              return null;
+            }
+          };
           const result = await apiClient.call<{
             success?: boolean;
             error?: string;
@@ -1176,6 +1222,10 @@ export function useLiveStreamUI({
           });
 
           if (!result?.success) {
+            const recoveredStream = await recoverRunningDesktopStream();
+            if (recoveredStream) {
+              return recoveredStream;
+            }
             const message = result.error || streamMessages.unableStartDesktopStream;
             if (isPublicLayout) {
               setPublicDesktopStreamError(message);
@@ -1198,6 +1248,49 @@ export function useLiveStreamUI({
           };
         } catch (error) {
           console.warn('[useLiveStreamUI] Failed to start desktop stream:', error);
+          const targetAgentId =
+            desktopStream?.agentId ??
+            (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
+            urlAgentId ??
+            'root-agent';
+          try {
+            const state = await getRuntimeAPI().getLiveStreamState(targetSessionId, targetAgentId);
+            if (state && typeof state === 'object') {
+              const runningDesktopStream =
+                Object.values(state)
+                  .map(entry =>
+                    entry && typeof entry === 'object'
+                      ? normalizePublicStateStream(
+                          entry as Record<string, unknown>,
+                          targetSessionId,
+                          targetAgentId
+                        )
+                      : null
+                  )
+                  .find(
+                    (entry): entry is LiveStream => {
+                      if (!entry) {
+                        return false;
+                      }
+                      return isDesktopStream(entry) && isStreamRunning(entry);
+                    }
+                  ) ?? null;
+              if (runningDesktopStream) {
+                if (isPublicLayout) {
+                  setPublicDesktopStreamError(null);
+                }
+                return {
+                  started: true,
+                  streamId: runningDesktopStream.streamId,
+                };
+              }
+            }
+          } catch (recoveryError) {
+            console.warn(
+              '[useLiveStreamUI] Failed to recover running desktop stream after thrown start error:',
+              recoveryError
+            );
+          }
           if (isPublicLayout) {
             setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
           }

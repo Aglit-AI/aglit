@@ -48,6 +48,7 @@ import {
   readAllSessionTimelineEntries,
 } from './session-timeline-log';
 import { wasSessionFinalized } from './chat-orchestrator-service';
+import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -3054,6 +3055,7 @@ ${toolsList}
     sessionId: string
   ): Record<string, LiveStream> {
     const result: Record<string, LiveStream> = {};
+    const managedDeviceNameOverride = this.resolveManagedRemoteAccessDeviceNameOverride();
     const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
       if (!entries || typeof entries !== 'object') {
         return;
@@ -3070,7 +3072,14 @@ ${toolsList}
         ) {
           continue;
         }
-        result[streamId] = entry as LiveStream;
+        const liveStream = entry as LiveStream;
+        result[streamId] =
+          managedDeviceNameOverride && liveStream.appId === 'desktop'
+            ? {
+                ...liveStream,
+                appName: managedDeviceNameOverride,
+              }
+            : liveStream;
       }
     };
 
@@ -3118,6 +3127,26 @@ ${toolsList}
     loadSnapshotsForAgent(agentId, sessionPath);
 
     return result;
+  }
+
+  private resolveManagedRemoteAccessDeviceNameOverride(): string {
+    const managedOverride = getManagedRemoteAccessDeviceOverrides().deviceName?.trim() || '';
+    if (managedOverride) {
+      return managedOverride;
+    }
+
+    try {
+      const raw = fs.readFileSync(
+        path.join(this.storageManager.userDataPath, 'system-settings.json'),
+        'utf-8'
+      );
+      const parsed = JSON.parse(raw) as { settings?: { remoteAccessDeviceName?: unknown } };
+      return typeof parsed.settings?.remoteAccessDeviceName === 'string'
+        ? parsed.settings.remoteAccessDeviceName.trim()
+        : '';
+    } catch {
+      return '';
+    }
   }
 
   private async resolveValidatedRecentPreviewFramePath(

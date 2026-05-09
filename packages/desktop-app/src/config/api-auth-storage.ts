@@ -872,6 +872,34 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   return headers;
 };
 
+export interface RemoteOwnerSessionContext {
+  authSessionId: string | null;
+  sessionOwnerToken: string | null;
+  userHeaders: Record<string, string>;
+  hasAuthenticatedOwner: boolean;
+}
+
+export const getRemoteOwnerSessionContext = (
+  requestedSessionId?: string | null
+): RemoteOwnerSessionContext => {
+  const normalizedRequestedSessionId = sanitizeToken(requestedSessionId);
+  const authSessionId = getPublicChatAuthSessionId() || getLocationPublicChatSessionId();
+  const userHeaders = getRemoteUserAuthHeaders();
+  const hasUserHeaders = Object.keys(userHeaders).length > 0;
+  const sessionOwnerToken =
+    getLocationSessionOwnerToken() ||
+    (normalizedRequestedSessionId
+      ? getPublicChatSessionOwnerToken(normalizedRequestedSessionId)
+      : null);
+
+  return {
+    authSessionId,
+    sessionOwnerToken,
+    userHeaders,
+    hasAuthenticatedOwner: Boolean(authSessionId && hasUserHeaders),
+  };
+};
+
 export const setRemoteUserEmail = (email: string | null | undefined): void => {
   if (typeof window === 'undefined') {
     return;
@@ -1046,6 +1074,14 @@ export const setRemoteSessionId = (sessionId: string | null | undefined): void =
       window.localStorage.setItem(REMOTE_SESSION_ID_STORAGE_KEY, trimmed);
     } catch (error) {
       console.warn('⚠️ Failed to persist remote session ID:', error);
+    }
+    try {
+      const rn = (window as any).ReactNativeWebView;
+      if (rn && typeof rn.postMessage === 'function') {
+        rn.postMessage(JSON.stringify({ type: 'remoteSessionId', sessionId: trimmed }));
+      }
+    } catch {
+      // Ignore - not in React Native WebView
     }
     return;
   }

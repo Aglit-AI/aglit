@@ -81,6 +81,13 @@ const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 12;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 250;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
+const DESKTOP_WEBRTC_TARGET_FPS = 30;
+const DESKTOP_WEBRTC_MAX_FPS = 60;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 5120;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 3200;
+const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 2560;
+const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 1600;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 35_000_000;
 
 const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
@@ -106,11 +113,52 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
       mandatory: {
         chromeMediaSource: 'desktop',
         chromeMediaSourceId: sourceId,
-        minFrameRate: 24,
-        maxFrameRate: 60,
+        minFrameRate: DESKTOP_WEBRTC_TARGET_FPS,
+        maxFrameRate: DESKTOP_WEBRTC_MAX_FPS,
+        minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
+        minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
+        maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+        maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
       },
     },
   }) as MediaStreamConstraints;
+
+const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
+  for (const sender of peer.getSenders()) {
+    if (sender.track?.kind !== 'video') {
+      continue;
+    }
+
+    const parameters = sender.getParameters();
+    const nextEncodings =
+      Array.isArray(parameters.encodings) && parameters.encodings.length > 0
+        ? parameters.encodings.map(encoding => ({
+            ...encoding,
+            maxBitrate: Math.max(encoding.maxBitrate ?? 0, DESKTOP_WEBRTC_MAX_BITRATE_BPS),
+            maxFramerate: Math.max(encoding.maxFramerate ?? 0, DESKTOP_WEBRTC_TARGET_FPS),
+            scaleResolutionDownBy: 1,
+          }))
+        : [
+            {
+              maxBitrate: DESKTOP_WEBRTC_MAX_BITRATE_BPS,
+              maxFramerate: DESKTOP_WEBRTC_TARGET_FPS,
+              scaleResolutionDownBy: 1,
+            },
+          ];
+
+    void sender
+      .setParameters({
+        ...parameters,
+        degradationPreference: 'maintain-resolution',
+        encodings: nextEncodings,
+      })
+      .catch(error => {
+        console.warn('[RemoteDesktopWebRtcHost] Failed to raise video sender quality profile', {
+          error,
+        });
+      });
+  }
+};
 
 const dispatchWebRtcInputMessage = async (
   message: WebRtcInputMessage,
@@ -847,12 +895,12 @@ export function RemoteDesktopWebRtcHostProvider({
               }
               if (shouldScheduleNextCapture) {
                 const elapsedMs = Date.now() - startedAt;
-                scheduleNextCapture(Math.max(0, 67 - elapsedMs));
+                scheduleNextCapture(Math.max(0, Math.round(1000 / DESKTOP_WEBRTC_TARGET_FPS) - elapsedMs));
               }
             }
           };
 
-          displayStream = captureCanvas.captureStream(15);
+          displayStream = captureCanvas.captureStream(DESKTOP_WEBRTC_TARGET_FPS);
           captureTrack = displayStream.getVideoTracks()[0] ?? null;
           mediaCleanupRef.current = stopCapturePump;
           if (!captureTrack) {
@@ -866,7 +914,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         mediaStreamRef.current = displayStream;
         for (const track of displayStream.getVideoTracks()) {
-          track.contentHint = 'detail';
+          track.contentHint = 'text';
           track.addEventListener(
             'ended',
             () => {
@@ -1042,6 +1090,7 @@ export function RemoteDesktopWebRtcHostProvider({
         for (const track of displayStream.getTracks()) {
           peer.addTrack(track, displayStream);
         }
+        applyDesktopVideoSenderQualityProfile(peer);
 
         peer.onicecandidate = event => {
           if (!event.candidate) {

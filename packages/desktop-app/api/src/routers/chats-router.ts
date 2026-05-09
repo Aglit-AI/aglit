@@ -1815,7 +1815,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
           : null;
-      const streamTransport = req.body?.streamTransport === 'frames' ? 'frames' : 'webrtc';
+      const streamTransport =
+        req.body?.streamTransport === 'frames' || req.body?.streamTransport === 'frame'
+          ? 'frames'
+          : 'webrtc';
 
       if (!sessionId) {
         return res.status(400).json({

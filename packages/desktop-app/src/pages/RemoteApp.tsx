@@ -13,6 +13,7 @@ import { Loader2, Smartphone } from 'lucide-react';
 
 import App from '../App';
 import analyticsService from '../analytics';
+import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import {
   CompanyEmailLoginDialog,
   type CompanyEmailLoginSuccessPayload,
@@ -38,7 +39,7 @@ import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import type { View } from '../stores/pageStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
-import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { applyWorkspaceAccessPayload, useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
   detectMobileEmbed,
   hasMobileBridgeReady,
@@ -51,6 +52,8 @@ import {
 } from '../utils/remoteAuthenticatedAccount';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import { RemoteComputerPage } from './RemoteComputerPage';
+import { RemoteTerminalPage } from './RemoteTerminalPage';
 
 interface WorkspaceAccessPayload {
   workspaceId: string;
@@ -442,18 +445,21 @@ const ensureSelectedRemoteHeaderDevice = (
   ];
 };
 
-export function RemoteAppPage() {
+export function RemoteApp() {
   const { t } = useTypedTranslation();
   const location = useLocation();
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const setSessionInitAgentId = useRemoteRouteStore(state => state.setSessionInitAgentId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeView = useRemoteRouteStore(state => state.view);
+  const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const requestedSessionId = useRemoteRouteStore(state => state.sessionId);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
-  const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
-  const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
+  const setSelectedWorkspaceId = useSelectedWorkspaceStore(
+    state => state.setSelectedWorkspaceId
+  );
 
   const shouldShowMobileAppHint = useMemo(() => detectMobileBrowser(), []);
   const injectedRemoteBootstrap = useMemo(() => readInjectedRemoteWorkspaceBootstrap(), []);
@@ -470,6 +476,12 @@ export function RemoteAppPage() {
   const workspaceReferenceId = isCanonicalDeviceSurface
     ? null
     : (routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? runtimeWorkspaceId);
+  const resolvedSessionInitAgentId = firstMeaningfulLabel(
+    routeAgentId,
+    scopedAgentIdFromUrl,
+    activeWorkspaceAccess?.primaryAssistantAgentId,
+    ROOT_AGENT_ID
+  );
   const deviceId = routeDeviceId;
   const initialView = routeView as View;
   const localVanityFallbackDeviceId = useMemo(() => getLocalVanityFallbackDeviceId(), []);
@@ -503,43 +515,14 @@ export function RemoteAppPage() {
   );
   const [error, setError] = useState<string | null>(null);
   const remoteApiBasePath = getRemoteRuntime().apiBasePath || REMOTE_API_PREFIX;
+  const canOptimisticallyRenderMobileRemoteApp =
+    isMobileEmbed && mobileBridgeReady && mobileAuthBootstrapReady && hasMobileRemoteAuthMaterial();
 
   const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
-      if (!value || typeof value !== 'object') {
-        clearActiveWorkspaceAccess();
-        return;
-      }
-      const payload = value as Partial<WorkspaceAccessPayload>;
-      const nextWorkspaceId =
-        typeof payload.workspaceId === 'string' ? payload.workspaceId.trim() : '';
-      const slug = typeof payload.slug === 'string' ? payload.slug.trim() : '';
-      if (!nextWorkspaceId || !slug) {
-        clearActiveWorkspaceAccess();
-        return;
-      }
-      setActiveWorkspaceAccess({
-        workspaceId: nextWorkspaceId,
-        slug,
-        displayName: payload.displayName,
-        companyId: payload.companyId,
-        organizationId: payload.organizationId,
-        teamId: payload.teamId,
-        companyName: payload.companyName,
-        organizationName: payload.organizationName,
-        teamName: payload.teamName,
-        companyLogoUrl: payload.companyLogoUrl,
-        remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
-        websiteBranding: payload.websiteBranding,
-        primaryAssistantAgentId: payload.primaryAssistantAgentId,
-        primaryAssistantName: payload.primaryAssistantName,
-        primaryAssistantShortDescription: payload.primaryAssistantShortDescription,
-        primaryAssistantExamplePhrases: payload.primaryAssistantExamplePhrases,
-        bootstrapResources: payload.bootstrapResources,
-      });
-      setSelectedWorkspaceId(nextWorkspaceId);
+      applyWorkspaceAccessPayload(value);
     },
-    [clearActiveWorkspaceAccess, setActiveWorkspaceAccess, setSelectedWorkspaceId]
+    []
   );
 
   useEffect(() => {
@@ -688,15 +671,6 @@ export function RemoteAppPage() {
       return;
     }
 
-    if (!workspaceReferenceId && !localVanityRemoteWorkspaceHost) {
-      clearActiveWorkspaceAccess();
-      setIsInitializing(false);
-      setIsAuthenticated(true);
-      setShowLoginDialog(false);
-      setError(null);
-      return;
-    }
-
     try {
       setIsInitializing(true);
       const response = await requestRuntimeApi({
@@ -760,7 +734,7 @@ export function RemoteAppPage() {
         }
 
         const bootstrap = await applyRemoteSessionBootstrapPayload(payload, {
-          logPrefix: '[RemoteAppPage]',
+          logPrefix: '[RemoteApp]',
         });
 
         const canonicalWorkspaceId = resolvedWorkspaceId || workspaceReferenceId;
@@ -814,7 +788,7 @@ export function RemoteAppPage() {
           : 'Unable to validate remote workspace access.'
       );
     } catch (authError) {
-      console.error('[RemoteAppPage] Auth check failed:', authError);
+      console.error('[RemoteApp] Auth check failed:', authError);
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
@@ -856,6 +830,10 @@ export function RemoteAppPage() {
       setSelectedWorkspaceId(workspaceReferenceId);
     }
   }, [isAuthenticated, setSelectedWorkspaceId, workspaceReferenceId]);
+
+  useEffect(() => {
+    setSessionInitAgentId(resolvedSessionInitAgentId);
+  }, [resolvedSessionInitAgentId, setSessionInitAgentId]);
 
   useEffect(() => {
     if (!workspaceReferenceId) {
@@ -973,6 +951,14 @@ export function RemoteAppPage() {
     });
   }, []);
 
+  if (isCanonicalDeviceSurface && isMobileEmbed && routeView === 'computer') {
+    return <RemoteComputerPage />;
+  }
+
+  if (isCanonicalDeviceSurface && isMobileEmbed && routeView === 'terminal') {
+    return <RemoteTerminalPage />;
+  }
+
   if (error && !showLoginDialog) {
     return (
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-slate-950 px-6 text-slate-100">
@@ -1005,18 +991,18 @@ export function RemoteAppPage() {
         />
       ) : null}
       <CompanyEmailLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
-      {isInitializing && !isAuthenticated ? (
+      {isInitializing && !isAuthenticated && !canOptimisticallyRenderMobileRemoteApp ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">
             <Loader2 className="h-7 w-7 animate-spin text-blue-400" />
             <p className="text-sm">Loading...</p>
           </div>
         </div>
-      ) : isAuthenticated ? (
+      ) : isAuthenticated || canOptimisticallyRenderMobileRemoteApp ? (
         <App
           remoteScoped={true}
           initialView={initialView}
-          remoteAuthenticated={isAuthenticated}
+          remoteAuthenticated={isAuthenticated || canOptimisticallyRenderMobileRemoteApp}
           remoteAuthResolved={true}
           remoteAccountLabel={authenticatedAccountLabel}
           remoteAccountSecondaryLabel={workspaceHeaderLabel ?? authenticatedAccountSecondaryLabel}

@@ -335,6 +335,7 @@ export class ChatTool extends ChatInvocationTool {
                 query: message,
                 provider,
                 model,
+                requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
                 suppressUserMessageLog: true,
                 recordUserMessage: false,
                 isSubInvocation: true,
@@ -855,6 +856,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider: providerForSession,
             model: modelForSession,
+            requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
           });
@@ -908,6 +910,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider: providerForSession,
             model: modelForSession,
+            requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
           });
@@ -960,6 +963,7 @@ export class ChatTool extends ChatInvocationTool {
       prompt,
       provider,
       agentConfig,
+      context,
     });
 
     const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
@@ -1085,6 +1089,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider,
             model: agentConfig.providerSettings?.chatModel ?? null,
+            requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
             imageAttachment,
@@ -1132,6 +1137,7 @@ export class ChatTool extends ChatInvocationTool {
         prompt,
         provider,
         agentConfig,
+        context,
       });
 
       return {
@@ -1171,6 +1177,7 @@ export class ChatTool extends ChatInvocationTool {
           query: prompt,
           provider,
           model: agentConfig.providerSettings?.chatModel ?? null,
+          requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
           imageAttachment,
@@ -1935,6 +1942,7 @@ export class ChatTool extends ChatInvocationTool {
             prompt,
             provider,
             agentConfig,
+            context,
           });
 
           return { agentId, sessionId, provider, summary: 'queued', error: null };
@@ -2759,6 +2767,7 @@ export class ChatTool extends ChatInvocationTool {
     prompt: string;
     provider: Provider;
     agentConfig?: AgentConfig | null;
+    context?: ToolExecutionContext;
   }): void {
     void (async () => {
       try {
@@ -2768,6 +2777,7 @@ export class ChatTool extends ChatInvocationTool {
           query: params.prompt,
           provider: params.provider,
           model: params.agentConfig?.providerSettings?.chatModel ?? null,
+          requestScopedPublicApiToken: params.context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
         });

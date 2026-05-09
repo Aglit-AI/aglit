@@ -31,14 +31,17 @@ async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
     const response = await fetch(`${MAIN_SERVER_URL}/api/agents/${encodeURIComponent(agentId)}`);
     if (!response.ok) {
       console.warn(
-        `⚠️ [RemoteChatPage] Fallback agent fetch failed for ${agentId}: ${response.status}`
+        `⚠️ [RemoteAccessAssetsServer] Fallback agent fetch failed for ${agentId}: ${response.status}`
       );
       return null;
     }
     const payload = await response.json();
     return (payload as any)?.agent ?? payload ?? null;
   } catch (error) {
-    console.error(`❌ [RemoteChatPage] Error fetching agent ${agentId} from main API:`, error);
+    console.error(
+      `❌ [RemoteAccessAssetsServer] Error fetching agent ${agentId} from main API:`,
+      error
+    );
     return null;
   }
 }
@@ -83,7 +86,7 @@ async function resolveInstalledAgent(agentId: string): Promise<any | null> {
     return suffixMatch ?? null;
   } catch (error) {
     console.warn(
-      `⚠️ [RemoteChatPage] Failed to resolve installed agent alias for ${agentId}:`,
+      `⚠️ [RemoteAccessAssetsServer] Failed to resolve installed agent alias for ${agentId}:`,
       error
     );
     return null;
@@ -1004,7 +1007,7 @@ export async function render2FAPage({
   res.send(html);
 }
 
-export const RemoteAccessChatPageService = {
+export const RemoteAccessAssetsServer = {
   sanitizeChatConfigForClient,
   loadChatResources,
   renderChatPage,

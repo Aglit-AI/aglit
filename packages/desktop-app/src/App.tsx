@@ -267,12 +267,7 @@ const detectMobileEmbeddedRemote = (): boolean => {
   if ((window as any).__AGLIT_MOBILE_CLIENT__ === true) {
     return true;
   }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('embedded') === 'mobile' || params.get('client') === 'mobile';
-  } catch {
-    return false;
-  }
+  return false;
 };
 
 // Window typings are declared in src/electron.d.ts
@@ -1244,6 +1239,7 @@ export default function App({
   const voiceSubscriptionCount = useVoiceServiceStore(state => state.subscriptions.size);
   const voiceSubscriptions = useVoiceServiceStore(state => state.subscriptions);
   const screenOverlayVisibleUntilRef = useRef(0);
+  const lastPublishedScreenOverlayStateRef = useRef<string | null>(null);
   const [screenOverlayState, setScreenOverlayState] = useState<ScreenOverlayState | null>(null);
 
   const desiredScreenOverlayState = useMemo<ScreenOverlayState | null>(() => {
@@ -1354,16 +1350,25 @@ export default function App({
       return;
     }
 
+    const nextStateKey = screenOverlayState ? JSON.stringify(screenOverlayState) : '__cleared__';
+    if (lastPublishedScreenOverlayStateRef.current === nextStateKey) {
+      return;
+    }
+
     if (screenOverlayState) {
       console.info('[App] Publishing screen overlay state', screenOverlayState);
+      lastPublishedScreenOverlayStateRef.current = nextStateKey;
       void overlayApi.setState(screenOverlayState).catch(error => {
+        lastPublishedScreenOverlayStateRef.current = null;
         console.warn('[App] Failed to update screen overlay state:', error);
       });
       return;
     }
 
     console.info('[App] Clearing screen overlay state');
+    lastPublishedScreenOverlayStateRef.current = nextStateKey;
     void overlayApi.clearState().catch(error => {
+      lastPublishedScreenOverlayStateRef.current = null;
       console.warn('[App] Failed to clear screen overlay state:', error);
     });
   }, [isDesktop, isOverlayWindow, screenOverlayState]);

@@ -13,7 +13,7 @@ import {
   RemoteSessionService,
 } from '../services/remote/remote-session-service.js';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
-import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
 
 const AUTH_ROUTE = '/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
@@ -143,6 +143,13 @@ const decryptRequestBodyIfNeeded = (
     return true;
   } catch (error) {
     console.error('❌ [RemoteAccess] Failed to decrypt request payload:', error);
+    console.warn('[RemoteAccess] Rejecting encrypted request payload during remote session verify', {
+      path: req.originalUrl ?? req.url,
+      method: req.method,
+      hasRemoteSession: typeof req.headers['x-aglit-remote-session'] === 'string',
+      hasNonceHeader: typeof req.headers[HEADER_REQUEST_NONCE.toLowerCase()] === 'string',
+      hasSignatureHeader: typeof req.headers[HEADER_REQUEST_SIGNATURE.toLowerCase()] === 'string',
+    });
     res.status(400).json({
       authenticated: false,
       requiresTwoFactor: true,
@@ -380,7 +387,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
 
       if (source === 'header' && token) {
         const host = remoteReq.get('Host') ?? undefined;
-        RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
+        RemoteAccessAssetsServer.setRemoteSessionCookie(response, token, host);
       }
 
       const isAuthValidationRequest =
@@ -437,6 +444,12 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       }
 
       if (!verificationResult.valid) {
+        console.warn('[RemoteAccess] Remote session signature verification failed', {
+          path: req.originalUrl ?? req.url,
+          method: req.method,
+          reason: verificationResult.reason ?? 'invalid_signature',
+          sessionId: session.sessionId,
+        });
         const requiresFullReauth =
           verificationResult.reason === 'invalid_session' ||
           verificationResult.reason === 'no_signing_key';

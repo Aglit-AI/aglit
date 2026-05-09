@@ -1407,6 +1407,31 @@ paths:
               schema:
                 type: object
 
+  /chats/{sessionId}/remote-desktop/webrtc/input:
+    post:
+      operationId: submitRemoteDesktopWebRtcInput
+      summary: Submit remote desktop WebRTC input events
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: WebRTC input accepted
+          content:
+            application/json:
+              schema:
+                type: object
+
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
     post:
       operationId: setRemoteDesktopWebRtcOffer
@@ -1548,6 +1573,52 @@ paths:
       responses:
         '200':
           description: Signaling events
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}:
+    get:
+      operationId: getRemoteDesktopWebRtcSession
+      summary: Get a remote desktop WebRTC signaling session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: WebRTC signaling session
+          content:
+            application/json:
+              schema:
+                type: object
+    delete:
+      operationId: deleteRemoteDesktopWebRtcSession
+      summary: Delete a remote desktop WebRTC signaling session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: WebRTC signaling session deleted
           content:
             application/json:
               schema:

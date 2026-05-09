@@ -173,7 +173,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
         <div
           className={`flex items-center justify-between gap-3 ${
             transparentHeader
-              ? 'px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)]'
+              ? 'sticky top-0 z-20 bg-slate-950/70 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
               : ''
           }`}
         >
@@ -182,7 +182,11 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
               <button
                 type="button"
                 onClick={onBack}
-                className="aglit-accent-text inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none transition hover:text-white focus-visible:outline-none"
+                className={`inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none transition focus-visible:outline-none ${
+                  transparentHeader
+                    ? 'text-white/95 hover:text-white'
+                    : 'aglit-accent-text hover:text-white'
+                }`}
                 aria-label="Go back"
               >
                 ‹
@@ -193,7 +197,10 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
           </div>
           <div className="flex items-center gap-2">
             {showKeyboardPanel && session ? (
-              <TerminalKeyboardPanel onSendInput={terminalState.sendInput} />
+              <TerminalKeyboardPanel
+                onSendInput={terminalState.sendInput}
+                quickActions={!inline || !showWrapper}
+              />
             ) : null}
             {showControls ? (
               <button

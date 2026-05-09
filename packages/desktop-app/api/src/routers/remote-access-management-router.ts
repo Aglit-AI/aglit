@@ -13,7 +13,7 @@ import {
   TunnelError,
 } from '../services/remote/remote-access-service.js';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
-import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
+import { RemoteAccessAssetsServer } from './remote-access-assets-server.js';
 import { getMCPRouterManager } from './remote-access-mcp-router.js';
 
 export interface RemoteAccessManagementRouterConfig extends BaseRouterConfig {}
@@ -145,7 +145,7 @@ export function createRemoteAccessManagementRouter(
 
       res.json({
         success: true,
-        config: RemoteAccessChatPageService.sanitizeChatConfigForClient(config),
+        config: RemoteAccessAssetsServer.sanitizeChatConfigForClient(config),
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to fetch chat config:', error);

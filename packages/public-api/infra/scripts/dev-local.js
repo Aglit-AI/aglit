@@ -131,6 +131,10 @@ function getLatestMtimeMs(entryPath) {
 }
 
 function shouldRebuildOpenApiGeneratedTypes() {
+  const strictTypesBuild = String(process.env.AGLIT_DEV_STRICT_TYPES_BUILD || '0') === '1';
+  if (!strictTypesBuild) {
+    return false;
+  }
   if (String(process.env.AGLIT_DEV_SKIP_TYPES_BUILD || '0') === '1') {
     return false;
   }
@@ -172,7 +176,7 @@ function shouldRebuildOpenApiGeneratedTypes() {
 function ensureOpenApiGeneratedTypesAreCurrent() {
   if (!shouldRebuildOpenApiGeneratedTypes()) {
     console.log(
-      `${CYAN}[public-api] Reusing current OpenAPI-generated types (set AGLIT_DEV_FORCE_TYPES_BUILD=1 to rebuild).${RESET}`
+      `${CYAN}[public-api] Fast dev mode: reusing current OpenAPI-generated types (set AGLIT_DEV_STRICT_TYPES_BUILD=1 to rebuild on startup).${RESET}`
     );
     return;
   }

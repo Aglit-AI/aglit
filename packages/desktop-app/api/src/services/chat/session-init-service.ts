@@ -23,6 +23,7 @@ import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from './session-config-utils';
 import { ensureSessionTimeline } from './session-timeline-log';
 import { perfLog } from '../../utils/perf-log';
+import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 
 export function clearPrewarmSessionCache(_sessionId?: string): void {}
 
@@ -302,6 +303,7 @@ export async function initializeAgentSession(
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
+    normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
 
     let warmRecord: any = null;
     if (!normalizedAglitReferenceId) {

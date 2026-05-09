@@ -25,6 +25,9 @@ import {
   type BuiltinCompanyAllowlistEntry,
 } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import managedDeviceRegistryRaw from './managed-device-registry.json';
+import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
+import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 
 type HonoRequestContext = Context;
 
@@ -43,7 +46,6 @@ type DeviceRegistration = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
-    isVirtualMachine?: boolean;
   };
   tunnelUrl: string;
   enabled: boolean;
@@ -68,6 +70,11 @@ const DEFAULT_REMOTE_AGENT_ID = 'root-agent';
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
+const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
+  normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw)
+    .filter(entry => typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0)
+    .map(entry => [entry.deviceId!.trim(), entry])
+);
 
 /**
  * User tunnel registration from KV.
@@ -91,7 +98,6 @@ type PublicRemoteBootstrapPayload = {
       cpuCores?: number;
       memoryGb?: number;
       storageGb?: number;
-      isVirtualMachine?: boolean;
     };
     lastSeen?: string;
   }>;
@@ -390,6 +396,23 @@ const remoteDeviceIdsMatch = (
   return (
     getPublicRemoteDeviceId(normalizedCandidate) === getPublicRemoteDeviceId(normalizedRequested)
   );
+};
+
+const resolveManagedRegistryDeviceName = (
+  deviceId: string | null | undefined,
+  managedByRegistry: boolean | null | undefined
+): string | null => {
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return null;
+  }
+  const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(normalizedDeviceId);
+  if (!entry && managedByRegistry !== true) {
+    return null;
+  }
+  return typeof entry?.deviceName === 'string' && entry.deviceName.trim().length > 0
+    ? entry.deviceName.trim()
+    : null;
 };
 
 const normalizeRequestedRemoteDeviceId = (deviceId: string | null | undefined): string | null =>
@@ -1154,7 +1177,10 @@ const listAvailablePublishedWorkspaceDevices = async (
           }
           devices.push({
             deviceId: parsed.deviceId,
-            deviceName: parsed.deviceName || 'Shared Desktop',
+            deviceName:
+              resolveManagedRegistryDeviceName(parsed.deviceId, parsed.managedByRegistry) ??
+              parsed.deviceName ??
+              'Shared Desktop',
             tunnelUrl: parsed.tunnelUrl || '',
             enabled: true,
             registeredAt: parsed.registeredAt || '',
@@ -1194,7 +1220,10 @@ const listAvailablePublishedWorkspaceDevices = async (
         }
         devices.push({
           deviceId: parsed.deviceId,
-          deviceName: parsed.deviceName || 'Shared Desktop',
+          deviceName:
+            resolveManagedRegistryDeviceName(parsed.deviceId, parsed.managedByRegistry) ??
+            parsed.deviceName ??
+            'Shared Desktop',
           tunnelUrl: parsed.tunnelUrl || '',
           enabled: true,
           registeredAt: parsed.registeredAt || '',
@@ -1677,6 +1706,7 @@ const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRI
 const REMOTE_WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const REMOTE_WORKER_IDENTITY_VERSION = 'v1';
 let remoteWorkerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
+let remoteWorkerIdentityPublicKeyFingerprintPromise: Promise<string | null> | null = null;
 const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
 const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
 const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:';
@@ -1830,12 +1860,44 @@ const sha256Base64url = async (value: string): Promise<string> => {
   return base64urlEncode(new Uint8Array(digest));
 };
 
+const computeRemoteWorkerIdentityPublicKeyFingerprint = async (
+  env: RemoteChatEnv
+): Promise<string | null> => {
+  if (!remoteWorkerIdentityPublicKeyFingerprintPromise) {
+    remoteWorkerIdentityPublicKeyFingerprintPromise = (async () => {
+      const privateKeyMaterial = env[REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV]?.trim();
+      if (!privateKeyMaterial) {
+        return null;
+      }
+      try {
+        const privateKey = createPrivateKey({
+          key: Buffer.from(privateKeyMaterial, 'base64'),
+          format: 'der',
+          type: 'pkcs8',
+        });
+        const publicKeyDer = createPublicKey(privateKey).export({
+          format: 'der',
+          type: 'spki',
+        }) as Buffer;
+        return createHash('sha256').update(publicKeyDer).digest('base64url');
+      } catch (error) {
+        console.warn('[RemoteChatProxy] Failed to compute worker identity public key fingerprint', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
+    })();
+  }
+  return await remoteWorkerIdentityPublicKeyFingerprintPromise;
+};
+
 const buildRemoteWorkerIdentityPayload = (input: {
   method: string;
   path: string;
   email: string;
   userId: string;
   authMode: string;
+  userTokenHash?: string;
   timestamp: string;
   nonce: string;
   bodyHash: string;
@@ -1847,6 +1909,7 @@ const buildRemoteWorkerIdentityPayload = (input: {
     `email=${input.email}`,
     `userId=${input.userId}`,
     `authMode=${input.authMode}`,
+    `userTokenHash=${input.userTokenHash ?? ''}`,
     `timestamp=${input.timestamp}`,
     `nonce=${input.nonce}`,
     `bodyHash=${input.bodyHash}`,
@@ -2068,7 +2131,6 @@ const attachAvailableDevicesToAuthPayload = (
               cpuCores?: number;
               memoryGb?: number;
               storageGb?: number;
-              isVirtualMachine?: boolean;
             };
             lastSeen?: string;
           } => device !== null
@@ -2113,7 +2175,6 @@ const buildPublicRemoteBootstrapPayload = (options: {
           cpuCores?: number;
           memoryGb?: number;
           storageGb?: number;
-          isVirtualMachine?: boolean;
         };
         lastSeen?: string;
       }>)
@@ -2843,6 +2904,28 @@ const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
   return html.replace(vitePathPattern, `$1${viteServerUrl}$2`);
 };
 
+const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
+  const normalizedKey = assetKey.replace(/^\/+/, '');
+  if (!normalizedKey.startsWith('assets/')) {
+    return false;
+  }
+  if (normalizedKey.startsWith('assets/company-assets/')) {
+    return false;
+  }
+  const filename = normalizedKey.split('/').pop() ?? '';
+  const extensionIndex = filename.lastIndexOf('.');
+  if (extensionIndex <= 0) {
+    return false;
+  }
+  const basename = filename.slice(0, extensionIndex);
+  return /^[A-Za-z0-9_-]{8,}$/.test(basename);
+};
+
+const getRemoteAssetCacheControl = (assetKey: string): string =>
+  isVersionedRemoteAssetPath(assetKey)
+    ? 'public, max-age=31536000, immutable'
+    : 'public, max-age=300';
+
 const loadStaticChatTemplate = async (
   env: RemoteChatEnv,
   options: { allowViteDev?: boolean } = {}
@@ -3101,7 +3184,7 @@ const fetchStaticAsset = async (
       }
       const headers = new Headers({
         'Content-Type': guessMimeType(normalizedKey),
-        'Cache-Control': 'public, max-age=300',
+        'Cache-Control': getRemoteAssetCacheControl(normalizedKey),
       });
       if (upperMethod === 'HEAD') {
         return new Response(null, {
@@ -5229,6 +5312,10 @@ const createProxiedRequest = async (
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalUrl = new URL(original.url);
+  const isBootstrapAuthRequest =
+    targetUrlObj.pathname === `${REMOTE_API_PREFIX}/auth` ||
+    targetUrlObj.pathname.endsWith('/sessions/auth') ||
+    targetUrlObj.pathname === `${REMOTE_API_PREFIX}/sessions`;
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const remoteSessionCookie =
@@ -5254,6 +5341,14 @@ const createProxiedRequest = async (
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
   headers.delete('X-Aglit-Remote-Session');
+  if (isBootstrapAuthRequest) {
+    headers.delete('if-none-match');
+    headers.delete('If-None-Match');
+    headers.delete('if-modified-since');
+    headers.delete('If-Modified-Since');
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
+    headers.set('pragma', 'no-cache');
+  }
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
   let forwardedCookies =
@@ -5273,10 +5368,16 @@ const createProxiedRequest = async (
     options?.workerIdentity?.email?.trim().toLowerCase() ||
     user?.email?.trim().toLowerCase() ||
     null;
+  const workerIdentityUserToken = user?.accessToken?.trim() || null;
   if (workerIdentityEmail) {
     headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   } else {
     headers.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
+  }
+  if (workerIdentityUserToken) {
+    headers.set('x-aglit-user-token', workerIdentityUserToken);
+  } else {
+    headers.delete('x-aglit-user-token');
   }
   if (forwardedCookies) {
     headers.set('Cookie', forwardedCookies);
@@ -5351,17 +5452,40 @@ const createProxiedRequest = async (
     const nonce = Array.from(nonceBytes)
       .map(byte => byte.toString(16).padStart(2, '0'))
       .join('');
-    const bodyHash = await sha256Base64url(serializeTunnelRequestBody(bodyBuffer));
-    const identityPath = `${targetUrlObj.pathname}${targetUrlObj.search}`;
+    const bodyHash =
+      workerIdentityMode === 'email'
+        ? ''
+        : await sha256Base64url(serializeTunnelRequestBody(bodyBuffer));
+    const userTokenHash =
+      workerIdentityMode === 'email'
+        ? ''
+        : workerIdentityUserToken
+          ? await sha256Base64url(workerIdentityUserToken)
+          : '';
+    const identityPath =
+      workerIdentityMode === 'email'
+        ? targetUrlObj.pathname
+        : `${targetUrlObj.pathname}${targetUrlObj.search}`;
     const payload = buildRemoteWorkerIdentityPayload({
       method: original.method,
       path: identityPath,
       email: workerIdentityEmail,
       userId: workerIdentityUserId,
       authMode: workerIdentityMode,
+      userTokenHash,
       timestamp,
       nonce,
       bodyHash,
+    });
+    const signerKeyFingerprint = await computeRemoteWorkerIdentityPublicKeyFingerprint(env);
+    console.log('[RemoteChatProxy] Signing remote worker identity request', {
+      method: original.method.toUpperCase(),
+      path: identityPath,
+      email: workerIdentityEmail,
+      authMode: workerIdentityMode,
+      userTokenHash,
+      bodyHash,
+      signerKeyFingerprint,
     });
     const signature = await crypto.subtle.sign(
       { name: 'RSASSA-PKCS1-v1_5' },
@@ -5436,11 +5560,14 @@ const serveRemoteAccessPageEntry = async (
 ): Promise<Response> => {
   const { isScopedAccessRoute, agentId, deviceId, authenticatedUser, nonce, url } = options;
   const env = getRemoteEnv(c);
+  const clientHint = url.searchParams.get('client')?.trim().toLowerCase() || null;
+  const prefersBundledMobileShell = clientHint === 'mobile';
 
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
   const allowViteDev =
     Boolean(env.DEV_VITE_SERVER_URL?.trim()) &&
+    !prefersBundledMobileShell &&
     (isDev ||
       url.hostname === 'localhost' ||
       url.hostname === '127.0.0.1' ||
@@ -6829,13 +6956,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const requestedCode = parsedAuthBody?.requestCode === true;
     const requestedEmail = normalizeEmailAddress(parsedAuthBody?.email);
 
+    const shouldReturnBareScopedAuthFallback =
+      !requestedDeviceId && (authMethod === 'GET' || authMethod === 'HEAD');
+
     if (
-      (authMethod === 'GET' || authMethod === 'HEAD') &&
+      shouldReturnBareScopedAuthFallback &&
       fallbackAuth.authenticated &&
       fallbackAuth.authenticatedEmail
     ) {
       const orderedBootstrapDevices = orderDevicesByHealthAndRecency(
-        availableWorkspaceDevices.length > 0 ? availableWorkspaceDevices : []
+        availableWorkspaceDevices?.length ? availableWorkspaceDevices : []
       );
       let authPayload: Record<string, unknown> = {
         ...buildPublicRemoteBootstrapPayload({
@@ -6927,9 +7057,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    if (scopedEmailCodeVerified && requestedEmail) {
+    if (scopedEmailCodeVerified && requestedEmail && !requestedDeviceId) {
       const orderedBootstrapDevices = orderDevicesByHealthAndRecency(
-        availableWorkspaceDevices.length > 0 ? availableWorkspaceDevices : []
+        availableWorkspaceDevices?.length ? availableWorkspaceDevices : []
       );
       let successPayload: Record<string, unknown> = {
         ...buildPublicRemoteBootstrapPayload({
@@ -7146,7 +7276,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
         if (challengePayload) {
           const orderedBootstrapDevices = orderDevicesByHealthAndRecency(
-            availableWorkspaceDevices.length > 0 ? availableWorkspaceDevices : enabledDevices
+            availableWorkspaceDevices?.length ? availableWorkspaceDevices : enabledDevices
           );
           const selectedBootstrapDevice =
             (requestedDeviceId
@@ -8073,11 +8203,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           requestPath: url.pathname,
         });
 
-        if (
-          isApiProxyRequest &&
-          (response.status === 403 ||
-            (response.status === 401 && !forwardedPath.endsWith('/sessions/auth')))
-        ) {
+        if (isApiProxyRequest) {
           const passthroughHeaders = new Headers(response.headers);
           if (currentAgentBaseUrl) {
             passthroughHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);

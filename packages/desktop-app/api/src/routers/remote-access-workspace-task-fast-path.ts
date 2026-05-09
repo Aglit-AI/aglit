@@ -273,6 +273,11 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         !Array.isArray(args.executionContext)
           ? (args.executionContext as Record<string, unknown>)
           : undefined;
+      const forwardedPublicApiAccessToken =
+        typeof executionContext?.publicApiAccessToken === 'string' &&
+        executionContext.publicApiAccessToken.trim().length > 0
+          ? executionContext.publicApiAccessToken.trim()
+          : undefined;
       const toolArguments = {
         ...(baseToolArguments ?? {}),
         ...(topLevelProvider ? { provider: topLevelProvider } : {}),
@@ -289,6 +294,9 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             : {}),
           ...(typeof executionContext?.sessionId === 'string'
             ? { sessionId: executionContext.sessionId }
+            : {}),
+          ...(forwardedPublicApiAccessToken
+            ? { publicApiAccessToken: forwardedPublicApiAccessToken }
             : {}),
           ...(typeof executionContext?.userHidden === 'boolean'
             ? { userHidden: executionContext.userHidden }

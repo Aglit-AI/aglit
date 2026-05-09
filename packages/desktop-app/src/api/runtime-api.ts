@@ -199,18 +199,33 @@ export interface RuntimeAPIConfig {
   context?: ChatContext;
 }
 
-export interface InitSessionParams {
-  agentId: string;
+interface InitSessionParamsBase {
   provider?: string;
   model?: string;
   forkSessionId?: string;
   context?: string;
-  workspaceId?: string;
   userInitiated?: boolean;
   focus?: boolean;
   autoApproveTools?: boolean;
   allowPublicAgentOverride?: boolean;
 }
+
+export type InitSessionParams =
+  | (InitSessionParamsBase & {
+      agentId: string;
+      workspaceId?: string;
+      useDefaultAgent?: false;
+    })
+  | (InitSessionParamsBase & {
+      workspaceId: string;
+      agentId?: string;
+      useDefaultAgent?: false;
+    })
+  | (InitSessionParamsBase & {
+      useDefaultAgent: true;
+      workspaceId?: string;
+      agentId?: never;
+    });
 
 const PUBLIC_REMOTE_AGENT_OVERRIDE_ID = 'root-agent';
 const PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS = new Set(['/chats/init', '/chats/stream']);
@@ -1185,6 +1200,7 @@ export class RuntimeAPI {
   async initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     const {
       agentId,
+      useDefaultAgent,
       provider,
       model,
       forkSessionId,
@@ -1195,12 +1211,18 @@ export class RuntimeAPI {
       autoApproveTools,
     } = params;
 
+    const normalizedAgentId =
+      normalizeRuntimeAgentId(agentId) ||
+      (useDefaultAgent ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID : null);
+
     // Validate agent ID
-    if (!agentId || agentId.trim().length === 0) {
+    if (
+      !normalizedAgentId &&
+      !(typeof workspaceId === 'string' && workspaceId.trim().length > 0) &&
+      !hasRemoteAccessContext()
+    ) {
       throw new Error('Agent ID is required for session initialization');
     }
-
-    const normalizedAgentId = normalizeRuntimeAgentId(agentId);
 
     // Use consolidated route. Agent selection is explicit for every remote app surface.
     const basePath = this.getRoutePath(RuntimeApiEndpoint.INIT_SESSION);
@@ -1233,11 +1255,13 @@ export class RuntimeAPI {
       typeof workspaceId === 'string' && workspaceId.trim().length > 0
         ? workspaceId.trim()
         : fallbackReferenceId;
-    const resolvedAgentId = normalizedAgentId as string;
+    const resolvedAgentId = normalizedAgentId;
     const isScopedRemoteAccessRoute = hasRemoteAccessContext();
     const path = (() => {
       if (isScopedRemoteAccessRoute) {
-        const scopedBasePath = this.appendAgentIdParam(basePath, resolvedAgentId);
+        const scopedBasePath = resolvedAgentId
+          ? this.appendAgentIdParam(basePath, resolvedAgentId)
+          : withScopedRemoteWorkspaceContext(basePath);
         if (!normalizedAglitReferenceId) {
           return scopedBasePath;
         }
@@ -1246,9 +1270,14 @@ export class RuntimeAPI {
       }
 
       if (!this.isSharedRemoteContext()) {
+        if (!resolvedAgentId) {
+          throw new Error('Agent ID is required for session initialization');
+        }
         return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
       }
-      const scopedBasePath = this.appendAgentIdParam(basePath, resolvedAgentId);
+      const scopedBasePath = resolvedAgentId
+        ? this.appendAgentIdParam(basePath, resolvedAgentId)
+        : withScopedRemoteWorkspaceContext(basePath);
       if (!normalizedAglitReferenceId) {
         return scopedBasePath;
       }
@@ -1264,7 +1293,7 @@ export class RuntimeAPI {
       context: this.context,
       routePath: path,
       resolvedUrl: buildUrlForContext(this.context, path),
-      normalizedAgentId: resolvedAgentId,
+      normalizedAgentId: resolvedAgentId ?? null,
       workspaceId: normalizedAglitReferenceId,
       isUserRemoteContext: this.isUserRemoteContext(),
       isSharedRemoteContext: this.isSharedRemoteContext(),
@@ -1277,7 +1306,7 @@ export class RuntimeAPI {
     // Store the session ID
     if (response.success && response.sessionId) {
       this.sessionId = response.sessionId;
-      this.agentId = normalizedAgentId;
+      this.agentId = normalizedAgentId ?? this.agentId;
       if (this.isSharedRemoteContext() && !hasRemoteAccessContext() && response.sessionOwnerToken) {
         setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
       }
@@ -1576,12 +1605,12 @@ export class RuntimeAPI {
     agentId?: string
   ): Promise<Record<string, any> | null> {
     let path: string;
-    if (this.context === 'remote') {
+    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+    if (this.context === 'remote' && !targetAgentId) {
       path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
         sessionId,
       });
     } else {
-      const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
       if (!targetAgentId) {
         throw new Error('Agent ID is required');
       }
@@ -1614,7 +1643,8 @@ export class RuntimeAPI {
     agentId?: string,
     options?: LiveStreamSnapshotQueryOptions
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    if (this.context === 'remote') {
+    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+    if (this.context === 'remote' && !targetAgentId) {
       const statePath = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
         sessionId,
       });
@@ -1634,8 +1664,7 @@ export class RuntimeAPI {
         return null;
       }
     } else {
-      // Desktop/User: use full snapshots endpoint (agentId in path)
-      const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+      // Desktop and agent-bound remote sessions: use full snapshots endpoint (agentId in path)
       if (!targetAgentId) {
         throw new Error('Agent ID is required');
       }

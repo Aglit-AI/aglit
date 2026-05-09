@@ -2617,6 +2617,7 @@ export interface InvokeSessionOptions {
     path: string;
     mimeType: string;
   };
+  requestScopedPublicApiToken?: string | null;
   /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
   hidden?: boolean;
 }
@@ -2855,9 +2856,22 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     streamId,
     imageAttachment,
     prewarm = false,
+    requestScopedPublicApiToken = null,
   } = options;
 
   try {
+    if (provider === 'aglit') {
+      appendAglitProxyDebugLog('invoke_session', {
+        agentId,
+        sessionId,
+        hasRequestScopedPublicApiToken:
+          typeof requestScopedPublicApiToken === 'string' &&
+          requestScopedPublicApiToken.trim().length > 0,
+        model,
+        isSubInvocation,
+        isRecoverySession,
+      });
+    }
     const response = await fetch(
       `${getInternalServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
       {
@@ -2865,6 +2879,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
+          ...(typeof requestScopedPublicApiToken === 'string' &&
+          requestScopedPublicApiToken.trim().length > 0
+            ? { 'x-aglit-user-token': requestScopedPublicApiToken.trim() }
+            : {}),
         },
         dispatcher: INTERNAL_FETCH_DISPATCHER,
         body: JSON.stringify({
@@ -4394,7 +4412,6 @@ export class ChatOrchestratorService {
 
       if (enforceMcpOnly) {
         ensureConfigOverride('experimental_use_exec_command_tool', 'false');
-        ensureConfigOverride('experimental_use_unified_exec_tool', 'false');
         ensureConfigOverride('tools.command.enabled', 'false');
         ensureConfigOverride('tools.exec.enabled', 'false');
         ensureConfigOverride('tools.bash.enabled', 'false');
@@ -4891,3 +4908,12 @@ function fsExistsSync(target: string): boolean {
     return false;
   }
 }
+const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
+  try {
+    fs.appendFileSync(
+      '/tmp/aglit-proxy-debug.log',
+      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
+      'utf8'
+    );
+  } catch {}
+};
