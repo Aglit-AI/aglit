@@ -4,6 +4,8 @@ const { getDefaultConfig } = require('expo/metro-config');
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
 const mobileNodeModules = path.resolve(__dirname, 'node_modules');
+const typesPackageRoot = path.resolve(monorepoRoot, 'packages/types');
+const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 
 const config = getDefaultConfig(__dirname);
 
@@ -39,8 +41,9 @@ if (existingBlockList instanceof RegExp) {
 const combinedPattern = allPatterns.map(p => `(${p.source})`).join('|');
 config.resolver.blockList = new RegExp(combinedPattern);
 
-// Required for pnpm monorepos - watch workspace packages but avoid root node_modules
-config.watchFolders = [path.resolve(monorepoRoot, 'packages')];
+// Watch only the shared workspace packages this app imports directly.
+// This keeps HMR working for shared code without making Metro watch the entire monorepo.
+config.watchFolders = [typesPackageRoot, publicApiClientPackageRoot];
 config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
@@ -53,14 +56,11 @@ config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   react: path.join(mobileNodeModules, 'react'),
   'react-dom': path.join(mobileNodeModules, 'react-dom'),
-  '@aglit-ai/public-api-client': path.resolve(
-    monorepoRoot,
-    'packages/public-api-client/dist/index.js'
-  ),
-  '@aglit-ai/types': path.resolve(monorepoRoot, 'packages/types/dist/index.js'),
+  '@aglit-ai/public-api-client': path.resolve(publicApiClientPackageRoot, 'src/index.ts'),
+  '@aglit-ai/types': path.resolve(typesPackageRoot, 'src/index.ts'),
   '@aglit-ai/types/generated/public-api-types': path.resolve(
-    monorepoRoot,
-    'packages/types/dist/generated/public-api-types.js'
+    typesPackageRoot,
+    'src/generated/public-api-types.ts'
   ),
 };
 

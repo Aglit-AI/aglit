@@ -182,6 +182,17 @@ export type ActiveChatTarget = {
   reloadNonce?: string | null;
 };
 
+export type ActiveRemoteSurfaceTarget = {
+  agentId: string;
+  title: string;
+  deviceId: string;
+  workspaceId?: string;
+  sessionId?: string;
+  surface: 'computer' | 'terminal';
+  urlPath?: string | null;
+  reloadNonce?: string | null;
+};
+
 export type RecentConversationPreviewParts = {
   firstMessage: string | null;
   latestMessage: string | null;

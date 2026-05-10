@@ -625,48 +625,6 @@ export default function App({
     };
   }, [currentView, hasMountedNewChatOnce, remoteScoped]);
 
-  useEffect(() => {
-    if (
-      typeof window === 'undefined' ||
-      (window.location.hostname !== 'localhost' &&
-        window.location.hostname !== '127.0.0.1' &&
-        !window.location.hostname.endsWith('.localhost'))
-    ) {
-      return;
-    }
-    try {
-      const payload = {
-        remoteScoped,
-        initialView,
-        currentView,
-        hasMountedNewChatOnce,
-        isAuthenticated,
-        isAuthResolved,
-      };
-      const debugNodeId = 'aglit-app-debug';
-      const existingNode = document.getElementById(debugNodeId);
-      const serialized = JSON.stringify(payload);
-      if (existingNode) {
-        existingNode.textContent = serialized;
-      } else {
-        const node = document.createElement('script');
-        node.id = debugNodeId;
-        node.type = 'application/json';
-        node.textContent = serialized;
-        document.head?.appendChild(node);
-      }
-    } catch {
-      // best effort dev-only debug signal
-    }
-  }, [
-    currentView,
-    hasMountedNewChatOnce,
-    initialView,
-    isAuthenticated,
-    isAuthResolved,
-    remoteScoped,
-  ]);
-
   useActiveSessionsStream(
     !remoteScoped &&
       (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) &&
@@ -2756,14 +2714,6 @@ export default function App({
                       : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
                   }`}
                 >
-                  {remoteScoped &&
-                  !isMobileEmbeddedRemote &&
-                  typeof import.meta !== 'undefined' &&
-                  import.meta.env?.DEV ? (
-                    <div className="pointer-events-none absolute left-3 top-3 z-[9998] rounded bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
-                      App remoteScoped {effectiveView}
-                    </div>
-                  ) : null}
                   <div
                     className="pointer-events-none absolute inset-0 opacity-75"
                     style={{
@@ -2908,7 +2858,7 @@ export default function App({
                     )}
                     {effectiveView === 'computer' && remoteScoped && (
                       <div className="absolute inset-0 animate-page-transition">
-                      <RemoteDesktopPage />
+                        <RemoteDesktopPage />
                       </div>
                     )}
                     {effectiveView === 'terminal' && remoteScoped && (

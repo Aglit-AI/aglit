@@ -2,9 +2,13 @@ import { useCallback, useMemo, type MutableRefObject } from 'react';
 import {
   createRuntimeApiClient,
   RuntimeApiEndpoint,
-  type ToolExecutionRequest,
+  type InitSessionResponse,
+  type ToolInput,
   type ToolExecutionResponse,
+  type TypedToolExecutionRequest,
+  type TypedToolId,
 } from '@aglit-ai/types';
+import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 
 type RemoteSessionRequest = {
@@ -18,7 +22,12 @@ type ResolvedAgentTarget = {
   deviceId: string | null;
 };
 
-type MobileToolName = 'p1_task' | 'p1_chat' | 'p1_agent' | 'p1_system' | 'p1_file';
+export type MobileToolArgs<TToolName extends TypedToolId> = ToolInput<TToolName> &
+  Record<string, unknown>;
+export type MobileToolExecutor<TToolName extends TypedToolId> = (
+  args: MobileToolArgs<TToolName>,
+  reason: string
+) => Promise<Record<string, unknown>>;
 
 type UseMobileToolExecutorsProps = {
   hasSession: boolean;
@@ -27,6 +36,7 @@ type UseMobileToolExecutorsProps = {
     body: unknown,
     options?: { encrypt?: boolean }
   ) => RemoteSessionRequest;
+  parseRemoteJsonResponse: <T>(response: Response) => Promise<T>;
   refreshAccessTokenSafely: () => Promise<void>;
   repairRemoteSessionAuth: (reason?: string) => Promise<boolean>;
   resolveAgentTarget: (agentId: string, fallbackDeviceId: string | null) => ResolvedAgentTarget;
@@ -47,6 +57,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
     hasSession,
     remoteAccessApiUrl,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     resolveAgentTarget,
@@ -70,12 +81,13 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       createMobileRemoteRuntimeRequester({
         client: remoteRuntimeClient,
         prepareRemoteSessionRequest,
-        parseRemoteJsonResponse: async <T>(response: Response) => (await response.json()) as T,
+        parseRemoteJsonResponse,
         refreshAccessTokenSafely,
         repairRemoteSessionAuth,
       }),
     [
       prepareRemoteSessionRequest,
+      parseRemoteJsonResponse,
       refreshAccessTokenSafely,
       remoteRuntimeClient,
       repairRemoteSessionAuth,
@@ -157,9 +169,9 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeToolEnvelope = useCallback(
-    async (
-      toolName: MobileToolName,
-      args: Record<string, unknown>,
+    async <TToolName extends TypedToolId>(
+      toolName: TToolName,
+      args: MobileToolArgs<TToolName>,
       reason: string,
       missingSessionMessage: string,
       requestLabel: string,
@@ -172,15 +184,17 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
         const workspaceId = toTrimmedString(args.workspaceId);
-        const requestPayload: ToolExecutionRequest = {
-          jsonrpc: '2.0',
-          id: `mobile-${toolName}-${Date.now().toString(36)}`,
-          params: {
-            name: toolName,
-            arguments: {
-              ...args,
-              x_aglit_ai_tool_reason: reason,
-            },
+        const requestPayload: TypedToolExecutionRequest<TToolName> = buildMobileMcpToolCall({
+          toolName,
+          args,
+          reason,
+          idPrefix: `mobile-${toolName}`,
+        });
+        const requestPayloadWithContext: TypedToolExecutionRequest<TToolName> = {
+          ...requestPayload,
+          context: {
+            ...requestPayload.context,
+            agentId: resolvedAgent.baseAgentId,
           },
         };
         const query: Record<string, string> = {};
@@ -191,15 +205,15 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
           query.workspaceId = workspaceId;
         }
         const url = remoteRuntimeClient.url(
-          RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
-          { agentId: resolvedAgent.baseAgentId },
+          RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
+          {},
           {
             query: Object.keys(query).length > 0 ? query : undefined,
           }
         );
         return remoteRequester.request(url, {
           method: 'POST',
-          body: requestPayload,
+          body: requestPayloadWithContext,
           encrypt: true,
           extraHeaders: workspaceId ? { 'x-aglit-workspace-id': workspaceId } : undefined,
         });
@@ -208,16 +222,20 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       const response = await executeOnce();
 
       if (!response.ok) {
-        const errorPayload = await response.json().catch(() => null);
+        const errorPayload = await parseRemoteJsonResponse<Record<string, unknown> | null>(
+          response.clone()
+        ).catch(() => null);
         const error = new Error(
-          errorPayload?.message || errorPayload?.error || `${requestLabel} (${response.status})`
+          (typeof errorPayload?.message === 'string' ? errorPayload.message : null) ||
+            (typeof errorPayload?.error === 'string' ? errorPayload.error : null) ||
+            `${requestLabel} (${response.status})`
         ) as Error & { status?: number; body?: unknown };
         error.status = response.status;
         error.body = errorPayload;
         throw error;
       }
 
-      const rawData = (await response.json()) as ToolExecutionResponse;
+      const rawData = await parseRemoteJsonResponse<ToolExecutionResponse>(response.clone());
       if (rawData.error) {
         throw new Error(rawData.error.message || requestLabel);
       }
@@ -247,6 +265,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       activeRemoteDeviceIdRef,
       hasSession,
       parseToolExecutionResult,
+      parseRemoteJsonResponse,
       remoteRequester,
       remoteRuntimeClient,
       resolveAgentTarget,
@@ -255,9 +274,9 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeStructuredTool = useCallback(
-    async (
-      toolName: Exclude<MobileToolName, 'p1_file'>,
-      args: Record<string, unknown>,
+    async <TToolName extends TypedToolId>(
+      toolName: TToolName,
+      args: MobileToolArgs<TToolName>,
       reason: string,
       missingSessionMessage: string,
       requestLabel: string,
@@ -277,7 +296,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeTaskTool = useCallback(
-    async (args: Record<string, unknown>, reason: string) =>
+    async (args: MobileToolArgs<'p1_task'>, reason: string) =>
       executeStructuredTool(
         'p1_task',
         args,
@@ -290,7 +309,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeChatTool = useCallback(
-    async (args: Record<string, unknown>, reason: string) =>
+    async (args: MobileToolArgs<'p1_chat'>, reason: string) =>
       executeStructuredTool(
         'p1_chat',
         args,
@@ -303,7 +322,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeAgentTool = useCallback(
-    async (args: Record<string, unknown>, reason: string) =>
+    async (args: MobileToolArgs<'p1_agent'>, reason: string) =>
       executeStructuredTool(
         'p1_agent',
         args,
@@ -316,7 +335,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeSystemTool = useCallback(
-    async (args: Record<string, unknown>, reason: string) =>
+    async (args: MobileToolArgs<'p1_system'>, reason: string) =>
       executeStructuredTool(
         'p1_system',
         args,
@@ -329,7 +348,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   );
 
   const executeFileTool = useCallback(
-    async (args: Record<string, unknown>, reason: string) =>
+    async (args: MobileToolArgs<'p1_file'>, reason: string) =>
       executeToolEnvelope(
         'p1_file',
         args,
@@ -341,9 +360,80 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
     [executeToolEnvelope]
   );
 
+  const initializeChatSession = useCallback(
+    async (args: {
+      agentId: string;
+      deviceId?: string | null;
+      workspaceId?: string | null;
+      context?: string | null;
+      userInitiated?: boolean;
+    }): Promise<InitSessionResponse & { deviceId: string | null; workspaceId: string | null }> => {
+      if (!hasSession) {
+        throw new Error('Sign in to start a chat.');
+      }
+
+      const resolvedAgent = resolveAgentTarget(
+        args.agentId,
+        args.deviceId ?? activeRemoteDeviceIdRef.current
+      );
+      const workspaceId = toTrimmedString(args.workspaceId);
+      const query: Record<string, string> = {
+        agentId: resolvedAgent.baseAgentId,
+      };
+      if (resolvedAgent.deviceId) {
+        query.deviceId = resolvedAgent.deviceId;
+      }
+      if (workspaceId) {
+        query.workspaceId = workspaceId;
+      }
+
+      const url = remoteRuntimeClient.url(
+        RuntimeApiEndpoint.INIT_SESSION,
+        {},
+        {
+          query,
+        }
+      );
+      const response = await remoteRequester.request(url, {
+        method: 'POST',
+        body: {
+          userInitiated: args.userInitiated ?? true,
+          ...(toTrimmedString(args.context) ? { context: toTrimmedString(args.context) } : {}),
+        },
+        encrypt: true,
+        extraHeaders: workspaceId ? { 'x-aglit-workspace-id': workspaceId } : undefined,
+      });
+
+      const payload = await parseRemoteJsonResponse<InitSessionResponse>(response.clone()).catch(
+        () => null
+      );
+      if (!response.ok || payload?.success !== true || !toTrimmedString(payload.sessionId)) {
+        const errorMessage =
+          payload?.error ||
+          (response.ok ? 'Chat session did not return a session ID.' : `Start chat failed (${response.status})`);
+        throw new Error(errorMessage);
+      }
+
+      return {
+        ...payload,
+        deviceId: resolvedAgent.deviceId,
+        workspaceId,
+      };
+    },
+    [
+      activeRemoteDeviceIdRef,
+      hasSession,
+      parseRemoteJsonResponse,
+      remoteRequester,
+      remoteRuntimeClient,
+      resolveAgentTarget,
+    ]
+  );
+
   return {
     normalizeStructuredToolResult,
     parseToolExecutionResult,
+    initializeChatSession,
     executeTaskTool,
     executeChatTool,
     executeAgentTool,

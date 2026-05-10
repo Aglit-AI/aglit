@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
 
 import {
   createRuntimeApiClient,
@@ -7,26 +7,10 @@ import {
   type ComputerMetricsToolResult,
 } from '@aglit-ai/types';
 
+import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
-
-type FetchRetryOptions = {
-  attempts?: number;
-  retryDelayMs?: number;
-  onRetry?: (
-    attempt: number,
-    response?: Response | null | undefined,
-    error?: unknown
-  ) => Promise<void> | void;
-};
-
-type FetchInit = Parameters<typeof fetch>[1];
-type FetchInitFactory = (() => FetchInit) | FetchInit;
-type FetchWithRetry = (
-  input: Parameters<typeof fetch>[0],
-  init?: FetchInitFactory,
-  options?: FetchRetryOptions
-) => Promise<Response>;
 
 type UseMobileComputerMetricsProps = {
   hasSession: boolean;
@@ -37,19 +21,14 @@ type UseMobileComputerMetricsProps = {
     fallbackDeviceId: string | null
   ) => { agentId: string; baseAgentId: string; deviceId: string | null };
   rootAgentId: string;
-  appendRemoteAccessDeviceId?: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
-  buildSignedRequest: (
-    method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+  prepareRemoteSessionRequest: (
     body: unknown,
     options?: { encrypt?: boolean }
-  ) => {
-    headers: Record<string, string>;
-    body: string;
-  };
+  ) => { headers: Record<string, string>; jsonBody: unknown };
+  parseRemoteJsonResponse: <T>(response: Response) => Promise<T>;
   refreshAccessTokenSafely: () => Promise<void>;
-  decryptResponseData: (payload: unknown) => unknown;
-  fetchWithRetry: FetchWithRetry;
+  repairRemoteSessionAuth: (reason?: string) => Promise<boolean>;
 };
 
 export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
@@ -60,9 +39,10 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     resolveAgentTarget,
     rootAgentId,
     remoteAccessApiUrl,
-    buildSignedRequest,
+    prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     refreshAccessTokenSafely,
-    decryptResponseData,
+    repairRemoteSessionAuth,
   } = props;
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
   const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
@@ -75,28 +55,53 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     /\/remote-access\/api\/?$/,
     ''
   );
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteAccessRootUrl,
+        context: 'remote',
+      }),
+    [remoteAccessRootUrl]
+  );
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      parseRemoteJsonResponse,
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      remoteRuntimeClient,
+      repairRemoteSessionAuth,
+    ]
+  );
 
   const fetchComputerMetricsSnapshot =
     useCallback(async (): Promise<ComputerMetricsSnapshot | null> => {
       const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
-      const remoteRuntimeClient = createRuntimeApiClient({
-        baseUrl: remoteAccessRootUrl,
-        context: 'remote',
-      });
       const toolUrl = remoteRuntimeClient.url(
-        RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
-        { agentId: resolvedAgent.baseAgentId },
+        RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
+        {},
         {
           query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
         }
       );
       const requestPayload = {
-        params: {
-          name: 'p1_system',
-          arguments: {
+        ...buildMobileMcpToolCall({
+          toolName: 'p1_system',
+          args: {
             action: 'computer_metrics',
-            x_aglit_ai_tool_reason: 'UI: Fetch mobile provider sidebar computer metrics snapshot',
           },
+          reason: 'UI: Fetch mobile provider sidebar computer metrics snapshot',
+          idPrefix: 'mobile-computer-metrics',
+        }),
+        context: {
+          agentId: resolvedAgent.baseAgentId,
         },
       };
 
@@ -165,27 +170,14 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
         return null;
       };
 
-      const executeOnce = async (): Promise<Response> => {
-        const signedRequest = buildSignedRequest('POST', requestPayload, {
-          encrypt: true,
-        });
-        return fetch(toolUrl, {
-          method: 'POST',
-          headers: signedRequest.headers,
-          credentials: 'include',
-          body: signedRequest.body,
-        });
-      };
-
-      let response = await executeOnce();
-      if (response.status === 401) {
-        await refreshAccessTokenSafely();
-        response = await executeOnce();
-      }
+      const response = await remoteRequester.request(toolUrl, {
+        method: 'POST',
+        body: requestPayload,
+        encrypt: true,
+      });
       let parsedToolSnapshot: ComputerMetricsSnapshot | null = null;
       if (response.ok) {
-        const raw = await response.json();
-        const payload = decryptResponseData(raw);
+        const payload = await parseRemoteJsonResponse<unknown>(response.clone());
         parsedToolSnapshot = parseToolResponse(payload);
       } else {
         console.warn('[computer-metrics] tool execution failed, trying fallback endpoint', {
@@ -198,10 +190,9 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
       return null;
     }, [
       activeRemoteDeviceIdRef,
-      buildSignedRequest,
-      decryptResponseData,
-      refreshAccessTokenSafely,
-      remoteAccessRootUrl,
+      parseRemoteJsonResponse,
+      remoteRequester,
+      remoteRuntimeClient,
       resolveAgentTarget,
       rootAgentId,
     ]);

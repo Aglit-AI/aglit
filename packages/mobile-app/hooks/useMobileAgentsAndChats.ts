@@ -15,7 +15,6 @@ export function useMobileAgentsAndChats(props: any) {
     builderAgentIds,
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
-    decryptResponseData,
     parseRemoteJsonResponse,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
@@ -216,7 +215,7 @@ export function useMobileAgentsAndChats(props: any) {
       const allowFallbackDeviceSelection = false;
 
       if (!response.ok) {
-        errorBody = await response.json().catch(() => null);
+        errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
         if (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) {
           const fallbackDeviceId = selectFallbackRemoteDeviceId(
             attemptedDeviceId,
@@ -232,7 +231,7 @@ export function useMobileAgentsAndChats(props: any) {
             attemptedDeviceId = fallbackDeviceId;
             response = await fetchAgentsWithDevice(fallbackDeviceId);
             if (!response.ok) {
-              errorBody = await response.json().catch(() => null);
+              errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
             }
           }
         }
@@ -266,7 +265,7 @@ export function useMobileAgentsAndChats(props: any) {
         }
         if (!errorBody) {
           try {
-            errorBody = await response.json();
+            errorBody = await parseRemoteJsonResponse(response.clone());
           } catch {}
         }
         const error = new Error(
@@ -279,8 +278,7 @@ export function useMobileAgentsAndChats(props: any) {
         throw error;
       }
 
-      const rawData = await response.json();
-      const data = decryptResponseData(rawData) as {
+      const data = (await parseRemoteJsonResponse(response.clone())) as {
         agents?: any[];
         publishedAgents?: any[];
         availableAgents?: any[];
@@ -375,7 +373,6 @@ export function useMobileAgentsAndChats(props: any) {
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
     builderAgentIds,
-    decryptResponseData,
     desktopUnreachable,
     deviceSetupRequired,
     forceNewChallengeRef,
@@ -539,7 +536,7 @@ export function useMobileAgentsAndChats(props: any) {
         let errorBody: any = null;
         const allowFallbackDeviceSelection = false;
         if (!response.ok) {
-          errorBody = await response.json().catch(() => null);
+          errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
           const shouldRetryOnMissingSession =
             response.status === 401 && errorBody?.reason === 'missing_session';
           if (
@@ -561,7 +558,7 @@ export function useMobileAgentsAndChats(props: any) {
               attemptedDeviceId = fallbackDeviceId;
               response = await withTimeout(fetchChatsWithDevice(fallbackDeviceId));
               if (!response.ok) {
-                errorBody = await response.json().catch(() => null);
+                errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
               }
             }
           }
@@ -615,7 +612,7 @@ export function useMobileAgentsAndChats(props: any) {
           }
           if (!errorBody) {
             try {
-              errorBody = await response.json();
+              errorBody = await parseRemoteJsonResponse(response.clone());
             } catch {}
           }
           const error = new Error(
@@ -628,8 +625,7 @@ export function useMobileAgentsAndChats(props: any) {
           throw error;
         }
 
-        const rawData = await response.json();
-        const data = decryptResponseData(rawData) as {
+        const data = (await parseRemoteJsonResponse(response.clone())) as {
           conversations?: any[];
           summaries?: any[];
           totalCount?: number;
@@ -645,7 +641,7 @@ export function useMobileAgentsAndChats(props: any) {
           keys: Object.keys(data ?? {}),
         });
 
-        const listRaw = Array.isArray(data?.conversations)
+        const listRaw: any[] = Array.isArray(data?.conversations)
           ? data.conversations
           : Array.isArray(data?.summaries)
             ? data.summaries
@@ -851,7 +847,6 @@ export function useMobileAgentsAndChats(props: any) {
       chatFetchLimit,
       chatFetchLimitDefault,
       chats.length,
-      decryptResponseData,
       desktopUnreachable,
       deviceSetupRequired,
       firstNonEmptyString,

@@ -71,6 +71,7 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import {
   clearEncryptionKey,
@@ -968,7 +969,7 @@ export function RemoteChatPage() {
 
     const path = window.location?.pathname ?? '';
     if (path.startsWith('/devices/')) {
-      return 'public';
+      return getRemoteRuntime().authReady === true ? 'user' : 'public';
     }
 
     const runtime = getRemoteRuntime();
@@ -4042,32 +4043,6 @@ export function RemoteChatPage() {
     (nextSessionId: string | null) => {
       const trimmed = typeof nextSessionId === 'string' ? nextSessionId.trim() : '';
 
-      const notifyHostSessionChange = (sessionId: string | null) => {
-        if (typeof window === 'undefined') {
-          return;
-        }
-        const hostMessage = {
-          type: 'remoteChatSessionChanged',
-          sessionId,
-          agentId: agent?.id || agentId || null,
-        };
-        try {
-          const bridge = (window as any).ReactNativeWebView;
-          if (bridge && typeof bridge.postMessage === 'function') {
-            bridge.postMessage(JSON.stringify(hostMessage));
-          }
-        } catch (error) {
-          console.warn('[RemoteChatPage] Failed to notify native host about session change', error);
-        }
-        try {
-          if (window.parent && window.parent !== window) {
-            window.parent.postMessage(hostMessage, '*');
-          }
-        } catch (error) {
-          console.warn('[RemoteChatPage] Failed to post session change to parent', error);
-        }
-      };
-
       if (!trimmed) {
         let urlHasSessionId = false;
         if (typeof window !== 'undefined') {
@@ -4112,7 +4087,7 @@ export function RemoteChatPage() {
           });
         }
 
-        notifyHostSessionChange(null);
+        notifyRemoteChatSessionChanged(null, agent?.id || agentId || null);
         return;
       }
 
@@ -4151,9 +4126,9 @@ export function RemoteChatPage() {
         });
       }
 
-      notifyHostSessionChange(trimmed);
+      notifyRemoteChatSessionChanged(trimmed, agent?.id || agentId || null);
     },
-    [launchPendingScenario, replaceRemoteRoute]
+    [agent?.id, agentId, launchPendingScenario, replaceRemoteRoute]
   );
 
   useEffect(() => {

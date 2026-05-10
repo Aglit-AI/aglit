@@ -166,17 +166,6 @@ const sanitizePathPrefix = (value: string): string => {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 };
 
-const getInjectedRemoteWorkspaceId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const injected = (window as any).__AGLIT_ACCESS__;
-  if (injected && typeof injected === 'object') {
-    return normalizeAgentId((injected as { workspaceId?: unknown }).workspaceId);
-  }
-  return null;
-};
-
 export const isRemoteAccessPagePath = (pathname: string): boolean =>
   isRemoteBrowserRoutePath(pathname);
 
@@ -199,7 +188,7 @@ export const isRemoteAccessAuthReady = (): boolean => {
     return injectedRuntime.authReady === true;
   }
 
-  return true;
+  return false;
 };
 
 export const isRemoteChatPagePath = (pathname: string): boolean => isRemoteChatRoutePath(pathname);
@@ -306,7 +295,8 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   if (routeWorkspaceId) {
     return routeWorkspaceId;
   }
-  return getInjectedRemoteWorkspaceId();
+  const runtimeWorkspaceId = normalizeAgentId((window as any).__REMOTE_RUNTIME__?.workspaceId);
+  return runtimeWorkspaceId;
 };
 
 const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {

@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
-
 import {
   clearPublicChatAuthSessionId,
   getRemoteDeviceId,
-  getRemoteSessionClientId,
   clearRemoteSessionId,
   clearRemoteSessionToken,
+  getRemoteSessionClientId,
   getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
 } from '../config/api';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
-import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import {
+  authenticateRemoteSurface,
+  checkRemoteSurfaceAuth,
+  type RemoteSurfaceAuthPayload,
+} from '../utils/remoteSurfaceAuthApi';
 import {
   generateEncryptionKeyPair,
   hasEncryptionKey,
@@ -23,21 +24,6 @@ import {
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 
 type RemoteSurfaceAuthStatus = 'idle' | 'checking' | 'ready' | 'two-factor' | 'error';
-
-type RemoteSurfaceAuthPayload = {
-  authenticated?: boolean;
-  requiresTwoFactor?: boolean;
-  requiresEmail?: boolean;
-  challenge?: unknown;
-  reason?: unknown;
-  error?: unknown;
-  message?: unknown;
-  sessionToken?: unknown;
-  sessionId?: unknown;
-  remoteSessionId?: unknown;
-  authenticatedEmail?: unknown;
-  serverEncryptionPublicKey?: unknown;
-};
 
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
@@ -90,6 +76,7 @@ export function useRemoteSurfaceAuthGate(
 ) {
   const [status, setStatus] = useState<RemoteSurfaceAuthStatus>(enabled ? 'checking' : 'idle');
   const [error, setError] = useState<string | null>(null);
+  const [requiresEmail, setRequiresEmail] = useState(false);
 
   const runAuthCheck = useCallback(
     async (runOptions?: { silent?: boolean }): Promise<boolean> => {
@@ -102,6 +89,7 @@ export function useRemoteSurfaceAuthGate(
         setStatus('checking');
       }
       setError(null);
+      setRequiresEmail(false);
 
       console.log('[useRemoteSurfaceAuthGate] preflight', {
         enabled,
@@ -116,59 +104,27 @@ export function useRemoteSurfaceAuthGate(
         const deviceId = readTrimmedString(routeContext?.deviceId) ?? getRemoteDeviceId();
         const clientInstanceId = getRemoteSessionClientId();
         const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            ...getRemoteUserAuthHeaders(),
-            'X-Requested-With': 'XMLHttpRequest',
-          };
-
-          if (clientInstanceId) {
-            headers['X-Aglit-Client-Instance'] = clientInstanceId;
-          }
-
-          if (includeRemoteSessionToken) {
-            const existingRemoteSessionToken = getRemoteSessionToken();
-            if (existingRemoteSessionToken) {
-              headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
-            }
-          }
-
-          const response = await requestRuntimeApi({
-            baseUrl: window.location.origin,
-            endpoint: RuntimeApiEndpoint.CHECK_AUTH,
-            params: {},
-            query: buildRemoteWorkspaceAuthQuery({
-              workspaceId: workspaceId ?? undefined,
-              deviceId: deviceId ?? undefined,
-            }),
-            context: 'remote',
-            headers,
-            credentials: 'include',
+          const result = await checkRemoteSurfaceAuth({
+            workspaceId,
+            deviceId,
+            includeRemoteSessionToken,
           });
-
-          let payload: RemoteSurfaceAuthPayload | null = null;
-          try {
-            payload = (await response.json()) as RemoteSurfaceAuthPayload;
-          } catch {
-            payload = null;
-          }
-
-          return { response, payload, headers };
+          return result;
         };
 
         let existingToken = getRemoteSessionToken();
-        let { response, payload, headers } = await runCheckAuthRequest(true);
+        let { ok, status, payload } = await runCheckAuthRequest(true);
         if (
           existingToken &&
-          !response.ok &&
+          !ok &&
           shouldRetryRemoteAuthCheckWithoutSession(payload)
         ) {
           clearStaleRemoteSurfaceSessionState();
           existingToken = null;
-          ({ response, payload, headers } = await runCheckAuthRequest(false));
+          ({ ok, status, payload } = await runCheckAuthRequest(false));
         }
 
-        if (response.ok && payload?.authenticated === true) {
+        if (ok && payload?.authenticated === true) {
           const bootstrapResult = await applyRemoteSessionBootstrapPayload(payload, {
             logPrefix: '[useRemoteSurfaceAuthGate]',
             persistChatAuthSession: true,
@@ -186,6 +142,7 @@ export function useRemoteSurfaceAuthGate(
 
           if ((hasBootstrapMaterial || existingToken) && encryptionReady) {
             setStatus('ready');
+            setRequiresEmail(false);
             return true;
           }
 
@@ -204,17 +161,15 @@ export function useRemoteSurfaceAuthGate(
               );
               return null;
             });
+            if (!encryptionKeyPair?.publicKeyBase64) {
+              setError('Encryption support is required to continue.');
+              setStatus('error');
+              return false;
+            }
 
-            const authenticateResponse = await requestRuntimeApi({
-              baseUrl: window.location.origin,
-              endpoint: RuntimeApiEndpoint.AUTHENTICATE,
-              params: {},
-              query: buildRemoteWorkspaceAuthQuery({
-                workspaceId: workspaceId ?? undefined,
-                deviceId: deviceId ?? undefined,
-              }),
-              context: 'remote',
-              headers,
+            const authenticateResult = await authenticateRemoteSurface({
+              workspaceId,
+              deviceId,
               body: {
                 clientInstanceId,
                 signingPublicKey: signingKeyPair?.publicKeyBase64,
@@ -223,18 +178,10 @@ export function useRemoteSurfaceAuthGate(
                 ...(workspaceId ? { workspaceId } : {}),
                 ...(deviceId ? { deviceId } : {}),
               },
-              credentials: 'include',
             });
+            const authenticatePayload = authenticateResult.payload;
 
-            let authenticatePayload: RemoteSurfaceAuthPayload | null = null;
-            try {
-              authenticatePayload =
-                (await authenticateResponse.json()) as RemoteSurfaceAuthPayload;
-            } catch {
-              authenticatePayload = null;
-            }
-
-            if (authenticateResponse.ok && authenticatePayload?.authenticated === true) {
+            if (authenticateResult.ok && authenticatePayload?.authenticated === true) {
               const authenticatedBootstrap = await applyRemoteSessionBootstrapPayload(
                 authenticatePayload,
                 {
@@ -284,6 +231,7 @@ export function useRemoteSurfaceAuthGate(
                 authenticatedBootstrap.sessionToken !== null
               ) {
                 setStatus('ready');
+                setRequiresEmail(false);
                 return true;
               }
             }
@@ -298,7 +246,7 @@ export function useRemoteSurfaceAuthGate(
           (reason !== null && REMOTE_SESSION_SETUP_REASONS.has(reason));
 
         console.log('[useRemoteSurfaceAuthGate] authenticate not ready', {
-          status: response.status,
+          status,
           reason,
           requiresTwoFactor,
           payload,
@@ -310,6 +258,7 @@ export function useRemoteSurfaceAuthGate(
         }
 
         const nextError = buildRemoteAuthErrorMessage(payload);
+        setRequiresEmail(payload?.requiresEmail === true);
         setError(nextError);
         setStatus('error');
         return false;
@@ -328,6 +277,7 @@ export function useRemoteSurfaceAuthGate(
     if (!enabled) {
       setStatus('idle');
       setError(null);
+      setRequiresEmail(false);
       return;
     }
     void runAuthCheck();
@@ -355,6 +305,7 @@ export function useRemoteSurfaceAuthGate(
   return {
     status,
     error,
+    requiresEmail,
     isReady: status === 'ready',
     requiresTwoFactor: status === 'two-factor',
     refresh: runAuthCheck,

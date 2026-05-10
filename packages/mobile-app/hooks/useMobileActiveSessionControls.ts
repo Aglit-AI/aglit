@@ -31,6 +31,7 @@ type UseMobileActiveSessionControlsProps = {
     body: unknown,
     options?: { encrypt?: boolean }
   ) => { headers: Record<string, string>; jsonBody: unknown };
+  parseRemoteJsonResponse: <T>(response: Response) => Promise<T>;
   t: TypedTFunction;
 };
 
@@ -45,6 +46,7 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     t,
   } = props;
   const activeSessions = useMobileActiveSessionsStore(state => state.activeSessions);
@@ -77,12 +79,13 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
       createMobileRemoteRuntimeRequester({
         client: remoteRuntimeClient,
         prepareRemoteSessionRequest,
-        parseRemoteJsonResponse: async <T>(response: Response) => (await response.json()) as T,
+        parseRemoteJsonResponse,
         refreshAccessTokenSafely,
         repairRemoteSessionAuth,
       }),
     [
       prepareRemoteSessionRequest,
+      parseRemoteJsonResponse,
       refreshAccessTokenSafely,
       repairRemoteSessionAuth,
       remoteRuntimeClient,

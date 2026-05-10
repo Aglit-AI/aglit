@@ -88,6 +88,16 @@ const hasAllScopes = (grantedScopes: string[], requiredScopes: string[]): boolea
   return requiredScopes.every(scope => granted.has(scope));
 };
 
+const scopesMatchExactly = (left: string[], right: string[]): boolean => {
+  const normalizedLeft = normalizeScopeList(left);
+  const normalizedRight = normalizeScopeList(right);
+  if (normalizedLeft.length !== normalizedRight.length) {
+    return false;
+  }
+  const rightSet = new Set(normalizedRight);
+  return normalizedLeft.every(scope => rightSet.has(scope));
+};
+
 const verifyGoogleTokenScopes = async (
   accessToken: string
 ): Promise<{ ok: true; scopes: string[] } | { ok: false; status: number; error: string }> => {
@@ -357,6 +367,24 @@ export class UserOAuthRouter {
       ''
     );
   }
+
+  private static getGoogleLoginClientId(): string {
+    const envFallback = this.getGoogleOAuthEnvFallback();
+    return (
+      process.env.GOOGLE_LOGIN_CLIENT_ID ||
+      envFallback.GOOGLE_LOGIN_CLIENT_ID ||
+      this.getGoogleClientId()
+    );
+  }
+
+  private static getGoogleLoginClientSecret(): string {
+    const envFallback = this.getGoogleOAuthEnvFallback();
+    return (
+      process.env.GOOGLE_LOGIN_CLIENT_SECRET ||
+      envFallback.GOOGLE_LOGIN_CLIENT_SECRET ||
+      this.getGoogleClientSecret()
+    );
+  }
   private static readonly FACEBOOK_APP_ID =
     process.env.AGLIT_FACEBOOK_LOGIN_APP_ID ||
     process.env.FACEBOOK_LOGIN_APP_ID ||
@@ -573,16 +601,20 @@ export class UserOAuthRouter {
    */
   private buildGoogleOAuthUrl(state: string, scopes: string[] = GOOGLE_WORKSPACE_SCOPES): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
+    const normalizedScopes = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
+    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_LOGIN_SCOPES);
 
     const params = new URLSearchParams({
-      client_id: UserOAuthRouter.getGoogleClientId(),
+      client_id: isLoginOnlyScopeSet
+        ? UserOAuthRouter.getGoogleLoginClientId()
+        : UserOAuthRouter.getGoogleClientId(),
       redirect_uri: redirectUri,
       response_type: 'code',
-      scope: normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES).join(' '),
+      scope: normalizedScopes.join(' '),
       state,
       access_type: 'offline',
       prompt: 'consent',
-      include_granted_scopes: 'true',
+      include_granted_scopes: isLoginOnlyScopeSet ? 'false' : 'true',
     });
 
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
@@ -731,7 +763,7 @@ export class UserOAuthRouter {
         expiresAt: tokenExpiry.toISOString(),
         scopes: normalizeScopeList(
           params.scopes,
-          params.requestedScopes ?? GOOGLE_WORKSPACE_SCOPES
+          params.requestedScopes ?? GOOGLE_LOGIN_SCOPES
         ),
       },
       publicApiSession:
@@ -756,10 +788,17 @@ export class UserOAuthRouter {
   }
 
   private async exchangeGoogleCodeLocally(
-    authorizationCode: string
+    authorizationCode: string,
+    requestedScopes?: string[]
   ): Promise<LocalGoogleExchangeResult> {
-    const googleClientId = UserOAuthRouter.getGoogleClientId();
-    const googleClientSecret = UserOAuthRouter.getGoogleClientSecret();
+    const normalizedRequestedScopes = normalizeScopeList(requestedScopes, GOOGLE_LOGIN_SCOPES);
+    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedRequestedScopes, GOOGLE_LOGIN_SCOPES);
+    const googleClientId = isLoginOnlyScopeSet
+      ? UserOAuthRouter.getGoogleLoginClientId()
+      : UserOAuthRouter.getGoogleClientId();
+    const googleClientSecret = isLoginOnlyScopeSet
+      ? UserOAuthRouter.getGoogleLoginClientSecret()
+      : UserOAuthRouter.getGoogleClientSecret();
     if (!googleClientSecret) {
       throw new Error('Google OAuth client secret is not configured locally');
     }
@@ -849,8 +888,14 @@ export class UserOAuthRouter {
     refreshToken: string,
     fallbackScopes: string[] = GOOGLE_WORKSPACE_SCOPES
   ): Promise<LocalGoogleRefreshResult | null> {
-    const googleClientId = UserOAuthRouter.getGoogleClientId();
-    const googleClientSecret = UserOAuthRouter.getGoogleClientSecret();
+    const normalizedFallbackScopes = normalizeScopeList(fallbackScopes, GOOGLE_WORKSPACE_SCOPES);
+    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedFallbackScopes, GOOGLE_LOGIN_SCOPES);
+    const googleClientId = isLoginOnlyScopeSet
+      ? UserOAuthRouter.getGoogleLoginClientId()
+      : UserOAuthRouter.getGoogleClientId();
+    const googleClientSecret = isLoginOnlyScopeSet
+      ? UserOAuthRouter.getGoogleLoginClientSecret()
+      : UserOAuthRouter.getGoogleClientSecret();
     if (!refreshToken.trim() || !googleClientSecret) {
       return null;
     }
@@ -1408,7 +1453,10 @@ export class UserOAuthRouter {
 
       if (!userSession) {
         try {
-          const localExchange = await this.exchangeGoogleCodeLocally(code as string);
+          const localExchange = await this.exchangeGoogleCodeLocally(
+            code as string,
+            session.requestedScopes
+          );
           userSession = this.createGoogleUserSession({
             user: {
               id: localExchange.user.id,

@@ -112,6 +112,18 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
   return context;
 };
 
+const getContextSignature = (context: RemoteResolvedContext | null): string => {
+  if (!context) {
+    return 'null';
+  }
+  return JSON.stringify(context);
+};
+
+const areContextsEqual = (
+  current: RemoteResolvedContext | null,
+  next: RemoteResolvedContext | null
+): boolean => getContextSignature(current) === getContextSignature(next);
+
 export const useRemoteResolvedContextStore = create<RemoteResolvedContextState>(set => ({
   activeContext: null,
   applyContext: payload => {
@@ -119,14 +131,18 @@ export const useRemoteResolvedContextStore = create<RemoteResolvedContextState>(
     if (typeof window !== 'undefined') {
       (window as any).__AGLIT_REMOTE_CONTEXT__ = normalized;
     }
-    set(() => ({ activeContext: normalized }));
+    set(current =>
+      areContextsEqual(current.activeContext, normalized)
+        ? current
+        : { activeContext: normalized }
+    );
     return normalized;
   },
   clearContext: () => {
     if (typeof window !== 'undefined') {
       delete (window as any).__AGLIT_REMOTE_CONTEXT__;
     }
-    set(() => ({ activeContext: null }));
+    set(current => (current.activeContext === null ? current : { activeContext: null }));
   },
 }));
 

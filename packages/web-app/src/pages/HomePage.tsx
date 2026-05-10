@@ -9,6 +9,7 @@ import {
 } from '@aglit-ai/public-api-client';
 import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
+  LOCAL_APP_HOSTNAME,
   buildWorkspacePackageReferencesPath,
   getAllowedLocalPublicApiOrigins,
   getLocalAppPublicOrigin,
@@ -58,7 +59,7 @@ const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const REMOTE_DESKTOP_HOME_PATH = '/remote-access';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
-const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', 'app.localhost']);
+const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', LOCAL_APP_HOSTNAME]);
 const isAuthenticatedAppHost = (hostname: string): boolean =>
   hostname === 'app.aglit.ai' || isLocalAppHostname(hostname) || isLoopbackHostname(hostname);
 const isWorkspaceVanityHost = (): boolean => {
@@ -2303,9 +2304,12 @@ function MarketingHomePage() {
         >
           {/* Headline */}
           <h1 className="mb-5 text-5xl font-black leading-none tracking-[-0.04em] text-white sm:text-6xl lg:text-[5.5rem]">
-            {t('webApp.marketing.hero.titlePrefix')} <br className="hidden sm:block" />
+            {t('webApp.marketing.hero.titlePrefix')}{' '}
             <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
               {t('webApp.marketing.hero.titleHighlight')}
+            </span>{' '}
+            <span>
+              {t('webApp.marketing.hero.titleSuffix')}
             </span>
           </h1>
 

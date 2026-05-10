@@ -78,7 +78,9 @@ export function useMobileChatOpeners(props: any) {
     chatLandingDraft,
     setChatLandingSubmitting,
     setChatLandingDraft,
+    initializeChatSession,
     executeChatTool,
+    resolveSelectedWorkspaceId,
     t,
     chats,
   } = props;
@@ -139,9 +141,10 @@ export function useMobileChatOpeners(props: any) {
   );
 
   const openAgentChat = useCallback(
-    (agent: any, mode: any = 'chat') => {
+    async (agent: any, mode: any = 'chat') => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name);
       const resolvedAgent = resolveAgentTarget(agent.id, activeRemoteDeviceIdRef.current);
+      const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
       const analyticsMode = mode === 'speak' || mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         console.log(
@@ -162,42 +165,67 @@ export function useMobileChatOpeners(props: any) {
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
-      logAppEvent('chat_created', {
-        source: 'agent_card',
-        chat_mode: analyticsMode,
-        agent_id: agent.id,
-      });
-      logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
-        source: 'agent_card',
-        agent_id: agent.id,
-      });
-      const examplePhraseFilter = resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined;
-      queueActiveChat({
-        agentId: resolvedAgent.agentId,
-        title: agent.name,
-        examplePhraseFilter,
-        mode,
-      });
+      try {
+        const initialized = await initializeChatSession({
+          agentId: agent.id,
+          deviceId: resolvedAgent.deviceId,
+          workspaceId,
+          userInitiated: true,
+        });
+        logAppEvent('chat_created', {
+          source: 'agent_card',
+          chat_mode: analyticsMode,
+          agent_id: agent.id,
+        });
+        logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
+          source: 'agent_card',
+          agent_id: agent.id,
+        });
+        const examplePhraseFilter =
+          resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined;
+        queueActiveChat({
+          agentId: resolvedAgent.agentId,
+          sessionId: initialized.sessionId,
+          title: agent.name,
+          workspaceId: initialized.workspaceId ?? workspaceId ?? undefined,
+          examplePhraseFilter,
+          mode,
+          openLoadingImmediately: true,
+        });
+      } catch (error) {
+        console.warn('Failed to start agent chat', error);
+        Alert.alert(
+          'Unable to start chat',
+          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+        );
+      }
     },
     [
       activeRemoteDeviceIdRef,
       ensureRemoteSessionForDevice,
+      initializeChatSession,
       logAppEvent,
       openTwoFactorDialogForDevice,
       queuePendingChatTargetAfterAuth,
       queueActiveChat,
       resolveAgentTarget,
+      resolveSelectedWorkspaceId,
       rootAgentId,
+      t,
     ]
   );
 
   const openChatLandingAgent = useCallback(
-    (mode: any = 'text') => {
+    async (mode: any = 'text') => {
+      if (chatLandingSubmitting) {
+        return;
+      }
       console.log('[openChatLandingAgent] opening agent:', selectedChatLandingAgentId);
       const resolvedAgent = resolveAgentTarget(
         selectedChatLandingAgentId,
         activeRemoteDeviceIdRef.current
       );
+      const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
       const analyticsMode = mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         console.log(
@@ -218,33 +246,58 @@ export function useMobileChatOpeners(props: any) {
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
-      logAppEvent('chat_created', {
-        source: 'chat_home',
-        chat_mode: analyticsMode,
-        agent_id: selectedChatLandingAgentId,
-      });
-      logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
-        source: 'chat_home',
-        agent_id: selectedChatLandingAgentId,
-      });
-      queueActiveChat({
-        agentId: resolvedAgent.agentId,
-        title: selectedChatLandingAgentName,
-        examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
-        mode,
-      });
+      setChatLandingSubmitting(true);
+      try {
+        const initialized = await initializeChatSession({
+          agentId: selectedChatLandingAgentId,
+          deviceId: resolvedAgent.deviceId,
+          workspaceId,
+          userInitiated: true,
+        });
+        logAppEvent('chat_created', {
+          source: 'chat_home',
+          chat_mode: analyticsMode,
+          agent_id: selectedChatLandingAgentId,
+        });
+        logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
+          source: 'chat_home',
+          agent_id: selectedChatLandingAgentId,
+        });
+        queueActiveChat({
+          agentId: resolvedAgent.agentId,
+          sessionId: initialized.sessionId,
+          title: selectedChatLandingAgentName,
+          workspaceId: initialized.workspaceId ?? workspaceId ?? undefined,
+          examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
+          mode,
+          openLoadingImmediately: true,
+        });
+      } catch (error) {
+        console.warn('Failed to start chat from mobile chat home', error);
+        Alert.alert(
+          'Unable to start chat',
+          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+        );
+      } finally {
+        setChatLandingSubmitting(false);
+      }
     },
     [
       activeRemoteDeviceIdRef,
+      chatLandingSubmitting,
       ensureRemoteSessionForDevice,
+      initializeChatSession,
       logAppEvent,
       openTwoFactorDialogForDevice,
       queuePendingChatTargetAfterAuth,
       queueActiveChat,
       resolveAgentTarget,
+      resolveSelectedWorkspaceId,
       rootAgentId,
       selectedChatLandingAgentId,
       selectedChatLandingAgentName,
+      setChatLandingSubmitting,
+      t,
     ]
   );
 
@@ -271,6 +324,7 @@ export function useMobileChatOpeners(props: any) {
         selectedChatLandingAgentId,
         activeRemoteDeviceIdRef.current
       );
+      const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         logAppEvent('chat_create_blocked', {
           source: 'chat_home',
@@ -299,6 +353,7 @@ export function useMobileChatOpeners(props: any) {
             agent_id: selectedChatLandingAgentId,
             message: trimmedMessage,
             await_response: false,
+            ...(workspaceId ? { workspaceId } : {}),
             ...(providerOverride ? { provider: providerOverride } : {}),
           },
           'UI: Start chat from mobile chat home'
@@ -329,6 +384,7 @@ export function useMobileChatOpeners(props: any) {
           agentId: resolvedAgent.agentId,
           sessionId,
           title: trimmedMessage,
+          workspaceId: workspaceId ?? undefined,
           mode: 'chat',
           initialSessionSnapshot,
         });
@@ -353,6 +409,7 @@ export function useMobileChatOpeners(props: any) {
       openTwoFactorDialogForDevice,
       queueActiveChat,
       resolveAgentTarget,
+      resolveSelectedWorkspaceId,
       selectedChatLandingAgentId,
       selectedChatLandingAgentName,
       setChatLandingDraft,

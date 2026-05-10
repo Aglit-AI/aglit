@@ -3214,6 +3214,40 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).toContain('"workspace"');
   });
 
+  it('does not expose scoped workspace or device ids in unauthenticated page bootstrap', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-page</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/computer?forceComputer=1',
+      {
+        method: 'GET',
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('workspace-page');
+    expect(body).toContain('"authReady":false');
+    expect(body).toContain('"workspaceId":null');
+    expect(body).not.toContain('"workspace123"');
+    expect(body).not.toContain('"device-shared"');
+    expect(body).not.toContain('aglit-remote-device-id');
+    expect(body).not.toContain("searchParams.set('workspaceId'");
+  });
+
   it('rejects legacy workspace-nested API paths', async () => {
     const app = createApp();
     const response = await app.request(
@@ -3257,7 +3291,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(body).toContain('workspace-page');
-    expect(body).toContain('5f8c08585cbc4ba986391f82d2c78a07');
+    expect(body).not.toContain('5f8c08585cbc4ba986391f82d2c78a07');
     expect(body).toContain('Meridian AI');
   });
 
@@ -3287,7 +3321,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(body).toContain('workspace-page');
-    expect(body).toContain('18df716c703c4945ae6ba96fd38dae86');
+    expect(body).not.toContain('18df716c703c4945ae6ba96fd38dae86');
     expect(body).toContain('Anthropic');
   });
 
@@ -3317,7 +3351,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(body).toContain('workspace-page');
-    expect(body).toContain('5c380cb04542b8c3a1d56ae108cd7c7d');
+    expect(body).not.toContain('5c380cb04542b8c3a1d56ae108cd7c7d');
     expect(body).toContain('Aglit AI');
   });
 
@@ -3347,7 +3381,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(body).toContain('workspace-page');
-    expect(body).toContain('a9b8cf38f60a4b03b1ab0cda8a6ca69c');
+    expect(body).not.toContain('a9b8cf38f60a4b03b1ab0cda8a6ca69c');
     expect(body).not.toContain('assets/company-logo.ico');
     expect(body).toContain(
       '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fopenai\\u002fcompany-logo.png'

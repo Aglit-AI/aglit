@@ -17,13 +17,9 @@ import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
-import { REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation } from './config/api';
+import { REMOTE_API_PREFIX } from './config/api';
 import { isRemoteBrowserRoutePath } from './config/remote-route-paths';
-import {
-  applyRemoteRuntimeWindowState,
-  getRemoteRuntime,
-  hasRemoteWorkspaceContext,
-} from './config/remote-runtime';
+import { applyRemoteRuntimeWindowState } from './config/remote-runtime';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
@@ -38,7 +34,6 @@ if (typeof window !== 'undefined') {
 }
 
 const isTwoFactorMode = window.location.pathname.includes('/two-factor');
-const hasWorkspaceReferenceId = Boolean(getRemoteWorkspaceIdFromLocation());
 const startupPathname = window.location.pathname || '';
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
@@ -56,13 +51,16 @@ if (isRemotePageMode) {
     injectedRuntime.apiBasePath.trim().length > 0
       ? injectedRuntime.apiBasePath.trim()
       : REMOTE_API_PREFIX;
+  const injectedWorkspaceId =
+    typeof injectedRuntime?.workspaceId === 'string' &&
+    injectedRuntime.workspaceId.trim().length > 0
+      ? injectedRuntime.workspaceId.trim()
+      : null;
   applyRemoteRuntimeWindowState({
-    workspaceId:
-      getRemoteWorkspaceIdFromLocation() ||
-      ((window as any).__AGLIT_ACCESS__?.workspaceId as string | undefined) ||
-      null,
+    workspaceId: injectedWorkspaceId,
     apiBasePath,
     pageBasePath: apiBasePath.replace(/\/api$/, ''),
+    authReady: injectedRuntime?.authReady === true,
   });
 }
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
@@ -100,32 +98,6 @@ if (
         reason,
       });
     });
-  }
-  (window as any).__AGLIT_MAIN_DEBUG__ = {
-    sourceMarker: 'mobile-remote-auth-bypass-v1',
-    startupPathname,
-    startupSearch: window.location.search,
-    hasWorkspaceReferenceId,
-    isRemotePageMode,
-    shouldTreatAsRemoteChat,
-    hasRemoteWorkspaceContext: hasRemoteWorkspaceContext(getRemoteRuntime()),
-    authReady: getRemoteRuntime().authReady,
-  };
-  try {
-    const debugNodeId = 'aglit-main-debug';
-    const existingNode = document.getElementById(debugNodeId);
-    const payload = JSON.stringify((window as any).__AGLIT_MAIN_DEBUG__);
-    if (existingNode) {
-      existingNode.textContent = payload;
-    } else {
-      const node = document.createElement('script');
-      node.id = debugNodeId;
-      node.type = 'application/json';
-      node.textContent = payload;
-      document.head?.appendChild(node);
-    }
-  } catch {
-    // best effort dev-only debug signal
   }
 }
 if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {

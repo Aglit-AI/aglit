@@ -6,6 +6,7 @@ import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import type { ActiveChatTarget } from '../types/mobileApp';
+import type { MobileToolExecutor } from './useMobileToolExecutors';
 
 type TaskRecord = {
   id: string;
@@ -21,7 +22,7 @@ type UseMobileHomeTaskRunnerProps = {
   tasksLoading: boolean;
   setRunningTaskId: (value: string | null | ((current: string | null) => string | null)) => void;
   logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
-  executeTaskTool: (args: Record<string, unknown>, reason: string) => Promise<TaskRunPayload>;
+  executeTaskTool: MobileToolExecutor<'p1_task'>;
   selectedChatLandingAgentIdRef: MutableRefObject<string | null>;
   selectedWorkspaceIdRef: MutableRefObject<string | null>;
   resolveAgentTarget: (

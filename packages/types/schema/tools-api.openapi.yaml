@@ -963,6 +963,9 @@ components:
         id:
           type: string
           description: Request identifier for correlation
+        method:
+          type: string
+          const: tools/call
         params:
           type: object
           properties:
@@ -1003,7 +1006,7 @@ components:
             stream:
               type: boolean
               description: Enable streaming responses
-      required: [jsonrpc, id, params]
+      required: [jsonrpc, id, method, params]
 
     ToolExecutionResponse:
       type: object

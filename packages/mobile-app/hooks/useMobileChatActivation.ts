@@ -11,10 +11,7 @@ const buildChatTargetCacheKey = (
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: string | null;
-    surface?: 'chat' | 'computer' | 'terminal';
     deviceId?: string | null;
-    urlPath?: string | null;
-    reloadNonce?: string | null;
   } | null,
   activeDeviceId: string | null
 ): string | null => {
@@ -33,10 +30,7 @@ const buildChatTargetCacheKey = (
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
-    surface: target.surface ?? 'chat',
     deviceId: resolvedDeviceId,
-    urlPath: target.urlPath ?? null,
-    reloadNonce: target.reloadNonce ?? null,
   });
 };
 
@@ -242,7 +236,6 @@ export function useMobileChatActivation(props: any) {
       }
       const hadOverlay = showNavDrawer || showAccountDrawer;
       const targetKey = buildChatTargetCacheKey(normalizedTarget, activeRemoteDeviceId);
-      const isRemoteControlSurface = (normalizedTarget.surface ?? 'chat') !== 'chat';
       const hasOptimisticSnapshot =
         Boolean(normalizedTarget.initialSessionSnapshot) &&
         ((normalizedTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
@@ -251,12 +244,6 @@ export function useMobileChatActivation(props: any) {
       setShowAccountDrawer(false);
       setMountedChatTarget(normalizedTarget);
       setWarmingChatTarget(normalizedTarget);
-      if (isRemoteControlSurface) {
-        cancelPendingChatSchedule();
-        pendingChatTargetRef.current = null;
-        openBuilderChat(normalizedTarget);
-        return;
-      }
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;

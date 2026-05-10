@@ -341,6 +341,7 @@ export type {
   RuntimeApiOutput,
   RuntimeApiOutputMap,
   RuntimeApiPreparedRequest,
+  RuntimeApiQueryParams,
   RuntimeApiTransport,
 } from './generated/runtime-api-types';
 

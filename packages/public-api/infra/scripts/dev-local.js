@@ -126,8 +126,8 @@ const LOCAL_OVERRIDES = {
       `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_WEB_VITE_PORT || process.env.VITE_WEB_APP_PORT || '5173'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
-      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
-      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
+      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
+      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
       'http://localhost:5173',
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
       'http://localhost:8081',
@@ -150,7 +150,7 @@ const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
-const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost';
+const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost';
 
 function isLoopbackHost(hostname) {
   const normalized = String(hostname || '')
@@ -179,11 +179,16 @@ function resolveLocalProxyForwardedHost(requestHost) {
   return normalizedHost;
 }
 
-const LOCAL_PUBLIC_API_PREFIXES = ['/api', '/auth'];
+const LOCAL_PUBLIC_API_PREFIXES = [
+  '/api',
+  '/auth',
+  '/devices',
+  '/remote-access',
+  '/workspace-branding',
+];
 const LOCAL_PUBLIC_API_EXACT_PATHS = new Set(['/remote-access/api/session/sync']);
 const LOCAL_DESKTOP_RUNTIME_PREFIXES = [
   '/system',
-  '/devices',
   '/desktop-sessions',
   '/chats',
   '/session-assets',
@@ -198,7 +203,6 @@ const LOCAL_DESKTOP_RUNTIME_PREFIXES = [
   '/me/push',
   '/oauth',
   '/subscriptions',
-  '/remote-access/assets',
 ];
 const LOCAL_DESKTOP_RUNTIME_EXACT_PATHS = new Set([
   '/users/refresh-token',

@@ -8,11 +8,15 @@ import type {
   SessionConversation,
   SessionMessage,
 } from '@aglit-ai/types';
-import { AVATAR_MODELS, getAvatarModel, normalizeProviderInput } from '@aglit-ai/types';
+import {
+  AVATAR_MODELS,
+  RuntimeApiEndpoint,
+  getAvatarModel,
+  normalizeProviderInput,
+} from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { apiClient } from '../../../api/api-client';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { getRemoteRouteState } from '../../../config/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -4373,14 +4377,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
         'root-agent';
 
-      const result = await apiClient.call<{
-        success?: boolean;
-        error?: string;
-        streamId?: string;
-      }>({
-        method: 'POST',
-        path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
-        body: {
+      const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+        input: {
+          sessionId: targetSessionId,
           displayId: 1,
           streamTransport: 'webrtc',
           reason: 'UI: Open computer stream fullscreen',

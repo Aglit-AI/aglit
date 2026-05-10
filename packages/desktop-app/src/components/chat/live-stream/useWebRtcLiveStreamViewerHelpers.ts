@@ -1,3 +1,5 @@
+import type { VisualStreamType } from './useVisualStreamInteraction';
+
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
 export type UseWebRtcLiveStreamViewerOptions = {
@@ -20,7 +22,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
   shouldUseDedicatedWebRtc: boolean;
   streamId?: string | null;
-  streamType: string;
+  streamType: VisualStreamType;
   webRtcConnectTimeoutRef: React.MutableRefObject<number | null>;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
@@ -94,7 +96,7 @@ export const buildWebRtcViewerTargetKey = ({
   sessionId?: string | null;
   shouldUseDedicatedWebRtc: boolean;
   streamId?: string | null;
-  streamType: string;
+  streamType: VisualStreamType;
   windowId?: string | null;
 }): string | null => {
   if (!shouldUseDedicatedWebRtc || !sessionId || !streamId) {
@@ -125,7 +127,7 @@ type StartFrameFallbackOptions = {
   sessionId?: string | null;
   setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
-  streamType: string;
+  streamType: VisualStreamType;
   windowId?: string | null;
   windowName?: string | null;
 };

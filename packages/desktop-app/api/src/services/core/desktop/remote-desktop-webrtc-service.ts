@@ -58,6 +58,26 @@ const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  if (pid === process.pid) {
+    return true;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (
+      !!error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as NodeJS.ErrnoException).code === 'EPERM'
+    );
+  }
+};
+
 const parseIceUfragFromSdp = (sdp: string | undefined): string | null => {
   if (typeof sdp !== 'string' || sdp.length === 0) {
     return null;
@@ -121,8 +141,10 @@ export class RemoteDesktopWebRtcService {
   private readonly sessions = globalWithState[HMR_STATE_KEY]!.sessions;
   private readonly storageFilePath: string | null;
   private readonly processStartedAt: number;
+  private readonly explicitProcessStartedAt: boolean;
 
   constructor(options: RemoteDesktopWebRtcServiceOptions = {}) {
+    this.explicitProcessStartedAt = options.processStartedAt !== undefined;
     this.processStartedAt = options.processStartedAt ?? Date.now();
     this.storageFilePath =
       options.storageFilePath !== undefined
@@ -194,14 +216,22 @@ export class RemoteDesktopWebRtcService {
       ) {
         return new Map();
       }
-      if (parsed.ownerPid !== process.pid) {
+      const ownerPid = parsed.ownerPid;
+      const samePid = ownerPid === process.pid;
+      if (!samePid && !isProcessAlive(ownerPid)) {
         return new Map();
       }
       // API HMR can re-evaluate this singleton within the same PID, producing a fresh
       // constructor-time processStartedAt while the global session map is still valid.
       // Treat same-PID state as compatible so a newer generation does not clear sessions
       // that an older route closure just created.
-      if (parsed.processStartedAt !== this.processStartedAt) {
+      // Electron main and the API server are separate live processes in dev/prod. They
+      // intentionally share this file-backed signaling store so the viewer-created
+      // session can be picked up by the local WebRTC host bridge.
+      if (samePid && parsed.processStartedAt !== this.processStartedAt) {
+        if (this.explicitProcessStartedAt) {
+          return new Map();
+        }
         return new Map(this.sessions);
       }
       const entries =

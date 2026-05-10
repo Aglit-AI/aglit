@@ -28,7 +28,6 @@ import { executeTool } from '@/hooks/useToolsAPI';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import {
   useWorkspaceBranding,
-  useWorkspaceDefaultBackgroundUrl,
   useWorkspaceThemeStyle,
 } from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
@@ -623,12 +622,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       enabled: personalizationEnabled,
     });
   const theme = selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined;
-  const defaultWorkspaceBackgroundUrl = useWorkspaceDefaultBackgroundUrl(
-    selectedWorkspace.kind === 'reference' && !selectedWorkspace.websiteBranding?.background?.path
-  );
-  const workspaceBranding = useWorkspaceBranding(selectedWorkspace, {
-    defaultBackgroundUrl: defaultWorkspaceBackgroundUrl,
-  });
+  const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const workspaceThemeStyle = useWorkspaceThemeStyle(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;

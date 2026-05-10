@@ -119,6 +119,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   PUSH_DEVICES: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
+  GOOGLE_LOGIN_CLIENT_ID?: string;
+  GOOGLE_LOGIN_CLIENT_SECRET?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   // Preferred credentials for Facebook Login (user sign-in via /create-with-oauth).
@@ -3710,6 +3712,36 @@ const resolveFacebookLoginOauthCredentials = (
   return null;
 };
 
+const resolveGoogleLoginOauthCredentials = (
+  env: Env
+): {
+  clientId: string;
+  clientSecret: string;
+  source: 'login_explicit' | 'legacy_default';
+} | null => {
+  const loginClientId = (env.GOOGLE_LOGIN_CLIENT_ID || '').trim();
+  const loginClientSecret = (env.GOOGLE_LOGIN_CLIENT_SECRET || '').trim();
+  if (loginClientId && loginClientSecret) {
+    return {
+      clientId: loginClientId,
+      clientSecret: loginClientSecret,
+      source: 'login_explicit',
+    };
+  }
+
+  const defaultClientId = (env.GOOGLE_CLIENT_ID || '').trim();
+  const defaultClientSecret = (env.GOOGLE_CLIENT_SECRET || '').trim();
+  if (defaultClientId && defaultClientSecret) {
+    return {
+      clientId: defaultClientId,
+      clientSecret: defaultClientSecret,
+      source: 'legacy_default',
+    };
+  }
+
+  return null;
+};
+
 const resolveMicrosoftLoginOauthCredentials = (
   env: Env
 ): {
@@ -4780,6 +4812,7 @@ app.post('/create-with-oauth', async c => {
     const requestBody = (await c.req.json()) as CreateUserWithOAuthRequest & {
       // Additional fields for code exchange flow
       authorizationCode?: string;
+      accessToken?: string;
       redirectUri?: string;
       codeVerifier?: string;
     };
@@ -4899,8 +4932,9 @@ app.post('/create-with-oauth', async c => {
     } else if (requestBody.provider === 'google') {
       // ==================== Google Sign In Flow ====================
       provider = 'google';
-      const { authorizationCode, redirectUri } = requestBody;
+      const { authorizationCode, accessToken: googleAccessToken, redirectUri } = requestBody;
       const normalizedRedirectUri = redirectUri?.trim() || null;
+      const normalizedGoogleAccessToken = googleAccessToken?.trim() || null;
 
       if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri)) {
         console.warn(
@@ -4916,57 +4950,97 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!authorizationCode) {
+      if (!authorizationCode && !normalizedGoogleAccessToken) {
         return c.json(
           {
             error: 'Bad Request',
-            message: 'authorizationCode is required for Google Sign In',
+            message: 'authorizationCode or accessToken is required for Google Sign In',
           },
           400
         );
       }
 
-      // Debug: Check environment variables
-      infoLog('🔍 [Debug] Environment check:', {
-        hasClientId: !!c.env.GOOGLE_CLIENT_ID,
-        hasClientSecret: !!c.env.GOOGLE_CLIENT_SECRET,
-        clientIdLength: c.env.GOOGLE_CLIENT_ID?.length,
-        availableEnvKeys: Object.keys(c.env).filter(key => key.startsWith('GOOGLE')),
-      });
+      if (normalizedGoogleAccessToken) {
+        const googleUserInfo = await authService.verifyGoogleToken(normalizedGoogleAccessToken);
+        if (!googleUserInfo) {
+          return c.json(
+            {
+              error: 'Unauthorized',
+              message: 'Invalid or expired Google access token',
+            },
+            401
+          );
+        }
 
-      // Secure flow: Exchange authorization code for access token (server-side with client secret)
-      const tokenResult = await authService.exchangeCodeForToken(
-        authorizationCode,
-        c.env.GOOGLE_CLIENT_ID,
-        c.env.GOOGLE_CLIENT_SECRET,
-        normalizedRedirectUri ?? undefined
-      );
+        userEmail = googleUserInfo.email;
+        userId = googleUserInfo.id;
+        firstName = googleUserInfo.given_name;
+        lastName = googleUserInfo.family_name;
+        accessToken = normalizedGoogleAccessToken;
+        refreshToken = undefined;
+        expiresIn = undefined;
+        scopes = ['openid', 'email', 'profile'];
+      } else {
+        const googleLoginCredentials = resolveGoogleLoginOauthCredentials(c.env);
+        infoLog('🔍 [Debug] Environment check:', {
+          hasClientId: !!googleLoginCredentials?.clientId,
+          hasClientSecret: !!googleLoginCredentials?.clientSecret,
+          clientIdLength: googleLoginCredentials?.clientId?.length,
+          googleLoginCredentialSource: googleLoginCredentials?.source,
+          availableEnvKeys: Object.keys(c.env).filter(key => key.startsWith('GOOGLE')),
+        });
 
-      if (!tokenResult) {
-        return c.json(
-          {
-            error: 'Unauthorized',
-            message: 'Invalid authorization code or redirect URI',
-          },
-          401
+        if (!googleLoginCredentials) {
+          return c.json(
+            {
+              error: 'Service Unavailable',
+              message: 'Google Sign In is not configured',
+              reason: 'public_api_google_oauth_not_configured',
+              requiredEnv: [
+                'GOOGLE_LOGIN_CLIENT_ID',
+                'GOOGLE_LOGIN_CLIENT_SECRET',
+                'GOOGLE_CLIENT_ID',
+                'GOOGLE_CLIENT_SECRET',
+              ],
+            },
+            503
+          );
+        }
+
+        const tokenResult = await authService.exchangeCodeForToken(
+          authorizationCode!,
+          googleLoginCredentials.clientId,
+          googleLoginCredentials.clientSecret,
+          normalizedRedirectUri ?? undefined
         );
+
+        if (!tokenResult) {
+          return c.json(
+            {
+              error: 'Unauthorized',
+              message: 'Invalid authorization code or redirect URI',
+            },
+            401
+          );
+        }
+
+        const googleUserInfo = tokenResult.userInfo;
+        userEmail = googleUserInfo.email;
+        userId = googleUserInfo.id;
+        firstName = googleUserInfo.given_name;
+        lastName = googleUserInfo.family_name;
+        accessToken = tokenResult.accessToken;
+        refreshToken = tokenResult.refreshToken;
+        expiresIn = tokenResult.expiresIn;
+        scopes = tokenResult.scopes;
       }
 
-      const googleUserInfo = tokenResult.userInfo;
-      userEmail = googleUserInfo.email;
-      userId = googleUserInfo.id;
-      firstName = googleUserInfo.given_name;
-      lastName = googleUserInfo.family_name;
-      accessToken = tokenResult.accessToken;
-      refreshToken = tokenResult.refreshToken;
-      expiresIn = tokenResult.expiresIn;
-      scopes = tokenResult.scopes;
-
-      infoLog('✅ [Hono] Using secure OAuth flow with authorization code', {
-        hasAccessToken: !!tokenResult.accessToken,
-        hasRefreshToken: !!tokenResult.refreshToken,
-        expiresIn: expiresIn,
-        googleUserId: userId, // Log the Google ID to trace double-prefix issue
+      infoLog('✅ [Hono] Google Sign In verified', {
+        usedNativeAccessToken: !!normalizedGoogleAccessToken,
+        hasAccessToken: !!accessToken,
+        hasRefreshToken: !!refreshToken,
+        expiresIn,
+        googleUserId: userId,
       });
     } else if (requestBody.provider === 'facebook') {
       // ==================== Facebook Login Flow ====================
@@ -6075,10 +6149,20 @@ app.post('/refresh-token', async c => {
       result = await authService.refreshXToken(refreshToken, clientId, clientSecret || undefined);
     } else {
       // Google token refresh (default)
+      const googleLoginCredentials = resolveGoogleLoginOauthCredentials(c.env);
+      if (!googleLoginCredentials) {
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'Google Sign In refresh not configured',
+          },
+          503
+        );
+      }
       result = await authService.refreshAccessToken(
         refreshToken,
-        c.env.GOOGLE_CLIENT_ID,
-        c.env.GOOGLE_CLIENT_SECRET
+        googleLoginCredentials.clientId,
+        googleLoginCredentials.clientSecret
       );
     }
 

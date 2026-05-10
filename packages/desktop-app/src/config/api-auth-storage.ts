@@ -1,5 +1,9 @@
 /* eslint-disable max-lines */
-import { isRemoteBrowserRoutePath, isRemoteChatRoutePath } from './remote-route-paths';
+import {
+  isRemoteBrowserRoutePath,
+  isRemoteChatRoutePath,
+  matchRemoteRoute,
+} from './remote-route-paths';
 
 const BEARER_PREFIX = 'Bearer ';
 const REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
@@ -182,9 +186,9 @@ const getPublicChatStorageScope = (): string | null => {
   }
 
   try {
-    const injectedWorkspaceId = sanitizeToken((window as any).__AGLIT_ACCESS__?.workspaceId);
-    if (injectedWorkspaceId) {
-      return `workspace:${injectedWorkspaceId}`;
+    const routeWorkspaceId = sanitizeToken(matchRemoteRoute(window.location.pathname).workspaceId);
+    if (routeWorkspaceId) {
+      return `workspace:${routeWorkspaceId}`;
     }
     const params = new URLSearchParams(window.location.search);
     const workspaceId = sanitizeToken(params.get('workspaceId'));
@@ -244,9 +248,9 @@ const getRemoteWorkspaceDeviceStorageScope = (): string | null => {
   }
 
   try {
-    const injectedWorkspaceId = sanitizeToken((window as any).__AGLIT_ACCESS__?.workspaceId);
-    if (injectedWorkspaceId) {
-      return `workspace:${injectedWorkspaceId}`;
+    const routeWorkspaceId = sanitizeToken(matchRemoteRoute(window.location.pathname).workspaceId);
+    if (routeWorkspaceId) {
+      return `workspace:${routeWorkspaceId}`;
     }
 
     const params = new URLSearchParams(window.location.search);

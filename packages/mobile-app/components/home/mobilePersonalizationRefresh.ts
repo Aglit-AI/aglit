@@ -1,12 +1,11 @@
+import type { MobileToolExecutor } from '../../hooks/useMobileToolExecutors';
+
 export const MOBILE_MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 export const MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID = 'myra-personalization-refresh-on-demand';
 const MOBILE_MYRA_PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY =
   MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID;
 
-type ExecuteTaskTool = (
-  args: Record<string, unknown>,
-  reason: string
-) => Promise<Record<string, unknown>>;
+type ExecuteTaskTool = MobileToolExecutor<'p1_task'>;
 
 type TaskRecord = {
   id: string;

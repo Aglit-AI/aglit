@@ -2,9 +2,8 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, type LiveStream } from '@aglit-ai/types';
 
-import { apiClient } from '../../../api/api-client';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -122,20 +121,15 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
     try {
-      const result = await apiClient.call<{
-        success?: boolean;
-        error?: string;
-        streamId?: string;
-      }>({
-        method: 'POST',
-        path: `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`,
-        body: {
+      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+        input: {
+          sessionId,
           displayId: 1,
           // Prefer WebRTC for interactive remote desktop. The viewer already
           // falls back to persisted frames if the low-latency path fails.
           streamTransport: 'webrtc',
           reason: 'UI: Start desktop stream (dialog)',
-          ...(!isPublicLayout && agentId ? { agentId } : {}),
+          ...(!isPublicLayout && agentId?.trim() ? { agentId: agentId.trim() } : {}),
         },
       });
       if (!result?.success) {

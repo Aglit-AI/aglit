@@ -19,7 +19,7 @@ const localDesktopRuntimeTarget =
   `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49217'}`;
 const localAppPublicOrigin =
   process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
-  `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+  `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
 const localAppBindHost =
   process.env.VITE_APP_BIND_HOST ||
   process.env.AGLIT_LOCAL_APP_BIND_HOST ||

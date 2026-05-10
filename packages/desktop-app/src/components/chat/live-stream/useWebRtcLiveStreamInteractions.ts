@@ -2,9 +2,9 @@
 import type { KeyboardEvent, MouseEvent, PointerEvent, TouchEvent, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { VisualFrame } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 
-import apiClient from '../../../api/api-client';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
@@ -209,11 +209,12 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!sessionId) {
         throw new Error('Missing sessionId for WebRTC input fallback');
       }
-      await apiClient.call({
-        method: 'POST',
-        path: `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/input`,
-        ...(agentId ? { query: { agentId } } : {}),
-        body: payload,
+      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+        input: {
+          sessionId,
+          ...(agentId?.trim() ? { agentId: agentId.trim() } : {}),
+          body: payload,
+        },
       });
     },
   });

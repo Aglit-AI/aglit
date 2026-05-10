@@ -970,7 +970,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     if (typeof window === 'undefined') {
       return null;
     }
-    const injected = (window as any).__AGLIT_ACCESS__;
+    const injected = (window as any).__AGLIT_REMOTE_CONTEXT__;
     if (!injected || typeof injected !== 'object') {
       return null;
     }

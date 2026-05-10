@@ -12,11 +12,11 @@ import {
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   getDesktopLocalApiBaseUrl,
+  isRemoteAccessPagePath,
 } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import {
   getRemoteRuntime,
-  hasRemoteWorkspaceContext,
   isUserRemoteRuntime,
 } from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
@@ -376,6 +376,10 @@ class ApiClient {
       return false;
     }
 
+    if (isRemoteAccessPagePath(window.location.pathname || '')) {
+      return false;
+    }
+
     const { hostname } = window.location;
     return isBrowserHostedAppHostname(hostname) || hostname.endsWith('.aglit.ai');
   }
@@ -572,10 +576,6 @@ class ApiClient {
       const useLocalDesktopRemote = this.shouldUseLocalDesktopApiForRemoteRuntime();
       const isWorkspaceRemotePath =
         typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
-      const isWorkspaceRemoteMode =
-        !useLocalDesktopRemote &&
-        typeof window !== 'undefined' &&
-        Boolean(remoteRuntime?.enabled && hasRemoteWorkspaceContext(remoteRuntime));
       const isRemoteSessionMode =
         useLocalDesktopRemote || Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime));
 
@@ -590,13 +590,11 @@ class ApiClient {
         : `/${resolvedPath}`;
       const isDeviceRemoteMode =
         !useLocalDesktopRemote &&
-        !isWorkspaceRemoteMode &&
         typeof window !== 'undefined' &&
         ((remoteRuntime?.enabled && Boolean(remoteRuntime.workspaceId) && isWorkspaceRemotePath) ||
           isWorkspaceRemotePath);
       const isRemoteChatMode =
         !useLocalDesktopRemote &&
-        !isWorkspaceRemoteMode &&
         typeof window !== 'undefined' &&
         ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
           Boolean(remoteRuntime?.enabled && !remoteRuntime.workspaceId));
@@ -612,8 +610,8 @@ class ApiClient {
       const ownerTokenForSession = ownerContext.sessionOwnerToken;
       const hasAuthenticatedOwner = ownerContext.hasAuthenticatedOwner;
       const ownerAuthenticatedDeviceMode = isDeviceRemoteMode && hasAuthenticatedOwner;
-      const usesOwnerScopedRemoteAuth =
-        isWorkspaceRemoteMode || isRemoteChatMode || ownerAuthenticatedDeviceMode;
+      // workspaceId is filtering/branding context only; it does not select an auth mode.
+      const usesOwnerScopedRemoteAuth = isRemoteChatMode || ownerAuthenticatedDeviceMode;
       const isSymmetricRemoteMode = usesOwnerScopedRemoteAuth;
       const hasPublicSymmetricKey =
         isSymmetricRemoteMode && ownerAuthSessionId

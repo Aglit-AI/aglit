@@ -300,6 +300,31 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('routes app.localhost device browser routes to the local public api in development', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>device</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const response = await app.request(
+      'http://app.localhost:8788/devices/device-1/workspaces/workspace-123/computer?forceComputer=1',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'http://localhost:8787/devices/device-1/workspaces/workspace-123/computer?forceComputer=1'
+    );
+  });
+
   it('routes app.localhost desktop runtime requests to the local desktop api in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';

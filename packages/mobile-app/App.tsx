@@ -25,6 +25,7 @@ import {
   type PendingXOAuthRequest,
 } from './auth/mobileOAuth';
 import { MobileChatOverlayPanel } from './components/chat/MobileChatOverlayPanel';
+import { MobileRemoteSurfaceOverlay } from './components/chat/MobileRemoteSurfaceOverlay';
 import { MobileAccountSettingsDrawer } from './components/dialogs/MobileAccountSettingsDrawer';
 import { MobileAnywhereAccessDialog } from './components/dialogs/MobileAnywhereAccessDialog';
 import { MobileApprovalsDialog } from './components/dialogs/MobileApprovalsDialog';
@@ -158,6 +159,7 @@ import { useMobileProviderSettings } from './hooks/useMobileProviderSettings';
 import { useMobileRemoteAuthTransport } from './hooks/useMobileRemoteAuthTransport';
 import { useMobileRemoteDevicePickerHandlers } from './hooks/useMobileRemoteDevicePickerHandlers';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
+import { useMobileRemoteSurfaceOverlayState } from './hooks/useMobileRemoteSurfaceOverlayState';
 import { useMobileRemoteSessionDeviceActions } from './hooks/useMobileRemoteSessionDeviceActions';
 import { useMobileToolExecutors } from './hooks/useMobileToolExecutors';
 import { useMobileWebViewRecovery } from './hooks/useMobileWebViewRecovery';
@@ -220,6 +222,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type {
   ActiveChatTarget,
+  ActiveRemoteSurfaceTarget,
   AuthPayload,
   CompanyRoleRecord,
   MobileChatLandingFeedResponse,
@@ -384,6 +387,9 @@ function AppContent(): React.JSX.Element {
   const [warmingChatTarget, setWarmingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [mountedChatTarget, setMountedChatTarget] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
+  const [activeRemoteSurface, setActiveRemoteSurface] =
+    useState<ActiveRemoteSurfaceTarget | null>(null);
+  const [remoteSurfaceReady, setRemoteSurfaceReady] = useState(false);
   const [remoteAuthBootstrapReady, setRemoteAuthBootstrapReady] = useState(false);
   const [appLifecycleState, setAppLifecycleState] = useState(AppState.currentState);
   const [loadedChatTargetKey, setLoadedChatTargetKey] = useState<string | null>(null);
@@ -724,7 +730,7 @@ function AppContent(): React.JSX.Element {
   });
 
   const { handleTransientWebViewError, webViewRetryTimeoutRef } = useMobileWebViewRecovery({
-    activeChat,
+    activeChat: activeChat ?? (activeRemoteSurface as ActiveChatTarget | null),
     chatWebViewRef,
     windowWidth,
     windowHeight,
@@ -779,8 +785,10 @@ function AppContent(): React.JSX.Element {
     remoteSessionTokenRef,
     signingKeysRef,
     encryptionKeysRef,
+    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
     derivedAesKeyRef,
     activeRemoteDeviceIdRef,
+    syncRemoteSessionMapForActiveDevice,
     resetRemoteAccessCredentials,
     generateNonce,
     signRequestWithKey,
@@ -937,12 +945,11 @@ function AppContent(): React.JSX.Element {
     activeRemoteDeviceIdRef,
     resolveAgentTarget,
     rootAgentId: ROOT_AGENT_ID,
-    appendRemoteAccessDeviceId,
     remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
-    buildSignedRequest,
+    prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     refreshAccessTokenSafely,
-    decryptResponseData,
-    fetchWithRetry,
+    repairRemoteSessionAuth,
   });
   const {
     cancelPendingChatSchedule,
@@ -1008,43 +1015,21 @@ function AppContent(): React.JSX.Element {
       return false;
     }
     pendingChatTargetRef.current = null;
-    const pendingSurface = pendingTarget.surface ?? 'chat';
-    const pendingRemoteSurface =
-      pendingSurface === 'computer' || pendingSurface === 'terminal' ? pendingSurface : null;
-    const repairedWorkspaceId = pendingRemoteSurface
-      ? resolveRemoteOverlayWorkspaceId()
-      : undefined;
-    const repairedTargetBase =
-      repairedWorkspaceId &&
-      pendingRemoteSurface &&
-      typeof pendingTarget.deviceId === 'string' &&
-      pendingTarget.deviceId.trim().length > 0
-        ? {
-            ...pendingTarget,
-            workspaceId: repairedWorkspaceId,
-            urlPath: buildCanonicalRemoteWorkspaceSurfacePath({
-              deviceId: pendingTarget.deviceId.trim(),
-              workspaceId: repairedWorkspaceId,
-              surface: pendingRemoteSurface,
-            }),
-          }
-        : pendingTarget;
     const repairedDeviceId =
-      typeof repairedTargetBase.deviceId === 'string' &&
-      repairedTargetBase.deviceId.trim().length > 0
-        ? repairedTargetBase.deviceId.trim()
+      typeof pendingTarget.deviceId === 'string' && pendingTarget.deviceId.trim().length > 0
+        ? pendingTarget.deviceId.trim()
         : null;
     const repairedSessionId =
       (repairedDeviceId ? remoteSessionByDeviceRef.current[repairedDeviceId]?.sessionId : null) ??
       remoteSessionIdRef.current ??
-      repairedTargetBase.sessionId;
+      pendingTarget.sessionId;
     const repairedTarget =
-      repairedSessionId && repairedTargetBase.sessionId !== repairedSessionId
+      repairedSessionId && pendingTarget.sessionId !== repairedSessionId
         ? {
-            ...repairedTargetBase,
+            ...pendingTarget,
             sessionId: repairedSessionId,
           }
-        : repairedTargetBase;
+        : pendingTarget;
     queueActiveChat(repairedTarget);
     return true;
   }, [
@@ -1052,7 +1037,6 @@ function AppContent(): React.JSX.Element {
     queueActiveChat,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
-    resolveRemoteOverlayWorkspaceId,
   ]);
 
   const {
@@ -1215,6 +1199,48 @@ function AppContent(): React.JSX.Element {
   });
   closeChatModalRef.current = closeChatModal;
 
+  const closeRemoteSurface = useCallback(() => {
+    logAppEvent('remote_surface_closed', {
+      had_active_surface: Boolean(activeRemoteSurface),
+      surface: activeRemoteSurface?.surface,
+    });
+    setActiveRemoteSurface(null);
+    setRemoteSurfaceReady(false);
+  }, [activeRemoteSurface, logAppEvent]);
+
+  useEffect(() => {
+    if (!activeChat || !activeRemoteSurface) {
+      return;
+    }
+    setActiveRemoteSurface(null);
+    setRemoteSurfaceReady(false);
+  }, [activeChat, activeRemoteSurface]);
+
+  const {
+    remoteSurfaceSource,
+    remoteSurfaceBridgeScript,
+    remoteSurfaceTargetKey,
+    closeRemoteSurface: closeRemoteSurfaceFromHook,
+  } = useMobileRemoteSurfaceOverlayState({
+    activeRemoteSurface,
+    accessTokenVersion,
+    accessTokenRef,
+    publicSessionIdRef,
+    csrfTokenRef,
+    spoofTokenRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    clientInstanceIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    userEmail,
+    spoofEmail,
+    remoteSessionCookieResetKey,
+    buildAuthHeaders,
+    onCloseRemoteSurface: closeRemoteSurface,
+  });
+
   const { openAccountDrawer, deleteAccount } = useMobileAccountActions({
     clearAuthState,
     logAppEvent,
@@ -1228,6 +1254,7 @@ function AppContent(): React.JSX.Element {
 
   const {
     parseToolExecutionResult,
+    initializeChatSession,
     executeTaskTool,
     executeChatTool,
     executeAgentTool,
@@ -1237,6 +1264,7 @@ function AppContent(): React.JSX.Element {
     hasSession,
     remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     resolveAgentTarget,
@@ -1276,7 +1304,9 @@ function AppContent(): React.JSX.Element {
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
     desktopUnreachable: DESKTOP_UNREACHABLE,
     connectionLost: CONNECTION_LOST,
-    hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
+    hasOpenChatTarget: Boolean(
+      activeChat || warmingChatTarget || mountedChatTarget || activeRemoteSurface
+    ),
   });
 
   const { loadAgents, loadChats } = useMobileAgentsAndChats({
@@ -1448,6 +1478,7 @@ function AppContent(): React.JSX.Element {
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     loadChats,
     chatFetchLimit,
     resolveAgentTarget,
@@ -1463,6 +1494,7 @@ function AppContent(): React.JSX.Element {
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     t,
   });
 
@@ -1560,6 +1592,7 @@ function AppContent(): React.JSX.Element {
   const effectiveRemoteDevicesLoading = remoteDevicesLoading;
   const chatLandingComposerPlaceholder = useChatLandingComposerPlaceholder({
     phrases: selectedChatLandingAgentRotationExamplePhrases,
+    fallbackPhrases: selectedChatLandingAgentExamplePhrases,
     selectedAgentName: selectedChatLandingAgentName,
   });
 
@@ -1776,6 +1809,7 @@ function AppContent(): React.JSX.Element {
       clientInstanceStorageKey: CLIENT_INSTANCE_STORAGE_KEY,
       remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
       prepareRemoteSessionRequest,
+      parseRemoteJsonResponse,
       refreshAccessTokenSafely,
       repairRemoteSessionAuth,
       applyChallengeTargetFromPayload,
@@ -1844,7 +1878,9 @@ function AppContent(): React.JSX.Element {
     chatLandingDraft,
     setChatLandingSubmitting,
     setChatLandingDraft,
+    initializeChatSession,
     executeChatTool,
+    resolveSelectedWorkspaceId: resolveRemoteOverlayWorkspaceId,
     t,
     chats,
   });
@@ -2076,16 +2112,16 @@ function AppContent(): React.JSX.Element {
     <>
       <MobileChatHistoryDrawer />
       <MobileChatLandingPickerDialog
-        landscapeOnly={(renderedChatTarget?.surface ?? 'chat') === 'computer'}
+        landscapeOnly={activeRemoteSurface?.surface === 'computer'}
       />
       <MobileAccountSettingsDrawer />
       <MobileStopAllConfirmDialog />
       <MobileRemoteDevicePickerDialog
-        landscapeOnly={(renderedChatTarget?.surface ?? 'chat') === 'computer'}
+        landscapeOnly={activeRemoteSurface?.surface === 'computer'}
       />
       <MobileApprovalsDialog />
       <MobileAnywhereAccessDialog
-        landscapeOnly={(renderedChatTarget?.surface ?? 'chat') === 'computer'}
+        landscapeOnly={activeRemoteSurface?.surface === 'computer'}
       />
       <MobileInfoWebDialog />
     </>
@@ -2160,7 +2196,7 @@ function AppContent(): React.JSX.Element {
         }
         const initialSessionIdForDevice =
           remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
-        const overlayTarget: ActiveChatTarget = {
+        const overlayTarget: ActiveRemoteSurfaceTarget = {
           agentId: ROOT_AGENT_ID,
           title: surface === 'computer' ? 'Desktop' : 'Terminal',
           surface,
@@ -2175,6 +2211,13 @@ function AppContent(): React.JSX.Element {
               })
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           reloadNonce: `${surface}-${deviceId}-${Date.now()}`,
+        };
+        const queuePendingSurfaceAfterAuth = () => {
+          pendingRemoteOverlaySurfaceRef.current = {
+            surface,
+            requestedDeviceId: deviceId,
+            queuedAtMs: Date.now(),
+          };
         };
         const hasStoredSession = hasStoredRemoteSessionForDevice(
           remoteSessionByDeviceRef.current,
@@ -2203,7 +2246,6 @@ function AppContent(): React.JSX.Element {
         if (hasStoredSession || canReuseActiveSession) {
           applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
         }
-        pendingChatTargetRef.current = overlayTarget;
         if (hasStoredSession || canReuseActiveSession) {
           const reuseResult = await tryReuseServerSessionForDevice(deviceId);
           if (
@@ -2212,23 +2254,23 @@ function AppContent(): React.JSX.Element {
               reuseResult.reason === 'unauthenticated' ||
               reuseResult.reason === 'missing_session_fields')
           ) {
-            pendingChatTargetRef.current = null;
+            queuePendingSurfaceAfterAuth();
             openTwoFactorDialogForDevice(deviceId);
             return;
           }
         }
         if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
-          pendingChatTargetRef.current = null;
+          queuePendingSurfaceAfterAuth();
           openTwoFactorDialogForDevice(deviceId);
           return;
         }
         if (!hasUsableCryptoContext()) {
-          pendingChatTargetRef.current = null;
+          queuePendingSurfaceAfterAuth();
           openTwoFactorDialogForDevice(deviceId);
           return;
         }
         if (!accessTokenRef.current && hasSession) {
-          await refreshAccessTokenSafely().catch(error => {
+          void refreshAccessTokenSafely().catch(error => {
             console.warn('[remote-control] Failed to refresh access token before opening surface', {
               surface,
               deviceId,
@@ -2236,21 +2278,12 @@ function AppContent(): React.JSX.Element {
             });
           });
         }
-        if (!accessTokenRef.current && hasSession) {
-          console.warn(
-            '[remote-control] Public auth token still unavailable before opening surface',
-            {
-              surface,
-              deviceId,
-            }
-          );
-          setAuthError('Re-authenticating. Please try opening Desktop again.');
-          return;
-        }
         const finalizedSessionId =
           remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
-        pendingChatTargetRef.current = null;
-        queueActiveChat(
+        pendingRemoteOverlaySurfaceRef.current = null;
+        closeChatModal();
+        setRemoteSurfaceReady(false);
+        setActiveRemoteSurface(
           finalizedSessionId && overlayTarget.sessionId !== finalizedSessionId
             ? {
                 ...overlayTarget,
@@ -2259,7 +2292,7 @@ function AppContent(): React.JSX.Element {
             : overlayTarget
         );
       } catch (error) {
-        pendingChatTargetRef.current = null;
+        pendingRemoteOverlaySurfaceRef.current = null;
         console.warn('[remote-control] Failed to open remote overlay surface', {
           surface,
           requestedDeviceId,
@@ -2274,6 +2307,7 @@ function AppContent(): React.JSX.Element {
       activeRemoteDeviceIdRef,
       availableHomeReferences.length,
       applyRemoteSessionForDevice,
+      closeChatModal,
       encryptionKeysRef,
       effectiveRemoteDevices,
       forceNewChallengeRef,
@@ -2283,7 +2317,6 @@ function AppContent(): React.JSX.Element {
       openTwoFactorDialogForDevice,
       persistRemoteSessionMap,
       openWorkspaceComputerPicker,
-      queueActiveChat,
       refreshAccessTokenSafely,
       reconnectAttemptRef,
       reconnectTimeoutRef,
@@ -2321,6 +2354,7 @@ function AppContent(): React.JSX.Element {
     isRestoringSession,
     openRemoteOverlaySurface,
     preferredWorkspaceId,
+    remoteSessionByDevice,
     selectedWorkspaceId,
   ]);
 
@@ -2329,7 +2363,7 @@ function AppContent(): React.JSX.Element {
     rootAgentId: ROOT_AGENT_ID,
     rootAgentName: ROOT_AGENT_NAME,
     logAppEvent,
-    setActiveChat,
+    queueActiveChat,
     defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
@@ -2433,6 +2467,27 @@ function AppContent(): React.JSX.Element {
         setChatReady={setChatReady}
         webViewRetryTimeoutRef={webViewRetryTimeoutRef}
         chatTransitionStartedAtRef={chatTransitionStartedAtRef}
+        renderChatLoadingScreen={renderChatLoadingScreen}
+      />
+      <MobileRemoteSurfaceOverlay
+        activeRemoteSurface={activeRemoteSurface}
+        remoteSurfaceSource={remoteSurfaceSource}
+        remoteSurfaceReady={remoteSurfaceReady}
+        appLifecycleState={appLifecycleState}
+        styles={styles}
+        chatViewportWidth={chatViewportWidth}
+        windowHeight={windowHeight}
+        chatViewportHeight={chatViewportHeight}
+        webViewReloadKey={webViewReloadKey}
+        remoteSurfaceWebViewRef={chatWebViewRef}
+        remoteSurfaceBridgeScript={remoteSurfaceBridgeScript}
+        remoteSurfaceTargetKey={remoteSurfaceTargetKey}
+        shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
+        onCloseRemoteSurface={closeRemoteSurfaceFromHook}
+        onHandleWebViewMessage={handleWebViewMessage}
+        onHandleTransientWebViewError={handleTransientWebViewError}
+        onSetRemoteSurfaceReady={setRemoteSurfaceReady}
+        webViewRetryTimeoutRef={webViewRetryTimeoutRef}
         renderChatLoadingScreen={renderChatLoadingScreen}
       />
       {renderBiometricGate()}

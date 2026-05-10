@@ -66,21 +66,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 (function () {
   const embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
   const apply = () => {
-    // Seed the embedded remote chat with the first known session state so the
-    // page can render immediately instead of waiting on its initial getChat call.
-    try {
-      if (embeddedWorkspaceId) {
-        window.__AGLIT_ACCESS__ = {
-          ...(window.__AGLIT_ACCESS__ && typeof window.__AGLIT_ACCESS__ === 'object'
-            ? window.__AGLIT_ACCESS__
-            : {}),
-          workspaceId: embeddedWorkspaceId
-        };
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-workspace-context-error', error);
-    }
-
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
@@ -176,6 +161,15 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/api/chats/...
     try {
       window.__CHAT_MODE__ = 'user'; // Set context mode for proper API routing (user-remote vs desktop)
+      window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
+      window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access';
+      window.__REMOTE_RUNTIME__ = {
+        enabled: true,
+        workspaceId: embeddedWorkspaceId || null,
+        apiBasePath: ${JSON.stringify(remoteApiBasePath)},
+        pageBasePath: '/remote-access',
+        authReady: Boolean(${JSON.stringify(remoteSessionTokenToRestore)})
+      };
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
       window.__AGLIT_MOBILE_APP_STATE__ = ${JSON.stringify(mobileAppState)};
@@ -226,10 +220,13 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     // Signing keys are device-based - no sessionId required
     try {
       var isAndroid = ${JSON.stringify(Platform.OS === 'android')};
-      var signingKeys = ${JSON.stringify(signingKeysToRestore)};
+      var signingKeys = ${JSON.stringify(normalizedSigningKeysToRestore)};
       if (signingKeys && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
         const signingAlgorithm =
-          signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64);
+          signingKeys.algorithm ||
+          (String(signingKeys.publicKeyBase64).indexOf('MIIBIjANBgkq') === 0
+            ? 'RSA-SHA256'
+            : 'Ed25519');
         if (!isAndroid) {
           window.__AGLIT_RESTORED_SIGNING_KEYS__ = {
             ...signingKeys,
@@ -260,14 +257,15 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         } catch (error) {
           existingRemoteSessionId = window.__AGLIT_REMOTE_SESSION_ID__ || null;
         }
-        if (!existingRemoteSessionId) {
-          window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
-          window.__AGLIT_REMOTE_SESSION_ID__ = remoteSessionId;
-          try {
-            window.localStorage.setItem('aglit.remoteSession.sessionId', remoteSessionId);
-          } catch (error) {
-            // ignore storage failures
-          }
+        if (existingRemoteSessionId && existingRemoteSessionId !== remoteSessionId) {
+          console.warn('aglit-mobile-bridge-replacing-stale-session-id');
+        }
+        window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+        window.__AGLIT_REMOTE_SESSION_ID__ = remoteSessionId;
+        try {
+          window.localStorage.setItem('aglit.remoteSession.sessionId', remoteSessionId);
+        } catch (error) {
+          // ignore storage failures
         }
       }
     } catch (error) {
@@ -286,22 +284,23 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         } catch (error) {
           existingRemoteSessionToken = window.__AGLIT_REMOTE_SESSION_TOKEN__ || null;
         }
-        if (!existingRemoteSessionToken) {
-          window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
-          try {
-            window.localStorage.setItem('aglit.remoteSession.token', remoteSessionToken);
-          } catch (error) {
-            // ignore storage failures
-          }
-          document.cookie =
-            'aglit_remote_session=' +
-            encodeURIComponent(remoteSessionToken) +
-            '; path=/; SameSite=Lax';
-          document.cookie =
-            'aglit_remote_session_token=' +
-            encodeURIComponent(remoteSessionToken) +
-            '; path=/; SameSite=Lax';
+        if (existingRemoteSessionToken && existingRemoteSessionToken !== remoteSessionToken) {
+          console.warn('aglit-mobile-bridge-replacing-stale-session-token');
         }
+        window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+        try {
+          window.localStorage.setItem('aglit.remoteSession.token', remoteSessionToken);
+        } catch (error) {
+          // ignore storage failures
+        }
+        document.cookie =
+          'aglit_remote_session=' +
+          encodeURIComponent(remoteSessionToken) +
+          '; path=/; SameSite=Lax';
+        document.cookie =
+          'aglit_remote_session_token=' +
+          encodeURIComponent(remoteSessionToken) +
+          '; path=/; SameSite=Lax';
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-token-error', error);
@@ -507,8 +506,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             hasSigningBridge: typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function',
             hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__),
             workspaceId:
-              window.__AGLIT_ACCESS__ && typeof window.__AGLIT_ACCESS__.workspaceId === 'string'
-                ? window.__AGLIT_ACCESS__.workspaceId
+              window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__.workspaceId === 'string'
+                ? window.__REMOTE_RUNTIME__.workspaceId
                 : null
           })
         );

@@ -596,10 +596,12 @@ export function useMobileHomeResources(props: any) {
         });
 
         if (!response.ok) {
-          const errorPayload = await response.json().catch(() => null);
+          const errorPayload = (await parseRemoteJsonResponse(response.clone()).catch(
+            () => null
+          )) as Record<string, unknown> | null;
           const error = new Error(
-            errorPayload?.message ||
-              errorPayload?.error ||
+            (typeof errorPayload?.message === 'string' ? errorPayload.message : null) ||
+              (typeof errorPayload?.error === 'string' ? errorPayload.error : null) ||
               `Widget request failed (${response.status})`
           ) as Error & { status?: number; body?: unknown };
           error.status = response.status;

@@ -536,6 +536,72 @@ export function useMobileAuthSignIn(props: any) {
     finalizeWithAuthorizationCodeRef.current = finalizeWithAuthorizationCode;
   }, [finalizeWithAuthorizationCode, finalizeWithAuthorizationCodeRef]);
 
+  const finalizeWithGoogleAccessToken = useCallback(
+    async (accessToken: string) => {
+      const oauthRequest: Record<string, unknown> = {
+        provider: 'google',
+        accessToken,
+      };
+
+      const exchangeResponse = await fetchWithRetry(
+        resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify(oauthRequest),
+        }),
+        {
+          onRetry: async (_attempt: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] Native Google token exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete Google Sign In.');
+      }
+
+      const payload = await exchangeResponse.json();
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+      }
+
+      oauthProviderRef.current = 'google';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'google');
+      await applyAuthPayload(payload);
+
+      if (payload.sessionId && !payload.refreshToken) {
+        setHasSession(true);
+        setIsRestoringSession(false);
+      }
+
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+    },
+    [
+      accessExpiryRef,
+      applyAuthPayload,
+      buildAuthHeaders,
+      csrfTokenRef,
+      csrfTokenStorageKey,
+      fetchWithRetry,
+      oauthProviderRef,
+      oauthProviderStorageKey,
+      refreshAccessTokenSafely,
+      scheduleRefresh,
+      setAuthError,
+      setHasSession,
+      setIsRestoringSession,
+    ]
+  );
+
   const finalizeWithFacebookAuthorizationCode = useCallback(
     async (authorizationCode: string) => {
       const oauthRequest: Record<string, unknown> = {
@@ -935,6 +1001,19 @@ export function useMobileAuthSignIn(props: any) {
         console.log('[auth] Google account result', account);
         return parseGoogleSignInResult(account);
       };
+      const getNativeGoogleAccessToken = async (): Promise<string | null> => {
+        try {
+          const tokens = await (GoogleSignin as any).getTokens?.();
+          const accessToken =
+            typeof tokens?.accessToken === 'string' && tokens.accessToken.trim().length > 0
+              ? tokens.accessToken.trim()
+              : null;
+          return accessToken;
+        } catch (tokenError) {
+          console.warn('[auth] Failed to read native Google access token', tokenError);
+          return null;
+        }
+      };
 
       let signInResult: GoogleSignInResult;
       try {
@@ -964,10 +1043,13 @@ export function useMobileAuthSignIn(props: any) {
         throw cancelError;
       }
 
-      if (!signInResult.serverAuthCode) {
-        console.warn('[auth] Missing serverAuthCode on first attempt; retrying once');
+      let nativeGoogleAccessToken = await getNativeGoogleAccessToken();
+
+      if (!signInResult.serverAuthCode && !nativeGoogleAccessToken) {
+        console.warn('[auth] Missing serverAuthCode and access token on first attempt; retrying once');
         await resetGoogleSignInState();
         signInResult = await runGoogleSignIn();
+        nativeGoogleAccessToken = await getNativeGoogleAccessToken();
       }
 
       if (signInResult.isCancelled) {
@@ -978,7 +1060,7 @@ export function useMobileAuthSignIn(props: any) {
         throw cancelError;
       }
 
-      if (!signInResult.serverAuthCode) {
+      if (!signInResult.serverAuthCode && !nativeGoogleAccessToken) {
         console.warn('[auth] Missing serverAuthCode in Google sign-in response', {
           hasServerAuthCode: signInResult.hasRootServerAuthCode,
           hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
@@ -998,14 +1080,18 @@ export function useMobileAuthSignIn(props: any) {
             'Strict Android native auth parity mode: missing server auth code from native Google Sign-In on emulator.'
           );
         }
-        throw new Error('No authorization code returned from Google.');
+        throw new Error('No authorization code or Google access token returned from Google.');
       }
 
       if (signInResult.email) {
         setUserEmail(signInResult.email);
       }
 
-      await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
+      if (nativeGoogleAccessToken) {
+        await finalizeWithGoogleAccessToken(nativeGoogleAccessToken);
+      } else {
+        await finalizeWithAuthorizationCode(signInResult.serverAuthCode!);
+      }
       logAppEvent('signin_completed', { provider: 'google' });
     } catch (error: any) {
       const diagnostics = describeGoogleSignInError(error);
@@ -1111,6 +1197,7 @@ export function useMobileAuthSignIn(props: any) {
   }, [
     describeGoogleSignInError,
     finalizeWithAuthorizationCode,
+    finalizeWithGoogleAccessToken,
     googleStrictAndroidNativeAuth,
     logAppEvent,
     pendingGoogleBrowserOAuthStateRef,

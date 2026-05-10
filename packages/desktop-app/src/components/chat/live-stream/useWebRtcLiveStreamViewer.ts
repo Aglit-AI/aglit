@@ -1,7 +1,8 @@
 /* eslint-disable max-lines */
 import { useCallback, useEffect, useRef } from 'react';
 
-import { apiClient } from '../../../api/api-client';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../../../utils/remoteSurfaceScope';
@@ -15,7 +16,6 @@ import {
   requestWebRtcRetryForStream,
 } from './webRtcLiveStreamState';
 import {
-  appendScopedAgentIdToPath,
   buildWebRtcViewerTargetKey,
   startFrameFallbackForStream,
   type UseWebRtcLiveStreamViewerOptions,
@@ -125,45 +125,6 @@ export const useWebRtcLiveStreamViewer = ({
       node.textContent = JSON.stringify(viewerSteps);
     },
     [sessionId, streamId]
-  );
-  const appendScopedAgentId = useCallback(
-    (path: string): string => {
-      const scopedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-      if (!scopedAgentId) {
-        return path;
-      }
-      if (typeof window !== 'undefined') {
-        const pathname =
-          typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-        if (pathname.startsWith('/devices/')) {
-          return appendScopedAgentIdToPath(path, scopedAgentId);
-        }
-      }
-      if (!isScopedRemoteChat()) {
-        return path;
-      }
-      return appendScopedAgentIdToPath(path, scopedAgentId);
-    },
-    [agentId]
-  );
-  const buildScopedWebRtcPath = useCallback(
-    (path: string): string => {
-      const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-      if (!isScopedRemoteChat() && !canonicalRemoteDeviceSurface) {
-        return appendScopedAgentId(normalizedPath);
-      }
-
-      const runtimeApiBasePath =
-        typeof window !== 'undefined' &&
-        typeof (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ === 'string'
-          ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__.trim().replace(/\/$/, '')
-          : '';
-      const scopedPath = runtimeApiBasePath
-        ? `${runtimeApiBasePath}${normalizedPath}`
-        : normalizedPath;
-      return appendScopedAgentId(scopedPath);
-    },
-    [appendScopedAgentId, canonicalRemoteDeviceSurface]
   );
   const getLiveStreamStateEntry = useCallback(
     (streamState: Record<string, any>): Record<string, unknown> | null => {
@@ -304,12 +265,12 @@ export const useWebRtcLiveStreamViewer = ({
       // actually disappearing. Only delete the server-side signaling session when
       // explicitly requested; otherwise let TTL/heartbeat cleanup own session lifetime.
       if (shouldTerminateRemoteSession && sessionId && nextSessionId) {
-        void apiClient
-          .call({
-            method: 'DELETE',
-            path: buildScopedWebRtcPath(
-              `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`
-            ),
+        void getRuntimeAPI()
+          .requestEndpoint(RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION, {
+            input: {
+              sessionId,
+              webrtcSessionId: nextSessionId,
+            },
           })
           .catch(error => {
             console.warn(
@@ -343,7 +304,6 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcSinceRef,
       webRtcStartingRef,
       sessionId,
-      buildScopedWebRtcPath,
     ]
   );
 
@@ -549,7 +509,7 @@ export const useWebRtcLiveStreamViewer = ({
         recordViewerDebugStep('after-readiness-check');
       }
 
-      const createPath = buildScopedWebRtcPath(sessionPathBase);
+      const createPath = sessionPathBase;
       console.log('[WebRTCLiveStreamWindow] Creating WebRTC viewer session', {
         sessionId,
         streamId,
@@ -564,21 +524,24 @@ export const useWebRtcLiveStreamViewer = ({
       recordViewerDebugStep('before-create-session', {
         createPath,
       });
-      const createBody = await apiClient.call<{ sessionId?: string }>({
-        method: 'POST',
-        path: createPath,
-        body: {
-          streamId,
-          streamType,
-          ...(appId ? { appId } : {}),
-          ...(appName ? { appName } : {}),
-          ...(typeof windowName === 'string' && windowName.trim().length > 0
-            ? { windowTitle: windowName.trim() }
-            : {}),
-          ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
-          ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
-        },
-      });
+      const createBody = await getRuntimeAPI().requestEndpoint(
+        RuntimeApiEndpoint.CREATE_REMOTE_DESKTOP_WEB_RTC_SESSION,
+        {
+          input: {
+            sessionId,
+            streamId,
+            streamType,
+            ...(appId ? { appId } : {}),
+            ...(appName ? { appName } : {}),
+            ...(typeof windowName === 'string' && windowName.trim().length > 0
+              ? { windowTitle: windowName.trim() }
+              : {}),
+            ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
+            ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
+            ...(agentId?.trim() ? { agentId: agentId.trim() } : {}),
+          },
+        }
+      );
       const webrtcSessionId =
         typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
       if (!webrtcSessionId) {
@@ -879,13 +842,11 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         viewerCandidateCount += 1;
-        void apiClient
-          .call({
-            method: 'POST',
-            path: buildScopedWebRtcPath(
-              `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/ice`
-            ),
-            body: {
+        void getRuntimeAPI()
+          .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
+            input: {
+              sessionId,
+              webrtcSessionId: webRtcSessionIdRef.current,
               from: 'viewer',
               candidate: event.candidate.toJSON(),
             },
@@ -923,25 +884,27 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       const localOffer = peer.localDescription;
+      const offerSdp = localOffer?.sdp ?? offer.sdp;
+      if (!offerSdp) {
+        throw new Error('Failed to create WebRTC offer SDP');
+      }
 
       console.log('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
         sessionId,
         streamId,
         webrtcSessionId,
-        hasLocalDescription: Boolean(localOffer?.sdp ?? offer.sdp),
+        hasLocalDescription: Boolean(offerSdp),
       });
       recordViewerDebugStep('before-offer-submit', {
         webrtcSessionId,
-        hasLocalDescription: Boolean(localOffer?.sdp ?? offer.sdp),
+        hasLocalDescription: Boolean(offerSdp),
       });
-      await apiClient.call({
-        method: 'POST',
-        path: buildScopedWebRtcPath(
-          `${sessionPathBase}/${encodeURIComponent(webrtcSessionId)}/offer`
-        ),
-        body: {
+      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_OFFER, {
+        input: {
+          sessionId,
+          webrtcSessionId,
           from: 'viewer',
-          sdp: localOffer?.sdp ?? offer.sdp,
+          sdp: offerSdp,
         },
       });
       recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
@@ -1006,13 +969,18 @@ export const useWebRtcLiveStreamViewer = ({
         let shouldScheduleNextPoll = true;
         let nextPollDelayMs = WEBRTC_SIGNALING_POLL_MS;
         try {
-          const payload = await apiClient.call<{ events?: unknown[] }>({
-            method: 'GET',
-            path: buildScopedWebRtcPath(
-              `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`
-            ),
-            skipCache: true,
-          });
+          const payload = await getRuntimeAPI().requestEndpoint(
+            RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS,
+            {
+              input: {
+                sessionId,
+                webrtcSessionId: webRtcSessionIdRef.current,
+                role: 'viewer',
+                since: webRtcSinceRef.current,
+              },
+              cache: 'no-store',
+            }
+          );
           consecutivePollFailures = 0;
           const events = Array.isArray(payload?.events) ? payload.events : [];
           for (const signalEvent of events) {
@@ -1211,7 +1179,6 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer,
     streamId,
     streamType,
-    buildScopedWebRtcPath,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,

@@ -30,6 +30,7 @@ export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
 export const PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER = 'x-aglit-user-email';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 export const AUTH_ROUTE = '/auth';
+const LEGACY_CHAT_AUTH_ROUTE = '/chats/auth';
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
@@ -242,14 +243,17 @@ const normalizeSurfaceRoutePath = (value: string | null | undefined): string => 
   return normalized || '/';
 };
 
-export const isRemoteAccessAuthPath = (value: string | null | undefined): boolean =>
-  normalizeSurfaceRoutePath(value) === AUTH_ROUTE;
+export const isRemoteAccessAuthPath = (value: string | null | undefined): boolean => {
+  const normalized = normalizeSurfaceRoutePath(value);
+  return normalized === AUTH_ROUTE || normalized === LEGACY_CHAT_AUTH_ROUTE;
+};
 
 const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/agents',
   '/chats',
   '/chats/active',
   AUTH_ROUTE,
+  LEGACY_CHAT_AUTH_ROUTE,
 ]);
 
 export const isRemoteAccessAgentOptionalPath = (value: string | null | undefined): boolean =>
@@ -1520,6 +1524,33 @@ export const resolvePublicRouteAuthState = async (
       };
     }
 
+    const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
+      req,
+      res,
+      resolvedAgentId,
+      host,
+      referenceAccess
+    );
+    if (
+      restoredLoginSession &&
+      isAllowedEmailForPatterns(restoredLoginSession.authenticatedEmail, allowedEmailPatterns)
+    ) {
+      clearRequestApiKey(req);
+      writeResolvedDeviceId(req, expectedDeviceId ?? null);
+      req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] =
+        restoredLoginSession.authenticatedEmail;
+      return {
+        authenticated: true,
+        authMode: 'email',
+        apiKey: null,
+        authenticatedEmail: restoredLoginSession.authenticatedEmail,
+        sessionId: restoredLoginSession.sessionId,
+        aglitAccess: referenceAccess,
+        requiresApiKey: false,
+        requiresEmail: false,
+      };
+    }
+
     return {
       authenticated: false,
       authMode: 'email',
@@ -1681,11 +1712,11 @@ const createPublicRouteAuthSession = async (
   req: RemoteAccessRequest,
   res: Response,
   chatConfig: RemoteAccessChatConfig | null | undefined,
-  body?: PublicAuthRequestBody
+  body: PublicAuthRequestBody | undefined,
+  resolvedAgentId: string
 ): Promise<void> => {
   const host = req.get('Host') ?? undefined;
   const isRemoteScopedRequest = isRemoteScopedAuthRequest(req, body ?? null);
-  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
   if (isRemoteScopedRequest) {
     RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
@@ -1708,14 +1739,47 @@ const createPublicRouteAuthSession = async (
       trustedOAuthEmail &&
       isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
     ) {
+      if (!isRemoteScopedRequest) {
+        const created = getRemoteAccessService().createPublicChatEmailSession(
+          resolvedAgentId,
+          trustedOAuthEmail,
+          { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
+        );
+        RemoteAccessAssetsServer.setPublicChatSessionCookie(res, created.sessionId, host);
+        res.status(201).json({
+          authenticated: true,
+          authMode,
+          requiresApiKey: false,
+          requiresEmail: false,
+          authenticatedEmail: trustedOAuthEmail,
+          sessionId: created.sessionId,
+          expiresAt: created.expiresAt,
+          aglitAccess: referenceAccess,
+        });
+        return;
+      }
+
+      const encryptionPublicKey =
+        typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
+      if (!encryptionPublicKey) {
+        res.status(400).json({
+          authenticated: false,
+          error: 'encryption_public_key_required',
+          message: 'Encryption public key is required.',
+          authMode,
+          requiresEmail: true,
+        });
+        return;
+      }
+
       const remoteSessionBootstrap = await resolveWorkspaceRemoteSessionBootstrap(
         req,
         res,
         trustedOAuthEmail,
         body,
         {
-          createIfMissing: isRemoteScopedRequest,
-          forceNewSession: typeof body?.encryptionPublicKey === 'string',
+          createIfMissing: true,
+          forceNewSession: true,
         }
       );
       if (isRemoteScopedRequest && !remoteSessionBootstrap) {
@@ -1798,17 +1862,50 @@ const createPublicRouteAuthSession = async (
       return;
     }
 
+    if (!isRemoteScopedRequest) {
+      const created = getRemoteAccessService().createPublicChatEmailSession(
+        resolvedAgentId,
+        normalizedEmail,
+        { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
+      );
+      RemoteAccessAssetsServer.setPublicChatSessionCookie(res, created.sessionId, host);
+      res.status(201).json({
+        authenticated: true,
+        authMode,
+        requiresApiKey: false,
+        requiresEmail: false,
+        authenticatedEmail: normalizedEmail,
+        sessionId: created.sessionId,
+        expiresAt: created.expiresAt,
+        aglitAccess: referenceAccess,
+      });
+      return;
+    }
+
+    const encryptionPublicKey =
+      typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
+    if (!encryptionPublicKey) {
+      res.status(400).json({
+        authenticated: false,
+        error: 'encryption_public_key_required',
+        message: 'Encryption public key is required.',
+        authMode,
+        requiresEmail: true,
+      });
+      return;
+    }
+
     const remoteSessionBootstrap = await resolveWorkspaceRemoteSessionBootstrap(
       req,
       res,
       normalizedEmail,
       body,
       {
-        createIfMissing: isRemoteScopedRequest,
-        forceNewSession: typeof body?.encryptionPublicKey === 'string',
+        createIfMissing: true,
+        forceNewSession: true,
       }
     );
-    if (isRemoteScopedRequest && !remoteSessionBootstrap) {
+    if (!remoteSessionBootstrap) {
       throw new Error('Remote-scoped authentication requires a remote session bootstrap.');
     }
 
@@ -1851,7 +1948,7 @@ export const handleCreatePublicRouteAuthSession = async (
       return;
     }
     const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
-    await createPublicRouteAuthSession(req, res, chatConfig, body);
+    await createPublicRouteAuthSession(req, res, chatConfig, body, agentId);
   } catch (error) {
     console.error('❌ [RemoteAccessAuth] Failed to create session:', error);
     res.status(500).json({

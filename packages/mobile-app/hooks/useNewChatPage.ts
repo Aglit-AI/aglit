@@ -16,6 +16,7 @@ import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 import { useMobileChatLandingBackgroundSelection } from './useMobileChatLandingBackgroundSelection';
 import { useMobileChatLandingMediaAssets } from './useMobileChatLandingMediaAssets';
 import { useMobileChatLandingPickerEffects } from './useMobileChatLandingPickerEffects';
+import type { MobileToolExecutor } from './useMobileToolExecutors';
 
 type TaskRecord = {
   id: string;
@@ -271,10 +272,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
   const setChatLandingPersonalizeDialogOpen = props.setChatLandingPersonalizeDialogOpen as (
     value: boolean
   ) => void;
-  const executeTaskTool = props.executeTaskTool as (
-    args: Record<string, unknown>,
-    reason: string
-  ) => Promise<Record<string, unknown>>;
+  const executeTaskTool = props.executeTaskTool as MobileToolExecutor<'p1_task'>;
   const hasLoadedChatLandingWorkspacePreferenceRef =
     props.hasLoadedChatLandingWorkspacePreferenceRef as { current: boolean };
   const chatLandingAglitOptions = (props.chatLandingAglitOptions as unknown[]) ?? [];

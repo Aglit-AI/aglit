@@ -85,6 +85,16 @@ components:
       format: uuid
       description: Chat session identifier
 
+    RemoteDesktopWebRtcInputPayload:
+      type: object
+      additionalProperties: true
+      description: Raw remote desktop input event payload forwarded to the active WebRTC host.
+
+    RemoteDesktopWebRtcIceCandidate:
+      type: object
+      additionalProperties: true
+      description: Serialized RTCIceCandidate payload.
+
     Error:
       type: object
       properties:
@@ -698,6 +708,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1125,6 +1140,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1183,6 +1203,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1266,6 +1291,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1306,6 +1336,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1367,6 +1402,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1376,6 +1416,19 @@ paths:
               properties:
                 streamId:
                   type: string
+                streamType:
+                  type: string
+                  enum: [desktop, app, browser]
+                appId:
+                  type: string
+                appName:
+                  type: string
+                windowId:
+                  type: string
+                windowTitle:
+                  type: string
+                displayId:
+                  type: integer
               required: [streamId]
       responses:
         '200':
@@ -1418,12 +1471,17 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
+              $ref: '#/components/schemas/RemoteDesktopWebRtcInputPayload'
       responses:
         '200':
           description: WebRTC input accepted
@@ -1531,6 +1589,7 @@ paths:
               properties:
                 candidate:
                   description: ICE candidate object or null end-of-candidates marker
+                  $ref: '#/components/schemas/RemoteDesktopWebRtcIceCandidate'
                 from:
                   type: string
                   enum: [viewer, host]

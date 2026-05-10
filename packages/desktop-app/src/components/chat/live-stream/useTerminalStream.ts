@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
 import {
   getApiUrl,
   getRemoteDeviceId,
@@ -13,7 +15,7 @@ import {
   isRemoteChatPagePath,
   isRemoteUserChat,
 } from '../../../config/api';
-import { apiClient } from '../../../api/api-client';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import {
   decryptPayload,
@@ -523,11 +525,10 @@ export function useTerminalStream({
         return;
       }
 
-      void apiClient
-        .call({
-          method: 'POST',
-          path: `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/input`,
-          body: {
+      void runtimeAPI
+        .requestEndpoint(RuntimeApiEndpoint.SEND_TERMINAL_INPUT_PUBLIC, {
+          input: {
+            windowId: resolvedTerminalSessionId,
             input: data,
             ...(sessionId?.trim() ? { sessionId: sessionId.trim() } : {}),
           },
@@ -545,17 +546,20 @@ export function useTerminalStream({
         return;
       }
 
-      void apiClient
-        .call({
-          method: 'POST',
-          path: `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/resize`,
-          body: dimensions,
+      void runtimeAPI
+        .requestEndpoint(RuntimeApiEndpoint.RESIZE_TERMINAL_SESSION_PUBLIC, {
+          input: {
+            windowId: resolvedTerminalSessionId,
+            cols: dimensions.cols,
+            rows: dimensions.rows,
+            ...(sessionId?.trim() ? { sessionId: sessionId.trim() } : {}),
+          },
         })
         .catch((error: unknown) => {
           console.warn('[TerminalStream] Failed to resize terminal:', error);
         });
     },
-    [resolvedTerminalSessionId]
+    [resolvedTerminalSessionId, sessionId]
   );
 
   // Map new status to old status type for compatibility

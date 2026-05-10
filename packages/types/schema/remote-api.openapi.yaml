@@ -133,6 +133,10 @@ components:
       $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
     SessionId:
       $ref: runtime-api.openapi.yaml#/components/schemas/SessionId
+    RemoteDesktopWebRtcInputPayload:
+      $ref: runtime-api.openapi.yaml#/components/schemas/RemoteDesktopWebRtcInputPayload
+    RemoteDesktopWebRtcIceCandidate:
+      $ref: runtime-api.openapi.yaml#/components/schemas/RemoteDesktopWebRtcIceCandidate
     Error:
       $ref: runtime-api.openapi.yaml#/components/schemas/Error
     InitSessionRequest:
@@ -1205,12 +1209,24 @@ paths:
             schema:
               type: object
               properties:
+                query:
+                  type: string
+                  description: User message sent to the provider stream
+                message:
+                  type: string
+                  description: User message sent to the provider stream
                 sessionId:
                   type: string
                   description: The chat session ID
                 voiceMode:
                   type: boolean
                   description: Whether the session is running in voice mode
+                attachments:
+                  type: array
+                  description: Optional message attachments
+                  items:
+                    type: object
+                    additionalProperties: true
       responses:
         "200":
           description: SSE stream
@@ -1588,6 +1604,11 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -1645,6 +1666,11 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -1888,6 +1914,11 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -1897,6 +1928,22 @@ paths:
               properties:
                 streamId:
                   type: string
+                streamType:
+                  type: string
+                  enum:
+                    - desktop
+                    - app
+                    - browser
+                appId:
+                  type: string
+                appName:
+                  type: string
+                windowId:
+                  type: string
+                windowTitle:
+                  type: string
+                displayId:
+                  type: integer
               required:
                 - streamId
       responses:
@@ -1945,12 +1992,17 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
+              $ref: "#/components/schemas/RemoteDesktopWebRtcInputPayload"
       responses:
         "200":
           description: WebRTC input accepted
@@ -2070,6 +2122,7 @@ paths:
               properties:
                 candidate:
                   description: ICE candidate object or null end-of-candidates marker
+                  $ref: "#/components/schemas/RemoteDesktopWebRtcIceCandidate"
                 from:
                   type: string
                   enum:
@@ -2272,6 +2325,8 @@ paths:
               properties:
                 input:
                   type: string
+                sessionId:
+                  type: string
               required:
                 - input
       responses:
@@ -2302,6 +2357,8 @@ paths:
                   type: integer
                 rows:
                   type: integer
+                sessionId:
+                  type: string
               required:
                 - cols
                 - rows

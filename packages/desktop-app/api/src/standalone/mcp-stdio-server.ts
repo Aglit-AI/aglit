@@ -622,6 +622,7 @@ async function getAgentConfig() {
       agentId: sdkAgentId,
       timeoutMs: SDK_TOOL_TIMEOUT_MS,
       request: {
+        method: 'tools/call',
         params: {
           name: 'p1_agent',
           arguments: {
@@ -1058,6 +1059,7 @@ function setupMCPHandlers(server: Server) {
           request: {
             jsonrpc: '2.0',
             id: '1',
+            method: 'tools/call',
             params: {
               name: toolId,
               arguments: {

@@ -2,19 +2,21 @@ import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import {
+  getRemoteDeviceId,
   getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
+  getRemoteWorkspaceIdFromLocation,
   isRemoteUserChat,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import {
+  authenticateRemoteSurface,
+  checkRemoteSurfaceAuth,
+} from '../utils/remoteSurfaceAuthApi';
 import {
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
@@ -31,6 +33,9 @@ interface TwoFactorChallengePayload {
 }
 
 const TWO_FACTOR_CODE_LENGTH = 6;
+
+const authPayloadString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
 const mapPlatformLabel = (platform: string): string | null => {
   const value = platform.toLowerCase();
@@ -160,21 +165,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       }
 
       try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...getRemoteUserAuthHeaders(),
-          'X-Requested-With': 'XMLHttpRequest',
-        };
-
-        const clientInstanceId = clientInstanceIdRef.current;
-        if (clientInstanceId) {
-          headers['X-Aglit-Client-Instance'] = clientInstanceId;
-        }
-
-        const existingToken = getRemoteSessionToken();
-        if (existingToken) {
-          headers['X-Aglit-Remote-Session'] = existingToken;
-        }
+        const headers: Record<string, string> = {};
 
         if (isRemoteUserChat()) {
           try {
@@ -191,24 +182,15 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           }
         }
 
-        const response = await requestRuntimeApi({
-          baseUrl: window.location.origin,
-          endpoint: RuntimeApiEndpoint.CHECK_AUTH,
-          params: {},
-          query: buildRemoteWorkspaceAuthQuery({}),
-          context: 'remote',
+        const workspaceId = getRemoteWorkspaceIdFromLocation();
+        const deviceId = getRemoteDeviceId();
+        const { ok, payload } = await checkRemoteSurfaceAuth({
+          workspaceId,
+          deviceId,
           headers,
-          credentials: 'include',
         });
 
-        let payload: any = null;
-        try {
-          payload = await response.json();
-        } catch {
-          payload = null;
-        }
-
-        if (response.ok && payload?.authenticated) {
+        if (ok && payload?.authenticated) {
           // Already authenticated - redirect or notify
           setIsComplete(true);
           const serverPublicKey =
@@ -223,8 +205,8 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           }
           if (onComplete) {
             onComplete({
-              sessionToken: payload.sessionToken || '',
-              sessionId: payload.sessionId || '',
+              sessionToken: authPayloadString(payload.sessionToken) ?? '',
+              sessionId: authPayloadString(payload.sessionId) ?? '',
             });
           }
           postToMobile({
@@ -391,22 +373,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           return;
         }
 
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...getRemoteUserAuthHeaders(),
-          'X-Requested-With': 'XMLHttpRequest',
-        };
-
         const clientInstanceId = clientInstanceIdRef.current;
-        if (clientInstanceId) {
-          headers['X-Aglit-Client-Instance'] = clientInstanceId;
-        }
-        headers['X-Aglit-Device-Label'] = resolvedLabel;
-
-        const existingToken = getRemoteSessionToken();
-        if (existingToken) {
-          headers['X-Aglit-Remote-Session'] = existingToken;
-        }
 
         // Use external public key if provided, otherwise use generated key
         const signingPublicKey = useExternalKey
@@ -422,25 +389,25 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           signingKeyAlgorithm: useExternalKey ? undefined : generatedKeyPair?.algorithm,
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
-
-        const response = await requestRuntimeApi({
-          baseUrl: window.location.origin,
-          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
-          params: {},
-          context: 'remote',
-          headers,
-          body: requestBody,
-          credentials: 'include',
-        });
-
-        let payload: any = null;
-        try {
-          payload = await response.json();
-        } catch {
-          payload = null;
+        const workspaceId = getRemoteWorkspaceIdFromLocation();
+        const deviceId = getRemoteDeviceId();
+        if (workspaceId) {
+          requestBody.workspaceId = workspaceId;
+        }
+        if (deviceId) {
+          requestBody.deviceId = deviceId;
         }
 
-        if (response.ok && payload?.authenticated) {
+        const { ok, payload } = await authenticateRemoteSurface({
+          workspaceId,
+          deviceId,
+          headers: {
+            'X-Aglit-Device-Label': resolvedLabel,
+          },
+          body: requestBody,
+        });
+
+        if (ok && payload?.authenticated) {
           const sessionToken =
             typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0
               ? payload.sessionToken.trim()
@@ -528,17 +495,18 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         }
 
         const reason = payload?.reason ?? null;
+        const errorMessage = authPayloadString(payload?.message);
         if (reason === 'invalid_code') {
-          setTwoFactorError(payload?.message ?? t('security.twoFactor.invalidCode'));
+          setTwoFactorError(errorMessage ?? t('security.twoFactor.invalidCode'));
         } else if (
           reason === 'challenge_expired' ||
           reason === 'challenge_not_found' ||
           reason === 'challenge_revoked'
         ) {
-          setTwoFactorError(payload?.message ?? t('security.twoFactor.codeExpired'));
+          setTwoFactorError(errorMessage ?? t('security.twoFactor.codeExpired'));
           void runSessionValidation({ silent: true });
         } else {
-          setTwoFactorError(payload?.message ?? t('security.twoFactor.verificationFailed'));
+          setTwoFactorError(errorMessage ?? t('security.twoFactor.verificationFailed'));
         }
       } catch (error) {
         console.error('Failed to verify two-factor code:', error);

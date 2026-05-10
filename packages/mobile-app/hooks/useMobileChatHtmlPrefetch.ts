@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
-import { REMOTE_SURFACE_HOST_URL } from '../config/mobileRuntimeConfig';
+import type { ChatModeParam } from '@aglit-ai/types';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
+import { buildMobileRemoteChatUrl } from '../lib/mobileRemoteRoutes';
 
 type CachedChatHtmlEntry = {
   html: string;
@@ -22,15 +22,6 @@ export const getCachedChatHtmlBySession = (
   return latestChatHtmlBySession.get(sessionId.trim()) ?? null;
 };
 
-type ChatPathOptions = {
-  sessionId?: string | null;
-  workspaceId?: string | null;
-  context?: string | null;
-  examplePhraseFilter?: string | string[] | null;
-  mode?: ChatModeParam | null;
-  deviceId?: string | null;
-};
-
 const resolveTargetDeviceId = (
   target: {
     deviceId?: string | null;
@@ -43,57 +34,6 @@ const resolveTargetDeviceId = (
   return typeof fallbackDeviceId === 'string' && fallbackDeviceId.trim().length > 0
     ? fallbackDeviceId.trim()
     : null;
-};
-
-const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
-  if (!sessionIdOrOptions) {
-    return {};
-  }
-  if (typeof sessionIdOrOptions === 'string') {
-    return { sessionId: sessionIdOrOptions };
-  }
-  return sessionIdOrOptions;
-};
-
-const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
-  const { context, examplePhraseFilter, mode } = options;
-  if (typeof context === 'string' && context.trim().length > 0) {
-    params.set('context', context.trim());
-  }
-  if (isValidChatModeParam(mode)) {
-    params.set('mode', mode);
-  }
-  if (!examplePhraseFilter) {
-    return;
-  }
-  const filters = Array.isArray(examplePhraseFilter) ? examplePhraseFilter : [examplePhraseFilter];
-  filters
-    .map(filter => (typeof filter === 'string' ? filter.trim() : ''))
-    .filter(Boolean)
-    .forEach(filter => params.append('examplePhraseFilter', filter));
-};
-
-const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | ChatPathOptions) => {
-  const params = new URLSearchParams();
-  const { agentId: baseAgentId } = parseCompositeAgentId(agentId);
-  params.set('agentId', baseAgentId);
-  const options = normalizeChatOptions(sessionIdOrOptions);
-  if (options.sessionId && options.sessionId.trim().length > 0) {
-    params.set('sessionId', options.sessionId.trim());
-  }
-  if (typeof options.deviceId === 'string' && options.deviceId.trim().length > 0) {
-    params.set('deviceId', options.deviceId.trim());
-  }
-  if (typeof options.workspaceId === 'string' && options.workspaceId.trim().length > 0) {
-    params.set('workspaceId', options.workspaceId.trim());
-  }
-  appendContextParams(params, options);
-  params.set('client', 'mobile');
-  return `/remote-access?${params.toString()}`;
-};
-
-const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
-  return `${REMOTE_SURFACE_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
 };
 
 const buildChatTargetCacheKey = (
@@ -128,44 +68,6 @@ const buildChatTargetCacheKey = (
   });
 };
 
-const buildRemoteSurfaceUrl = (
-  target: {
-    surface?: 'chat' | 'computer' | 'terminal';
-    urlPath?: string | null;
-    deviceId?: string | null;
-    workspaceId?: string | null;
-  },
-  fallbackDeviceId: string | null
-): string | null => {
-  const surface = target.surface ?? 'chat';
-  if (surface === 'chat') {
-    return null;
-  }
-  const basePath =
-    typeof target.urlPath === 'string' && target.urlPath.trim().length > 0
-      ? target.urlPath.trim()
-      : null;
-  if (!basePath) {
-    return null;
-  }
-  const url = new URL(basePath, REMOTE_SURFACE_HOST_URL);
-  if (!url.searchParams.has('client')) {
-    url.searchParams.set('client', 'mobile');
-  }
-  const resolvedDeviceId = resolveTargetDeviceId(target, fallbackDeviceId);
-  if (resolvedDeviceId && !url.searchParams.has('deviceId')) {
-    url.searchParams.set('deviceId', resolvedDeviceId);
-  }
-  if (
-    typeof target.workspaceId === 'string' &&
-    target.workspaceId.trim().length > 0 &&
-    !url.searchParams.has('workspaceId')
-  ) {
-    url.searchParams.set('workspaceId', target.workspaceId.trim());
-  }
-  return url.toString();
-};
-
 const buildTargetUrl = (
   target: {
     agentId: string;
@@ -180,10 +82,7 @@ const buildTargetUrl = (
   },
   fallbackDeviceId: string | null
 ): string | null => {
-  if ((target.surface ?? 'chat') !== 'chat') {
-    return buildRemoteSurfaceUrl(target, fallbackDeviceId);
-  }
-  return buildChatUrl(target.agentId, {
+  return buildMobileRemoteChatUrl(target.agentId, {
     sessionId: target.sessionId,
     workspaceId: target.workspaceId,
     context: target.context,
@@ -232,6 +131,9 @@ export function useMobileChatHtmlPrefetch(props: any) {
   const prefetchChatHtml = useCallback(
     async (target: any | null) => {
       if (!target || !hasSession) {
+        return;
+      }
+      if ((target.surface ?? 'chat') !== 'chat') {
         return;
       }
 

@@ -9,6 +9,7 @@ import {
   withRemoteSessionDecryptionSync,
 } from '@aglit-ai/public-api-client';
 import * as ExpoCrypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
 import { useCallback } from 'react';
 
 export function useMobileRemoteAuthTransport(props: any) {
@@ -22,8 +23,10 @@ export function useMobileRemoteAuthTransport(props: any) {
     remoteSessionTokenRef,
     signingKeysRef,
     encryptionKeysRef,
+    encryptionKeysStorageKey,
     derivedAesKeyRef,
     activeRemoteDeviceIdRef,
+    syncRemoteSessionMapForActiveDevice,
     resetRemoteAccessCredentials,
     generateNonce,
     signRequestWithKey,
@@ -207,12 +210,10 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
 
       try {
-        const aesKey =
-          derivedAesKeyRef.current ??
-          deriveRemoteSessionAesKeyFromEcdh({
-            privateKeyBase64: encKeys.privateKeyBase64,
-            serverPublicKeyBase64: encKeys.serverPublicKeyBase64,
-          });
+        const aesKey = deriveRemoteSessionAesKeyFromEcdh({
+          privateKeyBase64: encKeys.privateKeyBase64,
+          serverPublicKeyBase64: encKeys.serverPublicKeyBase64,
+        });
         derivedAesKeyRef.current = aesKey;
         return encryptRemoteSessionPayload(body, aesKey, ExpoCrypto.getRandomBytes);
       } catch (error) {
@@ -221,6 +222,55 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
     },
     [derivedAesKeyRef, encryptionKeysRef]
+  );
+
+  const applyServerEncryptionPublicKey = useCallback(
+    (serverPublicKeyBase64: string | null | undefined): boolean => {
+      const normalizedServerKey =
+        typeof serverPublicKeyBase64 === 'string' && serverPublicKeyBase64.trim().length > 0
+          ? serverPublicKeyBase64.trim()
+          : null;
+      if (!normalizedServerKey) {
+        return false;
+      }
+
+      const currentEncryptionKeys = encryptionKeysRef.current;
+      if (!currentEncryptionKeys?.privateKeyBase64) {
+        return false;
+      }
+
+      const nextEncryptionKeys = {
+        ...currentEncryptionKeys,
+        serverPublicKeyBase64: normalizedServerKey,
+      };
+      encryptionKeysRef.current = nextEncryptionKeys;
+      try {
+        derivedAesKeyRef.current = deriveRemoteSessionAesKeyFromEcdh({
+          privateKeyBase64: currentEncryptionKeys.privateKeyBase64,
+          serverPublicKeyBase64: normalizedServerKey,
+        });
+      } catch (error) {
+        derivedAesKeyRef.current = null;
+        console.warn('[remote-auth] Failed to derive AES key from server header:', error);
+      }
+
+      if (typeof encryptionKeysStorageKey === 'string' && encryptionKeysStorageKey.length > 0) {
+        void SecureStore.setItemAsync(
+          encryptionKeysStorageKey,
+          JSON.stringify(nextEncryptionKeys)
+        ).catch(error =>
+          console.warn('[remote-auth] Failed to persist server encryption key:', error)
+        );
+      }
+      syncRemoteSessionMapForActiveDevice?.(undefined, undefined, normalizedServerKey);
+      return true;
+    },
+    [
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      encryptionKeysStorageKey,
+      syncRemoteSessionMapForActiveDevice,
+    ]
   );
 
   const decryptResponseData = useCallback(
@@ -261,6 +311,24 @@ export function useMobileRemoteAuthTransport(props: any) {
           message: 'Encryption key missing for this device. Approve the device again.',
         }) as T;
       } catch (err) {
+        const encryptionKeys = encryptionKeysRef.current;
+        if (encryptionKeys?.privateKeyBase64 && encryptionKeys?.serverPublicKeyBase64) {
+          try {
+            const freshAesKey = deriveRemoteSessionAesKeyFromEcdh({
+              privateKeyBase64: encryptionKeys.privateKeyBase64,
+              serverPublicKeyBase64: encryptionKeys.serverPublicKeyBase64,
+            });
+            derivedAesKeyRef.current = freshAesKey;
+            return withRemoteSessionDecryptionSync({
+              payload: data,
+              decrypt: (payload: unknown) => decryptPayload(freshAesKey, payload),
+              source: 'mobile-remote-auth-transport',
+              message: 'Encryption key missing for this device. Approve the device again.',
+            }) as T;
+          } catch {
+            // Fall through to the normal remote-session repair path below.
+          }
+        }
         console.error('[decryptResponseData] Decryption failed - keys may be out of sync:', err);
         throw handleRemoteSessionEncryptionFailure(
           new Error(
@@ -275,6 +343,8 @@ export function useMobileRemoteAuthTransport(props: any) {
 
   const parseRemoteJsonResponse = useCallback(
     async <T>(response: Response): Promise<T> => {
+      applyServerEncryptionPublicKey(response.headers.get('x-aglit-server-encryption-key'));
+
       const contentType = response.headers.get('content-type') || '';
       if (contentType.toLowerCase().includes('text/html')) {
         throw handleRemoteSessionEncryptionFailure(
@@ -309,7 +379,7 @@ export function useMobileRemoteAuthTransport(props: any) {
 
       return decryptResponseData<T>(parsed);
     },
-    [decryptResponseData, handleRemoteSessionEncryptionFailure]
+    [applyServerEncryptionPublicKey, decryptResponseData, handleRemoteSessionEncryptionFailure]
   );
 
   const ensurePreviewAesKey = useCallback((): Uint8Array | null => {
@@ -421,7 +491,7 @@ export function useMobileRemoteAuthTransport(props: any) {
             generateNonce,
             signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
               signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
-            getCachedAesKey: () => derivedAesKeyRef.current,
+            getCachedAesKey: () => null,
             setCachedAesKey: key => {
               derivedAesKeyRef.current = key;
             },

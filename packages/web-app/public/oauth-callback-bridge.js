@@ -1,5 +1,5 @@
 (function () {
-  const LOCAL_APP_HOSTNAME = 'app.localhost';
+  const LOCAL_APP_HOSTNAME = 'localhost';
   const LOCAL_APP_HOST_PORT = '8788';
   const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 

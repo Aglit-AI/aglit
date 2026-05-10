@@ -21,11 +21,12 @@ const buildTryPhraseLabel = (
 
 type UseChatLandingComposerPlaceholderProps = {
   phrases: string[];
+  fallbackPhrases?: string[];
   selectedAgentName: string;
 };
 
 export function useChatLandingComposerPlaceholder(props: UseChatLandingComposerPlaceholderProps) {
-  const { phrases, selectedAgentName } = props;
+  const { phrases, fallbackPhrases = [], selectedAgentName } = props;
   const rotatingPhrase = useIntervalRotation(phrases, EXAMPLE_PHRASE_ROTATION_INTERVAL_MS);
 
   return useMemo(() => {
@@ -36,6 +37,16 @@ export function useChatLandingComposerPlaceholder(props: UseChatLandingComposerP
         MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS
       );
     }
+    const firstFallbackPhrase = fallbackPhrases.find(
+      phrase => typeof phrase === 'string' && phrase.trim().length > 0
+    );
+    if (firstFallbackPhrase) {
+      return buildTryPhraseLabel(
+        'Try asking',
+        firstFallbackPhrase,
+        MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS
+      );
+    }
     return `Message ${selectedAgentName}`;
-  }, [rotatingPhrase, selectedAgentName]);
+  }, [fallbackPhrases, rotatingPhrase, selectedAgentName]);
 }

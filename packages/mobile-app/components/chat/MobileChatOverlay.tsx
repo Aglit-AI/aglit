@@ -1,9 +1,5 @@
-import { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-
-import { OrientationLockModule } from '../../config/mobileAppConstants';
-import { MobileAppModal } from '../common/MobileAppModal';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -36,35 +32,11 @@ export function MobileChatOverlay(props: any) {
 
   const isVisible = Boolean(activeChat);
   const shouldMountChatWebView = appLifecycleState !== 'background';
-  const isRemoteControlSurface = (renderedChatTarget.surface ?? 'chat') !== 'chat';
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  const shouldShowNativeChatLoading =
-    isVisible && !isRemoteControlSurface && !chatReady && !chatSource?.html;
+  const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource?.html;
   const overlayContentHeight = chatViewportHeight;
-  const isComputerSurface = (renderedChatTarget.surface ?? 'chat') === 'computer';
-
-  useEffect(() => {
-    const orientationLockModule = OrientationLockModule;
-    if (
-      !orientationLockModule ||
-      typeof orientationLockModule.lockLandscape !== 'function' ||
-      typeof orientationLockModule.unlockAll !== 'function'
-    ) {
-      return;
-    }
-    if (!isVisible || !isComputerSurface) {
-      void orientationLockModule.unlockAll().catch(() => {});
-      return;
-    }
-
-    void orientationLockModule.lockLandscape().catch(() => {});
-
-    return () => {
-      void orientationLockModule.unlockAll().catch(() => {});
-    };
-  }, [isComputerSurface, isVisible]);
 
   const overlay = (
     <View
@@ -163,12 +135,10 @@ export function MobileChatOverlay(props: any) {
                 onHandleTransientWebViewError(
                   nativeEvent?.code ? Number(nativeEvent.code) : undefined
                 );
-                if (renderedChatTargetKey && !isRemoteControlSurface) {
+                if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
-                if (!isRemoteControlSurface) {
-                  onSetChatReady(true);
-                }
+                onSetChatReady(true);
               }}
               onHttpError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -177,20 +147,7 @@ export function MobileChatOverlay(props: any) {
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
-                if (!isRemoteControlSurface) {
-                  onSetChatReady(true);
-                }
-              }}
-              onLoadProgress={syntheticEvent => {
-                const { nativeEvent } = syntheticEvent;
-                if (
-                  isRemoteControlSurface &&
-                  nativeEvent.progress >= 0.15 &&
-                  nativeEvent.url &&
-                  !nativeEvent.url.startsWith('about:blank')
-                ) {
-                  onSetChatReady(true);
-                }
+                onSetChatReady(true);
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -203,10 +160,10 @@ export function MobileChatOverlay(props: any) {
                   renderedChatTargetKey &&
                   typeof nativeEvent.url === 'string' &&
                   nativeEvent.url.length > 0 &&
-                  (!nativeEvent.url.startsWith('about:blank') || isRemoteControlSurface)
+                  !nativeEvent.url.startsWith('about:blank')
                 ) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
-                  if (!hasInitialSessionSnapshot || isRemoteControlSurface) {
+                  if (!hasInitialSessionSnapshot) {
                     onSetChatReady(true);
                   }
                 }
@@ -220,20 +177,6 @@ export function MobileChatOverlay(props: any) {
       </View>
     </View>
   );
-
-  if (isVisible && isComputerSurface) {
-    return (
-      <MobileAppModal
-        visible
-        transparent={false}
-        animationType="fade"
-        landscapeOnly
-        onRequestClose={onCloseChatModal}
-      >
-        {overlay}
-      </MobileAppModal>
-    );
-  }
 
   return overlay;
 }

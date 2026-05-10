@@ -26,6 +26,7 @@ async function registerSWEBenchmark() {
       request: {
         jsonrpc: '2.0',
         id: `swe-benchmark-${Date.now()}`,
+        method: 'tools/call',
         params: {
           name: 'p1_agent',
           arguments: {

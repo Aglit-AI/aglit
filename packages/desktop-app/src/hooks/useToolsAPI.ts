@@ -9,7 +9,14 @@
  * @see scripts/sync/sync-tool-interface.js - Generator script
  * @see src/generated/tool-client.ts - Generated tool client
  */
-import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';
+import type {
+  InferToolOutput,
+  ToolExecutionRequest as GeneratedToolExecutionRequest,
+  ToolInput,
+  ToolOutput,
+  TypedToolExecutionArguments,
+  TypedToolId,
+} from '@aglit-ai/types';
 
 import { createPublicRemoteRuntimeAPI, getRuntimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
@@ -122,12 +129,13 @@ export interface ExecuteToolOptions<
 /**
  * JSON-RPC request format for tool execution
  */
-interface ToolExecutionRequest {
-  jsonrpc: '2.0';
-  id: string;
+interface ToolExecutionRequest<
+  TToolId extends TypedToolId,
+  TArgs extends ToolInput<TToolId>,
+> extends GeneratedToolExecutionRequest {
   params: {
-    name: string;
-    arguments: Record<string, unknown>;
+    name: TToolId;
+    arguments: TypedToolExecutionArguments<TToolId, TArgs>;
   };
   context: {
     sessionId?: string;
@@ -228,16 +236,17 @@ export async function executeTool<
   // contexts do not force "hidden" so server-side auth/session routing can apply.
   const effectiveSessionId = normalizedSessionId ?? (isRemoteChatMode ? undefined : 'hidden');
 
-  const request: ToolExecutionRequest = {
+  const request: ToolExecutionRequest<TToolId, TArgs> = {
     jsonrpc: '2.0',
     id: requestId,
+    method: 'tools/call',
     params: {
       name: toolName,
       arguments: {
         ...((args as Record<string, unknown>) || {}),
         x_aglit_ai_tool_reason,
         __userInitiated: userInitiated,
-      },
+      } as unknown as TypedToolExecutionArguments<TToolId, TArgs>,
     },
     context: {
       sessionId: effectiveSessionId,

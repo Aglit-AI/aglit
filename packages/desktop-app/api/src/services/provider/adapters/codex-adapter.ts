@@ -1019,32 +1019,17 @@ class CodexInvocationRuntime {
         userMessage = `⚠️ **Codex Error**\n\n${errorMessage}`;
       }
 
-      // Emit this as an assistant message so the user sees it in the chat
       const quotaMetadata = isUsageLimitError
         ? { providerEventType: 'provider_quota_exceeded', provider: 'codex' }
         : { providerEventType: 'provider_error', provider: 'codex' };
-      this.hasEmittedAssistantMessage = true;
       this.hasSpecificTurnFailureMessage = true;
-      logAssistantMessage(userMessage, { metadata: quotaMetadata });
-      this.appendStreamingOutput(userMessage + '\n');
       safeWrite({
-        type: 'message_added',
-        message: {
-          role: 'assistant',
-          content: userMessage,
-          timestamp: new Date(),
-          metadata: quotaMetadata,
-        },
+        type: isUsageLimitError ? 'provider_quota_exceeded' : 'provider_error',
+        provider: 'codex',
+        message: userMessage,
+        details: { error: errorMessage, metadata: quotaMetadata },
+        sessionId,
       });
-      if (isUsageLimitError) {
-        safeWrite({
-          type: 'provider_quota_exceeded',
-          provider: 'codex',
-          message: userMessage,
-          details: { error: errorMessage },
-          sessionId,
-        });
-      }
 
       return { handled: true };
     }

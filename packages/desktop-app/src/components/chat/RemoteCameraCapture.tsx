@@ -216,9 +216,8 @@ export function useRemoteCameraCapture({
         ? RuntimeApiEndpoint.START_REMOTE_CAMERA_PUBLIC
         : RuntimeApiEndpoint.START_REMOTE_CAMERA;
       await runtimeAPI.requestEndpoint(startEndpoint, {
-        method: 'POST',
-        params: { sessionId },
-        body: {
+        input: {
+          sessionId,
           streamId: request.streamId,
           deviceLabel,
           fps: request.fps ?? 0.5,
@@ -273,13 +272,11 @@ export function useRemoteCameraCapture({
             ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
             : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
           await runtimeAPI.requestEndpoint(stopEndpoint, {
-            method: 'POST',
-            params: { sessionId },
-            body: {
+            input: {
+              sessionId,
               streamId: request.streamId,
               reason: 'permission_denied',
             },
-            sessionId,
           });
         } catch {
           // Ignore notification errors
@@ -321,20 +318,15 @@ export function useRemoteCameraCapture({
         const uploadEndpoint = runtimeAPI.isSharedRemoteContext()
           ? RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
           : RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
-        const uploadResponse = await runtimeAPI.requestEndpoint<{
-          success?: boolean;
-          frameId?: string;
-        }>(uploadEndpoint, {
-          method: 'POST',
-          params: { sessionId },
-          body: {
+        const uploadResponse = await runtimeAPI.requestEndpoint(uploadEndpoint, {
+          input: {
+            sessionId,
             streamId,
             frame: dataUrl, // Send as data URL, server will extract base64
             timestamp: frameTimestamp,
             width: canvas.width,
             height: canvas.height,
           },
-          sessionId,
         });
 
         const frameId =
@@ -415,13 +407,11 @@ export function useRemoteCameraCapture({
             ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
             : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
           await runtimeAPI.requestEndpoint(stopEndpoint, {
-            method: 'POST',
-            params: { sessionId },
-            body: {
+            input: {
+              sessionId,
               streamId,
               reason,
             },
-            sessionId,
           });
         } catch {
           // Ignore notification errors
@@ -474,13 +464,11 @@ export function useRemoteCameraCapture({
           : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
         runtimeAPI
           .requestEndpoint(stopEndpoint, {
-            method: 'POST',
-            params: { sessionId: currentSessionId },
-            body: {
+            input: {
+              sessionId: currentSessionId,
               streamId: currentStreamId,
               reason: 'user_stopped',
             },
-            sessionId: currentSessionId,
           })
           .catch(() => {
             // Ignore errors during cleanup

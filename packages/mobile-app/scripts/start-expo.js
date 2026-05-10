@@ -284,7 +284,7 @@ function buildIosDev(simulatorName, reason = 'not found') {
 
   try {
     const deviceArg = simulatorName ? `--device "${simulatorName}"` : '';
-    execSync(`npx expo run:ios ${deviceArg}`, {
+    execSync(`npx expo run:ios ${deviceArg} --no-bundler`, {
       cwd: projectRoot,
       stdio: 'inherit',
       env: process.env,
@@ -951,8 +951,11 @@ const ENV_VAR_MAPPINGS = {
   GOOGLE_OAUTH_REDIRECT_URI_MACOS: 'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_MACOS',
   GOOGLE_OAUTH_REDIRECT_URI_WINDOWS: 'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_WINDOWS',
   GOOGLE_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID',
+  GOOGLE_LOGIN_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID',
   GOOGLE_IOS_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID',
+  GOOGLE_LOGIN_IOS_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID',
   GOOGLE_ANDROID_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID',
+  GOOGLE_LOGIN_ANDROID_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID',
   GOOGLE_STRICT_ANDROID_NATIVE_AUTH: 'EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH',
   APPLE_OAUTH_REDIRECT_URI: 'EXPO_PUBLIC_APPLE_OAUTH_REDIRECT_URI',
   APPLE_OAUTH_REDIRECT_URI_IOS: 'EXPO_PUBLIC_APPLE_OAUTH_REDIRECT_URI_IOS',
@@ -1160,6 +1163,7 @@ let useProdEnv = false;
 let targetAndroid = false;
 let noMetro = false;
 let skipBuild = false;
+let metroStartedEarly = false;
 
 for (const arg of rawArgs) {
   if (arg === '--expo-go' || arg === '--use-expo-go') {
@@ -1295,6 +1299,15 @@ async function prepareDevClient() {
 
       const isInstalled = isDevBuildInstalled(simulator.udid);
       const nativeDepsChanged = hasNativeDepsChanged();
+      const needsNativeBuild = !skipBuild && (!isInstalled || nativeDepsChanged);
+
+      if (!noMetro && needsNativeBuild && !metroStartedEarly) {
+        console.log(
+          '[mobile-app] Starting Metro bundler before native iOS rebuild so JS reload stays available sooner.'
+        );
+        await startExpo();
+        metroStartedEarly = true;
+      }
 
       if (skipBuild) {
         console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
@@ -1498,6 +1511,10 @@ prepareDevClient()
       console.log('[mobile-app] --no-metro: emulator setup complete, skipping Metro.');
       console.log('[mobile-app] Metro is expected to run in the iOS pane.');
       return null;
+    }
+    if (metroStartedEarly) {
+      console.log('[mobile-app] Metro already started during native prep; skipping duplicate startup.');
+      return new Promise(() => {});
     }
     return startExpo();
   })

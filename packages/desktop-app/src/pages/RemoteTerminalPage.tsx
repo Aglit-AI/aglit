@@ -1,28 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { runtimeAPI, type InitSessionParams } from '../api/runtime-api';
-import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
+import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
 import {
   REMOTE_API_PREFIX,
-  getPublicChatAuthSessionId,
   getRemoteDeviceId,
-  getRemoteSessionToken,
   getRemoteWorkspaceIdFromLocation,
 } from '../config/api';
+import { getRemoteSessionId } from '../config/api-auth-storage';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import {
   detectMobileEmbed,
   handleRemoteSurfaceBackNavigation,
+  hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
@@ -41,7 +43,7 @@ export function RemoteTerminalPage() {
     if (typeof window === 'undefined') {
       return true;
     }
-    return !isMobileEmbed || (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true;
+    return hasMobileBridgeReady();
   });
   const [mobileAuthReady, setMobileAuthReady] = useState(() => {
     if (typeof window === 'undefined') {
@@ -64,6 +66,7 @@ export function RemoteTerminalPage() {
     status: authStatus,
     error: authError,
     isReady: authReady,
+    requiresEmail,
     requiresTwoFactor,
     refresh: refreshAuthGate,
     handleTwoFactorComplete,
@@ -71,18 +74,11 @@ export function RemoteTerminalPage() {
     workspaceId: effectiveWorkspaceId,
     deviceId: effectiveDeviceId,
   });
-  const bypassMobileSurfaceAuthGate = isMobileEmbed && hasMobileRemoteAuthMaterial();
-  const hasStoredRemoteAuthMaterial =
-    Boolean(getRemoteSessionToken()) || Boolean(getPublicChatAuthSessionId());
-  const bypassStoredRemoteSurfaceAuthGate =
-    canonicalRemoteDeviceSurface && !isMobileEmbed && hasStoredRemoteAuthMaterial;
-  const effectiveAuthStatus =
-    bypassMobileSurfaceAuthGate || bypassStoredRemoteSurfaceAuthGate ? 'ready' : authStatus;
-  const effectiveAuthError = bypassMobileSurfaceAuthGate ? null : authError;
-  const effectiveAuthReady =
-    bypassMobileSurfaceAuthGate || bypassStoredRemoteSurfaceAuthGate || authReady;
-  const effectiveRequiresTwoFactor =
-    bypassMobileSurfaceAuthGate || bypassStoredRemoteSurfaceAuthGate ? false : requiresTwoFactor;
+  const effectiveAuthStatus = authStatus;
+  const effectiveAuthError = authError;
+  const effectiveAuthReady = authReady;
+  const effectiveRequiresEmail = requiresEmail;
+  const effectiveRequiresTwoFactor = requiresTwoFactor;
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -105,12 +101,12 @@ export function RemoteTerminalPage() {
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
-      workspaceId: effectiveWorkspaceId,
+      workspaceId: effectiveAuthReady ? effectiveWorkspaceId : null,
       apiBasePath: REMOTE_API_PREFIX,
       pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
-      authReady: true,
+      authReady: effectiveAuthReady,
     });
-  }, [effectiveWorkspaceId]);
+  }, [effectiveAuthReady, effectiveWorkspaceId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -196,6 +192,25 @@ export function RemoteTerminalPage() {
   const ensureSession = useCallback(async (): Promise<{ sessionId: string; agentId: string }> => {
     if (sessionId) {
       return { sessionId, agentId: resolvedTerminalAgentId };
+    }
+    if (canonicalRemoteDeviceSurface) {
+      const remoteSessionId = getRemoteSessionId();
+      if (remoteSessionId) {
+        setSessionId(remoteSessionId);
+        return { sessionId: remoteSessionId, agentId: resolvedTerminalAgentId };
+      }
+      const authCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+      if (authCheck?.authenticated) {
+        await applyRemoteSessionBootstrapPayload(authCheck, {
+          logPrefix: '[RemoteTerminalPage]',
+        });
+        const restoredRemoteSessionId = getRemoteSessionId();
+        if (restoredRemoteSessionId) {
+          setSessionId(restoredRemoteSessionId);
+          return { sessionId: restoredRemoteSessionId, agentId: resolvedTerminalAgentId };
+        }
+      }
+      throw new Error('Remote session ID is required before opening the terminal.');
     }
     const initParams: InitSessionParams = canonicalRemoteDeviceSurface
       ? sessionInitializationAgentId
@@ -315,6 +330,17 @@ export function RemoteTerminalPage() {
 
   if (!isMobileEmbed && effectiveRequiresTwoFactor) {
     return <RemoteTwoFactorPage onComplete={handleTwoFactorComplete} />;
+  }
+
+  if (!isMobileEmbed && effectiveRequiresEmail) {
+    return (
+      <CompanyEmailLoginDialog
+        isOpen
+        onSuccess={() => {
+          void refreshAuthGate();
+        }}
+      />
+    );
   }
 
   if (!isMobileEmbed && !effectiveAuthReady) {

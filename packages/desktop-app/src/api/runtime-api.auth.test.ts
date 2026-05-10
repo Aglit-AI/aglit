@@ -97,7 +97,7 @@ describe('RuntimeAPI remote routing', () => {
     await api.checkAuth();
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect(String(url)).toContain('/remote-access/api/chats/auth');
+    expect(String(url)).toContain('/remote-access/api/auth');
     expect(String(url)).toContain('workspaceId=ws_demo_123');
   });
 
@@ -118,7 +118,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
-  it('attaches the public API key when listing scoped remote chats', async () => {
+  it('lists scoped remote chats without a legacy public API key', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, { chats: [] }));
 
     window.history.replaceState({}, '', '/devices/device_demo_123/chats?workspaceId=ws_demo_123');
@@ -130,7 +130,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String((global.fetch as jest.Mock).mock.calls[0]?.[0])).toContain(
       '/remote-access/api/chats'
     );
-    expect(init?.headers?.['x-api-key']).toBe('sk_test_public');
+    expect(init?.headers?.['x-api-key']).toBeUndefined();
   });
 
   it('uses the public /api namespace for browser desktop runtime tool execution', async () => {
@@ -145,6 +145,7 @@ describe('RuntimeAPI remote routing', () => {
       {
         jsonrpc: '2.0',
         id: 'tool:1',
+        method: 'tools/call',
         params: {
           name: 'p1_agent',
           arguments: {

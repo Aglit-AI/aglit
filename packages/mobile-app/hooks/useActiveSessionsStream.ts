@@ -21,6 +21,7 @@ type UseActiveSessionsStreamProps = {
     body: unknown,
     options?: { encrypt?: boolean }
   ) => { headers: Record<string, string>; jsonBody: unknown };
+  parseRemoteJsonResponse: <T>(response: Response) => Promise<T>;
   loadChats: (
     limit?: number,
     options?: {
@@ -117,6 +118,7 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     loadChats,
     chatFetchLimit,
     resolveAgentTarget,
@@ -145,12 +147,13 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
       createMobileRemoteRuntimeRequester({
         client: remoteRuntimeClient,
         prepareRemoteSessionRequest,
-        parseRemoteJsonResponse: async response => (await response.json()) as any,
+        parseRemoteJsonResponse,
         refreshAccessTokenSafely,
         repairRemoteSessionAuth,
       }),
     [
       prepareRemoteSessionRequest,
+      parseRemoteJsonResponse,
       refreshAccessTokenSafely,
       repairRemoteSessionAuth,
       remoteRuntimeClient,

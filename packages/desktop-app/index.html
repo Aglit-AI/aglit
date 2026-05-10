@@ -17,24 +17,12 @@
           path.indexOf('/public-') !== -1 ||
           search.indexOf('agentId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(path);
-        var workspaceReference = params.get('workspaceId');
-        var hasWorkspaceReference =
-          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = isRemoteDevicePath || hasWorkspaceReference || workspaceSurface === 'home';
-        var isWorkspaceRuntimePath = isRemoteDevicePath;
+        var isRemoteWorkspace = isRemoteDevicePath || workspaceSurface === 'home';
         var isMobileEmbedded =
           search.indexOf('client=mobile') !== -1 ||
           search.indexOf('client%3Dmobile') !== -1 ||
           /Aglit-Mobile/i.test(navigator.userAgent || '');
-        if (isWorkspaceRuntimePath && hasWorkspaceReference) {
-          var normalizedWorkspaceId = workspaceReference.trim();
-          window.__REMOTE_CHAT_BASE_PATH__ = '/devices';
-          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/api';
-          window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, {
-            workspaceId: normalizedWorkspaceId,
-          });
-        }
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
         }
@@ -612,11 +600,8 @@
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
-        var workspaceReference = params.get('workspaceId');
-        var hasWorkspaceReference =
-          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || hasWorkspaceReference || workspaceSurface === 'home';
+        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || workspaceSurface === 'home';
         var isMobileEmbedded =
           window.location.search.indexOf('client=mobile') !== -1 ||
           window.location.search.indexOf('client%3Dmobile') !== -1 ||

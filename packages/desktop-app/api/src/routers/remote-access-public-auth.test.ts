@@ -70,6 +70,26 @@ const mockRemoteAccessService: any = {
 const mockTaskEmailRelayService = {
   validateAuditRefreshToken: jest.fn(() => null),
 };
+const mockRemoteSessionService = {
+  validateSessionToken: jest.fn(async () => ({ session: null })),
+  validateSessionTokenByToken: jest.fn(async () => ({ session: null })),
+  findActiveSessionForDevice: jest.fn(async () => ({ session: null })),
+  rotateSessionToken: jest.fn(async () => 'remote-session-token-rotated'),
+  computeDeviceFingerprint: jest.fn(() => 'device-fingerprint-1'),
+  createSessionForAuthenticatedDevice: jest.fn(async () => ({
+    success: true,
+    session: {
+      sessionId: 'remote-session-1',
+      signingPublicKey: 'signing-public-key-1',
+      encryptionPublicKey: 'client-encryption-public-key-1',
+      encryptionServerPublicKey: 'server-encryption-public-key-1',
+    },
+    sessionToken: 'remote-session-token-1',
+    serverEncryptionPublicKey: 'server-encryption-public-key-1',
+    signingKeyRegistered: true,
+    encryptionKeyRegistered: true,
+  })),
+};
 const mockPublicApiInvoke: any = jest.fn(async () => ({ ok: true }));
 const mockValidateAgentOrAglitApiKey: any = jest.fn(async () => ({
   valid: true,
@@ -77,6 +97,15 @@ const mockValidateAgentOrAglitApiKey: any = jest.fn(async () => ({
 }));
 const mockChatHistoryService = {
   getConversationById: jest.fn(async () => ({ id: 'session-123' })),
+};
+const mockAgentManagementService = {
+  executeAgentTool: jest.fn((req: express.Request, res: express.Response) => {
+    res.status(200).json({
+      success: true,
+      agentId: req.params.agentId,
+      body: req.body,
+    });
+  }),
 };
 const mockRenderChatPage = jest.fn(async ({ res }: { res: express.Response }) => {
   res.status(200).send('rendered');
@@ -90,6 +119,7 @@ const mockLoadChatResources: any = jest.fn(async () => ({
   fullAgentConfig: null,
 }));
 const mockSetPublicChatSessionCookie = jest.fn();
+const mockSetRemoteSessionCookie = jest.fn();
 const mockResolveAglitReferenceAccessByReferenceId: any = jest.fn(async () => null);
 
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
@@ -121,6 +151,7 @@ jest.mock('./remote-access-assets-server', () => ({
   RemoteAccessAssetsServer: {
     loadChatResources: mockLoadChatResources,
     setPublicChatSessionCookie: mockSetPublicChatSessionCookie,
+    setRemoteSessionCookie: mockSetRemoteSessionCookie,
     clearPublicChatSessionCookie: jest.fn(),
     renderChatPage: mockRenderChatPage,
   },
@@ -153,8 +184,14 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'TaskEmailRelayService' || token === 'TaskEmailRelayService') {
         return mockTaskEmailRelayService;
       }
+      if (token?.name === 'RemoteSessionService' || token === 'RemoteSessionService') {
+        return mockRemoteSessionService;
+      }
       if (token?.name === 'ChatHistoryService' || token === 'ChatHistoryService') {
         return mockChatHistoryService;
+      }
+      if (token?.name === 'AgentManagementService' || token === 'AgentManagementService') {
+        return mockAgentManagementService;
       }
       return {};
     }),
@@ -187,10 +224,62 @@ describe('remote-access-public-auth email login (e2e)', () => {
     mockRemoteAccessService.validatePublicChatSession.mockReturnValue(null);
     mockRemoteAccessService.consumePublicChatLoginLink.mockReturnValue(null);
     mockRemoteAccessService.resolvePublicChatSessionAgentId.mockReturnValue(null);
+    mockRemoteSessionService.validateSessionToken.mockResolvedValue({ session: null });
+    mockRemoteSessionService.validateSessionTokenByToken.mockResolvedValue({ session: null });
+    mockRemoteSessionService.findActiveSessionForDevice.mockResolvedValue({ session: null });
+    mockRemoteSessionService.rotateSessionToken.mockResolvedValue('remote-session-token-rotated');
+    mockRemoteSessionService.computeDeviceFingerprint.mockReturnValue('device-fingerprint-1');
+    (mockRemoteSessionService as any).isEncryptedEnvelope = jest.fn(
+      (payload: unknown) =>
+        Boolean(
+          payload &&
+            typeof payload === 'object' &&
+            (payload as { _aglitEncrypted?: unknown })._aglitEncrypted === true
+        )
+    );
+    (mockRemoteSessionService as any).getEncryptionContext = jest.fn(async () => ({
+      key: Buffer.from('0123456789abcdef0123456789abcdef'),
+      algorithm: 'ECDH-P256',
+    }));
+    (mockRemoteSessionService as any).decryptPayloadWithKey = jest.fn(
+      (_key: Buffer, payload: any) => payload.decryptedPayload
+    );
+    (mockRemoteSessionService as any).encryptPayloadWithKey = jest.fn(
+      (_key: Buffer, payload: unknown) => ({
+        _aglitEncrypted: true,
+        algorithm: 'AES-256-GCM',
+        nonce: 'nonce',
+        ciphertext: 'ciphertext',
+        decryptedPayload: payload,
+      })
+    );
+    (mockRemoteSessionService as any).sessionHasSigningKey = jest.fn(async () => false);
+    mockRemoteSessionService.createSessionForAuthenticatedDevice.mockResolvedValue({
+      success: true,
+      session: {
+        sessionId: 'remote-session-1',
+        signingPublicKey: 'signing-public-key-1',
+        encryptionPublicKey: 'client-encryption-public-key-1',
+        encryptionServerPublicKey: 'server-encryption-public-key-1',
+      },
+      sessionToken: 'remote-session-token-1',
+      serverEncryptionPublicKey: 'server-encryption-public-key-1',
+      signingKeyRegistered: true,
+      encryptionKeyRegistered: true,
+    });
     mockChatHistoryService.getConversationById.mockResolvedValue({ id: 'session-123' });
     mockRenderChatPage.mockImplementation(async ({ res }: { res: express.Response }) => {
       res.status(200).send('rendered');
     });
+    mockAgentManagementService.executeAgentTool.mockImplementation(
+      (req: express.Request, res: express.Response) => {
+        res.status(200).json({
+          success: true,
+          agentId: req.params.agentId,
+          body: req.body,
+        });
+      }
+    );
   });
 
   it('delegates email verification request and verify to public api', async () => {
@@ -344,6 +433,8 @@ describe('remote-access-public-auth email login (e2e)', () => {
       .send({
         email: 'allen@aglit.ai',
         code: '654321',
+        encryptionPublicKey: 'client-encryption-public-key-1',
+        encryptionKeyAlgorithm: 'ECDH-P256',
       });
 
     expect(verifyCodeResponse.status).toBe(201);
@@ -352,16 +443,16 @@ describe('remote-access-public-auth email login (e2e)', () => {
         authenticated: true,
         authMode: 'email',
         authenticatedEmail: 'allen@aglit.ai',
+        remoteSessionId: 'remote-session-1',
+        sessionToken: 'remote-session-token-1',
+        serverEncryptionPublicKey: 'server-encryption-public-key-1',
       })
     );
-    expect(mockRemoteAccessService.createPublicChatEmailSession).toHaveBeenCalledWith(
-      'agent-email-auth',
-      'allen@aglit.ai',
+    expect(mockRemoteSessionService.createSessionForAuthenticatedDevice).toHaveBeenCalledWith(
       expect.objectContaining({
-        aglitAccess: expect.objectContaining({
-          workspaceId: 'ws_workspace_1',
-          companyId: 'openai.com',
-        }),
+        userEmail: 'allen@aglit.ai',
+        encryptionPublicKey: 'client-encryption-public-key-1',
+        encryptionKeyAlgorithm: 'ECDH-P256',
       })
     );
   });
@@ -402,7 +493,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
   });
 
-  it('ignores a provided apiKey and still requires workspace email auth', async () => {
+  it('ignores a provided apiKey and continues workspace email challenge auth', async () => {
     mockLoadChatResources.mockResolvedValue({
       chatConfig: {
         authMode: 'api_key',
@@ -430,16 +521,18 @@ describe('remote-access-public-auth email login (e2e)', () => {
         requestCode: true,
       });
 
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(200);
     expect(response.body).toEqual(
       expect.objectContaining({
-        error: 'Authentication required',
         authMode: 'email',
-        requiresApiKey: false,
         requiresEmail: true,
+        codeSent: true,
       })
     );
-    expect(mockPublicApiInvoke).not.toHaveBeenCalled();
+    expect(mockPublicApiInvoke).toHaveBeenCalledTimes(1);
+    expect(mockPublicApiInvoke).toHaveBeenCalledWith('/auth/email/request-code', {
+      email: 'allen@aglit.ai',
+    });
     expect(mockValidateAgentOrAglitApiKey).not.toHaveBeenCalled();
   });
 
@@ -560,4 +653,5 @@ describe('remote-access-public-auth email login (e2e)', () => {
     expect(response.text).toBe('rendered');
     expect(mockRenderChatPage).toHaveBeenCalledTimes(1);
   });
+
 });

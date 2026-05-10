@@ -442,6 +442,12 @@ const extractParams = (path) => {
   return matches.map(m => m.slice(1, -1));
 };
 
+const extractQueryParams = (parameters = []) => {
+  return parameters
+    .filter(param => param && param.in === 'query' && typeof param.name === 'string')
+    .map(param => param.name);
+};
+
 const buildRemoteBrowserRoutes = (remoteSpec) => {
   const lines = [];
   const browserRoutes = remoteSpec?.['x-aglit-browser-routes'];
@@ -669,6 +675,8 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  expressPath: string;');
   lines.push('  /** Path parameter names */');
   lines.push('  params: readonly string[];');
+  lines.push('  /** Query parameter names */');
+  lines.push('  queryParams: readonly string[];');
   lines.push('  /** Full path for browser remote access */');
   lines.push('  remotePath: string | null;');
   lines.push('}');
@@ -680,6 +688,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   for (const [opId, op] of uniqueOps) {
     const expressPath = toExpressPath(op.path);
     const params = extractParams(op.path);
+    const queryParams = extractQueryParams(op.parameters);
     const inRemote = remoteOpIds.has(opId);
 
     lines.push(`  ${opId}: {`);
@@ -687,6 +696,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    openApiPath: '${op.path}',`);
     lines.push(`    expressPath: '${expressPath}',`);
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
+    lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`);
     lines.push('  },');
   }
@@ -736,13 +746,11 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  input: RuntimeApiInput<K>');
   lines.push('): RuntimeApiQueryParams | undefined => {');
   lines.push('  const def = RUNTIME_API_ROUTE_DEFS[operationId];');
-  lines.push("  if (def.method !== 'GET' && def.method !== 'DELETE') {");
-  lines.push('    return undefined;');
-  lines.push('  }');
   lines.push('  const inputRecord = (input ?? {}) as Record<string, unknown>;');
   lines.push('  const query: RuntimeApiQueryParams = {};');
-  lines.push('  for (const [key, value] of Object.entries(inputRecord)) {');
-  lines.push("    if (def.params.includes(key) || key === 'body' || value === undefined || value === null) {");
+  lines.push('  for (const key of def.queryParams) {');
+  lines.push('    const value = inputRecord[key];');
+  lines.push('    if (value === undefined || value === null) {');
   lines.push('      continue;');
   lines.push('    }');
   lines.push("    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {");
@@ -765,7 +773,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push("    return inputRecord.body === undefined ? undefined : inputRecord.body;");
   lines.push('  }');
   lines.push('  const bodyEntries = Object.entries(inputRecord).filter(([key, value]) => {');
-  lines.push("    return !def.params.includes(key) && value !== undefined;");
+  lines.push("    return !def.params.includes(key) && !def.queryParams.includes(key) && value !== undefined;");
   lines.push('  });');
   lines.push('  if (bodyEntries.length === 0) {');
   lines.push('    return undefined;');

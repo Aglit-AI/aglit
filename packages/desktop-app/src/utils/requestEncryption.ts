@@ -114,10 +114,11 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
   // Check for injected keys from mobile app WebView
   const injected =
     typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-  if (injected && typeof injected.aesKeyBase64 === 'string') {
-    // Mobile embeds may inject a derived AES key. When the server rotates its
-    // public key during auth bootstrap, that derived key becomes stale and must
-    // be discarded so subsequent requests re-derive from the fresh server key.
+  if (injected && typeof injected === 'object') {
+    // Mobile embeds inject raw ECDH material instead of IndexedDB CryptoKeys.
+    // When the server rotates its public key during auth bootstrap, update the
+    // injected material and discard any derived AES key so requests re-derive
+    // from the same server key the native layer will use.
     injected.serverPublicKeyBase64 = serverPublicKeyBase64;
     delete injected.aesKeyBase64;
     try {

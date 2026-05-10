@@ -1,18 +1,12 @@
 import { type ReactNode, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
 
-import {
-  RuntimeApiEndpoint,
-  buildWorkspaceReferenceIconPath,
-  requestRuntimeApi,
-} from '@aglit-ai/types';
+import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 import { AlertTriangle } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
   resolveWorkspaceBrandingUrl,
@@ -25,6 +19,7 @@ import {
 } from '../stores/workspaceAccessStore';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import { Dialog } from './Dialog';
@@ -36,13 +31,6 @@ interface CompanyEmailLoginDialogProps {
   onSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
   contextPanel?: ReactNode;
 }
-
-const resolveRemoteRuntimeRequestBaseUrl = (): string => {
-  if (typeof window === 'undefined') {
-    return '';
-  }
-  return window.location.origin;
-};
 
 interface WorkspaceAccessPayload {
   workspaceId: string;
@@ -121,8 +109,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     });
   }, []);
 
-  const remoteContext = useMemo<'remote'>(() => 'remote', []);
-
   const workspaceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -139,9 +125,21 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     if (typeof window === 'undefined') {
       return null;
     }
-    const injected = (window as any).__AGLIT_ACCESS__;
+    const injected = (window as any).__AGLIT_REMOTE_CONTEXT__;
     return injected && typeof injected === 'object'
       ? (injected as Partial<WorkspaceAccessPayload>)
+      : null;
+  }, []);
+  const publicLoginHint = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const injected = (window as any).__AGLIT_PUBLIC_LOGIN_HINT__;
+    return injected && typeof injected === 'object'
+      ? (injected as Pick<
+          WorkspaceAccessPayload,
+          'companyLogoUrl' | 'remoteAccessAllowedEmailPatterns' | 'websiteBranding'
+        >)
       : null;
   }, []);
   const persistedWorkspaceAccess = useMemo(
@@ -189,6 +187,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     ) {
       return vanityBrandingHint.remoteAccessAllowedEmailPatterns;
     }
+    if (Array.isArray(publicLoginHint?.remoteAccessAllowedEmailPatterns)) {
+      const patterns = publicLoginHint.remoteAccessAllowedEmailPatterns.filter(
+        (pattern): pattern is string => typeof pattern === 'string' && pattern.trim().length > 0
+      );
+      if (patterns.length > 0) {
+        return patterns;
+      }
+    }
     if (Array.isArray(workspaceAccessHint?.remoteAccessAllowedEmailPatterns)) {
       const patterns = workspaceAccessHint.remoteAccessAllowedEmailPatterns.filter(
         (pattern): pattern is string => typeof pattern === 'string' && pattern.trim().length > 0
@@ -198,7 +204,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       }
     }
     return [];
-  }, [vanityBrandingHint, workspaceAccessHint]);
+  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint]);
   const isRemoteScopedLink = useMemo(
     () => Boolean(workspaceId || vanityBrandingHint),
     [vanityBrandingHint, workspaceId]
@@ -252,26 +258,24 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       typeof vanityBrandingHint?.companyLogoUrl === 'string' &&
       vanityBrandingHint.companyLogoUrl.trim().length > 0
         ? vanityBrandingHint.companyLogoUrl
+        : typeof publicLoginHint?.companyLogoUrl === 'string' &&
+            publicLoginHint.companyLogoUrl.trim().length > 0
+          ? publicLoginHint.companyLogoUrl
         : typeof workspaceAccessHint?.companyLogoUrl === 'string' &&
             workspaceAccessHint.companyLogoUrl.trim().length > 0
           ? workspaceAccessHint.companyLogoUrl
           : null;
     const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
-    const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
     if (typeof raw !== 'string' || raw.trim().length === 0) {
-      if (!normalizedWorkspaceId) {
-        return null;
-      }
-      const params = new URLSearchParams({ workspaceId: normalizedWorkspaceId });
-      if (normalizedDeviceId) {
-        params.set('deviceId', normalizedDeviceId);
-      }
-      return resolveWorkspaceBrandingUrl(
-        `/api/workspace-branding/logo?${params.toString()}`,
-        normalizedWorkspaceId
-      );
+      return null;
     }
     const trimmedRaw = raw.trim();
+    if (
+      trimmedRaw.startsWith('/api/workspace-branding') ||
+      trimmedRaw.startsWith('/remote-access/api/workspace-branding')
+    ) {
+      return null;
+    }
     if (
       normalizedWorkspaceId &&
       !/^https?:\/\//i.test(trimmedRaw) &&
@@ -300,7 +304,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       );
     }
     return trimmedRaw;
-  }, [deviceId, vanityBrandingHint, workspaceAccessHint, workspaceId]);
+  }, [deviceId, publicLoginHint, vanityBrandingHint, workspaceAccessHint, workspaceId]);
   const requestEmailCode = useCallback(
     async (rawEmail: string) => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
@@ -316,34 +320,17 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       setRequestingCode(true);
       setError(null);
       try {
-        const resolvedBaseUrl = resolveRemoteRuntimeRequestBaseUrl();
-        const response = await requestRuntimeApi({
-          baseUrl: resolvedBaseUrl,
-          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
-          params: {},
-          query:
-            workspaceId || deviceId
-              ? { workspaceId: workspaceId || undefined, deviceId: deviceId || undefined }
-              : undefined,
-          context: remoteContext,
-          headers: {
-            ...getRemoteUserAuthHeaders(),
-          },
+        const { ok, payload } = await authenticateRemoteSurface({
+          workspaceId,
+          deviceId,
           body: {
             email: normalizedEmail,
             requestCode: true,
             ...(workspaceId ? { workspaceId } : {}),
             ...(deviceId ? { deviceId } : {}),
           },
-          credentials: 'include',
         });
-        let payload: any = null;
-        try {
-          payload = await response.json();
-        } catch {
-          payload = null;
-        }
-        if (!response.ok) {
+        if (!ok) {
           const message =
             payload && typeof payload.message === 'string'
               ? payload.message
@@ -358,7 +345,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         setRequestingCode(false);
       }
     },
-    [deviceId, remoteContext, validateCompanyScopedEmail, workspaceId]
+    [deviceId, validateCompanyScopedEmail, workspaceId]
   );
 
   const verifyEmailCode = useCallback(async () => {
@@ -402,32 +389,13 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         return;
       }
 
-      const resolvedBaseUrl = resolveRemoteRuntimeRequestBaseUrl();
       const clientInstanceId = getRemoteSessionClientId();
-      const existingRemoteSessionToken = getRemoteSessionToken();
-      const headers: Record<string, string> = {
-        ...getRemoteUserAuthHeaders(),
-        'X-Requested-With': 'XMLHttpRequest',
-      };
-      if (clientInstanceId) {
-        headers['X-Aglit-Client-Instance'] = clientInstanceId;
-      }
-      if (deviceId) {
-        headers['X-Aglit-Device-Label'] = resolvedCompanyName || `remote-device:${deviceId}`;
-      }
-      if (existingRemoteSessionToken) {
-        headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
-      }
-      const response = await requestRuntimeApi({
-        baseUrl: resolvedBaseUrl,
-        endpoint: RuntimeApiEndpoint.AUTHENTICATE,
-        params: {},
-        query:
-          workspaceId || deviceId
-            ? { workspaceId: workspaceId || undefined, deviceId: deviceId || undefined }
-            : undefined,
-        context: remoteContext,
-        headers,
+      const { ok, payload } = await authenticateRemoteSurface({
+        workspaceId,
+        deviceId,
+        headers: deviceId
+          ? { 'X-Aglit-Device-Label': resolvedCompanyName || `remote-device:${deviceId}` }
+          : undefined,
         body: {
           email: normalizedEmail,
           code,
@@ -438,16 +406,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           ...(workspaceId ? { workspaceId } : {}),
           ...(deviceId ? { deviceId } : {}),
         },
-        credentials: 'include',
       });
-      let payload: any = null;
-      try {
-        payload = await response.json();
-      } catch {
-        payload = null;
-      }
 
-      if (!response.ok || payload?.authenticated !== true) {
+      if (!ok || payload?.authenticated !== true) {
         const message =
           payload && typeof payload.message === 'string'
             ? payload.message
@@ -550,7 +511,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     clearActiveWorkspaceAccess,
     email,
     onSuccess,
-    remoteContext,
     validateCompanyScopedEmail,
     verificationCode,
     deviceId,

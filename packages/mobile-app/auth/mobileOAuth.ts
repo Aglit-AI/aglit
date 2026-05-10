@@ -4,9 +4,9 @@ import {
   FACEBOOK_APP_ID,
   FACEBOOK_NATIVE_STATE_MARKER,
   FACEBOOK_OAUTH_REDIRECT_URI,
+  GOOGLE_LOGIN_WEB_CLIENT_ID,
   GOOGLE_NATIVE_STATE_MARKER,
   GOOGLE_OAUTH_REDIRECT_URI,
-  GOOGLE_WEB_CLIENT_ID,
 } from '../config/mobileRuntimeConfig';
 
 const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
@@ -167,7 +167,7 @@ export const createNativeFacebookOAuthState = (): string =>
 
 export const buildNativeGoogleOAuthAuthorizeUrl = (state: string): string => {
   const params = new URLSearchParams({
-    client_id: GOOGLE_WEB_CLIENT_ID,
+    client_id: GOOGLE_LOGIN_WEB_CLIENT_ID,
     redirect_uri: GOOGLE_OAUTH_REDIRECT_URI,
     response_type: 'code',
     scope: 'openid email profile',

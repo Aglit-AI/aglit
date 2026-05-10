@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-import apiClient from '../../api/api-client';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
+import { getRuntimeAPI } from '../../api/runtime-api';
 import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { buildLoopbackHostWebRtcPath } from './live-stream/remoteDesktopWebRtcHostPath';
@@ -186,13 +188,14 @@ const dispatchWebRtcInputMessage = async (
     return;
   }
 
-  await apiClient.call({
-    method: 'POST',
-    path: `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/input`,
-    ...(typeof agentId === 'string' && agentId.trim().length > 0
-      ? { query: { agentId: agentId.trim() } }
-      : {}),
-    body: message,
+  await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+    input: {
+      sessionId,
+      ...(typeof agentId === 'string' && agentId.trim().length > 0
+        ? { agentId: agentId.trim() }
+        : {}),
+      body: message,
+    },
   });
 };
 
@@ -260,11 +263,8 @@ const captureFrameOverHttp = async (
     return null;
   }
 
-  const response = await apiClient.call<Response>({
-    method: 'GET',
-    path: targetUrl,
-    rawResponse: true,
-    skipCache: true,
+  const response = await getRuntimeAPI().fetchRaw('GET', targetUrl, undefined, {
+    cache: 'no-store',
   });
 
   if (!response.ok) {
@@ -1127,13 +1127,11 @@ export function RemoteDesktopWebRtcHostProvider({
               });
             return;
           }
-          void apiClient
-            .call({
-              method: 'POST',
-              path: `/chats/${encodeURIComponent(
-                currentSessionId
-              )}/remote-desktop/webrtc/sessions/${encodeURIComponent(request.webrtcSessionId)}/ice`,
-              body: {
+          void getRuntimeAPI()
+            .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
+              input: {
+                sessionId: currentSessionId,
+                webrtcSessionId: request.webrtcSessionId,
                 from: 'host',
                 candidate: event.candidate.toJSON(),
               },
@@ -1162,18 +1160,19 @@ export function RemoteDesktopWebRtcHostProvider({
                     since: sinceRef.current,
                   });
                 })()) as LocalWebRtcEventsResult)
-              : await apiClient.call<{ events?: Array<any> }>({
-                  method: 'GET',
-                  path: buildHostWebRtcPath(
-                    `/chats/${encodeURIComponent(
-                      currentSessionId
-                    )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                      request.webrtcSessionId
-                    )}/events?role=host&since=${sinceRef.current}`
-                  ),
-                  headers: buildNoCacheHeaders(),
-                  skipCache: true,
-                });
+              : await getRuntimeAPI().requestEndpoint(
+                  RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS,
+                  {
+                    input: {
+                      sessionId: currentSessionId,
+                      webrtcSessionId: request.webrtcSessionId,
+                      role: 'host',
+                      since: sinceRef.current,
+                    },
+                    headers: buildNoCacheHeaders(),
+                    cache: 'no-store',
+                  }
+                );
             if (
               canUseElectronWebRtcSignalingBridge() &&
               payload &&
@@ -1216,20 +1215,17 @@ export function RemoteDesktopWebRtcHostProvider({
                     throw new Error(result?.error || 'Failed to submit host answer');
                   }
                 } else {
-                  await apiClient.call({
-                    method: 'POST',
-                    path: buildHostWebRtcPath(
-                      `/chats/${encodeURIComponent(
-                        currentSessionId
-                      )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                        request.webrtcSessionId
-                      )}/answer`
-                    ),
-                    body: {
-                      from: 'host',
-                      sdp: answerSdp,
-                    },
-                  });
+                  await getRuntimeAPI().requestEndpoint(
+                    RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_ANSWER,
+                    {
+                      input: {
+                        sessionId: currentSessionId,
+                        webrtcSessionId: request.webrtcSessionId,
+                        from: 'host',
+                        sdp: answerSdp,
+                      },
+                    }
+                  );
                 }
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
                 const candidate = event.payload.candidate as RTCIceCandidateInit;
@@ -1323,29 +1319,16 @@ export function RemoteDesktopWebRtcHostProvider({
               since: discoverySinceRef.current,
             }) as Promise<LocalWebRtcPendingSessionsResult>;
           })()
-        : await apiClient.call<{
-            sessions?: Array<{
-              sessionId?: string;
-              chatSessionId?: string;
-              agentId?: string;
-              streamId?: string;
-              createdAt?: number;
-              updatedAt?: number;
-              target?: {
-                streamType?: 'desktop' | 'app' | 'browser';
-                appId?: string;
-                windowId?: string;
-                displayId?: number | null;
-              };
-            }>;
-          }>({
-            method: 'GET',
-            path: buildHostWebRtcPath(
-              `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`
-            ),
-            headers: buildNoCacheHeaders(),
-            skipCache: true,
-          });
+        : await getRuntimeAPI().requestEndpoint(
+            RuntimeApiEndpoint.LIST_ALL_REMOTE_DESKTOP_WEB_RTC_SESSIONS,
+            {
+              input: {
+                since: discoverySinceRef.current,
+              },
+              headers: buildNoCacheHeaders(),
+              cache: 'no-store',
+            }
+          );
       if (
         canUseElectronWebRtcSignalingBridge() &&
         (payload as LocalWebRtcPendingSessionsResult | undefined)?.success === false
@@ -1458,7 +1441,6 @@ export function RemoteDesktopWebRtcHostProvider({
 
   useEffect(() => {
     if (!canRunLocalWebRtcHost()) {
-      console.warn('[RemoteDesktopWebRtcHost] Local host unavailable in this renderer window');
       return;
     }
     // Public remote viewers do not dispatch local bridge events in this window,

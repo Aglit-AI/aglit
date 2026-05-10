@@ -1734,13 +1734,14 @@ components:
       type: object
       required:
         - provider
-        - authorizationCode
       properties:
         provider:
           type: string
           enum:
             - google
         authorizationCode:
+          type: string
+        accessToken:
           type: string
         redirectUri:
           type: string

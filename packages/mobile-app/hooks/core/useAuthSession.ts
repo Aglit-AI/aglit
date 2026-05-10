@@ -16,11 +16,11 @@ import {
   APPLE_OAUTH_REDIRECT_URI,
   FACEBOOK_APP_ID,
   FACEBOOK_OAUTH_REDIRECT_URI,
-  GOOGLE_IOS_CLIENT_ID,
+  GOOGLE_LOGIN_ANDROID_CLIENT_ID,
+  GOOGLE_LOGIN_IOS_CLIENT_ID,
   GOOGLE_NATIVE_CALLBACK_URL,
   GOOGLE_OAUTH_REDIRECT_URI,
   GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
-  GOOGLE_WEB_CLIENT_ID,
   X_OAUTH_REDIRECT_URI,
 } from '../../config/mobileRuntimeConfig';
 import { arrayBufferToBase64, deriveAESKey, generateNonce } from '../../crypto';
@@ -534,11 +534,11 @@ export function useAuthSession(props: any) {
   useEffect(() => {
     try {
       const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
-        iosClientId: GOOGLE_IOS_CLIENT_ID,
-        webClientId: GOOGLE_WEB_CLIENT_ID,
+        iosClientId: GOOGLE_LOGIN_IOS_CLIENT_ID,
+        ...(Platform.OS === 'android'
+          ? { androidClientId: GOOGLE_LOGIN_ANDROID_CLIENT_ID }
+          : {}),
         scopes: ['openid', 'email', 'profile'],
-        offlineAccess: true,
-        forceCodeForRefreshToken: true,
       };
       GoogleSignin.configure(googleSignInConfig);
     } catch (error) {

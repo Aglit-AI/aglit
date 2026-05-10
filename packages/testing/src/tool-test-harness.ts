@@ -526,6 +526,7 @@ export class TestHarness {
         const sdkResultPromise = sdkExecuteTool({
           agentId: 'root-agent',
           request: {
+            method: 'tools/call',
             params: {
               name: 'p1_system',
               arguments: {
@@ -1062,6 +1063,7 @@ export class TestHarness {
     const result = await sdkExecuteTool({
       agentId: 'root-agent',
       request: {
+        method: 'tools/call',
         params: {
           name: 'p1_approvals',
           arguments: {
@@ -1235,6 +1237,7 @@ export class TestHarness {
       const sdkResultPromise = sdkExecuteTool({
         agentId,
         request: {
+          method: 'tools/call',
           params: {
             name: toolName,
             arguments: argsWithReason,

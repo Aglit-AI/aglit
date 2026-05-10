@@ -9,11 +9,12 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { Camera } from '@mediapipe/camera_utils';
 import { Holistic, Results as HolisticResults } from '@mediapipe/holistic';
 import * as Kalidokit from 'kalidokit';
 
+import { runtimeAPI } from '../../../api/runtime-api';
 import type { MimicRequest, MotionFrame } from './useAvatarController';
 
 interface BodyMimicCaptureProps {
@@ -78,15 +79,14 @@ export function BodyMimicCapture({
       // Send to server if we have an API URL (used for recording + remote multi-client updates)
       if (apiBaseUrl) {
         try {
-          await requestRuntimeApi({
-            baseUrl: apiBaseUrl,
-            endpoint: RuntimeApiEndpoint.SEND_AVATAR_MIMIC_DATA,
-            params: { sessionId },
-            body: {
+          await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SEND_AVATAR_MIMIC_DATA, {
+            input: {
+              sessionId,
               streamId: request.streamId,
               ...(request.recordingId ? { recordingId: request.recordingId } : {}),
               frame,
             },
+            sessionId,
           });
         } catch (err) {
           console.warn('[BodyMimicCapture] Failed to send frame:', err);

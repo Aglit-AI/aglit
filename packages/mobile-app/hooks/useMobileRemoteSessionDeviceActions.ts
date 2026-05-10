@@ -42,6 +42,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     clientInstanceStorageKey,
     remoteAccessApiUrl,
     prepareRemoteSessionRequest,
+    parseRemoteJsonResponse,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     applyChallengeTargetFromPayload,
@@ -75,7 +76,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
   const remoteRequester = createMobileRemoteRuntimeRequester({
     client: remoteRuntimeClient(),
     prepareRemoteSessionRequest,
-    parseRemoteJsonResponse: async <T>(response: Response) => (await response.json()) as T,
+    parseRemoteJsonResponse,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
   });
@@ -212,7 +213,9 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           };
         }
 
-        const payload = await response.json().catch(() => null);
+        const payload = (await parseRemoteJsonResponse(response.clone()).catch(
+          () => null
+        )) as Record<string, unknown> | null;
         applyChallengeTargetFromPayload(payload, 'tryReuseServerSessionForDevice');
         if (payload?.requiresTwoFactor === true) {
           return {

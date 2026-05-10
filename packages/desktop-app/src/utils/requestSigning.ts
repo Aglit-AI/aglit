@@ -167,6 +167,15 @@ const waitForMobileSigner = async (
     return undefined;
   }
 
+  const expectsMobileSigner = Boolean(
+    (window as any).__AGLIT_MOBILE_CLIENT__ === true ||
+      (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true ||
+      typeof (window as any).ReactNativeWebView?.postMessage === 'function'
+  );
+  if (!expectsMobileSigner) {
+    return undefined;
+  }
+
   await new Promise<void>(resolve => {
     let resolved = false;
     const finish = () => {

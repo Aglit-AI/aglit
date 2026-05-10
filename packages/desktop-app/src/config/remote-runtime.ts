@@ -1,9 +1,4 @@
-import {
-  getRemoteWorkspaceIdFromLocation,
-  isRemoteAccessPagePath,
-  REMOTE_API_PREFIX,
-  resolveRemoteRuntimeApiBaseUrl,
-} from './api';
+import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
 
 export interface RemoteRuntimeState {
   enabled: boolean;
@@ -33,17 +28,6 @@ const normalizeText = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const getInjectedWorkspaceId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const injected = (window as any).__AGLIT_ACCESS__;
-  if (!isRecord(injected)) {
-    return null;
-  }
-  return normalizeText(injected.workspaceId);
-};
-
 const derivePageBasePath = (
   apiBasePath: string | null,
   workspaceId: string | null
@@ -59,7 +43,7 @@ const derivePageBasePath = (
 
 const deriveAuthReady = (workspaceId: string | null): boolean => {
   void workspaceId;
-  return true;
+  return false;
 };
 
 const inferRemoteApiBasePathFromLocation = (): string | null => {
@@ -67,9 +51,8 @@ const inferRemoteApiBasePathFromLocation = (): string | null => {
     return null;
   }
   const pathname = window.location.pathname || '';
-  const workspaceId = getRemoteWorkspaceIdFromLocation() ?? getInjectedWorkspaceId();
 
-  if (workspaceId || isRemoteAccessPagePath(pathname)) {
+  if (isRemoteAccessPagePath(pathname)) {
     return REMOTE_API_PREFIX;
   }
   return null;
@@ -105,7 +88,6 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
     return injected;
   }
 
-  const workspaceId = getRemoteWorkspaceIdFromLocation() ?? getInjectedWorkspaceId();
   const apiBasePath =
     typeof window !== 'undefined'
       ? (normalizeText((window as any).__REMOTE_RUNTIME_API_BASE_PATH__) ??
@@ -115,13 +97,13 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
 
   return {
     enabled,
-    workspaceId,
+    workspaceId: null,
     apiBasePath,
-    authReady: deriveAuthReady(workspaceId),
+    authReady: false,
     pageBasePath:
       typeof window !== 'undefined'
         ? (normalizeText((window as any).__REMOTE_CHAT_BASE_PATH__) ??
-          derivePageBasePath(apiBasePath, workspaceId))
+          derivePageBasePath(apiBasePath, null))
         : null,
   };
 };
@@ -136,7 +118,7 @@ export const hasRemoteWorkspaceContext = (
   runtime.workspaceId.trim().length > 0;
 
 export const isUserRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
-  runtime.enabled && runtime.authReady && !hasRemoteWorkspaceContext(runtime);
+  runtime.enabled && runtime.authReady;
 
 export const isPublicRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
   runtime.enabled && !isUserRemoteRuntime(runtime);
@@ -171,15 +153,4 @@ export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOp
     (window as any).__API_BASE_URL__ = apiBaseUrl;
   }
   (window as any).__REMOTE_RUNTIME__ = runtime;
-
-  if (workspaceId) {
-    (window as any).__AGLIT_ACCESS__ = {
-      ...(((window as any).__AGLIT_ACCESS__ as Record<string, unknown> | undefined) ?? {}),
-      workspaceId,
-    };
-  } else if (isRecord((window as any).__AGLIT_ACCESS__)) {
-    const nextAccess = { ...((window as any).__AGLIT_ACCESS__ as Record<string, unknown>) };
-    delete nextAccess.workspaceId;
-    (window as any).__AGLIT_ACCESS__ = nextAccess;
-  }
 };

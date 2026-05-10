@@ -1,11 +1,13 @@
 import { Platform } from 'react-native';
 import { useCallback, useEffect, useRef } from 'react';
+import type { MutableRefObject } from 'react';
 
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
-import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { createRuntimeApiClient, RuntimeApiEndpoint, type ChatModeParam } from '@aglit-ai/types';
 
+import type { MobileAnalyticsParams } from '../analytics';
 import {
   parseFacebookOAuthDeepLink,
   parseGoogleOAuthDeepLink,
@@ -19,11 +21,109 @@ import {
   X_OAUTH_REQUEST_TTL_MS,
 } from '../config/mobileRuntimeConfig';
 import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '../crypto';
-import { parseDeepLink } from '../links/mobileDeepLinks';
+import { parseDeepLink, type DeepLinkTarget } from '../links/mobileDeepLinks';
+import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+import type { ActiveChatTarget } from '../types/mobileApp';
 
 const NOTIFICATION_RESPONSE_MAX_AGE_MS = 60_000;
+
+type MobileDeepLinkAgent = {
+  id: string;
+  name?: string | null;
+};
+
+type MobileResolvedAgentTarget = {
+  agentId: string;
+  baseAgentId: string;
+  deviceId: string | null;
+};
+
+type MobileSigningKeysRecord = {
+  privateKeyBase64?: string | null;
+  publicKeyBase64?: string | null;
+  algorithm?: string | null;
+};
+
+type MobileEncryptionKeysRecord = {
+  privateKeyBase64?: string | null;
+  publicKeyBase64?: string | null;
+  serverPublicKeyBase64?: string | null;
+};
+
+type SignedRequest = {
+  headers: Record<string, string>;
+  body: string;
+};
+
+type PendingXOAuthRequest =
+  | {
+      flow: 'pkce';
+      state: string;
+      codeVerifier: string;
+      createdAtMs: number;
+      apiBaseUrl?: string;
+    }
+  | {
+      flow: 'oauth1';
+      oauthToken: string;
+      oauthTokenSecret: string;
+      createdAtMs: number;
+      apiBaseUrl?: string;
+    };
+
+type UseMobileDeepLinkNotificationsProps = {
+  agents: MobileDeepLinkAgent[];
+  rootAgentId: string;
+  rootAgentName: string;
+  logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
+  queueActiveChat: (target: ActiveChatTarget) => void;
+  defaultTextChatMode: ChatModeParam;
+  pendingGoogleBrowserOAuthStateRef: MutableRefObject<
+    { value: string; createdAtMs: number } | null
+  >;
+  pendingFacebookBrowserOAuthStateRef: MutableRefObject<
+    { value: string; createdAtMs: number } | null
+  >;
+  pendingXOAuthRequestRef: MutableRefObject<PendingXOAuthRequest | null>;
+  xOAuthRequestStorageKey: string;
+  setAuthError: (message: string | null) => void;
+  finalizeWithAuthorizationCodeRef: MutableRefObject<
+    ((authorizationCode: string, options?: { includeWebRedirectUri?: boolean }) => Promise<void>) | null
+  >;
+  finalizeWithFacebookAuthorizationCodeRef: MutableRefObject<
+    ((authorizationCode: string) => Promise<void>) | null
+  >;
+  finalizeWithXOAuth1Ref: MutableRefObject<((payload: any) => Promise<void>) | null>;
+  finalizeWithXAuthorizationCodeRef: MutableRefObject<((payload: any) => Promise<void>) | null>;
+  setIsSigningIn: (value: boolean) => void;
+  hasSession: boolean;
+  pendingDeepLinkRef: MutableRefObject<DeepLinkTarget>;
+  encryptionKeysRef: MutableRefObject<MobileEncryptionKeysRecord | null>;
+  encryptionKeysStorageKey: string;
+  resolveAgentTarget: (
+    agentId: string,
+    fallbackDeviceId: string | null
+  ) => MobileResolvedAgentTarget;
+  activeRemoteDeviceIdRef: MutableRefObject<string | null>;
+  appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
+  remoteAccessApiUrl: string;
+  buildSignedRequest: (
+    method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+    body: unknown,
+    options?: { encrypt?: boolean }
+  ) => SignedRequest;
+  remoteSessionTokenRef: MutableRefObject<string | null>;
+  remoteSessionTokenStorageKey: string;
+  signingKeysRef: MutableRefObject<MobileSigningKeysRecord | null>;
+  signingKeysStorageKey: string;
+  inferSigningAlgorithm: (publicKeyBase64?: string | null) => string | undefined;
+  openRemoteOverlaySurface: (
+    surface: 'computer' | 'terminal',
+    requestedDeviceId?: string | null
+  ) => Promise<void>;
+};
 
 const getNotificationResponseAgeMs = (
   response: Notifications.NotificationResponse | null | undefined
@@ -35,7 +135,7 @@ const getNotificationResponseAgeMs = (
   return null;
 };
 
-export function useMobileDeepLinkNotifications(props: any) {
+export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificationsProps) {
   const {
     agents,
     rootAgentId,
@@ -174,7 +274,7 @@ export function useMobileDeepLinkNotifications(props: any) {
     [encryptionKeysRef, remoteSessionTokenRef, signingKeysRef]
   );
 
-  const readPendingXOAuthRequest = useCallback(async () => {
+  const readPendingXOAuthRequest = useCallback(async (): Promise<PendingXOAuthRequest | null> => {
     const inMemoryRequest = pendingXOAuthRequestRef.current;
     if (inMemoryRequest) {
       return inMemoryRequest;
@@ -196,7 +296,11 @@ export function useMobileDeepLinkNotifications(props: any) {
         apiBaseUrl?: string;
       };
       if (parsed.flow === 'pkce') {
-        if (typeof parsed.state !== 'string' || typeof parsed.codeVerifier !== 'string') {
+        if (
+          typeof parsed.state !== 'string' ||
+          typeof parsed.codeVerifier !== 'string' ||
+          typeof parsed.createdAtMs !== 'number'
+        ) {
           return null;
         }
         const normalizedRequest = {
@@ -206,9 +310,6 @@ export function useMobileDeepLinkNotifications(props: any) {
           createdAtMs: parsed.createdAtMs,
           apiBaseUrl: typeof parsed.apiBaseUrl === 'string' ? parsed.apiBaseUrl : undefined,
         };
-        if (typeof normalizedRequest.createdAtMs !== 'number') {
-          return null;
-        }
         pendingXOAuthRequestRef.current = normalizedRequest;
         return normalizedRequest;
       }
@@ -764,23 +865,27 @@ export function useMobileDeepLinkNotifications(props: any) {
                 return headers;
               };
               const approvalUrl = remoteRuntimeClient.url(
-                RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
-                { agentId: resolvedAgent.baseAgentId },
+                RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
+                {},
                 {
                   query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
                 }
               );
               const approvalPayload = {
-                params: {
-                  name: 'p1_system',
-                  arguments: {
+                ...buildMobileMcpToolCall({
+                  toolName: 'p1_system',
+                  args: {
                     action,
                     toolExecutionId,
                     ...(sessionId ? { targetSessionId: sessionId } : {}),
-                    x_aglit_ai_tool_reason: `UI: ${
-                      action === 'approve' ? 'Approve' : 'Reject'
-                    } pending tool from mobile notification`,
                   },
+                  reason: `UI: ${
+                    action === 'approve' ? 'Approve' : 'Reject'
+                  } pending tool from mobile notification`,
+                  idPrefix: 'mobile-notification-tool-approval',
+                }),
+                context: {
+                  agentId: resolvedAgent.baseAgentId,
                 },
               };
               const signedApprovalRequest = buildSignedRequest('POST', approvalPayload, {

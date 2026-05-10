@@ -24,7 +24,10 @@ import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
-import { RemoteSessionService } from '../services/remote/remote-session-service';
+import {
+  REMOTE_SESSION_COOKIE,
+  RemoteSessionService,
+} from '../services/remote/remote-session-service';
 import {
   getManagedResourcesSnapshot,
   resolveManagedWorkspacePrimaryAgentId,
@@ -43,6 +46,12 @@ export type RemoteAccessRouters = {
 
 const REMOTE_PAGE_FALLBACK_AGENT_ID =
   (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
+const SAFE_REMOTE_BODY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+type RemoteAccessBodyRequest = Request & {
+  decryptedBody?: unknown;
+  rawBody?: Buffer;
+};
 
 const getMainServerHost = (): string => {
   const configuredHost = (process.env.SERVER_HOST || '').trim();
@@ -77,7 +86,12 @@ const buildProxyBody = (req: Request): BodyInit | undefined => {
     return undefined;
   }
 
-  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const decryptedBody = (req as RemoteAccessBodyRequest).decryptedBody;
+  if (decryptedBody !== undefined) {
+    return typeof decryptedBody === 'string' ? decryptedBody : JSON.stringify(decryptedBody);
+  }
+
+  const rawBody = (req as RemoteAccessBodyRequest).rawBody;
   if (rawBody instanceof Buffer && rawBody.length > 0) {
     return new Uint8Array(rawBody);
   }
@@ -214,17 +228,87 @@ const serializeRemoteAgent = (agent: any) => ({
   scenarios: agent.scenarios,
 });
 
-const decryptRemoteBodyIfNeeded = (req: Request, res: Response): boolean => {
-  const remoteReq = req as RemoteAccessRequest;
-  if (!remoteReq.encryptionKey) {
-    return true;
+const readCookieValue = (cookieHeader: unknown, name: string): string | null => {
+  if (typeof cookieHeader !== 'string' || !cookieHeader.trim()) {
+    return null;
   }
+  for (const part of cookieHeader.split(';')) {
+    const [rawKey, ...rawValueParts] = part.split('=');
+    if (rawKey?.trim() !== name) {
+      continue;
+    }
+    const rawValue = rawValueParts.join('=').trim();
+    if (!rawValue) {
+      return null;
+    }
+    try {
+      return decodeURIComponent(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+  return null;
+};
+
+const getRemoteSessionTokenFromRequest = (req: Request): string | null => {
+  const headerToken = req.get('x-aglit-remote-session')?.trim();
+  if (headerToken) {
+    return headerToken;
+  }
+  const cookies = (req as Request & { cookies?: Record<string, unknown> }).cookies;
+  const cookieToken =
+    typeof cookies?.[REMOTE_SESSION_COOKIE] === 'string'
+      ? (cookies[REMOTE_SESSION_COOKIE] as string).trim()
+      : '';
+  if (cookieToken) {
+    return cookieToken;
+  }
+  return readCookieValue(req.headers.cookie, REMOTE_SESSION_COOKIE);
+};
+
+const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<boolean> => {
+  const remoteReq = req as RemoteAccessRequest;
   const remoteSessionService = container.resolve(RemoteSessionService);
   if (!remoteSessionService.isEncryptedEnvelope(req.body)) {
     return true;
   }
+
+  if (!remoteReq.encryptionKey) {
+    const token = getRemoteSessionTokenFromRequest(req);
+    if (token) {
+      const sessionResult = await remoteSessionService.validateSessionTokenByToken({
+        sessionToken: token,
+        userAgent: req.get('user-agent') ?? undefined,
+        ipAddress: req.ip || req.socket.remoteAddress || undefined,
+      });
+      if (sessionResult.session?.sessionId) {
+        const encryptionContext = await remoteSessionService.getEncryptionContext(
+          sessionResult.session.sessionId
+        );
+        remoteReq.remoteSession = sessionResult.session;
+        remoteReq.encryptionKey = encryptionContext.key;
+        remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm;
+      }
+    }
+  }
+
+  if (!remoteReq.encryptionKey) {
+    res.status(401).json({
+      authenticated: false,
+      requiresTwoFactor: true,
+      reason: 'missing_session',
+      message: 'Remote session is required to decrypt payload.',
+    });
+    return false;
+  }
+
   try {
-    req.body = remoteSessionService.decryptPayloadWithKey(remoteReq.encryptionKey, req.body);
+    const decryptedBody = remoteSessionService.decryptPayloadWithKey(
+      remoteReq.encryptionKey,
+      req.body
+    );
+    req.body = decryptedBody;
+    (req as RemoteAccessBodyRequest).decryptedBody = decryptedBody;
     return true;
   } catch {
     res.status(400).json({
@@ -233,6 +317,34 @@ const decryptRemoteBodyIfNeeded = (req: Request, res: Response): boolean => {
     });
     return false;
   }
+};
+
+const decryptRemoteMutationBodyMiddleware = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  if (SAFE_REMOTE_BODY_METHODS.has(req.method.toUpperCase())) {
+    return next();
+  }
+  if (!(await decryptRemoteBodyIfNeeded(req, res))) {
+    return;
+  }
+  return next();
+};
+
+const decryptRemoteAuthBodyMiddleware = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  if (req.method.toUpperCase() !== 'POST') {
+    return next();
+  }
+  if (!(await decryptRemoteBodyIfNeeded(req, res))) {
+    return;
+  }
+  return next();
 };
 
 const getRequestBodyRecord = (req: Request): Record<string, unknown> => {
@@ -245,15 +357,48 @@ const getRequestBodyRecord = (req: Request): Record<string, unknown> => {
 const normalizeRequestString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
+const resolveRemoteToolExecutionAgentId = async (req: Request): Promise<string> => {
+  const body = getRequestBodyRecord(req);
+  const bodyContext = body.context && typeof body.context === 'object' ? body.context : null;
+  const explicitAgentId =
+    normalizeRequestString(req.params?.agentId) ??
+    normalizeRequestString(body.agentId) ??
+    normalizeRequestString((bodyContext as Record<string, unknown> | null)?.agentId) ??
+    normalizeRequestString(req.query?.agentId);
+  if (explicitAgentId) {
+    return explicitAgentId;
+  }
+
+  const workspaceId = getRemoteWorkspaceIdFromRequest(req);
+  if (workspaceId) {
+    try {
+      const storageManager =
+        tryResolve<FileStorageManager>('FileStorageManager') ??
+        container.resolve<FileStorageManager>('StorageManager');
+      const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+        storageManager,
+        workspaceId
+      );
+      if (primaryAgentId?.trim()) {
+        return primaryAgentId.trim();
+      }
+    } catch (error) {
+      console.warn('[RemoteAccess] Failed to resolve workspace primary agent for tool execution', {
+        workspaceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  const remoteReq = req as RemoteAccessRequest;
+  return remoteReq.agentId?.trim() || REMOTE_PAGE_FALLBACK_AGENT_ID;
+};
+
 const handleToolApproval = async (
   req: Request,
   res: Response,
   action: 'approve' | 'reject' | 'approve_all'
 ) => {
-  if (!decryptRemoteBodyIfNeeded(req, res)) {
-    return;
-  }
-
   const toolExecutionId = req.params.toolExecutionId?.trim();
   if (action !== 'approve_all' && !toolExecutionId) {
     return res.status(400).json({
@@ -412,10 +557,6 @@ const handleToolApproval = async (
 };
 
 const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
-  if (!decryptRemoteBodyIfNeeded(req, res)) {
-    return;
-  }
-
   const sessionId = req.params.sessionId?.trim();
   if (!sessionId) {
     return res.status(400).json({
@@ -483,10 +624,6 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
 };
 
 const handleStopDesktopLiveStream = async (req: Request, res: Response) => {
-  if (!decryptRemoteBodyIfNeeded(req, res)) {
-    return;
-  }
-
   const sessionId = req.params.sessionId?.trim();
   const body = getRequestBodyRecord(req);
   const streamId = normalizeRequestString(body.streamId);
@@ -531,14 +668,23 @@ const lazyMount = (factory: () => Router) => {
 const createSurfaceApiRouter = (): Router => {
   const router = Router();
 
+  router.use(remoteAccessSecurity);
+  router.post('/auth', decryptRemoteAuthBodyMiddleware);
+  router.post('/chats/auth', decryptRemoteAuthBodyMiddleware);
   router.post('/auth', async (req, res) => {
     await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
   });
   router.get('/auth', async (req, res) => {
     await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
   });
-  router.use(remoteAccessSecurity);
+  router.post('/chats/auth', async (req, res) => {
+    await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
+  });
+  router.get('/chats/auth', async (req, res) => {
+    await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
+  });
   router.use(requireTwoFactorSession);
+  router.use(decryptRemoteMutationBodyMiddleware);
   router.get('/chats/active', async (req, res) => {
     const targetUrl = `${getMainServerUrl()}${req.url}`;
     const upstream = await fetch(targetUrl, {
@@ -548,9 +694,6 @@ const createSurfaceApiRouter = (): Router => {
     await forwardProxyResponse(upstream, res);
   });
   router.post('/chats/:agentId/:sessionId/voice-mode', async (req, res) => {
-    if (!decryptRemoteBodyIfNeeded(req, res)) {
-      return;
-    }
     const agentId = req.params.agentId?.trim();
     const sessionId = req.params.sessionId?.trim();
     const voiceMode = (req.body as { voiceMode?: unknown } | undefined)?.voiceMode;
@@ -663,6 +806,13 @@ const createSurfaceApiRouter = (): Router => {
     return res.json({ success: true, conversation });
   });
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
+    return container.resolve(AgentManagementService).executeAgentTool(req, res);
+  });
+  router.post('/tools/execute', async (req, res) => {
+    req.params = {
+      ...(req.params ?? {}),
+      agentId: await resolveRemoteToolExecutionAgentId(req),
+    };
     return container.resolve(AgentManagementService).executeAgentTool(req, res);
   });
   router.post('/tools/approval/:toolExecutionId/approve', async (req, res) => {

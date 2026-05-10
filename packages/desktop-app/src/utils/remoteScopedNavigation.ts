@@ -64,6 +64,37 @@ export function syncRemoteScopedUrlForView(view: View): void {
   });
 }
 
+export function notifyRemoteChatSessionChanged(
+  sessionId: string | null,
+  agentId: string | null
+): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const message = {
+    type: 'remoteChatSessionChanged',
+    sessionId,
+    agentId,
+  };
+  try {
+    const bridge = (window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } })
+      .ReactNativeWebView;
+    if (typeof bridge?.postMessage === 'function') {
+      bridge.postMessage(JSON.stringify(message));
+    }
+  } catch (error) {
+    console.warn('[remoteScopedNavigation] Failed to notify native chat session change', error);
+  }
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(message, '*');
+    }
+  } catch (error) {
+    console.warn('[remoteScopedNavigation] Failed to notify parent chat session change', error);
+  }
+}
+
 export function navigateToRemoteScopedChatSession(
   sessionId: string,
   options?: {
@@ -88,4 +119,8 @@ export function navigateToRemoteScopedChatSession(
     mode: options?.mode === 'voice' ? 'voice' : 'text',
     agentId: state.workspaceId && trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
   });
+  notifyRemoteChatSessionChanged(
+    trimmedSessionId,
+    state.workspaceId && trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null
+  );
 }

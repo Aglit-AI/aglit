@@ -16,9 +16,8 @@ import {
   type SetStateAction,
 } from 'react';
 
-import { WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { apiClient } from '../../../api/api-client';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { useTypedTranslation } from '../../../i18n';
 import {
@@ -1091,10 +1090,9 @@ export function useLiveStreamUI({
       if (!normalizedAgentId || !targetSessionId || !streamId) {
         return;
       }
-      await apiClient.call({
-        method: 'POST',
-        path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/stop`,
-        body: {
+      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.STOP_DESKTOP_LIVE_STREAM, {
+        input: {
+          sessionId: targetSessionId,
           streamId,
           reason: 'ui_promoted_app_stream',
           agentId: normalizedAgentId,
@@ -1204,14 +1202,9 @@ export function useLiveStreamUI({
               return null;
             }
           };
-          const result = await apiClient.call<{
-            success?: boolean;
-            error?: string;
-            streamId?: string;
-          }>({
-            method: 'POST',
-            path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
-            body: {
+          const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+            input: {
+              sessionId: targetSessionId,
               displayId: 1,
               // Prefer WebRTC for interactive remote desktop. The viewer already
               // falls back to persisted frames if the low-latency path fails.

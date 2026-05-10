@@ -1,9 +1,5 @@
 import { Buffer } from 'node:buffer';
 import { Request, RequestHandler, Response } from 'express';
-import {
-  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
-  PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
-} from '@aglit-ai/public-api-client';
 import { container } from 'tsyringe';
 import type {
   EncryptionKeyAlgorithm,
@@ -29,6 +25,10 @@ const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
+
+type RemoteAccessEncryptedBodyRequest = RemoteAccessRequest & {
+  decryptedBody?: unknown;
+};
 
 const isUnsignedSessionAssetSafeRequest = (req: Request, isSafeMethod: boolean): boolean => {
   if (!isSafeMethod) {
@@ -145,6 +145,7 @@ const decryptRequestBodyIfNeeded = (
   try {
     const decrypted = sessionService.decryptPayloadWithKey(encryptionKey, payload);
     req.body = decrypted;
+    (req as RemoteAccessEncryptedBodyRequest).decryptedBody = decrypted;
     return true;
   } catch (error) {
     console.error('❌ [RemoteAccess] Failed to decrypt request payload:', error);
@@ -155,11 +156,11 @@ const decryptRequestBodyIfNeeded = (
       hasNonceHeader: typeof req.headers[HEADER_REQUEST_NONCE.toLowerCase()] === 'string',
       hasSignatureHeader: typeof req.headers[HEADER_REQUEST_SIGNATURE.toLowerCase()] === 'string',
     });
-    res.status(400).json({
+    res.status(401).json({
       authenticated: false,
       requiresTwoFactor: true,
-      reason: 'invalid_signature',
-      message: 'Encrypted payload could not be decrypted.',
+      reason: 'client_key_mismatch' as RemoteSessionFailureReason,
+      message: 'Encrypted payload could not be decrypted with the active session key.',
     });
     return false;
   }
@@ -365,18 +366,6 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
 const shouldBypassTwoFactorForRequest = (req: RemoteAccessRequest): boolean =>
   !req.remoteUser?.email;
 
-const hasScopedRemoteAuthSession = (req: RemoteAccessRequest): boolean => {
-  const headerValue = getHeaderValue(req, PUBLIC_API_REMOTE_AUTH_SESSION_HEADER);
-  if (headerValue) {
-    return true;
-  }
-  const queryValue =
-    typeof req.query?.[PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM] === 'string'
-      ? req.query[PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM].trim()
-      : '';
-  return queryValue.length > 0;
-};
-
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   try {
     const remoteReq = req as RemoteAccessRequest;
@@ -397,13 +386,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       return next();
     }
 
-    if (hasScopedRemoteAuthSession(remoteReq)) {
-      const workerEmailIdentityVerification = verifyRemoteWorkerEmailIdentity(remoteReq, remoteUserEmail);
-      if (workerEmailIdentityVerification.ok) {
-        return next();
-      }
-    }
-
     const remoteSessionService = container.resolve(RemoteSessionService);
     const { session, reason, token, source } = await validateSessionForRequest(
       remoteReq,
@@ -418,9 +400,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         RemoteAccessAssetsServer.setRemoteSessionCookie(response, token, host);
       }
 
-      const isAuthValidationRequest =
-        req.path === AUTH_ROUTE && (method === 'GET' || method === 'POST');
-      if (isAuthValidationRequest) {
+      const isAuthGetRequest = req.path === AUTH_ROUTE && method === 'GET';
+      const isAuthPostRequest = req.path === AUTH_ROUTE && method === 'POST';
+      if (isAuthGetRequest) {
         return next();
       }
 
@@ -437,64 +419,63 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         remoteReq,
         remoteUserEmail
       );
-      if (workerEmailIdentityVerification.ok) {
-        return next();
-      }
 
-      const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
-      if (!hasSigningKey) {
-        return response.status(401).json({
-          authenticated: false,
-          requiresTwoFactor: true,
-          reason: 'signing_key_missing' as RemoteSessionFailureReason,
-          message: 'Request signing key is required for this session.',
-        });
-      }
+      if (!isAuthPostRequest && !workerEmailIdentityVerification.ok) {
+        const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
+        if (!hasSigningKey) {
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'signing_key_missing' as RemoteSessionFailureReason,
+            message: 'Request signing key is required for this session.',
+          });
+        }
 
-      const sigInfo = getSignatureInfo(remoteReq);
-      if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
-        return response.status(401).json({
-          authenticated: false,
-          requiresTwoFactor: true,
-          reason: 'signature_required' as RemoteSessionFailureReason,
-        });
-      }
+        const sigInfo = getSignatureInfo(remoteReq);
+        if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'signature_required' as RemoteSessionFailureReason,
+          });
+        }
 
-      let verificationResult;
-      if (sigInfo.source === 'header') {
-        verificationResult = await remoteSessionService.verifyRequestSignature(
-          session.sessionId,
-          req.body,
-          sigInfo.nonce,
-          sigInfo.signature
-        );
-      } else {
-        const originalPath = req.originalUrl.split('?')[0];
-        verificationResult = await remoteSessionService.verifyUrlSignature(
-          session.sessionId,
-          originalPath,
-          sigInfo.nonce,
-          sigInfo.timestamp!,
-          sigInfo.signature
-        );
-      }
+        let verificationResult;
+        if (sigInfo.source === 'header') {
+          verificationResult = await remoteSessionService.verifyRequestSignature(
+            session.sessionId,
+            req.body,
+            sigInfo.nonce,
+            sigInfo.signature
+          );
+        } else {
+          const originalPath = req.originalUrl.split('?')[0];
+          verificationResult = await remoteSessionService.verifyUrlSignature(
+            session.sessionId,
+            originalPath,
+            sigInfo.nonce,
+            sigInfo.timestamp!,
+            sigInfo.signature
+          );
+        }
 
-      if (!verificationResult.valid) {
-        console.warn('[RemoteAccess] Remote session signature verification failed', {
-          path: req.originalUrl ?? req.url,
-          method: req.method,
-          reason: verificationResult.reason ?? 'invalid_signature',
-          sessionId: session.sessionId,
-        });
-        const requiresFullReauth =
-          verificationResult.reason === 'invalid_session' ||
-          verificationResult.reason === 'no_signing_key';
-        return response.status(401).json({
-          authenticated: !requiresFullReauth,
-          requiresTwoFactor: requiresFullReauth,
-          reason: verificationResult.reason ?? 'invalid_signature',
-          retryable: !requiresFullReauth,
-        });
+        if (!verificationResult.valid) {
+          console.warn('[RemoteAccess] Remote session signature verification failed', {
+            path: req.originalUrl ?? req.url,
+            method: req.method,
+            reason: verificationResult.reason ?? 'invalid_signature',
+            sessionId: session.sessionId,
+          });
+          const requiresFullReauth =
+            verificationResult.reason === 'invalid_session' ||
+            verificationResult.reason === 'no_signing_key';
+          return response.status(401).json({
+            authenticated: !requiresFullReauth,
+            requiresTwoFactor: requiresFullReauth,
+            reason: verificationResult.reason ?? 'invalid_signature',
+            retryable: !requiresFullReauth,
+          });
+        }
       }
 
       try {
@@ -511,7 +492,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         remoteReq.encryptionKey = encryptionContext.key;
         remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm as EncryptionKeyAlgorithm;
         wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
-        if (!isSafeMethod) {
+        if (!isSafeMethod && !isAuthPostRequest) {
           const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
           if (!remoteSessionService.isEncryptedEnvelope(payload)) {
             return response.status(400).json({
@@ -522,14 +503,17 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
             });
           }
         }
-        const decrypted = decryptRequestBodyIfNeeded(
-          remoteReq,
-          response,
-          encryptionContext.key,
-          remoteSessionService
-        );
-        if (!decrypted) {
-          return;
+        const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
+        if (remoteSessionService.isEncryptedEnvelope(payload)) {
+          const decrypted = decryptRequestBodyIfNeeded(
+            remoteReq,
+            response,
+            encryptionContext.key,
+            remoteSessionService
+          );
+          if (!decrypted) {
+            return;
+          }
         }
       } catch (error) {
         let rotatedKey: string | null = null;

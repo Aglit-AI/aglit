@@ -56,7 +56,7 @@ export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
 
 export const isRemoteChatRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return route?.routeId === 'deviceChat' || route?.routeId === 'deviceChatSession';
+  return route?.page === 'new-chat' || route?.page === 'chat';
 };
 
 export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {

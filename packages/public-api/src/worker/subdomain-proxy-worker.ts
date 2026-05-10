@@ -486,6 +486,8 @@ const isLocalViteAssetPath = (pathname: string): boolean => {
 const isLocalPublicApiPath = (pathname: string): boolean => {
   return (
     pathname.startsWith('/remote-access') ||
+    pathname === '/devices' ||
+    pathname.startsWith('/devices/') ||
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
     pathname === '/auth' ||
