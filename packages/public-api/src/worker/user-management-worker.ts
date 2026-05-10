@@ -14,6 +14,10 @@ import {
   SubdomainRegistration,
   UpdateUserRequest,
   User,
+  getAllowedLocalAppOrigins,
+  getAllowedLocalDesktopOrigins,
+  getAllowedLocalMicrosoftOAuthRedirectUris,
+  getAllowedLocalPublicApiOrigins,
   type PhysicalDeviceWorkspaceRoutingTarget,
   type WorkspaceGuestImage,
   type WorkspaceHostRegistration,
@@ -3608,17 +3612,9 @@ const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
   'http://127.0.0.1:49117',
   'http://localhost:49118',
   'http://127.0.0.1:49118',
-  'http://localhost:49217',
-  'http://127.0.0.1:49217',
-  'http://localhost:49218',
-  'http://127.0.0.1:49218',
-  'http://localhost:6173',
-  'http://app.localhost:6173',
-  'http://127.0.0.1:6173',
-  'http://localhost:8787',
-  'http://app.localhost:8788',
-  'http://127.0.0.1:8787',
-  'http://10.0.2.2:8787',
+  ...getAllowedLocalDesktopOrigins(),
+  ...getAllowedLocalAppOrigins(),
+  ...getAllowedLocalPublicApiOrigins(),
 ]);
 
 const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
@@ -4011,7 +4007,7 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
 const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<void> => {
   const refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
   if (!refreshToken) {
-    if (env.ENVIRONMENT === 'development') {
+    if ((env.ENVIRONMENT || '').trim().toLowerCase() !== 'production') {
       console.warn('[email-login][dev] Generated local email login code', {
         email: to,
         code,
@@ -4343,12 +4339,7 @@ app.get('/oauth/microsoft/client-config', async c => {
       'http://127.0.0.1:49117/oauth/microsoft/callback',
       'http://localhost:49118/oauth/microsoft/callback',
       'http://127.0.0.1:49118/oauth/microsoft/callback',
-      'http://localhost:49217/oauth/microsoft/callback',
-      'http://127.0.0.1:49217/oauth/microsoft/callback',
-      'http://localhost:49218/oauth/microsoft/callback',
-      'http://127.0.0.1:49218/oauth/microsoft/callback',
-      'aglit-ai://oauth/microsoft/callback',
-      'aglit-ai-dev://oauth/microsoft/callback',
+      ...getAllowedLocalMicrosoftOAuthRedirectUris(),
     ],
   });
 });
@@ -6157,45 +6148,6 @@ app.get('/me', requireAuth, async c => {
   });
 });
 
-// GET /me/session-transfer - Return active session details for cross-origin workspace sync
-app.get('/me/session-transfer', requireAuth, async c => {
-  const sessionId = c.get('sessionId');
-  const csrfToken = c.get('sessionCsrfToken');
-  const authService = c.get('authService') as AuthorizationService;
-
-  if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-    return c.json(
-      {
-        success: false,
-        error: 'Active session unavailable',
-      },
-      400
-    );
-  }
-
-  const normalizedSessionId = sessionId.trim();
-  const sessionTokens = await authService.getSessionTokens(normalizedSessionId);
-
-  return c.json({
-    success: true,
-    sessionId: normalizedSessionId,
-    csrfToken: typeof csrfToken === 'string' && csrfToken.trim().length > 0 ? csrfToken : null,
-    accessToken:
-      typeof sessionTokens?.accessToken === 'string' && sessionTokens.accessToken.trim().length > 0
-        ? sessionTokens.accessToken.trim()
-        : null,
-    refreshToken:
-      typeof sessionTokens?.refreshToken === 'string' &&
-      sessionTokens.refreshToken.trim().length > 0
-        ? sessionTokens.refreshToken.trim()
-        : null,
-    accessTokenExpiresAt:
-      typeof sessionTokens?.expiresAt === 'string' && sessionTokens.expiresAt.trim().length > 0
-        ? sessionTokens.expiresAt.trim()
-        : null,
-  });
-});
-
 // GET /me/demo-eligibility - Check whether current user is eligible for instant demo access
 app.get('/me/demo-eligibility', requireAuth, async c => {
   const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
@@ -6477,6 +6429,54 @@ app.delete('/me', requireAuth, handleAccountDeletion);
 
 // POST /me/delete-account - Explicit account deletion entrypoint
 app.post('/me/delete-account', requireAuth, handleAccountDeletion);
+
+// GET /me/session-transfer - Return the authenticated session transfer payload for trusted app-host handoff
+app.get('/me/session-transfer', requireAuth, async c => {
+  try {
+    const authService = c.get('authService') as AuthorizationService;
+    const sessionId = c.get('sessionId') as string | null;
+
+    if (!sessionId) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Session context missing after authentication',
+        },
+        401
+      );
+    }
+
+    const session = await authService.validateSession(sessionId);
+    if (!session) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Session could not be validated',
+        },
+        401
+      );
+    }
+
+    const tokens = await authService.getSessionTokens(session.sessionId);
+
+    return c.json({
+      sessionId: session.sessionId,
+      csrfToken: session.csrfToken,
+      accessToken: tokens?.accessToken ?? null,
+      refreshToken: tokens?.refreshToken ?? null,
+      accessTokenExpiresAt: tokens?.expiresAt ?? null,
+    });
+  } catch (error) {
+    console.error('Session transfer payload error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
 
 // POST /me/logout - Invalidate current session and clear cookie
 app.post('/me/logout', requireAuth, async c => {

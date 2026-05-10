@@ -1,4 +1,8 @@
 (function () {
+  const LOCAL_APP_HOSTNAME = 'app.localhost';
+  const LOCAL_APP_HOST_PORT = '8788';
+  const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
+
   const log = function () {
     try {
       console.error.apply(
@@ -11,7 +15,9 @@
   };
 
   const pathname = window.location.pathname || '';
-  if (!pathname.startsWith('/oauth/callback')) {
+  const isOAuthCallbackPath =
+    pathname.startsWith('/oauth/callback') || pathname === '/auth/apple/callback';
+  if (!isOAuthCallbackPath) {
     return;
   }
 
@@ -21,16 +27,37 @@
   const isFacebookNativeFlow = state.indexOf('::facebook-native::') !== -1;
   const code = params.get('code');
   const error = params.get('error');
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  const isLoopbackHost = LOOPBACK_HOSTS.has(hostname);
+  const isLocalAppHost = hostname === LOCAL_APP_HOSTNAME;
+  const shouldBridgeToLocalAppHost =
+    isLoopbackHost && !isLocalAppHost && (params.toString().length > 0 || pathname !== '/');
 
   log('loaded', {
     href: window.location.href,
     pathname: pathname,
+    hostname: hostname,
     state: state,
     hasCode: Boolean(code),
     error: error || null,
     isFacebookDesktopFlow: isFacebookDesktopFlow,
     isFacebookNativeFlow: isFacebookNativeFlow,
+    shouldBridgeToLocalAppHost: shouldBridgeToLocalAppHost,
   });
+
+  if (shouldBridgeToLocalAppHost) {
+    const target =
+      'http://' +
+      LOCAL_APP_HOSTNAME +
+      ':' +
+      LOCAL_APP_HOST_PORT +
+      pathname +
+      window.location.search +
+      window.location.hash;
+    log('target-computed', { target: target, reason: 'local-app-host-oauth-bridge' });
+    window.location.replace(target);
+    return;
+  }
 
   if ((!isFacebookDesktopFlow && !isFacebookNativeFlow) || (!code && !error)) {
     log('skipping', {

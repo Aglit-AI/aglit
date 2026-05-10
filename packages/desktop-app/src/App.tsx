@@ -8,6 +8,7 @@ import {
   ROOT_AGENT_AVATAR_ID,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
+  isBrowserHostedAppHostname,
   type TranslationKey,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
@@ -28,8 +29,10 @@ import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
+import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
+import { isElectronDesktopContext } from './config/app-execution-context';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from './config/remote-runtime';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
@@ -479,6 +482,12 @@ export default function App({
     user,
     isAuthenticated: storeIsAuthenticated,
     isAuthResolved: storeIsAuthResolved,
+    isSigningIn,
+    signIn,
+    signInWithApple,
+    signInWithFacebook,
+    signInWithMicrosoft,
+    signInWithX,
   } = useAuth();
   const isAuthenticated = remoteScoped ? remoteAuthenticated : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? remoteAuthResolved : storeIsAuthResolved;
@@ -493,7 +502,9 @@ export default function App({
       isBootstrapping,
     });
     if (!isBootstrapping) {
-      const requestHide = (window as any).__AGLIT_REQUEST_STARTUP_HIDE__;
+      const requestHide =
+        (window as any).__AGLIT_HIDE_STARTUP_SPLASH__ ??
+        (window as any).__AGLIT_REQUEST_STARTUP_HIDE__;
       if (typeof requestHide === 'function') {
         console.warn('[AppStartup] requesting startup splash hide');
         requestHide();
@@ -532,7 +543,13 @@ export default function App({
   // Stream active sessions from backend
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
-  const isDesktop = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  const isDesktop = isElectronDesktopContext();
+  const isBrowserHostedAppShell =
+    !isDesktop &&
+    typeof window !== 'undefined' &&
+    isBrowserHostedAppHostname(window.location.hostname);
+  const shouldShowBrowserLoginDialog =
+    isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&
@@ -2395,6 +2412,26 @@ export default function App({
     }
   }, [activeChallenge]);
 
+  const handleBrowserGoogleSignIn = useCallback(async () => {
+    await signIn();
+  }, [signIn]);
+
+  const handleBrowserXSignIn = useCallback(async () => {
+    await signInWithX();
+  }, [signInWithX]);
+
+  const handleBrowserFacebookSignIn = useCallback(async () => {
+    await signInWithFacebook();
+  }, [signInWithFacebook]);
+
+  const handleBrowserAppleSignIn = useCallback(async () => {
+    await signInWithApple();
+  }, [signInWithApple]);
+
+  const handleBrowserMicrosoftSignIn = useCallback(async () => {
+    await signInWithMicrosoft();
+  }, [signInWithMicrosoft]);
+
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
     (view: View) => {
@@ -3060,6 +3097,17 @@ export default function App({
           open={showTrialUpgradeDialog}
           onOpenChange={setShowTrialUpgradeDialog}
           hideTrigger
+        />
+
+        <SettingsLoginDialog
+          isOpen={shouldShowBrowserLoginDialog}
+          onClose={() => {}}
+          isSigningIn={isSigningIn}
+          onGoogleSignIn={handleBrowserGoogleSignIn}
+          onXSignIn={handleBrowserXSignIn}
+          onFacebookSignIn={handleBrowserFacebookSignIn}
+          onAppleSignIn={handleBrowserAppleSignIn}
+          onMicrosoftSignIn={handleBrowserMicrosoftSignIn}
         />
       </div>
     </RemoteDesktopWebRtcHostProvider>

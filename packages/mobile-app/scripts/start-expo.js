@@ -1051,16 +1051,21 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   const desktopApiPort = rootEnv.SERVER_PORT || rootEnv.PORT || '49217';
   const remoteAccessPort = rootEnv.REMOTE_ACCESS_SERVER_PORT || '49218';
   const localDesktopApiUrl = `http://localhost:${String(desktopApiPort)}/api`;
-  const defaultPublicApiBaseUrl = 'http://127.0.0.1:8787/api';
+  const defaultPublicApiBaseUrl = `${
+    rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() || 'http://localhost:8787'
+  }/api`;
   const publicApiBaseUrl =
     rootEnv.AGLIT_PUBLIC_API_URL?.trim() ||
+    rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
     rootEnv.PUBLIC_API_URL?.trim() ||
     rootEnv.AGLIT_REMOTE_MANAGEMENT_URL?.trim() ||
     defaultPublicApiBaseUrl;
   const localRemoteChatUrl =
-    rootEnv.REMOTE_CHAT_URL?.trim() || `http://localhost:${String(remoteAccessPort)}`;
+    rootEnv.REMOTE_CHAT_URL?.trim() ||
+    rootEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN?.trim() ||
+    `http://localhost:${String(remoteAccessPort)}`;
 
-  let publicOrigin = 'http://127.0.0.1:8787';
+  let publicOrigin = rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() || 'http://localhost:8787';
   try {
     publicOrigin = new URL(publicApiBaseUrl).origin;
   } catch {

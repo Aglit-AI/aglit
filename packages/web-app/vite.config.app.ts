@@ -4,17 +4,38 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import type { Plugin } from 'vite';
+import type { ProxyOptions } from 'vite';
+import { LOCAL_APP_HOSTNAME, LOCAL_APP_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const localPublicApiTarget = process.env.PUBLIC_API_URL || 'http://localhost:8787';
+const localPublicApiTarget =
+  process.env.PUBLIC_API_URL ||
+  process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
+  `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`;
 const localDesktopRuntimeTarget =
   process.env.VITE_DESKTOP_RUNTIME_URL ||
+  process.env.AGLIT_LOCAL_DESKTOP_RUNTIME_ORIGIN ||
   `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49217'}`;
-const remoteAccessTarget =
-  process.env.REMOTE_CHAT_URL ||
-  process.env.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN ||
-  `http://127.0.0.1:${process.env.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'}`;
+const localAppPublicOrigin =
+  process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
+  `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+const localAppBindHost =
+  process.env.VITE_APP_BIND_HOST ||
+  process.env.AGLIT_LOCAL_APP_BIND_HOST ||
+  '127.0.0.1';
+
+const withDevRemoteHtmlProxyFix = (options: ProxyOptions): ProxyOptions => ({
+  ...options,
+  configure(proxy) {
+    proxy.on('proxyRes', proxyRes => {
+      delete proxyRes.headers['content-security-policy'];
+      delete proxyRes.headers['content-security-policy-report-only'];
+    });
+
+    options.configure?.(proxy);
+  },
+});
 
 function appHtmlPlugin(): Plugin {
   return {
@@ -102,10 +123,24 @@ export default defineConfig(({ mode }) => ({
   ],
   base: '/',
   server: {
-    // Default to IPv4 loopback so local dev is reachable at 127.0.0.1 and localhost.
-    // Override with VITE_APP_HOST=0.0.0.0 when LAN/device access is needed.
-    host: process.env.VITE_APP_HOST || '127.0.0.1',
-    port: parseInt(process.env.VITE_APP_PORT || '6173'),
+    host: localAppBindHost,
+    port: parseInt(
+      process.env.VITE_APP_PORT ||
+        process.env.AGLIT_LOCAL_APP_VITE_PORT ||
+        LOCAL_APP_VITE_PORT
+    ),
+    strictPort: true,
+    hmr: {
+      host: process.env.VITE_APP_HMR_HOST || process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME,
+      clientPort: parseInt(
+        process.env.VITE_APP_HMR_PORT ||
+          process.env.VITE_APP_PORT ||
+          process.env.AGLIT_LOCAL_APP_VITE_PORT ||
+          LOCAL_APP_VITE_PORT
+      ),
+      protocol: 'ws',
+      overlay: true,
+    },
     proxy: {
       // Proxy API routes to local public-api worker (port 8787) in dev
       // Set PUBLIC_API_URL env var to override (e.g., https://app.aglit.ai for prod testing)
@@ -129,40 +164,39 @@ export default defineConfig(({ mode }) => ({
         cookieDomainRewrite: { '*': '' },
       },
       '/workspaces': {
-        target: 'http://localhost:8788',
+        target: localAppPublicOrigin,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
         headers: {
-          'x-forwarded-host': 'app.localhost:8788',
-          'x-original-host': 'app.localhost:8788',
+          'x-forwarded-host': new URL(localAppPublicOrigin).host,
+          'x-original-host': new URL(localAppPublicOrigin).host,
         },
       },
       '^/devices/[^/]+/(assets/.*|favicon\\.png|logo-icon\\.png|aglit-splash-screen\\.mp4)$': {
-        target: localDesktopRuntimeTarget,
-        changeOrigin: true,
-        secure: false,
-        ws: true,
-        cookieDomainRewrite: { '*': '' },
-        rewrite: path => path.replace(/^\/devices\/[^/]+\//, '/'),
-      },
-      '/devices': {
-        target: localDesktopRuntimeTarget,
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      // Proxy remote-access routes for Anywhere Access chat
-      // Set REMOTE_CHAT_URL env var to override
-      // ws: true enables WebSocket upgrade proxying for /voice/ws
-      '/remote-access': {
-        target: remoteAccessTarget,
+      '/devices': withDevRemoteHtmlProxyFix({
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
-      },
+      }),
+      // Proxy remote-access routes through the public worker in dev to match
+      // production, where app.aglit.ai never talks to the desktop runtime
+      // directly for browser-hosted remote pages.
+      '/remote-access': withDevRemoteHtmlProxyFix({
+        target: localPublicApiTarget,
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+        cookieDomainRewrite: { '*': '' },
+      }),
       '/remote-access/api': {
         target: localPublicApiTarget,
         changeOrigin: true,
@@ -171,11 +205,10 @@ export default defineConfig(({ mode }) => ({
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/assets': {
-        target: localDesktopRuntimeTarget,
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
-        rewrite: path => path.replace(/^\/remote-access\/assets/, '/assets'),
       },
       // Proxy /agents/* to worker - matches production behavior where worker serves chat pages directly
       '/agents': {

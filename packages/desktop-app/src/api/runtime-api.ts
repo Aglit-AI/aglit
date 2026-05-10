@@ -121,12 +121,8 @@ const shouldUseLocalDesktopApiForRemoteRuntime = (): boolean => {
   return (window as any).__AGLIT_LOCAL_DESKTOP_DIRECT__ === true;
 };
 
-const isScopedRemoteRuntimeContext = (): boolean => hasRemoteAccessContext();
-
 const isSignedRemoteRuntimeContext = (): boolean =>
-  shouldUseLocalDesktopApiForRemoteRuntime() ||
-  isUserRemoteRuntime() ||
-  isScopedRemoteRuntimeContext();
+  shouldUseLocalDesktopApiForRemoteRuntime() || isUserRemoteRuntime();
 
 const isUserRemoteRuntimeContext = (): boolean => isSignedRemoteRuntimeContext();
 
@@ -768,8 +764,33 @@ const extractSessionIdFromRequestBody = (body: unknown): string | null => {
 };
 
 const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<boolean> => {
-  void sessionId;
-  return false;
+  const normalizedSessionId =
+    typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
+  if (!normalizedSessionId) {
+    return false;
+  }
+
+  const existingOwnerToken = getPublicChatSessionOwnerToken(normalizedSessionId);
+  if (existingOwnerToken) {
+    return true;
+  }
+
+  try {
+    const runtimeApi = getRuntimeAPI();
+    const authResponse = await runtimeApi.checkAuth(normalizedSessionId);
+    const recoveredOwnerToken = getPublicChatSessionOwnerToken(normalizedSessionId);
+    return Boolean(
+      authResponse.sessionOwnerSessionId === normalizedSessionId &&
+        authResponse.sessionOwnerToken &&
+        recoveredOwnerToken
+    );
+  } catch (error) {
+    console.warn('[RuntimeAPI] Failed to recover public session owner token:', {
+      sessionId: normalizedSessionId,
+      error,
+    });
+    return false;
+  }
 };
 
 const buildHeaders = async (
@@ -855,7 +876,7 @@ const buildHeaders = async (
 
   headers = buildRemoteSessionHeaders({
     headers,
-    remoteSessionToken: context === 'remote' ? getRemoteSessionToken() : null,
+    remoteSessionToken: isRemoteSessionContext ? getRemoteSessionToken() : null,
     signingHeaders,
     payload: body,
   });
@@ -1170,12 +1191,7 @@ export class RuntimeAPI {
   }
 
   isUserRemoteContext(): boolean {
-    return (
-      this.context === 'remote' &&
-      (shouldUseLocalDesktopApiForRemoteRuntime() ||
-        isUserRemoteRuntime() ||
-        hasRemoteWorkspaceContext())
-    );
+    return this.context === 'remote' && isUserRemoteRuntimeContext();
   }
 
   isSharedRemoteContext(): boolean {
@@ -1311,7 +1327,7 @@ export class RuntimeAPI {
     if (response.success && response.sessionId) {
       this.sessionId = response.sessionId;
       this.agentId = normalizedAgentId ?? this.agentId;
-      if (this.isSharedRemoteContext() && !hasRemoteAccessContext() && response.sessionOwnerToken) {
+      if (this.isSharedRemoteContext() && response.sessionOwnerToken) {
         setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
       }
       if (this.isSharedRemoteContext() && !hasRemoteAccessContext()) {
@@ -1782,11 +1798,7 @@ export class RuntimeAPI {
       }
       if (this.isSharedRemoteContext() && response.sessionId) {
         setPublicChatAuthSessionId(response.sessionId);
-        if (
-          !hasRemoteAccessContext() &&
-          response.sessionOwnerSessionId &&
-          response.sessionOwnerToken
-        ) {
+        if (response.sessionOwnerSessionId && response.sessionOwnerToken) {
           setPublicChatSessionOwnerToken(
             response.sessionOwnerSessionId,
             response.sessionOwnerToken
@@ -1838,12 +1850,9 @@ export class RuntimeAPI {
    * workspace auth bypass and causes stream requests to be rejected.
    */
   private appendAgentIdParam(path: string, explicitAgentId?: string | null): string {
-    const candidate = (
-      explicitAgentId ??
-      this.agentId ??
-      getExplicitAgentIdFromLocation() ??
-      PUBLIC_REMOTE_AGENT_OVERRIDE_ID
-    ).trim();
+    const rawCandidate =
+      explicitAgentId ?? this.agentId ?? getExplicitAgentIdFromLocation() ?? null;
+    const candidate = typeof rawCandidate === 'string' ? rawCandidate.trim() : '';
     if (!candidate) {
       return path;
     }
@@ -2329,7 +2338,7 @@ let _runtimeAPIInstance: RuntimeAPI | null = null;
 
 export const getRuntimeAPI = (): RuntimeAPI => {
   const detectedContext = detectContext();
-  const detectedAgentId = getExplicitAgentIdFromLocation() ?? PUBLIC_REMOTE_AGENT_OVERRIDE_ID;
+  const detectedAgentId = getExplicitAgentIdFromLocation();
 
   if (!_runtimeAPIInstance) {
     _runtimeAPIInstance = new RuntimeAPI({

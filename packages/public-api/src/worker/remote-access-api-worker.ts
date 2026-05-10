@@ -8,6 +8,7 @@ import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_ERRORS,
   REMOTE_BROWSER_ROUTE_DEFS,
+  getLocalAppPublicOrigin,
   matchRemoteBrowserRoute,
 } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
@@ -62,8 +63,8 @@ const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
+const REMOTE_ACCESS_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
 const LEGACY_REMOTE_ACCESS_AUTH_PATHS = new Set([
-  `${REMOTE_API_PREFIX}/chats/auth`,
   '/remote-access/workspaces/api/chats/auth',
 ]);
 const DEFAULT_REMOTE_AGENT_ID = 'root-agent';
@@ -2387,8 +2388,10 @@ const getAppBaseUrl = (env: RemoteChatEnv): string => {
   if (isDev) {
     // Extract port 6173 from DEV_ALLOWED_ORIGINS if present, otherwise default to 6173
     const allowedOrigins = parseAllowedOrigins(env);
-    const webAppOrigin = allowedOrigins.find(o => o.includes(':6173'));
-    return webAppOrigin || 'http://app.localhost:6173';
+    const webAppOrigin =
+      allowedOrigins.find(o => o.includes('.localhost:8788')) ??
+      allowedOrigins.find(o => o.includes(':6173'));
+    return webAppOrigin || getLocalAppPublicOrigin();
   }
   return 'https://app.aglit.ai';
 };
@@ -2501,6 +2504,12 @@ const normalizeScopedPrefix = (value: string): string =>
 
 const canonicalizeRemoteAccessPath = (pathname: string): string => {
   const normalizedPath = normalizeScopedPrefix(pathname || '/');
+  if (
+    normalizedPath === '/remote-access/workspaces' ||
+    normalizedPath === '/remote-access/workspaces/'
+  ) {
+    return REMOTE_ACCESS_PAGE_PREFIX;
+  }
   return normalizedPath;
 };
 
@@ -2938,7 +2947,7 @@ const getRemoteAssetCacheControl = (assetKey: string): string =>
 
 const loadStaticChatTemplate = async (
   env: RemoteChatEnv,
-  options: { allowViteDev?: boolean } = {}
+  options: { allowViteDev?: boolean; preserveRelativeViteDevUrls?: boolean } = {}
 ): Promise<string> => {
   const htmlEntryCandidates = ['index.html', 'chat.html'];
   // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR).
@@ -2949,8 +2958,12 @@ const loadStaticChatTemplate = async (
       const response = await fetch(`${viteServerUrl}/index.html`);
       if (response.ok) {
         let html = await response.text();
-        // Rewrite Vite dev paths to absolute URLs so they work when served from a different origin
-        html = rewriteViteDevUrls(html, viteServerUrl);
+        // Local app-hosted dev should keep same-origin asset URLs so the subdomain
+        // proxy continues to emulate production routing instead of leaking raw loopback
+        // asset hosts like 127.0.0.1:5174 into the page.
+        if (!options.preserveRelativeViteDevUrls) {
+          html = rewriteViteDevUrls(html, viteServerUrl);
+        }
         logTemplateSource('Using Vite dev HTML', { viteServerUrl });
         infoLog('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
         return html;
@@ -5589,7 +5602,15 @@ const serveRemoteAccessPageEntry = async (
       url.hostname === 'localhost' ||
       url.hostname === '127.0.0.1' ||
       url.hostname === '::1');
-  const baseHtml = await loadStaticChatTemplate(env, { allowViteDev });
+  const preserveRelativeViteDevUrls =
+    url.hostname === 'localhost' ||
+    url.hostname === '127.0.0.1' ||
+    url.hostname === '::1' ||
+    url.hostname.endsWith('.localhost');
+  const baseHtml = await loadStaticChatTemplate(env, {
+    allowViteDev,
+    preserveRelativeViteDevUrls,
+  });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
   const apiPath = REMOTE_API_PREFIX;
 
@@ -6155,7 +6176,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return new Response(
       JSON.stringify({
         error: 'Not Found',
-        message: 'Use /remote-access/api/auth.',
+        message: 'Use /remote-access/api/chats/auth.',
       }),
       {
         status: 404,
@@ -6164,7 +6185,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
   const canonicalPathname = canonicalizeRemoteAccessPath(rawPathname);
-  const isAuthRequest = canonicalPathname === REMOTE_ACCESS_AUTH_PATH;
+  const isAuthRequest =
+    canonicalPathname === REMOTE_ACCESS_AUTH_PATH ||
+    canonicalPathname === REMOTE_ACCESS_CHAT_AUTH_PATH;
   const pageEntryMatch = matchRemoteBrowserRoute(canonicalPathname);
 
   const remoteAccessSessionAssetsMatch = canonicalPathname.match(
@@ -6881,7 +6904,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   };
 
-  const isScopedChatAuthRoute = url.pathname === REMOTE_ACCESS_AUTH_PATH;
+  const isScopedChatAuthRoute = url.pathname === REMOTE_ACCESS_CHAT_AUTH_PATH;
   if (isScopedChatAuthRoute) {
     const authMethod = c.req.raw.method.toUpperCase();
     const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);

@@ -3,8 +3,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 
 import {
+  clearPublicChatAuthSessionId,
   getRemoteDeviceId,
   getRemoteSessionClientId,
+  clearRemoteSessionId,
+  clearRemoteSessionToken,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
@@ -64,6 +67,20 @@ const buildRemoteAuthErrorMessage = (payload: RemoteSurfaceAuthPayload | null): 
   return 'Unable to verify remote access.';
 };
 
+const clearStaleRemoteSurfaceSessionState = (): void => {
+  clearRemoteSessionToken();
+  clearRemoteSessionId();
+  clearPublicChatAuthSessionId();
+};
+
+const shouldRetryRemoteAuthCheckWithoutSession = (
+  payload: RemoteSurfaceAuthPayload | null
+): boolean => {
+  const message = readTrimmedString(payload?.message)?.toLowerCase() ?? null;
+  const reason = readTrimmedString(payload?.reason)?.toLowerCase() ?? null;
+  return message === 'authentication required' || reason === 'invalid_session';
+};
+
 export function useRemoteSurfaceAuthGate(
   enabled: boolean,
   routeContext?: {
@@ -97,40 +114,58 @@ export function useRemoteSurfaceAuthGate(
         const workspaceId =
           readTrimmedString(routeContext?.workspaceId) ?? getRemoteWorkspaceIdFromLocation();
         const deviceId = readTrimmedString(routeContext?.deviceId) ?? getRemoteDeviceId();
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...getRemoteUserAuthHeaders(),
-          'X-Requested-With': 'XMLHttpRequest',
+        const clientInstanceId = getRemoteSessionClientId();
+        const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            ...getRemoteUserAuthHeaders(),
+            'X-Requested-With': 'XMLHttpRequest',
+          };
+
+          if (clientInstanceId) {
+            headers['X-Aglit-Client-Instance'] = clientInstanceId;
+          }
+
+          if (includeRemoteSessionToken) {
+            const existingRemoteSessionToken = getRemoteSessionToken();
+            if (existingRemoteSessionToken) {
+              headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
+            }
+          }
+
+          const response = await requestRuntimeApi({
+            baseUrl: window.location.origin,
+            endpoint: RuntimeApiEndpoint.CHECK_AUTH,
+            params: {},
+            query: buildRemoteWorkspaceAuthQuery({
+              workspaceId: workspaceId ?? undefined,
+              deviceId: deviceId ?? undefined,
+            }),
+            context: 'remote',
+            headers,
+            credentials: 'include',
+          });
+
+          let payload: RemoteSurfaceAuthPayload | null = null;
+          try {
+            payload = (await response.json()) as RemoteSurfaceAuthPayload;
+          } catch {
+            payload = null;
+          }
+
+          return { response, payload, headers };
         };
 
-        const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId) {
-          headers['X-Aglit-Client-Instance'] = clientInstanceId;
-        }
-
-        const existingToken = getRemoteSessionToken();
-        if (existingToken) {
-          headers['X-Aglit-Remote-Session'] = existingToken;
-        }
-
-        const response = await requestRuntimeApi({
-          baseUrl: window.location.origin,
-          endpoint: RuntimeApiEndpoint.CHECK_AUTH,
-          params: {},
-          query: buildRemoteWorkspaceAuthQuery({
-            workspaceId: workspaceId ?? undefined,
-            deviceId: deviceId ?? undefined,
-          }),
-          context: 'remote',
-          headers,
-          credentials: 'include',
-        });
-
-        let payload: RemoteSurfaceAuthPayload | null = null;
-        try {
-          payload = (await response.json()) as RemoteSurfaceAuthPayload;
-        } catch {
-          payload = null;
+        let existingToken = getRemoteSessionToken();
+        let { response, payload, headers } = await runCheckAuthRequest(true);
+        if (
+          existingToken &&
+          !response.ok &&
+          shouldRetryRemoteAuthCheckWithoutSession(payload)
+        ) {
+          clearStaleRemoteSurfaceSessionState();
+          existingToken = null;
+          ({ response, payload, headers } = await runCheckAuthRequest(false));
         }
 
         if (response.ok && payload?.authenticated === true) {

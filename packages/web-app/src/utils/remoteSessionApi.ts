@@ -9,6 +9,9 @@ import {
   createRuntimeApiClient,
   type RuntimeApiEndpointType,
   type RuntimeApi,
+  getLocalAppPublicOrigin,
+  isLocalAppHostname,
+  isLoopbackHostname,
 } from '@aglit-ai/types';
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from './requestSigning';
@@ -177,6 +180,40 @@ export const clearPinnedRemoteDeviceId = (): void => {
   (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = undefined;
 };
 
+const isRemoteWorkspaceHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (isLocalAppHostname(normalized) || isLoopbackHostname(normalized)) {
+    return false;
+  }
+  return normalized.endsWith('.localhost') || normalized.endsWith('.aglit.ai');
+};
+
+export const resolveRemoteSessionBaseUrl = (deviceId?: string | null): string => {
+  const normalizedDeviceId =
+    typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
+
+  if (typeof window === 'undefined') {
+    return APP_CHAT_BASE_URL;
+  }
+
+  const currentHostname = (window.location.hostname || '').trim().toLowerCase();
+  if (isRemoteWorkspaceHostname(currentHostname)) {
+    return window.location.origin;
+  }
+
+  if (normalizedDeviceId) {
+    if (isLocalAppHostname(currentHostname) || isLoopbackHostname(currentHostname)) {
+      return getLocalAppPublicOrigin(`${normalizedDeviceId}.localhost`);
+    }
+    return `https://${normalizedDeviceId}.aglit.ai`;
+  }
+
+  return APP_CHAT_BASE_URL;
+};
+
 type RemoteSessionRequestOptions<TBody> = {
   method?: string;
   body?: TBody;
@@ -231,8 +268,9 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   const resolvedPath = appendQueryParamIfMissing(path, 'deviceId', pinnedDeviceId, {
     pathPrefix: '/remote-access/',
   });
+  const remoteBaseUrl = resolveRemoteSessionBaseUrl(pinnedDeviceId);
 
-  const response = await fetch(`${APP_CHAT_BASE_URL}${resolvedPath}`, {
+  const response = await fetch(`${remoteBaseUrl}${resolvedPath}`, {
     method,
     headers,
     body,

@@ -136,15 +136,6 @@ export type PublicApiEmailVerifyCodeResponse = {
   authMethod: 'email_code';
 };
 
-export type PublicApiSessionTransferResponse = {
-  sessionId?: string;
-  csrfToken?: string | null;
-  accessToken?: string | null;
-  refreshToken?: string | null;
-  accessTokenExpiresAt?: string | null;
-  [key: string]: unknown;
-};
-
 export type PublicApiXClientConfigResponse = {
   clientId: string;
   redirectUris: string[];

@@ -947,7 +947,7 @@ async function main() {
   log('Starting Development Watch with Dependency Management', colors.bright);
   if (DESKTOP_ONLY_MODE) {
     log(
-      'Desktop-only mode enabled: skipping public-api, default-workspace dev, web app, public-chat, and mobile watchers while keeping the desktop UI server.',
+      'Desktop-only mode enabled: skipping heavyweight workspace/mobile watchers while still starting the remote browser surfaces required by app.localhost.',
       colors.dim
     );
   }
@@ -1098,7 +1098,27 @@ async function main() {
       )
     );
 
-    if (!DESKTOP_ONLY_MODE) {
+    if (DESKTOP_ONLY_MODE) {
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/public-api', 'run', 'dev'],
+          ROOT_DIR,
+          'PUBLIC-API',
+          { failOnExit: false }
+        )
+      );
+
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/web-app', 'run', 'dev:app'],
+          ROOT_DIR,
+          'WEB-APP-AUTH',
+          { failOnExit: false }
+        )
+      );
+    } else {
       watchers.push(
         runCommandBackground(
           'pnpm',

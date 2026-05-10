@@ -497,19 +497,15 @@ true;
           }
 
           try {
-            const response = await publicApiClient.request(
-              '/me/session-transfer',
-              {},
-              {
-                headers: cookieHeaders,
-                credentials: 'omit',
-              }
-            );
+            const response = await publicApiClient.request('/users/me', {}, {
+              headers: cookieHeaders,
+              credentials: 'omit',
+            });
             if (!response.ok) {
               const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
               if (isExplicitlyInvalidSession) {
                 console.warn(
-                  `[auth] Stored cookie-backed session was rejected by /me/session-transfer (${response.status}), clearing it`
+                  `[auth] Stored cookie-backed session was rejected by /users/me (${response.status}), clearing it`
                 );
                 publicSessionIdRef.current = null;
                 csrfTokenRef.current = null;
@@ -528,38 +524,18 @@ true;
               return;
             }
             const payload = await response.json().catch(() => null);
-            const recoveredSessionId =
-              typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
-                ? payload.sessionId.trim()
+            const recoveredEmail =
+              typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
+                ? payload.user.email.trim().toLowerCase()
                 : null;
-            const recoveredCsrfToken =
-              typeof payload?.csrfToken === 'string' && payload.csrfToken.trim().length > 0
-                ? payload.csrfToken.trim()
-                : null;
-            const normalizedPayload =
-              payload && typeof payload === 'object'
-                ? {
-                    ...payload,
-                    ...(recoveredSessionId ? { sessionId: recoveredSessionId } : {}),
-                    ...(recoveredCsrfToken ? { csrfToken: recoveredCsrfToken } : {}),
-                  }
-                : payload;
-            if (recoveredSessionId) {
-              publicSessionIdRef.current = recoveredSessionId;
-              await SecureStore.setItemAsync('aglit_public_session_id', recoveredSessionId);
+            if (recoveredEmail) {
+              setUserEmail(recoveredEmail);
+              await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
             }
-            if (recoveredCsrfToken) {
-              csrfTokenRef.current = recoveredCsrfToken;
-              await SecureStore.setItemAsync(csrfTokenStorageKey, recoveredCsrfToken);
-            }
-            if (normalizedPayload) {
-              await applyAuthPayload(normalizedPayload);
-            } else {
-              setHasSession(true);
-              setAuthError(null);
-              setIsRestoringSession(false);
-            }
-            console.log('[auth] Restored validated cookie-backed session via /me/session-transfer');
+            setHasSession(true);
+            setAuthError(null);
+            setIsRestoringSession(false);
+            console.log('[auth] Restored validated cookie-backed session via /users/me');
           } catch (error) {
             console.warn(
               '[auth] Cookie-backed session probe failed locally; preserving existing session state:',

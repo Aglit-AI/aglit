@@ -12,6 +12,8 @@
  * but needs to complete 2FA/encryption setup. These are identified by specific error codes.
  */
 
+import { isLocalAppHostname } from '@aglit-ai/types';
+
 import { redirectToLogin } from '../hooks/useAuth';
 
 /**
@@ -85,9 +87,9 @@ const shouldAutoRedirectOn401 = (): boolean => {
     return false;
   }
 
-  const { hostname, port } = window.location;
+  const { hostname } = window.location;
   const isProdAppHost = hostname === 'app.aglit.ai' || hostname.startsWith('app.');
-  const isLocalAppHost = (hostname === 'localhost' || hostname === '127.0.0.1') && port === '6173';
+  const isLocalAppHost = isLocalAppHostname(hostname);
 
   return isProdAppHost || isLocalAppHost;
 };

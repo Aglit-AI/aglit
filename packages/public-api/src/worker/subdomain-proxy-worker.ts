@@ -8,6 +8,7 @@
 import { SubdomainRegistration } from '@aglit-ai/types';
 import {
   getLocalAppViteOrigin,
+  getLocalDesktopRuntimeOrigin,
   getLocalDesktopViteOrigin,
   getLocalPublicApiOrigin,
   isLocalAppHostname,
@@ -504,16 +505,57 @@ const isLocalPublicApiPath = (pathname: string): boolean => {
   );
 };
 
+const LOCAL_DESKTOP_API_PREFIXES = [
+  '/system',
+  '/workspaces',
+  '/desktop-sessions',
+  '/chats',
+  '/session-assets',
+  '/session-live-streams',
+  '/tool-providers',
+  '/gemini',
+  '/terminal/sessions',
+  '/performance',
+  '/skills',
+  '/api/chats',
+  '/api/skills',
+  '/public',
+  '/remote-user-access',
+  '/me/push',
+  '/oauth',
+  '/subscriptions',
+] as const;
+
+const LOCAL_DESKTOP_API_EXACT_PATHS = new Set([
+  '/users/refresh-token',
+  '/companies/me/roles',
+  '/company/roles',
+  '/users/me/devices',
+]);
+const LOCAL_WORKER_LOOPBACK_HOST = '127.0.0.1';
+
+const isLocalDesktopApiPath = (pathname: string): boolean => {
+  if (LOCAL_DESKTOP_API_EXACT_PATHS.has(pathname)) {
+    return true;
+  }
+
+  return LOCAL_DESKTOP_API_PREFIXES.some(
+    prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+};
+
 const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
   const isLocalAppRequest = isLocalAppHost(url.hostname, env);
   const defaultViteOrigin = isLocalAppRequest
-    ? getLocalAppViteOrigin()
-    : getLocalDesktopViteOrigin();
+    ? getLocalAppViteOrigin(LOCAL_WORKER_LOOPBACK_HOST)
+    : getLocalDesktopViteOrigin(LOCAL_WORKER_LOOPBACK_HOST);
   const proxyOrigin = isLocalPublicApiPath(url.pathname)
-    ? getLocalPublicApiOrigin()
-    : isLocalViteAssetPath(url.pathname)
-      ? defaultViteOrigin
-      : defaultViteOrigin;
+    ? getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)
+    : isLocalDesktopApiPath(url.pathname)
+      ? getLocalDesktopRuntimeOrigin(LOCAL_WORKER_LOOPBACK_HOST)
+      : isLocalViteAssetPath(url.pathname)
+        ? defaultViteOrigin
+        : defaultViteOrigin;
   const proxyUrl = new URL(`${proxyOrigin}${url.pathname}`);
   proxyUrl.search = url.search;
   return proxyUrl;
@@ -596,7 +638,9 @@ const forwardVanityRequestToPublicApi = async (params: {
       }) as never
     ) as unknown as Promise<Response>;
   }
-  const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${forwardedPathname}`);
+  const proxyUrl = new URL(
+    `${getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)}${forwardedPathname}`
+  );
   proxyUrl.search = params.url.search;
   return fetch(
     buildProxyRequest(proxyUrl, params.request, params.originalHost, {

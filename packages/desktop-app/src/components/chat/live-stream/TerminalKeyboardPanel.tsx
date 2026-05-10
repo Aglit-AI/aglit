@@ -1,6 +1,15 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { ChangeEvent, FormEvent, useCallback, useMemo, useState } from 'react';
+import {
+  FormEvent,
+  KeyboardEvent,
+  MouseEvent,
+  TouchEvent,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { Keyboard } from 'lucide-react';
 
@@ -37,8 +46,8 @@ export function TerminalKeyboardPanel({
   const { t } = useTypedTranslation();
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
-  const [mobileInputValue, setMobileInputValue] = useState('');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
+  const mobileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleTerminalPanelKey = useCallback(
     (key: string) => {
@@ -103,49 +112,88 @@ export function TerminalKeyboardPanel({
     [forceTextInputBridge, quickActions]
   );
 
-  const handleMobileInputChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const nextValue = event.target.value;
-      const previousValue = mobileInputValue;
-      setMobileInputValue(nextValue);
-
-      if (nextValue.length > previousValue.length) {
-        const appended = nextValue.slice(previousValue.length);
-        if (appended) {
-          onSendInput(appended);
-        }
+  const handleMobileInput = useCallback(
+    (event: FormEvent<HTMLInputElement>) => {
+      const target = event.currentTarget;
+      const nextValue = target.value;
+      if (!nextValue) {
         return;
       }
+      onSendInput(nextValue);
+      target.value = '';
+    },
+    [onSendInput]
+  );
 
-      if (nextValue.length < previousValue.length) {
-        const removedCount = previousValue.length - nextValue.length;
-        onSendInput('\u007f'.repeat(removedCount));
+  const handleMobileInputKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Backspace') {
+        event.preventDefault();
+        onSendInput('\u007f');
+        return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        onSendInput('\r');
       }
     },
-    [mobileInputValue, onSendInput]
+    [onSendInput]
   );
 
   const handleMobileInputSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      onSendInput('\r');
-      setMobileInputValue('');
+      mobileInputRef.current?.focus();
     },
-    [onSendInput]
+    []
+  );
+
+  const dispatchQuickAction = useCallback(
+    (input: string) => {
+      onSendInput(input);
+      if (mobileLayout) {
+        mobileInputRef.current?.focus();
+      }
+    },
+    [mobileLayout, onSendInput]
+  );
+
+  const handleQuickActionMouseDown = useCallback(
+    (event: MouseEvent<HTMLButtonElement>, input: string) => {
+      event.preventDefault();
+      dispatchQuickAction(input);
+    },
+    [dispatchQuickAction]
+  );
+
+  const handleQuickActionTouchStart = useCallback(
+    (event: TouchEvent<HTMLButtonElement>, input: string) => {
+      event.preventDefault();
+      dispatchQuickAction(input);
+    },
+    [dispatchQuickAction]
   );
 
   return (
     <div className="relative flex items-center gap-2">
       {quickActions ? (
-        <div className={mobileLayout ? 'flex w-full flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-1.5'}>
+        <div
+          className={
+            mobileLayout
+              ? 'flex w-full items-center gap-2 overflow-x-auto pb-1'
+              : 'flex flex-wrap items-center gap-1.5'
+          }
+        >
           {QUICK_ACTIONS.map(action => (
             <button
               key={action.id}
               type="button"
-              onClick={() => onSendInput(action.input)}
+              onClick={() => dispatchQuickAction(action.input)}
+              onMouseDown={event => handleQuickActionMouseDown(event, action.input)}
+              onTouchStart={event => handleQuickActionTouchStart(event, action.input)}
               className={
                 mobileLayout
-                  ? 'inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-100 transition hover:bg-slate-800'
+                  ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-100 transition hover:bg-slate-800'
                   : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
               }
               title={`${action.label} ${action.secondaryLabel}`}
@@ -157,22 +205,28 @@ export function TerminalKeyboardPanel({
           {showMobileInputBridge ? (
             <form
               onSubmit={handleMobileInputSubmit}
-              className={mobileLayout ? 'flex min-w-0 flex-1 items-center gap-2' : 'flex items-center gap-1.5'}
+              className={
+                mobileLayout
+                  ? 'flex min-w-[12rem] flex-1 items-center gap-2'
+                  : 'flex items-center gap-1.5'
+              }
             >
               <input
+                ref={mobileInputRef}
                 type="text"
-                value={mobileInputValue}
-                onChange={handleMobileInputChange}
+                onInput={handleMobileInput}
+                onKeyDown={handleMobileInputKeyDown}
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
+                autoFocus={mobileLayout}
+                inputMode="text"
                 enterKeyHint="send"
                 className={
                   mobileLayout
-                    ? 'min-w-0 flex-1 rounded-xl border border-slate-600/70 bg-slate-950/95 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500'
+                    ? 'min-w-[10rem] flex-1 rounded-xl border border-slate-600/70 bg-slate-950/95 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500'
                     : 'min-w-[7rem] rounded-md border border-slate-600/70 bg-slate-950/90 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500'
                 }
-                placeholder="Type"
               />
             </form>
           ) : null}

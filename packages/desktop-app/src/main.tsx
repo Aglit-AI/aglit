@@ -12,6 +12,7 @@ import '@fontsource/sora/500.css';
 import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
@@ -42,11 +43,7 @@ const startupPathname = window.location.pathname || '';
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
 const isVanityWorkspaceHost =
-  typeof window !== 'undefined' &&
-  ((window.location.hostname.endsWith('.localhost') &&
-    window.location.hostname !== 'app.localhost') ||
-    (window.location.hostname.endsWith('.aglit.ai') &&
-      window.location.hostname !== 'app.aglit.ai'));
+  typeof window !== 'undefined' && isVanityWorkspaceHostname(window.location.hostname);
 const isRemotePageMode =
   startupPathname.startsWith('/devices/') ||
   isRemoteAccessPath ||

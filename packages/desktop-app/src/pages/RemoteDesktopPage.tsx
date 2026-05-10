@@ -21,8 +21,8 @@ import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
@@ -106,7 +106,7 @@ export function RemoteDesktopPage() {
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const [streamId, setStreamId] = useState<string | null>(null);
   const [hydratedStream, setHydratedStream] = useState<LiveStream | null>(null);
   const [starting, setStarting] = useState(false);
@@ -130,7 +130,7 @@ export function RemoteDesktopPage() {
   const effectiveWorkspaceId =
     routeWorkspaceId?.trim() ||
     getRemoteWorkspaceIdFromLocation() ||
-    activeWorkspaceAccess?.workspaceId?.trim() ||
+    remoteResolvedContext?.workspaceId?.trim() ||
     null;
   const effectiveDeviceId = routeDeviceId?.trim() || getRemoteDeviceId() || null;
   const [sessionId, setSessionId] = useState<string | null>(
@@ -165,8 +165,8 @@ export function RemoteDesktopPage() {
   const sessionInitializationAgentId =
     routeSessionInitAgentId?.trim() ||
     routeAgentId?.trim() ||
-    activeWorkspaceAccess?.primaryAssistantAgentId?.trim() ||
-    ROOT_AGENT_ID;
+    remoteResolvedContext?.resolvedAgentId?.trim() ||
+    (effectiveWorkspaceId ? null : ROOT_AGENT_ID);
   const requestAgentId = sessionInitializationAgentId;
   const effectiveAgentId = canonicalRemoteDeviceSurface ? null : sessionInitializationAgentId;
   const explicitAgentId = (effectiveAgentId ?? requestAgentId)?.trim() || undefined;
@@ -193,13 +193,13 @@ export function RemoteDesktopPage() {
       authStatus: effectiveAuthStatus,
       authReady: effectiveAuthReady,
       requiresTwoFactor: effectiveRequiresTwoFactor,
-      activeWorkspaceAccessId: activeWorkspaceAccess?.workspaceId ?? null,
+      activeWorkspaceAccessId: remoteResolvedContext?.workspaceId ?? null,
       hydratedStreamId: hydratedStream?.streamId ?? null,
       hydratedStreamStatus: hydratedStream?.status ?? null,
       hydratedFrameCount: hydratedStream?.frames?.length ?? 0,
     };
   }, [
-    activeWorkspaceAccess?.workspaceId,
+    remoteResolvedContext?.workspaceId,
     canonicalRemoteDeviceSurface,
     effectiveAgentId,
     effectiveAuthReady,
@@ -646,11 +646,17 @@ export function RemoteDesktopPage() {
       throw new Error('No primary assistant is available for this device.');
     }
     const initParams: InitSessionParams = canonicalRemoteDeviceSurface
-      ? {
-          useDefaultAgent: true,
-          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-          userInitiated: true,
-        }
+      ? sessionInitializationAgentId
+        ? {
+            agentId: sessionInitializationAgentId,
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            userInitiated: true,
+          }
+        : {
+            useDefaultAgent: true,
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            userInitiated: true,
+          }
       : sessionInitializationAgentId
         ? {
             agentId: sessionInitializationAgentId,
@@ -665,7 +671,8 @@ export function RemoteDesktopPage() {
     setSessionId(initResult.sessionId);
     replaceRoute({
       sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
-      agentId: explicitAgentId,
+      agentId: explicitAgentId ?? sessionInitializationAgentId,
+      sessionInitAgentId: sessionInitializationAgentId,
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       view: 'computer',
     });

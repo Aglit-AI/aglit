@@ -13,12 +13,9 @@ const normalizeDevLoopbackHost = (value: string): string => {
   try {
     const parsed = new URL(value);
     if (Platform.OS === 'ios') {
-      if (
-        parsed.hostname === 'localhost' ||
-        parsed.hostname === '127.0.0.1' ||
-        parsed.hostname === '::1'
-      ) {
-        parsed.hostname = '127.0.0.1';
+      // Keep iOS Simulator traffic on localhost so it matches the ATS exception domain.
+      if (parsed.hostname === '127.0.0.1' || parsed.hostname === '::1') {
+        parsed.hostname = 'localhost';
         return parsed.toString();
       }
       return value;
@@ -98,12 +95,24 @@ const forceLocalhostForAndroidDev = (value: string): string => {
   return value;
 };
 
-const DEFAULT_LOCAL_PUBLIC_API_BASE_URL = `${getLocalPublicApiOrigin('127.0.0.1')}/api`;
+const getRawEnvOverride = (key: string): string | undefined => {
+  const value = process.env[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+};
+
+const DEFAULT_LOCAL_PUBLIC_API_BASE_URL = `${
+  getRawEnvOverride('AGLIT_LOCAL_PUBLIC_API_ORIGIN') ?? getLocalPublicApiOrigin('localhost')
+}/api`;
 const RAW_API_BASE_URL = resolvePlatformEnv(
   'API_BASE_URL',
   __DEV__ ? DEFAULT_LOCAL_PUBLIC_API_BASE_URL : 'https://app.aglit.ai/api'
 );
-const RAW_REMOTE_ACCESS_API_URL = resolvePlatformEnv('REMOTE_ACCESS_API_URL') || undefined;
+const localRemoteAccessOriginOverride = getRawEnvOverride('AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN');
+const RAW_REMOTE_ACCESS_API_URL =
+  resolvePlatformEnv('REMOTE_ACCESS_API_URL') ||
+  (localRemoteAccessOriginOverride
+    ? `${localRemoteAccessOriginOverride.replace(/\/+$/, '')}/remote-access/api`
+    : undefined);
 
 let resolvedApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
 let resolvedAppHostUrl = 'https://app.aglit.ai';

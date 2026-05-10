@@ -300,6 +300,31 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('routes app.localhost desktop runtime requests to the local desktop api in development', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('ok', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    );
+
+    const response = await app.request(
+      'http://app.localhost:8788/system/security/remote-sessions/stream',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'http://localhost:49217/system/security/remote-sessions/stream'
+    );
+  });
+
   it('proxies tunnel requests for registered device hashes', async () => {
     const env = createEnv();
     await env.SUBDOMAIN_REGISTRY.put('device123', JSON.stringify(createRegistration()));

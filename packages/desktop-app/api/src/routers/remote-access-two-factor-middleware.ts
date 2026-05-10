@@ -1,5 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { Request, RequestHandler, Response } from 'express';
+import {
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
+  PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
+} from '@aglit-ai/public-api-client';
 import { container } from 'tsyringe';
 import type {
   EncryptionKeyAlgorithm,
@@ -13,6 +17,7 @@ import {
   RemoteSessionService,
 } from '../services/remote/remote-session-service';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service';
+import { verifyRemoteWorkerEmailIdentity } from '../utils/remote-worker-identity';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 
 const AUTH_ROUTE = '/auth';
@@ -360,10 +365,26 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
 const shouldBypassTwoFactorForRequest = (req: RemoteAccessRequest): boolean =>
   !req.remoteUser?.email;
 
+const hasScopedRemoteAuthSession = (req: RemoteAccessRequest): boolean => {
+  const headerValue = getHeaderValue(req, PUBLIC_API_REMOTE_AUTH_SESSION_HEADER);
+  if (headerValue) {
+    return true;
+  }
+  const queryValue =
+    typeof req.query?.[PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM] === 'string'
+      ? req.query[PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM].trim()
+      : '';
+  return queryValue.length > 0;
+};
+
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   try {
     const remoteReq = req as RemoteAccessRequest;
     if (shouldBypassTwoFactorForRequest(remoteReq)) {
+      return next();
+    }
+    const remoteUserEmail = remoteReq.remoteUser?.email;
+    if (!remoteUserEmail) {
       return next();
     }
 
@@ -374,6 +395,13 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
       return next();
+    }
+
+    if (hasScopedRemoteAuthSession(remoteReq)) {
+      const workerEmailIdentityVerification = verifyRemoteWorkerEmailIdentity(remoteReq, remoteUserEmail);
+      if (workerEmailIdentityVerification.ok) {
+        return next();
+      }
     }
 
     const remoteSessionService = container.resolve(RemoteSessionService);
@@ -402,6 +430,14 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       }
 
       if (isUnsignedSessionAssetSafeRequest(req, isSafeMethod)) {
+        return next();
+      }
+
+      const workerEmailIdentityVerification = verifyRemoteWorkerEmailIdentity(
+        remoteReq,
+        remoteUserEmail
+      );
+      if (workerEmailIdentityVerification.ok) {
         return next();
       }
 

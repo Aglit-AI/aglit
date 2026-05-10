@@ -1,15 +1,28 @@
 import react from '@vitejs/plugin-react-swc';
 import { defineConfig } from 'vite';
+import type { ProxyOptions } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LOCAL_WEB_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const remoteAccessTarget =
-  process.env.REMOTE_CHAT_URL ||
-  process.env.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN ||
-  `http://localhost:${process.env.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'}`;
+const localPublicApiTarget =
+  process.env.PUBLIC_API_URL ||
+  process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
+  `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`;
 
+const withDevRemoteHtmlProxyFix = (options: ProxyOptions): ProxyOptions => ({
+  ...options,
+  configure(proxy) {
+    proxy.on('proxyRes', proxyRes => {
+      delete proxyRes.headers['content-security-policy'];
+      delete proxyRes.headers['content-security-policy-report-only'];
+    });
+
+    options.configure?.(proxy);
+  },
+});
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
@@ -24,38 +37,40 @@ export default defineConfig(({ mode }) => ({
   ],
   base: '/',
   server: {
-    port: parseInt(process.env.VITE_WEB_APP_PORT || '5173'),
+    host: process.env.VITE_WEB_HOST || '127.0.0.1',
+    port: parseInt(process.env.VITE_WEB_APP_PORT || process.env.AGLIT_LOCAL_WEB_VITE_PORT || LOCAL_WEB_VITE_PORT),
+    strictPort: true,
     proxy: {
       // Proxy API routes to local public-api worker (port 8787) in dev
       // Set PUBLIC_API_URL env var to override (e.g., https://aglit.ai for prod testing)
       '/api': {
-        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         // Rewrite cookie domain for session cookies in dev
         cookieDomainRewrite: { '*': '' },
       },
       '/auth': {
-        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access': {
-        target: remoteAccessTarget,
+      '/remote-access': withDevRemoteHtmlProxyFix({
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
-      },
+      }),
       '/agents': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/api/session/sync': {
-        target: remoteAccessTarget,
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },

@@ -5,7 +5,13 @@
  * Each service handles its own path prefix for clean separation of concerns.
  */
 
-import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
+import {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS,
+  getAllowedLocalAppOrigins,
+  getAllowedLocalDesktopOrigins,
+  getAllowedLocalPublicApiOrigins,
+  getLocalAppPublicOrigin,
+} from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp, {
   createAuthenticatedPublicApiWorkerDependencies,
@@ -52,6 +58,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   DEV_VITE_SERVER_URL?: string;
+  DEV_REMOTE_ACCESS_ORIGIN?: string;
   DEMO_REQUESTS: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
@@ -67,6 +74,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_OAUTH_ACCESS_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
+  REMOTE_ACCESS_SERVER_PORT?: string;
   // APNs Push Notification secrets (APPLE_BUNDLE_ID is shared with Sign In)
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
@@ -164,7 +172,10 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
     return new URL(`${viteOrigin}${url.pathname}${url.search}`);
   }
   if (isDevRemoteSurfaceApiPath(url.pathname)) {
-    return new URL(`http://127.0.0.1:49218/remote-access/api${url.pathname}${url.search}`);
+    const remoteAccessOrigin =
+      env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
+      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`;
+    return new URL(`${remoteAccessOrigin.replace(/\/+$/, '')}/remote-access/api${url.pathname}${url.search}`);
   }
   return null;
 };
@@ -174,21 +185,12 @@ const ALLOWED_ORIGINS = [
   // Production
   'https://app.aglit.ai',
   'https://aglit.ai',
-  // Development - all localhost ports
-  'http://localhost:5173',
-  'http://localhost:5174',
-  'http://localhost:6173',
-  'http://app.localhost:6173',
+  // Development
+  ...getAllowedLocalAppOrigins(),
+  ...getAllowedLocalDesktopOrigins(),
+  ...getAllowedLocalPublicApiOrigins(),
   'http://localhost:8081',
-  'http://localhost:8787',
-  'http://localhost:8788',
-  'http://app.localhost:8788',
   'http://localhost:49117',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:5174',
-  'http://127.0.0.1:6173',
-  'http://127.0.0.1:8787',
-  'http://127.0.0.1:8788',
 ];
 
 // Custom CORS middleware
@@ -252,6 +254,13 @@ app.use('*', async (c, next) => {
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (url.hostname === 'app.aglit.ai' && (url.pathname === '/' || url.pathname === '')) {
+    const shouldPreserveAppShellRoute =
+      url.searchParams.get('login') === '1' ||
+      url.searchParams.has('provider') ||
+      url.searchParams.has('redirectTo');
+    if (shouldPreserveAppShellRoute) {
+      return next();
+    }
     const rewrittenUrl = new URL(c.req.url);
     rewrittenUrl.pathname = '/remote-access';
     if (APP_HOST_DEFAULT_WORKSPACE_ID) {
@@ -518,7 +527,7 @@ app.post('/auth/apple/callback', async c => {
     // so we need to redirect to a path served by Cloudflare Pages (the SPA)
     const origin = c.req.header('Origin') || c.req.header('Referer') || '';
     const isLocalDev = origin.includes('localhost');
-    const redirectBase = isLocalDev ? 'http://app.localhost:6173' : 'https://app.aglit.ai';
+    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://app.aglit.ai';
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
   } catch (error) {

@@ -1,5 +1,7 @@
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
-import { Navigate, Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+
+import { isLocalAppHostname } from '@aglit-ai/types';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
@@ -128,6 +130,22 @@ const BLOG_INDEX_STRUCTURED_DATA = {
 
 const APP_ROUTE_FALLBACK = <div className="min-h-screen app-background" aria-hidden="true" />;
 
+function HardDocumentRedirect({ to }: { to: string }) {
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const nextUrl = new URL(to, window.location.origin).toString();
+    if (window.location.href !== nextUrl) {
+      window.location.replace(nextUrl);
+      return;
+    }
+    window.location.reload();
+  }, [to]);
+
+  return APP_ROUTE_FALLBACK;
+}
+
 type LocalizedSeoHeadProps = ComponentProps<typeof SeoHead> & { canonicalUrl: string };
 
 function LocalizedSeoHead({ canonicalUrl, ...props }: LocalizedSeoHeadProps) {
@@ -153,11 +171,11 @@ const isAppHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const { hostname, port } = window.location;
+  const { hostname } = window.location;
   if (hostname === 'app.aglit.ai' || hostname.startsWith('app.')) {
     return true;
   }
-  return (hostname === 'localhost' || hostname === '127.0.0.1') && port === '6173';
+  return isLocalAppHostname(hostname);
 };
 
 function AnalyticsListener() {
@@ -431,7 +449,7 @@ function App() {
             {/* Landing page routes (aglit.ai) */}
             <Route
               path="/"
-              element={isAppHost() ? <Navigate replace to="/remote-access" /> : <HomePage />}
+              element={<HomePage />}
             />
             <Route path="/security" element={<SecurityOverviewPage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
@@ -442,6 +460,9 @@ function App() {
             <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
             <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
             {/* /agents/* and /remote-access/* routes are proxied to worker in dev, served by worker in prod */}
+            <Route path="/remote-access/*" element={<HardDocumentRedirect to={location.pathname + location.search + location.hash} />} />
+            <Route path="/devices/*" element={<HardDocumentRedirect to={location.pathname + location.search + location.hash} />} />
+            <Route path="/agents/*" element={<HardDocumentRedirect to={location.pathname + location.search + location.hash} />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
             <Route path="/terms" element={<TermsOfServicePage />} />
           </Routes>

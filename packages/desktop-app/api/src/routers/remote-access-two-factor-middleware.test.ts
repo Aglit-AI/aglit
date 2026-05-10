@@ -99,6 +99,20 @@ jest.mock('./remote-access-assets-server', () => ({
   RemoteAccessAssetsServer: { setRemoteSessionCookie: jest.fn() },
 }));
 
+jest.mock('../utils/remote-worker-identity', () => ({
+  verifyRemoteWorkerEmailIdentity: jest.fn(() => ({
+    ok: false,
+    code: 'REMOTE_WORKER_IDENTITY_MISSING',
+    message: 'Missing signed worker email identity headers',
+  })),
+}));
+
+const {
+  verifyRemoteWorkerEmailIdentity,
+} = jest.requireMock('../utils/remote-worker-identity') as {
+  verifyRemoteWorkerEmailIdentity: jest.Mock;
+};
+
 const invoke = async (handler: RequestHandler, req: any) => {
   const res: any = {
     statusCode: 200,
@@ -213,5 +227,32 @@ describe('requireTwoFactorSession (security)', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(400);
     expect(res.body?.reason).toBe('encryption_required');
+  });
+
+  it('bypasses two-factor session lookup for scoped worker-signed remote requests', async () => {
+    verifyRemoteWorkerEmailIdentity.mockReturnValue({
+      ok: true,
+      claims: { email: 'user@example.com', userId: null, authMode: 'email' },
+    });
+
+    const { res, next } = await invoke(requireTwoFactorSession, {
+      method: 'POST',
+      path: '/chats/init',
+      originalUrl: '/chats/init',
+      remoteUser: { email: 'user@example.com' },
+      body: { title: 'Hello' },
+      get: () => undefined,
+      query: {},
+      headers: {
+        'x-aglit-public-chat-session': 'scoped-session-1',
+      },
+      ip: '1.2.3.4',
+      socket: { remoteAddress: '1.2.3.4' },
+    });
+
+    expect(next).toHaveBeenCalled();
+    expect(res.body).toBeUndefined();
+    expect(mockRemoteSessionService.validateSessionToken).not.toHaveBeenCalled();
+    expect(mockRemoteSessionService.findActiveSessionForDevice).not.toHaveBeenCalled();
   });
 });

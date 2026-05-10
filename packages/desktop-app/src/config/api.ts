@@ -13,7 +13,7 @@ import {
   matchRemoteRoute,
   type RemoteRoutePage,
 } from './remote-route-paths';
-import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { buildRemoteBrowserRoutePath, isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 export * from './api-auth-storage';
 
@@ -327,6 +327,13 @@ const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
     const basePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
     if (typeof basePath === 'string' && basePath.trim().length > 0) {
       return `${basePath.trim().replace(/\/+$/, '')}/api`;
+    }
+    const currentHostname = (window.location?.hostname || '').trim().toLowerCase();
+    if (
+      matchRemoteRoute(pathname).matched &&
+      (isBrowserHostedAppHostname(currentHostname) || currentHostname.endsWith('.localhost'))
+    ) {
+      return REMOTE_API_PREFIX;
     }
     return null;
   };

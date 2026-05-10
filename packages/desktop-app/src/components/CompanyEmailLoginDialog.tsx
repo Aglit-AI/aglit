@@ -12,6 +12,7 @@ import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
   resolveWorkspaceBrandingUrl,
@@ -22,6 +23,7 @@ import {
   getPersistedWorkspaceAccess,
   useWorkspaceAccessStore,
 } from '../stores/workspaceAccessStore';
+import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
@@ -65,6 +67,10 @@ interface WorkspaceAccessPayload {
 export interface CompanyEmailLoginSuccessPayload {
   authenticated?: boolean;
   authenticatedEmail?: string;
+  workspaceId?: string;
+  resolvedAgentId?: string;
+  resolvedAgentName?: string;
+  resolvedAgentShortDescription?: string;
   deviceId?: string;
   deviceName?: string;
   availableDevices?: Array<{
@@ -320,6 +326,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
               ? { workspaceId: workspaceId || undefined, deviceId: deviceId || undefined }
               : undefined,
           context: remoteContext,
+          headers: {
+            ...getRemoteUserAuthHeaders(),
+          },
           body: {
             email: normalizedEmail,
             requestCode: true,
@@ -397,6 +406,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       const clientInstanceId = getRemoteSessionClientId();
       const existingRemoteSessionToken = getRemoteSessionToken();
       const headers: Record<string, string> = {
+        ...getRemoteUserAuthHeaders(),
         'X-Requested-With': 'XMLHttpRequest',
       };
       if (clientInstanceId) {
@@ -485,6 +495,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         });
       }
       setRemoteUserEmail(normalizedEmail);
+      applyRemoteResolvedContextPayload(payload);
       const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
       if (aglitAccess?.workspaceId && aglitAccess?.slug) {
         setActiveWorkspaceAccess({
@@ -514,6 +525,15 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         authenticated: payload?.authenticated === true,
         authenticatedEmail:
           typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail : undefined,
+        workspaceId: typeof payload?.workspaceId === 'string' ? payload.workspaceId : undefined,
+        resolvedAgentId:
+          typeof payload?.resolvedAgentId === 'string' ? payload.resolvedAgentId : undefined,
+        resolvedAgentName:
+          typeof payload?.resolvedAgentName === 'string' ? payload.resolvedAgentName : undefined,
+        resolvedAgentShortDescription:
+          typeof payload?.resolvedAgentShortDescription === 'string'
+            ? payload.resolvedAgentShortDescription
+            : undefined,
         deviceId: typeof payload?.deviceId === 'string' ? payload.deviceId : undefined,
         deviceName: typeof payload?.deviceName === 'string' ? payload.deviceName : undefined,
         availableDevices: Array.isArray(payload?.availableDevices)

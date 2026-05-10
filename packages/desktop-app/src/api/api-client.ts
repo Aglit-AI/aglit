@@ -1,4 +1,5 @@
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 import {
   getApiUrl,
@@ -46,8 +47,6 @@ const HOST_SESSION_COOKIE_NAME = 'aglit_session_id';
 const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
 const LEGACY_CSRF_COOKIE_NAME = '_csrf';
 
-const isLocalAppHostname = (hostname: string): boolean => hostname === 'app.localhost';
-
 const readBrowserCookie = (name: string): string | null => {
   if (typeof document === 'undefined') {
     return null;
@@ -68,18 +67,6 @@ const readBrowserCookie = (name: string): string | null => {
   }
 
   return null;
-};
-
-const writeHostCookie = (name: string, value: string): void => {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return;
-  }
-
-  const attributes = ['path=/', 'SameSite=Lax'];
-  if (window.location.protocol === 'https:') {
-    attributes.push('Secure');
-  }
-  document.cookie = `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
 };
 
 const resolvePublicApiBaseUrl = (): string => {
@@ -148,8 +135,7 @@ class ApiClient {
         }
         const trimmed = value.trim();
         return trimmed.length > 0 ? trimmed : null;
-      })() ||
-      'root-agent';
+      })();
     const extractWorkspaceContextFromPath = (
       candidatePath?: string
     ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {
@@ -391,7 +377,7 @@ class ApiClient {
     }
 
     const { hostname } = window.location;
-    return hostname === 'app.aglit.ai' || hostname.endsWith('.aglit.ai') || isLocalAppHostname(hostname);
+    return isBrowserHostedAppHostname(hostname) || hostname.endsWith('.aglit.ai');
   }
 
   private hasUsableHostSessionCookies(): boolean {
@@ -406,28 +392,16 @@ class ApiClient {
     if (!this.hostSessionHydrationPromise) {
       this.hostSessionHydrationPromise = (async () => {
         try {
-          const payload = await this.publicApiClient.invoke('/me/session-transfer', {}, {
+          const response = await this.publicApiClient.request('/users/me', {}, {
             headers: {
               ...getRemoteUserAuthHeaders(),
             },
           });
-          const sessionId =
-            typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
-              ? payload.sessionId.trim()
-              : null;
-          const csrfToken =
-            typeof payload?.csrfToken === 'string' && payload.csrfToken.trim().length > 0
-              ? payload.csrfToken.trim()
-              : null;
-
-          if (sessionId) {
-            writeHostCookie(HOST_SESSION_COOKIE_NAME, sessionId);
-          }
-          if (csrfToken) {
-            writeHostCookie(HOST_CSRF_COOKIE_NAME, csrfToken);
+          if (!response.ok) {
+            return;
           }
         } catch {
-          // Ignore hydration failures; the request itself will surface the error.
+          // Ignore validation failures; the request itself will surface the error.
         } finally {
           this.hostSessionHydrationPromise = null;
         }
@@ -594,28 +568,26 @@ class ApiClient {
         }
       }
 
-      if (typeof window !== 'undefined') {
-        const remoteSessionToken = getRemoteSessionToken();
-        if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
-          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-        }
-      }
-
-      const isWorkspaceRemotePath =
-        typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
       const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
       const useLocalDesktopRemote = this.shouldUseLocalDesktopApiForRemoteRuntime();
-      const normalizedResolvedPath = resolvedPath.startsWith('/')
-        ? resolvedPath
-        : `/${resolvedPath}`;
+      const isWorkspaceRemotePath =
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
       const isWorkspaceRemoteMode =
         !useLocalDesktopRemote &&
         typeof window !== 'undefined' &&
         Boolean(remoteRuntime?.enabled && hasRemoteWorkspaceContext(remoteRuntime));
       const isRemoteSessionMode =
-        useLocalDesktopRemote ||
-        Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)) ||
-        isWorkspaceRemoteMode;
+        useLocalDesktopRemote || Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime));
+
+      if (typeof window !== 'undefined' && isRemoteSessionMode) {
+        const remoteSessionToken = getRemoteSessionToken();
+        if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
+          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+        }
+      }
+      const normalizedResolvedPath = resolvedPath.startsWith('/')
+        ? resolvedPath
+        : `/${resolvedPath}`;
       const isDeviceRemoteMode =
         !useLocalDesktopRemote &&
         !isWorkspaceRemoteMode &&
@@ -640,7 +612,8 @@ class ApiClient {
       const ownerTokenForSession = ownerContext.sessionOwnerToken;
       const hasAuthenticatedOwner = ownerContext.hasAuthenticatedOwner;
       const ownerAuthenticatedDeviceMode = isDeviceRemoteMode && hasAuthenticatedOwner;
-      const usesOwnerScopedRemoteAuth = isRemoteChatMode || ownerAuthenticatedDeviceMode;
+      const usesOwnerScopedRemoteAuth =
+        isWorkspaceRemoteMode || isRemoteChatMode || ownerAuthenticatedDeviceMode;
       const isSymmetricRemoteMode = usesOwnerScopedRemoteAuth;
       const hasPublicSymmetricKey =
         isSymmetricRemoteMode && ownerAuthSessionId

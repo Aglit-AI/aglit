@@ -65,10 +65,10 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import type { ApiAgent } from '../types/api';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
@@ -1010,7 +1010,7 @@ export function RemoteChatPage() {
   } | null>(null);
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
-  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
@@ -1940,7 +1940,7 @@ export function RemoteChatPage() {
 
   const remoteChatAuthPath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return `${remoteRuntimeApiBasePath}/auth`;
+      return `${remoteRuntimeApiBasePath}/chats/auth`;
     }
     const params = new URLSearchParams(window.location.search);
     const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
@@ -1952,7 +1952,7 @@ export function RemoteChatPage() {
       })
     );
     const queryString = authQuery.toString();
-    return `${remoteRuntimeApiBasePath}/auth${queryString ? `?${queryString}` : ''}`;
+    return `${remoteRuntimeApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
   }, [remoteRuntimeApiBasePath, sessionIdParam, urlRewriteRevision]);
 
   const shouldPreserveVerifiedWorkspaceSession = useCallback((): boolean => {
@@ -2527,7 +2527,7 @@ export function RemoteChatPage() {
         headers['X-Aglit-Device-Label'] = resolvedLabel;
 
         const existingToken = getRemoteSessionToken();
-        if (existingToken) {
+        if (!isPublicChat && existingToken) {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
@@ -2888,7 +2888,7 @@ export function RemoteChatPage() {
                   repairHeaders['X-Aglit-Device-Label'] = resolvedLabel;
 
                   const existingRepairToken = getRemoteSessionToken();
-                  if (existingRepairToken) {
+                  if (!isPublicChat && existingRepairToken) {
                     repairHeaders['X-Aglit-Remote-Session'] = existingRepairToken;
                   }
 
@@ -3826,7 +3826,7 @@ export function RemoteChatPage() {
         headers['X-Aglit-Device-Label'] = resolvedLabel;
 
         const existingToken = getRemoteSessionToken();
-        if (existingToken) {
+        if (!isPublicChat && existingToken) {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
@@ -4452,7 +4452,7 @@ export function RemoteChatPage() {
       pathname,
       typeof agentId === 'string' ? agentId : null,
       (typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
-        ((activeWorkspaceAccess?.primaryAssistantAgentId ?? '').trim() || null)
+        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null)
     );
     if (!sessionIdParam || !sessionAgentId) {
       setInitialSessionSnapshot(null);
@@ -4578,7 +4578,7 @@ export function RemoteChatPage() {
     agent?.id,
     agent?.name,
     isAuthenticated,
-    activeWorkspaceAccess?.primaryAssistantAgentId,
+    remoteResolvedContext?.resolvedAgentId,
   ]);
 
   useEffect(() => {
@@ -4587,7 +4587,7 @@ export function RemoteChatPage() {
       pathname,
       typeof agentId === 'string' ? agentId : null,
       (typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
-        ((activeWorkspaceAccess?.primaryAssistantAgentId ?? '').trim() || null)
+        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null)
     );
     if (!isAuthenticated || !sessionIdParam || !sessionAgentId) {
       return;
@@ -4682,7 +4682,7 @@ export function RemoteChatPage() {
     agentId,
     isAuthenticated,
     sessionIdParam,
-    activeWorkspaceAccess?.primaryAssistantAgentId,
+    remoteResolvedContext?.resolvedAgentId,
   ]);
 
   // Load agent info from API if not injected (fallback).
@@ -4707,7 +4707,7 @@ export function RemoteChatPage() {
         const workspaceFallbackAgentId = resolveRemoteConversationAgentId(
           window.location.pathname,
           null,
-          (activeWorkspaceAccess?.primaryAssistantAgentId ?? '').trim() || null
+          (remoteResolvedContext?.resolvedAgentId ?? '').trim() || null
         );
         const effectiveId = (
           resolveRemoteConversationAgentId(
@@ -4751,24 +4751,6 @@ export function RemoteChatPage() {
 
         setAgentId(effectiveId);
 
-        if (isRemoteAccessPagePath(window.location.pathname) && activeWorkspaceAccess) {
-          const fallbackName =
-            (activeWorkspaceAccess.primaryAssistantName ?? '').trim() || effectiveId;
-          const fallbackDescription =
-            (activeWorkspaceAccess.primaryAssistantShortDescription ?? '').trim() || undefined;
-          setAgent(
-            normalizeAgentForRemoteChat({
-              id: effectiveId,
-              name: fallbackName,
-              ...(fallbackDescription ? { description: fallbackDescription } : {}),
-              wakeWords: [],
-            } as ApiAgent)
-          );
-          setError(null);
-          setIsInitializing(false);
-          return;
-        }
-
         const resolvedAgent = await getRuntimeAPI().getAgent(effectiveId);
 
         if (resolvedAgent) {
@@ -4795,9 +4777,9 @@ export function RemoteChatPage() {
         console.error('Failed to load agent:', error);
         if (isRemoteAccessPagePath(window.location.pathname) && attemptedAgentId) {
           const fallbackName =
-            (activeWorkspaceAccess?.primaryAssistantName ?? '').trim() || attemptedAgentId;
+            (remoteResolvedContext?.resolvedAgentName ?? '').trim() || attemptedAgentId;
           const fallbackDescription =
-            (activeWorkspaceAccess?.primaryAssistantShortDescription ?? '').trim() || undefined;
+            (remoteResolvedContext?.resolvedAgentShortDescription ?? '').trim() || undefined;
           setAgent(
             normalizeAgentForRemoteChat({
               id: attemptedAgentId,
@@ -4816,14 +4798,14 @@ export function RemoteChatPage() {
     };
 
     loadAgent();
-  }, [isAuthenticated, agent, agentId, activeWorkspaceAccess?.primaryAssistantAgentId]);
+  }, [isAuthenticated, agent, agentId, remoteResolvedContext?.resolvedAgentId, remoteResolvedContext?.resolvedAgentName, remoteResolvedContext?.resolvedAgentShortDescription]);
 
   useEffect(() => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
     const fallbackAgentId = resolveRemoteConversationAgentId(
       pathname,
       typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null,
-      (activeWorkspaceAccess?.primaryAssistantAgentId ?? '').trim() || null
+      (remoteResolvedContext?.resolvedAgentId ?? '').trim() || null
     );
     if (!fallbackAgentId) {
       return;
@@ -4832,7 +4814,7 @@ export function RemoteChatPage() {
       const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
       return normalizedPrev.length > 0 ? prev : fallbackAgentId;
     });
-  }, [agent?.id, activeWorkspaceAccess?.primaryAssistantAgentId]);
+  }, [agent?.id, remoteResolvedContext?.resolvedAgentId]);
 
   // Get live streams for the current session (subscribe directly to the store)
   const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {

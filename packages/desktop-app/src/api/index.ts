@@ -2,8 +2,11 @@
  * API module exports
  *
  * This module provides unified API abstractions for different contexts:
- * - RuntimeAPI: Unified runtime operations across desktop, user-remote, and public-remote
+ * - localApi: direct local/Electron desktop transport
+ * - RuntimeAPI: unified runtime operations across local desktop and remote contexts
  */
+
+export * from './local-api';
 
 export {
   RuntimeAPI,

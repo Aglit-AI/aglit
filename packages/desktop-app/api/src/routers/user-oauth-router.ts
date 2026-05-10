@@ -636,7 +636,10 @@ export class UserOAuthRouter {
     return `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/authorize?${params.toString()}`;
   }
 
-  private resolveRequestedGoogleScopes(rawScopes: unknown): string[] {
+  private resolveRequestedGoogleScopes(
+    rawScopes: unknown,
+    fallbackScopes: string[] = GOOGLE_WORKSPACE_SCOPES
+  ): string[] {
     const parts = Array.isArray(rawScopes)
       ? rawScopes.flatMap(value =>
           typeof value === 'string' ? value.split(/[,\s]+/).map(entry => entry.trim()) : []
@@ -646,7 +649,7 @@ export class UserOAuthRouter {
         : [];
 
     if (parts.length === 0) {
-      return GOOGLE_WORKSPACE_SCOPES;
+      return fallbackScopes;
     }
 
     const resolved = parts
@@ -661,7 +664,7 @@ export class UserOAuthRouter {
       })
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
 
-    return normalizeScopeList(resolved, GOOGLE_WORKSPACE_SCOPES);
+    return normalizeScopeList(resolved, fallbackScopes);
   }
 
   private getMostRecentGoogleSession(storage: UnifiedOAuthStorage): UserOAuthSession | null {
@@ -1241,7 +1244,10 @@ export class UserOAuthRouter {
     try {
       const state = Math.random().toString(36).substring(7);
       const redirectUrl = req.query.redirect as string;
-      const requestedScopes = this.resolveRequestedGoogleScopes(req.query.scopes);
+      const requestedScopes = this.resolveRequestedGoogleScopes(
+        req.query.scopes,
+        GOOGLE_LOGIN_SCOPES
+      );
 
       // Store session for callback validation
       const session: OAuthRequestSession = {

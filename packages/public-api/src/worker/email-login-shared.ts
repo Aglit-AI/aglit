@@ -30,6 +30,7 @@ export type EmailLoginEnv = {
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
+  ENVIRONMENT?: string;
 };
 
 export class EmailLoginError extends Error {
@@ -182,6 +183,13 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
 const sendEmailLoginCode = async (env: EmailLoginEnv, to: string, code: string): Promise<void> => {
   const refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
   if (!refreshToken) {
+    if ((env.ENVIRONMENT || '').trim().toLowerCase() !== 'production') {
+      console.warn('[email-login][dev] Generated local email login code', {
+        email: to,
+        code,
+      });
+      return;
+    }
     throw new Error('Google OAuth refresh token is not configured.');
   }
 

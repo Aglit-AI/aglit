@@ -18,7 +18,6 @@ x-aglit-public-api-client:
     - /api/subscriptions/
   includeExact:
     - /api/demo-requests
-    - /me/session-transfer
   exclude:
     - /api/companies/aglits/proposals
     - /api/companies/aglits/proposals/{proposalId}/approve
@@ -606,6 +605,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+  /api/users/me/session-transfer:
+    get:
+      operationId: get_api_users_me_session_transfer
+      summary: GET /api/users/me/session-transfer
+      description: Return the authenticated session transfer payload for handoff between trusted app hosts.
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - sessionId
+                  - csrfToken
+                properties:
+                  sessionId:
+                    type: string
+                  csrfToken:
+                    type: string
+                  accessToken:
+                    type:
+                      - string
+                      - "null"
+                  refreshToken:
+                    type:
+                      - string
+                      - "null"
+                  accessTokenExpiresAt:
+                    type:
+                      - string
+                      - "null"
   /api/users/me/logout:
     post:
       operationId: post_api_users_me_logout
@@ -1050,18 +1082,6 @@ paths:
               schema:
                 type: string
                 format: binary
-  /me/session-transfer:
-    get:
-      operationId: get_me_session_transfer
-      summary: GET /me/session-transfer
-      description: Schema entry for GET /me/session-transfer.
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublicApiSessionTransferResponse"
   /me/delete-account:
     post:
       operationId: post_me_delete_account
@@ -1086,6 +1106,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+  /me/session-transfer:
+    get:
+      operationId: get_me_session_transfer
+      summary: GET /me/session-transfer
+      description: Return the authenticated session transfer payload for handoff between trusted app hosts.
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - sessionId
+                  - csrfToken
+                properties:
+                  sessionId:
+                    type: string
+                  csrfToken:
+                    type: string
+                  accessToken:
+                    type:
+                      - string
+                      - "null"
+                  refreshToken:
+                    type:
+                      - string
+                      - "null"
+                  accessTokenExpiresAt:
+                    type:
+                      - string
+                      - "null"
   /me/devices:
     get:
       operationId: get_me_devices
@@ -1407,16 +1460,6 @@ components:
           type: string
           enum:
             - email_code
-    PublicApiSessionTransferResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        sessionId:
-          type: string
-        csrfToken:
-          type: string
-          nullable: true
     PublicApiDesktopReleaseAsset:
       type: object
       required:

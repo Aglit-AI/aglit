@@ -7,10 +7,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
-import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
 import { decryptPayload, isEncryptedEnvelope } from '../utils/requestEncryption';
-import { getRemoteSessionId, getRemoteSessionToken } from '../utils/remoteSessionApi';
+import {
+  getPinnedRemoteDeviceId,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  resolveRemoteSessionBaseUrl,
+} from '../utils/remoteSessionApi';
 
 export interface ActiveSession {
   streamId: string;
@@ -97,7 +101,7 @@ export function useActiveSessionsStream(
     abortControllerRef.current = controller;
 
     try {
-      const baseUrl = APP_CHAT_BASE_URL.replace(/\/$/, '');
+      const baseUrl = resolveRemoteSessionBaseUrl(getPinnedRemoteDeviceId()).replace(/\/$/, '');
       const params = new URLSearchParams();
       if (typeof agentId === 'string' && agentId.trim().length > 0) {
         params.set('agentId', agentId.trim());

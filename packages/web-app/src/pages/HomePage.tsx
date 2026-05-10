@@ -1,17 +1,21 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
   type PublicApiCreateUserWithOAuthResponse,
+  type PublicApiDeviceListResponse,
   type PublicApiRouteOutput,
+  type RemoteDesktopDevice,
 } from '@aglit-ai/public-api-client';
 import {
-  LOCAL_DESKTOP_RUNTIME_PORT,
-  LOCAL_SUBDOMAIN_PROXY_PORT,
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   buildWorkspacePackageReferencesPath,
+  getAllowedLocalPublicApiOrigins,
+  getLocalAppPublicOrigin,
+  getLocalDesktopRuntimeOrigin,
   getLocalPublicApiOrigin,
   isLocalAppHostname,
+  isLoopbackHostname,
 } from '@aglit-ai/types';
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
@@ -46,6 +50,7 @@ import {
   hasOAuthCallbackParams,
   normalizePostLoginRedirect,
 } from '../utils/postLoginRedirect';
+import { setPinnedRemoteDeviceId } from '../utils/remoteSessionApi';
 
 const USER_SESSION_SYNC_PATH = REMOTE_ACCESS_SESSION_SYNC_PATH;
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
@@ -55,7 +60,7 @@ const REMOTE_DESKTOP_HOME_PATH = '/remote-access';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', 'app.localhost']);
 const isAuthenticatedAppHost = (hostname: string): boolean =>
-  hostname === 'app.aglit.ai' || isLocalAppHostname(hostname);
+  hostname === 'app.aglit.ai' || isLocalAppHostname(hostname) || isLoopbackHostname(hostname);
 const isWorkspaceVanityHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -270,13 +275,14 @@ const BACKGROUND_SPARKLES = [
 ] as const;
 
 const getFacebookDesktopCallbackPort = (state: string): string => {
+  const fallbackPort = new URL(getLocalDesktopRuntimeOrigin('localhost')).port;
   const markerIndex = state.indexOf(FACEBOOK_DESKTOP_STATE_MARKER);
   if (markerIndex === -1) {
-    return LOCAL_DESKTOP_RUNTIME_PORT;
+    return fallbackPort;
   }
   const encodedConfig = state.slice(markerIndex + FACEBOOK_DESKTOP_STATE_MARKER.length).trim();
   const port = encodedConfig.split('::')[1]?.trim() ?? '';
-  return /^\d+$/.test(port) ? port : LOCAL_DESKTOP_RUNTIME_PORT;
+  return /^\d+$/.test(port) ? port : fallbackPort;
 };
 
 const getFacebookDesktopCallbackPath = (state: string): string => {
@@ -299,9 +305,8 @@ const getFacebookDesktopCallbackPath = (state: string): string => {
 
 const getDemoOrigin = (demoAccountHash: string): string => {
   if (typeof window !== 'undefined' && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-    const protocol = window.location.protocol || 'http:';
-    const host = demoAccountHash ? `${demoAccountHash}.localhost` : 'localhost';
-    return `${protocol}//${host}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+    const host = demoAccountHash ? `${demoAccountHash}.localhost` : undefined;
+    return getLocalAppPublicOrigin(host);
   }
 
   if (demoAccountHash) {
@@ -332,6 +337,17 @@ const selectPreferredWorkspaceReference = (
   });
 
   return preferredNonDefaultWorkspace ?? normalized[0] ?? null;
+};
+
+const selectPreferredRemoteDevice = (
+  devices: RemoteDesktopDevice[] | null | undefined
+): RemoteDesktopDevice | null => {
+  if (!Array.isArray(devices) || devices.length === 0) {
+    return null;
+  }
+
+  const enabledDevices = devices.filter(device => device.enabled !== false);
+  return enabledDevices[0] ?? devices[0] ?? null;
 };
 
 const loadRemoteWorkspaceReferences = async (
@@ -393,6 +409,24 @@ const writeCurrentOriginSessionCookies = (payload: {
   if (payload.csrfToken) {
     document.cookie = `aglit_csrf_token=${encodeURIComponent(payload.csrfToken)}; ${attributes.join('; ')}`;
   }
+};
+
+const readCurrentOriginCookie = (name: string): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  const cookies = document.cookie.split(';');
+  for (const cookie of cookies) {
+    const [cookieName, ...valueParts] = cookie.trim().split('=');
+    if (cookieName !== name) {
+      continue;
+    }
+    const value = decodeURIComponent(valueParts.join('=')).trim();
+    return value.length > 0 ? value : null;
+  }
+
+  return null;
 };
 
 const syncSessionToRemoteOrigin = async (
@@ -478,10 +512,7 @@ const isPublicApiClientError = (
   );
 };
 
-const LOCAL_PUBLIC_API_ORIGINS = [
-  getLocalPublicApiOrigin('127.0.0.1'),
-  getLocalPublicApiOrigin('localhost'),
-] as const;
+const LOCAL_PUBLIC_API_ORIGINS = getAllowedLocalPublicApiOrigins();
 
 const getCurrentLocalPublicApiOrigin = (): string | null => {
   if (typeof window === 'undefined' || !LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
@@ -711,6 +742,8 @@ function MarketingHomePage() {
   const [loginAuthProvider, setLoginAuthProvider] = useState<
     'google' | 'apple' | 'facebook' | 'x' | null
   >(null);
+  const autoStartProviderRef = useRef<string | null>(null);
+  const autoNavigateToWorkspaceRef = useRef(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
   const [demoEmail, setDemoEmail] = useState('');
@@ -935,47 +968,63 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, [authLoading, user]);
 
-  const getCurrentSessionTransferPayload = async (): Promise<SessionTransferPayload | null> => {
+  const getCurrentSessionTransferPayload = useCallback((): SessionTransferPayload | null => {
     if (typeof window === 'undefined') {
       return null;
     }
 
-    try {
-      const response = await webPublicApiClient.request(
-        '/me/session-transfer',
-        {},
-        {
-          credentials: 'include',
-        }
-      );
-      if (!response.ok) {
-        return null;
-      }
-
-      const payload = (await response.json()) as {
-        sessionId?: string;
-        csrfToken?: string | null;
-        accessToken?: string | null;
-        refreshToken?: string | null;
-        accessTokenExpiresAt?: string | null;
-      };
-      if (typeof payload.sessionId !== 'string' || payload.sessionId.trim().length === 0) {
-        return null;
-      }
-
-      return {
-        sessionId: payload.sessionId.trim(),
-        csrfToken: typeof payload.csrfToken === 'string' ? payload.csrfToken : null,
-        accessToken: typeof payload.accessToken === 'string' ? payload.accessToken : null,
-        refreshToken: typeof payload.refreshToken === 'string' ? payload.refreshToken : null,
-        accessTokenExpiresAt:
-          typeof payload.accessTokenExpiresAt === 'string' ? payload.accessTokenExpiresAt : null,
-      };
-    } catch (error) {
-      console.warn('Failed to load current session transfer payload:', error);
+    const sessionId = readCurrentOriginCookie('aglit_session_id');
+    if (!sessionId) {
       return null;
     }
-  };
+
+    return {
+      sessionId,
+      csrfToken: readCurrentOriginCookie('aglit_csrf_token'),
+      accessToken: null,
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    };
+  }, []);
+
+  const resolveCurrentSessionTransferPayload = useCallback(
+    async (sessionTransfer?: SessionTransferPayload | null): Promise<SessionTransferPayload | null> => {
+      const explicitPayload = sessionTransfer?.sessionId ? sessionTransfer : null;
+      if (explicitPayload) {
+        return explicitPayload;
+      }
+
+      const cookiePayload = getCurrentSessionTransferPayload();
+      if (cookiePayload?.sessionId) {
+        return cookiePayload;
+      }
+
+      if (!user) {
+        return null;
+      }
+
+      try {
+        const payload = (await webPublicApiClient.invoke('/users/me/session-transfer', {})) as
+          | SessionTransferPayload
+          | null;
+        if (payload?.sessionId) {
+          ensureHostSessionCookies(payload);
+          return {
+            sessionId: payload.sessionId,
+            csrfToken: payload.csrfToken ?? null,
+            accessToken: payload.accessToken ?? null,
+            refreshToken: payload.refreshToken ?? null,
+            accessTokenExpiresAt: payload.accessTokenExpiresAt ?? null,
+          };
+        }
+      } catch (error) {
+        console.warn('Failed to resolve current session transfer payload:', error);
+      }
+
+      return null;
+    },
+    [getCurrentSessionTransferPayload, user]
+  );
 
   const completePendingPostLoginRedirect = useCallback(
     async (sessionTransfer?: SessionTransferPayload | null): Promise<boolean> => {
@@ -994,8 +1043,7 @@ function MarketingHomePage() {
       setIsCompletingPostLoginRedirect(true);
       try {
         const targetUrl = new URL(redirectTo);
-        const effectiveSessionTransfer =
-          sessionTransfer ?? (await getCurrentSessionTransferPayload());
+        const effectiveSessionTransfer = await resolveCurrentSessionTransferPayload(sessionTransfer);
 
         writeStoredPostLoginRedirect(null);
         setPendingPostLoginRedirect(null);
@@ -1018,7 +1066,7 @@ function MarketingHomePage() {
         setIsCompletingPostLoginRedirect(false);
       }
     },
-    [isCompletingPostLoginRedirect, pendingPostLoginRedirect]
+    [isCompletingPostLoginRedirect, pendingPostLoginRedirect, resolveCurrentSessionTransferPayload]
   );
 
   useEffect(() => {
@@ -1072,6 +1120,53 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, [authLoading, isCompletingPostLoginRedirect, pendingPostLoginRedirect, user]);
 
+  useEffect(() => {
+    if (
+      authLoading ||
+      user ||
+      typeof window === 'undefined' ||
+      hasOAuthCallbackParams(window.location.search)
+    ) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const provider = params.get('provider');
+    if (
+      params.get('login') !== '1' ||
+      (provider !== 'google' &&
+        provider !== 'apple' &&
+        provider !== 'facebook' &&
+        provider !== 'x')
+    ) {
+      return;
+    }
+    if (autoStartProviderRef.current === provider) {
+      return;
+    }
+
+    autoStartProviderRef.current = provider;
+    setIsLoginDialogOpen(true);
+    setLoginAuthError(null);
+    setLoginAuthProvider(provider);
+
+    window.setTimeout(() => {
+      if (provider === 'google') {
+        signIn();
+        return;
+      }
+      if (provider === 'apple') {
+        signInWithApple();
+        return;
+      }
+      if (provider === 'facebook') {
+        signInWithFacebook();
+        return;
+      }
+      void signInWithX();
+    }, 0);
+  }, [authLoading, signIn, signInWithApple, signInWithFacebook, signInWithX, user]);
+
   // Handle OAuth callback (Google and Apple)
   useEffect(() => {
     const handleOAuthCallback = async () => {
@@ -1103,7 +1198,7 @@ function MarketingHomePage() {
         const callbackPort =
           typeof state === 'string'
             ? getFacebookDesktopCallbackPort(state)
-            : LOCAL_DESKTOP_RUNTIME_PORT;
+            : new URL(getLocalDesktopRuntimeOrigin('localhost')).port;
         const callbackPath =
           typeof state === 'string'
             ? getFacebookDesktopCallbackPath(state)
@@ -1459,11 +1554,19 @@ function MarketingHomePage() {
               companyId: inferredCompanyId,
             } satisfies CompanyMembershipRow)
           : null);
-      const effectivePayload: EffectiveAglitsPayload = {};
       void preferredRole;
-      const workspaceDeviceId =
-        typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '';
-      const demoDeviceId = workspaceDeviceId;
+      const devicesPayload = (await webPublicApiClient.invoke('/users/me/devices', {})) as
+        | PublicApiDeviceListResponse
+        | null;
+      const preferredDevice = selectPreferredRemoteDevice(devicesPayload?.devices);
+      const demoDeviceId =
+        typeof preferredDevice?.deviceId === 'string' ? preferredDevice.deviceId.trim() : '';
+      if (demoDeviceId) {
+        setPinnedRemoteDeviceId(demoDeviceId);
+      }
+      const effectivePayload: EffectiveAglitsPayload = {
+        deviceId: demoDeviceId || undefined,
+      };
       const fallbackRemoteReferences =
         !effectivePayload.effectiveReferences?.length && demoDeviceId
           ? await loadRemoteWorkspaceReferences(
@@ -1477,17 +1580,20 @@ function MarketingHomePage() {
           : fallbackRemoteReferences
       );
       const workspaceId = typeof preferredWorkspace?.id === 'string' ? preferredWorkspace.id : '';
-
-      const targetUrl = new URL(REMOTE_DESKTOP_HOME_PATH, getPreferredDemoOrigin(demoDeviceId));
+      const targetBaseOrigin = demoDeviceId
+        ? getPreferredDemoOrigin(demoDeviceId)
+        : APP_CHAT_BASE_URL;
+      const targetUrl = new URL(REMOTE_DESKTOP_HOME_PATH, targetBaseOrigin);
+      targetUrl.searchParams.set('mode', 'chat');
+      targetUrl.searchParams.set('surface', 'chat');
       if (workspaceId.trim().length > 0) {
         targetUrl.searchParams.set('workspaceId', workspaceId.trim());
       }
-      if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname) && demoDeviceId) {
+      if (demoDeviceId) {
         targetUrl.searchParams.set('deviceId', demoDeviceId);
       }
 
-      const effectiveSessionTransfer =
-        sessionTransfer ?? (await getCurrentSessionTransferPayload());
+      const effectiveSessionTransfer = await resolveCurrentSessionTransferPayload(sessionTransfer);
       if (effectiveSessionTransfer?.sessionId) {
         if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
           submitSessionSyncRedirectForm(
@@ -1511,8 +1617,35 @@ function MarketingHomePage() {
 
       window.location.assign(targetUrl.toString());
     },
-    [user?.email]
+    [resolveCurrentSessionTransferPayload, user?.email]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (authLoading || !user) {
+      autoNavigateToWorkspaceRef.current = false;
+      return;
+    }
+    if (!isAuthenticatedAppHost(window.location.hostname) || isWorkspaceVanityHost()) {
+      autoNavigateToWorkspaceRef.current = false;
+      return;
+    }
+    if (new URLSearchParams(window.location.search).get('login') === '1') {
+      autoNavigateToWorkspaceRef.current = false;
+      return;
+    }
+    if (autoNavigateToWorkspaceRef.current) {
+      return;
+    }
+
+    autoNavigateToWorkspaceRef.current = true;
+    void navigateToWorkspace().catch(error => {
+      autoNavigateToWorkspaceRef.current = false;
+      console.error('Failed to auto-navigate to workspace:', error);
+    });
+  }, [authLoading, navigateToWorkspace, user]);
 
   const startLoginSignIn = useCallback(
     async (provider: 'google' | 'apple' | 'facebook' | 'x') => {
@@ -1773,14 +1906,15 @@ function MarketingHomePage() {
       trackEvent('remote_access_click', {
         surface: 'marketing_nav',
       });
-      const targetUrl = isWorkspaceVanityHost()
-        ? REMOTE_DESKTOP_HOME_PATH
-        : `${APP_CHAT_BASE_URL}${REMOTE_DESKTOP_HOME_PATH}`;
-      window.location.assign(targetUrl);
+      if (isWorkspaceVanityHost()) {
+        window.location.assign(REMOTE_DESKTOP_HOME_PATH);
+        return;
+      }
+      void navigateToWorkspace();
       return;
     }
     openTryDemoModal();
-  }, [openTryDemoModal, user]);
+  }, [navigateToWorkspace, openTryDemoModal, user]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {

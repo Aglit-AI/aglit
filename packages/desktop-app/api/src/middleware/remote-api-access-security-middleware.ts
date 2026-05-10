@@ -1267,6 +1267,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               return workspaceSession;
             })()
           : null;
+      const publicChatSessionOwnerToken = normalizeHeaderValue(
+        req.headers?.['x-aglit-session-owner'] as string | string[] | undefined
+      );
       let preverifiedRemoteUser: { email: string; id?: string } | null = null;
       let remoteUserEmail = extractRemoteUserEmail(req);
 
@@ -1364,8 +1367,37 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             );
           }
 
-          // Trust the signed public worker email assertion for device-bound requests.
-          if (remoteUserEmail.length > 0) {
+          if (
+            !authenticatedViaOAuth &&
+            publicChatSessionAgentId &&
+            publicChatSessionId &&
+            publicChatSessionOwnerToken &&
+            remoteUserEmail
+          ) {
+            const ownerTokenValid = container
+              .resolve(RemoteAccessService)
+              .validatePublicChatSessionOwner(
+                publicChatSessionAgentId,
+                publicChatSessionId,
+                publicChatSessionOwnerToken
+              );
+            if (ownerTokenValid) {
+              req.remoteUser = {
+                email: remoteUserEmail,
+              };
+              (req.headers as Record<string, unknown>)[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] =
+                remoteUserEmail;
+              authenticatedViaOAuth = true;
+              console.log(
+                `✅ [RemoteAccessSec] [${requestId}] Trusting public chat session owner token for ${remoteUserEmail}`
+              );
+            }
+          }
+
+          // Trust the signed public worker email assertion for device-bound requests
+          // when we have not already authenticated the request via a trusted
+          // workspace-scoped email session.
+          if (!authenticatedViaOAuth && remoteUserEmail.length > 0) {
             const workerIdentityVerification = verifyRemoteWorkerEmailIdentity(req, remoteUserEmail);
             if (!workerIdentityVerification.ok) {
               const status =

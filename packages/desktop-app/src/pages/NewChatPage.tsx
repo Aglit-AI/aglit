@@ -20,6 +20,7 @@ import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
   resolveWorkspaceBrandingUrl,
@@ -109,10 +110,10 @@ import { useAgentStore } from '../stores/agentStore';
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
+import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import type { ApiAgent } from '../types/api';
 import {
   isRemoteScopedLocation,
@@ -851,7 +852,7 @@ export const NewChatPage = React.memo(function NewChatPage({
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
-  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const routeWorkspaceId = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -859,7 +860,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     return getRemoteWorkspaceIdFromLocation();
   }, []);
   const forcedReferenceId = React.useMemo(() => {
-    const activeReferenceId = activeWorkspaceAccess?.workspaceId?.trim();
+    const activeReferenceId = remoteResolvedContext?.workspaceId?.trim();
     if (activeReferenceId) {
       return activeReferenceId;
     }
@@ -867,7 +868,7 @@ export const NewChatPage = React.memo(function NewChatPage({
       return null;
     }
     return getRemoteWorkspaceIdFromLocation();
-  }, [activeWorkspaceAccess?.workspaceId]);
+  }, [remoteResolvedContext?.workspaceId]);
   const {
     canShowWorkspaceSelector,
     references,
@@ -2214,6 +2215,7 @@ export const NewChatPage = React.memo(function NewChatPage({
 
     const encryptionKeyPair = await generateEncryptionKeyPair();
     const headers: Record<string, string> = {
+      ...getRemoteUserAuthHeaders(),
       'X-Requested-With': 'XMLHttpRequest',
     };
     if (clientInstanceId) {

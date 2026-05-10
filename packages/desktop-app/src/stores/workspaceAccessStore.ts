@@ -61,10 +61,6 @@ interface WorkspaceAccessState {
 
 const sanitizePersistedAccess = (access: ActiveWorkspaceAccess): ActiveWorkspaceAccess => {
   const {
-    primaryAssistantAgentId: _primaryAssistantAgentId,
-    primaryAssistantName: _primaryAssistantName,
-    primaryAssistantShortDescription: _primaryAssistantShortDescription,
-    primaryAssistantExamplePhrases: _primaryAssistantExamplePhrases,
     bootstrapResources: _bootstrapResources,
     ...rest
   } = access;

@@ -225,8 +225,17 @@ env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS 
 const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') === '1';
 const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
 const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '1') !== '0';
+const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '1') !== '0';
 
 const commands = ['pnpm run dev:update-server', 'pnpm run dev:electron', 'pnpm run dev:web'];
+
+if (enableWebAppWatch) {
+  commands.splice(3, 0, 'pnpm --filter @aglit-ai/web-app run dev:app');
+} else {
+  console.log(
+    '[run-dev] Authenticated web-app watcher disabled. Set AGLIT_DEV_WATCH_WEB_APP=1 to restore app.localhost HMR.'
+  );
+}
 
 if (enableWorkspaceWatchers) {
   commands.splice(1, 0, 'pnpm run dev:aglit-packages');

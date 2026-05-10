@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 import {
-  getLocalAppPublicOrigin,
+  getLocalOAuthCallbackOrigin,
   isLocalAppHostname as isSharedLocalAppHostname,
   isLoopbackHostname,
 } from '@aglit-ai/types';
@@ -185,7 +185,7 @@ const resolveRedirectBase = (): string => {
     isLoopbackHostname(window.location.hostname) ||
     isSharedLocalAppHostname(window.location.hostname)
   ) {
-    return getLocalAppPublicOrigin();
+    return getLocalOAuthCallbackOrigin();
   }
 
   return DEFAULT_REDIRECT_BASE;
@@ -222,7 +222,8 @@ export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   const { hostname, protocol } = window.location;
   const isProdAppHost = hostname.endsWith('aglit.ai');
   const isLocalAppHost = isLocalAppHostname(hostname);
-  if (!isProdAppHost && !isLocalAppHost) {
+  const isLocalLoopbackHost = isLoopbackHostname(hostname);
+  if (!isProdAppHost && !isLocalAppHost && !isLocalLoopbackHost) {
     return;
   }
 

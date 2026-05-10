@@ -7,13 +7,19 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import { REMOTE_API_PREFIX, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../config/api';
+import {
+  REMOTE_API_PREFIX,
+  getPublicChatAuthSessionId,
+  getRemoteDeviceId,
+  getRemoteSessionToken,
+  getRemoteWorkspaceIdFromLocation,
+} from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
+import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
   detectMobileEmbed,
   handleRemoteSurfaceBackNavigation,
@@ -29,7 +35,7 @@ export function RemoteTerminalPage() {
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
     if (typeof window === 'undefined') {
@@ -48,7 +54,7 @@ export function RemoteTerminalPage() {
   const effectiveWorkspaceId =
     routeWorkspaceId?.trim() ||
     getRemoteWorkspaceIdFromLocation() ||
-    activeWorkspaceAccess?.workspaceId?.trim() ||
+    remoteResolvedContext?.workspaceId?.trim() ||
     null;
   const effectiveDeviceId = getRemoteDeviceId();
   const [sessionId, setSessionId] = useState<string | null>(
@@ -66,10 +72,17 @@ export function RemoteTerminalPage() {
     deviceId: effectiveDeviceId,
   });
   const bypassMobileSurfaceAuthGate = isMobileEmbed && hasMobileRemoteAuthMaterial();
-  const effectiveAuthStatus = bypassMobileSurfaceAuthGate ? 'ready' : authStatus;
+  const hasStoredRemoteAuthMaterial =
+    Boolean(getRemoteSessionToken()) || Boolean(getPublicChatAuthSessionId());
+  const bypassStoredRemoteSurfaceAuthGate =
+    canonicalRemoteDeviceSurface && !isMobileEmbed && hasStoredRemoteAuthMaterial;
+  const effectiveAuthStatus =
+    bypassMobileSurfaceAuthGate || bypassStoredRemoteSurfaceAuthGate ? 'ready' : authStatus;
   const effectiveAuthError = bypassMobileSurfaceAuthGate ? null : authError;
-  const effectiveAuthReady = bypassMobileSurfaceAuthGate || authReady;
-  const effectiveRequiresTwoFactor = bypassMobileSurfaceAuthGate ? false : requiresTwoFactor;
+  const effectiveAuthReady =
+    bypassMobileSurfaceAuthGate || bypassStoredRemoteSurfaceAuthGate || authReady;
+  const effectiveRequiresTwoFactor =
+    bypassMobileSurfaceAuthGate || bypassStoredRemoteSurfaceAuthGate ? false : requiresTwoFactor;
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -83,10 +96,12 @@ export function RemoteTerminalPage() {
   const sessionInitializationAgentId =
     routeSessionInitAgentId?.trim() ||
     routeAgentId?.trim() ||
-    activeWorkspaceAccess?.primaryAssistantAgentId?.trim() ||
-    ROOT_AGENT_ID;
+    remoteResolvedContext?.resolvedAgentId?.trim() ||
+    (effectiveWorkspaceId ? null : ROOT_AGENT_ID);
   const effectiveAgentId = canonicalRemoteDeviceSurface ? null : sessionInitializationAgentId;
   const explicitAgentId = effectiveAgentId ?? undefined;
+  const resolvedTerminalAgentId =
+    effectiveAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
@@ -180,14 +195,20 @@ export function RemoteTerminalPage() {
 
   const ensureSession = useCallback(async (): Promise<{ sessionId: string; agentId: string }> => {
     if (sessionId) {
-      return { sessionId, agentId: effectiveAgentId ?? sessionInitializationAgentId };
+      return { sessionId, agentId: resolvedTerminalAgentId };
     }
     const initParams: InitSessionParams = canonicalRemoteDeviceSurface
-      ? {
-          useDefaultAgent: true,
-          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-          userInitiated: true,
-        }
+      ? sessionInitializationAgentId
+        ? {
+            agentId: sessionInitializationAgentId,
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            userInitiated: true,
+          }
+        : {
+            useDefaultAgent: true,
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            userInitiated: true,
+          }
       : sessionInitializationAgentId
         ? {
             agentId: sessionInitializationAgentId,
@@ -202,19 +223,21 @@ export function RemoteTerminalPage() {
     setSessionId(initResult.sessionId);
     replaceRoute({
       sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
-      agentId: explicitAgentId,
+      agentId: explicitAgentId ?? sessionInitializationAgentId,
+      sessionInitAgentId: sessionInitializationAgentId,
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       view: 'terminal',
     });
     return {
       sessionId: initResult.sessionId,
-      agentId: effectiveAgentId ?? sessionInitializationAgentId,
+      agentId: resolvedTerminalAgentId,
     };
   }, [
     canonicalRemoteDeviceSurface,
     effectiveAgentId,
     explicitAgentId,
     replaceRoute,
+    resolvedTerminalAgentId,
     effectiveWorkspaceId,
     sessionId,
     sessionInitializationAgentId,
@@ -306,6 +329,16 @@ export function RemoteTerminalPage() {
         busy={effectiveAuthStatus === 'checking'}
         actionLabel={effectiveAuthStatus === 'checking' ? 'Checking...' : 'Retry'}
         onAction={() => void refreshAuthGate()}
+      />
+    );
+  }
+
+  if (effectiveWorkspaceId && !sessionInitializationAgentId && !sessionId) {
+    return (
+      <RemoteSurfaceStatusScreen
+        title="Preparing workspace assistant..."
+        message="Resolving the workspace assistant before opening the terminal."
+        busy
       />
     );
   }

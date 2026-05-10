@@ -41,7 +41,7 @@ const WORKERS = [
   {
     name: 'public-api',
     config: 'wrangler.toml',
-    port: 8787,
+    port: Number.parseInt(process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787', 10),
     inspectorPort: 9229,
     color: '\x1b[36m', // cyan
   },
@@ -54,8 +54,26 @@ const WORKERS = [
   },
 ];
 
-const LOCAL_SUBDOMAIN_PROXY_PORT = 8788;
+const LOCAL_SUBDOMAIN_PROXY_PORT = Number.parseInt(
+  process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788',
+  10
+);
 const LOCAL_SUBDOMAIN_UPSTREAM_PORT = 8789;
+const LOCAL_PUBLIC_API_PORT = Number.parseInt(
+  process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787',
+  10
+);
+const LOCAL_APP_VITE_PORT = Number.parseInt(
+  process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173',
+  10
+);
+const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
+  process.env.AGLIT_LOCAL_DESKTOP_RUNTIME_PORT ||
+    process.env.SERVER_PORT ||
+    process.env.PORT ||
+    '49217',
+  10
+);
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
 const SECRET_VARS = [
@@ -101,13 +119,29 @@ const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
   DOMAIN_NAME: 'localhost',
   REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
-  DEV_APP_HOST: 'localhost:8787',
+  DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
-    'http://localhost:8787,http://localhost:6173,http://app.localhost:6173,http://app.localhost:8788,http://localhost:5173,http://localhost:5174,http://localhost:8081,http://127.0.0.1:5174,http://127.0.0.1:8787,http://localhost:49117,http://localhost:49118,http://localhost:49119',
+    [
+      `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
+      `http://localhost:${process.env.AGLIT_LOCAL_WEB_VITE_PORT || process.env.VITE_WEB_APP_PORT || '5173'}`,
+      `http://localhost:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
+      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
+      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
+      'http://localhost:5173',
+      `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
+      'http://localhost:8081',
+      `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
+      `http://127.0.0.1:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
+      'http://localhost:49117',
+      'http://localhost:49118',
+      'http://localhost:49119',
+    ].join(','),
   // Point to desktop-app Vite dev server for HMR support in remote chat
   // Set to empty string to use static chat-dist instead
-  DEV_VITE_SERVER_URL: process.env.DEV_VITE_SERVER_URL || 'http://127.0.0.1:5174',
+  DEV_VITE_SERVER_URL:
+    process.env.DEV_VITE_SERVER_URL ||
+    `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
 const RESET = '\x1b[0m';
@@ -116,7 +150,7 @@ const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
-const DEFAULT_LOCAL_APP_HOST = 'app.localhost';
+const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.localhost';
 
 function isLoopbackHost(hostname) {
   const normalized = String(hostname || '')
@@ -143,6 +177,88 @@ function resolveLocalProxyForwardedHost(requestHost) {
   }
 
   return normalizedHost;
+}
+
+const LOCAL_PUBLIC_API_PREFIXES = ['/api', '/auth'];
+const LOCAL_PUBLIC_API_EXACT_PATHS = new Set(['/remote-access/api/session/sync']);
+const LOCAL_DESKTOP_RUNTIME_PREFIXES = [
+  '/system',
+  '/devices',
+  '/desktop-sessions',
+  '/chats',
+  '/session-assets',
+  '/session-live-streams',
+  '/tool-providers',
+  '/gemini',
+  '/terminal/sessions',
+  '/performance',
+  '/skills',
+  '/public',
+  '/remote-user-access',
+  '/me/push',
+  '/oauth',
+  '/subscriptions',
+  '/remote-access/assets',
+];
+const LOCAL_DESKTOP_RUNTIME_EXACT_PATHS = new Set([
+  '/users/refresh-token',
+  '/users/me/devices',
+  '/companies/me/roles',
+  '/company/roles',
+]);
+const LOCAL_WORKSPACE_PROXY_PREFIXES = ['/workspaces', '/remote-access'];
+const LOCAL_APP_VITE_PREFIXES = [
+  '/@vite',
+  '/@react-refresh',
+  '/src',
+  '/node_modules',
+  '/assets',
+];
+
+function normalizeProxyPathname(pathname) {
+  return typeof pathname === 'string' && pathname.length > 0 ? pathname : '/';
+}
+
+function pathMatchesPrefix(pathname, prefixes) {
+  const normalizedPathname = normalizeProxyPathname(pathname);
+  return prefixes.some(
+    prefix => normalizedPathname === prefix || normalizedPathname.startsWith(`${prefix}/`)
+  );
+}
+
+function resolveLocalAppHostUpstream(pathname) {
+  const normalizedPathname = normalizeProxyPathname(pathname);
+
+  if (
+    LOCAL_PUBLIC_API_EXACT_PATHS.has(normalizedPathname) ||
+    pathMatchesPrefix(normalizedPathname, LOCAL_PUBLIC_API_PREFIXES)
+  ) {
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
+  }
+
+  if (
+    LOCAL_DESKTOP_RUNTIME_EXACT_PATHS.has(normalizedPathname) ||
+    pathMatchesPrefix(normalizedPathname, LOCAL_DESKTOP_RUNTIME_PREFIXES)
+  ) {
+    return { host: '127.0.0.1', port: LOCAL_DESKTOP_RUNTIME_PORT };
+  }
+
+  if (pathMatchesPrefix(normalizedPathname, LOCAL_WORKSPACE_PROXY_PREFIXES)) {
+    return { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+  }
+
+  if (
+    normalizedPathname === '/' ||
+    normalizedPathname === '/favicon.ico' ||
+    LOCAL_APP_VITE_PREFIXES.some(
+      prefix =>
+        normalizedPathname === prefix || normalizedPathname.startsWith(`${prefix}/`)
+    )
+  ) {
+    return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+  }
+
+  return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
 }
 
 function getLatestMtimeMs(entryPath) {
@@ -869,16 +985,21 @@ function startLocalSubdomainHostProxy() {
   const server = http.createServer((req, res) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
+    const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
+    const upstreamTarget =
+      forwardedHostname === DEFAULT_LOCAL_APP_HOST
+        ? resolveLocalAppHostUpstream(req.url ? String(new URL(req.url, 'http://localhost')).pathname : '/')
+        : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamHeaders = { ...req.headers };
-    upstreamHeaders.host = `127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`;
+    upstreamHeaders.host = `${upstreamTarget.host}:${upstreamTarget.port}`;
     upstreamHeaders['x-forwarded-host'] = forwardedHost;
     upstreamHeaders['x-original-host'] = originalHost;
     upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
 
     const upstreamRequest = http.request(
       {
-        host: '127.0.0.1',
-        port: LOCAL_SUBDOMAIN_UPSTREAM_PORT,
+        host: upstreamTarget.host,
+        port: upstreamTarget.port,
         method: req.method,
         path: req.url,
         headers: upstreamHeaders,
@@ -905,14 +1026,19 @@ function startLocalSubdomainHostProxy() {
   server.on('upgrade', (req, socket, head) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
-    const upstreamSocket = net.connect(LOCAL_SUBDOMAIN_UPSTREAM_PORT, '127.0.0.1', () => {
+    const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
+    const upstreamTarget =
+      forwardedHostname === DEFAULT_LOCAL_APP_HOST
+        ? resolveLocalAppHostUpstream(req.url ? String(new URL(req.url, 'http://localhost')).pathname : '/')
+        : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+    const upstreamSocket = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
       const lines = [`GET ${req.url} HTTP/1.1`];
       for (const [key, value] of Object.entries(req.headers)) {
         if (!value) {
           continue;
         }
         if (key.toLowerCase() === 'host') {
-          lines.push(`host: 127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`);
+          lines.push(`host: ${upstreamTarget.host}:${upstreamTarget.port}`);
           continue;
         }
         lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);

@@ -1,19 +1,28 @@
 import {
   setPublicChatAuthSessionId,
+  setPublicChatSessionOwnerToken,
   setRemoteSessionId,
   setRemoteSessionToken,
   setRemoteUserEmail,
 } from '../config/api';
-import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
+import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { setServerEncryptionPublicKey } from './requestEncryption';
 
 type RemoteSessionBootstrapPayload = {
   sessionToken?: unknown;
   sessionId?: unknown;
   remoteSessionId?: unknown;
+  sessionOwnerSessionId?: unknown;
+  sessionOwnerToken?: unknown;
   authenticatedEmail?: unknown;
   serverEncryptionPublicKey?: unknown;
   aglitAccess?: unknown;
+  workspaceId?: unknown;
+  deviceId?: unknown;
+  resolvedAgentId?: unknown;
+  resolvedAgentName?: unknown;
+  resolvedAgentShortDescription?: unknown;
+  resolvedAgentExamplePhrases?: unknown;
 };
 
 type ApplyRemoteSessionBootstrapOptions = {
@@ -30,12 +39,16 @@ export const applyRemoteSessionBootstrapPayload = async (
 ): Promise<{
   sessionToken: string | null;
   sessionId: string | null;
+  sessionOwnerToken: string | null;
   authenticatedEmail: string | null;
   serverEncryptionPublicKey: string | null;
 }> => {
   const sessionToken = readTrimmedString(payload?.sessionToken);
   const sessionId =
     readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
+  const sessionOwnerSessionId =
+    readTrimmedString(payload?.sessionOwnerSessionId) ?? sessionId;
+  const sessionOwnerToken = readTrimmedString(payload?.sessionOwnerToken);
   const authenticatedEmail = readTrimmedString(payload?.authenticatedEmail)?.toLowerCase() ?? null;
   const serverEncryptionPublicKey = readTrimmedString(payload?.serverEncryptionPublicKey);
   if (sessionToken) {
@@ -50,8 +63,11 @@ export const applyRemoteSessionBootstrapPayload = async (
   if (sessionId && options.persistChatAuthSession) {
     setPublicChatAuthSessionId(sessionId);
   }
-  if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
-    applyWorkspaceAccessPayload(payload.aglitAccess);
+  if (sessionOwnerSessionId && sessionOwnerToken) {
+    setPublicChatSessionOwnerToken(sessionOwnerSessionId, sessionOwnerToken);
+  }
+  if (payload && typeof payload === 'object') {
+    applyRemoteResolvedContextPayload(payload);
   }
 
   if (serverEncryptionPublicKey) {
@@ -69,6 +85,7 @@ export const applyRemoteSessionBootstrapPayload = async (
   return {
     sessionToken,
     sessionId,
+    sessionOwnerToken,
     authenticatedEmail,
     serverEncryptionPublicKey,
   };

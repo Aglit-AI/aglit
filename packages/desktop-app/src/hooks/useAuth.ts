@@ -1,9 +1,22 @@
 import { useCallback, useEffect } from 'react';
 
-import { type User as UserType } from '@aglit-ai/types';
+import {
+  createPublicApiClient,
+  type PublicApiMicrosoftClientConfigResponse,
+  type PublicApiUserResponse,
+  type PublicApiXRequestTokenResponse,
+} from '@aglit-ai/public-api-client';
+import {
+  getLocalAppViteOrigin,
+  getLocalOAuthCallbackOrigin,
+  getProductionAppOrigin,
+  isLoopbackHostname,
+  type User as UserType,
+} from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { rawApiCall } from '@/api/desktop-api';
+import { isBrowserHostedAppContext } from '@/config/app-execution-context';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 
@@ -44,6 +57,118 @@ const useAuthStore = create<AuthState>(set => ({
 let authCheckScheduled = false;
 let oauthListenersAttached = false;
 
+const GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
+  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin';
+const FACEBOOK_APP_ID =
+  import.meta.env.VITE_FACEBOOK_APP_ID || import.meta.env.VITE_META_APP_ID || '1457037565868722';
+const OAUTH_CALLBACK_PATH = '/oauth/callback';
+const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
+const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
+const OAUTH_STATE_TTL_SECONDS = 5 * 60;
+const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
+const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
+
+const resolvePublicApiBaseUrl = (): string => {
+  if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
+    return window.location.origin;
+  }
+  return getProductionAppOrigin();
+};
+
+const browserPublicApiClient = createPublicApiClient({
+  baseUrl: resolvePublicApiBaseUrl(),
+  credentials: 'include',
+});
+
+const writeCookie = (name: string, value: string, maxAgeSeconds?: number) => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return;
+  }
+  const attributes = ['path=/', 'SameSite=Lax'];
+  if (typeof maxAgeSeconds === 'number') {
+    attributes.push(`Max-Age=${maxAgeSeconds}`);
+  }
+  if (window.location.protocol === 'https:') {
+    attributes.push('Secure');
+  }
+  document.cookie = `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
+};
+
+const storeOAuthState = (state: string) => {
+  writeCookie(OAUTH_STATE_COOKIE_NAME, state, OAUTH_STATE_TTL_SECONDS);
+};
+
+const readXRequestTokenSecrets = (): Record<string, string> => {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+
+  try {
+    const rawValue = window.sessionStorage.getItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY);
+    if (!rawValue) {
+      return {};
+    }
+    const parsed = JSON.parse(rawValue) as Record<string, string> | null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const storeXRequestTokenSecret = (oauthToken: string, oauthTokenSecret: string) => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const nextSecrets = {
+    ...readXRequestTokenSecrets(),
+    [oauthToken]: oauthTokenSecret,
+  };
+  window.sessionStorage.setItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY, JSON.stringify(nextSecrets));
+};
+
+const resolveRedirectBase = (): string => {
+  if (typeof window === 'undefined') {
+    return getProductionAppOrigin();
+  }
+
+  if (isLoopbackHostname(window.location.hostname) || window.location.hostname.endsWith('.localhost')) {
+    return getLocalOAuthCallbackOrigin();
+  }
+
+  return getProductionAppOrigin();
+};
+
+const getOAuthRedirectUri = (): string => {
+  const base = resolveRedirectBase();
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  return `${normalizedBase}${OAUTH_CALLBACK_PATH}`;
+};
+
+const getAppleOAuthRedirectUri = (): string => {
+  const base = resolveRedirectBase();
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  return `${normalizedBase}${APPLE_OAUTH_CALLBACK_PATH}`;
+};
+
+const buildBrowserHostedLoginUrl = (
+  provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft'
+): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const hostname = window.location.hostname.trim().toLowerCase();
+  const isLocalBrowserShell = isLoopbackHostname(hostname) || hostname.endsWith('.localhost');
+  const loginBaseUrl = isLocalBrowserShell ? getLocalAppViteOrigin('localhost') : getProductionAppOrigin();
+  const loginUrl = new URL('/', loginBaseUrl);
+  loginUrl.searchParams.set('redirectTo', window.location.href);
+  loginUrl.searchParams.set('login', '1');
+  loginUrl.searchParams.set('provider', provider);
+  return loginUrl.toString();
+};
+
 /**
  * Hook for managing user authentication state
  * Uses the OAuth endpoints for Google, Facebook, Apple, X, and Microsoft authentication.
@@ -70,6 +195,21 @@ export function useAuth(): UseAuthResult {
 
   const callAuthApi = useCallback(
     async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
+      if (isBrowserHostedAppContext()) {
+        if (request.path === '/oauth/user') {
+          const response = (await browserPublicApiClient.invoke(
+            '/users/me',
+            {}
+          )) as PublicApiUserResponse;
+          return { user: response.user ?? null } as T;
+        }
+
+        if (request.path === '/oauth/logout') {
+          await browserPublicApiClient.invoke('/users/me/logout', {});
+          return { success: true } as T;
+        }
+      }
+
       const invoke = resolveElectronInvoke();
       if (invoke) {
         return invoke('api', request) as Promise<T>;
@@ -143,6 +283,125 @@ export function useAuth(): UseAuthResult {
     async (path: string, failureMessage: string) => {
       try {
         setIsSigningIn(true);
+
+        if (isBrowserHostedAppContext()) {
+          const delegatedProvider =
+            path === '/oauth/google/auth-url'
+              ? 'google'
+              : path === '/oauth/apple/auth-url'
+                ? 'apple'
+                : path === '/oauth/facebook/auth-url'
+                  ? 'facebook'
+                  : path === '/oauth/x/auth-url'
+                    ? 'x'
+                    : path === '/oauth/microsoft/auth-url'
+                      ? 'microsoft'
+                      : null;
+          if (delegatedProvider) {
+            const delegatedLoginUrl = buildBrowserHostedLoginUrl(delegatedProvider);
+            if (delegatedLoginUrl) {
+              await openExternalUrl(delegatedLoginUrl);
+              return;
+            }
+          }
+
+          if (path === '/oauth/google/auth-url') {
+            const state =
+              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? crypto.randomUUID()
+                : Math.random().toString(36).slice(2, 15);
+            storeOAuthState(state);
+            const params = new URLSearchParams({
+              client_id: GOOGLE_CLIENT_ID,
+              redirect_uri: getOAuthRedirectUri(),
+              response_type: 'code',
+              scope: 'openid email profile',
+              state,
+              access_type: 'offline',
+              prompt: 'consent',
+            });
+            await openExternalUrl(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+            return;
+          }
+
+          if (path === '/oauth/apple/auth-url') {
+            const state =
+              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? `apple::${crypto.randomUUID()}`
+                : `apple::${Math.random().toString(36).slice(2, 15)}`;
+            storeOAuthState(state);
+            const params = new URLSearchParams({
+              client_id: APPLE_CLIENT_ID,
+              redirect_uri: getAppleOAuthRedirectUri(),
+              response_type: 'code id_token',
+              scope: 'name email',
+              state,
+              response_mode: 'form_post',
+            });
+            await openExternalUrl(`https://appleid.apple.com/auth/authorize?${params.toString()}`);
+            return;
+          }
+
+          if (path === '/oauth/facebook/auth-url') {
+            const state =
+              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? `${FACEBOOK_WEB_STATE_PREFIX}${crypto.randomUUID()}`
+                : `${FACEBOOK_WEB_STATE_PREFIX}${Math.random().toString(36).slice(2, 15)}`;
+            storeOAuthState(state);
+            const params = new URLSearchParams({
+              client_id: FACEBOOK_APP_ID,
+              redirect_uri: getOAuthRedirectUri(),
+              response_type: 'code',
+              scope: 'email,public_profile',
+              state,
+            });
+            await openExternalUrl(`https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`);
+            return;
+          }
+
+          if (path === '/oauth/x/auth-url') {
+            const data = (await browserPublicApiClient.invoke('/users/oauth/x/request-token', {
+              callbackUrl: getOAuthRedirectUri(),
+            })) as PublicApiXRequestTokenResponse;
+            const oauthToken = data.oauthToken?.trim();
+            const oauthTokenSecret = data.oauthTokenSecret?.trim();
+            const authUrl = data.authUrl?.trim();
+            if (!oauthToken || !oauthTokenSecret || !authUrl) {
+              throw new Error('X request token response was missing required fields');
+            }
+            storeXRequestTokenSecret(oauthToken, oauthTokenSecret);
+            await openExternalUrl(authUrl);
+            return;
+          }
+
+          if (path === '/oauth/microsoft/auth-url') {
+            const data = (await browserPublicApiClient.invoke(
+              '/users/oauth/microsoft/client-config',
+              {}
+            )) as PublicApiMicrosoftClientConfigResponse;
+            const redirectUri = getOAuthRedirectUri();
+            const state =
+              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? `microsoft::${crypto.randomUUID()}`
+                : `microsoft::${Math.random().toString(36).slice(2, 15)}`;
+            storeOAuthState(state);
+            const tenantId = data.tenantId?.trim() || 'common';
+            const params = new URLSearchParams({
+              client_id: data.clientId,
+              redirect_uri: redirectUri,
+              response_type: 'code',
+              scope: 'openid profile email offline_access User.Read',
+              state,
+              response_mode: 'query',
+            });
+            await openExternalUrl(
+              `https://login.microsoftonline.com/${encodeURIComponent(
+                tenantId
+              )}/oauth2/v2.0/authorize?${params.toString()}`
+            );
+            return;
+          }
+        }
 
         const response = await callAuthApi<{ authUrl?: string }>({
           method: 'GET',
