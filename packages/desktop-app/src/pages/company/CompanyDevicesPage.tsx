@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { type PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import { BriefcaseBusiness, Laptop, Lock, Plus, RefreshCw, ShieldX } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
@@ -16,6 +17,7 @@ import {
 } from '../../components/layouts';
 import { useAuth } from '../../hooks/useAuth';
 import { type TypedTFunction, useTypedTranslation } from '../../i18n';
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { isInternalAdminEmail } from '../../utils/internalAdmin';
 
 type RemoteDeviceScopeType = 'company' | 'organization' | 'team';
@@ -38,6 +40,8 @@ type CompanyRolesResponse = {
   roles?: CompanyMembershipRow[];
   error?: string;
 };
+
+const publicApiClient = createDesktopPublicApiClient();
 
 type CompanyOverviewResponse = {
   success?: boolean;
@@ -701,15 +705,13 @@ function CompanyDevicesPageContent({
   }, [manageableScopes, registerScopeKey]);
 
   const fetchCompanyRoles = useCallback(async (): Promise<CompanyMembershipRow[]> => {
-    const response = await typedApi.call<CompanyRolesResponse>({
-      method: 'GET',
-      path: '/oauth/company/roles',
-    });
+    const response = (await publicApiClient.invoke('/companies/me/roles', {})) as PublicApiRouteOutput<'/companies/me/roles'> &
+      CompanyRolesResponse;
     if (!response?.success) {
       throw new Error(response?.error || t('security.companyDevices.failedCompanyRoles'));
     }
     return Array.isArray(response.roles) ? response.roles : [];
-  }, []);
+  }, [t]);
 
   const fetchCompanyOverviews = useCallback(
     async (companyIds: string[]): Promise<CompanyOverviewEntry[]> => {

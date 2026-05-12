@@ -1881,6 +1881,25 @@ components:
           type: object
 
     # Task schemas
+    TaskPreview:
+      type: object
+      additionalProperties: true
+      properties:
+        kind:
+          type: string
+        title:
+          type: string
+        subtitle:
+          type: string
+        source:
+          type: string
+        imageUrl:
+          type: string
+        iconUrl:
+          type: string
+        mediaType:
+          type: string
+
     Task:
       type: object
       additionalProperties: true
@@ -1911,6 +1930,8 @@ components:
             $ref: '#/components/schemas/TaskTrigger'
         sequence:
           $ref: '#/components/schemas/TaskSequenceGraph'
+        preview:
+          $ref: '#/components/schemas/TaskPreview'
         nextRunAt:
           type: string
           format: date-time

@@ -35,7 +35,7 @@ import { container } from 'tsyringe';
 import {
   buildTaskWorkspaceSource,
   getAgentWorkspaceId,
-  getTaskWorkspaceId,
+  isTaskAccessibleForWorkspaceScope,
   resolveWorkspaceScope,
 } from './workspace-scope';
 
@@ -141,13 +141,6 @@ const resolveTaskAutoApproveDefault = (task: Task): boolean => {
     : true;
 };
 
-const isTaskAccessibleForWorkspace = (
-  task: Task,
-  scopedWorkspaceId: string | undefined,
-  defaultWorkspaceId: string | undefined
-): boolean =>
-  !scopedWorkspaceId || getTaskWorkspaceId(task, defaultWorkspaceId) === scopedWorkspaceId;
-
 const truncateLabel = (value: string, maxLength: number): string =>
   value.length > maxLength ? `${value.slice(0, Math.max(1, maxLength - 1)).trim()}…` : value;
 
@@ -230,6 +223,56 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
     },
   };
 };
+
+const readTaskPreviewString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
+  const sequence = isRecord(task.sequence) ? task.sequence : null;
+  const toolNode = isRecord(sequence?.tool) ? sequence.tool : null;
+  const config = isRecord(toolNode?.config) ? toolNode.config : null;
+  const metadata = isRecord(config?.metadata) ? config.metadata : null;
+  const preview = isRecord(metadata?.uiPreview) ? metadata.uiPreview : null;
+  if (!preview) {
+    return undefined;
+  }
+
+  const normalized = {
+    ...(readTaskPreviewString(preview.kind) ? { kind: readTaskPreviewString(preview.kind)! } : {}),
+    ...(readTaskPreviewString(preview.title)
+      ? { title: readTaskPreviewString(preview.title)! }
+      : {}),
+    ...(readTaskPreviewString(preview.subtitle)
+      ? { subtitle: readTaskPreviewString(preview.subtitle)! }
+      : {}),
+    ...(readTaskPreviewString(preview.source)
+      ? { source: readTaskPreviewString(preview.source)! }
+      : {}),
+    ...(readTaskPreviewString(preview.imageUrl)
+      ? { imageUrl: readTaskPreviewString(preview.imageUrl)! }
+      : {}),
+    ...(readTaskPreviewString(preview.iconUrl)
+      ? { iconUrl: readTaskPreviewString(preview.iconUrl)! }
+      : {}),
+    ...(readTaskPreviewString(preview.mediaType)
+      ? { mediaType: readTaskPreviewString(preview.mediaType)! }
+      : {}),
+  };
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
+const materializeTaskForOutput = (task: Task): Task => {
+  const preview = extractTaskPreview(task);
+  return preview ? ({ ...task, preview } as Task) : task;
+};
+
+const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
 
 export class TaskTool extends BaseTool {
   constructor(
@@ -406,7 +449,7 @@ export class TaskTool extends BaseTool {
       sequence: sequenceWithPreview as CreateTaskRequest['sequence'],
     };
 
-    const task = await this.taskService.createTask(payload);
+    const task = materializeTaskForOutput(await this.taskService.createTask(payload));
     return this.createSuccessResult(
       { success: true, action: 'create', task },
       `Task created (${task.status}): ${task.name} [${task.id}]`
@@ -547,7 +590,7 @@ export class TaskTool extends BaseTool {
       ...(sourceRaw ? [sourceRaw] : []),
     ];
 
-    const task = await this.taskService.createTask({
+    const task = materializeTaskForOutput(await this.taskService.createTask({
       name,
       description,
       categories,
@@ -611,7 +654,7 @@ export class TaskTool extends BaseTool {
           },
         },
       },
-    });
+    }));
 
     let runId: string | undefined;
     if (openNow) {
@@ -746,7 +789,7 @@ export class TaskTool extends BaseTool {
             : {}),
         };
 
-    const task = await this.taskService.createTask({
+    const task = materializeTaskForOutput(await this.taskService.createTask({
       name: truncateLabel(name, 96),
       description,
       categories,
@@ -794,7 +837,7 @@ export class TaskTool extends BaseTool {
           },
         },
       },
-    });
+    }));
 
     let runId: string | undefined;
     if (openNow) {
@@ -835,7 +878,7 @@ export class TaskTool extends BaseTool {
     if (!existingTask) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForWorkspace(existingTask, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!isTaskAccessibleForWorkspaceScope(existingTask, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -886,7 +929,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('Provide at least one field to update.');
     }
 
-    const task = await this.taskService.updateTask(taskId, updateRequest);
+    const task = materializeTaskForOutput(await this.taskService.updateTask(taskId, updateRequest));
     return this.createSuccessResult(
       { success: true, action: 'update', task },
       `Task updated (${task.status}): ${task.name} [${task.id}]`
@@ -910,7 +953,7 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -938,7 +981,7 @@ export class TaskTool extends BaseTool {
     if (!sourceTask) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
-    if (!isTaskAccessibleForWorkspace(sourceTask, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!isTaskAccessibleForWorkspaceScope(sourceTask, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
 
@@ -975,7 +1018,7 @@ export class TaskTool extends BaseTool {
       sequence: mergedConfig.sequence,
     };
 
-    const task = await this.taskService.createTask(payload);
+    const task = materializeTaskForOutput(await this.taskService.createTask(payload));
     return this.createSuccessResult(
       { success: true, action: 'clone', task, clonedFrom: cloneFrom },
       `Task cloned (${task.status}): ${task.name} [${task.id}]\nCloned from: ${sourceTask.name} [${cloneFrom}]`
@@ -987,16 +1030,11 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
 
     const tasks = await this.taskService.listTasks();
     const filtered = tasks.filter(task => {
-      if (!isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
-        return false;
-      }
       const matchesStatus = statusFilter ? task.status === statusFilter : true;
       if (!matchesStatus) return false;
       if (!search) return true;
@@ -1007,7 +1045,7 @@ export class TaskTool extends BaseTool {
     });
 
     return this.createSuccessResult(
-      { success: true, action: 'list', tasks: filtered },
+      { success: true, action: 'list', tasks: materializeTasksForOutput(filtered) },
       this.formatListSummary(filtered)
     );
   }
@@ -1029,12 +1067,12 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     return this.createSuccessResult(
-      { success: true, action: 'get', task },
+      { success: true, action: 'get', task: materializeTaskForOutput(task) },
       this.formatTaskSummary(task)
     );
   }
@@ -1178,7 +1216,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1207,7 +1245,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1233,7 +1271,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1268,7 +1306,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 

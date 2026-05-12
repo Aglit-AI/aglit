@@ -1886,6 +1886,16 @@ components:
     PublicApiCompanyRole:
       type: object
       properties:
+        id:
+          type: string
+        scopeType:
+          type: string
+          enum:
+            - company
+            - organization
+            - team
+        scopeId:
+          type: string
         companyId:
           type: string
         organizationId:
@@ -1894,19 +1904,83 @@ components:
           type: string
         role:
           type: string
-          nullable: true
           enum:
-            - admin
-            - owner
-            - member
+            - company_admin
+            - organization_admin
             - team_admin
-            - team_member
-        companyName:
+            - member
+        roleLabel:
           type: string
-        organizationName:
+        updatedAt:
           type: string
-        teamName:
+    PublicApiCompanyStructureTeam:
+      type: object
+      required:
+        - teamId
+        - roles
+        - memberships
+      properties:
+        teamId:
           type: string
+        organizationId:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyRole"
+    PublicApiCompanyStructureOrganization:
+      type: object
+      required:
+        - organizationId
+        - roles
+        - memberships
+        - teams
+      properties:
+        organizationId:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyRole"
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyStructureTeam"
+    PublicApiCompanyStructureCompany:
+      type: object
+      required:
+        - companyId
+        - roles
+        - memberships
+        - organizations
+        - teams
+      properties:
+        companyId:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyRole"
+        organizations:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyStructureOrganization"
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyStructureTeam"
     PublicApiCompanyRolesResponse:
       type: object
       required:
@@ -1914,7 +1988,13 @@ components:
       properties:
         success:
           type: boolean
+        userEmail:
+          type: string
         roles:
           type: array
           items:
             $ref: "#/components/schemas/PublicApiCompanyRole"
+        companies:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiCompanyStructureCompany"

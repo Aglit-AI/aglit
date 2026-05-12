@@ -74,6 +74,40 @@ type MembershipRecord = ScopeMembershipRecord & {
   createdByEmail: string;
 };
 
+type MembershipScopeSummary = {
+  id: string;
+  scopeType: ScopeType;
+  scopeId: string;
+  companyId: string;
+  organizationId?: string;
+  teamId?: string;
+  role: MemberRole;
+  roleLabel: string;
+  updatedAt: string;
+};
+
+type CompanyStructureTeam = {
+  teamId: string;
+  organizationId?: string;
+  roles: string[];
+  memberships: MembershipScopeSummary[];
+};
+
+type CompanyStructureOrganization = {
+  organizationId: string;
+  roles: string[];
+  memberships: MembershipScopeSummary[];
+  teams: CompanyStructureTeam[];
+};
+
+type CompanyStructureCompany = {
+  companyId: string;
+  roles: string[];
+  memberships: MembershipScopeSummary[];
+  organizations: CompanyStructureOrganization[];
+  teams: CompanyStructureTeam[];
+};
+
 type ProposalApprovalRecord = {
   approvedByUserId: string;
   approvedByEmail: string;
@@ -161,6 +195,176 @@ const trimString = (value: unknown): string => {
 
 const isLikelyEmail = (value: string | null | undefined): boolean =>
   typeof value === 'string' && value.includes('@');
+
+const toMembershipScopeSummary = (membership: MembershipRecord): MembershipScopeSummary => ({
+  id: membership.id,
+  scopeType: membership.scopeType,
+  scopeId: membership.scopeId,
+  companyId: membership.companyId,
+  ...(membership.organizationId ? { organizationId: membership.organizationId } : {}),
+  ...(membership.teamId ? { teamId: membership.teamId } : {}),
+  role: membership.role,
+  roleLabel: roleLabel(membership.role),
+  updatedAt: membership.updatedAt,
+});
+
+const buildCompanyStructure = (memberships: MembershipRecord[]): CompanyStructureCompany[] => {
+  const companyMap = new Map<
+    string,
+    {
+      companyId: string;
+      roles: Set<string>;
+      memberships: MembershipScopeSummary[];
+      organizations: Map<
+        string,
+        {
+          organizationId: string;
+          roles: Set<string>;
+          memberships: MembershipScopeSummary[];
+          teams: Map<
+            string,
+            {
+              teamId: string;
+              organizationId?: string;
+              roles: Set<string>;
+              memberships: MembershipScopeSummary[];
+            }
+          >;
+        }
+      >;
+      teams: Map<
+        string,
+        {
+          teamId: string;
+          organizationId?: string;
+          roles: Set<string>;
+          memberships: MembershipScopeSummary[];
+        }
+      >;
+    }
+  >();
+
+  for (const membership of memberships) {
+    const companyId = normalizeCompanyDomain(membership.companyId);
+    if (!companyId) {
+      continue;
+    }
+    const summary = toMembershipScopeSummary(membership);
+    const companyEntry =
+      companyMap.get(companyId) ??
+      (() => {
+        const created = {
+          companyId,
+          roles: new Set<string>(),
+          memberships: [] as MembershipScopeSummary[],
+          organizations: new Map(),
+          teams: new Map(),
+        };
+        companyMap.set(companyId, created);
+        return created;
+      })();
+
+    companyEntry.roles.add(summary.roleLabel);
+    companyEntry.memberships.push(summary);
+
+    const organizationId =
+      membership.organizationId || (membership.scopeType === 'organization' ? membership.scopeId : '');
+    const teamId = membership.teamId || (membership.scopeType === 'team' ? membership.scopeId : '');
+
+    if (organizationId) {
+      const organizationEntry =
+        companyEntry.organizations.get(organizationId) ??
+        (() => {
+          const created = {
+            organizationId,
+            roles: new Set<string>(),
+            memberships: [] as MembershipScopeSummary[],
+            teams: new Map(),
+          };
+          companyEntry.organizations.set(organizationId, created);
+          return created;
+        })();
+
+      if (membership.scopeType === 'organization') {
+        organizationEntry.roles.add(summary.roleLabel);
+        organizationEntry.memberships.push(summary);
+      }
+
+      if (teamId) {
+        const organizationTeamEntry =
+          organizationEntry.teams.get(teamId) ??
+          (() => {
+            const created = {
+              teamId,
+              organizationId,
+              roles: new Set<string>(),
+              memberships: [] as MembershipScopeSummary[],
+            };
+            organizationEntry.teams.set(teamId, created);
+            return created;
+          })();
+        if (membership.scopeType === 'team') {
+          organizationTeamEntry.roles.add(summary.roleLabel);
+          organizationTeamEntry.memberships.push(summary);
+        }
+      }
+    }
+
+    if (teamId) {
+      const companyTeamEntry =
+        companyEntry.teams.get(teamId) ??
+        (() => {
+          const created = {
+            teamId,
+            ...(organizationId ? { organizationId } : {}),
+            roles: new Set<string>(),
+            memberships: [] as MembershipScopeSummary[],
+          };
+          companyEntry.teams.set(teamId, created);
+          return created;
+        })();
+      if (membership.scopeType === 'team') {
+        companyTeamEntry.roles.add(summary.roleLabel);
+        companyTeamEntry.memberships.push(summary);
+      }
+    }
+  }
+
+  return Array.from(companyMap.values())
+    .map(companyEntry => ({
+      companyId: companyEntry.companyId,
+      roles: Array.from(companyEntry.roles).sort((a, b) => a.localeCompare(b)),
+      memberships: [...companyEntry.memberships].sort((a, b) => a.scopeId.localeCompare(b.scopeId)),
+      organizations: Array.from(companyEntry.organizations.values())
+        .map(organizationEntry => ({
+          organizationId: organizationEntry.organizationId,
+          roles: Array.from(organizationEntry.roles).sort((a, b) => a.localeCompare(b)),
+          memberships: [...organizationEntry.memberships].sort((a, b) =>
+            a.scopeId.localeCompare(b.scopeId)
+          ),
+          teams: Array.from(organizationEntry.teams.values())
+            .map(teamEntry => ({
+              teamId: teamEntry.teamId,
+              ...(teamEntry.organizationId ? { organizationId: teamEntry.organizationId } : {}),
+              roles: Array.from(teamEntry.roles).sort((a, b) => a.localeCompare(b)),
+              memberships: [...teamEntry.memberships].sort((a, b) =>
+                a.scopeId.localeCompare(b.scopeId)
+              ),
+            }))
+            .sort((a, b) => a.teamId.localeCompare(b.teamId)),
+        }))
+        .sort((a, b) => a.organizationId.localeCompare(b.organizationId)),
+      teams: Array.from(companyEntry.teams.values())
+        .map(teamEntry => ({
+          teamId: teamEntry.teamId,
+          ...(teamEntry.organizationId ? { organizationId: teamEntry.organizationId } : {}),
+          roles: Array.from(teamEntry.roles).sort((a, b) => a.localeCompare(b)),
+          memberships: [...teamEntry.memberships].sort((a, b) => a.scopeId.localeCompare(b.scopeId)),
+        }))
+        .sort((a, b) => a.teamId.localeCompare(b.teamId)),
+    }))
+    .sort((a, b) => a.companyId.localeCompare(b.companyId));
+};
 
 const membershipKeyByScope = (record: {
   scopeType: ScopeType;
@@ -562,6 +766,7 @@ app.get('/me/roles', requireAuth, async c => {
     success: true,
     userEmail: acting.subject.email,
     roles: memberships.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
+    companies: buildCompanyStructure(memberships),
   });
 });
 

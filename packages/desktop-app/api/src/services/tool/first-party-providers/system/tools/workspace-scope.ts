@@ -151,8 +151,18 @@ export const getTaskWorkspaceId = (
   task: Task | null | undefined,
   fallbackWorkspaceId?: string
 ): string | undefined => {
+  const explicitWorkspaceId = getExplicitTaskWorkspaceId(task);
+  if (explicitWorkspaceId) {
+    return explicitWorkspaceId;
+  }
+  return fallbackWorkspaceId;
+};
+
+export const getExplicitTaskWorkspaceId = (
+  task: Task | null | undefined
+): string | undefined => {
   if (!task || typeof task !== 'object') {
-    return fallbackWorkspaceId;
+    return undefined;
   }
   const record = task as Record<string, unknown>;
   const managedWorkspaceId = parseManagedSourceWorkspaceId(record.managedSource);
@@ -165,7 +175,28 @@ export const getTaskWorkspaceId = (
     return trimToUndefined(source.slice(WORKSPACE_TASK_SOURCE_PREFIX.length));
   }
 
-  return fallbackWorkspaceId;
+  return undefined;
+};
+
+export const isTaskAccessibleForWorkspaceScope = (
+  task: Task | null | undefined,
+  scopedWorkspaceId?: string,
+  defaultWorkspaceId?: string
+): boolean => {
+  const normalizedScopedWorkspaceId = trimToUndefined(scopedWorkspaceId);
+  if (!normalizedScopedWorkspaceId) {
+    return true;
+  }
+
+  const explicitWorkspaceId = getExplicitTaskWorkspaceId(task);
+  if (explicitWorkspaceId) {
+    return explicitWorkspaceId === normalizedScopedWorkspaceId;
+  }
+
+  const normalizedDefaultWorkspaceId = trimToUndefined(defaultWorkspaceId);
+  return Boolean(
+    normalizedDefaultWorkspaceId && normalizedScopedWorkspaceId === normalizedDefaultWorkspaceId
+  );
 };
 
 export const buildTaskWorkspaceSource = (workspaceId?: string): string | undefined => {

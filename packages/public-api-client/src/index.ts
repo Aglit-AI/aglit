@@ -52,13 +52,37 @@ export type RemoteDesktopDevice = {
 };
 
 export type PublicApiCompanyRole = {
+  id?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
-  role?: 'admin' | 'owner' | 'member' | 'team_admin' | 'team_member' | null;
-  companyName?: string;
-  organizationName?: string;
-  teamName?: string;
+  role?: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+  roleLabel?: string;
+  updatedAt?: string;
+};
+
+export type PublicApiCompanyStructureTeam = {
+  teamId: string;
+  organizationId?: string;
+  roles: string[];
+  memberships: PublicApiCompanyRole[];
+};
+
+export type PublicApiCompanyStructureOrganization = {
+  organizationId: string;
+  roles: string[];
+  memberships: PublicApiCompanyRole[];
+  teams: PublicApiCompanyStructureTeam[];
+};
+
+export type PublicApiCompanyStructureCompany = {
+  companyId: string;
+  roles: string[];
+  memberships: PublicApiCompanyRole[];
+  organizations: PublicApiCompanyStructureOrganization[];
+  teams: PublicApiCompanyStructureTeam[];
 };
 
 export type PublicApiPublishEligibility = {
