@@ -2217,10 +2217,12 @@ export class DesktopService {
     const streamTransport = this.desktopStreamTransportModes.get(key) ?? 'frames';
     const isAlwaysOn = this.alwaysOnDesktopStreams.has(key);
     const isInteractive = this.interactiveStreams.has(key);
+    const keepAliveForWebRtc = streamTransport === 'webrtc';
 
     // Check if session is still active - stop capturing if session ended.
-    // Interactive streams bypass this check so users can continue interacting.
-    if (!isInteractive && !isSessionActive(params.sessionId)) {
+    // Interactive and WebRTC streams bypass this check so they can remain
+    // available after the originating tool invocation completes.
+    if (!isInteractive && !keepAliveForWebRtc && !isSessionActive(params.sessionId)) {
       console.log(
         `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (session no longer active)`
       );
@@ -2234,7 +2236,11 @@ export class DesktopService {
     // Only capture while tools are actively executing.
     // If the session is waiting for approval/user action, or otherwise idle,
     // keep stream state but stop the loop so we don't emit frames.
-    if (!isInteractive && !shouldCaptureSessionLiveStreams(params.sessionId)) {
+    if (
+      !isInteractive &&
+      !keepAliveForWebRtc &&
+      !shouldCaptureSessionLiveStreams(params.sessionId)
+    ) {
       verboseLog(
         `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (no active tool execution)`
       );
@@ -2291,8 +2297,12 @@ export class DesktopService {
           this.desktopStreamCaptureLoopHandles.delete(key);
           return;
         }
-        // Interactive streams bypass session-active checks.
-        if (!this.interactiveStreams.has(key) && !isSessionActive(params.sessionId)) {
+        // Interactive and WebRTC streams bypass session-active checks.
+        if (
+          !this.interactiveStreams.has(key) &&
+          !keepAliveForWebRtc &&
+          !isSessionActive(params.sessionId)
+        ) {
           console.log(
             `🛑 [DesktopService] Skipping capture restart for ${params.streamId} (session inactive)`
           );
@@ -2301,6 +2311,7 @@ export class DesktopService {
         }
         if (
           !this.interactiveStreams.has(key) &&
+          !keepAliveForWebRtc &&
           !shouldCaptureSessionLiveStreams(params.sessionId)
         ) {
           verboseLog(
