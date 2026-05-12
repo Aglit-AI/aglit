@@ -267,24 +267,22 @@ export async function executeTool<
     // Use IPC for desktop context (REST endpoints are disabled)
     let response: ToolExecutionResponse<ToolOutput<TToolId>>;
 
+    const remoteRuntimeEnabled = typeof window !== 'undefined' ? getRemoteRuntime().enabled : false;
     const shouldUseRemoteRuntimeApi =
       isRemoteChatMode ||
       (typeof window !== 'undefined' &&
         !window.electronAPI?.invoke &&
-        typeof getRemoteDeviceId() === 'string' &&
-        getRemoteDeviceId()!.trim().length > 0);
+        (remoteRuntimeEnabled ||
+          (typeof getRemoteDeviceId() === 'string' && getRemoteDeviceId()!.trim().length > 0)));
 
     if (shouldUseRemoteRuntimeApi) {
-      const runtimeApi =
-        isRemoteChatMode
-          ? getRuntimeAPI()
-          : createPublicRemoteRuntimeAPI(normalizedProvidedAgentId ?? agentId);
+      const runtimeApi = isRemoteChatMode
+        ? getRuntimeAPI()
+        : createPublicRemoteRuntimeAPI(normalizedProvidedAgentId ?? agentId);
       response = (await runtimeApi.executeTool(
         request,
         normalizedProvidedAgentId ?? undefined
-      )) as ToolExecutionResponse<
-        ToolOutput<TToolId>
-      >;
+      )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
       const ipcResponse = await window.electronAPI.invoke('api', {
         method: 'POST',

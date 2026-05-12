@@ -40,6 +40,7 @@ interface RemoteDesktopWebRtcSession {
   hostUfrag?: string;
   createdAt: number;
   updatedAt: number;
+  discoveryUpdatedAt: number;
   offerSdp?: string;
   answerSdp?: string;
   hostCandidates: unknown[];
@@ -189,6 +190,12 @@ export class RemoteDesktopWebRtcService {
       offerSdp: incoming.offerSdp ?? base.offerSdp,
       answerSdp: incoming.answerSdp ?? base.answerSdp,
       updatedAt: Math.max(base.updatedAt, incoming.updatedAt),
+      discoveryUpdatedAt: Math.max(
+        typeof base.discoveryUpdatedAt === 'number' ? base.discoveryUpdatedAt : base.updatedAt,
+        typeof incoming.discoveryUpdatedAt === 'number'
+          ? incoming.discoveryUpdatedAt
+          : incoming.updatedAt
+      ),
       hostCandidates: mergeCandidates(base.hostCandidates, incoming.hostCandidates),
       viewerCandidates: mergeCandidates(base.viewerCandidates, incoming.viewerCandidates),
       events: Array.from(eventMap.values()).sort((a, b) => a.timestamp - b.timestamp),
@@ -386,6 +393,7 @@ export class RemoteDesktopWebRtcService {
     const reusableSession = this.findReusableSession(chatSessionId, streamId, target, now);
     if (reusableSession) {
       reusableSession.updatedAt = now;
+      reusableSession.discoveryUpdatedAt = now;
       this.persistSessionsToDisk();
       return reusableSession;
     }
@@ -399,6 +407,7 @@ export class RemoteDesktopWebRtcService {
       target,
       createdAt: now,
       updatedAt: now,
+      discoveryUpdatedAt: now,
       hostCandidates: [],
       viewerCandidates: [],
       events: [
@@ -556,13 +565,24 @@ export class RemoteDesktopWebRtcService {
     streamId: string;
     createdAt: number;
     updatedAt: number;
+    discoveryUpdatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
-      .filter(session => session.chatSessionId === chatSessionId && session.updatedAt > threshold)
-      .sort((a, b) => a.updatedAt - b.updatedAt)
+      .filter(session => {
+        const discoveryUpdatedAt =
+          typeof session.discoveryUpdatedAt === 'number'
+            ? session.discoveryUpdatedAt
+            : session.updatedAt;
+        return session.chatSessionId === chatSessionId && discoveryUpdatedAt > threshold;
+      })
+      .sort((a, b) => {
+        const left = typeof a.discoveryUpdatedAt === 'number' ? a.discoveryUpdatedAt : a.updatedAt;
+        const right = typeof b.discoveryUpdatedAt === 'number' ? b.discoveryUpdatedAt : b.updatedAt;
+        return left - right;
+      })
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
@@ -570,6 +590,10 @@ export class RemoteDesktopWebRtcService {
         streamId: session.streamId,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
+        discoveryUpdatedAt:
+          typeof session.discoveryUpdatedAt === 'number'
+            ? session.discoveryUpdatedAt
+            : session.updatedAt,
         target: session.target,
       }));
   }
@@ -581,13 +605,24 @@ export class RemoteDesktopWebRtcService {
     streamId: string;
     createdAt: number;
     updatedAt: number;
+    discoveryUpdatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
-      .filter(session => session.updatedAt > threshold)
-      .sort((a, b) => a.updatedAt - b.updatedAt)
+      .filter(session => {
+        const discoveryUpdatedAt =
+          typeof session.discoveryUpdatedAt === 'number'
+            ? session.discoveryUpdatedAt
+            : session.updatedAt;
+        return discoveryUpdatedAt > threshold;
+      })
+      .sort((a, b) => {
+        const left = typeof a.discoveryUpdatedAt === 'number' ? a.discoveryUpdatedAt : a.updatedAt;
+        const right = typeof b.discoveryUpdatedAt === 'number' ? b.discoveryUpdatedAt : b.updatedAt;
+        return left - right;
+      })
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
@@ -595,6 +630,10 @@ export class RemoteDesktopWebRtcService {
         streamId: session.streamId,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
+        discoveryUpdatedAt:
+          typeof session.discoveryUpdatedAt === 'number'
+            ? session.discoveryUpdatedAt
+            : session.updatedAt,
         target: session.target,
       }));
   }

@@ -346,23 +346,32 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
  * All translations organized by language code
  * Ready for use with i18next resources configuration
  */
+const englishTranslations = applyManualAdditions('en', en);
+
+function withEnglishFallback<T extends { translation: Record<string, unknown> }>(resource: T): T {
+  return {
+    ...resource,
+    translation: deepMerge(englishTranslations.translation, resource.translation),
+  };
+}
+
 export const translations = {
-  en: applyManualAdditions('en', en),
-  'en-us': applyManualAdditions('en-us', enUS),
-  'en-gb': applyManualAdditions('en-gb', enGB),
-  zh: applyManualAdditions('zh', zh),
-  ja: applyManualAdditions('ja', ja),
-  ko: applyManualAdditions('ko', ko),
-  hi: applyManualAdditions('hi', hi),
-  es: applyManualAdditions('es', es),
-  fr: applyManualAdditions('fr', fr),
-  de: applyManualAdditions('de', de),
-  it: applyManualAdditions('it', it),
-  pt: applyManualAdditions('pt', pt),
-  ru: applyManualAdditions('ru', ru),
-  pl: applyManualAdditions('pl', pl),
-  nl: applyManualAdditions('nl', nl),
-  yue: applyManualAdditions('yue', yue),
+  en: englishTranslations,
+  'en-us': applyManualAdditions('en-us', withEnglishFallback(enUS)),
+  'en-gb': applyManualAdditions('en-gb', withEnglishFallback(enGB)),
+  zh: applyManualAdditions('zh', withEnglishFallback(zh)),
+  ja: applyManualAdditions('ja', withEnglishFallback(ja)),
+  ko: applyManualAdditions('ko', withEnglishFallback(ko)),
+  hi: applyManualAdditions('hi', withEnglishFallback(hi)),
+  es: applyManualAdditions('es', withEnglishFallback(es)),
+  fr: applyManualAdditions('fr', withEnglishFallback(fr)),
+  de: applyManualAdditions('de', withEnglishFallback(de)),
+  it: applyManualAdditions('it', withEnglishFallback(it)),
+  pt: applyManualAdditions('pt', withEnglishFallback(pt)),
+  ru: applyManualAdditions('ru', withEnglishFallback(ru)),
+  pl: applyManualAdditions('pl', withEnglishFallback(pl)),
+  nl: applyManualAdditions('nl', withEnglishFallback(nl)),
+  yue: applyManualAdditions('yue', withEnglishFallback(yue)),
 } as const;
 
 // Re-export individual translations for direct imports

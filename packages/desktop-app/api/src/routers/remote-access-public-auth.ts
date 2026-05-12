@@ -281,12 +281,10 @@ const buildRemoteSessionAuthSuccessPayload = (
     encryptionServerPublicKey?: string | null;
   },
   sessionToken: string | null,
-  ownerSession?:
-    | {
-        sessionId: string;
-        ownerToken: string;
-      }
-    | null
+  ownerSession?: {
+    sessionId: string;
+    ownerToken: string;
+  } | null
 ) => ({
   authenticated: true,
   requiresTwoFactor: false,
@@ -600,6 +598,17 @@ const handleDeviceRemoteRouteAuthState = async (
       reset: shouldResetChallenge,
     }
   );
+
+  console.log('[RemoteAccessAuth] Issued 2FA challenge for device route', {
+    authenticatedEmail: trustedOAuthEmail,
+    expectedDeviceId,
+    resolvedAgentId,
+    challengeId: challenge.challengeId,
+    challengeCreatedAt: challenge.createdAt,
+    challengeExpiresAt: challenge.expiresAt,
+    clientInstanceId,
+    shouldResetChallenge,
+  });
 
   res.json({
     authenticated: false,
@@ -1113,7 +1122,9 @@ const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
 const resolveScopedOwnerSessionPayload = async (
   req: RemoteAccessRequest
 ): Promise<{ sessionId: string; ownerToken: string } | null> => {
-  const explicitSessionId = sanitizeHeaderValue(req.headers?.[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER]);
+  const explicitSessionId = sanitizeHeaderValue(
+    req.headers?.[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER]
+  );
   if (!explicitSessionId) {
     return null;
   }
@@ -1123,7 +1134,10 @@ const resolveScopedOwnerSessionPayload = async (
     return null;
   }
 
-  const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(agentId, explicitSessionId);
+  const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
+    agentId,
+    explicitSessionId
+  );
   if (!ownerToken) {
     return null;
   }

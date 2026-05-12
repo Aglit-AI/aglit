@@ -16,13 +16,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
-import { isRemoteBrowserRoutePath } from './config/remote-route-paths';
-import { isRemoteRuntimeScoped } from './config/remote-runtime';
+import { readMetaContent } from './config/api-auth-storage';
+import { isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
+import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/remote-runtime';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
-import { RemoteApp } from './pages/RemoteApp';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { WebRtcLiveStreamE2EPage } from './pages/WebRtcLiveStreamE2EPage';
 import { useThemeStore } from './stores/themeStore';
@@ -35,8 +35,12 @@ const isTwoFactorMode = window.location.pathname.includes('/two-factor');
 const startupPathname = window.location.pathname || '';
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
+const isInjectedRemoteSurface =
+  typeof window !== 'undefined' && readMetaContent('aglit-app-surface') === 'remote';
 const isRemotePageMode =
+  isInjectedRemoteSurface ||
   isRemoteRuntimeScoped() ||
+  (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) ||
   startupPathname.startsWith('/devices/') ||
   isRemoteAccessPath ||
   isRemoteBrowserRoutePath(startupPathname);
@@ -76,6 +80,14 @@ if (
       });
     });
   }
+}
+if (
+  typeof window !== 'undefined' &&
+  !isRemotePageMode &&
+  !shouldTreatAsRemoteChat &&
+  !isTwoFactorMode
+) {
+  clearRemoteRuntimeWindowState();
 }
 if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
   const injectedBaseUrl =
@@ -190,11 +202,7 @@ root.render(
       </BrowserRouter>
     ) : isRemotePageMode ? (
       <RemoteDesktopWebRtcHostProvider sessionId={null}>
-        <BrowserRouter>
-          <Routes>
-            <Route path="*" element={<RemoteApp />} />
-          </Routes>
-        </BrowserRouter>
+        <App remoteScoped />
       </RemoteDesktopWebRtcHostProvider>
     ) : isAvatarTestMode ? (
       <AvatarTestPage />

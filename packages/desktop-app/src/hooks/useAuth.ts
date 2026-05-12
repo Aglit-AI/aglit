@@ -16,7 +16,7 @@ import {
 import { create } from 'zustand';
 
 import { rawApiCall } from '@/api/desktop-api';
-import { isBrowserHostedAppContext } from '@/config/app-execution-context';
+import { isBrowserHostedAppContext, isRemoteBrowserContext } from '@/config/app-execution-context';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 
@@ -70,8 +70,6 @@ const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
 const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
-const REMOTE_LAUNCHED_STORAGE_KEY = 'aglit_remote_launched';
-const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 
 const resolvePublicApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
@@ -136,7 +134,10 @@ const resolveRedirectBase = (): string => {
     return getProductionAppOrigin();
   }
 
-  if (isLoopbackHostname(window.location.hostname) || window.location.hostname.endsWith('.localhost')) {
+  if (
+    isLoopbackHostname(window.location.hostname) ||
+    window.location.hostname.endsWith('.localhost')
+  ) {
     return getLocalOAuthCallbackOrigin();
   }
 
@@ -164,15 +165,9 @@ const buildBrowserHostedLoginUrl = (
 
   const hostname = window.location.hostname.trim().toLowerCase();
   const isLocalBrowserShell = isLoopbackHostname(hostname) || hostname.endsWith('.localhost');
-  const loginBaseUrl = isLocalBrowserShell
-    ? getLocalAppPublicOrigin()
-    : getProductionAppOrigin();
+  const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getProductionAppOrigin();
   const loginUrl = new URL('/', loginBaseUrl);
-  const currentUrl = new URL(window.location.href);
-  const hasRemoteLaunchFlag =
-    currentUrl.searchParams.get(REMOTE_LAUNCHED_QUERY_PARAM) === '1' ||
-    window.sessionStorage.getItem(REMOTE_LAUNCHED_STORAGE_KEY) === '1';
-  if (hasRemoteLaunchFlag) {
+  if (isRemoteBrowserContext()) {
     loginUrl.searchParams.set(
       'redirectTo',
       normalizeUserFacingRemoteRedirectTarget(window.location.href)
@@ -209,7 +204,7 @@ export function useAuth(): UseAuthResult {
 
   const callAuthApi = useCallback(
     async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
-      if (isBrowserHostedAppContext()) {
+      if (isBrowserHostedAppContext() || isRemoteBrowserContext()) {
         if (request.path === '/oauth/user') {
           const response = (await browserPublicApiClient.invoke(
             '/users/me',
@@ -334,7 +329,9 @@ export function useAuth(): UseAuthResult {
               access_type: 'offline',
               prompt: 'consent',
             });
-            await openExternalUrl(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+            await openExternalUrl(
+              `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
+            );
             return;
           }
 
@@ -369,7 +366,9 @@ export function useAuth(): UseAuthResult {
               scope: 'email,public_profile',
               state,
             });
-            await openExternalUrl(`https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`);
+            await openExternalUrl(
+              `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`
+            );
             return;
           }
 
@@ -449,10 +448,7 @@ export function useAuth(): UseAuthResult {
 
   const signInWithApple = useCallback(async () => {
     try {
-      await signInWithProvider(
-        '/oauth/apple/auth-url',
-        'Failed to get Apple authorization URL'
-      );
+      await signInWithProvider('/oauth/apple/auth-url', 'Failed to get Apple authorization URL');
     } catch (error) {
       console.error('Apple Sign in failed:', error);
       setIsSigningIn(false);
@@ -520,12 +516,7 @@ export function useAuth(): UseAuthResult {
       clearActiveAccess();
       clearSelectedWorkspaceState();
     }
-  }, [
-    callAuthApi,
-    clearActiveAccess,
-    clearSelectedWorkspaceState,
-    clearSubscriptionData,
-  ]);
+  }, [callAuthApi, clearActiveAccess, clearSelectedWorkspaceState, clearSubscriptionData]);
 
   // Check authentication status once on mount (deferred to not block initial render)
   useEffect(() => {

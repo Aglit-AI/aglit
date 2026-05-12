@@ -26,7 +26,13 @@ export type RemoteRouteState = {
     patch: Partial<
       Pick<
         RemoteRouteState,
-        'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId' | 'sessionInitAgentId'
+        | 'deviceId'
+        | 'workspaceId'
+        | 'view'
+        | 'sessionId'
+        | 'mode'
+        | 'agentId'
+        | 'sessionInitAgentId'
       >
     >
   ) => void;
@@ -34,7 +40,13 @@ export type RemoteRouteState = {
     patch: Partial<
       Pick<
         RemoteRouteState,
-        'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId' | 'sessionInitAgentId'
+        | 'deviceId'
+        | 'workspaceId'
+        | 'view'
+        | 'sessionId'
+        | 'mode'
+        | 'agentId'
+        | 'sessionInitAgentId'
       >
     >
   ) => void;
@@ -44,6 +56,43 @@ type RemoteRouteSnapshot = Omit<
   RemoteRouteState,
   'hydrateFromLocation' | 'setSessionInitAgentId' | 'replaceRoute' | 'pushRoute'
 >;
+
+const REMOTE_ROUTE_STORE_DEBUG_ID = Math.random().toString(36).slice(2, 10);
+
+const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const nextEntry = {
+    storeId: REMOTE_ROUTE_STORE_DEBUG_ID,
+    action,
+    payload,
+    href: window.location.href,
+    timestamp: Date.now(),
+  };
+  (
+    window as Window & {
+      __AGLIT_REMOTE_ROUTE_DEBUG__?: typeof nextEntry;
+      __AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__?: (typeof nextEntry)[];
+    }
+  ).__AGLIT_REMOTE_ROUTE_DEBUG__ = nextEntry;
+  const history =
+    (
+      window as Window & {
+        __AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__?: (typeof nextEntry)[];
+      }
+    ).__AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__ ?? [];
+  history.push(nextEntry);
+  if (history.length > 20) {
+    history.splice(0, history.length - 20);
+  }
+  (
+    window as Window & {
+      __AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__?: (typeof nextEntry)[];
+    }
+  ).__AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__ = history;
+  console.log('[remoteRouteStore]', nextEntry);
+};
 
 export const isCanonicalRemoteDeviceSurface = (
   route: Pick<RemoteRouteSnapshot, 'deviceId' | 'view'>
@@ -106,10 +155,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   });
 };
 
-const writeRemoteRouteToHistory = (
-  nextState: RemoteRouteSnapshot,
-  replace: boolean
-): void => {
+const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: boolean): void => {
   if (typeof window === 'undefined') {
     return;
   }
@@ -154,16 +200,22 @@ const writeRemoteRouteToHistory = (
   }
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  writeRemoteRouteDebug('writeHistory', {
+    replace,
+    nextUrl,
+    nextState,
+  });
+  const currentHistoryState = window.history.state;
   if (replace) {
-    window.history.replaceState({}, '', nextUrl);
+    window.history.replaceState(currentHistoryState, '', nextUrl);
   } else {
-    window.history.pushState({}, '', nextUrl);
+    window.history.pushState(currentHistoryState, '', nextUrl);
   }
-  window.dispatchEvent(new PopStateEvent('popstate'));
   window.dispatchEvent(
-    new CustomEvent('aglit:remote-url-changed', {
+    new CustomEvent('aglit:remote-route-change', {
       detail: {
-        href: window.location.href,
+        nextState,
+        nextUrl,
         replace,
       },
     })
@@ -190,6 +242,10 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
   hydrateFromLocation: () => {
     const parsed = parseRemoteRouteFromWindow();
+    writeRemoteRouteDebug('hydrateFromLocation', {
+      parsed,
+      currentState: toRemoteRouteSnapshot(get()),
+    });
     useRemoteScopeStore.getState().setRouteScope({
       workspaceId: parsed.workspaceId,
       deviceId: parsed.deviceId,
@@ -218,6 +274,11 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
         normalizeSessionInitAgentId(patch.sessionInitAgentId) ??
         normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
     });
+    writeRemoteRouteDebug('replaceRoute', {
+      patch,
+      currentSnapshot,
+      nextState,
+    });
     writeRemoteRouteToHistory(nextState, true);
     useRemoteScopeStore.getState().setRouteScope({
       workspaceId: nextState.workspaceId,
@@ -233,6 +294,11 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       sessionInitAgentId:
         normalizeSessionInitAgentId(patch.sessionInitAgentId) ??
         normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
+    });
+    writeRemoteRouteDebug('pushRoute', {
+      patch,
+      currentSnapshot,
+      nextState,
     });
     writeRemoteRouteToHistory(nextState, false);
     useRemoteScopeStore.getState().setRouteScope({

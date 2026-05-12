@@ -42,12 +42,19 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
   const win = window as Window & {
     __AGLIT_MOBILE_BRIDGE_READY__?: boolean;
     __AGLIT_MOBILE_SIGN_REQUEST__?: unknown;
+    __AGLIT_RESTORED_REMOTE_SESSION_ID__?: string;
+    __AGLIT_REMOTE_SESSION_TOKEN__?: string;
     __AGLIT_RESTORED_ENCRYPTION_KEYS__?: {
       aesKeyBase64?: string;
       privateKeyBase64?: string;
       serverPublicKeyBase64?: string;
     } | null;
   };
+  const hasRestoredRemoteSessionPair =
+    typeof win.__AGLIT_RESTORED_REMOTE_SESSION_ID__ === 'string' &&
+    win.__AGLIT_RESTORED_REMOTE_SESSION_ID__.trim().length > 0 &&
+    typeof win.__AGLIT_REMOTE_SESSION_TOKEN__ === 'string' &&
+    win.__AGLIT_REMOTE_SESSION_TOKEN__.trim().length > 0;
   const injectedEncryptionKeys = win.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
   const hasInjectedAesKey = Boolean(
     injectedEncryptionKeys &&
@@ -65,6 +72,7 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
   );
 
   return (
+    hasRestoredRemoteSessionPair &&
     typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
     (hasInjectedAesKey || hasInjectedEcdhMaterial) &&
     hasMobileBridgeReady()

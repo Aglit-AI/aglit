@@ -54,6 +54,38 @@ interface UseTerminalStreamResult {
 const INITIAL_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 5000;
 const TERMINAL_CONTENT_VARIANT = 'full' as const;
+const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
+
+const getNow = (): number => {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+};
+
+const updateRemoteTerminalDebug = (patch: Record<string, unknown>): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const current = ((window as any)[REMOTE_TERMINAL_DEBUG_KEY] ?? {}) as Record<string, unknown>;
+  (window as any)[REMOTE_TERMINAL_DEBUG_KEY] = {
+    ...current,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+};
+
+const logRemoteTerminalDebug = (message: string, patch: Record<string, unknown> = {}): void => {
+  const payload = {
+    ...patch,
+    timestampMs: getNow(),
+  };
+  console.info(`[useTerminalStream] ${message}`, payload);
+  updateRemoteTerminalDebug({
+    lastStreamEvent: message,
+    ...patch,
+  });
+};
 
 const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -192,8 +224,11 @@ export function useTerminalStream({
   const abortControllerRef = useRef<AbortController | null>(null);
   const contentRef = useRef<string>('');
   const isFirstMessageRef = useRef<boolean>(true);
+  const firstVisibleContentLoggedRef = useRef(false);
+  const streamConnectStartedAtRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isRemoteTerminalSurface = metadataRecord?.surface === 'remote-device-terminal';
 
   // Connect to terminal SSE stream
   useEffect(() => {
@@ -201,6 +236,8 @@ export function useTerminalStream({
       return;
     }
 
+    firstVisibleContentLoggedRef.current = false;
+    streamConnectStartedAtRef.current = null;
     let cancelled = false;
     let receivedTerminalEnd = false;
 
@@ -238,6 +275,14 @@ export function useTerminalStream({
       // Reset state for fresh connection
       isFirstMessageRef.current = true;
       setStatus('connecting');
+      streamConnectStartedAtRef.current = getNow();
+      if (isRemoteTerminalSurface) {
+        logRemoteTerminalDebug('sse-connect:start', {
+          terminalSessionId: resolvedTerminalSessionId,
+          sessionId,
+          agentId: resolvedAgentId,
+        });
+      }
 
       // Build SSE URL
       const baseUrl = getApiUrl(
@@ -391,6 +436,16 @@ export function useTerminalStream({
 
               if (parsed.type === 'status') {
                 setStatus(parsed.status === 'live' ? 'live' : 'replay');
+                if (isRemoteTerminalSurface) {
+                  logRemoteTerminalDebug('sse-status', {
+                    terminalSessionId: resolvedTerminalSessionId,
+                    status: parsed.status,
+                    sinceConnectMs:
+                      streamConnectStartedAtRef.current === null
+                        ? null
+                        : getNow() - streamConnectStartedAtRef.current,
+                  });
+                }
                 return;
               }
 
@@ -427,6 +482,22 @@ export function useTerminalStream({
                 // rather than replacing it. This prevents a race condition where the first
                 // live output chunk would overwrite the entire backlog.
                 isFirstMessageRef.current = false;
+                if (
+                  isRemoteTerminalSurface &&
+                  !firstVisibleContentLoggedRef.current &&
+                  replayContent.trim().length > 0
+                ) {
+                  firstVisibleContentLoggedRef.current = true;
+                  logRemoteTerminalDebug('first-visible-content', {
+                    source: 'replay',
+                    terminalSessionId: resolvedTerminalSessionId,
+                    sinceConnectMs:
+                      streamConnectStartedAtRef.current === null
+                        ? null
+                        : getNow() - streamConnectStartedAtRef.current,
+                    contentLength: replayContent.length,
+                  });
+                }
                 return;
               }
 
@@ -451,6 +522,18 @@ export function useTerminalStream({
                   setLastChunk(chunk);
                   setLastChunkRevision(prev => prev + 1);
                   setStatus('live');
+                  if (isRemoteTerminalSurface && !firstVisibleContentLoggedRef.current) {
+                    firstVisibleContentLoggedRef.current = true;
+                    logRemoteTerminalDebug('first-visible-content', {
+                      source: 'output',
+                      terminalSessionId: resolvedTerminalSessionId,
+                      sinceConnectMs:
+                        streamConnectStartedAtRef.current === null
+                          ? null
+                          : getNow() - streamConnectStartedAtRef.current,
+                      chunkLength: chunk.length,
+                    });
+                  }
                 }
               }
             } catch (error) {

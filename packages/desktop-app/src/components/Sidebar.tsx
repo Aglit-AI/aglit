@@ -49,6 +49,8 @@ import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
+import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -106,7 +108,12 @@ export const Sidebar = memo(function Sidebar({
   });
 
   const { agents } = useAgentStore();
-  useWorkspace();
+  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const sidebarForcedReferenceId = remoteScoped
+    ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
+    : null;
+  useWorkspace({ forcedReferenceId: sidebarForcedReferenceId });
   const {
     user,
     isSigningIn,

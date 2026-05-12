@@ -173,6 +173,7 @@ async function waitForBrowserDownload(params: {
       request: {
         jsonrpc: '2.0',
         id: crypto.randomUUID(),
+        method: 'tools/call',
         params: {
           name: 'p1_browser',
           arguments: {

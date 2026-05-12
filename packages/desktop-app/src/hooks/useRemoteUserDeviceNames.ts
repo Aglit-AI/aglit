@@ -4,6 +4,14 @@ import type { PublicApiDeviceListResponse } from '@aglit-ai/public-api-client';
 
 import { getPublicRemoteDeviceId } from '@/config/api';
 
+const shouldSkipVanityRemoteUserDevicesFetch = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const hostname = window.location.hostname.trim().toLowerCase();
+  return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
+};
+
 type PublicApiClientLike = {
   invoke: (
     path: '/users/me/devices',
@@ -32,9 +40,7 @@ const mapUserDeviceNamesById = (
       return;
     }
     const deviceId =
-      typeof device.deviceId === 'string'
-        ? getPublicRemoteDeviceId(device.deviceId.trim())
-        : null;
+      typeof device.deviceId === 'string' ? getPublicRemoteDeviceId(device.deviceId.trim()) : null;
     const deviceName =
       typeof device.deviceName === 'string' ? normalizeDeviceName(device.deviceName) : '';
     if (deviceId && deviceName) {
@@ -72,13 +78,22 @@ export function useRemoteUserDeviceNames({
   );
 
   const refreshRemoteUserDeviceNames = useCallback(async () => {
+    if (shouldSkipVanityRemoteUserDevicesFetch()) {
+      return;
+    }
     try {
-      const response = (await client.invoke('/users/me/devices', {})) as PublicApiDeviceListResponse | null;
+      const response = (await client.invoke(
+        '/users/me/devices',
+        {}
+      )) as PublicApiDeviceListResponse | null;
       if (!response || response.success !== true) {
-        console.info('[useRemoteUserDeviceNames] Skipping device-name map update: invalid response.', {
-          hasResponse: Boolean(response),
-          success: response && typeof response === 'object' ? response.success : undefined,
-        });
+        console.info(
+          '[useRemoteUserDeviceNames] Skipping device-name map update: invalid response.',
+          {
+            hasResponse: Boolean(response),
+            success: response && typeof response === 'object' ? response.success : undefined,
+          }
+        );
         return;
       }
 
@@ -94,6 +109,10 @@ export function useRemoteUserDeviceNames({
 
       setRemoteUserDeviceNameById(prev => (areDeviceNameMapsEqual(prev, nextMap) ? prev : nextMap));
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error ?? '');
+      if (message.toLowerCase().includes('missing authentication')) {
+        return;
+      }
       console.warn('[useRemoteUserDeviceNames] Failed to load user devices', error);
     }
   }, [client]);

@@ -3,34 +3,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { LiveStream } from '@aglit-ai/types';
 
-import { getRuntimeAPI, runtimeAPI, type InitSessionParams } from '../api/runtime-api';
-import { getRemoteSessionId } from '../config/api-auth-storage';
+import { type InitSessionParams, getRuntimeAPI, runtimeAPI } from '../api/runtime-api';
+import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
-import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
-import {
-  REMOTE_API_PREFIX,
-} from '../config/api';
+import { REMOTE_API_PREFIX } from '../config/api';
+import { getRemoteSessionId } from '../config/api-auth-storage';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
-import { waitForRemoteDesktopStartReady } from '../utils/remoteDesktopStart';
-import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   detectMobileEmbed,
   handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
+const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
 
 const waitForExistingDesktopStreamStart = async (
   existingStart: Promise<void>
@@ -146,7 +144,7 @@ export function RemoteDesktopPage() {
     requiresTwoFactor,
     refresh: refreshAuthGate,
     handleTwoFactorComplete,
-  } = useRemoteSurfaceAuthGate(remoteSurfaceReady, {
+  } = useRemoteSurfaceAuthGate(isMobileEmbed ? remoteSurfaceReady : true, {
     workspaceId: effectiveWorkspaceId,
     deviceId: effectiveDeviceId,
   });
@@ -225,8 +223,26 @@ export function RemoteDesktopPage() {
   ]);
 
   const ensureRemoteBrowserSession = useCallback(async (): Promise<boolean> => {
-    return refreshAuthGate({ silent: true });
-  }, [refreshAuthGate]);
+    const result = await refreshAuthGate({ silent: true });
+    console.log('[RemoteComputerPage] ensureRemoteBrowserSession', {
+      result,
+      effectiveWorkspaceId,
+      effectiveDeviceId,
+      authStatus: effectiveAuthStatus,
+      authReady: effectiveAuthReady,
+      requiresTwoFactor: effectiveRequiresTwoFactor,
+      requiresEmail: effectiveRequiresEmail,
+    });
+    return result;
+  }, [
+    effectiveAuthReady,
+    effectiveAuthStatus,
+    effectiveDeviceId,
+    effectiveRequiresEmail,
+    effectiveRequiresTwoFactor,
+    effectiveWorkspaceId,
+    refreshAuthGate,
+  ]);
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
@@ -391,54 +407,6 @@ export function RemoteDesktopPage() {
         }
       }
 
-      if (!rawSnapshots || Object.keys(rawSnapshots).length === 0) {
-        try {
-          const normalizedTargetAgentId = targetAgentId?.trim() || null;
-          const directAssetUrl = new URL(
-            normalizedTargetAgentId
-              ? `/session-assets/${encodeURIComponent(normalizedTargetAgentId)}/${encodeURIComponent(
-                  targetSessionId
-                )}/live-streams/state.json`
-              : `/session-assets/${encodeURIComponent(targetSessionId)}/live-streams/state.json`,
-            window.location.origin
-          );
-          if (
-            !canonicalRemoteDeviceSurface &&
-            routeWorkspaceId &&
-            !directAssetUrl.searchParams.has('workspaceId')
-          ) {
-            directAssetUrl.searchParams.set('workspaceId', routeWorkspaceId);
-          }
-          if (effectiveDeviceId && !directAssetUrl.searchParams.has('deviceId')) {
-            directAssetUrl.searchParams.set('deviceId', effectiveDeviceId);
-          }
-          const directResponse = await fetch(directAssetUrl, {
-            credentials: 'include',
-            cache: 'no-store',
-          });
-          if (directResponse.ok) {
-            const directState = (await directResponse.json()) as Record<string, LiveStream>;
-            rawSnapshots = directState && typeof directState === 'object' ? directState : null;
-          }
-          if (shouldDebugRemoteComputer()) {
-            console.log('[RemoteComputerPage] hydrateDesktopStream:direct-asset-response', {
-              targetSessionId,
-              targetAgentId: targetAgentId ?? null,
-              directAssetUrl,
-              ok: directResponse.ok,
-              status: directResponse.status,
-              stateKeys: rawSnapshots ? Object.keys(rawSnapshots) : [],
-            });
-          }
-        } catch (error) {
-          console.warn('[RemoteComputerPage] hydrateDesktopStream:direct-asset-failed', {
-            targetSessionId,
-            targetAgentId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-
       const snapshots = rawSnapshots
         ? Object.values(rawSnapshots)
             .map(snapshot =>
@@ -523,12 +491,14 @@ export function RemoteDesktopPage() {
         ? {
             agentId: sessionInitializationAgentId,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            context: REMOTE_DESKTOP_SESSION_CONTEXT,
             focus: false,
             remotelyInitiated: true,
           }
         : {
             useDefaultAgent: true,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+            context: REMOTE_DESKTOP_SESSION_CONTEXT,
             focus: false,
             remotelyInitiated: true,
           }
@@ -599,8 +569,20 @@ export function RemoteDesktopPage() {
       try {
         const attemptStart = async (): Promise<void> => {
           const repaired = await ensureRemoteBrowserSession();
+          console.log('[RemoteComputerPage] startStream:preflight', {
+            repaired,
+            sessionId,
+            canonicalRemoteDeviceSurface,
+            effectiveWorkspaceId,
+            effectiveDeviceId,
+            explicitAgentId,
+            liveStreamStateAgentId,
+          });
           if (!repaired) {
             const preflightAuthCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+            console.log('[RemoteComputerPage] startStream:checkAuth-fallback', {
+              preflightAuthCheck,
+            });
             if (preflightAuthCheck?.authenticated) {
               await applyRemoteSessionBootstrapPayload(preflightAuthCheck, {
                 logPrefix: '[RemoteComputerPage]',
@@ -611,10 +593,11 @@ export function RemoteDesktopPage() {
           }
 
           const resolvedSessionId = await ensureSession();
-          const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
-          if (!remoteDesktopStartReady) {
-            throw new Error('Remote desktop stream is not ready to start yet.');
-          }
+          console.log('[RemoteComputerPage] startStream:ensureSession', {
+            resolvedSessionId,
+            explicitAgentId,
+            liveStreamStateAgentId,
+          });
           const result = await runtimeAPI.requestEndpoint(
             RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
             {
@@ -623,7 +606,7 @@ export function RemoteDesktopPage() {
                 displayId: 1,
                 streamTransport: 'webrtc',
                 reason: 'UI: Open remote computer page',
-                ...(explicitAgentId ?? liveStreamStateAgentId
+                ...((explicitAgentId ?? liveStreamStateAgentId)
                   ? { agentId: (explicitAgentId ?? liveStreamStateAgentId)! }
                   : {}),
               },
@@ -632,6 +615,9 @@ export function RemoteDesktopPage() {
           if (!result?.success) {
             throw new Error(result?.error || 'Failed to start desktop stream.');
           }
+          console.log('[RemoteComputerPage] startStream:startDesktopLiveStream', {
+            result,
+          });
           const nextStreamId =
             typeof result.streamId === 'string' && result.streamId.trim().length > 0
               ? result.streamId.trim()

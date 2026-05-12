@@ -93,6 +93,56 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('rewrites vanity root logo assets through the remote-access asset surface in production', async () => {
+    const env = createEnv();
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
+      new Response('ok', {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }) as never
+    );
+
+    const response = await app.request('https://aglit.aglit.ai/logo.png', { method: 'GET' }, env);
+
+    expect(response.status).toBe(200);
+    expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/logo.png');
+  });
+
+  it('rewrites vanity model assets through the remote-access asset surface in production', async () => {
+    const env = createEnv();
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
+      new Response('vrm', {
+        status: 200,
+        headers: { 'content-type': 'model/gltf-binary' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://aglit.aglit.ai/models/aglit.vrm',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/models/aglit.vrm');
+  });
+
+  it('redirects vanity root requests to the canonical workspace chats route in production', async () => {
+    const env = createEnv();
+
+    const response = await app.request('https://aglit.aglit.ai/', { method: 'GET' }, env);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      `https://aglit.aglit.ai/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}/chats`
+    );
+    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
+  });
+
   it('strips forged internal resolution headers before forwarding vanity requests', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
@@ -253,6 +303,18 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       AGLIT_WORKSPACE_ID
+    );
+  });
+
+  it('redirects vanity root requests to the canonical workspace chats route in development', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const response = await app.request('http://aglit.localhost:8788/', { method: 'GET' }, env);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      `http://aglit.localhost:8788/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}/chats`
     );
   });
 

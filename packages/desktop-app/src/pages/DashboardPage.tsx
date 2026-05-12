@@ -1,11 +1,16 @@
 import analyticsService from '@/analytics';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '@/components/AnchoredLauncherMenu';
 import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
-import { normalizePrimaryAssistantAgentId } from '@/components/aglit/aglitWorkspaceModel';
+import {
+  isDefaultWorkspace,
+  normalizePrimaryAssistantAgentId,
+  resolveWorkspaceCanonicalId,
+  resolveWorkspaceReferenceId,
+} from '@/components/aglit/aglitWorkspaceModel';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '@/components/chat/dialog/HomePersonalizationPanel';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import type { ChatUIMode } from '@/components/chat/dialog/types';
+import type { ChatDialogWorkspaceBrandingScope, ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAgentCard } from '@/components/home/HomeAgentCard';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
@@ -24,15 +29,12 @@ import {
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import {
-  useWorkspaceBranding,
-  useWorkspaceThemeStyle,
-} from '@/hooks/useWorkspaceBranding';
-import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
+import { useWorkspaceBranding, useWorkspaceThemeStyle } from '@/hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { useRemoteResolvedContextStore } from '@/stores/remoteResolvedContextStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import type { ApiAgent } from '@/types/api';
@@ -118,15 +120,21 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .replace(/^\[imported\]\s*/i, '')
     .trim();
 
-const isDefaultWorkspaceOnlyAgent = (
-  agent: { id?: string; name?: string | null | undefined },
-  isReferenceWorkspace: boolean
+const matchesPrimaryAssistantAgentId = (
+  expectedAgentId: string,
+  agent: Pick<WorkspaceDashboardAgent, 'id'>
 ): boolean => {
-  if (!isReferenceWorkspace) {
+  const normalizedExpected = normalizePrimaryAssistantAgentId(expectedAgentId)?.toLowerCase();
+  if (!normalizedExpected) {
     return false;
   }
-  return agent.id === ROOT_AGENT_ID;
+
+  const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id)?.toLowerCase();
+  return normalizedAgentId === normalizedExpected;
 };
+
+const isSystemAgent = (agent: { id?: string; categories?: string[] | null | undefined }): boolean =>
+  agent.id === ROOT_AGENT_ID || (agent.categories ?? []).some(category => category === 'System');
 
 const isPageActiveForPolling = (): boolean => {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -484,6 +492,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const forcedReferenceId = useMemo(() => {
     const activeWorkspaceId = remoteScopeWorkspaceId?.trim();
     return activeWorkspaceId || null;
@@ -499,13 +508,14 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
-  const selectedWorkspaceTaskScopeId =
-    selectedWorkspace.kind === 'reference'
-      ? selectedWorkspace.workspaceId || selectedWorkspace.id
-      : null;
-  const shouldLoadTasks =
-    selectedWorkspace.kind === 'reference' ||
-    (!isRemoteScopedLocation() && selectedWorkspace.kind === 'default');
+  const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
+  const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
+    ? null
+    : resolveWorkspaceCanonicalId(selectedWorkspace);
+  const selectedWorkspaceTaskScopeId = isDefaultSelectedWorkspace
+    ? null
+    : canonicalSelectedWorkspaceId;
+  const shouldLoadTasks = !isDefaultSelectedWorkspace || !isRemoteScopedLocation();
   const { data: tasks = [] } = useTasks({
     enabled: shouldLoadTasks,
     workspaceId: selectedWorkspaceTaskScopeId,
@@ -513,11 +523,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const referencesBySlug = useMemo(
     () => createReferencesBySlug(availableWorkspaceReferences),
     [availableWorkspaceReferences]
-  );
-  const workspaceReferenceResources = useWorkspaceReferenceResources(
-    selectedWorkspace.kind === 'reference'
-      ? selectedWorkspace.workspaceId || selectedWorkspace.id
-      : null
   );
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
@@ -603,20 +608,34 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
 
   const homeWidgetScopeFilter = useMemo(
     () =>
-      selectedWorkspace.kind === 'default'
+      isDefaultSelectedWorkspace
         ? { kind: 'default' as const }
-        : { kind: 'reference' as const, scopeId: selectedWorkspace.workspaceId },
-    [selectedWorkspace]
+        : { kind: 'reference' as const, scopeId: selectedWorkspace.id },
+    [isDefaultSelectedWorkspace, selectedWorkspace.id]
   );
-  const personalizationReferenceId =
-    selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : null;
-  const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
-  const personalizationEnabled = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
+  const primaryAssistantId = useMemo(() => {
+    const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
+      selectedWorkspace.primaryAssistantAgentId
+    );
+    const resolvedRemotePrimaryAssistantId = normalizePrimaryAssistantAgentId(
+      remoteResolvedContext?.resolvedAgentId
+    );
+    if (!isDefaultSelectedWorkspace) {
+      return normalizedPrimaryAssistantId || resolvedRemotePrimaryAssistantId || ROOT_AGENT_ID;
+    }
+    if (isRemoteScopedLocation()) {
+      return normalizedPrimaryAssistantId || resolvedRemotePrimaryAssistantId || ROOT_AGENT_ID;
+    }
+    return normalizedPrimaryAssistantId || ROOT_AGENT_ID;
+  }, [isDefaultSelectedWorkspace, remoteResolvedContext?.resolvedAgentId, selectedWorkspace]);
+  const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
+  const personalizationAgentId = primaryAssistantId || ROOT_AGENT_ID;
+  const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(personalizationReferenceId, {
       enabled: personalizationEnabled,
     });
-  const theme = selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined;
+  const theme = isDefaultSelectedWorkspace ? homePersonalization?.theme : undefined;
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const workspaceThemeStyle = useWorkspaceThemeStyle(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
@@ -639,28 +658,13 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   }, [theme?.bodyFontFamily, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
   const scopedAgents = useMemo(() => {
-    const baseAgents = agents.filter(agent =>
+    const scopedWorkspaceAgents = agents.filter(agent =>
       matchesWorkspaceAgent(agent, selectedWorkspace, {
         referencesBySlug,
       })
     );
-    const combinedAgents: WorkspaceDashboardAgent[] =
-      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
-        ? workspaceReferenceResources.agents.map(resource => ({
-            id: resource.id,
-            name: resource.name,
-            ...(resource.description ? { shortDescription: resource.description } : {}),
-            ...(resource.description ? { description: resource.description } : {}),
-            ...(resource.examplePhrases
-              ? {
-                  examplePhrases: resource.examplePhrases.map(phrase => ({ phrase })),
-                }
-              : {}),
-          }))
-        : baseAgents;
-
     const managedNonLegacyNames = new Set(
-      combinedAgents
+      scopedWorkspaceAgents
         .filter(agent => {
           const managedResourceId = resolveManagedAgentSource(agent, {
             referencesBySlug,
@@ -670,10 +674,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         .map(agent => stripImportedPrefix(agent.name).toLowerCase())
     );
 
-    return combinedAgents.filter(agent => {
-      if (isDefaultWorkspaceOnlyAgent(agent, selectedWorkspace.kind === 'reference')) {
-        return false;
-      }
+    return scopedWorkspaceAgents.filter(agent => {
       const importSourceUrl =
         typeof (agent as { importSource?: { sourceUrl?: string } }).importSource?.sourceUrl ===
         'string'
@@ -688,28 +689,24 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
       return !managedNonLegacyNames.has(normalizedName);
     });
-  }, [agents, referencesBySlug, selectedWorkspace, workspaceReferenceResources.agents]);
+  }, [agents, referencesBySlug, selectedWorkspace]);
 
   const scopedTasks = useMemo(
     () =>
       tasks
         .filter(task => {
-          if (selectedWorkspace.kind === 'reference') {
+          if (!isDefaultSelectedWorkspace) {
             return true;
           }
           return matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace);
         })
         .filter(task => isHomeTaskVisible(task as Record<string, unknown>)),
-    [selectedWorkspace, tasks]
+    [isDefaultSelectedWorkspace, selectedWorkspace, tasks]
   );
   const missingWorkspaceAgentsRefreshRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (selectedWorkspace.kind !== 'reference') {
-      missingWorkspaceAgentsRefreshRef.current = null;
-      return;
-    }
-    if (isScopedRemoteWorkspace) {
+    if (isDefaultSelectedWorkspace) {
       missingWorkspaceAgentsRefreshRef.current = null;
       return;
     }
@@ -724,22 +721,16 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     void refreshAgents().catch(error => {
       console.warn('[DashboardPage] Failed to refresh missing workspace agents:', error);
     });
-  }, [
-    isScopedRemoteWorkspace,
-    refreshAgents,
-    scopedAgents.length,
-    selectedWorkspace.id,
-    selectedWorkspace.kind,
-  ]);
+  }, [isDefaultSelectedWorkspace, refreshAgents, scopedAgents.length, selectedWorkspace.id]);
 
   useEffect(() => {
-    if (isRemoteScopedLocation() || selectedWorkspace.kind !== 'default') {
+    if (isRemoteScopedLocation() || !isDefaultSelectedWorkspace) {
       return;
     }
     void ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID }).catch(error => {
       console.error('[DashboardPage] Failed to ensure personalization refresh task:', error);
     });
-  }, [selectedWorkspace.kind]);
+  }, [isDefaultSelectedWorkspace]);
 
   const handleWorkspaceChange = useCallback(
     (workspaceId: string) => {
@@ -968,70 +959,62 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
 
   const featuredAgents = useMemo(() => {
     const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
-      selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID
+      primaryAssistantId || ROOT_AGENT_ID
     );
+    const fallbackPrimaryAssistant = normalizedPrimaryAssistantId
+      ? ({
+          id: normalizedPrimaryAssistantId,
+          name:
+            selectedWorkspace.primaryAssistantName?.trim() ||
+            (normalizedPrimaryAssistantId === AGLIT_ASSISTANT_ID ? 'Lucas' : 'Assistant'),
+          ...(selectedWorkspace.primaryAssistantShortDescription?.trim()
+            ? {
+                shortDescription: selectedWorkspace.primaryAssistantShortDescription.trim(),
+                description: selectedWorkspace.primaryAssistantShortDescription.trim(),
+              }
+            : {}),
+        } satisfies WorkspaceDashboardAgent)
+      : null;
 
-    const orderedWorkspaceAgents: WorkspaceDashboardAgent[] =
-      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
-        ? (() => {
-            const resourceAgents = workspaceReferenceResources.agents.map(resource => {
-              const normalizedResourceId = normalizePrimaryAssistantAgentId(resource.id);
-              const isPrimaryAssistant =
-                normalizedPrimaryAssistantId &&
-                normalizedResourceId &&
-                normalizedPrimaryAssistantId === normalizedResourceId;
-              const description =
-                (isPrimaryAssistant
-                  ? selectedWorkspace.primaryAssistantShortDescription?.trim()
-                  : null) || resource.description;
-              return {
-                id: resource.id,
-                name:
-                  (isPrimaryAssistant ? selectedWorkspace.primaryAssistantName?.trim() : null) ||
-                  resource.name,
-                ...(description ? { shortDescription: description, description } : {}),
-              } satisfies WorkspaceDashboardAgent;
-            });
-            const primaryAgent = resourceAgents.find(agent => {
-              const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id);
-              return Boolean(
-                normalizedPrimaryAssistantId &&
-                normalizedAgentId &&
-                normalizedPrimaryAssistantId === normalizedAgentId
-              );
-            });
-            return primaryAgent
-              ? [primaryAgent, ...resourceAgents.filter(agent => agent.id !== primaryAgent.id)]
-              : resourceAgents;
-          })()
-        : (() => {
-            const sortedAgents = [...scopedAgents].sort((left, right) => {
-              const leftIsPrimary =
-                normalizePrimaryAssistantAgentId(left.id) === normalizedPrimaryAssistantId;
-              const rightIsPrimary =
-                normalizePrimaryAssistantAgentId(right.id) === normalizedPrimaryAssistantId;
-              if (leftIsPrimary !== rightIsPrimary) {
-                return leftIsPrimary ? -1 : 1;
-              }
-              return (left.name || left.id).localeCompare(right.name || right.id);
-            });
-            if (
-              normalizedPrimaryAssistantId &&
-              !sortedAgents.some(
-                agent => normalizePrimaryAssistantAgentId(agent.id) === normalizedPrimaryAssistantId
-              )
-            ) {
-              const globalPrimaryAgent =
-                agents.find(
-                  agent =>
-                    normalizePrimaryAssistantAgentId(agent.id) === normalizedPrimaryAssistantId
-                ) || null;
-              if (globalPrimaryAgent) {
-                return [globalPrimaryAgent, ...sortedAgents];
-              }
-            }
-            return sortedAgents;
-          })();
+    const orderedWorkspaceAgents: WorkspaceDashboardAgent[] = (() => {
+      const sortedAgents = [...scopedAgents].sort((left, right) => {
+        const leftSystemRank = isSystemAgent(left) ? 0 : 1;
+        const rightSystemRank = isSystemAgent(right) ? 0 : 1;
+        if (leftSystemRank !== rightSystemRank) {
+          return leftSystemRank - rightSystemRank;
+        }
+        const leftIsPrimary = matchesPrimaryAssistantAgentId(
+          normalizedPrimaryAssistantId || '',
+          left
+        );
+        const rightIsPrimary = matchesPrimaryAssistantAgentId(
+          normalizedPrimaryAssistantId || '',
+          right
+        );
+        if (leftIsPrimary !== rightIsPrimary) {
+          return leftIsPrimary ? -1 : 1;
+        }
+        return (left.name || left.id).localeCompare(right.name || right.id);
+      });
+      if (
+        normalizedPrimaryAssistantId &&
+        !sortedAgents.some(agent =>
+          matchesPrimaryAssistantAgentId(normalizedPrimaryAssistantId, agent)
+        )
+      ) {
+        const globalPrimaryAgent =
+          agents.find(agent =>
+            matchesPrimaryAssistantAgentId(normalizedPrimaryAssistantId, agent)
+          ) || null;
+        if (globalPrimaryAgent) {
+          return [globalPrimaryAgent, ...sortedAgents];
+        }
+      }
+      return sortedAgents;
+    })();
+    if (orderedWorkspaceAgents.length === 0 && fallbackPrimaryAssistant) {
+      orderedWorkspaceAgents.push(fallbackPrimaryAssistant);
+    }
 
     const seen = new Set<string>();
     return orderedWorkspaceAgents.filter(agent => {
@@ -1039,22 +1022,17 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         return false;
       }
       seen.add(agent.id);
-      return (
-        agent.id === AGLIT_ASSISTANT_ID ||
-        !agent?.categories?.includes('System') ||
-        Boolean(resolveManagedAgentSource(agent, { referencesBySlug }))
-      );
+      return true;
     });
   }, [
     AGLIT_ASSISTANT_ID,
     agents,
+    primaryAssistantId,
     referencesBySlug,
     scopedAgents,
-    selectedWorkspace.kind,
-    selectedWorkspace.primaryAssistantAgentId,
+    isDefaultSelectedWorkspace,
     selectedWorkspace.primaryAssistantName,
     selectedWorkspace.primaryAssistantShortDescription,
-    workspaceReferenceResources.agents,
   ]);
   const homeTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
@@ -1066,59 +1044,32 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
-  const workspaceReferenceTaskResourcesById = useMemo(
-    () =>
-      new Map(
-        workspaceReferenceResources.tasks.map(task => [
-          task.id,
-          {
-            name: task.name?.trim() || '',
-            description: task.description?.trim() || '',
-          },
-        ])
-      ),
-    [workspaceReferenceResources.tasks]
-  );
   const homeTaskEntries = useMemo(
     () =>
       homeTasks.map(task => {
         const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-        const fallbackResource =
-          selectedWorkspace.kind === 'reference'
-            ? workspaceReferenceTaskResourcesById.get(task.id) ?? null
-            : null;
         return {
           id: task.id,
           runTaskId: task.id,
           task,
-          taskName:
-            preview.title ||
-            fallbackResource?.name ||
-            task.name?.trim() ||
-            t('home.tasks.untitledTask'),
-          taskSubtitle:
-            preview.subtitle || fallbackResource?.description || task.description?.trim() || '',
+          taskName: preview.title || task.name?.trim() || t('home.tasks.untitledTask'),
+          taskSubtitle: preview.subtitle || task.description?.trim() || '',
           triggerSummary: formatTaskTriggerSummary(task as Record<string, unknown>),
           previewImageUrl: preview.imageUrl
             ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-              (preview.imageUrl.startsWith('/')
-                ? `file://${preview.imageUrl}`
-                : preview.imageUrl))
+              (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
             : null,
         };
       }),
-    [homeTasks, selectedWorkspace.kind, t, workspaceReferenceTaskResourcesById]
+    [homeTasks, t]
   );
   useEffect(() => {
     if (process.env.NODE_ENV === 'production') {
       return;
     }
     console.log('[desktop dashboard tasks] final task rail', {
-      workspaceId:
-        selectedWorkspace.kind === 'reference'
-          ? selectedWorkspace.workspaceId || selectedWorkspace.id
-          : selectedWorkspace.id,
-      workspaceKind: selectedWorkspace.kind,
+      workspaceId: isDefaultSelectedWorkspace ? selectedWorkspace.id : canonicalSelectedWorkspaceId,
+      workspaceKind: isDefaultSelectedWorkspace ? 'default' : 'reference',
       rawTaskIds: tasks.map(task => task.id),
       homeTaskIds: homeTasks.map(task => task.id),
       homeTaskEntries: homeTaskEntries.map(task => ({
@@ -1127,7 +1078,14 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         runTaskId: task.runTaskId,
       })),
     });
-  }, [homeTaskEntries, homeTasks, selectedWorkspace, tasks]);
+  }, [
+    canonicalSelectedWorkspaceId,
+    homeTaskEntries,
+    homeTasks,
+    isDefaultSelectedWorkspace,
+    selectedWorkspace,
+    tasks,
+  ]);
   const homeTasksRowRef = useRef<HTMLDivElement | null>(null);
   const homeAgentsRowRef = useRef<HTMLDivElement | null>(null);
   const homeBuildRowRef = useRef<HTMLDivElement | null>(null);
@@ -1235,7 +1193,23 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       return;
     }
     void refreshAgents();
-  }, [isScopedRemoteWorkspace, refreshAgents, selectedWorkspace.workspaceId]);
+  }, [isScopedRemoteWorkspace, refreshAgents, selectedWorkspace.id]);
+
+  const selectedWorkspaceBrandingScope = useMemo<ChatDialogWorkspaceBrandingScope>(
+    () =>
+      isDefaultSelectedWorkspace
+        ? { kind: 'default' }
+        : {
+            kind: 'reference',
+            workspaceId: selectedWorkspace.id,
+            websiteBranding: selectedWorkspace.websiteBranding,
+            companyId: selectedWorkspace.companyId,
+            companyName: selectedWorkspace.companyName,
+            companyLogoUrl: selectedWorkspace.companyLogoUrl,
+            slug: selectedWorkspace.slug,
+          },
+    [isDefaultSelectedWorkspace, selectedWorkspace]
+  );
 
   useEffect(() => {
     // Defer the provider fetch to not block initial render
@@ -1302,8 +1276,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               getChatLaunchError(launchResult, 'Failed to initialize scoped remote chat')
             );
           }
-
-          setCurrentView('chat');
           navigateToRemoteScopedChatSession(resolvedSessionId, { mode: effectiveMode });
           if (shouldAutoLaunch) {
             void (async () => {
@@ -1431,7 +1403,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
             mode,
             agentId: targetAgentId ?? undefined,
           });
-          setCurrentView('chat');
           return;
         }
 
@@ -1546,10 +1517,10 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
           taskId: resolvedTaskId,
           triggerSource: 'manual',
           agentId: selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
-          ...(selectedWorkspace.kind === 'reference'
+          ...(resolveWorkspaceReferenceId(selectedWorkspace)
             ? {
-                workspaceId: selectedWorkspace.workspaceId,
-                defaultWorkspaceId: selectedWorkspace.workspaceId,
+                workspaceId: selectedWorkspace.id,
+                defaultWorkspaceId: selectedWorkspace.id,
               }
             : {}),
           ...(isScopedRemoteWorkspace
@@ -1704,9 +1675,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
             </div>
           ) : null}
 
-          {!isScopedRemoteWorkspace ? (
-            <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
-          ) : null}
+          <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
 
           {homeTaskEntries.length > 0 && (
             <section className="mb-3 sm:mb-4">
@@ -1971,7 +1940,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
             autoLaunch={sessionAutoLaunch}
             onAutoLaunchComplete={() => setSessionAutoLaunch(false)}
             initialSession={sessionInitialSession}
-            workspaceBrandingScope={selectedWorkspace}
+            workspaceBrandingScope={selectedWorkspaceBrandingScope}
             allowSessionActions={true}
             useOverlayChrome={false}
             useCardChrome={false}

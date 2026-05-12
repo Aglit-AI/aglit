@@ -590,71 +590,73 @@ export class TaskTool extends BaseTool {
       ...(sourceRaw ? [sourceRaw] : []),
     ];
 
-    const task = materializeTaskForOutput(await this.taskService.createTask({
-      name,
-      description,
-      categories,
-      source: workspaceSource || sourceRaw,
-      status: 'draft',
-      trigger: [
-        {
-          type: 'scenario',
-          scenarioId: 'ephemeral-browser-link',
-          initialInput: {
-            url: normalizedUrl,
+    const task = materializeTaskForOutput(
+      await this.taskService.createTask({
+        name,
+        description,
+        categories,
+        source: workspaceSource || sourceRaw,
+        status: 'draft',
+        trigger: [
+          {
+            type: 'scenario',
+            scenarioId: 'ephemeral-browser-link',
+            initialInput: {
+              url: normalizedUrl,
+            },
           },
-        },
-      ],
-      sequence: {
-        tool: {
-          id: `open-link-${Date.now()}`,
-          type: 'call-tool',
-          label: 'Open browser link',
-          description:
-            options.openMode === 'native-browser'
-              ? 'Open an ephemeral link in the native browser.'
-              : 'Open an ephemeral browser link.',
-          config: {
-            toolId:
-              options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_browser',
-            arguments:
+        ],
+        sequence: {
+          tool: {
+            id: `open-link-${Date.now()}`,
+            type: 'call-tool',
+            label: 'Open browser link',
+            description:
               options.openMode === 'native-browser'
-                ? {
-                    url: normalizedUrl,
-                  }
-                : {
-                    action: 'navigate',
-                    url: normalizedUrl,
-                    openInBackground: false,
-                    background: false,
-                    active: true,
-                  },
-            metadata: {
-              taskExecution: {
-                openWindowedChat: false,
-                autoApproveTools: true,
-              },
-              taskLifecycle: {
-                ephemeral: true,
-                expiresAt,
-              },
-              uiPreview: {
-                kind: 'article',
-                title: titleRaw || undefined,
-                subtitle:
-                  descriptionRaw ||
-                  (isWeatherTask ? weatherSubtitleFallback : sourceRaw) ||
-                  undefined,
-                imageUrl: imageUrlRaw || undefined,
-                url: normalizedUrl,
-                source: sourceRaw || undefined,
-                topic: topicRaw || undefined,
+                ? 'Open an ephemeral link in the native browser.'
+                : 'Open an ephemeral browser link.',
+            config: {
+              toolId:
+                options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_browser',
+              arguments:
+                options.openMode === 'native-browser'
+                  ? {
+                      url: normalizedUrl,
+                    }
+                  : {
+                      action: 'navigate',
+                      url: normalizedUrl,
+                      openInBackground: false,
+                      background: false,
+                      active: true,
+                    },
+              metadata: {
+                taskExecution: {
+                  openWindowedChat: false,
+                  autoApproveTools: true,
+                },
+                taskLifecycle: {
+                  ephemeral: true,
+                  expiresAt,
+                },
+                uiPreview: {
+                  kind: 'article',
+                  title: titleRaw || undefined,
+                  subtitle:
+                    descriptionRaw ||
+                    (isWeatherTask ? weatherSubtitleFallback : sourceRaw) ||
+                    undefined,
+                  imageUrl: imageUrlRaw || undefined,
+                  url: normalizedUrl,
+                  source: sourceRaw || undefined,
+                  topic: topicRaw || undefined,
+                },
               },
             },
           },
         },
-      },
-    }));
+      })
+    );
 
     let runId: string | undefined;
     if (openNow) {
@@ -789,55 +791,57 @@ export class TaskTool extends BaseTool {
             : {}),
         };
 
-    const task = materializeTaskForOutput(await this.taskService.createTask({
-      name: truncateLabel(name, 96),
-      description,
-      categories,
-      source: workspaceSource || sourceRaw,
-      status: 'draft',
-      trigger: [
-        {
-          type: 'scenario',
-          scenarioId: `ephemeral-${options.mediaType}-playback`,
-          initialInput: normalizedUrl ? { url: normalizedUrl } : { path: playbackPath },
-        },
-      ],
-      sequence: {
-        tool: {
-          id: `play-${options.mediaType}-${Date.now()}`,
-          type: 'call-tool',
-          label: options.mediaType === 'music' ? 'Play music' : 'Play video',
-          description: normalizedUrl
-            ? `Open ${options.mediaType} playback in the native browser.`
-            : `Play ${options.mediaType} in the built-in media player.`,
-          config: {
-            toolId,
-            arguments: toolArguments,
-            metadata: {
-              taskExecution: {
-                openWindowedChat: false,
-                autoApproveTools: true,
-              },
-              taskLifecycle: {
-                ephemeral: true,
-                expiresAt,
-              },
-              uiPreview: {
-                kind: options.mediaType === 'music' ? 'music' : 'video',
-                title: titleRaw || undefined,
-                subtitle: descriptionRaw || sourceRaw || undefined,
-                imageUrl: imageUrlRaw || undefined,
-                ...(normalizedUrl ? { url: normalizedUrl } : {}),
-                ...(playbackPath ? { path: playbackPath } : {}),
-                source: sourceRaw || undefined,
-                topic: topicRaw || undefined,
-                mediaType: options.mediaType,
+    const task = materializeTaskForOutput(
+      await this.taskService.createTask({
+        name: truncateLabel(name, 96),
+        description,
+        categories,
+        source: workspaceSource || sourceRaw,
+        status: 'draft',
+        trigger: [
+          {
+            type: 'scenario',
+            scenarioId: `ephemeral-${options.mediaType}-playback`,
+            initialInput: normalizedUrl ? { url: normalizedUrl } : { path: playbackPath },
+          },
+        ],
+        sequence: {
+          tool: {
+            id: `play-${options.mediaType}-${Date.now()}`,
+            type: 'call-tool',
+            label: options.mediaType === 'music' ? 'Play music' : 'Play video',
+            description: normalizedUrl
+              ? `Open ${options.mediaType} playback in the native browser.`
+              : `Play ${options.mediaType} in the built-in media player.`,
+            config: {
+              toolId,
+              arguments: toolArguments,
+              metadata: {
+                taskExecution: {
+                  openWindowedChat: false,
+                  autoApproveTools: true,
+                },
+                taskLifecycle: {
+                  ephemeral: true,
+                  expiresAt,
+                },
+                uiPreview: {
+                  kind: options.mediaType === 'music' ? 'music' : 'video',
+                  title: titleRaw || undefined,
+                  subtitle: descriptionRaw || sourceRaw || undefined,
+                  imageUrl: imageUrlRaw || undefined,
+                  ...(normalizedUrl ? { url: normalizedUrl } : {}),
+                  ...(playbackPath ? { path: playbackPath } : {}),
+                  source: sourceRaw || undefined,
+                  topic: topicRaw || undefined,
+                  mediaType: options.mediaType,
+                },
               },
             },
           },
         },
-      },
-    }));
+      })
+    );
 
     let runId: string | undefined;
     if (openNow) {
@@ -1033,7 +1037,12 @@ export class TaskTool extends BaseTool {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
 
-    const tasks = await this.taskService.listTasks();
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    const tasks = await this.taskService.listTasks({
+      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+      ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
+    });
     const filtered = tasks.filter(task => {
       const matchesStatus = statusFilter ? task.status === statusFilter : true;
       if (!matchesStatus) return false;
@@ -1143,20 +1152,20 @@ export class TaskTool extends BaseTool {
       taskExecution: {
         autoApproveTools,
       },
-        toolExecutionContext: {
-          ...(typeof executionContext?.agentId === 'string'
-            ? { agentId: executionContext.agentId }
-            : {}),
-          ...(typeof executionContext?.sessionId === 'string'
-            ? { sessionId: executionContext.sessionId }
-            : {}),
-          ...(typeof executionContext?.publicApiAccessToken === 'string' &&
-          executionContext.publicApiAccessToken.trim().length > 0
-            ? { publicApiAccessToken: executionContext.publicApiAccessToken.trim() }
-            : {}),
-          ...(typeof executionContext?.userHidden === 'boolean'
-            ? { userHidden: executionContext.userHidden }
-            : {}),
+      toolExecutionContext: {
+        ...(typeof executionContext?.agentId === 'string'
+          ? { agentId: executionContext.agentId }
+          : {}),
+        ...(typeof executionContext?.sessionId === 'string'
+          ? { sessionId: executionContext.sessionId }
+          : {}),
+        ...(typeof executionContext?.publicApiAccessToken === 'string' &&
+        executionContext.publicApiAccessToken.trim().length > 0
+          ? { publicApiAccessToken: executionContext.publicApiAccessToken.trim() }
+          : {}),
+        ...(typeof executionContext?.userHidden === 'boolean'
+          ? { userHidden: executionContext.userHidden }
+          : {}),
         ...(typeof executionContext?.hiddenFromConversation === 'boolean'
           ? { hiddenFromConversation: executionContext.hiddenFromConversation }
           : {}),

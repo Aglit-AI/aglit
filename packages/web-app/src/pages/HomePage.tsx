@@ -8,6 +8,11 @@ import {
   type RemoteDesktopDevice,
 } from '@aglit-ai/public-api-client';
 import {
+  CompanyEmailLoginDialog,
+  type EmailLoginDialogRequestCodeResult,
+  type EmailLoginDialogVerifyCodeResult,
+} from '@aglit-ai/shared-ui';
+import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   buildRemoteBrowserRoutePath,
   buildWorkspacePackageReferencesPath,
@@ -47,12 +52,7 @@ import {
   hasOAuthCallbackParams,
   normalizePostLoginRedirect,
 } from '../utils/postLoginRedirect';
-import { setPinnedRemoteDeviceId } from '../utils/remoteSessionApi';
-import {
-  CompanyEmailLoginDialog,
-  type EmailLoginDialogRequestCodeResult,
-  type EmailLoginDialogVerifyCodeResult,
-} from '@aglit-ai/shared-ui';
+import { getPinnedRemoteDeviceId, setPinnedRemoteDeviceId } from '../utils/remoteSessionApi';
 
 const USER_SESSION_SYNC_PATH = REMOTE_ACCESS_SESSION_SYNC_PATH;
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
@@ -247,8 +247,7 @@ const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
 };
 
 const getPreferredDemoOrigin = (workspaceId?: string | null): string => {
-  const normalizedWorkspaceId =
-    typeof workspaceId === 'string' ? workspaceId.trim() : '';
+  const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
   if (normalizedWorkspaceId) {
     const workspaceBootstrap =
       GENERATED_ENTERPRISE_WORKSPACES.find(
@@ -380,10 +379,7 @@ const loadRemoteWorkspaceReferences = async (
     typeof window !== 'undefined' && isAuthenticatedWebAppHost(window.location.hostname)
       ? window.location.origin
       : getPreferredDemoOrigin();
-  const url = new URL(
-    buildWorkspacePackageReferencesPath({}),
-    lookupOrigin
-  );
+  const url = new URL(buildWorkspacePackageReferencesPath({}), lookupOrigin);
   url.searchParams.set('deviceId', normalizedDeviceId);
   url.searchParams.set('includeInternal', '1');
   const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
@@ -778,9 +774,7 @@ function MarketingHomePage() {
   const loginDialogCompanyName = useMemo(() => {
     if (isWorkspaceVanityHost()) {
       return (
-        vanityWorkspaceDisplayName ??
-        vanityWorkspaceBootstrap?.companyName ??
-        'Aglit Workspace'
+        vanityWorkspaceDisplayName ?? vanityWorkspaceBootstrap?.companyName ?? 'Aglit Workspace'
       );
     }
     return t('webApp.brandName');
@@ -956,7 +950,9 @@ function MarketingHomePage() {
   }, []);
 
   const resolveCurrentSessionTransferPayload = useCallback(
-    async (sessionTransfer?: SessionTransferPayload | null): Promise<SessionTransferPayload | null> => {
+    async (
+      sessionTransfer?: SessionTransferPayload | null
+    ): Promise<SessionTransferPayload | null> => {
       const explicitPayload = sessionTransfer?.sessionId ? sessionTransfer : null;
       if (explicitPayload) {
         return explicitPayload;
@@ -972,9 +968,10 @@ function MarketingHomePage() {
       }
 
       try {
-        const payload = (await webPublicApiClient.invoke('/users/me/session-transfer', {})) as
-          | SessionTransferPayload
-          | null;
+        const payload = (await webPublicApiClient.invoke(
+          '/users/me/session-transfer',
+          {}
+        )) as SessionTransferPayload | null;
         if (payload?.sessionId) {
           ensureHostSessionCookies(payload);
           return {
@@ -1011,7 +1008,8 @@ function MarketingHomePage() {
       setIsCompletingPostLoginRedirect(true);
       try {
         const targetUrl = new URL(redirectTo);
-        const effectiveSessionTransfer = await resolveCurrentSessionTransferPayload(sessionTransfer);
+        const effectiveSessionTransfer =
+          await resolveCurrentSessionTransferPayload(sessionTransfer);
 
         writeStoredPostLoginRedirect(null);
         setPendingPostLoginRedirect(null);
@@ -1097,10 +1095,7 @@ function MarketingHomePage() {
     const provider = params.get('provider');
     if (
       params.get('login') !== '1' ||
-      (provider !== 'google' &&
-        provider !== 'apple' &&
-        provider !== 'facebook' &&
-        provider !== 'x')
+      (provider !== 'google' && provider !== 'apple' && provider !== 'facebook' && provider !== 'x')
     ) {
       return;
     }
@@ -1497,12 +1492,17 @@ function MarketingHomePage() {
       }
 
       const inferredCompanyId = inferCompanyIdFromEmail(user?.email);
-      const devicesPayload = (await webPublicApiClient.invoke('/users/me/devices', {})) as
-        | PublicApiDeviceListResponse
-        | null;
+      const devicesPayload = (await webPublicApiClient.invoke(
+        '/users/me/devices',
+        {}
+      )) as PublicApiDeviceListResponse | null;
       const preferredDevice = selectPreferredRemoteDevice(devicesPayload?.devices);
+      const pinnedDeviceId = getPinnedRemoteDeviceId();
       const demoDeviceId =
-        typeof preferredDevice?.deviceId === 'string' ? preferredDevice.deviceId.trim() : '';
+        (typeof preferredDevice?.deviceId === 'string' && preferredDevice.deviceId.trim().length > 0
+          ? preferredDevice.deviceId
+          : pinnedDeviceId
+        )?.trim() || '';
       if (demoDeviceId) {
         setPinnedRemoteDeviceId(demoDeviceId);
       }
@@ -1511,10 +1511,7 @@ function MarketingHomePage() {
       };
       const fallbackRemoteReferences =
         !effectivePayload.effectiveReferences?.length && demoDeviceId
-          ? await loadRemoteWorkspaceReferences(
-              demoDeviceId,
-              inferredCompanyId || null
-            )
+          ? await loadRemoteWorkspaceReferences(demoDeviceId, inferredCompanyId || null)
           : [];
       const preferredWorkspace = selectPreferredWorkspaceReference(
         effectivePayload.effectiveReferences?.length
@@ -1540,7 +1537,7 @@ function MarketingHomePage() {
         ? getPreferredDemoOrigin(normalizedWorkspaceId)
         : resolvedDeviceId
           ? getPreferredDemoOrigin(normalizedWorkspaceId)
-        : APP_CHAT_BASE_URL || window.location.origin;
+          : APP_CHAT_BASE_URL || window.location.origin;
       const targetPath =
         resolvedDeviceId && normalizedWorkspaceId
           ? buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
@@ -2037,17 +2034,15 @@ function MarketingHomePage() {
       }
       return {
         ok: false,
-        message: 'This company is not currently approved for direct sign in. Please request access first.',
+        message:
+          'This company is not currently approved for direct sign in. Please request access first.',
       };
     },
     [handleDemoEmailRequest]
   );
 
   const handleDemoEmailVerify = useCallback(
-    async (
-      rawEmail: string,
-      rawCode: string
-    ): Promise<EmailLoginDialogVerifyCodeResult> => {
+    async (rawEmail: string, rawCode: string): Promise<EmailLoginDialogVerifyCodeResult> => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
       const normalizedCode = rawCode.trim();
       if (!normalizedCode) {
@@ -2201,8 +2196,7 @@ function MarketingHomePage() {
             <span className="block sm:whitespace-nowrap">
               <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
                 {t('webApp.marketing.hero.titleFirstAccent')}
-              </span>
-              {' '}
+              </span>{' '}
               <span>{t('webApp.marketing.hero.titleFirstRest')}</span>{' '}
               <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
                 {t('webApp.marketing.hero.titleSecondAccent')}
@@ -2447,7 +2441,6 @@ function MarketingHomePage() {
             </Link>
           </div>
         </section>
-
       </main>
 
       {isLoginDialogOpen && (
@@ -2659,9 +2652,7 @@ function MarketingHomePage() {
                     : 'Use your company email to access the app.'
                 }
                 emailPlaceholder={
-                  isWorkspaceVanityHost()
-                    ? vanityWorkspaceEmailPlaceholder
-                    : 'allen@aglit.ai'
+                  isWorkspaceVanityHost() ? vanityWorkspaceEmailPlaceholder : 'allen@aglit.ai'
                 }
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}

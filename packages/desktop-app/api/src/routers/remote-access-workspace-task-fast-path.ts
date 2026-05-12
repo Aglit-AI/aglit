@@ -270,7 +270,30 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
 
   switch (action) {
     case 'list': {
-      const tasks = await taskService.listTasks();
+      const statusFilter = parseOptionalNonEmptyString(args.status);
+      const search = parseOptionalNonEmptyString(args.search)?.toLowerCase() ?? '';
+      const tasks = (
+        await taskService.listTasks({
+          ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
+          ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
+        })
+      ).filter(task => {
+        if (!isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
+          return false;
+        }
+        if (statusFilter && task.status !== statusFilter) {
+          return false;
+        }
+        if (!search) {
+          return true;
+        }
+        return (
+          (typeof task.name === 'string' ? task.name : '').toLowerCase().includes(search) ||
+          (typeof task.description === 'string' ? task.description : '')
+            .toLowerCase()
+            .includes(search)
+        );
+      });
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,

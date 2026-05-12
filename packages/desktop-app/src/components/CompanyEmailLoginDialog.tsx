@@ -6,18 +6,13 @@ import {
   type EmailLoginDialogVerifyCodeResult,
   CompanyEmailLoginDialog as SharedCompanyEmailLoginDialog,
 } from '@aglit-ai/shared-ui';
-import {
-  buildWorkspaceReferenceIconPath,
-  getLocalAppPublicOrigin,
-  getProductionAppOrigin,
-} from '@aglit-ai/types';
+import { getLocalPublicApiOrigin, getProductionAppOrigin } from '@aglit-ai/types';
 
 import analyticsService from '../analytics';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteWorkspaceIdFromLocation,
-  getScopedPackageResourceUrl,
   resolveWorkspaceBrandingUrl,
   setRemoteUserEmail,
 } from '../config/api';
@@ -101,25 +96,41 @@ const isLocalHostLike = (hostname: string): boolean => {
   );
 };
 
+const getConfiguredPublicApiOriginOverride = (): string | null => {
+  const configured =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.VITE_PUBLIC_API_BASE_URL === 'string'
+      ? import.meta.env.VITE_PUBLIC_API_BASE_URL.trim()
+      : '';
+  if (!configured) {
+    return null;
+  }
+  try {
+    return new URL(configured, window.location.origin).origin;
+  } catch {
+    return null;
+  }
+};
+
 const resolveCanonicalPublicAppOrigin = (): string => {
   if (typeof window === 'undefined' || typeof window.location?.origin !== 'string') {
     return getProductionAppOrigin();
   }
 
+  const configuredOrigin = getConfiguredPublicApiOriginOverride();
+  if (configuredOrigin) {
+    return configuredOrigin;
+  }
+
   const hostname = window.location.hostname.trim().toLowerCase();
-  if (
-    hostname === 'app.aglit.ai' ||
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === 'app.localhost'
-  ) {
+  if (hostname === 'app.aglit.ai' || hostname === 'app.localhost') {
     return window.location.origin;
   }
-  if (hostname.endsWith('.localhost')) {
-    return getLocalAppPublicOrigin();
+  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return getLocalPublicApiOrigin('localhost');
   }
-  if (hostname.endsWith('.aglit.ai')) {
-    return getProductionAppOrigin();
+  if (hostname.endsWith('.localhost') || hostname.endsWith('.aglit.ai')) {
+    return window.location.origin;
   }
   return window.location.origin;
 };
@@ -361,10 +372,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       !trimmedRaw.startsWith('./') &&
       !trimmedRaw.startsWith('../')
     ) {
-      return getScopedPackageResourceUrl(
-        buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
-        normalizedWorkspaceId
-      );
+      return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', normalizedWorkspaceId);
     }
     if (/^https?:\/\//i.test(trimmedRaw)) {
       return trimmedRaw;
@@ -376,10 +384,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       return trimmedRaw;
     }
     if (normalizedWorkspaceId) {
-      return getScopedPackageResourceUrl(
-        buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
-        normalizedWorkspaceId
-      );
+      return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', normalizedWorkspaceId);
     }
     return trimmedRaw;
   }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint, workspaceId]);

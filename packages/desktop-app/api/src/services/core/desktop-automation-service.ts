@@ -826,6 +826,7 @@ export class DesktopService {
     if (!this.liveStreamControllerService) {
       return;
     }
+    const startedAt = Date.now();
 
     // Don't start streams for sessions that are no longer active
     if (!params.allowInactiveSession && !isSessionActive(params.sessionId)) {
@@ -950,6 +951,20 @@ export class DesktopService {
         });
       }
     }
+
+    console.log('[DesktopService] ensureDesktopStreamStarted timing', {
+      sessionId: params.sessionId,
+      agentId: params.agentId,
+      streamId: params.streamId,
+      streamType,
+      captureTargetType: params.captureTarget?.type ?? null,
+      wasActive,
+      labelChanged,
+      shouldStartCaptureLoop,
+      hasCaptureTarget: Boolean(params.captureTarget),
+      hasActiveCaptureLoop: this.desktopStreamCaptureLoopHandles.has(key),
+      totalMs: Date.now() - startedAt,
+    });
   }
 
   public getCaptureTarget(
@@ -1551,12 +1566,21 @@ export class DesktopService {
     }
 
     const startPromise = (async (): Promise<{ success: boolean; message?: string }> => {
+      const startedAt = Date.now();
       try {
         if (requestedTransport !== 'webrtc') {
+          const preflightStartedAt = Date.now();
           await this.preflightInteractiveCapture({
             captureTarget,
             label,
             sessionId,
+          });
+          console.log('[DesktopService] preflightInteractiveCapture timing', {
+            sessionId,
+            agentId,
+            streamId,
+            requestedTransport,
+            totalMs: Date.now() - preflightStartedAt,
           });
         }
 
@@ -1565,6 +1589,7 @@ export class DesktopService {
         // normal startup path republish the stream as running before we mark it
         // interactive; pre-marking it active prevents ensureDesktopStreamStarted
         // from recreating the live-stream snapshot.
+        const ensureStartedAt = Date.now();
         await this.ensureDesktopStreamStarted({
           agentId,
           sessionId,
@@ -1575,6 +1600,7 @@ export class DesktopService {
           allowInactiveSession: true,
           startCaptureLoop: requestedTransport !== 'webrtc',
         });
+        const ensureDesktopStreamMs = Date.now() - ensureStartedAt;
         this.activeDesktopStreams.add(key);
         this.interactiveStreams.add(key); // Interactive streams bypass session-active checks.
         this.desktopStreamCaptureTargets.set(key, captureTarget);
@@ -1603,8 +1629,11 @@ export class DesktopService {
         // to surface a usable remote video track. In that case, the stored frames
         // are the only audit/debug surface left, so do not leave the stream with
         // zero visual fallback.
+        const stopCaptureStartedAt = Date.now();
         await this.stopDesktopCaptureForStream(key);
+        const stopDesktopCaptureMs = Date.now() - stopCaptureStartedAt;
 
+        const restartFallbackCaptureStartedAt = Date.now();
         void this.startDesktopStreamCaptureLoop({
           agentId,
           sessionId,
@@ -1612,9 +1641,22 @@ export class DesktopService {
           streamType,
           label,
         });
+        const restartFallbackCaptureKickoffMs = Date.now() - restartFallbackCaptureStartedAt;
 
         // Enable interactive mode for faster frame broadcasts
         this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
+
+        console.log('[DesktopService] startInteractiveCapture timing', {
+          sessionId,
+          agentId,
+          streamId,
+          streamType,
+          requestedTransport,
+          ensureDesktopStreamMs,
+          stopDesktopCaptureMs,
+          restartFallbackCaptureKickoffMs,
+          totalMs: Date.now() - startedAt,
+        });
 
         if (requestedTransport === 'webrtc') {
           console.log(

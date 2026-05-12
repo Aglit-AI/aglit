@@ -2,10 +2,9 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { RuntimeApiEndpoint, type LiveStream } from '@aglit-ai/types';
+import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { waitForRemoteDesktopStartReady } from '../../../utils/remoteDesktopStart';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import {
@@ -122,12 +121,6 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
     try {
-      const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
-      if (!remoteDesktopStartReady) {
-        setDesktopStartStatus(t('chat.desktopMirroring.unableStartDesktopStream'));
-        showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
-        return;
-      }
       const result = await getRuntimeAPI().requestEndpoint(
         RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
         {

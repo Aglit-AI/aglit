@@ -31,7 +31,6 @@ import {
   streamMatchesTargetTuple,
 } from '../../../stores/liveStreamStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
-import { waitForRemoteDesktopStartReady } from '../../../utils/remoteDesktopStart';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import {
   getPersistedLastLiveStreamId,
@@ -168,6 +167,12 @@ export function useLiveStreamUI({
         typeof snapshot.timestamp === 'number' && Number.isFinite(snapshot.timestamp)
           ? snapshot.timestamp
           : Date.now();
+      const hasFrames = Array.isArray(snapshot.frames) && snapshot.frames.length > 0;
+      const isVisualApp = appId === 'desktop' || appId === 'app' || appId === 'browser';
+      const normalizedStatus =
+        snapshot.status === 'running' || snapshot.status === 'error' || snapshot.status === 'ended'
+          ? snapshot.status
+          : 'ended';
       return {
         streamId,
         appId,
@@ -200,11 +205,7 @@ export function useLiveStreamUI({
             ? snapshot.updatedAt
             : timestamp,
         status:
-          snapshot.status === 'running' ||
-          snapshot.status === 'error' ||
-          snapshot.status === 'ended'
-            ? snapshot.status
-            : 'ended',
+          normalizedStatus === 'ended' && isVisualApp && hasFrames ? 'running' : normalizedStatus,
         frames: Array.isArray(snapshot.frames) ? (snapshot.frames as LiveStream['frames']) : [],
         annotations: Array.isArray(snapshot.annotations)
           ? (snapshot.annotations as LiveStream['annotations'])
@@ -1162,7 +1163,10 @@ export function useLiveStreamUI({
             streamId: string | null;
           } | null> => {
             try {
-              const state = await getRuntimeAPI().getLiveStreamState(targetSessionId, targetAgentId);
+              const state = await getRuntimeAPI().getLiveStreamState(
+                targetSessionId,
+                targetAgentId
+              );
               if (!state || typeof state !== 'object') {
                 return null;
               }
@@ -1177,14 +1181,12 @@ export function useLiveStreamUI({
                         )
                       : null
                   )
-                  .find(
-                    (entry): entry is LiveStream => {
-                      if (!entry) {
-                        return false;
-                      }
-                      return isDesktopStream(entry) && isStreamRunning(entry);
+                  .find((entry): entry is LiveStream => {
+                    if (!entry) {
+                      return false;
                     }
-                  ) ?? null;
+                    return isDesktopStream(entry) && isStreamRunning(entry);
+                  }) ?? null;
               if (!runningDesktopStream) {
                 return null;
               }
@@ -1203,20 +1205,6 @@ export function useLiveStreamUI({
               return null;
             }
           };
-          const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
-          if (!remoteDesktopStartReady) {
-            const recoveredStream = await recoverRunningDesktopStream();
-            if (recoveredStream) {
-              return recoveredStream;
-            }
-            if (isPublicLayout) {
-              setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
-            }
-            if (announceErrors) {
-              showInfo(streamMessages.unableStartDesktopStreamAskAgent);
-            }
-            return { started: false, streamId: null };
-          }
           const result = await getRuntimeAPI().requestEndpoint(
             RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
             {
@@ -1276,14 +1264,12 @@ export function useLiveStreamUI({
                         )
                       : null
                   )
-                  .find(
-                    (entry): entry is LiveStream => {
-                      if (!entry) {
-                        return false;
-                      }
-                      return isDesktopStream(entry) && isStreamRunning(entry);
+                  .find((entry): entry is LiveStream => {
+                    if (!entry) {
+                      return false;
                     }
-                  ) ?? null;
+                    return isDesktopStream(entry) && isStreamRunning(entry);
+                  }) ?? null;
               if (runningDesktopStream) {
                 if (isPublicLayout) {
                   setPublicDesktopStreamError(null);

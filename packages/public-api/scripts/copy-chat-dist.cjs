@@ -40,6 +40,7 @@ const standaloneWorkspaceRoots = {
 };
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 const shouldForceBuild = process.env.AGLIT_FORCE_DESKTOP_CHAT_BUILD === '1';
+const shouldAlwaysBuildDesktopBundle = !args.has('--dev');
 
 function getFileMtime(filePath) {
   try {
@@ -87,7 +88,7 @@ function bundlesMatch() {
 
 const shouldBuildDesktopBundle =
   !shouldSkipBuild &&
-  (shouldForceBuild || !hasUsableDesktopBundle());
+  (shouldForceBuild || shouldAlwaysBuildDesktopBundle || !hasUsableDesktopBundle());
 
 if (shouldBuildDesktopBundle) {
   console.log('[copy-chat-dist] Building desktop chat bundle...');

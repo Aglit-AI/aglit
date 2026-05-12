@@ -62,12 +62,11 @@ type DeviceSpecs = NonNullable<DeviceRegistration['specs']>;
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
+const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
 const REMOTE_ACCESS_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
-const LEGACY_REMOTE_ACCESS_AUTH_PATHS = new Set([
-  '/remote-access/workspaces/api/chats/auth',
-]);
+const LEGACY_REMOTE_ACCESS_AUTH_PATHS = new Set(['/remote-access/workspaces/api/chats/auth']);
 const DEFAULT_REMOTE_AGENT_ID = 'root-agent';
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
@@ -145,9 +144,7 @@ const buildPublicLoginHintPayload = (
   const websiteBranding = isRecord(accessPayload.websiteBranding)
     ? accessPayload.websiteBranding
     : null;
-  const brandColors = isRecord(websiteBranding?.brandColors)
-    ? websiteBranding.brandColors
-    : null;
+  const brandColors = isRecord(websiteBranding?.brandColors) ? websiteBranding.brandColors : null;
   if (brandColors) {
     hint.websiteBranding = { brandColors };
   }
@@ -2581,12 +2578,22 @@ const ensureCanonicalRemotePath = (rawPath: string, basePrefix: string): string 
 
 const PRESERVED_ROOT_ASSET_PATHS = new Set([
   '/favicon.png',
+  '/logo.png',
   '/logo-icon.png',
   '/aglit-splash-screen.mp4',
   '/startup-triangle-overlay-vertical.svg',
   '/startup-bootstrap.js',
   '/oauth-callback-bridge.js',
 ]);
+const PRESERVED_ROOT_ASSET_PATH_PREFIXES = ['/models/'] as const;
+
+const PRESERVED_VITE_DEV_PATH_PREFIXES = [
+  '/@vite',
+  '/@react-refresh',
+  '/@fs/',
+  '/src/',
+  '/node_modules/.vite/',
+];
 
 const rewriteAssetUrls = (html: string, _agentId: string | null, basePrefix: string): string => {
   const encodePath = (rawPath: string): string => ensureCanonicalRemotePath(rawPath, basePrefix);
@@ -2605,6 +2612,12 @@ const rewriteAssetUrls = (html: string, _agentId: string | null, basePrefix: str
       return false;
     }
     const normalizedAssetPath = getNormalizedAssetPath(trimmed);
+    if (
+      normalizedAssetPath.startsWith('/') &&
+      PRESERVED_VITE_DEV_PATH_PREFIXES.some(prefix => normalizedAssetPath.startsWith(prefix))
+    ) {
+      return false;
+    }
     if (
       normalizedAssetPath.startsWith('/') &&
       PRESERVED_ROOT_ASSET_PATHS.has(normalizedAssetPath)
@@ -2935,6 +2948,8 @@ const logTemplateSource = (message: string, details?: Record<string, unknown>): 
   infoLog('[RemoteChatProxy]', message);
 };
 
+const elapsedMs = (startedAt: number): number => Date.now() - startedAt;
+
 const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | null => {
   if (staticAssetManifest) {
     return staticAssetManifest;
@@ -2952,20 +2967,20 @@ const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | nu
 };
 
 /**
- * Rewrite Vite dev asset URLs to use absolute paths to the Vite dev server.
- * This allows remote chat to work when accessed via a different origin (e.g., web-app proxy).
+ * Keep Vite dev entry URLs on the current origin so the remote-access worker remains
+ * the single host for HTML, HMR, and module requests in local dev.
  *
- * Rewrites:
- * - /src/... → {viteServerUrl}/src/...
- * - /@vite/... → {viteServerUrl}/@vite/...
- * - /@react-refresh → {viteServerUrl}/@react-refresh
- * - /node_modules/.vite/... → {viteServerUrl}/node_modules/.vite/...
+ * When the fetched HTML already contains absolute Vite URLs, rewrite them back to
+ * root-relative paths that the worker proxies to the Vite dev server.
  */
 const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
-  // Match src/href attributes with Vite dev paths (but not already absolute URLs)
-  // Paths to rewrite: /src/, /@vite, /@react-refresh, /@fs/, /node_modules/.vite/
-  const vitePathPattern = /(["'])(\/(?:src\/|@vite|@react-refresh|@fs\/|node_modules\/\.vite\/))/g;
-  return html.replace(vitePathPattern, `$1${viteServerUrl}$2`);
+  const normalizedViteOrigin = viteServerUrl.replace(/\/$/, '');
+  const escapedOrigin = normalizedViteOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const absoluteVitePathPattern = new RegExp(
+    `(["'])${escapedOrigin}(\\/(?:src\\/|@vite|@react-refresh|@fs\\/|node_modules\\/\\.vite\\/))`,
+    'g'
+  );
+  return html.replace(absoluteVitePathPattern, '$1$2');
 };
 
 const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
@@ -3003,6 +3018,20 @@ const loadStaticChatTemplate = async (
       const response = await fetch(`${viteServerUrl}/index.html`);
       if (response.ok) {
         let html = await response.text();
+        if (
+          html.includes('window.$RefreshSig$ = () => (type) => type;') &&
+          !html.includes('window.__vite_plugin_react_preamble_installed__ = true;')
+        ) {
+          html = html.replace(
+            '<script type="module">',
+            '<script>window.__vite_plugin_react_preamble_installed__ = true; window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type;</script>\n<script type="module">'
+          );
+        }
+        const viteDevCacheBust = Date.now().toString();
+        html = html.replace(
+          /(<script\b[^>]*type="module"[^>]*src=")([^"]*\/src\/main\.tsx(?:\?[^"]*)?)("[^>]*><\/script>)/i,
+          `$1/src/main.tsx?aglitRemoteDevBust=${viteDevCacheBust}$3`
+        );
         // Local app-hosted dev should keep same-origin asset URLs so the subdomain
         // proxy continues to emulate production routing instead of leaking raw loopback
         // asset hosts like 127.0.0.1:5174 into the page.
@@ -3143,10 +3172,7 @@ const loadStaticChatTemplate = async (
   logTemplateSource('Using static chat template', { templateSource });
 
   let html = rawHtml;
-  html = html.replace(
-    /(["'])\.\/assets\//g,
-    `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`
-  );
+  html = html.replace(/(["'])\.\/assets\//g, `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`);
   html = html.replace(
     /<script defer src=['"]https:\/\/static.cloudflareinsights.com\/beacon.min.js['"] data-cf-beacon='[^>]*'><\/script>\s*<!-- End Cloudflare Web Analytics -->/i,
     ''
@@ -3195,10 +3221,7 @@ const fetchStaticAsset = async (
       const response = await fetch(`${viteServerUrl}/${normalizedKey}`, { method });
       if (response.ok) {
         if (isHtmlFallbackForAsset(response)) {
-          infoLog(
-            '[RemoteChatProxy] Ignoring Vite HTML fallback for static asset:',
-            normalizedKey
-          );
+          infoLog('[RemoteChatProxy] Ignoring Vite HTML fallback for static asset:', normalizedKey);
         } else {
           return new Response(response.body, {
             status: response.status,
@@ -3388,9 +3411,11 @@ const tryServeScopedAssetRequest = async (
   const headers = new Headers(assetResponse.headers);
   const responseBody =
     relativeAssetPath.toLowerCase().endsWith('.css') && normalizedMethod === 'GET'
-      ? await assetResponse.text().then(css =>
-          css.replace(/url\((["']?)\/assets\//g, `url($1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
-        )
+      ? await assetResponse
+          .text()
+          .then(css =>
+            css.replace(/url\((["']?)\/assets\//g, `url($1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
+          )
       : assetResponse.body;
   if (typeof responseBody === 'string') {
     headers.set('Content-Length', String(new TextEncoder().encode(responseBody).byteLength));
@@ -5699,9 +5724,10 @@ const serveRemoteAccessPageEntry = async (
       url.hostname === '::1');
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
+    preserveRelativeViteDevUrls: false,
   });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
-  const apiPath = REMOTE_API_PREFIX;
+  const apiPath = isScopedAccessRoute ? REMOTE_API_PREFIX : REMOTE_USER_API_PREFIX;
 
   // Runtime API calls stay page-relative in dev so local and vanity-local
   // routes exercise the same worker-owned /remote-access/api surface as prod.
@@ -5814,10 +5840,11 @@ const serveRemoteAccessPageEntry = async (
     : publicLoginIconIsScopedApi
       ? null
       : publicLoginIconHref;
-  const effectiveWorkspaceIconHref =
-    rawEffectiveWorkspaceIconHref?.startsWith('/api/workspace-branding/')
-      ? `${apiPath}${rawEffectiveWorkspaceIconHref.slice('/api'.length)}`
-      : rawEffectiveWorkspaceIconHref;
+  const effectiveWorkspaceIconHref = rawEffectiveWorkspaceIconHref?.startsWith(
+    '/api/workspace-branding/'
+  )
+    ? `${apiPath}${rawEffectiveWorkspaceIconHref.slice('/api'.length)}`
+    : rawEffectiveWorkspaceIconHref;
   let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
   if (isScopedAccessRoute && workspaceId && exposeScopedIds) {
     const requestedDeviceId = normalizeRequestedRemoteDeviceId(trimOptionalString(deviceId));
@@ -5878,7 +5905,9 @@ const serveRemoteAccessPageEntry = async (
 
   const chatModeForBootstrap = isScopedAccessRoute ? 'workspace' : 'user';
   const bootstrapWorkspaceId = exposeScopedIds ? (workspaceId ?? null) : null;
-  const bootstrapDeviceId = exposeScopedIds ? (remoteBootstrap?.selectedDeviceId ?? deviceId) : null;
+  const bootstrapDeviceId = exposeScopedIds
+    ? (remoteBootstrap?.selectedDeviceId ?? deviceId)
+    : null;
   const remoteRuntimeBootstrap = {
     enabled: true,
     scope: chatModeForBootstrap,
@@ -6010,9 +6039,11 @@ const serveRemoteAccessPageEntry = async (
   const bootstrapScript = exposeScopedIds
     ? authenticatedBootstrapScript
     : unauthenticatedBootstrapScript;
-  const agentMetaTag = exposeScopedIds && agentId
-    ? `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`
-    : '';
+  const surfaceMetaTag = `<meta name="aglit-app-surface" content="remote">`;
+  const agentMetaTag =
+    exposeScopedIds && agentId
+      ? `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`
+      : '';
   const deviceMetaTag = deviceId
     ? exposeScopedIds
       ? `<meta name="aglit-remote-device-id" content="${escapeHtml(deviceId)}">`
@@ -6052,7 +6083,7 @@ const serveRemoteAccessPageEntry = async (
       `<link rel="apple-touch-icon" href="${escapeHtml(workspaceAppleIconHref)}" />`
     );
   }
-  const headInjection = `${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
+  const headInjection = `${surfaceMetaTag}\n${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/(<head[^>]*>)/i, `$1${headInjection}`);
   } else {
@@ -6104,14 +6135,11 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
       const headers = new Headers(fallbackResponse.headers);
       headers.set('Cache-Control', WORKSPACE_BRANDING_CACHE_CONTROL);
       headers.set('X-Robots-Tag', 'noindex');
-      return new Response(
-        c.req.method.toUpperCase() === 'HEAD' ? null : fallbackResponse.body,
-        {
-          status: fallbackResponse.status,
-          statusText: fallbackResponse.statusText,
-          headers,
-        }
-      );
+      return new Response(c.req.method.toUpperCase() === 'HEAD' ? null : fallbackResponse.body, {
+        status: fallbackResponse.status,
+        statusText: fallbackResponse.statusText,
+        headers,
+      });
     }
     const headers = new Headers({
       Location: '/remote-access/assets/company-assets/aglit/company-logo.png',
@@ -6307,6 +6335,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
   const canonicalPathname = canonicalizeRemoteAccessPath(rawPathname);
+  if (canonicalPathname !== rawPathname && SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
+    const redirectUrl = new URL(url.toString());
+    redirectUrl.pathname = canonicalPathname;
+    return Response.redirect(redirectUrl.toString(), 302);
+  }
   const isAuthRequest =
     canonicalPathname === REMOTE_ACCESS_AUTH_PATH ||
     canonicalPathname === REMOTE_ACCESS_CHAT_AUTH_PATH;
@@ -6348,6 +6381,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     (pageEntryMatch?.params as { workspaceId?: string } | undefined)?.workspaceId
   );
   if (
+    pageEntryMatch &&
+    requestedWorkspaceIdFromPageEntry &&
+    resolvedWorkspaceIdFromHeader &&
+    requestedWorkspaceIdFromPageEntry !== resolvedWorkspaceIdFromHeader &&
+    SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
+  ) {
+    const redirectUrl = new URL(url.toString());
+    const nextSegments = redirectUrl.pathname.split('/');
+    const workspaceSegmentIndex = nextSegments.indexOf('workspaces');
+    if (workspaceSegmentIndex >= 0 && nextSegments[workspaceSegmentIndex + 1]) {
+      nextSegments[workspaceSegmentIndex + 1] = encodeURIComponent(resolvedWorkspaceIdFromHeader);
+      redirectUrl.pathname = nextSegments.join('/');
+      return Response.redirect(redirectUrl.toString(), 302);
+    }
+  }
+  if (
     requestedDeviceIdFromQuery &&
     !url.pathname.startsWith('/devices/') &&
     !url.pathname.startsWith(REMOTE_API_PREFIX)
@@ -6385,7 +6434,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const pageEntryPreservedAssetPath = normalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/`)
     ? normalizedPathname.slice(REMOTE_ACCESS_PAGE_PREFIX.length)
     : null;
-  if (pageEntryPreservedAssetPath && PRESERVED_ROOT_ASSET_PATHS.has(pageEntryPreservedAssetPath)) {
+  if (
+    pageEntryPreservedAssetPath &&
+    (PRESERVED_ROOT_ASSET_PATHS.has(pageEntryPreservedAssetPath) ||
+      PRESERVED_ROOT_ASSET_PATH_PREFIXES.some(prefix =>
+        pageEntryPreservedAssetPath.startsWith(prefix)
+      ))
+  ) {
     const preservedPageAssetResponse = await fetchStaticAsset(
       env,
       pageEntryPreservedAssetPath,
@@ -6433,6 +6488,27 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return devicePageAssetResponse;
     }
     return respondWithMissingRemoteAsset();
+  }
+  if (PRESERVED_ROOT_ASSET_PATH_PREFIXES.some(prefix => normalizedPathname.startsWith(prefix))) {
+    const preservedRootAssetResponse = await fetchStaticAsset(
+      env,
+      normalizedPathname,
+      c.req.method,
+      { allowViteDev }
+    );
+    if (preservedRootAssetResponse) {
+      const headers = new Headers(preservedRootAssetResponse.headers);
+      const allowedOrigins = parseAllowedOrigins(env);
+      applySecurityHeaders(headers, nonce, allowedOrigins);
+      return new Response(
+        c.req.method.toUpperCase() === 'HEAD' ? null : preservedRootAssetResponse.body,
+        {
+          status: preservedRootAssetResponse.status,
+          statusText: preservedRootAssetResponse.statusText,
+          headers,
+        }
+      );
+    }
   }
   if (PRESERVED_ROOT_ASSET_PATHS.has(normalizedPathname)) {
     const preservedRootAssetResponse = await fetchStaticAsset(
@@ -6720,9 +6796,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         fallback: 'workspace_bootstrap',
         tunnelStatus: status,
       });
-      return attachFallbackHeaders(
-        c.json(fallbackPayload, fallbackAuth.authenticated ? 200 : 401)
-      );
+      return attachFallbackHeaders(c.json(fallbackPayload, fallbackAuth.authenticated ? 200 : 401));
     }
 
     if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats`) {
@@ -6977,8 +7051,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           hasRemoteSession,
           hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
           allowSignedInUserBypass:
-            c.req.raw.method.toUpperCase() === 'GET' ||
-            c.req.raw.method.toUpperCase() === 'HEAD',
+            c.req.raw.method.toUpperCase() === 'GET' || c.req.raw.method.toUpperCase() === 'HEAD',
           signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
           remoteAccessAllowedEmailPatterns:
             scopedPublishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
@@ -8355,6 +8428,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
 
       const executeFetch = async (overrideTargetUrl?: string): Promise<Response> => {
+        const requestBuildStartedAt = Date.now();
         const request =
           overrideTargetUrl && overrideTargetUrl !== targetUrl
             ? await createProxiedRequest(
@@ -8370,6 +8444,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 }
               )
             : await buildRequest();
+        const requestBuildMs = elapsedMs(requestBuildStartedAt);
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
         const upstreamTimeoutMs = hasScopedAccessContext ? 15_000 : 30_000;
@@ -8385,8 +8460,34 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           : {
               signal: abortController.signal,
             };
+        const fetchStartedAt = Date.now();
         try {
-          return await fetch(request, fetchOptions);
+          const response = await fetch(request, fetchOptions);
+          infoLog('[RemoteChatProxy] Upstream fetch timing', {
+            method,
+            forwardedPath,
+            targetUrl: urlForLog(overrideTargetUrl ?? targetUrl),
+            requestBuildMs,
+            fetchMs: elapsedMs(fetchStartedAt),
+            totalMs: elapsedMs(requestBuildStartedAt),
+            status: response.status,
+            isEventStream,
+            upstreamTimeoutMs,
+          });
+          return response;
+        } catch (error) {
+          infoLog('[RemoteChatProxy] Upstream fetch timing', {
+            method,
+            forwardedPath,
+            targetUrl: urlForLog(overrideTargetUrl ?? targetUrl),
+            requestBuildMs,
+            fetchMs: elapsedMs(fetchStartedAt),
+            totalMs: elapsedMs(requestBuildStartedAt),
+            error: error instanceof Error ? error.message : String(error),
+            isEventStream,
+            upstreamTimeoutMs,
+          });
+          throw error;
         } finally {
           clearTimeout(timeoutId);
         }
@@ -8975,6 +9076,40 @@ export function applyRemoteAccessApiRoutes(
     targetApp.all(pageEntry, handleChatRequest as any);
   }
 
+  // In dev mode, proxy Vite dev server assets (/@vite/*, /src/*, /node_modules/*, etc.)
+  // These are needed when remote-access HTML is served from the public-api worker but the
+  // module graph still comes from the desktop Vite server.
+  const createViteProxyHandler = () => async (c: HonoRequestContext) => {
+    const env = getRemoteEnv(c);
+    const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
+    if (!viteServerUrl) {
+      return c.json({ error: 'Vite dev server not configured' }, 404);
+    }
+    try {
+      const viteUrl = `${viteServerUrl}${c.req.path}`;
+      const response = await fetch(viteUrl);
+      if (!response.ok) {
+        return c.json({ error: 'Vite asset not found' }, response.status as ContentfulStatusCode);
+      }
+      return new Response(response.body, {
+        status: response.status,
+        headers: response.headers,
+      });
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to proxy Vite asset:', c.req.path, error);
+      return c.json({ error: 'Failed to fetch from Vite dev server' }, 502);
+    }
+  };
+
+  const viteProxyHandler = createViteProxyHandler();
+  targetApp.get('/@vite/*', viteProxyHandler);
+  targetApp.get('/@fs/*', viteProxyHandler);
+  targetApp.get('/@react-refresh', viteProxyHandler);
+  targetApp.get('/@vite-plugin-checker-runtime', viteProxyHandler);
+  targetApp.get('/src/*', viteProxyHandler);
+  targetApp.get('/node_modules/*', viteProxyHandler);
+  targetApp.get('/models/*', viteProxyHandler);
+
   if (standalone) {
     targetApp.get('/health', c => {
       const env = getRemoteEnv(c);
@@ -8985,42 +9120,6 @@ export function applyRemoteAccessApiRoutes(
         timestamp: new Date().toISOString(),
       });
     });
-
-    // In dev mode, proxy Vite dev server assets (/@vite/*, /src/*, /node_modules/*, etc.)
-    // These are needed when serving index.html from Vite which includes HMR client
-    const createViteProxyHandler = () => async (c: HonoRequestContext) => {
-      const env = getRemoteEnv(c);
-      const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
-      if (!viteServerUrl) {
-        return c.json({ error: 'Vite dev server not configured' }, 404);
-      }
-      try {
-        const viteUrl = `${viteServerUrl}${c.req.path}`;
-        const response = await fetch(viteUrl);
-        if (!response.ok) {
-          return c.json({ error: 'Vite asset not found' }, response.status as ContentfulStatusCode);
-        }
-        return new Response(response.body, {
-          status: response.status,
-          headers: response.headers,
-        });
-      } catch (error) {
-        console.error('[RemoteChatProxy] Failed to proxy Vite asset:', c.req.path, error);
-        return c.json({ error: 'Failed to fetch from Vite dev server' }, 502);
-      }
-    };
-
-    const viteProxyHandler = createViteProxyHandler();
-    // Vite internal paths
-    targetApp.get('/@vite/*', viteProxyHandler);
-    targetApp.get('/@fs/*', viteProxyHandler);
-    targetApp.get('/@react-refresh', viteProxyHandler);
-    targetApp.get('/@vite-plugin-checker-runtime', viteProxyHandler);
-    // Source and module paths
-    targetApp.get('/src/*', viteProxyHandler);
-    targetApp.get('/node_modules/*', viteProxyHandler);
-    // Static assets (models, etc.) from Vite public directory
-    targetApp.get('/models/*', viteProxyHandler);
 
     targetApp.onError((err, c) => {
       if (err instanceof HTTPException) {

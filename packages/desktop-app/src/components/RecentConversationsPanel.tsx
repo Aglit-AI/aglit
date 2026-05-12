@@ -25,8 +25,8 @@ import {
   X,
 } from 'lucide-react';
 
-import { getRemoteRuntime } from '../config/remote-runtime';
 import { isRemoteAccessAuthReady } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -765,8 +765,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return getRemoteRuntime().enabled;
   }, []);
   const isSharedRemoteWorkspaceContext = useRemoteScopeStore(state => Boolean(state.workspaceId));
-  const remoteWorkspaceAuthReady =
-    !isSharedRemoteWorkspaceContext || isRemoteAccessAuthReady();
+  const remoteWorkspaceAuthReady = !isSharedRemoteWorkspaceContext || isRemoteAccessAuthReady();
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
   const remoteAuthApiKeyFilter = React.useMemo(() => {
@@ -783,10 +782,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const lastResumeRefreshAtRef = React.useRef(0);
   const fetchSummaries = React.useCallback(
     async (limit: number, offset = 0) => {
+      const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const requestId = Math.random().toString(36).slice(2, 10);
       const normalizedOffset = Math.max(0, offset);
       const nextLoadedCount = normalizedOffset + limit;
       setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
       console.log('[RecentConversationsPanel] fetchSummaries:start', {
+        requestId,
         limit,
         normalizedOffset,
         isRemoteWorkspaceContext,
@@ -805,11 +807,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             : {}),
         });
         console.log('[RecentConversationsPanel] fetchSummaries:done', {
+          requestId,
           limit,
           normalizedOffset,
           isRemoteWorkspaceContext,
           isSharedRemoteWorkspaceContext,
           remoteWorkspaceAuthReady,
+          elapsedMs: Math.round(
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - requestStartedAt
+          ),
         });
       } finally {
         historyFetchInFlightRef.current = false;
@@ -859,6 +865,32 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }),
     [visibleStreamingSessionEntries, isStoreSessionActive]
   );
+  React.useEffect(() => {
+    if (process.env.NODE_ENV === 'production') {
+      return;
+    }
+    console.log('[RecentConversationsPanel] render-state', {
+      summariesCount: summaries.length,
+      runningSessionsCount: runningSessionEntries.length,
+      customEntriesCount: customEntries.length,
+      loading,
+      hasMore,
+      requestedLimit,
+      isRemoteWorkspaceContext,
+      isSharedRemoteWorkspaceContext,
+      remoteWorkspaceAuthReady,
+    });
+  }, [
+    customEntries.length,
+    hasMore,
+    isRemoteWorkspaceContext,
+    isSharedRemoteWorkspaceContext,
+    loading,
+    remoteWorkspaceAuthReady,
+    requestedLimit,
+    runningSessionEntries.length,
+    summaries.length,
+  ]);
   /*
   const cancelProviderSession = React.useCallback(
     async (sessionId: string, agentId?: string | null) => {
@@ -895,7 +927,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   // Load conversations on mount
   React.useEffect(() => {
-    if (!includeRecentHistory || (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)) {
+    if (
+      !includeRecentHistory ||
+      isRemoteWorkspaceContext ||
+      (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)
+    ) {
       if (includeRecentHistory && isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady) {
         console.log('[RecentConversationsPanel] initial recents fetch skipped: auth not ready', {
           runtime: getRemoteRuntime(),
@@ -907,6 +943,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     fetchSummaries,
     includeRecentHistory,
+    isRemoteWorkspaceContext,
     isSharedRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
   ]);
@@ -940,31 +977,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     remoteWorkspaceAuthReady,
     remoteAuthApiKeyFilter,
     remoteAuthUserEmailFilter,
-  ]);
-
-  React.useEffect(() => {
-    if (!includeRecentHistory || !isSharedRemoteWorkspaceContext || remoteWorkspaceAuthReady) {
-      return;
-    }
-
-    const interval = window.setInterval(() => {
-      if (!isRemoteAccessAuthReady()) {
-        return;
-      }
-      console.log('[RecentConversationsPanel] remote auth became ready; fetching recents', {
-        runtime: getRemoteRuntime(),
-      });
-      void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0);
-    }, 500);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [
-    fetchSummaries,
-    includeRecentHistory,
-    isSharedRemoteWorkspaceContext,
-    remoteWorkspaceAuthReady,
   ]);
 
   // Fallback polling only when SSE is disconnected
@@ -1414,12 +1426,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [runHistoryScrollChecks]);
 
   React.useEffect(() => {
-    if (
-      showSearchResults ||
-      !hasMore ||
-      isLoadingMoreHistory ||
-      isSharedRemoteWorkspaceContext
-    ) {
+    if (showSearchResults || !hasMore || isLoadingMoreHistory || isSharedRemoteWorkspaceContext) {
       return;
     }
 

@@ -1,4 +1,5 @@
 import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
+import { isRemoteDevHostLocation } from './remote-route-paths';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 export interface RemoteRuntimeState {
@@ -57,9 +58,20 @@ const hasInjectedRemoteUserToken = (): boolean => {
   return false;
 };
 
-const derivePageBasePath = (
-  apiBasePath: string | null
-): string | null => {
+const readInjectedRemoteApiBasePath = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const runtimeApiBasePath = normalizeText((window as any).__REMOTE_RUNTIME__?.apiBasePath);
+  if (runtimeApiBasePath) {
+    return runtimeApiBasePath;
+  }
+
+  return normalizeText((window as any).__REMOTE_CHAT_API_BASE_PATH__);
+};
+
+const derivePageBasePath = (apiBasePath: string | null): string | null => {
   if (apiBasePath) {
     return apiBasePath.replace(/\/api$/, '');
   }
@@ -73,12 +85,17 @@ const inferRemoteApiBasePathFromLocation = (): string | null => {
     return null;
   }
   const pathname = window.location.pathname || '';
+  const injectedApiBasePath = readInjectedRemoteApiBasePath();
 
   if (
+    isRemoteDevHostLocation(window.location) ||
     isRemoteAccessPagePath(pathname) ||
     pathname.startsWith('/devices/') ||
     pathname.startsWith('/remote-access/')
   ) {
+    if (injectedApiBasePath) {
+      return injectedApiBasePath;
+    }
     return REMOTE_API_PREFIX;
   }
   return null;
@@ -91,6 +108,7 @@ const isRemoteRuntimeRoute = (): boolean => {
 
   const pathname = window.location.pathname || '';
   return (
+    isRemoteDevHostLocation(window.location) ||
     isRemoteAccessPagePath(pathname) ||
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
@@ -98,7 +116,9 @@ const isRemoteRuntimeRoute = (): boolean => {
   );
 };
 
-export const isRemoteRuntimeScoped = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean => {
+export const isRemoteRuntimeScoped = (
+  runtime: RemoteRuntimeState = getRemoteRuntime()
+): boolean => {
   if (!runtime.enabled) {
     return false;
   }
@@ -161,10 +181,7 @@ export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOp
     workspaceId: normalizeText(useRemoteScopeStore.getState().workspaceId),
     apiBasePath,
     pageBasePath,
-    authReady:
-      typeof options.authReady === 'boolean'
-        ? options.authReady
-        : deriveAuthReady(),
+    authReady: typeof options.authReady === 'boolean' ? options.authReady : deriveAuthReady(),
   };
   useRemoteScopeStore.getState().setRuntime({
     enabled: runtime.enabled,
@@ -176,4 +193,13 @@ export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOp
   if (apiBaseUrl) {
     (window as any).__API_BASE_URL__ = apiBaseUrl;
   }
+};
+
+export const clearRemoteRuntimeWindowState = (): void => {
+  useRemoteScopeStore.getState().setRuntime({
+    enabled: false,
+    apiBasePath: null,
+    pageBasePath: null,
+    authReady: false,
+  });
 };

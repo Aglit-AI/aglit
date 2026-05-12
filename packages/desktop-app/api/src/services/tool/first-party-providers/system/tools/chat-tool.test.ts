@@ -1528,6 +1528,29 @@ describe('ChatTool', () => {
       scheduleSpy.mockRestore();
     });
 
+    it('should not request focus by default for remote send_message executions', async () => {
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Hello from remote chat',
+          await_response: false,
+        } as any,
+        {
+          agentId: 'test-agent',
+          isRemoteSession: true,
+        } as ToolExecutionContext
+      );
+
+      expect(result.isError).toBe(false);
+      expect(result._meta?.focusRequested).toBe(false);
+
+      scheduleSpy.mockRestore();
+    });
+
     it('should fall back to system default provider when agent has no chat provider', async () => {
       mockAgentService.getAgent.mockResolvedValueOnce({
         ...mockAgentConfig,

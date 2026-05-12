@@ -225,7 +225,7 @@ env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
   env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
   `http://127.0.0.1:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}/api/models/v1`;
 
-const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') === '1';
+const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '1') !== '0';
 const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
 const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '1') !== '0';
 const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '1') !== '0';
@@ -249,10 +249,18 @@ if (enableWebAppWatch) {
 }
 
 if (enableWorkspaceWatchers) {
-  commands.splice(1, 0, 'pnpm run dev:aglit-packages');
+  commands.splice(
+    1,
+    0,
+    'pnpm --filter @aglit-ai/types run watch',
+    'pnpm --filter @aglit-ai/public-api-client run watch',
+    'pnpm --filter @aglit-ai/sdk run dev',
+    'pnpm --filter @aglit-ai/default-workspace run dev',
+    'pnpm run dev:aglit-packages'
+  );
 } else {
   console.log(
-    '[run-dev] Workspace package watchers disabled by default. Set AGLIT_DEV_WATCH_WORKSPACES=1 when editing workspace packages.'
+    '[run-dev] Workspace package watchers disabled. Set AGLIT_DEV_WATCH_WORKSPACES=1 to restore them.'
   );
 }
 

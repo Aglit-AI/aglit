@@ -18,6 +18,7 @@ import {
   getManagedResourcesSnapshot,
   isManagedTaskId,
 } from '../package/managed-aglit-pointer-service';
+import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -58,6 +59,11 @@ type ManagedTaskRuntimeState = {
 type EmailTriggerRuntimeState = {
   processedMessageIds: string[];
   updatedAt: string;
+};
+
+type ListTasksOptions = {
+  workspaceId?: string;
+  defaultWorkspaceId?: string;
 };
 
 type ResolvedEmailTriggerRuntimeState = {
@@ -684,39 +690,102 @@ export class TaskService {
     await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
   }
 
-  async listTasks(): Promise<Task[]> {
+  async listTasks(options?: ListTasksOptions): Promise<Task[]> {
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
+    const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
-    const tasks: Task[] = [];
+    const listedKeysAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const now = Date.now();
-
-    for (const key of keys) {
-      const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
-      if (task) {
-        if (isTaskExpired(task, now)) {
-          await this.deleteLocalTaskAndRuns(task.id);
-          continue;
+    const localTaskReads = await Promise.all(
+      keys.map(async key => {
+        const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
+        if (!task) {
+          return { task: null, expiredTaskId: null as string | null };
         }
-        tasks.push(task);
-      }
+        if (isTaskExpired(task, now)) {
+          return { task: null, expiredTaskId: task.id };
+        }
+        return { task, expiredTaskId: null as string | null };
+      })
+    );
+    const localTasksLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const expiredTaskIds = localTaskReads
+      .map(entry => entry.expiredTaskId)
+      .filter((taskId): taskId is string => typeof taskId === 'string' && taskId.length > 0);
+    if (expiredTaskIds.length > 0) {
+      await Promise.all(expiredTaskIds.map(taskId => this.deleteLocalTaskAndRuns(taskId)));
     }
+    const expiredTasksDeletedAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const tasks = localTaskReads
+      .map(entry => entry.task)
+      .filter((task): task is Task => task !== null);
+    const scopedLocalTasks = scopedWorkspaceId
+      ? tasks.filter(task =>
+          isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)
+        )
+      : tasks;
 
-    const dedupedSystemTasks = await this.pruneDuplicateSystemTasks(tasks);
+    const dedupedSystemTasks = await this.pruneDuplicateSystemTasks(scopedLocalTasks);
+    const dedupedSystemTasksAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managedTasks = snapshot.tasks.map(entry => entry.task);
+    const snapshotLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const scopedManagedEntries = scopedWorkspaceId
+      ? snapshot.tasks.filter(entry =>
+          isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
+        )
+      : snapshot.tasks;
+    const managedTasks = scopedManagedEntries.map(entry => entry.task);
     const retainedLocalTasks = await this.pruneLegacyImportedTaskCopies(
       dedupedSystemTasks,
       managedTasks
     );
+    const retainedLocalTasksAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
     const byId = new Map<string, Task>();
     retainedLocalTasks.forEach(task => byId.set(task.id, task));
-    for (const entry of snapshot.tasks) {
-      // Pointer-managed resources are the source-of-truth; prefer them over legacy copied locals.
-      const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
-      byId.set(entry.task.id, this.applyManagedTaskRuntimeState(entry.task, runtimeState));
+    const managedTasksWithRuntime = await Promise.all(
+      scopedManagedEntries.map(async entry => {
+        const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
+        return this.applyManagedTaskRuntimeState(entry.task, runtimeState);
+      })
+    );
+    const managedRuntimeLoadedAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+    for (const task of managedTasksWithRuntime) {
+      byId.set(task.id, task);
     }
 
     const deduped = this.dedupeImportedTasks(Array.from(byId.values()));
-    await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
+    const dedupedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!scopedWorkspaceId) {
+      await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
+    }
+    const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('[TaskService] listTasks:timing', {
+        scopedWorkspaceId: scopedWorkspaceId ?? null,
+        keyCount: keys.length,
+        localTaskCount: tasks.length,
+        scopedLocalTaskCount: scopedLocalTasks.length,
+        expiredTaskCount: expiredTaskIds.length,
+        managedTaskCount: snapshot.tasks.length,
+        scopedManagedTaskCount: scopedManagedEntries.length,
+        finalTaskCount: deduped.length,
+        totalMs: Math.round(completedAt - startedAt),
+        listKeysMs: Math.round(listedKeysAt - startedAt),
+        localReadsMs: Math.round(localTasksLoadedAt - listedKeysAt),
+        expiredDeletesMs: Math.round(expiredTasksDeletedAt - localTasksLoadedAt),
+        systemDedupMs: Math.round(dedupedSystemTasksAt - expiredTasksDeletedAt),
+        snapshotMs: Math.round(snapshotLoadedAt - dedupedSystemTasksAt),
+        localPruneMs: Math.round(retainedLocalTasksAt - snapshotLoadedAt),
+        managedRuntimeMs: Math.round(managedRuntimeLoadedAt - retainedLocalTasksAt),
+        finalDedupMs: Math.round(dedupedAt - managedRuntimeLoadedAt),
+        orphanRuntimePruneMs: Math.round(completedAt - dedupedAt),
+      });
+    }
     return this.sortTasks(deduped);
   }
 

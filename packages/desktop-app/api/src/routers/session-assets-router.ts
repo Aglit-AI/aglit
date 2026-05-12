@@ -656,6 +656,23 @@ const candidateAgentsForSession = (
   return candidates;
 };
 
+const discoverAllAgentIds = (storageManager: FileStorageManager): string[] => {
+  try {
+    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+    if (!fs.existsSync(agentsRoot)) {
+      return [];
+    }
+    return fs
+      .readdirSync(agentsRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
+      .map(entry => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+  } catch (error) {
+    console.warn('⚠️ [SessionAssetsRouter] Failed to discover agent ids:', error);
+    return [];
+  }
+};
+
 const snapshotMergeKey = (snapshot: LiveStreamSnapshot, fallbackStreamId: string): string => {
   if (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0) {
     return `stream:${snapshot.streamId.trim()}`;
@@ -673,11 +690,14 @@ const loadMergedLiveStreamState = (
   liveStreamStateService?: StreamStateRepository
 ): Record<string, LiveStreamSnapshot> | null => {
   const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
+  const inMemoryCandidates = Array.from(
+    new Set([requestedAgentId.trim(), ...discoverAllAgentIds(storageManager)])
+  );
   const merged = new Map<string, LiveStreamSnapshot>();
   let foundAny = false;
 
   if (liveStreamStateService) {
-    for (const agentId of candidates) {
+    for (const agentId of inMemoryCandidates) {
       const snapshots = liveStreamStateService.loadStateWithFrames(agentId, sessionId);
       if (!snapshots || typeof snapshots !== 'object' || Object.keys(snapshots).length === 0) {
         continue;
@@ -800,6 +820,13 @@ export function createSessionAssetsRouter(
           res.setHeader('Cache-Control', 'no-store');
           return res.json(mergedState);
         }
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Retry-After', '1');
+        return res.status(202).json({
+          status: 'processing',
+          message: 'Live stream state is still being prepared',
+          retryDelayMs: 250,
+        });
       }
 
       const isHostFile = isHostFileRequest(relativeSegments);

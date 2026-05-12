@@ -92,6 +92,8 @@ interface TokenVerificationCacheEntry {
 const tokenVerificationCache = new Map<string, TokenVerificationCacheEntry>();
 const TOKEN_CACHE_TTL_MS = 60 * 1000; // 1 minute cache to limit Google tokeninfo usage
 
+const timingMs = (startedAt: number): number => Date.now() - startedAt;
+
 const REMOTE_USER_EMAIL_HEADERS = [
   'cf-access-authenticated-user-email',
   'x-cloudflare-oauth-email',
@@ -823,6 +825,7 @@ export function clearAllAgentConfigCache(): void {
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
+    const middlewareStartedAt = Date.now();
     const requireApiKey = false;
     const allowNoApiKey = true;
     const allowBearerToken = true;
@@ -852,8 +855,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             req.baseUrl.startsWith('/api/'))));
     const isRemoteAuthBootstrapRoute =
       mode === 'remote' && isRemoteAccessAuthPath(normalizedSecurityPath);
-    const isRemoteShellBootstrapRoute =
-      mode === 'remote' && !isRemoteAccessApiScope;
+    const isRemoteShellBootstrapRoute = mode === 'remote' && !isRemoteAccessApiScope;
     const allowRemoteBootstrapWithoutAuth =
       mode === 'remote' &&
       (isRemoteAuthBootstrapRoute || isRemoteDeviceShellRequest || isRemoteShellBootstrapRoute);
@@ -1378,6 +1380,15 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
           let authenticatedViaOAuth = false;
           let authenticatedViaDevice = false;
+          let remoteAuthPath:
+            | 'workspace-session'
+            | 'public-session-owner'
+            | 'worker-email-signature'
+            | 'google-oauth'
+            | 'google-oauth-fallback-remote-session'
+            | 'device-signature'
+            | 'remote-session'
+            | null = null;
           const trustedWorkspaceEmail = getTrustedWorkspaceEmailSessionIdentity({
             mode,
             publicChatSession,
@@ -1393,6 +1404,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             (req.headers as Record<string, unknown>)[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] =
               trustedWorkspaceEmail;
             authenticatedViaOAuth = true;
+            remoteAuthPath = 'workspace-session';
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Trusting workspace email session for ${trustedWorkspaceEmail}`
             );
@@ -1419,6 +1431,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               (req.headers as Record<string, unknown>)[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] =
                 remoteUserEmail;
               authenticatedViaOAuth = true;
+              remoteAuthPath = 'public-session-owner';
               console.log(
                 `✅ [RemoteAccessSec] [${requestId}] Trusting public chat session owner token for ${remoteUserEmail}`
               );
@@ -1429,7 +1442,18 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           // when we have not already authenticated the request via a trusted
           // workspace-scoped email session.
           if (!authenticatedViaOAuth && remoteUserEmail.length > 0) {
-            const workerIdentityVerification = verifyRemoteWorkerEmailIdentity(req, remoteUserEmail);
+            const workerIdentityStartedAt = Date.now();
+            const workerIdentityVerification = verifyRemoteWorkerEmailIdentity(
+              req,
+              remoteUserEmail
+            );
+            console.log(`⏱️ [RemoteAccessSec] [${requestId}] Worker email verification`, {
+              ms: timingMs(workerIdentityStartedAt),
+              ok: workerIdentityVerification.ok,
+              code: workerIdentityVerification.ok ? null : workerIdentityVerification.code,
+              method: req.method,
+              path: normalizedSecurityPath,
+            });
             if (!workerIdentityVerification.ok) {
               const status =
                 workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
@@ -1449,14 +1473,24 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             };
             (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
             authenticatedViaOAuth = true;
+            remoteAuthPath = 'worker-email-signature';
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker email auth for ${remoteUserEmail}`
             );
           } else if (token) {
+            const googleVerifyStartedAt = Date.now();
             const verifiedUser = preverifiedRemoteUser ?? (await verifyGoogleAccessToken(token));
+            console.log(`⏱️ [RemoteAccessSec] [${requestId}] Google token verification`, {
+              ms: timingMs(googleVerifyStartedAt),
+              hitPreverifiedUser: Boolean(preverifiedRemoteUser),
+              ok: Boolean(verifiedUser),
+              method: req.method,
+              path: normalizedSecurityPath,
+            });
             if (!verifiedUser) {
               // OAuth token is invalid/expired - fall back to remote session token if available
               if (remoteSessionToken) {
+                remoteAuthPath = 'google-oauth-fallback-remote-session';
                 console.log(
                   `🔄 [RemoteAccessSec] [${requestId}] OAuth token expired, falling back to remote session token for agent: ${agentId}`
                 );
@@ -1490,6 +1524,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               req.remoteUserAccessToken = token;
               (req.headers as Record<string, unknown>)['x-aglit-user-email'] = verifiedUser.email;
               authenticatedViaOAuth = true;
+              remoteAuthPath = 'google-oauth';
 
               // Remove sensitive token header before downstream handlers
               const mutableHeaders = req.headers as Record<string, unknown>;
@@ -1514,6 +1549,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
 
             let signatureMatch;
+            const deviceSignatureStartedAt = Date.now();
             if (signatureInfo.source === 'header') {
               signatureMatch = await remoteSessionService.findSessionBySignature({
                 userEmail: remoteUserEmail,
@@ -1552,6 +1588,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               path: signatureInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path,
               matched: Boolean(signatureMatch.session),
               reason: signatureMatch.reason ?? null,
+              ms: timingMs(deviceSignatureStartedAt),
             });
 
             if (!signatureMatch.session) {
@@ -1566,6 +1603,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
 
             authenticatedViaDevice = true;
+            remoteAuthPath = 'device-signature';
             req.remoteUser = { email: remoteUserEmail };
             req.remoteSession = signatureMatch.session;
           }
@@ -1573,6 +1611,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (!authenticatedViaOAuth && remoteSessionToken) {
             // Allow established remote session (issued by desktop) without Google verification
             req.remoteUser = { email: remoteUserEmail };
+            remoteAuthPath = remoteAuthPath ?? 'remote-session';
           } else if (!authenticatedViaOAuth && !remoteSessionToken && !authenticatedViaDevice) {
             console.warn(
               `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`,
@@ -1591,6 +1630,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               code: 'REMOTE_USER_REQUIRED',
             });
           }
+
+          console.log(`⏱️ [RemoteAccessSec] [${requestId}] Remote user auth summary`, {
+            method: req.method,
+            path: normalizedSecurityPath,
+            remoteAuthPath,
+            authenticatedViaOAuth,
+            authenticatedViaDevice,
+            hasRemoteSessionToken: Boolean(remoteSessionToken),
+            totalMiddlewareMs: timingMs(middlewareStartedAt),
+          });
         }
       } else if (requireRemoteUser) {
         console.warn(

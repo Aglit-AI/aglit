@@ -221,11 +221,22 @@ export default defineConfig(async ({ mode, command }) => {
           changeOrigin: true,
           secure: false,
         },
+        '/remote-access/user/api': withOriginalHostHeaders({
+          target: localPublicApiTarget,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        }),
         '/remote-access/api': withOriginalHostHeaders({
           target: localPublicApiTarget,
           changeOrigin: true,
           secure: false,
           ws: true,
+        }),
+        '/remote-access/assets': withOriginalHostHeaders({
+          target: localPublicApiTarget,
+          changeOrigin: true,
+          secure: false,
         }),
         '/remote-desktop-host': {
           target: `http://${loopbackHost}:${remoteAccessServerPort}`,
@@ -314,7 +325,7 @@ export default defineConfig(async ({ mode, command }) => {
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url'],
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query'],
       // Exclude workspace packages from pre-bundling to enable HMR
       exclude: [
         'electron',
@@ -324,11 +335,12 @@ export default defineConfig(async ({ mode, command }) => {
         'micromark-util-symbol',
       ],
       // Enable dependency pre-bundling for faster dev startup
+      force: true,
       esbuildOptions: {
         target: 'esnext',
       },
     },
     // Enable better caching for faster rebuilds
-    cacheDir: 'node_modules/.vite',
+    cacheDir: 'node_modules/.vite-desktop',
   };
 });

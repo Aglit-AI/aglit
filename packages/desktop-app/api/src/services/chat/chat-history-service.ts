@@ -2065,7 +2065,10 @@ export class ChatHistoryService {
       const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
       const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
         liveStreamSnapshots,
-        sessionPath
+        sessionPath,
+        {
+          allowToolUseFallback: false,
+        }
       );
       if (
         RECENT_CHAT_HISTORY_DEBUG &&
@@ -3191,7 +3194,8 @@ ${toolsList}
 
   private async resolveRecentPreviewFramePath(
     liveStreamSnapshots: Record<string, LiveStream>,
-    sessionPath: string
+    sessionPath: string,
+    options?: { allowToolUseFallback?: boolean }
   ): Promise<string | undefined> {
     const streams = Object.values(liveStreamSnapshots);
     for (let index = streams.length - 1; index >= 0; index -= 1) {
@@ -3203,6 +3207,9 @@ ${toolsList}
       if (validatedFramePath) {
         return validatedFramePath;
       }
+    }
+    if (options?.allowToolUseFallback === false) {
+      return undefined;
     }
     return await this.resolveRecentPreviewFramePathFromToolUse(sessionPath);
   }

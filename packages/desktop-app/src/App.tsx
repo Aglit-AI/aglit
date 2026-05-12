@@ -8,15 +8,16 @@ import {
   ROOT_AGENT_AVATAR_ID,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
-  isBrowserHostedAppHostname,
   type TranslationKey,
+  isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
-import { Copy, Eye } from 'lucide-react';
+import { Copy, Eye, Loader2 } from 'lucide-react';
 
 import type { ScreenOverlayState } from '../shared/screen-overlay';
 // Load debug tools
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
+import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
@@ -25,15 +26,16 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { preloadVRM } from './components/chat/voice';
+import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
-import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
 import { isElectronDesktopContext } from './config/app-execution-context';
 import {
+  clearRemoteRuntimeWindowState,
   getRemoteRuntime,
   hasRemoteWorkspaceContext,
   isRemoteRuntimeScoped,
@@ -43,6 +45,7 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
+import { RemoteMobileAppDownloadHint, useRemoteAppBootstrap } from './hooks/useRemoteAppBootstrap';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -53,6 +56,7 @@ import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteDesktopPage } from './pages/RemoteDesktopPage';
 import { RemoteTerminalPage } from './pages/RemoteTerminalPage';
+import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
@@ -68,11 +72,11 @@ import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { WidgetsPage } from './pages/widgets/WidgetsPage';
 import { useAgentStore } from './stores/agentStore';
-import { useRemoteScopeStore } from './stores/remoteScopeStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useRemoteRouteStore } from './stores/remoteRouteStore';
+import { useRemoteScopeStore } from './stores/remoteScopeStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
@@ -249,6 +253,7 @@ const canAccessView = (
 
 interface AppProps {
   remoteScoped?: boolean;
+  showShell?: boolean;
   initialView?: View;
   remoteAuthenticated?: boolean;
   remoteAuthResolved?: boolean;
@@ -262,6 +267,90 @@ interface AppProps {
   remoteHeaderSelectedDeviceId?: string | null;
   onSelectRemoteHeaderDevice?: ((deviceId: string) => void) | null;
   onSelectRemoteHeaderWorkspace?: ((workspaceId: string) => void) | null;
+}
+
+export default function App(props: AppProps = {}) {
+  if (props.remoteScoped) {
+    return <RemoteScopedApp {...props} />;
+  }
+  return <AppShell {...props} />;
+}
+
+function RemoteScopedApp(props: AppProps) {
+  const { t } = useTypedTranslation();
+  const remote = useRemoteAppBootstrap();
+
+  if (remote.status === 'needs_2fa') {
+    return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
+  }
+
+  if (remote.status === 'error') {
+    return (
+      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-slate-950 px-6 text-slate-100">
+        {remote.shouldShowMobileAppHint ? (
+          <RemoteMobileAppDownloadHint
+            bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+            downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+            downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+            orLabel={t('home.anywhereAccess.or')}
+            onDownloadClick={remote.onDownloadClick}
+          />
+        ) : null}
+        <div className="max-w-md rounded-xl border border-slate-700/70 bg-slate-900/80 p-6">
+          <h2 className="text-lg font-semibold">Error</h2>
+          <p className="mt-2 text-sm text-slate-300">{remote.error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (remote.status !== 'authenticated') {
+    return (
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+        {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
+          <RemoteMobileAppDownloadHint
+            bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+            downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+            downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+            orLabel={t('home.anywhereAccess.or')}
+            onDownloadClick={remote.onDownloadClick}
+          />
+        ) : null}
+        {remote.showLoginDialog ? (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-[6px]">
+            <CompanyEmailLoginDialog
+              isOpen={remote.showLoginDialog}
+              onSuccess={remote.onLoginSuccess}
+            />
+          </div>
+        ) : null}
+        <div className="flex flex-1 items-center justify-center">
+          <div className="flex flex-col items-center gap-3 text-slate-300">
+            <Loader2 className="h-7 w-7 animate-spin text-blue-400" />
+            <p className="text-sm">Loading...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <AppShell
+      {...props}
+      remoteScoped={true}
+      showShell={remote.showShell}
+      initialView={remote.initialView}
+      remoteAuthenticated={remote.remoteAuthenticated}
+      remoteAuthResolved={remote.remoteAuthResolved}
+      remoteAccountLabel={remote.remoteAccountLabel}
+      remoteAccountSecondaryLabel={remote.remoteAccountSecondaryLabel}
+      onRemoteAccountLogout={remote.onRemoteAccountLogout}
+      remoteHeaderDevices={remote.remoteHeaderDevices}
+      remoteHeaderSelectedDeviceId={remote.remoteHeaderSelectedDeviceId}
+      onSelectRemoteHeaderDevice={remote.onSelectRemoteHeaderDevice}
+      onSelectRemoteHeaderWorkspace={remote.onSelectRemoteHeaderWorkspace}
+    />
+  );
 }
 
 const detectMobileEmbeddedRemote = (): boolean => {
@@ -280,8 +369,9 @@ const detectMobileEmbeddedRemote = (): boolean => {
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
-export default function App({
+function AppShell({
   remoteScoped = false,
+  showShell = true,
   initialView,
   remoteAuthenticated = false,
   remoteAuthResolved = false,
@@ -297,8 +387,15 @@ export default function App({
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
+  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
-  const { selectedWorkspace: shellWorkspace } = useWorkspace();
+  const shellForcedReferenceId = remoteScoped
+    ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
+    : null;
+  const { selectedWorkspace: shellWorkspace } = useWorkspace({
+    forcedReferenceId: shellForcedReferenceId,
+  });
   const shellWorkspaceThemeStyle = useWorkspaceThemeStyle(shellWorkspace);
   const shellWorkspaceBranding = useWorkspaceBranding(shellWorkspace);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -316,6 +413,9 @@ export default function App({
   const initialRemoteViewAppliedRef = useRef(false);
   const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
 
+  const effectiveView = remoteScoped ? remoteRouteView : currentView;
+  const showSharedShell = showShell && !isMobileEmbeddedRemote;
+
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
     const platform = (window as any).electronAPI?.platform;
@@ -323,6 +423,15 @@ export default function App({
       document.documentElement.classList.add(`platform-${platform}`);
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (!remoteScoped && !isRemoteRuntimeScoped()) {
+      clearRemoteRuntimeWindowState();
+    }
+  }, [remoteScoped]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -552,7 +661,6 @@ export default function App({
   const shouldShowBrowserLoginDialog =
     isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
-  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&
     Boolean(
@@ -563,10 +671,9 @@ export default function App({
     typeof window !== 'undefined' &&
     Boolean(
       isRemoteRuntimeScoped(remoteRuntime ?? undefined) &&
-      !hasRemoteWorkspaceContext(remoteRuntime ?? undefined) &&
-      remoteScopeDeviceId
+      !hasRemoteWorkspaceContext(remoteRuntime ?? undefined)
     );
-  const isRemoteRuntimeSurface = isWorkspaceRemoteContext || isPublicRemoteContext;
+  const isRemoteRuntimeSurface = remoteScoped || isWorkspaceRemoteContext || isPublicRemoteContext;
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
   const interactiveLearningEnabled = providerSettingsStore(
@@ -603,8 +710,6 @@ export default function App({
       setCurrentView(initialView);
     }
   }, [currentView, initialView, remoteScoped, setCurrentView]);
-
-  const effectiveView = remoteScoped ? remoteRouteView : currentView;
 
   useEffect(() => {
     if (remoteScoped) {
@@ -2666,14 +2771,14 @@ export default function App({
 
         <div
           className={`relative z-10 flex h-full w-full ${
-            isMobileEmbeddedRemote
+            !showSharedShell
               ? 'gap-0 p-0'
               : sidebarCollapsed
                 ? 'gap-1.5 py-6 pl-1.5 pr-2 sm:pr-3 lg:py-8 lg:pr-4'
                 : 'gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8'
           }`}
         >
-          {!isMobileEmbeddedRemote ? (
+          {showSharedShell ? (
             <Sidebar
               onNavigate={handleSidebarClick}
               currentView={effectiveView}

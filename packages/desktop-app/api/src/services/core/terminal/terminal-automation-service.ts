@@ -982,7 +982,9 @@ export class TerminalService {
     }
 
     return {
-      shellArgs: shellArgs.map(arg => (arg === 'bashrc' ? path.join(bootstrapRoot, 'bashrc') : arg)),
+      shellArgs: shellArgs.map(arg =>
+        arg === 'bashrc' ? path.join(bootstrapRoot, 'bashrc') : arg
+      ),
       envOverrides: {},
     };
   }
@@ -1016,6 +1018,7 @@ export class TerminalService {
     options: TerminalSecurityOptions,
     agentId?: string
   ): Promise<TerminalSession> {
+    const getOrCreateStartMs = Date.now();
     const normalizedAgentId = agentId?.trim();
     if (!normalizedAgentId) {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
@@ -1298,14 +1301,28 @@ export class TerminalService {
       this.sessions.set(windowId, session);
       this.registerTerminalForSession(session, sessionId);
 
+      const restoreBacklogStartMs = Date.now();
       await this.restorePersistedBacklog(session);
+      const restoreBacklogDurationMs = Date.now() - restoreBacklogStartMs;
+      const restoreCommandHistoryStartMs = Date.now();
       await this.restoreCommandHistory(session);
+      const restoreCommandHistoryDurationMs = Date.now() - restoreCommandHistoryStartMs;
+      const restoreEventHistoryStartMs = Date.now();
       await this.restoreEventHistory(session);
+      const restoreEventHistoryDurationMs = Date.now() - restoreEventHistoryStartMs;
 
       // Initialize PTY for unrestricted sessions (headless streaming backend)
       if (session.executionMode === 'unrestricted') {
         try {
+          const ensurePtyStartMs = Date.now();
           this.ensurePty(session, options);
+          console.log('⏱️ [TerminalService] ensurePty complete', {
+            sessionId,
+            windowId,
+            durationMs: Date.now() - ensurePtyStartMs,
+            executionMode: session.executionMode,
+            shell: session.shell,
+          });
         } catch (ptyError) {
           console.warn(
             `⚠️ [TerminalService] Failed to initialize PTY for session ${sessionId}:`,
@@ -1432,6 +1449,18 @@ export class TerminalService {
         // console.log(
         //   `✅ [TerminalService] All async session operations completed for: ${sessionId}`
         // );
+      });
+
+      console.log('⏱️ [TerminalService] getOrCreateSession complete', {
+        sessionId,
+        windowId,
+        totalDurationMs: Date.now() - getOrCreateStartMs,
+        restoreBacklogDurationMs,
+        restoreCommandHistoryDurationMs,
+        restoreEventHistoryDurationMs,
+        executionMode: session.executionMode,
+        shell: session.shell,
+        workingDirectory: session.workingDirectory,
       });
 
       // console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
@@ -3260,7 +3289,13 @@ This README is generated once per session and provides guidance for analyzing te
 
     let ptyModule: NodePtyModule;
     try {
+      const loadNodePtyStartMs = Date.now();
       ptyModule = loadNodePty();
+      console.log('⏱️ [TerminalService] loadNodePty complete', {
+        sessionId: session.sessionId,
+        windowId: session.windowId,
+        durationMs: Date.now() - loadNodePtyStartMs,
+      });
     } catch (error) {
       console.warn(
         `⚠️ [TerminalService] PTY unavailable for session ${session.sessionId}:`,
@@ -3315,12 +3350,22 @@ This README is generated once per session and provides guidance for analyzing te
       }
 
       try {
+        const spawnStartMs = Date.now();
         const pty = ptyModule.spawn(shellBinary, initialArgs, {
           name: 'xterm-256color',
           cols: 120,
           rows: 32,
           cwd: session.workingDirectory,
           env: bootstrap ? { ...env, ...bootstrap.envOverrides } : env,
+        });
+        console.log('⏱️ [TerminalService] pty spawn complete', {
+          sessionId: session.sessionId,
+          windowId: session.windowId,
+          shellBinary,
+          durationMs: Date.now() - spawnStartMs,
+          usedBootstrap: Boolean(bootstrap),
+          hasShellArgs,
+          hasAutoRunCommand: Boolean(options?.autoRunCommand),
         });
         session.shell = shellBinary;
         return this.attachPtyToSession(session, pty);

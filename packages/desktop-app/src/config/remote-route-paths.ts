@@ -7,6 +7,27 @@ import {
 
 export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
 
+const DEFAULT_REMOTE_DEV_PORT = '8788';
+
+const readConfiguredRemoteDevPort = (): string => {
+  const configuredPort =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.VITE_SUBDOMAIN_PROXY_PORT === 'string'
+      ? import.meta.env.VITE_SUBDOMAIN_PROXY_PORT.trim()
+      : '';
+  return configuredPort || DEFAULT_REMOTE_DEV_PORT;
+};
+
+const isLoopbackLikeHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized.endsWith('.localhost')
+  );
+};
+
 export type RemoteRoutePage = RemoteBrowserRoutePage;
 export type RemoteRouteMatch = {
   matched: boolean;
@@ -23,6 +44,15 @@ const decodeRouteParam = (value: string | undefined): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizeWorkspaceRouteParam = (value: string | undefined): string | null => {
+  const trimmed = decodeRouteParam(value);
+  if (!trimmed) {
+    return null;
+  }
+  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
+  return localReferenceMatch?.[1]?.trim() || trimmed;
 };
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
@@ -42,12 +72,30 @@ export const extractRemoteDeviceRouteParams = (
 
   return {
     deviceId,
-    workspaceId: decodeRouteParam(params?.workspaceId),
+    workspaceId: normalizeWorkspaceRouteParam(params?.workspaceId),
   };
 };
 
 export const isRemoteBrowserRoutePath = (pathname: string): boolean =>
   Boolean(extractRemoteDeviceRouteParams(pathname));
+
+export const isRemoteDevHostLocation = (
+  locationLike:
+    | Pick<Location, 'hostname' | 'port'>
+    | {
+        hostname?: string | null;
+        port?: string | null;
+      }
+    | null
+    | undefined
+): boolean => {
+  if (!locationLike) {
+    return false;
+  }
+  const hostname = typeof locationLike.hostname === 'string' ? locationLike.hostname : '';
+  const port = typeof locationLike.port === 'string' ? locationLike.port : '';
+  return isLoopbackLikeHostname(hostname) && port === readConfiguredRemoteDevPort();
+};
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
@@ -79,6 +127,6 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
     page: route.page,
     sessionId: decodeRouteParam(params.sessionId),
     deviceId: decodeRouteParam(params.deviceId),
-    workspaceId: decodeRouteParam(params.workspaceId),
+    workspaceId: normalizeWorkspaceRouteParam(params.workspaceId),
   };
 };

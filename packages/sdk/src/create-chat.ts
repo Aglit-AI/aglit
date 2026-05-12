@@ -51,6 +51,7 @@ export async function createChat(params: CreateChatInput): Promise<{
     request: {
       jsonrpc: '2.0',
       id: requestId,
+      method: 'tools/call',
       params: {
         name: 'p1_system_chat',
         arguments: {

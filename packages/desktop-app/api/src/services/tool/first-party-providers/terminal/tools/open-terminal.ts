@@ -44,6 +44,7 @@ export class OpenTerminalTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      const toolStartMs = Date.now();
       this.validateArgs(args);
 
       console.log(`🚀 [OpenTerminalTool] Creating terminal session with args:`, args);
@@ -224,23 +225,37 @@ export class OpenTerminalTool {
         );
       }
 
+      const getOrCreateStartMs = Date.now();
       const session = await terminalService.getOrCreateSession(
         sessionId,
         securityOptions,
         context?.agentId
       );
+      console.log('⏱️ [OpenTerminalTool] getOrCreateSession complete', {
+        sessionId,
+        windowId: session.windowId,
+        durationMs: Date.now() - getOrCreateStartMs,
+      });
 
       // Wait for terminal to be fully active before returning (fixes race condition)
       const maxWaitMs = 3000; // Wait up to 3 seconds
       const startWait = Date.now();
+      let readyDetected = false;
       while (Date.now() - startWait < maxWaitMs) {
         if (terminalService.hasLiveSession(session.windowId)) {
           console.log(`✅ [OpenTerminalTool] Terminal ${session.windowId} is active and ready`);
+          readyDetected = true;
           break;
         }
         // Wait 100ms before checking again
         await new Promise(resolve => setTimeout(resolve, 100));
       }
+      console.log('⏱️ [OpenTerminalTool] readiness wait complete', {
+        sessionId,
+        windowId: session.windowId,
+        durationMs: Date.now() - startWait,
+        readyDetected,
+      });
 
       // Final check after wait loop
       if (!terminalService.hasLiveSession(session.windowId)) {
@@ -252,7 +267,13 @@ export class OpenTerminalTool {
       // Flush terminal session backlog to ensure persistence after terminal creation
       const terminalSession = terminalService.getSession(session.windowId);
       if (terminalSession) {
+        const flushStartMs = Date.now();
         await terminalService.flushSessionBacklog(terminalSession);
+        console.log('⏱️ [OpenTerminalTool] flushSessionBacklog complete', {
+          sessionId,
+          windowId: session.windowId,
+          durationMs: Date.now() - flushStartMs,
+        });
       }
 
       const availableApps = ['terminal', 'iterm2', 'system'];
@@ -314,12 +335,19 @@ Available terminal apps on this system: ${availableApps.join(', ')}
         context?.agentId
       );
 
+      const annotateStartMs = Date.now();
       await annotateTerminalToolResult({
         agentId: context?.agentId ?? session.agentId,
         sessionId: session.sessionId,
         windowId: session.windowId,
         toolResult: augmentedResult,
         loggerPrefix: 'OpenTerminalTool',
+      });
+      console.log('⏱️ [OpenTerminalTool] annotateTerminalToolResult complete', {
+        sessionId,
+        windowId: session.windowId,
+        durationMs: Date.now() - annotateStartMs,
+        totalDurationMs: Date.now() - toolStartMs,
       });
 
       return augmentedResult;

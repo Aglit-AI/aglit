@@ -3101,19 +3101,35 @@ async function loadReferenceForRequest(
   workspaceId: string,
   filters?: RequestedReferenceFilters | null
 ): Promise<PackageReferenceRecord | null> {
+  const requestedWorkspaceId = workspaceId.trim();
   let existing = await storageManager.get<PackageReferenceRecord>(
     PACKAGE_TRACKING_DATABASE,
-    `${REFERENCE_KEY_PREFIX}${workspaceId}`
+    `${REFERENCE_KEY_PREFIX}${requestedWorkspaceId}`
   );
   if (!existing) {
-    const references = await listReferences(storageManager, {
-      includeInternal: true,
-      requestedFilters: filters ?? undefined,
-    });
-    existing =
-      references.find(
-        reference => typeof reference.id === 'string' && reference.id.trim() === workspaceId.trim()
-      ) ?? null;
+    const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+    for (const key of keys) {
+      const candidate = await storageManager.get<PackageReferenceRecord>(
+        PACKAGE_TRACKING_DATABASE,
+        key
+      );
+      if (!candidate) {
+        continue;
+      }
+      if (candidate.id.trim() === requestedWorkspaceId) {
+        existing = candidate;
+        break;
+      }
+      const context = await loadPackageContextFromReference(storageManager, candidate);
+      if (!context) {
+        continue;
+      }
+      const resolvedWorkspaceId = resolvePinnedWorkspaceIdFromManifest(context.manifest);
+      if (resolvedWorkspaceId && resolvedWorkspaceId.trim() === requestedWorkspaceId) {
+        existing = candidate;
+        break;
+      }
+    }
   }
   if (!existing) {
     return null;
@@ -4233,9 +4249,6 @@ async function listReferences(
   const baseRecords = records.filter((record): record is PackageReferenceRecord => !!record);
   const normalizedWithManifest = await Promise.all(
     baseRecords.map(async record => {
-      if (record.sourceType !== 'local_path' && record.sourceType !== 'package') {
-        return record;
-      }
       const context = await loadPackageContextFromReference(storageManager, record);
       if (!context) {
         return record;
@@ -6351,22 +6364,22 @@ export function createPackageResourcesRouter(
         getManagedResourcesSnapshot(storageManager, { bustCache: true }),
       ]);
       const taskItems = snapshot.tasks.map(entry => {
-          const task = entry.task;
-          const taskRecord = task as unknown as Record<string, unknown>;
-          const preview = extractTaskPreviewMetadata(taskRecord);
-          const imageUrl = resolveTaskRailImageUrl(taskRecord);
-          const taskName =
-            preview.title || (typeof task.name === 'string' && task.name.trim().length > 0)
-              ? preview.title || task.name.trim()
-              : 'Untitled Task';
-          return {
-            id: task.id,
-            title: taskName,
-            description: preview.description,
-            ...(imageUrl ? { imageUrl } : {}),
-            isPersonalized: taskRecord.source === 'personalization',
-          };
-        });
+        const task = entry.task;
+        const taskRecord = task as unknown as Record<string, unknown>;
+        const preview = extractTaskPreviewMetadata(taskRecord);
+        const imageUrl = resolveTaskRailImageUrl(taskRecord);
+        const taskName =
+          preview.title || (typeof task.name === 'string' && task.name.trim().length > 0)
+            ? preview.title || task.name.trim()
+            : 'Untitled Task';
+        return {
+          id: task.id,
+          title: taskName,
+          description: preview.description,
+          ...(imageUrl ? { imageUrl } : {}),
+          isPersonalized: taskRecord.source === 'personalization',
+        };
+      });
 
       res.json({
         success: true,

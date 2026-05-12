@@ -359,21 +359,21 @@ export const buildManagedSourceStableKey = (
   return stableResourceId || null;
 };
 
-export const isWorkspaceDefault = (workspace: Pick<AglitWorkspace, 'kind'>): boolean =>
-  workspace.kind === 'default';
+export const isWorkspaceDefault = (workspace: Pick<AglitWorkspace, 'id'>): boolean =>
+  workspace.id === 'default';
 
 export const matchesWorkspace = (
   source: ManagedSource | null | undefined,
   workspace: AglitWorkspace
 ): boolean => {
   if (!source) {
-    return workspace.kind === 'default';
+    return workspace.id === 'default';
   }
-  if (workspace.kind === 'default') {
+  if (workspace.id === 'default') {
     return false;
   }
   const sourceReferenceId = source.workspaceId?.trim().toLowerCase();
-  const workspaceReferenceId = workspace.workspaceId?.trim().toLowerCase();
+  const workspaceReferenceId = workspace.id?.trim().toLowerCase();
   if (sourceReferenceId && workspaceReferenceId && sourceReferenceId === workspaceReferenceId) {
     return true;
   }
@@ -446,9 +446,9 @@ export const findManagedAgentByIdentity = (
 };
 
 const buildExpectedWorkspaceAgentOriginalIds = (
-  workspace: Pick<AglitWorkspace, 'kind' | 'slug' | 'primaryAssistantAgentId'>
+  workspace: Pick<AglitWorkspace, 'id' | 'slug' | 'primaryAssistantAgentId'>
 ): string[] => {
-  if (workspace.kind !== 'reference') {
+  if (workspace.id === 'default') {
     return [];
   }
 

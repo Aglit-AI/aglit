@@ -226,7 +226,16 @@ export class RemoteSessionService {
         !!validatedSigningKey &&
         !!session.signingPublicKey &&
         session.signingPublicKey === validatedSigningKey;
+      const sameEncryptionIdentity = session.encryptionPublicKey === context.encryptionPublicKey;
       if (!sameDeviceFingerprint && !sameSigningIdentity) {
+        continue;
+      }
+      if (sameDeviceFingerprint && sameEncryptionIdentity) {
+        console.log('[RemoteSessionService] Preserving prior session for same device identity', {
+          userEmail: normalizedEmail,
+          sessionId: session.sessionId,
+          signingKeyMatches: sameSigningIdentity,
+        });
         continue;
       }
       session.status = 'revoked';

@@ -1,9 +1,11 @@
 import type { ChatUIMode } from '@aglit-ai/types';
 
 import type { View } from '../stores/pageStore';
-import { getRemoteRuntime, isRemoteRuntimeScoped } from '../config/remote-runtime';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { readMetaContent } from '../config/api-auth-storage';
+import { isRemoteDevHostLocation, matchRemoteRoute } from '../config/remote-route-paths';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 const REMOTE_SCOPED_VIEWS = new Set<View>([
   'new-chat',
@@ -15,7 +17,24 @@ const REMOTE_SCOPED_VIEWS = new Set<View>([
 ]);
 
 export function isRemoteScopedLocation(): boolean {
-  return isRemoteRuntimeScoped(getRemoteRuntime());
+  const routeState = useRemoteRouteStore.getState();
+  const remoteScope = useRemoteScopeStore.getState();
+  if (routeState.deviceId && routeState.workspaceId) {
+    return true;
+  }
+  if (remoteScope.enabled) {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (readMetaContent('aglit-app-surface') === 'remote') {
+    return true;
+  }
+  if (isRemoteDevHostLocation(window.location)) {
+    return true;
+  }
+  return matchRemoteRoute(window.location.pathname).matched;
 }
 
 function toSurface(
@@ -78,8 +97,9 @@ export function notifyRemoteChatSessionChanged(
     agentId,
   };
   try {
-    const bridge = (window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } })
-      .ReactNativeWebView;
+    const bridge = (
+      window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } }
+    ).ReactNativeWebView;
     if (typeof bridge?.postMessage === 'function') {
       bridge.postMessage(JSON.stringify(message));
     }

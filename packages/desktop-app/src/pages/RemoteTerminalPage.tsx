@@ -1,34 +1,33 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { runtimeAPI, type InitSessionParams } from '../api/runtime-api';
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
+import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import {
-  REMOTE_API_PREFIX,
-} from '../config/api';
+import { REMOTE_API_PREFIX } from '../config/api';
 import { getRemoteSessionId } from '../config/api-auth-storage';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   detectMobileEmbed,
   handleRemoteSurfaceBackNavigation,
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const terminalLaunchPromises = new Map<string, Promise<TerminalSessionDescriptor>>();
+const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
 
 const normalizeWorkspaceScopedAgentId = (
   agentId: string | null | undefined,
@@ -42,6 +41,37 @@ const normalizeWorkspaceScopedAgentId = (
     return null;
   }
   return trimmed;
+};
+
+const getNow = (): number => {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+};
+
+const updateRemoteTerminalDebug = (patch: Record<string, unknown>): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const current = ((window as any)[REMOTE_TERMINAL_DEBUG_KEY] ?? {}) as Record<string, unknown>;
+  (window as any)[REMOTE_TERMINAL_DEBUG_KEY] = {
+    ...current,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+};
+
+const logRemoteTerminalDebug = (message: string, patch: Record<string, unknown> = {}): void => {
+  const payload = {
+    ...patch,
+    timestampMs: getNow(),
+  };
+  console.info(`[RemoteTerminalPage] ${message}`, payload);
+  updateRemoteTerminalDebug({
+    lastEvent: message,
+    ...patch,
+  });
 };
 
 export function RemoteTerminalPage() {
@@ -81,7 +111,7 @@ export function RemoteTerminalPage() {
     requiresTwoFactor,
     refresh: refreshAuthGate,
     handleTwoFactorComplete,
-  } = useRemoteSurfaceAuthGate(remoteSurfaceReady, {
+  } = useRemoteSurfaceAuthGate(isMobileEmbed ? remoteSurfaceReady : true, {
     workspaceId: effectiveWorkspaceId,
     deviceId: effectiveDeviceId,
   });
@@ -108,6 +138,54 @@ export function RemoteTerminalPage() {
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
   const explicitAgentId = effectiveAgentId;
   const resolvedTerminalAgentId = effectiveAgentId ?? '';
+
+  useEffect(() => {
+    const pageStartMs = getNow();
+    updateRemoteTerminalDebug({
+      pageStartMs,
+      routeWorkspaceId,
+      routeDeviceId: remoteScopeDeviceId?.trim() || null,
+      canonicalRemoteDeviceSurface,
+      effectiveWorkspaceId,
+      effectiveDeviceId,
+      sessionInitializationAgentId,
+      isMobileEmbed,
+    });
+    logRemoteTerminalDebug('page-mount', {
+      pageStartMs,
+      effectiveWorkspaceId,
+      effectiveDeviceId,
+      sessionInitializationAgentId,
+      isMobileEmbed,
+    });
+  }, [
+    canonicalRemoteDeviceSurface,
+    effectiveDeviceId,
+    effectiveWorkspaceId,
+    isMobileEmbed,
+    remoteScopeDeviceId,
+    routeWorkspaceId,
+    sessionInitializationAgentId,
+  ]);
+
+  useEffect(() => {
+    if (!effectiveAuthReady) {
+      return;
+    }
+    const debugState = ((window as any)?.[REMOTE_TERMINAL_DEBUG_KEY] ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const pageStartMs =
+      typeof debugState.pageStartMs === 'number' ? (debugState.pageStartMs as number) : null;
+    const authReadyMs = getNow();
+    logRemoteTerminalDebug('auth-ready', {
+      authReadyMs,
+      authReadyLatencyMs: pageStartMs === null ? null : authReadyMs - pageStartMs,
+      effectiveWorkspaceId,
+      effectiveDeviceId,
+    });
+  }, [effectiveAuthReady, effectiveDeviceId, effectiveWorkspaceId]);
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
@@ -199,23 +277,52 @@ export function RemoteTerminalPage() {
   }, [isMobileEmbed]);
 
   const ensureSession = useCallback(async (): Promise<{ sessionId: string; agentId: string }> => {
+    const ensureStartMs = getNow();
+    logRemoteTerminalDebug('ensure-session:start', {
+      ensureStartMs,
+      hasSessionId: Boolean(sessionId),
+      canonicalRemoteDeviceSurface,
+      effectiveWorkspaceId,
+      sessionInitializationAgentId,
+    });
     if (sessionId) {
+      logRemoteTerminalDebug('ensure-session:reuse-existing', {
+        ensureDurationMs: getNow() - ensureStartMs,
+        sessionId,
+      });
       return { sessionId, agentId: resolvedTerminalAgentId };
     }
     if (canonicalRemoteDeviceSurface) {
       const remoteSessionId = getRemoteSessionId();
       if (remoteSessionId) {
         setSessionId(remoteSessionId);
+        logRemoteTerminalDebug('ensure-session:reuse-remote-session', {
+          ensureDurationMs: getNow() - ensureStartMs,
+          remoteSessionId,
+        });
         return { sessionId: remoteSessionId, agentId: resolvedTerminalAgentId };
       }
+      const authCheckStartMs = getNow();
       const authCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+      logRemoteTerminalDebug('ensure-session:check-auth-complete', {
+        authCheckDurationMs: getNow() - authCheckStartMs,
+        authenticated: authCheck?.authenticated === true,
+      });
       if (authCheck?.authenticated) {
+        const bootstrapStartMs = getNow();
         await applyRemoteSessionBootstrapPayload(authCheck, {
           logPrefix: '[RemoteTerminalPage]',
+        });
+        logRemoteTerminalDebug('ensure-session:bootstrap-complete', {
+          bootstrapDurationMs: getNow() - bootstrapStartMs,
         });
         const restoredRemoteSessionId = getRemoteSessionId();
         if (restoredRemoteSessionId) {
           setSessionId(restoredRemoteSessionId);
+          logRemoteTerminalDebug('ensure-session:restored-remote-session', {
+            ensureDurationMs: getNow() - ensureStartMs,
+            restoredRemoteSessionId,
+          });
           return { sessionId: restoredRemoteSessionId, agentId: resolvedTerminalAgentId };
         }
       }
@@ -243,7 +350,14 @@ export function RemoteTerminalPage() {
             workspaceId: effectiveWorkspaceId as string,
             userInitiated: true,
           };
+    const initStartMs = getNow();
     const initResult = await runtimeAPI.initSession(initParams);
+    logRemoteTerminalDebug('ensure-session:init-session-complete', {
+      initDurationMs: getNow() - initStartMs,
+      ensureDurationMs: getNow() - ensureStartMs,
+      sessionId: initResult.sessionId,
+      initAgentId: sessionInitializationAgentId,
+    });
     setSessionId(initResult.sessionId);
     replaceRoute({
       sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
@@ -268,6 +382,7 @@ export function RemoteTerminalPage() {
   ]);
 
   const launchTerminal = useCallback(async (): Promise<TerminalSessionDescriptor> => {
+    const launchStartMs = getNow();
     const launchKey = (() => {
       if (typeof window !== 'undefined' && window.location.pathname.trim().length > 0) {
         return window.location.pathname.trim();
@@ -286,7 +401,17 @@ export function RemoteTerminalPage() {
     }
 
     const nextLaunch = (async (): Promise<TerminalSessionDescriptor> => {
+      logRemoteTerminalDebug('launch-terminal:start', {
+        launchStartMs,
+        launchKey,
+      });
       const ensured = await ensureSession();
+      logRemoteTerminalDebug('launch-terminal:session-ready', {
+        launchLatencyMs: getNow() - launchStartMs,
+        sessionId: ensured.sessionId,
+        agentId: ensured.agentId,
+      });
+      const openTerminalStartMs = getNow();
       const result = await executeTool({
         toolName: 'p1_terminal',
         args: {
@@ -297,6 +422,11 @@ export function RemoteTerminalPage() {
         sessionId: ensured.sessionId,
         x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
         userInitiated: true,
+      });
+      logRemoteTerminalDebug('launch-terminal:tool-complete', {
+        openTerminalDurationMs: getNow() - openTerminalStartMs,
+        totalLaunchDurationMs: getNow() - launchStartMs,
+        success: result.success === true,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to open terminal.');
@@ -368,16 +498,6 @@ export function RemoteTerminalPage() {
     );
   }
 
-  if (effectiveWorkspaceId && !sessionInitializationAgentId && !sessionId) {
-    return (
-      <RemoteSurfaceStatusScreen
-        title="Preparing workspace assistant..."
-        message="Resolving the workspace assistant before opening the terminal."
-        busy
-      />
-    );
-  }
-
   return (
     <div className="absolute inset-0 overflow-hidden bg-slate-950">
       <InteractiveTerminal
@@ -387,11 +507,12 @@ export function RemoteTerminalPage() {
         inline
         showControls={false}
         showWrapper={false}
-        onBack={handleRemoteSurfaceBackNavigation}
+        onBack={isMobileEmbed ? handleRemoteSurfaceBackNavigation : undefined}
         transparentHeader={isMobileEmbed}
         showKeyboardPanel
+        keyboardPanelPlacement="footer"
         hideHeaderTitle
-        forceTextInputBridge
+        forceTextInputBridge={isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{ surface: 'remote-device-terminal', userInitiated: true }}

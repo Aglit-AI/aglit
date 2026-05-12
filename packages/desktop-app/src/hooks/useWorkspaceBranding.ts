@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import {
   getDesktopLocalPackageResourceUrl,
   getScopedPackageResourceUrl,
@@ -9,7 +9,7 @@ import {
   isRemoteAccessPagePath,
   resolveWorkspaceBrandingUrl,
 } from '@/config/api';
-import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
+import { buildWorkspaceReferenceAssetPath } from '@aglit-ai/types';
 
 import { useEffect, useMemo, useState } from 'react';
 
@@ -57,13 +57,10 @@ const shouldUseLocalWorkspaceBrandingAsset = (pathname: string): boolean => {
 };
 
 const resolveWorkspaceBrandingAssetUrl = (
-  workspace: Pick<AglitWorkspace, 'kind' | 'workspaceId'>,
+  workspace: WorkspaceBrandingSource,
   relativePath: string | undefined
 ): string | undefined => {
-  if (workspace.kind !== 'reference') {
-    return undefined;
-  }
-  const workspaceId = workspace.workspaceId?.trim();
+  const workspaceId = getWorkspaceReferenceId(workspace);
   const normalizedPath = normalizeReferenceAssetRelativePath(relativePath);
   if (!workspaceId || !normalizedPath) {
     return undefined;
@@ -83,13 +80,8 @@ const resolveWorkspaceBrandingAssetUrl = (
     : getScopedPackageResourceUrl(path, workspaceId);
 };
 
-const resolveWorkspaceCompanyLogoUrl = (
-  workspace: Pick<AglitWorkspace, 'kind' | 'workspaceId' | 'companyLogoUrl'>
-): string | undefined => {
-  if (workspace.kind !== 'reference') {
-    return undefined;
-  }
-  const workspaceId = workspace.workspaceId?.trim();
+const resolveWorkspaceCompanyLogoUrl = (workspace: WorkspaceBrandingSource): string | undefined => {
+  const workspaceId = getWorkspaceReferenceId(workspace);
   const logoValue = workspace.companyLogoUrl?.trim();
   if (!workspaceId || !logoValue) {
     return undefined;
@@ -101,8 +93,6 @@ const resolveWorkspaceCompanyLogoUrl = (
   if (logoValue.startsWith('/')) {
     return resolveWorkspaceBrandingUrl(logoValue, workspaceId);
   }
-
-  const path = buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
   if (
     isRemoteSurfacePath(pathname) &&
@@ -111,20 +101,18 @@ const resolveWorkspaceCompanyLogoUrl = (
   ) {
     return undefined;
   }
-  return shouldUseLocalWorkspaceBrandingAsset(pathname)
-    ? getDesktopLocalPackageResourceUrl(path)
-    : getScopedPackageResourceUrl(path, workspaceId);
+  return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', workspaceId);
 };
 
 const lookupKnownWorkspacePalette = (
-  workspace: Pick<AglitWorkspace, 'workspaceId' | 'companyId' | 'companyName' | 'slug'>,
+  workspace: WorkspaceBrandingSource,
   logoUrl: string | undefined
 ): WorkspacePalette | null => {
   const workspaceTokens = [
     workspace.companyId,
     workspace.companyName,
     workspace.slug,
-    workspace.workspaceId,
+    getWorkspaceReferenceId(workspace),
   ]
     .filter((value): value is string => typeof value === 'string')
     .map(value => value.trim().toLowerCase())
@@ -372,7 +360,7 @@ const deriveWorkspacePaletteFromLogoColors = (
 };
 
 const resolveWorkspaceBrandPalette = (
-  workspace: Pick<AglitWorkspace, 'websiteBranding'>
+  workspace: WorkspaceBrandingSource
 ): WorkspacePalette | null => {
   const brandColors = workspace.websiteBranding?.brandColors;
   const primary = parseHexColor(brandColors?.primary);
@@ -490,6 +478,40 @@ type WorkspaceBrandingOptions = {
   defaultBackgroundUrl?: string;
 };
 
+type WorkspaceBrandingSource = {
+  id?: string;
+  workspaceId?: string;
+  websiteBranding?: {
+    brandColors?: {
+      primary?: string;
+      secondary?: string;
+      accent?: string;
+      textOnPrimary?: string;
+    };
+    background?: { path: string };
+    fonts?: Array<{
+      family: string;
+      weight?: string;
+      style?: string;
+      path: string;
+      sourceUrl?: string;
+    }>;
+  };
+  companyId?: string;
+  companyName?: string;
+  companyLogoUrl?: string;
+  slug?: string;
+};
+
+const getWorkspaceReferenceId = (workspace: WorkspaceBrandingSource): string | undefined => {
+  const workspaceId = workspace.workspaceId?.trim();
+  if (workspaceId) {
+    return workspaceId;
+  }
+  const id = workspace.id?.trim();
+  return id && !isDefaultWorkspace({ id }) ? id : undefined;
+};
+
 const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
   ({
     '--aglit-theme-primary-rgb': palette.primaryRgb,
@@ -504,16 +526,7 @@ const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
   }) as CSSProperties;
 
 export const useWorkspaceThemeStyle = (
-  workspace: Pick<
-    AglitWorkspace,
-    | 'kind'
-    | 'workspaceId'
-    | 'companyId'
-    | 'companyName'
-    | 'companyLogoUrl'
-    | 'slug'
-    | 'websiteBranding'
-  >
+  workspace: WorkspaceBrandingSource
 ): CSSProperties | undefined => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
   const [palette, setPalette] = useState<WorkspacePalette | null>(null);
@@ -521,7 +534,7 @@ export const useWorkspaceThemeStyle = (
   useEffect(() => {
     let cancelled = false;
 
-    if (workspace.kind !== 'reference') {
+    if (!getWorkspaceReferenceId(workspace)) {
       setPalette(null);
       return;
     }
@@ -578,21 +591,12 @@ export const useWorkspaceThemeStyle = (
 };
 
 export const useWorkspaceBranding = (
-  workspace: Pick<
-    AglitWorkspace,
-    | 'kind'
-    | 'workspaceId'
-    | 'websiteBranding'
-    | 'companyId'
-    | 'companyName'
-    | 'companyLogoUrl'
-    | 'slug'
-  >,
+  workspace: WorkspaceBrandingSource,
   options?: WorkspaceBrandingOptions
 ): WorkspaceBrandingOutput => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
   const workspaceBackgroundUrl = useMemo(() => {
-    if (workspace.kind !== 'reference') {
+    if (!getWorkspaceReferenceId(workspace)) {
       return undefined;
     }
     return resolveWorkspaceBrandingAssetUrl(workspace, workspace.websiteBranding?.background?.path);
@@ -601,11 +605,7 @@ export const useWorkspaceBranding = (
 
   const resolvedFonts = useMemo<ResolvedWorkspaceFont[]>(() => {
     const fonts = workspace.websiteBranding?.fonts || [];
-    if (workspace.kind !== 'reference') {
-      return [];
-    }
-
-    const workspaceId = workspace.workspaceId?.trim();
+    const workspaceId = getWorkspaceReferenceId(workspace);
     if (!workspaceId) {
       return [];
     }
@@ -707,7 +707,7 @@ export const useWorkspaceBranding = (
       rootStyle.setProperty('--aglit-theme-text-gradient-end', palette.textGradientEnd);
     };
 
-    if (workspace.kind !== 'reference') {
+    if (!getWorkspaceReferenceId(workspace)) {
       clearPalette();
       return;
     }

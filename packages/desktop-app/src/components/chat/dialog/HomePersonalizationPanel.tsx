@@ -4,7 +4,6 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useRendererCoolingMode } from '@/hooks/useRendererCoolingMode';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
-import { usePageStore } from '@/stores/pageStore';
 import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -205,7 +204,6 @@ export function HomePersonalizationPanel({
   const backgroundDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
   const musicDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
   const toast = useToast();
-  const setCurrentView = usePageStore(state => state.setCurrentView);
 
   const resetWaveformLevels = useCallback(() => {
     setWaveformLevels(MUSIC_WAVEFORM_BASE_LEVELS);
@@ -827,7 +825,6 @@ export function HomePersonalizationPanel({
       }
 
       setIsBackgroundDetailsOpen(false);
-      setCurrentView('chat');
       navigateToRemoteScopedChatSession(targetSessionId, { mode: 'text' });
       toast.success('Started background remix.');
     } catch (error) {

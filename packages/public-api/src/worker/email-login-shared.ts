@@ -236,7 +236,6 @@ const sendEmailLoginCode = async (
     body: tokenBody.toString(),
   });
   if (!tokenResponse.ok) {
-    const tokenError = await tokenResponse.text().catch(() => '');
     throw new Error('Failed to refresh Gmail access token.');
   }
   const tokenPayload = (await tokenResponse.json()) as { access_token?: string };

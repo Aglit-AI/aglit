@@ -2881,6 +2881,17 @@ export function createSystemRouter(
           summary,
           twoFactorRequired,
         });
+        console.log('🔐 [System] Remote sessions SSE payload', {
+          challengeCount: summary.challenges.length,
+          challenges: summary.challenges.map(challenge => ({
+            challengeId: challenge.challengeId,
+            status: challenge.status,
+            userEmail: challenge.userEmail,
+            deviceLabel: challenge.deviceLabel,
+            hasCode: typeof challenge.code === 'string' && challenge.code.trim().length > 0,
+          })),
+          twoFactorRequired,
+        });
         res.write(`data: ${payload}\n\n`);
       };
 

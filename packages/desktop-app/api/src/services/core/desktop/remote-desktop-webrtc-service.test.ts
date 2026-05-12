@@ -90,6 +90,27 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     expect(sessions).toHaveLength(1);
     expect(sessions[0]?.sessionId).toBe(first.sessionId);
     expect(sessions[0]?.updatedAt).toBe(reused.updatedAt);
+    expect(sessions[0]?.discoveryUpdatedAt).toBe(reused.updatedAt);
+  });
+
+  it('does not re-emit a discovered session just because event polling refreshed its heartbeat', () => {
+    jest.useFakeTimers();
+    const now = new Date('2026-04-24T12:00:00.000Z');
+    jest.setSystemTime(now);
+
+    const first = service.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+    const initialDiscoverySince = first.createdAt;
+
+    jest.advanceTimersByTime(1_000);
+
+    const hostPoll = service.getEventsSince(first.sessionId, 0, 'host');
+    expect(hostPoll?.session.sessionId).toBe(first.sessionId);
+
+    const sessions = service.listSessionsSince(initialDiscoverySince);
+    expect(sessions).toHaveLength(0);
   });
 
   it('keeps sessions alive across short startup or polling gaps', () => {

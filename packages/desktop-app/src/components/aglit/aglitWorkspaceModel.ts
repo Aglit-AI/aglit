@@ -32,6 +32,7 @@ export type AglitWebsiteBranding = {
 
 export type AglitReferenceSummary = {
   id: string;
+  workspaceId?: string;
   slug: string;
   displayName?: string;
   packageName?: string;
@@ -57,9 +58,7 @@ export type AglitReferenceSummary = {
 
 export type AglitWorkspace = {
   id: string;
-  kind: 'default' | 'reference';
   label: string;
-  workspaceId?: string;
   slug?: string;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
@@ -77,6 +76,26 @@ export type AglitWorkspace = {
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases: string[];
 };
+
+export const resolveReferenceWorkspaceId = (
+  reference: Pick<AglitReferenceSummary, 'id' | 'workspaceId'>
+): string => {
+  const explicitWorkspaceId = reference.workspaceId?.trim();
+  if (explicitWorkspaceId) {
+    return explicitWorkspaceId;
+  }
+  return reference.id.trim();
+};
+
+export const resolveWorkspaceCanonicalId = (workspace: Pick<AglitWorkspace, 'id'>): string =>
+  workspace.id;
+
+export const resolveWorkspaceReferenceId = (
+  workspace: Pick<AglitWorkspace, 'id'>
+): string | undefined => (isDefaultWorkspace(workspace) ? undefined : workspace.id);
+
+export const isDefaultWorkspace = (workspace: Pick<AglitWorkspace, 'id'>): boolean =>
+  workspace.id === DEFAULT_WORKSPACE_ID;
 
 type PreferredWorkspaceScope = {
   workspaceId?: string | null;
@@ -212,7 +231,6 @@ export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace 
 
   return {
     id: DEFAULT_WORKSPACE_ID,
-    kind: 'default',
     label: 'User',
     primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
     primaryAssistantName,
@@ -283,10 +301,8 @@ const resolvePrimaryAssistant = (
   const explicitAgentId = normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId);
   const scopedAgents = agents.filter(agent =>
     matchesWorkspace(resolveManagedAgentSource(agent, options), {
-      id: reference.id,
-      kind: 'reference',
+      id: resolveReferenceWorkspaceId(reference),
       label: reference.displayName?.trim() || reference.companyName?.trim() || reference.slug,
-      workspaceId: reference.id,
       slug: reference.slug,
       primaryAssistantAgentId: ROOT_AGENT_ID,
       primaryAssistantName: 'Lucas',
@@ -361,10 +377,8 @@ export const createReferenceWorkspaces = (
         firstNonEmptyString(reference.displayName, reference.companyName, reference.slug) ||
         'Workspace';
       return {
-        id: reference.id,
-        kind: 'reference' as const,
+        id: resolveReferenceWorkspaceId(reference),
         label: workspaceLabel,
-        workspaceId: reference.id,
         slug: reference.slug,
         scopeType: reference.scopeType,
         scopeId: reference.scopeId,
@@ -430,9 +444,7 @@ export const getPreferredInitialAglitWorkspaceId = (
   const normalizedReferenceId = preferredScope?.workspaceId?.trim().toLowerCase() || '';
   if (normalizedReferenceId) {
     const exactReferenceWorkspace = workspaces.find(
-      workspace =>
-        workspace.kind === 'reference' &&
-        workspace.workspaceId?.trim().toLowerCase() === normalizedReferenceId
+      workspace => workspace.id.trim().toLowerCase() === normalizedReferenceId
     );
     if (exactReferenceWorkspace) {
       return exactReferenceWorkspace.id;

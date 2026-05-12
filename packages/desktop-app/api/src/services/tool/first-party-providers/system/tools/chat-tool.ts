@@ -437,7 +437,9 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage = completionMode === 'finalized';
     const focusInput = (args as { focus?: unknown }).focus;
     const focusRequested =
-      typeof focusInput === 'undefined' ? true : parseSessionFocusFlag(focusInput);
+      typeof focusInput === 'undefined'
+        ? context?.isRemoteSession !== true
+        : parseSessionFocusFlag(focusInput);
     const requestedMode =
       (args as { mode?: string }).mode === 'voice' || (args as { mode?: string }).mode === 'text'
         ? ((args as { mode?: 'text' | 'voice' }).mode ?? 'text')

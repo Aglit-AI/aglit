@@ -36,13 +36,13 @@ import {
   readMetaContent,
 } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import {
   type EncryptedPayloadEnvelope,
   decryptPayload,
   isEncryptedEnvelope,
 } from '../../utils/requestEncryption';
 import { getSigningHeaders, signUrl } from '../../utils/requestSigning';
-import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;
@@ -567,6 +567,16 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
     path.startsWith('/api/session-assets/') ||
     path.startsWith(`${REMOTE_API_PREFIX}/session-assets/`);
   if (!startsWithSessionAsset) {
+    if (
+      getRemoteRuntime().enabled &&
+      (path === '/logo.png' ||
+        path === '/favicon.png' ||
+        path === '/logo-icon.png' ||
+        path.startsWith('/models/') ||
+        path.startsWith('/remote-access/assets/company-assets/'))
+    ) {
+      return true;
+    }
     return false;
   }
 
@@ -1685,6 +1695,8 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   { src, assetId, fallback, onSignedUrlReady, alt = '', ...props }: SecureImageProps,
   ref
 ) {
+  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+  const workspaceMediaAuthReady = isWorkspaceMediaAuthReady();
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [retryNonce, setRetryNonce] = useState(0);
   const mountedRef = useRef(true);
@@ -1726,7 +1738,18 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     currentUrlRef.current = resolvedSrc;
     currentAssetKeyRef.current = cacheKey;
 
-    if (!isWorkspaceMediaAuthReady()) {
+    if (!needsSecureFetch) {
+      setDataSrc(resolvedSrc);
+      lastGoodSrcRef.current = resolvedSrc;
+      onSignedUrlReady?.(resolvedSrc);
+      return () => {
+        if (retryTimeout !== null) {
+          window.clearTimeout(retryTimeout);
+        }
+      };
+    }
+
+    if (!workspaceMediaAuthReady) {
       setDataSrc(lastGoodSrcRef.current);
       return () => {
         if (retryTimeout !== null) {
@@ -1744,18 +1767,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         onSignedUrlReady?.(cached);
         return;
       }
-    }
-
-    // Check if URL needs secure fetching
-    if (!needsSecureFetch) {
-      setDataSrc(resolvedSrc);
-      lastGoodSrcRef.current = resolvedSrc;
-      onSignedUrlReady?.(resolvedSrc);
-      return () => {
-        if (retryTimeout !== null) {
-          window.clearTimeout(retryTimeout);
-        }
-      };
     }
 
     fetchWithSignedHeaders(resolvedSrc, { assetId: cacheKey })
@@ -1807,7 +1818,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         window.clearTimeout(retryTimeout);
       }
     };
-  }, [src, assetId, onSignedUrlReady, retryNonce]);
+  }, [src, assetId, onSignedUrlReady, retryNonce, remoteScopeAuthReady, workspaceMediaAuthReady]);
 
   // Show last good src while loading to prevent flash
   const displaySrc = dataSrc ?? lastGoodSrcRef.current;

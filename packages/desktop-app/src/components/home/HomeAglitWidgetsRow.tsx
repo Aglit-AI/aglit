@@ -25,10 +25,7 @@ import {
 } from 'recharts';
 
 import { typedApi } from '../../api/desktop-api';
-import {
-  getDesktopLocalPackageResourceUrl,
-  getScopedPackageResourceUrl,
-} from '../../config/api';
+import { getDesktopLocalPackageResourceUrl, getScopedPackageResourceUrl } from '../../config/api';
 import { isRemoteRuntimeScoped } from '../../config/remote-runtime';
 import { useRendererCoolingMode } from '../../hooks/useRendererCoolingMode';
 import { scheduleForegroundResume } from '../../utils/foregroundResume';
@@ -107,9 +104,12 @@ type LineChartLabelMode = 'axis' | 'tooltip';
 const syntheticWindowPointPattern = /^last_(\d+)([hd])_total$/i;
 const homeWidgetSnapshotCache = new Map<string, HomeWidgetItem[]>();
 
-const shouldUseLocalVanityDirectHomeWidgetsFetch = (): boolean => {
+const shouldUseDirectLocalHomeWidgetsFetch = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
+  }
+  if (isElectronDesktopShell()) {
+    return !isRemoteRuntimeScoped();
   }
   const hostname = (window.location.hostname || '').trim().toLowerCase();
   return (
@@ -1096,7 +1096,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
   );
 
   const [widgets, setWidgets] = useState<HomeWidgetItem[]>(cachedWidgets);
-  const [error, setError] = useState<string | null>(null);
+  const [, setError] = useState<string | null>(null);
   const [selectedWidgetIds, setSelectedWidgetIds] = useState<string[]>([]);
   const [hiddenWidgetIds, setHiddenWidgetIds] = useState<string[]>([]);
   const [expandedWidgetId, setExpandedWidgetId] = useState<string | null>(null);
@@ -1201,7 +1201,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         const requestPath = buildWorkspaceHomeWidgetsPath(
           Object.fromEntries(searchParams.entries()) as Record<string, string>
         );
-        const response = shouldUseLocalVanityDirectHomeWidgetsFetch()
+        const response = shouldUseDirectLocalHomeWidgetsFetch()
           ? await fetch(getDesktopLocalPackageResourceUrl(requestPath), {
               method: 'GET',
               credentials: 'include',
@@ -1228,6 +1228,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         setWidgets(nextWidgets);
         setError(null);
       } catch (loadError) {
+        console.warn('[HomeAglitWidgetsRow] Failed to load widgets:', loadError);
         if (!silent) {
           setError(loadError instanceof Error ? loadError.message : t('home.widgets.loadError'));
         }
@@ -1362,14 +1363,6 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
   useEffect(() => {
     setCsvPage(0);
   }, [expandedWidgetId]);
-
-  if (error && visibleWidgets.length === 0) {
-    return (
-      <section className="mb-4 sm:mb-5">
-        <div className="text-xs text-rose-300 line-clamp-2">{error}</div>
-      </section>
-    );
-  }
 
   if (visibleWidgets.length === 0) {
     return null;

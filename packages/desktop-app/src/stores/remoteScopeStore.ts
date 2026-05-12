@@ -2,6 +2,7 @@ import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceMode
 import { create } from 'zustand';
 
 import { matchRemoteRoute } from '../config/remote-route-paths';
+import { useSelectedWorkspaceStore } from './selectedWorkspaceStore';
 
 export interface RemoteResolvedContext {
   authenticatedEmail?: string;
@@ -30,10 +31,7 @@ type RemoteScopeState = {
   pageBasePath: string | null;
   authReady: boolean;
   activeContext: RemoteResolvedContext | null;
-  setRouteScope: (scope: {
-    workspaceId?: string | null;
-    deviceId?: string | null;
-  }) => void;
+  setRouteScope: (scope: { workspaceId?: string | null; deviceId?: string | null }) => void;
   setRuntime: (runtime: {
     enabled?: boolean;
     apiBasePath?: string | null;
@@ -82,8 +80,7 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
     readTrimmedString(aglitAccess?.primaryAssistantAgentId);
 
   const context: RemoteResolvedContext = {
-    authenticatedEmail:
-      readTrimmedString(record.authenticatedEmail)?.toLowerCase() ?? undefined,
+    authenticatedEmail: readTrimmedString(record.authenticatedEmail)?.toLowerCase() ?? undefined,
     workspaceId,
     deviceId: readTrimmedString(record.deviceId),
     resolvedAgentId,
@@ -111,8 +108,7 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
     companyLogoUrl:
       readTrimmedString(record.companyLogoUrl) ?? readTrimmedString(aglitAccess?.companyLogoUrl),
     documentIconUrl:
-      readTrimmedString(record.documentIconUrl) ??
-      readTrimmedString(aglitAccess?.documentIconUrl),
+      readTrimmedString(record.documentIconUrl) ?? readTrimmedString(aglitAccess?.documentIconUrl),
     remoteAccessAllowedEmailPatterns:
       (Array.isArray(record.remoteAccessAllowedEmailPatterns)
         ? (record.remoteAccessAllowedEmailPatterns as string[])
@@ -174,6 +170,11 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     set(current => {
       const workspaceId = scope.workspaceId?.trim() || null;
       const deviceId = scope.deviceId?.trim() || null;
+      if (workspaceId) {
+        useSelectedWorkspaceStore
+          .getState()
+          .setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+      }
       if (current.workspaceId === workspaceId && current.deviceId === deviceId) {
         return current;
       }
@@ -185,10 +186,11 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     }),
   setRuntime: runtime =>
     set(current => {
-      const nextEnabled =
-        typeof runtime.enabled === 'boolean' ? runtime.enabled : current.enabled;
+      const nextEnabled = typeof runtime.enabled === 'boolean' ? runtime.enabled : current.enabled;
       const nextApiBasePath =
-        runtime.apiBasePath === undefined ? current.apiBasePath : runtime.apiBasePath?.trim() || null;
+        runtime.apiBasePath === undefined
+          ? current.apiBasePath
+          : runtime.apiBasePath?.trim() || null;
       const nextPageBasePath =
         runtime.pageBasePath === undefined
           ? current.pageBasePath

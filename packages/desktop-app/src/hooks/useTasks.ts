@@ -257,34 +257,52 @@ export function useTasks(options?: {
   return useQuery({
     queryKey: taskKeys.list(workspaceId),
     queryFn: async (): Promise<Task[]> => {
+      const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const requestId = Math.random().toString(36).slice(2, 10);
       if (process.env.NODE_ENV !== 'production') {
-        console.log('[desktop useTasks] request:start', {
-          workspaceId,
-        });
+        console.log(
+          '[desktop useTasks] request:start',
+          JSON.stringify({
+            requestId,
+            workspaceId,
+            enabled: options?.enabled ?? true,
+            live,
+          })
+        );
       }
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
           action: 'list',
+          ...(workspaceId ? { workspaceId } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: List tasks',
       });
+      const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to list tasks');
       }
       // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
       const tasks = dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
+      const normalizedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (process.env.NODE_ENV !== 'production') {
-        console.log('[desktop useTasks] request:result', {
-          workspaceId,
-          count: tasks.length,
-          tasks: tasks.slice(0, 20).map(task => ({
-            id: task.id,
-            name: task.name ?? null,
-            agentId: (task as { agentId?: string | null }).agentId ?? null,
-            managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
-          })),
-        });
+        console.log(
+          '[desktop useTasks] request:result',
+          JSON.stringify({
+            requestId,
+            workspaceId,
+            count: tasks.length,
+            elapsedMs: Math.round(normalizedAt - requestStartedAt),
+            toolMs: Math.round(toolCompletedAt - requestStartedAt),
+            normalizeMs: Math.round(normalizedAt - toolCompletedAt),
+            tasks: tasks.slice(0, 20).map(task => ({
+              id: task.id,
+              name: task.name ?? null,
+              agentId: (task as { agentId?: string | null }).agentId ?? null,
+              managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
+            })),
+          })
+        );
       }
       return tasks;
     },

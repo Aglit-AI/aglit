@@ -14,6 +14,14 @@ type SessionContextEntry = {
   liveStreamSnapshots?: Record<string, LiveStream> | null;
 };
 
+const isResolvedChatSessionId = (value: string | null | undefined): value is string => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !trimmed.startsWith('pending-session-');
+};
+
 export type UseChatDialogLiveStreamsViewParams = {
   liveStreamMap: Record<string, LiveStream> | null | undefined;
   sessionId: string | null;
@@ -285,7 +293,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
     const targetAgentId = currentSession?.agentId ?? agentId ?? urlAgentId ?? null;
-    if (!targetSessionId || !targetAgentId) {
+    if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId) {
       return;
     }
 
@@ -347,7 +355,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     const snapshots = targetSessionId
       ? sessionContextRef.current[targetSessionId]?.liveStreamSnapshots
       : undefined;
-    if (!targetSessionId || !targetAgentId || !snapshots) {
+    if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId || !snapshots) {
       return;
     }
     applySnapshotsToLiveStreamStore(targetSessionId, targetAgentId, snapshots, {

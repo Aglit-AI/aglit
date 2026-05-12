@@ -52,7 +52,6 @@ import {
 } from '../../../utils/aglitWorkspace';
 import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
-import { waitForRemoteDesktopStartReady } from '../../../utils/remoteDesktopStart';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
@@ -4380,21 +4379,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
         'root-agent';
 
-      const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
-      if (!remoteDesktopStartReady) {
-        showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
-        return;
-      }
-
-      const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
-        input: {
-          sessionId: targetSessionId,
-          displayId: 1,
-          streamTransport: 'webrtc',
-          reason: 'UI: Open computer stream fullscreen',
-          agentId: targetAgentId,
-        },
-      });
+      const result = await runtimeAPI.requestEndpoint(
+        RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+        {
+          input: {
+            sessionId: targetSessionId,
+            displayId: 1,
+            streamTransport: 'webrtc',
+            reason: 'UI: Open computer stream fullscreen',
+            agentId: targetAgentId,
+          },
+        }
+      );
 
       if (result?.success && result.streamId) {
         await openLiveStreamWithTracking(

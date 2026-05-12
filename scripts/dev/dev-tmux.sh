@@ -19,7 +19,7 @@ export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
 export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-49280}"
 export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-1}"
-export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-0}"
+export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-1}"
 export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-1}"
 export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-1}"
 
@@ -69,10 +69,6 @@ pnpm --filter @aglit-ai/default-workspace run build:dev >/tmp/aglit-default-work
 }
 
 mkdir -p "$LOG_DIR"
-
-# Background watchers removed for faster startup and lower memory usage
-# Run manually if needed: pnpm --filter @aglit-ai/default-workspace run dev
-# Run manually if needed: pnpm --filter @aglit-ai/sdk run dev
 
 # Build native helpers only when needed so stale build cache issues do not block all panes.
 echo "🔧 Ensuring native desktop helpers are available..."

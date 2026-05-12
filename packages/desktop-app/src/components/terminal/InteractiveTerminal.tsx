@@ -37,6 +37,7 @@ interface InteractiveTerminalProps {
   onBack?: () => void;
   transparentHeader?: boolean;
   showKeyboardPanel?: boolean;
+  keyboardPanelPlacement?: 'header' | 'footer';
   hideHeaderTitle?: boolean;
   forceTextInputBridge?: boolean;
   mobileEmbedMode?: boolean;
@@ -62,6 +63,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   onBack,
   transparentHeader = false,
   showKeyboardPanel = false,
+  keyboardPanelPlacement = 'header',
   hideHeaderTitle = false,
   forceTextInputBridge = false,
   mobileEmbedMode = false,
@@ -181,19 +183,24 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
         ? { minHeight: '220px', maxHeight: '400px' }
         : undefined;
 
+  const hasLeadingHeaderContent = Boolean(onBack) || !hideHeaderTitle;
+  const showKeyboardPanelInHeader = showKeyboardPanel && keyboardPanelPlacement === 'header';
+  const showKeyboardPanelInFooter = showKeyboardPanel && keyboardPanelPlacement === 'footer';
   const shouldShowHeader =
-    showControls || Boolean(onBack) || (showKeyboardPanel && Boolean(session));
+    showControls || Boolean(onBack) || (showKeyboardPanelInHeader && Boolean(session));
 
   const content = (
     <>
       {shouldShowHeader && (
         <div
-          className={`flex items-center justify-between gap-3 ${
+          className={`flex items-center gap-3 ${
+            hasLeadingHeaderContent ? 'justify-between' : 'justify-end'
+          } ${
             mobileEmbedMode
               ? 'sticky top-0 z-20 border-b border-slate-800/80 bg-black/95 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
               : transparentHeader
-              ? 'sticky top-0 z-20 bg-slate-950/70 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
-              : ''
+                ? 'sticky top-0 z-20 bg-slate-950/70 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
+                : ''
           }`}
         >
           <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-200">
@@ -219,7 +226,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            {showKeyboardPanel && session ? (
+            {showKeyboardPanelInHeader && session ? (
               <TerminalKeyboardPanel
                 onSendInput={terminalState.sendInput}
                 quickActions={!inline || !showWrapper}
@@ -278,6 +285,17 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
           {launching ? 'Launching terminal…' : 'Start the terminal to begin.'}
         </div>
       )}
+
+      {showKeyboardPanelInFooter && session ? (
+        <div className="border-t border-slate-800/60 bg-slate-950/90 px-3 py-3">
+          <TerminalKeyboardPanel
+            onSendInput={terminalState.sendInput}
+            quickActions={!inline || !showWrapper}
+            forceTextInputBridge={forceTextInputBridge}
+            mobileLayout={mobileEmbedMode}
+          />
+        </div>
+      ) : null}
 
       {footer}
     </>

@@ -7,6 +7,7 @@ import {
 
 import { runtimeAPI } from '../../api/runtime-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
+import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
 import {
   decryptPayload,
   isEncryptedEnvelope,
@@ -1090,8 +1091,10 @@ class SSESubscriptionManager {
         if (resolvedToolStartData) {
           resolvedToolData = resolvedToolStartData;
         }
-        const { isHiddenToolEvent: isHiddenToolStart, isCrossAgentToolEvent: isCrossAgentToolStart } =
-          resolveToolEventVisibility(resolvedToolStartData);
+        const {
+          isHiddenToolEvent: isHiddenToolStart,
+          isCrossAgentToolEvent: isCrossAgentToolStart,
+        } = resolveToolEventVisibility(resolvedToolStartData);
         const shouldPreserveStoppedStatusForToolStart =
           eventType === 'tool_start' &&
           session.status === 'stopped' &&
@@ -1779,6 +1782,9 @@ class SSESubscriptionManager {
    */
   private requestRecentHistoryRefresh(forceBackendRefresh: boolean = false): void {
     if (typeof window === 'undefined') {
+      return;
+    }
+    if (isRemoteDeviceRoutePath(window.location.pathname)) {
       return;
     }
     if (this.recentHistoryRefreshTimer) {

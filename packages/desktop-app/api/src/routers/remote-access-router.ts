@@ -213,8 +213,7 @@ const getRemoteWorkspaceIdFromRequest = (req: Request): string | null => {
     : null;
 };
 
-const normalizeRemoteString = (value: unknown): string =>
-  typeof value === 'string' ? value : '';
+const normalizeRemoteString = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 const normalizeRemoteStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
@@ -386,7 +385,17 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
     req.body = decryptedBody;
     (req as RemoteAccessBodyRequest).decryptedBody = decryptedBody;
     return true;
-  } catch {
+  } catch (error) {
+    console.warn('[RemoteAccessRouter] Failed to decrypt remote request body', {
+      path: req.path,
+      method: req.method,
+      hasEncryptionKey: Boolean(remoteReq.encryptionKey),
+      bodyKeys:
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? Object.keys(req.body as Record<string, unknown>)
+          : [],
+      error: error instanceof Error ? error.message : String(error),
+    });
     res.status(400).json({
       success: false,
       error: 'Encrypted payload could not be decrypted.',
@@ -409,11 +418,7 @@ const decryptRemoteMutationBodyMiddleware = async (
   return next();
 };
 
-const decryptRemoteAuthBodyMiddleware = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
+const decryptRemoteAuthBodyMiddleware = async (req: Request, res: Response, next: NextFunction) => {
   if (req.method.toUpperCase() !== 'POST') {
     return next();
   }
@@ -633,6 +638,7 @@ const handleToolApproval = async (
 };
 
 const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
+  const requestStartedAt = Date.now();
   const sessionId = req.params.sessionId?.trim();
   if (!sessionId) {
     return res.status(400).json({
@@ -656,16 +662,22 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
 
   try {
     const desktopService = container.resolve(DesktopService);
-    await desktopService.ensureDesktopStreamStarted({
-      agentId: requestedAgentId,
-      sessionId,
-      streamId,
-      label,
-      streamType: 'desktop',
-      captureTarget,
-      alwaysOn: true,
-    });
+    let ensureDesktopStreamMs = 0;
+    if (streamTransport !== 'webrtc') {
+      const ensureStartedAt = Date.now();
+      await desktopService.ensureDesktopStreamStarted({
+        agentId: requestedAgentId,
+        sessionId,
+        streamId,
+        label,
+        streamType: 'desktop',
+        captureTarget,
+        alwaysOn: true,
+      });
+      ensureDesktopStreamMs = Date.now() - ensureStartedAt;
+    }
 
+    const interactiveStartedAt = Date.now();
     const interactiveResult = await desktopService.startInteractiveCapture({
       agentId: requestedAgentId,
       sessionId,
@@ -675,6 +687,20 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       streamTransport,
       label,
       intervalMs: 66,
+    });
+    const startInteractiveCaptureMs = Date.now() - interactiveStartedAt;
+
+    console.log('[RemoteAccessRouter] Desktop live stream start timing', {
+      sessionId,
+      streamId,
+      requestedAgentId,
+      displayId,
+      streamTransport,
+      ensureDesktopStreamMs,
+      startInteractiveCaptureMs,
+      totalMs: Date.now() - requestStartedAt,
+      success: interactiveResult.success,
+      message: interactiveResult.message ?? null,
     });
 
     if (!interactiveResult.success) {

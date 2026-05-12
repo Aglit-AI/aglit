@@ -3,6 +3,7 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
 import { getPublicChatAuthSessionId, isRemoteAccessPagePath } from '../../config/api';
+import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
 import { createConversationPipeline } from '../useConversationPipeline';
 import {
@@ -1385,6 +1386,9 @@ class SessionEventsManager {
    */
   private triggerRecentHistoryRefresh(): void {
     if (typeof window === 'undefined') {
+      return;
+    }
+    if (isRemoteDeviceRoutePath(window.location.pathname)) {
       return;
     }
 

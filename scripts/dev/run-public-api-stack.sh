@@ -11,5 +11,5 @@ export MODEL_PROXY_HOST="${MODEL_PROXY_HOST:-127.0.0.1}"
 cd "$PROJECT_ROOT"
 
 pnpm exec concurrently -k -n model-proxy,public-api -c yellow,cyan \
-  "pnpm --filter @aglit-ai/model-proxy-service run dev" \
+  "pnpm exec tsx packages/model-proxy-service/src/server.ts" \
   "pnpm --filter @aglit-ai/public-api run dev"

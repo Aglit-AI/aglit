@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { isRemoteAccessAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { isRemoteDeviceRoutePath } from '../config/remote-route-paths';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -85,6 +86,9 @@ const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
 const shouldSuppressRemoteHistory = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
+  }
+  if (isRemoteDeviceRoutePath(window.location.pathname)) {
+    return true;
   }
   const remoteScope = useRemoteScopeStore.getState();
   if (!remoteScope.enabled) {

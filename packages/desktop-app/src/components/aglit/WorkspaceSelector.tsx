@@ -1,16 +1,10 @@
-import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { SecureImage } from '@/components/shared/SecureMedia';
-import {
-  getDesktopLocalPackageResourceUrl,
-  getScopedPackageResourceUrl,
-  resolveWorkspaceBrandingUrl,
-} from '@/config/api';
-import { getRemoteRuntime } from '@/config/remote-runtime';
+import { resolveWorkspaceBrandingUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 
 interface WorkspaceSelectorProps {
@@ -54,7 +48,7 @@ const toMeaningfulScopePart = (...values: Array<string | undefined>): string | n
 };
 
 const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => {
-  if (workspace.kind === 'default') {
+  if (isDefaultWorkspace(workspace)) {
     return workspace.label;
   }
 
@@ -62,7 +56,7 @@ const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => {
 };
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
-  if (workspace.kind === 'default') {
+  if (isDefaultWorkspace(workspace)) {
     return 'Personal';
   }
 
@@ -97,7 +91,7 @@ const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
 };
 
 const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string => {
-  if (workspace.kind === 'default') {
+  if (isDefaultWorkspace(workspace)) {
     return 'Personal';
   }
 
@@ -113,7 +107,7 @@ const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string => {
 };
 
 const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey => {
-  if (workspace.kind === 'default') {
+  if (isDefaultWorkspace(workspace)) {
     return 'user';
   }
   if (workspace.teamName || workspace.teamId || workspace.scopeType === 'team') {
@@ -130,14 +124,11 @@ const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey 
 };
 
 const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
-  if (workspace.kind === 'default') {
-    return null;
-  }
-  if (workspace.kind !== 'reference') {
+  if (isDefaultWorkspace(workspace)) {
     return null;
   }
   const rawLogo = workspace.companyLogoUrl?.trim() || '';
-  const workspaceId = workspace.workspaceId?.trim() || '';
+  const workspaceId = workspace.id.trim();
   if (!rawLogo || !workspaceId) {
     return null;
   }
@@ -149,9 +140,7 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
   ) {
     return rawLogo.startsWith('/') ? resolveWorkspaceBrandingUrl(rawLogo, workspaceId) : rawLogo;
   }
-  return getRemoteRuntime().enabled
-    ? getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId)
-    : getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
+  return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', workspaceId);
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (
@@ -320,7 +309,7 @@ export function WorkspaceSelector({
                     const workspaceIconSrc = resolveWorkspaceIconSrc(workspace);
                     return (
                       <button
-                        key={`${workspace.kind}-${workspace.id}`}
+                        key={workspace.id}
                         type="button"
                         onClick={() => {
                           onChange(workspace.id);

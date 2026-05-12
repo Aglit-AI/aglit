@@ -56,6 +56,21 @@ const readSessionAgentSnapshot = async (
   return JSON.parse(raw) as Record<string, any>;
 };
 
+const writeSessionConfig = async (
+  root: string,
+  agentId: string,
+  sessionId: string,
+  sessionConfig: Record<string, any>
+): Promise<void> => {
+  const sessionDir = path.join(root, 'agents', agentId, 'sessions', sessionId);
+  await fsPromises.mkdir(sessionDir, { recursive: true });
+  await fsPromises.writeFile(
+    path.join(sessionDir, 'session-config.json'),
+    JSON.stringify(sessionConfig, null, 2),
+    'utf-8'
+  );
+};
+
 describe('initializeAgentSession', () => {
   let root: string;
 
@@ -256,6 +271,97 @@ describe('initializeAgentSession', () => {
     );
     expect(sessionConfig.remotelyInitiated).toBe(true);
     expect(sessionConfig.remoteLaunched).toBe(true);
+  });
+
+  it('reuses the newest remote desktop backing session for workspace-scoped remote desktop init', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-remote-desktop',
+        version: 6,
+        toolIds: ['custom_tool_1'],
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    await writeSessionConfig(root, 'agent-remote-desktop', 'desktop-session-older', {
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      workspaceId: 'workspace-123',
+      context: 'remote-desktop',
+      remotelyInitiated: true,
+      createdAt: '2026-05-11T10:00:00.000Z',
+      updatedAt: '2026-05-11T10:00:00.000Z',
+    });
+    await writeSessionConfig(root, 'agent-remote-desktop', 'desktop-session-newer', {
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      workspaceId: 'workspace-123',
+      context: 'remote-desktop',
+      remotelyInitiated: true,
+      createdAt: '2026-05-12T10:00:00.000Z',
+      updatedAt: '2026-05-12T10:00:00.000Z',
+    });
+    await writeSessionConfig(root, 'agent-remote-desktop', 'ignored-non-desktop', {
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      workspaceId: 'workspace-123',
+      context: 'write an email',
+      remotelyInitiated: true,
+      createdAt: '2026-05-12T12:00:00.000Z',
+      updatedAt: '2026-05-12T12:00:00.000Z',
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-remote-desktop',
+        workspaceId: 'workspace-123',
+        context: 'remote-desktop',
+        remotelyInitiated: true,
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.success).toBe(true);
+    expect(result.body.sessionId).toBe('desktop-session-newer');
+    expect(result.body.provider).toBe('codex');
+    expect(result.body.model).toBe('gpt-5.5');
+  });
+
+  it('creates a new session when remote desktop init has no reusable backing session', async () => {
+    const reserveWarmSession = jest.fn().mockResolvedValue(null);
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-remote-desktop-cold',
+        version: 7,
+        toolIds: ['custom_tool_1'],
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      }),
+      reserveWarmSession,
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-remote-desktop-cold',
+        workspaceId: 'workspace-456',
+        context: 'remote-desktop',
+        remotelyInitiated: true,
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.success).toBe(true);
+    expect(result.body.sessionId).toEqual(expect.any(String));
+    expect(result.body.sessionId).not.toBe('desktop-session-newer');
+    expect(reserveWarmSession).not.toHaveBeenCalled();
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-remote-desktop-cold',
+      result.body.sessionId
+    );
+    expect(sessionConfig.workspaceId).toBe('workspace-456');
+    expect(sessionConfig.context).toBe('remote-desktop');
+    expect(sessionConfig.remotelyInitiated).toBe(true);
   });
 
   it('uses providerModelSettings when providerSettings is unset', async () => {

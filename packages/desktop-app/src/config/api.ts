@@ -8,6 +8,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   REMOTE_DEVICE_PATH_PREFIX,
   isRemoteChatRoutePath,
+  isRemoteDevHostLocation,
   isRemoteDeviceRoutePath,
   isRemoteBrowserRoutePath,
   matchRemoteRoute,
@@ -15,7 +16,7 @@ import {
 } from './remote-route-paths';
 import {
   buildRemoteBrowserRoutePath,
-  buildWorkspaceReferenceIconPath,
+  getLocalPublicApiOrigin,
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
 
@@ -39,6 +40,7 @@ const isRemoteRuntimeSurfaceRoute = (): boolean => {
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   if (
+    isRemoteDevHostLocation(window.location) ||
     matchRemoteRoute(pathname).matched ||
     isRemoteBrowserRoutePath(pathname) ||
     pathname === '/remote-access' ||
@@ -148,6 +150,7 @@ type RemoteRuntimeApiBase = {
 };
 
 export const REMOTE_API_PREFIX = '/remote-access/api';
+export const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
 
 export const buildRemoteChatPath = (deviceId?: string | null): string => {
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId ?? null);
@@ -200,8 +203,12 @@ const sanitizePathPrefix = (value: string): string => {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 };
 
-export const isRemoteAccessPagePath = (pathname: string): boolean =>
-  isRemoteBrowserRoutePath(pathname);
+export const isRemoteAccessPagePath = (pathname: string): boolean => {
+  if (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) {
+    return true;
+  }
+  return isRemoteBrowserRoutePath(pathname);
+};
 
 export const isRemoteDevicePagePath = (pathname: string): boolean =>
   isRemoteDeviceRoutePath(pathname);
@@ -319,7 +326,10 @@ const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
     if (typeof remoteScope.apiBasePath === 'string' && remoteScope.apiBasePath.trim().length > 0) {
       return remoteScope.apiBasePath.trim();
     }
-    if (typeof remoteScope.pageBasePath === 'string' && remoteScope.pageBasePath.trim().length > 0) {
+    if (
+      typeof remoteScope.pageBasePath === 'string' &&
+      remoteScope.pageBasePath.trim().length > 0
+    ) {
       return `${remoteScope.pageBasePath.trim().replace(/\/+$/, '')}/api`;
     }
     const currentHostname = (window.location?.hostname || '').trim().toLowerCase();
@@ -381,8 +391,10 @@ const normalizeRelativePath = (path: string): string => {
 
 export const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
   const normalized = normalizeRelativePath(path);
-  if (normalized.startsWith(REMOTE_API_PREFIX)) {
-    return normalized.slice(REMOTE_API_PREFIX.length) || '/';
+  for (const prefix of [REMOTE_API_PREFIX, REMOTE_USER_API_PREFIX]) {
+    if (normalized.startsWith(prefix)) {
+      return normalized.slice(prefix.length) || '/';
+    }
   }
   return normalized;
 };
@@ -421,9 +433,7 @@ const getRemoteAgentId = (): string | null => {
   } catch {
     /* ignore */
   }
-  return (
-    normalizeAgentId(readMetaContent('aglit-remote-agent-id'))
-  );
+  return normalizeAgentId(readMetaContent('aglit-remote-agent-id'));
 };
 
 export const getRemoteDeviceId = (): string | null => {
@@ -489,7 +499,9 @@ const ensureRemoteAgentQuery = (value: string): string => {
     const isScopedRemoteRequest = isScopedRemoteApiRequest(pathname, search, workspaceId);
     const shouldKeepRequestUserScoped = isRemoteChatsCollectionPath(pathname);
     const shouldAppendAgentId =
-      !shouldKeepRequestUserScoped && !isScopedRemoteRequest && !hasCanonicalAgentPathScope(pathname);
+      !shouldKeepRequestUserScoped &&
+      !isScopedRemoteRequest &&
+      !hasCanonicalAgentPathScope(pathname);
     const shouldAppendWorkspaceId = !shouldKeepRequestUserScoped;
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
     const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
@@ -791,33 +803,37 @@ export const resolveWorkspaceBrandingUrl = (
   if (!trimmed) {
     return trimmed;
   }
-  if (/^https?:\/\//i.test(trimmed) || !trimmed.startsWith('/')) {
+  if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
 
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+
+  const isCompanyAssetPath = normalizedPath.startsWith('/remote-access/assets/company-assets/');
+  if (isCompanyAssetPath) {
+    if (typeof window !== 'undefined') {
+      const currentHostname = window.location?.hostname?.trim().toLowerCase() || '';
+      if (currentHostname.endsWith('.localhost')) {
+        return `${getLocalPublicApiOrigin('localhost')}${normalizedPath}`;
+      }
+    }
+    return normalizedPath;
+  }
+
   const isWorkspaceBrandingPath =
-    trimmed === '/api/workspace-branding' || trimmed.startsWith('/api/workspace-branding/');
+    normalizedPath === '/api/workspace-branding' ||
+    normalizedPath.startsWith('/api/workspace-branding/');
   if (!isWorkspaceBrandingPath) {
-    return trimmed;
+    return normalizedPath;
   }
 
   const scopedPath =
     typeof window !== 'undefined' && hasRemoteRuntimeContext()
-      ? `${getRemoteRuntimeApiBase()?.prefixPath ?? REMOTE_API_PREFIX}${trimmed.slice('/api'.length)}`
-      : trimmed;
+      ? `${getRemoteRuntimeApiBase()?.prefixPath ?? REMOTE_API_PREFIX}${normalizedPath.slice('/api'.length)}`
+      : normalizedPath;
   const resolved = getApiUrl(scopedPath);
   const normalizedWorkspaceId =
     typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
-
-  if (
-    normalizedWorkspaceId &&
-    /^\/(?:remote-access\/api\/)?workspaces\/[^/]+\/icon(?:[?#].*)?$/i.test(trimmed)
-  ) {
-    return getScopedPackageResourceUrl(
-      buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
-      normalizedWorkspaceId
-    );
-  }
 
   if (!normalizedWorkspaceId || typeof window === 'undefined') {
     return resolved;

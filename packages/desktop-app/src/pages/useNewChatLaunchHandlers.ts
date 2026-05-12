@@ -174,7 +174,6 @@ export const useNewChatLaunchHandlers = ({
             throw new Error(sendResult?.error || 'Failed to send message');
           }
           resetDraftState();
-          setCurrentView('chat');
           navigateToRemoteScopedChatSession(resolvedSessionId, {
             mode: 'text',
             agentId,
@@ -255,7 +254,6 @@ export const useNewChatLaunchHandlers = ({
           }
         }
         resetDraftState();
-        setCurrentView('chat');
         navigateToRemoteScopedChatSession(resolvedSessionId, {
           mode: 'text',
           agentId,
@@ -313,7 +311,6 @@ export const useNewChatLaunchHandlers = ({
       setLaunchingVoice(true);
       try {
         const voiceSessionId = await createSession();
-        setCurrentView('chat');
         navigateToRemoteScopedChatSession(voiceSessionId, {
           mode: 'voice',
           agentId,

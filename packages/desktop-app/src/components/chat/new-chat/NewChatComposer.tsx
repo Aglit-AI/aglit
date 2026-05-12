@@ -1,6 +1,7 @@
 import { useAttachmentStore } from '@/stores/attachmentStore';
 
 import React from 'react';
+import { flushSync } from 'react-dom';
 
 import type { HomePersonalizationTheme } from '@aglit-ai/types';
 import { Send } from 'lucide-react';
@@ -17,7 +18,7 @@ interface NewChatComposerProps {
   attachmentSessionId: string;
   draft: string;
   onDraftChange: (value: string) => void;
-  onSubmit: () => void;
+  onSubmit: (draftOverride?: string) => void;
   onStartVoice: () => void;
   onOpenSketch: () => void;
   launchingText: boolean;
@@ -43,6 +44,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   theme,
 }: NewChatComposerProps) {
   const inputRef = React.useRef<HTMLDivElement | null>(null);
+  const submitWithLiveDraft = React.useCallback(() => {
+    const liveDraft = inputRef.current?.textContent ?? '';
+    if (liveDraft !== draft) {
+      flushSync(() => {
+        onDraftChange(liveDraft);
+      });
+    }
+    onSubmit(liveDraft);
+  }, [draft, onDraftChange, onSubmit]);
   const pendingAttachment = useAttachmentStore(
     state => state.attachments[attachmentSessionId] ?? null
   );
@@ -144,7 +154,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
-            onSubmit();
+            submitWithLiveDraft();
           }
         }}
         placeholder={
@@ -182,7 +192,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
         <button
           type="button"
-          onClick={onSubmit}
+          onClick={submitWithLiveDraft}
           disabled={!canSend || launchingText || initializingSession}
           className={`aglit-accent-primary-button inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-200 ${
             !canSend || launchingText || initializingSession

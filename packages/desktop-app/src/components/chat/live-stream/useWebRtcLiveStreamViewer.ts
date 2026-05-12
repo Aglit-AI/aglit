@@ -183,7 +183,7 @@ export const useWebRtcLiveStreamViewer = ({
     }
     const streamState = await getRuntimeAPI().getLiveStreamState(
       sessionId,
-      canonicalRemoteDeviceSurface ? undefined : (typeof agentId === 'string' ? agentId : undefined)
+      canonicalRemoteDeviceSurface ? undefined : typeof agentId === 'string' ? agentId : undefined
     );
     if (!streamState || typeof streamState !== 'object') {
       throw new Error(
@@ -203,7 +203,16 @@ export const useWebRtcLiveStreamViewer = ({
 
     const status =
       typeof streamRecord.status === 'string' ? streamRecord.status.trim().toLowerCase() : '';
-    if (status === 'ended' || status === 'error') {
+    const recordFrames = Array.isArray((streamRecord as { frames?: unknown[] }).frames)
+      ? ((streamRecord as { frames: unknown[] }).frames ?? [])
+      : [];
+    const hasRecordFrames = recordFrames.length > 0;
+    const isVisualStreamType =
+      streamType === 'desktop' || streamType === 'app' || streamType === 'browser';
+    if (status === 'error') {
+      throw new Error(`WebRTC stream not ready: stream ${streamId} is ${status}`);
+    }
+    if (status === 'ended' && !(isVisualStreamType && hasRecordFrames)) {
       throw new Error(`WebRTC stream not ready: stream ${streamId} is ${status}`);
     }
   }, [
@@ -212,6 +221,7 @@ export const useWebRtcLiveStreamViewer = ({
     getLiveStreamStateEntry,
     sessionId,
     streamId,
+    streamType,
     webRtcRemoteCryptoReady,
   ]);
 

@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { promises as fs } from 'fs';
+import { Dirent, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -53,6 +53,8 @@ export interface InitSessionResult {
   status: number;
   body: Record<string, any>;
 }
+
+const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
 
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
   if (!provider) return undefined;
@@ -212,6 +214,102 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
   };
 };
 
+type ReusableRemoteDesktopSession = {
+  sessionId: string;
+  provider: Provider | undefined;
+  model: string | null;
+};
+
+const findReusableRemoteDesktopSession = async (
+  storageManager: FileStorageManager,
+  agentId: string,
+  workspaceId: string
+): Promise<ReusableRemoteDesktopSession | null> => {
+  const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
+    ensureParent: false,
+  });
+
+  let sessionEntries: Dirent[] = [];
+  try {
+    sessionEntries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+
+  let newestMatch: (ReusableRemoteDesktopSession & { sortTimestamp: number }) | null = null;
+
+  for (const entry of sessionEntries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+
+    const sessionId = entry.name.trim();
+    if (!sessionId) {
+      continue;
+    }
+
+    const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
+    let sessionConfig: Record<string, any> | null = null;
+    try {
+      const rawConfig = await fs.readFile(configPath, 'utf-8');
+      sessionConfig = JSON.parse(rawConfig) as Record<string, any>;
+    } catch {
+      continue;
+    }
+
+    if (sessionConfig?.workspaceId !== workspaceId) {
+      continue;
+    }
+    if (sessionConfig?.context !== REMOTE_DESKTOP_SESSION_CONTEXT) {
+      continue;
+    }
+    if (sessionConfig?.remotelyInitiated !== true) {
+      continue;
+    }
+
+    const updatedAtTimestamp = Date.parse(
+      typeof sessionConfig.updatedAt === 'string' ? sessionConfig.updatedAt : ''
+    );
+    const createdAtTimestamp = Date.parse(
+      typeof sessionConfig.createdAt === 'string' ? sessionConfig.createdAt : ''
+    );
+    const sortTimestamp = Number.isFinite(updatedAtTimestamp)
+      ? updatedAtTimestamp
+      : Number.isFinite(createdAtTimestamp)
+        ? createdAtTimestamp
+        : 0;
+
+    const provider = normalizeProvider(sessionConfig?.providerSettings?.chatProvider);
+    const model =
+      typeof sessionConfig?.providerSettings?.chatModel === 'string' &&
+      sessionConfig.providerSettings.chatModel.trim().length > 0
+        ? sessionConfig.providerSettings.chatModel.trim()
+        : null;
+
+    if (!newestMatch || sortTimestamp >= newestMatch.sortTimestamp) {
+      newestMatch = {
+        sessionId,
+        provider,
+        model,
+        sortTimestamp,
+      };
+    }
+  }
+
+  if (!newestMatch) {
+    return null;
+  }
+
+  return {
+    sessionId: newestMatch.sessionId,
+    provider: newestMatch.provider,
+    model: newestMatch.model,
+  };
+};
+
 export async function initializeAgentSession(
   params: InitSessionParams,
   deps: InitSessionDeps
@@ -250,6 +348,7 @@ export async function initializeAgentSession(
       normalizedAglitReferenceId = trimmedReferenceId.length > 0 ? trimmedReferenceId : null;
     }
     const normalizedRemoteAuth = normalizeRemoteAuthMetadata(remoteAuth);
+    const normalizedContext = sessionContext?.trim() || null;
 
     const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
@@ -320,6 +419,33 @@ export async function initializeAgentSession(
         );
       } catch {
         // Warm session reservation failed, will fall back to cold start.
+      }
+    }
+
+    if (
+      normalizedAglitReferenceId &&
+      remotelyInitiated === true &&
+      normalizedContext === REMOTE_DESKTOP_SESSION_CONTEXT
+    ) {
+      const reusableRemoteDesktopSession = await findReusableRemoteDesktopSession(
+        storageManager,
+        agentId,
+        normalizedAglitReferenceId
+      );
+      if (reusableRemoteDesktopSession) {
+        perfLog(
+          `[PERF] Session init total (remote-desktop-reuse): ${(performance.now() - initStart).toFixed(1)}ms`
+        );
+        return {
+          status: 200,
+          body: {
+            success: true,
+            sessionId: reusableRemoteDesktopSession.sessionId,
+            provider: reusableRemoteDesktopSession.provider ?? normalizedProvider,
+            model: reusableRemoteDesktopSession.model ?? normalizedModel,
+            agentVersion,
+          },
+        };
       }
     }
 

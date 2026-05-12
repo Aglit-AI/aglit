@@ -44,6 +44,15 @@ const EMPTY_RESOURCES: WorkspaceReferenceResources = {
   desktopAppProfiles: [],
 };
 
+const normalizeReferenceWorkspaceId = (workspaceId: string | null | undefined): string | null => {
+  const trimmed = workspaceId?.trim() || '';
+  if (!trimmed) {
+    return null;
+  }
+  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
+  return localReferenceMatch?.[1]?.trim() || trimmed;
+};
+
 const workspaceResourcesCache = new Map<string, WorkspaceReferenceResources>();
 const workspaceResourcesInflight = new Map<string, Promise<WorkspaceReferenceResources>>();
 
@@ -110,18 +119,8 @@ const normalizeResources = (
   desktopAppProfiles: normalizeResourceList(resources?.desktopAppProfiles),
 });
 
-const hasAnyWorkspaceReferenceResources = (resources: WorkspaceReferenceResources): boolean =>
-  resources.agents.length > 0 ||
-  resources.tasks.length > 0 ||
-  resources.customTools.length > 0 ||
-  resources.skills.length > 0 ||
-  resources.widgets.length > 0 ||
-  resources.browserProfiles.length > 0 ||
-  resources.containerProfiles.length > 0 ||
-  resources.desktopAppProfiles.length > 0;
-
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
-  const normalizedWorkspaceId = workspaceId?.trim() || null;
+  const normalizedWorkspaceId = normalizeReferenceWorkspaceId(workspaceId);
   const remoteRuntime = getRemoteRuntime();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -140,8 +139,7 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
   const shouldUseBootstrapOnly =
     remoteRuntime.enabled &&
     normalizedWorkspaceId !== null &&
-    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
-    hasAnyWorkspaceReferenceResources(bootstrapResources);
+    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId;
   const accessActivationToken =
     shouldApplyScopeFilters && typeof activeAccess?.activatedAt === 'number'
       ? String(activeAccess.activatedAt)
@@ -235,7 +233,8 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
                 ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
                 : {}
             ),
-          }))
+          })
+      )
         .then(result => {
           const response = (result ?? null) as ReferenceResourcesResponse | null;
           if (!response?.success) {
@@ -244,7 +243,10 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
           return normalizeResources(response.resources);
         })
         .catch(error => {
-          console.warn('[useWorkspaceReferenceResources] Failed to load resources:', error);
+          const message = error instanceof Error ? error.message : String(error ?? '');
+          if (!/Reference not found:/i.test(message)) {
+            console.warn('[useWorkspaceReferenceResources] Failed to load resources:', error);
+          }
           return bootstrapResources !== EMPTY_RESOURCES ? bootstrapResources : EMPTY_RESOURCES;
         })
         .finally(() => {

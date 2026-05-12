@@ -1177,6 +1177,10 @@ export class StreamStateRepository {
       const incomingStatus = normalizeStatusValue(
         typeof update.status === 'string' ? (update.status as string) : null
       );
+      const incomingFrames = this.sanitizeFramesForState(
+        Array.isArray(update.frames) ? update.frames : []
+      );
+      const hasIncomingFrames = incomingFrames.length > 0;
       const fallbackStatus =
         existingStatusRaw &&
         (existingStatusRaw === 'running' ||
@@ -1189,7 +1193,9 @@ export class StreamStateRepository {
           ? incomingStatus
           : fallbackStatus;
       const resolvedStatus =
-        existingFinalized && desiredStatus === 'running' ? existingStatusNormalized : desiredStatus;
+        existingFinalized && desiredStatus === 'running' && !hasIncomingFrames
+          ? existingStatusNormalized
+          : desiredStatus;
 
       const now = update.updatedAt ?? update.timestamp ?? Date.now();
 
@@ -1197,9 +1203,6 @@ export class StreamStateRepository {
       let mergedFrames: any[] | undefined;
       const existingFrames = this.sanitizeFramesForState(
         Array.isArray(existing.frames) ? existing.frames : []
-      );
-      const incomingFrames = this.sanitizeFramesForState(
-        Array.isArray(update.frames) ? update.frames : []
       );
 
       if (incomingFrames.length > 0) {

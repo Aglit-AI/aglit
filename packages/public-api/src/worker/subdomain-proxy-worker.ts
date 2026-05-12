@@ -57,12 +57,14 @@ const INTERNAL_RESOLUTION_HEADERS = [
 ];
 const VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS = new Set([
   '/favicon.png',
+  '/logo.png',
   '/logo-icon.png',
   '/aglit-splash-screen.mp4',
   '/startup-triangle-overlay-vertical.svg',
   '/startup-bootstrap.js',
   '/oauth-callback-bridge.js',
 ]);
+const VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES = ['/models/'] as const;
 
 const getDefaultDemoDomainRoot = (env: Env): string =>
   env.ENVIRONMENT === 'production' ? 'aglit.ai' : 'localhost';
@@ -623,12 +625,40 @@ const forwardVanityRequestToPublicApi = async (params: {
     params.routingEntry.workspaceId
   );
   const selectedDeviceId = toPublicRemoteDeviceId(selectedDevice?.deviceId) || '';
-  const forwardedPathname = VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(params.url.pathname)
-    ? `/remote-access${params.url.pathname}`
-    : params.url.pathname;
+  const pathnameSegments = params.url.pathname.split('/');
+  const workspaceSegmentIndex = pathnameSegments.indexOf('workspaces');
+  const pathWorkspaceId =
+    workspaceSegmentIndex >= 0 ? pathnameSegments[workspaceSegmentIndex + 1]?.trim() || '' : '';
+  if (
+    pathWorkspaceId &&
+    params.routingEntry.workspaceId &&
+    pathWorkspaceId !== params.routingEntry.workspaceId
+  ) {
+    const redirectUrl = new URL(params.url.toString());
+    pathnameSegments[workspaceSegmentIndex + 1] = encodeURIComponent(
+      params.routingEntry.workspaceId
+    );
+    redirectUrl.pathname = pathnameSegments.join('/');
+    return Response.redirect(redirectUrl.toString(), 302);
+  }
+  if (params.url.pathname === '/' && selectedDeviceId && params.routingEntry.workspaceId) {
+    const redirectUrl = new URL(params.url.toString());
+    redirectUrl.pathname = `/devices/${encodeURIComponent(selectedDeviceId)}/workspaces/${encodeURIComponent(params.routingEntry.workspaceId)}/chats`;
+    redirectUrl.search = params.url.search;
+    return Response.redirect(redirectUrl.toString(), 302);
+  }
+  const isVanityRootAssetRequest =
+    VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(params.url.pathname) ||
+    VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES.some(prefix => params.url.pathname.startsWith(prefix));
+  const forwardedPathname =
+    params.url.pathname === '/'
+      ? '/remote-access'
+      : isVanityRootAssetRequest
+        ? `/remote-access${params.url.pathname}`
+        : params.url.pathname;
   if (params.env.ENVIRONMENT === 'production' && params.env.PUBLIC_API) {
     const workerUrl = new URL(`${getHostedPublicApiOrigin()}${forwardedPathname}`);
-    workerUrl.search = params.url.search;
+    workerUrl.search = params.url.pathname === '/' ? '?mode=chat' : params.url.search;
     return params.env.PUBLIC_API.fetch(
       buildProxyRequest(workerUrl, params.request, params.originalHost, {
         headers: {
@@ -643,7 +673,7 @@ const forwardVanityRequestToPublicApi = async (params: {
   const proxyUrl = new URL(
     `${getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)}${forwardedPathname}`
   );
-  proxyUrl.search = params.url.search;
+  proxyUrl.search = params.url.pathname === '/' ? '?mode=chat' : params.url.search;
   return fetch(
     buildProxyRequest(proxyUrl, params.request, params.originalHost, {
       headers: {

@@ -20,6 +20,7 @@ type RemoteDesktopWebRtcRequest = {
   agentId?: string;
   createdAt?: number;
   updatedAt?: number;
+  discoveryUpdatedAt?: number;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
   appName?: string;
@@ -37,6 +38,7 @@ type LocalWebRtcPendingSessionsResult = {
     streamId?: string;
     createdAt?: number;
     updatedAt?: number;
+    discoveryUpdatedAt?: number;
     target?: {
       streamType?: 'desktop' | 'app' | 'browser';
       appId?: string;
@@ -571,12 +573,15 @@ export function RemoteDesktopWebRtcHostProvider({
       const currentSessionId = request.chatSessionId ?? sessionIdRef.current;
       if (!currentSessionId) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          console.log('[RemoteDesktopWebRtcHost] Skipping pending request without session context', {
-            mountedSessionId,
-            requestChatSessionId: request.chatSessionId,
-            webrtcSessionId: request.webrtcSessionId,
-            streamId: request.streamId,
-          });
+          console.log(
+            '[RemoteDesktopWebRtcHost] Skipping pending request without session context',
+            {
+              mountedSessionId,
+              requestChatSessionId: request.chatSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+            }
+          );
         }
         return false;
       }
@@ -701,6 +706,7 @@ export function RemoteDesktopWebRtcHostProvider({
         typeof request.agentId === 'string' && request.agentId.trim().length > 0
           ? request.agentId.trim()
           : null;
+      const hostStartRequestedAt = Date.now();
 
       try {
         const reportHostError = async (payload: HostWebRtcErrorPayload): Promise<void> => {
@@ -761,12 +767,14 @@ export function RemoteDesktopWebRtcHostProvider({
           appId: request.appId,
           windowId: request.windowId,
           displayId: request.displayId,
+          hostStartDelayMs: Date.now() - hostStartRequestedAt,
         });
 
         let displayStream: MediaStream | null = null;
         let abortHostFromCapture: (() => void) | null = null;
 
         if (canUseLocalMediaCapture()) {
+          const sourceLookupStartedAt = Date.now();
           const sourceResult =
             typeof window !== 'undefined' && window.electronAPI?.invoke
               ? ((await window.electronAPI.invoke('desktop-capture:get-source-id-for-stream', {
@@ -785,13 +793,22 @@ export function RemoteDesktopWebRtcHostProvider({
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
             sourceResult,
+            sourceLookupMs: Date.now() - sourceLookupStartedAt,
           });
 
           if (sourceResult?.success && typeof sourceResult.sourceId === 'string') {
             try {
+              const getUserMediaStartedAt = Date.now();
               displayStream = await navigator.mediaDevices.getUserMedia(
                 buildDesktopCaptureConstraints(sourceResult.sourceId)
               );
+              console.log('[RemoteDesktopWebRtcHost] Native desktop capture ready', {
+                sessionId: currentSessionId,
+                webrtcSessionId: request.webrtcSessionId,
+                streamId: request.streamId,
+                getUserMediaMs: Date.now() - getUserMediaStartedAt,
+                startupMs: Date.now() - hostStartRequestedAt,
+              });
             } catch (error) {
               const failurePayload = getRemoteDesktopHostFailurePayload(error);
               if (failurePayload?.permission === 'screen-recording') {
@@ -959,7 +976,9 @@ export function RemoteDesktopWebRtcHostProvider({
               }
               if (shouldScheduleNextCapture) {
                 const elapsedMs = Date.now() - startedAt;
-                scheduleNextCapture(Math.max(0, Math.round(1000 / DESKTOP_WEBRTC_TARGET_FPS) - elapsedMs));
+                scheduleNextCapture(
+                  Math.max(0, Math.round(1000 / DESKTOP_WEBRTC_TARGET_FPS) - elapsedMs)
+                );
               }
             }
           };
@@ -970,6 +989,12 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!captureTrack) {
             throw new Error('Canvas capture stream did not expose a video track');
           }
+          console.log('[RemoteDesktopWebRtcHost] Frame-backed capture ready', {
+            sessionId: currentSessionId,
+            webrtcSessionId: request.webrtcSessionId,
+            streamId: request.streamId,
+            startupMs: Date.now() - hostStartRequestedAt,
+          });
           captureContext.fillStyle = '#000';
           captureContext.fillRect(0, 0, captureCanvas.width, captureCanvas.height);
           emitCanvasFrame();
@@ -1266,11 +1291,13 @@ export function RemoteDesktopWebRtcHostProvider({
                 event?.payload?.sdp &&
                 !peer.currentRemoteDescription
               ) {
+                const offerReceivedAt = Date.now();
                 await peer.setRemoteDescription({
                   type: 'offer',
                   sdp: String(event.payload.sdp),
                 });
                 await flushPendingViewerIceCandidates();
+                const answerStartedAt = Date.now();
                 const answer = await peer.createAnswer();
                 await peer.setLocalDescription(answer);
                 const answerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
@@ -1299,6 +1326,14 @@ export function RemoteDesktopWebRtcHostProvider({
                     }
                   );
                 }
+                console.log('[RemoteDesktopWebRtcHost] Host answer submitted', {
+                  sessionId: currentSessionId,
+                  webrtcSessionId: request.webrtcSessionId,
+                  streamId: request.streamId,
+                  offerToRemoteDescriptionMs: answerStartedAt - offerReceivedAt,
+                  answerCreateAndSubmitMs: Date.now() - answerStartedAt,
+                  startupMs: Date.now() - hostStartRequestedAt,
+                });
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
                 const candidate = event.payload.candidate as RTCIceCandidateInit;
                 if (!peer.currentRemoteDescription) {
@@ -1425,9 +1460,15 @@ export function RemoteDesktopWebRtcHostProvider({
         for (const sessionRecord of sessions) {
           const createdAt =
             typeof sessionRecord?.createdAt === 'number' ? sessionRecord.createdAt : 0;
+          const discoveryUpdatedAt =
+            typeof sessionRecord?.discoveryUpdatedAt === 'number'
+              ? sessionRecord.discoveryUpdatedAt
+              : typeof sessionRecord?.updatedAt === 'number'
+                ? sessionRecord.updatedAt
+                : createdAt;
           const updatedAt =
             typeof sessionRecord?.updatedAt === 'number' ? sessionRecord.updatedAt : createdAt;
-          const discoveryTimestamp = updatedAt > 0 ? updatedAt : createdAt;
+          const discoveryTimestamp = discoveryUpdatedAt > 0 ? discoveryUpdatedAt : createdAt;
           const sessionKey = String(sessionRecord?.sessionId ?? '');
           if (!sessionKey) {
             continue;
@@ -1437,11 +1478,14 @@ export function RemoteDesktopWebRtcHostProvider({
               nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
               continue;
             }
-            console.warn('[RemoteDesktopWebRtcHost] Skipping stale previously seen pending WebRTC session', {
-              sessionId: sessionKey,
-              chatSessionId: sessionRecord?.chatSessionId,
-              streamId: sessionRecord?.streamId,
-            });
+            console.warn(
+              '[RemoteDesktopWebRtcHost] Skipping stale previously seen pending WebRTC session',
+              {
+                sessionId: sessionKey,
+                chatSessionId: sessionRecord?.chatSessionId,
+                streamId: sessionRecord?.streamId,
+              }
+            );
             nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;
           }
@@ -1452,6 +1496,7 @@ export function RemoteDesktopWebRtcHostProvider({
             agentId: typeof sessionRecord?.agentId === 'string' ? sessionRecord.agentId : undefined,
             createdAt,
             updatedAt,
+            discoveryUpdatedAt,
             streamType:
               sessionRecord?.target?.streamType === 'desktop' ||
               sessionRecord?.target?.streamType === 'app' ||
@@ -1521,10 +1566,7 @@ export function RemoteDesktopWebRtcHostProvider({
     if (!canRunLocalWebRtcHost()) {
       return;
     }
-    if (
-      pendingSessionPollTimerRef.current == null &&
-      !pendingSessionPollInFlightRef.current
-    ) {
+    if (pendingSessionPollTimerRef.current == null && !pendingSessionPollInFlightRef.current) {
       void pollPendingSessions();
     }
   }, [pollPendingSessions]);
@@ -1561,11 +1603,14 @@ export function RemoteDesktopWebRtcHostProvider({
     // Public remote viewers do not dispatch local bridge events in this window,
     // so ensure host-side session discovery starts proactively.
     if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-      console.log('[RemoteDesktopWebRtcHost] Mounting host provider and requesting discovery poll', {
-        sessionId,
-        visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-        hasElectronInvoke: Boolean(getElectronInvoke()),
-      });
+      console.log(
+        '[RemoteDesktopWebRtcHost] Mounting host provider and requesting discovery poll',
+        {
+          sessionId,
+          visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
+          hasElectronInvoke: Boolean(getElectronInvoke()),
+        }
+      );
     }
     requestPendingSessionPolling();
     return () => {
