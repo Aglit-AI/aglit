@@ -16,13 +16,13 @@ export function MobileLoginPage() {
     <>
       <MobileUnauthenticatedHero
         styles={styles}
-        titleFirstAccent={t('mobileApp.hero.titleFirstAccent')}
-        titleFirstRest={t('mobileApp.hero.titleFirstRest')}
-        titleSecondAccent={t('mobileApp.hero.titleSecondAccent')}
-        titleSecondRest={t('mobileApp.hero.titleSecondRest')}
-        titleThirdAccent={t('mobileApp.hero.titleThirdAccent')}
-        titleThirdRest={t('mobileApp.hero.titleThirdRest')}
-        subtitle={t('mobileApp.hero.subtitle')}
+        titleFirstAccent="Real"
+        titleFirstRest="computers."
+        titleSecondAccent="Real"
+        titleSecondRest="intelligence."
+        titleThirdAccent="Real"
+        titleThirdRest="results."
+        subtitle="Have your own AI worker do anything, anytime, anywhere."
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}

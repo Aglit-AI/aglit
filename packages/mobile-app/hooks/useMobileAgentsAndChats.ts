@@ -60,6 +60,8 @@ export function useMobileAgentsAndChats(props: any) {
     desktopUnreachable,
     deviceSetupRequired,
     hasOpenChatTarget,
+    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
     defaultWorkspaceId,
   } = props;
   const remoteAccessRootUrl = useMemo(
@@ -92,32 +94,27 @@ export function useMobileAgentsAndChats(props: any) {
     ) => remoteRuntimeClient.urlFromInput(endpoint, input, { query }),
     [remoteRuntimeClient]
   );
-  const buildRemoteAgentDetailsUrl = useCallback(
-    (
-      agentId: string,
-      query: Record<string, string | number | boolean | null | undefined>
-    ) =>
-      remoteRuntimeClient.urlFromInput(
-        RuntimeApiEndpoint.GET_AGENT,
-        { agentId },
-        { query }
-      ),
-    [remoteRuntimeClient]
-  );
   const resolveAgentListWorkspaceId = useCallback(() => {
     const reservedDefaultId =
       typeof defaultWorkspaceId === 'string' ? defaultWorkspaceId.trim() : '';
+    const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId;
+    const candidates = [
+      currentSelection,
+      typeof selectedWorkspaceIdRef?.current === 'string' ? selectedWorkspaceIdRef.current : '',
+      selectedRemoteWorkspaceId,
+      typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : '',
+    ];
     const resolvedWorkspaceId =
-      typeof selectedRemoteWorkspaceId === 'string' ? selectedRemoteWorkspaceId.trim() : '';
-    if (
-      resolvedWorkspaceId &&
-      resolvedWorkspaceId !== reservedDefaultId &&
-      resolvedWorkspaceId !== DEFAULT_CHAT_LANDING_AGLIT_ID
-    ) {
-      return resolvedWorkspaceId;
-    }
+      candidates
+        .map(value => value.trim())
+        .find(
+          value =>
+            value.length > 0 &&
+            value !== reservedDefaultId &&
+            value !== DEFAULT_CHAT_LANDING_AGLIT_ID
+        ) ?? '';
     return resolvedWorkspaceId || 'personal';
-  }, [defaultWorkspaceId, selectedRemoteWorkspaceId]);
+  }, [defaultWorkspaceId, selectedWorkspaceId, selectedWorkspaceIdRef, selectedRemoteWorkspaceId]);
   const remoteRequester = useMemo(
     () =>
       createMobileRemoteRuntimeRequester({
@@ -146,6 +143,11 @@ export function useMobileAgentsAndChats(props: any) {
     if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
       return;
     }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      setAgentsLoading(false);
+      return;
+    }
+
     setAgentsLoading(true);
 
     try {
@@ -293,80 +295,17 @@ export function useMobileAgentsAndChats(props: any) {
         (Array.isArray(data?.availableAgents) && data.availableAgents) ||
         [];
 
-      let filteredAgents = listCandidates.filter((agent: any) => {
-        const { agentId: baseId } = parseCompositeAgentId(agent.id);
-        return !builderAgentIds.has(baseId) && agent?.hidden !== true;
-      });
-
-      const workspaceId = resolveAgentListWorkspaceId();
-      const rootAgentCandidate =
-        filteredAgents.find((agent: any) => parseCompositeAgentId(agent.id).agentId === 'root-agent') ??
-        null;
-      const rootAgentNeedsHydration =
-        rootAgentCandidate &&
-        typeof rootAgentCandidate === 'object' &&
-        !String(rootAgentCandidate.shortDescription ?? '').trim() &&
-        !String(rootAgentCandidate.description ?? '').trim();
-
-      if (rootAgentNeedsHydration) {
-        try {
-          const rootAgentUrl = buildRemoteAgentDetailsUrl('root-agent', {
-            workspaceId,
-            deviceId: attemptedDeviceId,
-          });
-          const rootAgentResponse = await remoteRequester.request(rootAgentUrl);
-          if (rootAgentResponse.ok) {
-            const rootAgentData = (await parseRemoteJsonResponse(rootAgentResponse.clone())) as {
-              agent?: any;
-            };
-            const hydratedRootAgent = rootAgentData?.agent;
-            if (hydratedRootAgent && typeof hydratedRootAgent === 'object') {
-              filteredAgents = filteredAgents.map((agent: any) => {
-                if (parseCompositeAgentId(agent.id).agentId !== 'root-agent') {
-                  return agent;
-                }
-                return {
-                  ...agent,
-                  ...hydratedRootAgent,
-                };
-              });
-            }
-          } else {
-            console.warn('[loadAgents] root-agent hydration failed', {
-              status: rootAgentResponse.status,
-              workspaceId,
-              attemptedDeviceId,
-            });
-          }
-        } catch (rootAgentHydrationError) {
-          console.warn('[loadAgents] root-agent hydration error', {
-            workspaceId,
-            attemptedDeviceId,
-            message:
-              rootAgentHydrationError instanceof Error
-                ? rootAgentHydrationError.message
-                : String(rootAgentHydrationError),
-          });
-        }
-      }
-
       if (__DEV__) {
-        const rootAgentCandidate =
-          filteredAgents.find((agent: any) => parseCompositeAgentId(agent.id).agentId === 'root-agent') ??
-          null;
         console.log('[agents] fetched', {
           total: listCandidates.length,
           keys: Object.keys(data ?? {}),
-          rootAgentCandidate: rootAgentCandidate
-            ? {
-                id: rootAgentCandidate.id ?? null,
-                name: rootAgentCandidate.name ?? null,
-                shortDescription: rootAgentCandidate.shortDescription ?? null,
-                description: rootAgentCandidate.description ?? null,
-              }
-            : null,
         });
       }
+
+      const filteredAgents = listCandidates.filter((agent: any) => {
+        const { agentId: baseId } = parseCompositeAgentId(agent.id);
+        return !builderAgentIds.has(baseId) && agent?.hidden !== true;
+      });
 
       setAgentsError(null);
       setAgents(filteredAgents);
@@ -490,6 +429,13 @@ export function useMobileAgentsAndChats(props: any) {
       if (chatFetchInFlightRef.current) {
         return;
       }
+      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+        setChatsLoading(false);
+        setIsLoadingMoreChats(false);
+        chatFetchInFlightRef.current = false;
+        return;
+      }
+
       chatFetchInFlightRef.current = true;
       logAppEvent('chat_list_load_started', {
         fetch_limit: effectiveLimit,

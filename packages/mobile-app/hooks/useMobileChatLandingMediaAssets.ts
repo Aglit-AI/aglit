@@ -16,7 +16,6 @@ const SMALL_DATA_URL_THRESHOLD = 180_000;
 const CACHED_ASSET_EXTENSIONS = [
   'jpg',
   'png',
-  'svg',
   'webp',
   'heic',
   'img',
@@ -142,8 +141,6 @@ const extensionForContentType = (contentType: string): string => {
       return 'jpg';
     case 'image/png':
       return 'png';
-    case 'image/svg+xml':
-      return 'svg';
     case 'image/webp':
       return 'webp';
     case 'image/heic':
@@ -174,14 +171,6 @@ const extensionForContentType = (contentType: string): string => {
 
 const sanitizeBackgroundCacheKey = (cacheKey: string): string =>
   cacheKey.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 160) || 'background';
-
-const preferredExtensionsForAssetUrl = (assetUrl: string): readonly string[] => {
-  const normalized = assetUrl.trim().toLowerCase();
-  if (normalized.includes('.svg')) {
-    return ['svg'];
-  }
-  return CACHED_ASSET_EXTENSIONS;
-};
 
 const buildCachedAssetFileUri = (cacheKey: string, contentType: string): string | null => {
   const fileSystem = getExpoFileSystem();
@@ -484,7 +473,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
       const sanitizedKey = sanitizeBackgroundCacheKey(cacheKey);
       void (async () => {
         try {
-          for (const extension of preferredExtensionsForAssetUrl(url)) {
+          for (const extension of CACHED_ASSET_EXTENSIONS) {
             const candidateUri = `${cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}/${sanitizedKey}.${extension}`;
             const info = await fileSystem.getInfoAsync(candidateUri);
             if (info.exists) {
@@ -605,7 +594,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
       if (!cacheKey) {
         return value;
       }
-      return cachedAssetFileUris[cacheKey] ?? protectedAssetDataUrls[cacheKey] ?? value;
+      return cachedAssetFileUris[cacheKey] ?? protectedAssetDataUrls[cacheKey];
     };
 
     return suggestionItems.map((item: any) => ({
@@ -633,7 +622,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
     if (!cacheKey) {
       return value;
     }
-    return cachedAssetFileUris[cacheKey] ?? protectedAssetDataUrls[cacheKey] ?? value;
+    return cachedAssetFileUris[cacheKey] ?? protectedAssetDataUrls[cacheKey];
   };
 
   const resolvedPageBackground = useMemo(() => {

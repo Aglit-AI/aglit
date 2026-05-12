@@ -41,6 +41,7 @@ const getRemoteRuntimeClient = () =>
 
 const requestRemoteAuthStatus = async (
   targetDeviceId: string | null,
+  targetWorkspaceId: string | null,
   options?: {
     headers?: Record<string, string>;
     query?: Record<string, string | number | boolean | null | undefined>;
@@ -55,6 +56,7 @@ const requestRemoteAuthStatus = async (
       {
         query: {
           ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
           ...(options?.query ?? {}),
         },
       }
@@ -69,6 +71,7 @@ const requestRemoteAuthStatus = async (
 
 const requestRemoteAuthenticate = async (
   targetDeviceId: string | null,
+  targetWorkspaceId: string | null,
   options: {
     headers?: Record<string, string>;
     body?: unknown;
@@ -80,7 +83,10 @@ const requestRemoteAuthenticate = async (
       RuntimeApiEndpoint.AUTHENTICATE,
       {},
       {
-        query: targetDeviceId ? { deviceId: targetDeviceId } : undefined,
+        query: {
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+        },
       }
     ),
     {
@@ -145,6 +151,7 @@ export function useAnywhereAccessVerification(props: any) {
     hasOpenChatTarget,
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
+    resolveRemoteOverlayWorkspaceId,
   } = props;
   const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
@@ -346,7 +353,8 @@ export function useAnywhereAccessVerification(props: any) {
       const retryHeaders = { ...headers };
       delete retryHeaders['X-Aglit-Remote-Session'];
 
-      const retryResponse = await requestRemoteAuthStatus(targetDeviceId, {
+      const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
+      const retryResponse = await requestRemoteAuthStatus(targetDeviceId, workspaceId, {
         headers: retryHeaders,
         credentials: 'include',
         query,
@@ -374,6 +382,7 @@ export function useAnywhereAccessVerification(props: any) {
       handleExpiredSession,
       requestRemoteAuthStatus,
       resetRemoteAccessCredentials,
+      resolveRemoteOverlayWorkspaceId,
       setTwoFactorError,
     ]
   );
@@ -398,6 +407,7 @@ export function useAnywhereAccessVerification(props: any) {
       }
 
       const clientInstanceId = await getClientInstanceId();
+      const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
       const existingSigningKeys = signingKeysRef.current;
       const existingEncryptionKeys = encryptionKeysRef.current;
@@ -438,7 +448,7 @@ export function useAnywhereAccessVerification(props: any) {
       delete headers['X-Aglit-Encrypted'];
       delete headers['x-aglit-encrypted'];
 
-      let response = await requestRemoteAuthenticate(targetDeviceId, {
+      let response = await requestRemoteAuthenticate(targetDeviceId, workspaceId, {
         headers,
         body,
         credentials: 'include',
@@ -478,7 +488,7 @@ export function useAnywhereAccessVerification(props: any) {
         delete retryHeaders['X-Aglit-Encrypted'];
         delete retryHeaders['x-aglit-encrypted'];
 
-        const retryResponse = await requestRemoteAuthenticate(targetDeviceId, {
+        const retryResponse = await requestRemoteAuthenticate(targetDeviceId, workspaceId, {
           headers: retryHeaders,
           body,
           credentials: 'include',
@@ -605,6 +615,7 @@ export function useAnywhereAccessVerification(props: any) {
       REMOTE_SESSION_ID_STORAGE_KEY,
       remoteSessionTokenRef,
       REMOTE_SESSION_TOKEN_STORAGE_KEY,
+      resolveRemoteOverlayWorkspaceId,
       sharedKeychainModule,
       signingKeysRef,
       SIGNING_KEYS_STORAGE_KEY,
@@ -648,7 +659,8 @@ export function useAnywhereAccessVerification(props: any) {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
         try {
-          return await requestRemoteAuthStatus(requestTargetDeviceId, {
+          const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
+          return await requestRemoteAuthStatus(requestTargetDeviceId, workspaceId, {
             ...init,
             signal: controller.signal,
           });
@@ -689,6 +701,7 @@ export function useAnywhereAccessVerification(props: any) {
         challengeDeviceId,
         fallbackTargetDeviceId,
         targetDeviceId,
+        workspaceId: resolveRemoteOverlayWorkspaceId?.() ?? null,
         flow: twoFactorFlowRef.current,
       });
 
@@ -1246,6 +1259,7 @@ export function useAnywhereAccessVerification(props: any) {
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
+    resolveRemoteOverlayWorkspaceId,
     retryChallengeProbeAfterCredentialReset,
     setIsTwoFactorLoading,
     setTwoFactorChallenge,
@@ -1320,6 +1334,7 @@ export function useAnywhereAccessVerification(props: any) {
         twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
       }
       const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
+      const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
 
       const existingSigningKeys = signingKeysRef.current;
       const existingEncryptionKeys = encryptionKeysRef.current;
@@ -1346,7 +1361,7 @@ export function useAnywhereAccessVerification(props: any) {
         encryptionPublicKey: encryptionKeys.publicKeyBase64,
       };
 
-      const response = await requestRemoteAuthenticate(targetDeviceId, {
+      const response = await requestRemoteAuthenticate(targetDeviceId, workspaceId, {
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',

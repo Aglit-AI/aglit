@@ -31,11 +31,17 @@ export function MobileChatOverlay(props: any) {
   }
 
   const isVisible = Boolean(activeChat);
+  const shouldRenderHiddenWarmupHost = Platform.OS === 'android';
+
+  if (!isVisible && !shouldRenderHiddenWarmupHost) {
+    return null;
+  }
+
   const shouldMountChatWebView = appLifecycleState !== 'background';
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource?.html;
+  const shouldShowNativeChatLoading = isVisible && !chatReady;
   const overlayContentHeight = chatViewportHeight;
 
   const overlay = (
@@ -163,7 +169,7 @@ export function MobileChatOverlay(props: any) {
                   !nativeEvent.url.startsWith('about:blank')
                 ) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
-                  if (!hasInitialSessionSnapshot) {
+                  if (!chatSource?.html && !hasInitialSessionSnapshot) {
                     onSetChatReady(true);
                   }
                 }

@@ -172,14 +172,6 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (parsed.type === 'mobileDevReloadRequested') {
-        console.log('[mobileDevReloadRequested]', {
-          source: parsed.source ?? null,
-        });
-        setWebViewReloadKey((prev: number) => prev + 1);
-        return;
-      }
-
       if (parsed.type === 'webViewModuleBootstrapError') {
         console.warn('[WebViewModuleBootstrapError]', {
           message: parsed.message,

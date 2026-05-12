@@ -154,6 +154,9 @@ export function useMobileHomeResources(props: any) {
     remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     executeTaskTool,
+    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
+    preferredWorkspaceId,
     parseRemoteJsonResponse,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
@@ -240,66 +243,43 @@ export function useMobileHomeResources(props: any) {
 
   const loadTasks = useCallback(async () => {
     if (!hasSession || !remoteAuthBootstrapReady) {
-      if (__DEV__) {
-        console.log('[mobile tasks] loadTasks:skip:not-ready', {
-          hasSession,
-          remoteAuthBootstrapReady,
-        });
-      }
       setTasks([]);
       setTasksLoading(false);
       return;
     }
     if (showAnywhereAccessDialog) {
-      if (__DEV__) {
-        console.log('[mobile tasks] loadTasks:skip:anywhere-access-dialog');
-      }
       return;
     }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      setTasksLoading(false);
+      return;
+    }
+
     setTasksLoading(true);
     try {
+      const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId;
+      const workspaceCandidates = [
+        currentSelection,
+        typeof selectedWorkspaceIdRef?.current === 'string' ? selectedWorkspaceIdRef.current : null,
+        selectedRemoteWorkspaceId,
+        typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
+        typeof preferredWorkspaceId === 'string' ? preferredWorkspaceId : null,
+      ];
       const resolvedWorkspaceId =
-        typeof selectedRemoteWorkspaceId === 'string' &&
-        selectedRemoteWorkspaceId.trim().length > 0 &&
-        selectedRemoteWorkspaceId.trim() !== DEFAULT_CHAT_LANDING_AGLIT_ID
-          ? selectedRemoteWorkspaceId.trim()
-          : null;
-      if (__DEV__) {
-        console.log('[mobile tasks] loadTasks:start', {
-          selectedRemoteWorkspaceId,
-          resolvedWorkspaceId,
-          hasActiveRemoteSessionContext,
-          activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
-        });
-      }
+        workspaceCandidates
+          .map(value => (typeof value === 'string' ? value.trim() : ''))
+          .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) ?? null;
       const result = await executeTaskTool(
         {
           action: 'list',
+          ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
         },
         'UI: List mobile home tasks'
       );
       const nextTasks = Array.isArray(result.tasks) ? result.tasks : [];
-      if (__DEV__) {
-        console.log('[mobile tasks] loadTasks:result', {
-          resolvedWorkspaceId,
-          count: nextTasks.length,
-          sample: nextTasks.slice(0, 10).map((task: any) => ({
-            id: task?.id ?? null,
-            name: task?.name ?? null,
-            agentId: task?.agentId ?? null,
-            managedSource: task?.managedSource ?? null,
-            source: task?.source ?? null,
-          })),
-        });
-      }
       setTasks(nextTasks);
     } catch (error) {
       console.warn('Failed to load tasks', error);
-      if (__DEV__) {
-        console.log('[mobile tasks] loadTasks:error', {
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
       const reason = getRemoteSessionErrorReason(error);
       const needsKeyReset =
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
@@ -320,6 +300,9 @@ export function useMobileHomeResources(props: any) {
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
+    preferredWorkspaceId,
+    selectedWorkspaceId,
+    selectedWorkspaceIdRef,
     selectedRemoteWorkspaceId,
     setTasks,
     setTasksLoading,

@@ -66,7 +66,7 @@ export function MobileTopBar({
           onPress={onOpenWorkspacePicker}
           activeOpacity={0.88}
           accessibilityRole="button"
-          accessibilityLabel="Select computer and workspace"
+          accessibilityLabel="Select desktop and workspace"
         >
           <Image
             source={logoSource}

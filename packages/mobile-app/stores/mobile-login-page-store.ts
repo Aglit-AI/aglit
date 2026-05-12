@@ -9,7 +9,7 @@ export type LoginPageViewState = {
   onSignIn: () => void;
   isEmailLoginVisible: boolean;
   isEmailCodeSent: boolean;
-  emailDebugCodeHint: string | null;
+  emailDebugCodeHint?: string | null;
   isEmailIneligible: boolean;
   hasRequestedDemoAccess: boolean;
   emailAddress: string;

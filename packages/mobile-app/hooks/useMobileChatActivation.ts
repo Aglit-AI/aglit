@@ -8,6 +8,7 @@ const buildChatTargetCacheKey = (
   target: {
     agentId: string;
     sessionId?: string;
+    workspaceId?: string | null;
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: string | null;
@@ -27,6 +28,7 @@ const buildChatTargetCacheKey = (
   return JSON.stringify({
     agentId: target.agentId,
     sessionId: target.sessionId ?? null,
+    workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,

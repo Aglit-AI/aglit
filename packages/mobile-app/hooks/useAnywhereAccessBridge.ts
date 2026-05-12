@@ -58,6 +58,7 @@ export function useAnywhereAccessBridge(props: any) {
     setRemoteSessionCookieResetKey,
     setLoadedChatTargetKey,
     setChatReady,
+    markChatHtmlTargetFailed,
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
@@ -65,6 +66,7 @@ export function useAnywhereAccessBridge(props: any) {
     hasOpenChatTarget,
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
+    resolveRemoteOverlayWorkspaceId,
   } = props;
 
   const runtime = {
@@ -118,6 +120,7 @@ export function useAnywhereAccessBridge(props: any) {
     hasOpenChatTarget,
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
+    resolveRemoteOverlayWorkspaceId,
   });
 
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
@@ -137,6 +140,7 @@ export function useAnywhereAccessBridge(props: any) {
     setRemoteSessionCookieResetKey,
     setLoadedChatTargetKey,
     setChatReady,
+    markChatHtmlTargetFailed,
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,

@@ -10,12 +10,14 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     publicSessionIdToRestore,
     csrfTokenToRestore,
     renderedChatTarget,
+    parseCompositeAgentId,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
     remoteSessionCookieResetKey,
     clientInstanceIdToRestore,
     signingKeysToRestore,
     encryptionKeysToRestore,
+    derivedAesKeyBase64,
     webGaMeasurementId,
     iosGaMeasurementId,
     androidGaMeasurementId,
@@ -38,7 +40,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const analyticsMeasurementId =
     analyticsPlatform === 'android' ? analyticsMeasurementIds.android : analyticsMeasurementIds.ios;
   const embeddedSnapshotAgentId = renderedChatTarget
-    ? renderedChatTarget.agentId
+    ? parseCompositeAgentId(renderedChatTarget.agentId).agentId
     : null;
   const embeddedWorkspaceId =
     renderedChatTarget && typeof renderedChatTarget.workspaceId === 'string'
@@ -50,7 +52,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface = surfaceMode === 'remote-control';
-  const devMode = typeof __DEV__ !== 'undefined' ? __DEV__ : false;
   const normalizedSigningKeysToRestore =
     signingKeysToRestore && signingKeysToRestore.publicKeyBase64
       ? {
@@ -167,11 +168,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         workspaceId: embeddedWorkspaceId || null,
         apiBasePath: ${JSON.stringify(remoteApiBasePath)},
         pageBasePath: '/remote-access',
-        authReady: Boolean(
-          ${JSON.stringify(remoteSessionTokenToRestore)} ||
-            ${JSON.stringify(tokenToInject)} ||
-            ${JSON.stringify(publicSessionIdToRestore)}
-        )
+        authReady: Boolean(${JSON.stringify(remoteSessionTokenToRestore)})
       };
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
@@ -204,9 +201,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (accessToken && accessToken.length > 0) {
         var rawAccessToken = accessToken.startsWith('Bearer ') ? accessToken.slice(7) : accessToken;
         window.__AGLIT_REMOTE_USER_TOKEN__ = rawAccessToken;
-        if (window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__ === 'object') {
-          window.__REMOTE_RUNTIME__.authReady = true;
-        }
       }
       var userEmail = ${JSON.stringify(userEmailToInject)};
       if (userEmail && userEmail.length > 0) {
@@ -350,14 +344,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     // The WebView uses these to encrypt requests and decrypt responses
     try {
       var encryptionKeys = ${JSON.stringify(encryptionKeysToRestore)};
+      var aesKeyBase64 = ${JSON.stringify(derivedAesKeyBase64)};
       if (
-        encryptionKeys &&
-        typeof encryptionKeys.privateKeyBase64 === 'string' &&
-        encryptionKeys.privateKeyBase64.length > 0 &&
-        typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
-        encryptionKeys.serverPublicKeyBase64.length > 0
+        aesKeyBase64 ||
+        (encryptionKeys &&
+          typeof encryptionKeys.privateKeyBase64 === 'string' &&
+          encryptionKeys.privateKeyBase64.length > 0 &&
+          typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
+          encryptionKeys.serverPublicKeyBase64.length > 0)
       ) {
         window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
+          aesKeyBase64: aesKeyBase64 || undefined,
           privateKeyBase64: encryptionKeys && encryptionKeys.privateKeyBase64
             ? encryptionKeys.privateKeyBase64
             : undefined,
@@ -551,66 +548,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-document-state-setup-error', error);
     }
 
-    try {
-      if (${JSON.stringify(devMode)} && !window.__aglitDevReloadShortcutInstalled) {
-        window.__aglitDevReloadShortcutInstalled = true;
-        var isEditableElement = function(target) {
-          if (!target || typeof target !== 'object') {
-            return false;
-          }
-          var tagName =
-            typeof target.tagName === 'string' ? target.tagName.toLowerCase() : '';
-          if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
-            return true;
-          }
-          if (target.isContentEditable === true) {
-            return true;
-          }
-          if (typeof target.closest === 'function') {
-            return Boolean(target.closest('[contenteditable=\"true\"], input, textarea, select'));
-          }
-          return false;
-        };
-        window.addEventListener(
-          'keydown',
-          function(event) {
-            try {
-              if (!event || event.defaultPrevented) {
-                return;
-              }
-              var key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
-              if (key !== 'r' || event.metaKey || event.ctrlKey || event.altKey) {
-                return;
-              }
-              var activeElement = document && document.activeElement ? document.activeElement : null;
-              if (isEditableElement(activeElement) || isEditableElement(event.target)) {
-                return;
-              }
-              if (
-                window.ReactNativeWebView &&
-                typeof window.ReactNativeWebView.postMessage === 'function'
-              ) {
-                window.ReactNativeWebView.postMessage(
-                  JSON.stringify({
-                    type: 'mobileDevReloadRequested',
-                    source: 'webview-keydown-r',
-                  })
-                );
-                if (typeof event.preventDefault === 'function') {
-                  event.preventDefault();
-                }
-              }
-            } catch (reloadShortcutError) {
-              console.warn('aglit-mobile-bridge-dev-reload-shortcut-error', reloadShortcutError);
-            }
-          },
-          true
-        );
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-dev-reload-shortcut-setup-error', error);
-    }
-
     // iOS WKWebView sometimes fails to reflow vh/vw on rotation inside a WebView.
     // Use a JS-driven viewport unit and apply it to the main chat container.
     try {
@@ -748,7 +685,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
-          surfaceMode: ${JSON.stringify(surfaceMode)},
           detail: event.detail || {}
         }));
       }

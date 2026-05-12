@@ -58,30 +58,12 @@ export function useHomeResourcesScope({
   buildHomeScopeValueForChatLandingAglit,
   rootAgentId,
   allScopeValue,
-  }: UseHomeResourcesScopeProps): {
-    displayedAgents: AgentSummary[];
-    homeTasks: TaskSummary[];
-    scopedHomeWidgets: MobileHomeWidgetItem[];
-    chatLandingSortedTasks: TaskSummary[];
-  } {
-    const matchesSelectedChatLandingWorkspaceTask = (task: TaskSummary): boolean => {
-      const record = task as unknown as Record<string, unknown>;
-      const managedSource = toManagedScopeSource(record.managedSource);
-      const selectedWorkspaceId = toTrimmedString(selectedChatLandingAglit.id);
-      const taskWorkspaceId = toTrimmedString(managedSource?.workspaceId);
-      const taskAgentId = toTrimmedString(record.agentId);
-
-      if (matchesChatLandingAglitScope(managedSource, selectedChatLandingAglit)) {
-        return true;
-      }
-
-      if (managedSource && selectedWorkspaceId && taskWorkspaceId) {
-        return taskWorkspaceId === selectedWorkspaceId;
-      }
-
-      return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
-    };
-
+}: UseHomeResourcesScopeProps): {
+  displayedAgents: AgentSummary[];
+  homeTasks: TaskSummary[];
+  scopedHomeWidgets: MobileHomeWidgetItem[];
+  chatLandingSortedTasks: TaskSummary[];
+} {
   const selectedWorkspaceScopeValue = useMemo(
     () => buildHomeScopeValueForChatLandingAglit(selectedChatLandingAglit),
     [buildHomeScopeValueForChatLandingAglit, selectedChatLandingAglit]
@@ -230,19 +212,11 @@ export function useHomeResourcesScope({
   }, [agents, selectedHomeScope.kind]);
 
   const scopedTasks = useMemo<TaskSummary[]>(() => {
-    if (selectedChatLandingAglit.kind === 'reference') {
-      return tasks;
-    }
-
     if (selectedHomeScope.kind === 'all') {
       return tasks;
     }
 
     const shouldApplyWorkspaceTaskFallback = selectedHomeScopeIsCurrentWorkspace;
-
-    if (shouldApplyWorkspaceTaskFallback) {
-      return tasks;
-    }
 
     return tasks.filter(task => {
       const record = task as unknown as Record<string, unknown>;
@@ -262,7 +236,6 @@ export function useHomeResourcesScope({
       return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });
   }, [
-    matchesSelectedChatLandingWorkspaceTask,
     matchesAgentId,
     selectedChatLandingAgentId,
     selectedChatLandingAglit,
@@ -294,10 +267,6 @@ export function useHomeResourcesScope({
   }, [scopedTasks]);
 
   const chatLandingScopedTasks = useMemo<TaskSummary[]>(() => {
-    if (selectedChatLandingAglit.kind === 'reference') {
-      return tasks;
-    }
-
     return tasks.filter(task => {
       const record = task as unknown as Record<string, unknown>;
       const managedSource = toManagedScopeSource(record.managedSource);
@@ -322,14 +291,7 @@ export function useHomeResourcesScope({
 
       return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });
-  }, [
-    matchesAgentId,
-    matchesSelectedChatLandingWorkspaceTask,
-    rootAgentId,
-    selectedChatLandingAgentId,
-    selectedChatLandingAglit,
-    tasks,
-  ]);
+  }, [matchesAgentId, rootAgentId, selectedChatLandingAgentId, selectedChatLandingAglit, tasks]);
 
   const chatLandingSortedTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
@@ -342,37 +304,6 @@ export function useHomeResourcesScope({
       return (a.name ?? '').localeCompare(b.name ?? '');
     });
   }, [chatLandingScopedTasks]);
-
-  useEffect(() => {
-    if (!__DEV__) {
-      return;
-    }
-    console.log('[mobile task scope] selected workspace + filtered tasks', {
-      selectedChatLandingAglit: {
-        id: selectedChatLandingAglit.id,
-        kind: selectedChatLandingAglit.kind,
-        scopeType: selectedChatLandingAglit.scopeType ?? null,
-        companyId: selectedChatLandingAglit.companyId ?? null,
-        organizationId: selectedChatLandingAglit.organizationId ?? null,
-        teamId: selectedChatLandingAglit.teamId ?? null,
-      },
-      totalTasks: tasks.length,
-      scopedTasksCount: scopedTasks.length,
-      chatLandingScopedTasksCount: chatLandingScopedTasks.length,
-      scopedTasksSample: scopedTasks.slice(0, 10).map((task: any) => ({
-        id: task?.id ?? null,
-        name: task?.name ?? null,
-        agentId: task?.agentId ?? null,
-        managedSource: task?.managedSource ?? null,
-      })),
-      chatLandingScopedTasksSample: chatLandingScopedTasks.slice(0, 10).map((task: any) => ({
-        id: task?.id ?? null,
-        name: task?.name ?? null,
-        agentId: task?.agentId ?? null,
-        managedSource: task?.managedSource ?? null,
-      })),
-    });
-  }, [chatLandingScopedTasks, scopedTasks, selectedChatLandingAglit, tasks]);
 
   return {
     displayedAgents,

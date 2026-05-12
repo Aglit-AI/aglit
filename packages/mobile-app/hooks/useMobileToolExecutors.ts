@@ -183,15 +183,26 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
 
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
+        const workspaceId = toTrimmedString(args.workspaceId);
         const requestPayload: TypedToolExecutionRequest<TToolName> = buildMobileMcpToolCall({
           toolName,
           args,
           reason,
           idPrefix: `mobile-${toolName}`,
         });
+        const requestPayloadWithContext: TypedToolExecutionRequest<TToolName> = {
+          ...requestPayload,
+          context: {
+            ...requestPayload.context,
+            agentId: resolvedAgent.baseAgentId,
+          },
+        };
         const query: Record<string, string> = {};
         if (resolvedAgent.deviceId) {
           query.deviceId = resolvedAgent.deviceId;
+        }
+        if (workspaceId) {
+          query.workspaceId = workspaceId;
         }
         const url = remoteRuntimeClient.url(
           RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
@@ -202,8 +213,9 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         );
         return remoteRequester.request(url, {
           method: 'POST',
-          body: requestPayload,
+          body: requestPayloadWithContext,
           encrypt: true,
+          extraHeaders: workspaceId ? { 'x-aglit-workspace-id': workspaceId } : undefined,
         });
       };
 
@@ -355,7 +367,6 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       workspaceId?: string | null;
       context?: string | null;
       userInitiated?: boolean;
-      remotelyInitiated?: boolean;
     }): Promise<InitSessionResponse & { deviceId: string | null; workspaceId: string | null }> => {
       if (!hasSession) {
         throw new Error('Sign in to start a chat.');
@@ -366,10 +377,8 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         args.deviceId ?? activeRemoteDeviceIdRef.current
       );
       const workspaceId = toTrimmedString(args.workspaceId);
-      const remotelyInitiated = args.remotelyInitiated ?? false;
-      const userInitiated = args.userInitiated ?? !remotelyInitiated;
       const query: Record<string, string> = {
-        agentId: resolvedAgent.agentId,
+        agentId: resolvedAgent.baseAgentId,
       };
       if (resolvedAgent.deviceId) {
         query.deviceId = resolvedAgent.deviceId;
@@ -385,23 +394,10 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
           query,
         }
       );
-      console.log('[mobile initSession] request', {
-        requestedAgentId: args.agentId,
-        resolvedAgentId: resolvedAgent.agentId,
-        resolvedBaseAgentId: resolvedAgent.baseAgentId,
-        resolvedDeviceId: resolvedAgent.deviceId,
-        workspaceId,
-        url,
-        userInitiated,
-        remotelyInitiated,
-        context: toTrimmedString(args.context),
-      });
       const response = await remoteRequester.request(url, {
         method: 'POST',
         body: {
-          userInitiated,
-          remotelyInitiated,
-          focus: false,
+          userInitiated: args.userInitiated ?? true,
           ...(toTrimmedString(args.context) ? { context: toTrimmedString(args.context) } : {}),
         },
         encrypt: true,
@@ -415,22 +411,9 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         const errorMessage =
           payload?.error ||
           (response.ok ? 'Chat session did not return a session ID.' : `Start chat failed (${response.status})`);
-        console.warn('[mobile initSession] failure', {
-          requestedAgentId: args.agentId,
-          resolvedBaseAgentId: resolvedAgent.baseAgentId,
-          workspaceId,
-          status: response.status,
-          payload,
-        });
         throw new Error(errorMessage);
       }
 
-      console.log('[mobile initSession] success', {
-        requestedAgentId: args.agentId,
-        resolvedBaseAgentId: resolvedAgent.baseAgentId,
-        sessionId: payload.sessionId,
-        workspaceId,
-      });
       return {
         ...payload,
         deviceId: resolvedAgent.deviceId,

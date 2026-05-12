@@ -170,7 +170,7 @@ export function useMobileChatOpeners(props: any) {
           agentId: agent.id,
           deviceId: resolvedAgent.deviceId,
           workspaceId,
-          remotelyInitiated: true,
+          userInitiated: true,
         });
         logAppEvent('chat_created', {
           source: 'agent_card',
@@ -220,20 +220,12 @@ export function useMobileChatOpeners(props: any) {
       if (chatLandingSubmitting) {
         return;
       }
+      console.log('[openChatLandingAgent] opening agent:', selectedChatLandingAgentId);
       const resolvedAgent = resolveAgentTarget(
         selectedChatLandingAgentId,
         activeRemoteDeviceIdRef.current
       );
       const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
-      console.log('[openChatLandingAgent] launch target', {
-        selectedChatLandingAgentId,
-        selectedChatLandingAgentName,
-        resolvedAgentId: resolvedAgent.agentId,
-        resolvedBaseAgentId: resolvedAgent.baseAgentId,
-        resolvedDeviceId: resolvedAgent.deviceId,
-        workspaceId: workspaceId ?? null,
-        mode,
-      });
       const analyticsMode = mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         console.log(
@@ -260,7 +252,7 @@ export function useMobileChatOpeners(props: any) {
           agentId: selectedChatLandingAgentId,
           deviceId: resolvedAgent.deviceId,
           workspaceId,
-          remotelyInitiated: true,
+          userInitiated: true,
         });
         logAppEvent('chat_created', {
           source: 'chat_home',

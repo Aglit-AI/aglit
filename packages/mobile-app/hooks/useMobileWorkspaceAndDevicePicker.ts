@@ -60,6 +60,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     remoteAccessApiUrl,
     rootAgentId,
     hasUserSelectedWorkspaceRef,
+    selectedWorkspaceIdRef,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
@@ -241,6 +242,9 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
         return;
       }
       hasUserSelectedWorkspaceRef.current = true;
+      if (selectedWorkspaceIdRef) {
+        selectedWorkspaceIdRef.current = option.id;
+      }
       setSelectedWorkspaceId(option.id);
       setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(option));
       setShowChatLandingAglitPicker(false);
@@ -255,6 +259,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       chatLandingAglitOptions,
       chatFetchLimit,
       hasUserSelectedWorkspaceRef,
+      selectedWorkspaceIdRef,
       loadAgents,
       loadChats,
       loadHomeReferences,

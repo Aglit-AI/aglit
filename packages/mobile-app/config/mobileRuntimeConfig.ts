@@ -255,9 +255,6 @@ export const REMOTE_CREDENTIAL_RESET_REASONS = new Set([
   'invalid_signature',
   'signing_key_missing',
   'no_signing_key',
-  'no_encryption_key',
-  'client_key_mismatch',
-  'e2e_decrypt_failed',
   'request signing key is required for this session.',
 ]);
 

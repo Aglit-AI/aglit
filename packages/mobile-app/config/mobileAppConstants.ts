@@ -127,9 +127,9 @@ export const BUILDER_AGENT_IDS = new Set([
   'shell-script-tool-builder',
 ]);
 
-export const CHAT_OPEN_FALLBACK_DELAY_MS = 320;
+export const CHAT_OPEN_FALLBACK_DELAY_MS = 80;
 export const SLIDE_OVER_ANIMATION_DURATION_MS = 240;
-export const CHAT_WARM_OPEN_TIMEOUT_MS = 8000;
+export const CHAT_WARM_OPEN_TIMEOUT_MS = 1200;
 
 export const inferSigningAlgorithm = (
   publicKeyBase64?: string | null

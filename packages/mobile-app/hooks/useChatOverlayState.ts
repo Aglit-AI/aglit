@@ -4,6 +4,7 @@ import { BackHandler, Platform } from 'react-native';
 import type { ScrollView as ScrollViewType } from 'react-native';
 
 import type { MobileAnalyticsParams } from '../analytics';
+import { arrayBufferToBase64 } from '../crypto';
 import {
   ANDROID_GA_MEASUREMENT_ID,
   IOS_GA_MEASUREMENT_ID,
@@ -12,6 +13,7 @@ import {
 import { buildMobileRemoteChatUrl } from '../lib/mobileRemoteRoutes';
 import { buildMobileWebViewBridgeScript } from './useMobileWebViewBridgeScript';
 import { getCachedChatHtmlBySession } from './useMobileChatHtmlPrefetch';
+import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 import type { ActiveChatTarget } from '../types/mobileApp';
 
 const resolveTargetDeviceId = (
@@ -61,6 +63,7 @@ type UseChatOverlayStateProps = {
   clientInstanceIdRef: MutableRefObject<string | null>;
   signingKeysRef: MutableRefObject<SigningKeysRecord | null>;
   encryptionKeysRef: MutableRefObject<EncryptionKeysRecord | null>;
+  derivedAesKeyRef: MutableRefObject<ArrayBuffer | Uint8Array | null>;
   userEmail: string | null;
   spoofEmail?: string | null;
   loadedChatTargetKey: string | null;
@@ -94,9 +97,10 @@ const buildChatTargetCacheKey = (
   if (!target) {
     return null;
   }
+  const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
   const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
   return JSON.stringify({
-    agentId: target.agentId,
+    agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
     workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,
@@ -123,6 +127,7 @@ export function useChatOverlayState({
   clientInstanceIdRef,
   signingKeysRef,
   encryptionKeysRef,
+  derivedAesKeyRef,
   userEmail,
   spoofEmail,
   loadedChatTargetKey,
@@ -290,6 +295,9 @@ export function useChatOverlayState({
   const signingKeysToRestore = signingKeysRef.current;
   const encryptionKeysToRestore = encryptionKeysRef.current;
   const clientInstanceIdToRestore = clientInstanceIdRef.current;
+  const derivedAesKeyBase64ToRestore = derivedAesKeyRef.current
+    ? arrayBufferToBase64(derivedAesKeyRef.current)
+    : null;
 
   const webViewBridgeScript = useMemo(() => {
     return buildMobileWebViewBridgeScript({
@@ -299,12 +307,14 @@ export function useChatOverlayState({
       csrfTokenToRestore,
       renderedChatTarget,
       surfaceMode: 'chat',
+      parseCompositeAgentId,
       remoteSessionIdToRestore,
       remoteSessionTokenToRestore,
       remoteSessionCookieResetKey,
       clientInstanceIdToRestore,
       signingKeysToRestore,
       encryptionKeysToRestore,
+      derivedAesKeyBase64: derivedAesKeyBase64ToRestore,
       webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
       iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
       androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
@@ -314,6 +324,7 @@ export function useChatOverlayState({
     accessTokenVersion,
     clientInstanceIdToRestore,
     csrfTokenToRestore,
+    derivedAesKeyBase64ToRestore,
     encryptionKeysToRestore,
     publicSessionIdToRestore,
     remoteSessionCookieResetKey,

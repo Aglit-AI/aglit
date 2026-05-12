@@ -5,10 +5,17 @@ import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
 
 type UseLoginPageStateProps = LoginPageViewState;
 
-export function useLoginPageState(props: UseLoginPageStateProps): void {
+export function useLoginPageState(
+  props: UseLoginPageStateProps,
+  options?: { enabled?: boolean }
+): void {
   const setPageState = useMobileLoginPageStore(state => state.setPageState);
+  const enabled = options?.enabled ?? true;
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     setPageState(props);
-  }, [props, setPageState]);
+  }, [enabled, props, setPageState]);
 }

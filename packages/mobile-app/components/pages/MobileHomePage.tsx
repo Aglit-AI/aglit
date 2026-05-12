@@ -28,9 +28,6 @@ export function MobileHomePage() {
     handleOpenHomeWidgetLink,
     homeTasks,
     taskCardWidth,
-    resolveRenderableAssetUrl,
-    chatLandingPreviewImageHeaders,
-    workspaceLogoUrl,
     agentsSectionTitle,
     agentsLoading,
     agentsError,
@@ -88,9 +85,6 @@ export function MobileHomePage() {
         sectionMaxWidth={sectionMaxWidth}
         homeTasks={homeTasks}
         taskCardWidth={taskCardWidth}
-        resolveRenderableAssetUrl={resolveRenderableAssetUrl}
-        imageRequestHeaders={chatLandingPreviewImageHeaders}
-        workspaceLogoUrl={workspaceLogoUrl}
       />
 
       <MobileHomeAgentsSection
