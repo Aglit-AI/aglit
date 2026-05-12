@@ -374,19 +374,6 @@ type RemoteWorkspaceReferencesResponse = {
   references?: RemoteWorkspaceReferenceEntry[];
 };
 
-type EffectiveRemoteWorkspaceSelectionResponse = {
-  success?: boolean;
-  effectiveReferences?: RemoteWorkspaceReferenceEntry[];
-  deviceId?: unknown;
-};
-
-type RemoteCompanyRoleRecord = {
-  scopeType?: 'company' | 'organization' | 'team';
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-};
-
 const resolveCanonicalWorkspaceReferenceId = (
   reference: RemoteWorkspaceReferenceEntry | null | undefined
 ): string | null => {
@@ -403,79 +390,6 @@ const resolveCanonicalWorkspaceReferenceId = (
     return null;
   }
   return rawId;
-};
-
-const normalizeRemoteCompanyRoles = (value: unknown): RemoteCompanyRoleRecord[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const normalized: RemoteCompanyRoleRecord[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object') {
-      continue;
-    }
-    const record = entry as Record<string, unknown>;
-    const scopeType =
-      record.scopeType === 'company' ||
-      record.scopeType === 'organization' ||
-      record.scopeType === 'team'
-        ? record.scopeType
-        : undefined;
-    const companyId = readTrimmedString(record.companyId);
-    const organizationId = readTrimmedString(record.organizationId);
-    const teamId = readTrimmedString(record.teamId);
-    if (!scopeType && !companyId && !organizationId && !teamId) {
-      continue;
-    }
-    normalized.push({
-      ...(scopeType ? { scopeType } : {}),
-      ...(companyId ? { companyId } : {}),
-      ...(organizationId ? { organizationId } : {}),
-      ...(teamId ? { teamId } : {}),
-    });
-  }
-
-  return normalized;
-};
-
-const rankRemoteCompanyRole = (role: RemoteCompanyRoleRecord): number => {
-  if (role.scopeType === 'company' && role.companyId) {
-    return 0;
-  }
-  if (role.scopeType === 'organization' && role.organizationId) {
-    return 1;
-  }
-  if (role.scopeType === 'team' && role.teamId) {
-    return 2;
-  }
-  if (role.companyId) {
-    return 3;
-  }
-  if (role.organizationId) {
-    return 4;
-  }
-  if (role.teamId) {
-    return 5;
-  }
-  return 99;
-};
-
-const buildRemoteWorkspaceReferenceSearchParams = (
-  filters: RemoteCompanyRoleRecord = {}
-): URLSearchParams => {
-  const searchParams = new URLSearchParams();
-  searchParams.set('includeInternal', '1');
-  if (filters.companyId) {
-    searchParams.set('companyId', filters.companyId);
-  }
-  if (filters.organizationId) {
-    searchParams.set('organizationId', filters.organizationId);
-  }
-  if (filters.teamId) {
-    searchParams.set('teamId', filters.teamId);
-  }
-  return searchParams;
 };
 
 const toRemoteHeaderDeviceLabel = (deviceId: string): string => {
@@ -697,77 +611,6 @@ const loadFirstRemoteWorkspaceReferenceId = async (deviceId: string): Promise<st
   } catch {
     return null;
   }
-};
-
-const loadFirstAccessibleRemoteWorkspaceSelection = async (
-  publicApiClient: ReturnType<typeof createPublicApiClient>
-): Promise<{
-  workspaceId: string | null;
-  deviceId: string | null;
-}> => {
-  try {
-    const rolesResponse = (await publicApiClient.invoke('/companies/me/roles', {})) as {
-      success?: boolean;
-      roles?: unknown;
-    } | null;
-    if (rolesResponse?.success !== true) {
-      return {
-        workspaceId: null,
-        deviceId: null,
-      };
-    }
-
-    const roles = normalizeRemoteCompanyRoles(rolesResponse.roles).sort(
-      (left, right) => rankRemoteCompanyRole(left) - rankRemoteCompanyRole(right)
-    );
-    if (roles.length === 0) {
-      return {
-        workspaceId: null,
-        deviceId: null,
-      };
-    }
-
-    for (const role of roles) {
-      const targetUrl = new URL(
-        '/api/me/workspaces',
-        typeof window !== 'undefined' ? window.location.origin : resolveCanonicalPublicAppOrigin()
-      );
-      targetUrl.search = buildRemoteWorkspaceReferenceSearchParams(role).toString();
-      try {
-        const response = await fetch(targetUrl.toString(), {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            ...getRemoteUserAuthHeaders(),
-          },
-          credentials: 'include',
-        });
-        if (!response.ok) {
-          continue;
-        }
-        const payload = (await response.json()) as EffectiveRemoteWorkspaceSelectionResponse | null;
-        const firstReference = Array.isArray(payload?.effectiveReferences)
-          ? payload.effectiveReferences[0]
-          : null;
-        const workspaceId = resolveCanonicalWorkspaceReferenceId(firstReference);
-        if (workspaceId) {
-          return {
-            workspaceId,
-            deviceId: getPublicRemoteDeviceId(readTrimmedString(payload?.deviceId) || null),
-          };
-        }
-      } catch {
-        continue;
-      }
-    }
-  } catch (error) {
-    console.warn('[RemoteSurface] Failed to load accessible remote workspace roles:', error);
-  }
-
-  return {
-    workspaceId: null,
-    deviceId: null,
-  };
 };
 
 const applyRemoteUserDeviceNames = (
@@ -1073,49 +916,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const runAuthCheck = useCallback(async () => {
     const effectiveDeviceId = remoteHeaderSelectedDeviceId || deviceId;
-    if (!workspaceReferenceId && !localVanityRemoteWorkspaceHost) {
-      const fallbackSelection = await loadFirstAccessibleRemoteWorkspaceSelection(publicApiClient);
-      const fallbackWorkspaceId = fallbackSelection.workspaceId;
-      const fallbackDeviceId = fallbackSelection.deviceId || effectiveDeviceId || null;
-      if (fallbackWorkspaceId) {
-        try {
-          const { payload } = await checkRemoteSurfaceAuth({
-            workspaceId: fallbackWorkspaceId,
-            deviceId: fallbackDeviceId || undefined,
-          });
-          const fallbackDevices = normalizeRemoteHeaderDevices(payload, remoteUserDeviceNameById);
-          if (fallbackDevices.length > 0) {
-            setRemoteHeaderDevices(fallbackDevices);
-          }
-          const fallbackSelectedDeviceId =
-            getRemoteHeaderDeviceIdFromPayload(
-              payload,
-              fallbackDeviceId,
-              remoteUserDeviceNameById
-            ) ||
-            fallbackDeviceId ||
-            fallbackDevices[0]?.deviceId ||
-            null;
-          if (fallbackSelectedDeviceId) {
-            setRemoteHeaderSelectedDeviceId(fallbackSelectedDeviceId);
-            setStoredRemoteWorkspaceDeviceId(fallbackSelectedDeviceId);
-            replaceRoute({
-              deviceId: fallbackSelectedDeviceId,
-              workspaceId: fallbackWorkspaceId,
-              view: 'new-chat',
-              sessionId: requestedSessionId,
-            });
-            return;
-          }
-        } catch (workspaceBootstrapError) {
-          console.warn(
-            '[RemoteSurface] Failed workspace-first bootstrap for root remote surface:',
-            workspaceBootstrapError
-          );
-        }
-      }
-    }
-
     if (!effectiveDeviceId && !localVanityRemoteWorkspaceHost) {
       try {
         const devicesResponse = (await publicApiClient.invoke(
@@ -1143,6 +943,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             return;
           }
         }
+
+        setAuthenticatedAccountLabel(null);
+        setAuthenticatedAccountSecondaryLabel(null);
+        setAuthenticatedAccountUsesUserOauth(false);
+        setIsAuthenticated(false);
+        setRemoteRuntimeAuthReady(false);
+        setShowLoginDialog(false);
+        setShowTwoFactorPage(false);
+        setError('No remote devices are available for this account.');
+        return;
       } catch (deviceLoadError) {
         console.warn(
           '[RemoteSurface] Failed to load user devices for root remote bootstrap:',

@@ -29,6 +29,9 @@ import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requ
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 
+const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
+const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/remote-access/assets/company-assets/aglit/company-logo.png';
+
 interface CompanyEmailLoginDialogProps {
   isOpen: boolean;
   onSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
@@ -261,7 +264,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     if (accessCompanyName) {
       return accessCompanyName;
     }
-    return '';
+    return DEFAULT_REMOTE_COMPANY_NAME;
   }, [vanityBrandingHint, workspaceAccessHint]);
   const resolvedAllowedEmailPatterns = useMemo(() => {
     if (
@@ -356,14 +359,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
     if (typeof raw !== 'string' || raw.trim().length === 0) {
-      return null;
+      return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
     }
     const trimmedRaw = raw.trim();
     if (
       trimmedRaw.startsWith('/api/workspace-branding') ||
       trimmedRaw.startsWith('/remote-access/api/workspace-branding')
     ) {
-      return null;
+      return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
     }
     if (
       normalizedWorkspaceId &&
@@ -472,6 +475,17 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
             verifyError instanceof Error && verifyError.message.trim().length > 0
               ? verifyError.message
               : 'Invalid or expired verification code.',
+        };
+      }
+
+      if (!workspaceId && !deviceId) {
+        setRemoteUserEmail(normalizedEmail);
+        return {
+          ok: true,
+          payload: {
+            authenticated: false,
+            authenticatedEmail: normalizedEmail,
+          },
         };
       }
 
