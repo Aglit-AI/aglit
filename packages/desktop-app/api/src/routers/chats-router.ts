@@ -1426,10 +1426,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     );
     const workspaceId = extractWorkspaceIdFromRequest(req);
     const normalizedAgentId = await resolveInitSessionAgentId(explicitAgentId, workspaceId);
+    console.log('[ChatsRouter] initSession', {
+      explicitAgentId: explicitAgentId ?? null,
+      workspaceId: workspaceId ?? null,
+      normalizedAgentId: normalizedAgentId ?? null,
+      path: req.path,
+      originalUrl: req.originalUrl,
+      query: req.query,
+      body: req.body,
+    });
     if (!normalizedAgentId) {
       return res.status(400).json({ error: 'agentId or workspaceId is required' });
     }
-    const { provider, model, context, userInitiated, focus, autoApproveTools, remoteAuth } =
+    const {
+      provider,
+      model,
+      context,
+      userInitiated,
+      remotelyInitiated,
+      focus,
+      autoApproveTools,
+      remoteAuth,
+    } =
       req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const result = await initializeAgentSession(
@@ -1439,6 +1457,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         model,
         context,
         userInitiated,
+        remotelyInitiated,
         autoApproveTools,
         remoteAuth,
       },
@@ -1460,12 +1479,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       typeof result.body.sessionId === 'string' &&
       result.body.sessionId.trim().length > 0
     ) {
-      const focusResult = await openChatSessionDeepLink({
-        desktopService,
-        agentId: normalizedAgentId,
-        sessionId: result.body.sessionId.trim(),
-        focusRequested,
-      });
+      const isRemoteAccessRequest =
+        typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/');
+      const focusResult =
+        remotelyInitiated === true || isRemoteAccessRequest
+          ? {
+              requested: false,
+              deepLinkUrl: null,
+              opened: false,
+            }
+          : await openChatSessionDeepLink({
+              desktopService,
+              agentId: normalizedAgentId,
+              sessionId: result.body.sessionId.trim(),
+              focusRequested,
+            });
       if (focusRequested && !focusResult.opened) {
         console.warn('⚠️ [ChatsRouter] Requested session focus but deep link open failed:', {
           agentId: normalizedAgentId,

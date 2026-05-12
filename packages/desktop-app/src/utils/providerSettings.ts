@@ -12,6 +12,7 @@ import {
 } from '@aglit-ai/types';
 import { typedApi } from '../api/desktop-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { hasEncryptionKey } from './requestEncryption';
 
 type ProviderSettings = ProviderModelSettings & {
   chatProvider: Provider;
@@ -33,6 +34,7 @@ type ProviderSettings = ProviderModelSettings & {
   biometricToolApprovalEnabled?: boolean;
   speakReasoningEnabled?: boolean;
   voiceBasedApprovalsEnabled?: boolean;
+  preferredUIMode?: 'text' | 'voice';
 };
 
 const DEFAULT_PROVIDER: Provider = 'aglit';
@@ -121,11 +123,15 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   biometricToolApprovalEnabled: true,
   speakReasoningEnabled: false,
   voiceBasedApprovalsEnabled: false,
+  preferredUIMode: 'text',
 });
 
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
   const runtime = getRemoteRuntime();
   if (runtime.enabled && !runtime.authReady) {
+    return buildDefaultProviderSettings();
+  }
+  if (runtime.enabled && !(await hasEncryptionKey().catch(() => false))) {
     return buildDefaultProviderSettings();
   }
 
@@ -235,6 +241,19 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled !== false;
       const speakReasoningEnabled = response.settings.speakReasoningEnabled === true;
       const voiceBasedApprovalsEnabled = response.settings.voiceBasedApprovalsEnabled === true;
+      const storedPreferredUIMode =
+        (providerSettings?.preferredUIMode as unknown) ??
+        (providerSettings?.preferredChatMode as unknown) ??
+        (response.settings as any).preferredUIMode ??
+        (response.settings as any).preferredChatMode;
+      const preferredUIMode =
+        storedPreferredUIMode === 'chat'
+          ? 'text'
+          : storedPreferredUIMode === 'speak'
+            ? 'voice'
+            : storedPreferredUIMode === 'voice'
+              ? 'voice'
+              : 'text';
 
       return {
         chatProvider: normalized,
@@ -258,6 +277,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         biometricToolApprovalEnabled,
         speakReasoningEnabled,
         voiceBasedApprovalsEnabled,
+        preferredUIMode,
       };
     }
   } catch (error) {

@@ -1,6 +1,7 @@
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
+import type { ProxyOptions } from 'vite';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 
@@ -44,6 +45,10 @@ export default defineConfig(async ({ mode, command }) => {
   const serverPort = env.SERVER_PORT || '49117';
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
+  const localPublicApiTarget =
+    env.PUBLIC_API_URL ||
+    env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
+    `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`;
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
   const remoteAccessServerPort =
@@ -53,10 +58,27 @@ export default defineConfig(async ({ mode, command }) => {
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
+  console.log(`   Public API URL: ${localPublicApiTarget}`);
   console.log(`   Server Port: ${serverPort}`);
   console.log(`   Desktop Host: ${desktopHost}`);
   console.log(`   Desktop Port: ${desktopPort}`);
   console.log(`   Remote Access Port: ${remoteAccessServerPort}`);
+
+  const withOriginalHostHeaders = (options: ProxyOptions): ProxyOptions => ({
+    ...options,
+    configure(proxy) {
+      proxy.on('proxyReq', (proxyReq, req) => {
+        const requestHost = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+        if (!requestHost) {
+          return;
+        }
+        proxyReq.setHeader('x-forwarded-host', requestHost);
+        proxyReq.setHeader('x-original-host', requestHost);
+      });
+
+      options.configure?.(proxy);
+    },
+  });
 
   return {
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
@@ -178,6 +200,11 @@ export default defineConfig(async ({ mode, command }) => {
           changeOrigin: true,
           secure: false,
         },
+        '/auth': withOriginalHostHeaders({
+          target: localPublicApiTarget,
+          changeOrigin: true,
+          secure: false,
+        }),
         '/terminal': {
           target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
@@ -194,12 +221,12 @@ export default defineConfig(async ({ mode, command }) => {
           changeOrigin: true,
           secure: false,
         },
-        '/remote-access/api': {
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
+        '/remote-access/api': withOriginalHostHeaders({
+          target: localPublicApiTarget,
           changeOrigin: true,
           secure: false,
           ws: true,
-        },
+        }),
         '/remote-desktop-host': {
           target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
@@ -268,7 +295,10 @@ export default defineConfig(async ({ mode, command }) => {
           __dirname,
           '../default-workspace/src/agents/root-agent.ts'
         ),
-        '@aglit-ai/default-workspace': path.resolve(__dirname, '../default-workspace/src/index.ts'),
+        '@aglit-ai/default-workspace': path.resolve(
+          __dirname,
+          'src/vite-shims/default-workspace.ts'
+        ),
         // Types package: resolve subpaths before main entry for generated modules
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),

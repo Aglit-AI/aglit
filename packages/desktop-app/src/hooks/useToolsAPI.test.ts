@@ -2,7 +2,7 @@ import { shouldUseRootAgentForRemoteUiBootstrap } from './useToolsApiRemoteBoots
 
 describe('shouldUseRootAgentForRemoteUiBootstrap', () => {
   it('routes remote UI orchestration tools through root-agent', () => {
-    expect(shouldUseRootAgentForRemoteUiBootstrap('p1_task')).toBe(true);
+    expect(shouldUseRootAgentForRemoteUiBootstrap('p1_task')).toBe(false);
     expect(shouldUseRootAgentForRemoteUiBootstrap('p1_photos')).toBe(true);
   });
 

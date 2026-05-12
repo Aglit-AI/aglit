@@ -61,6 +61,7 @@ import {
   buildRuntimeApiPath,
   createRuntimeApiClient,
   type GetAgentOutput,
+  type ListAgentsOutput,
   type ProviderStreamPublicInput,
   type RuntimeApiEndpointType,
   type RuntimeApiInput,
@@ -127,8 +128,13 @@ const shouldUseLocalDesktopApiForRemoteRuntime = (): boolean => {
   return (window as any).__AGLIT_LOCAL_DESKTOP_DIRECT__ === true;
 };
 
-const isSignedRemoteRuntimeContext = (): boolean =>
-  shouldUseLocalDesktopApiForRemoteRuntime() || isUserRemoteRuntime();
+const isSignedRemoteRuntimeContext = (): boolean => {
+  if (shouldUseLocalDesktopApiForRemoteRuntime()) {
+    return true;
+  }
+  const runtime = getRemoteRuntime();
+  return runtime.enabled && runtime.authReady;
+};
 
 const isUserRemoteRuntimeContext = (): boolean => isSignedRemoteRuntimeContext();
 
@@ -169,7 +175,6 @@ import {
 import {
   getRemoteRuntime,
   hasRemoteWorkspaceContext,
-  isUserRemoteRuntime,
 } from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
@@ -208,6 +213,7 @@ interface InitSessionParamsBase {
   forkSessionId?: string;
   context?: string;
   userInitiated?: boolean;
+  remotelyInitiated?: boolean;
   focus?: boolean;
   autoApproveTools?: boolean;
   allowPublicAgentOverride?: boolean;
@@ -400,14 +406,6 @@ const detectContext = (): ChatContext => {
     !pathname.startsWith('/devices/')
   ) {
     return 'desktop';
-  }
-
-  // Check for explicit remote chat indicators (set by mobile WebView)
-  const hasRemoteBase =
-    (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ || (window as any).__REMOTE_CHAT_BASE_PATH__;
-
-  if (hasRemoteBase) {
-    return 'remote';
   }
 
   if (pathname.startsWith('/devices/')) {
@@ -879,41 +877,35 @@ const buildHeaders = async (
     }
 
     if (authSessionId && hasSymmetricKey) {
-      const needsSignature = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(_method.toUpperCase());
-      if (needsSignature) {
-        try {
-          const nextSigningHeaders = await getSymmetricSigningHeaders(authSessionId, body ?? {});
-          if (nextSigningHeaders) {
-            signingHeaders = {
-              ...(signingHeaders ?? {}),
-              ...nextSigningHeaders,
-            };
-          }
-        } catch (err) {
-          console.warn('[RuntimeAPI] Failed to sign public chat request:', err);
-        }
-      }
-    }
-  }
-
-  if (isRemoteSessionContext) {
-    const needsSignature = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(_method.toUpperCase());
-    if (needsSignature) {
       try {
-        const nextSigningHeaders = await getSigningHeaders(body ?? {});
+        const nextSigningHeaders = await getSymmetricSigningHeaders(authSessionId, body ?? {});
         if (nextSigningHeaders) {
           signingHeaders = {
             ...(signingHeaders ?? {}),
             ...nextSigningHeaders,
           };
-        } else {
-          console.warn('[RuntimeAPI] No signing key found for device (remote request)', {
-            path: _path,
-          });
         }
       } catch (err) {
-        console.warn('[RuntimeAPI] Failed to sign request:', err);
+        console.warn('[RuntimeAPI] Failed to sign public chat request:', err);
       }
+    }
+  }
+
+  if (isRemoteSessionContext) {
+    try {
+      const nextSigningHeaders = await getSigningHeaders(body ?? {});
+      if (nextSigningHeaders) {
+        signingHeaders = {
+          ...(signingHeaders ?? {}),
+          ...nextSigningHeaders,
+        };
+      } else {
+        console.warn('[RuntimeAPI] No signing key found for device (remote request)', {
+          path: _path,
+        });
+      }
+    } catch (err) {
+      console.warn('[RuntimeAPI] Failed to sign request:', err);
     }
   }
 
@@ -974,7 +966,7 @@ const makeRequest = async <T>(
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
-  const shouldEncryptRemote = isRemoteSessionContext;
+  const shouldEncryptRemote = isRemoteSessionContext && !isPublicAuthPath(path);
 
   if (
     isRemoteShared &&
@@ -1193,7 +1185,7 @@ const makeRawRequest = async (
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt public raw request payload:', encryptError);
     }
-  } else if (isRemoteSessionContext && payload !== undefined) {
+  } else if (isRemoteSessionContext && !isPublicAuthPath(path) && payload !== undefined) {
     payload = await encryptPayload(payload);
   }
 
@@ -1332,6 +1324,7 @@ export class RuntimeAPI {
       context,
       workspaceId,
       userInitiated,
+      remotelyInitiated,
       focus,
       autoApproveTools,
     } = params;
@@ -1411,6 +1404,7 @@ export class RuntimeAPI {
     })();
     if (normalizedAglitReferenceId) body.workspaceId = normalizedAglitReferenceId;
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
+    if (typeof remotelyInitiated === 'boolean') body.remotelyInitiated = remotelyInitiated;
     if (typeof focus === 'boolean') body.focus = focus;
     if (typeof autoApproveTools === 'boolean') body.autoApproveTools = autoApproveTools;
 
@@ -1692,6 +1686,23 @@ export class RuntimeAPI {
     return makeRequest<HomePersonalizationResponse>(this.context, 'GET', path);
   }
 
+  async listAgents(workspaceId?: string): Promise<ListAgentsOutput> {
+    const routePath = this.getRoutePath(RuntimeApiEndpoint.LIST_AGENTS);
+    const queryParams = new URLSearchParams();
+    if (workspaceId) {
+      queryParams.set('workspaceId', workspaceId);
+    }
+
+    const queryString = queryParams.toString();
+    const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;
+
+    // Use withScopedRemoteWorkspaceContext if applicable (matches listChats pattern)
+    const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
+    const scopedPath = isScopedRemoteAccessRoute ? path : this.appendAgentIdParam(path);
+
+    return makeRequest<ListAgentsOutput>(this.context, 'GET', scopedPath);
+  }
+
   async getAgent(agentId: string): Promise<ApiAgent | null> {
     const normalizedAgentId = normalizeRuntimeAgentId(agentId);
     if (!normalizedAgentId) {
@@ -1961,6 +1972,16 @@ export class RuntimeAPI {
       explicitAgentId ?? this.agentId ?? getExplicitAgentIdFromLocation() ?? null;
     const candidate = typeof rawCandidate === 'string' ? rawCandidate.trim() : '';
     if (!candidate) {
+      return path;
+    }
+
+    const shouldSuppressWorkspaceRootAgent =
+      this.context === 'remote' &&
+      candidate === 'root-agent' &&
+      (hasRemoteWorkspaceContext() ||
+        /(?:^|[?&])workspaceId=[^&]+/.test(path) ||
+        /\/remote-access\/api\/workspaces\//.test(path));
+    if (shouldSuppressWorkspaceRootAgent) {
       return path;
     }
 
@@ -2235,13 +2256,26 @@ export class RuntimeAPI {
    * to page code.
    */
   async executeTool<T = any>(request: ToolExecutionRequest, agentId?: string): Promise<T> {
-    const resolvedAgentId = normalizeRuntimeAgentId(agentId) ?? 'root-agent';
+    const runtime = getRemoteRuntime();
+    const isWorkspaceScopedRemote = this.context === 'remote' && hasRemoteWorkspaceContext(runtime);
+    const requestedAgentId = normalizeRuntimeAgentId(agentId);
+    const resolvedAgentId = requestedAgentId ?? 'root-agent';
+    const resolvedContextAgentId = normalizeRuntimeAgentId(request.context?.agentId);
+    const effectiveContextAgentId =
+      requestedAgentId ??
+      (!isWorkspaceScopedRemote ? resolvedContextAgentId ?? resolvedAgentId : null);
+    const requestContext: ToolExecutionRequest['context'] = {
+      ...request.context,
+    };
+    if (isWorkspaceScopedRemote && !requestedAgentId) {
+      delete (requestContext as { agentId?: string }).agentId;
+    }
+    if (effectiveContextAgentId) {
+      requestContext.agentId = effectiveContextAgentId;
+    }
     const requestWithAgentContext: ToolExecutionRequest = {
       ...request,
-      context: {
-        ...request.context,
-        agentId: normalizeRuntimeAgentId(request.context?.agentId) ?? resolvedAgentId,
-      },
+      context: requestContext,
     };
 
     if (this.context === 'remote') {
@@ -2672,6 +2706,10 @@ export const runtimeAPI = {
     options?: { scopeId?: string | null }
   ): Promise<HomePersonalizationResponse> {
     return getRuntimeAPI().getHomePersonalization(workspaceId, options);
+  },
+
+  listAgents(workspaceId?: string): Promise<ListAgentsOutput> {
+    return getRuntimeAPI().listAgents(workspaceId);
   },
 
   getAgent(agentId: string): Promise<ApiAgent | null> {

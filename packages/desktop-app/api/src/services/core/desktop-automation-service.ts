@@ -336,6 +336,7 @@ export class DesktopService {
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
   private static readonly MIN_FRAME_CAPTURE_INTERVAL_MS = 2000;
+  private static readonly INTERACTIVE_WEBRTC_FALLBACK_CAPTURE_INTERVAL_MS = 10000;
   private static readonly MAX_PERSISTED_LIVE_STREAM_FRAMES = 180;
   private static readonly RECORDING_CAPTURE_INTERVAL_MS = (() => {
     const parsed = Number(process.env.AGLIT_RECORDING_CAPTURE_INTERVAL_MS);
@@ -396,12 +397,19 @@ export class DesktopService {
 
   private getCaptureIntervalMs(
     key: string,
-    _streamTransport: StreamTransportMode | undefined
+    streamTransport: StreamTransportMode | undefined
   ): number {
     const requestedIntervalMs =
       this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
-    // Frame capture is only the seeded/fallback path. WebRTC transport should not
-    // cause the screenshot loop itself to run hotter than the configured frame floor.
+    // For interactive WebRTC, the screenshot loop is only a fallback/audit surface.
+    // Keep it much colder so it does not contend with the native live stream path.
+    if (streamTransport === 'webrtc' && this.interactiveStreams.has(key)) {
+      return Math.max(
+        DesktopService.INTERACTIVE_WEBRTC_FALLBACK_CAPTURE_INTERVAL_MS,
+        requestedIntervalMs
+      );
+    }
+
     return Math.max(DesktopService.MIN_FRAME_CAPTURE_INTERVAL_MS, requestedIntervalMs);
   }
 

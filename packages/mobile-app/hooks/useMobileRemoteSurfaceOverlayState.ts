@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { MutableRefObject } from 'react';
 
-import { arrayBufferToBase64 } from '../crypto';
 import {
   ANDROID_GA_MEASUREMENT_ID,
   IOS_GA_MEASUREMENT_ID,
@@ -41,7 +40,6 @@ type UseMobileRemoteSurfaceOverlayStateProps = {
   clientInstanceIdRef: MutableRefObject<string | null>;
   signingKeysRef: MutableRefObject<SigningKeysRecord | null>;
   encryptionKeysRef: MutableRefObject<EncryptionKeysRecord | null>;
-  derivedAesKeyRef: MutableRefObject<ArrayBuffer | Uint8Array | null>;
   userEmail: string | null;
   spoofEmail?: string | null;
   remoteSessionCookieResetKey: number;
@@ -86,7 +84,6 @@ export function useMobileRemoteSurfaceOverlayState({
   clientInstanceIdRef,
   signingKeysRef,
   encryptionKeysRef,
-  derivedAesKeyRef,
   userEmail,
   spoofEmail,
   remoteSessionCookieResetKey,
@@ -114,6 +111,18 @@ export function useMobileRemoteSurfaceOverlayState({
       urlPath: activeRemoteSurface.urlPath,
     });
     const authHeaders = buildAuthHeaders();
+    console.log('[mobile remote surface] source auth', {
+      surface: activeRemoteSurface.surface,
+      workspaceId: activeRemoteSurface.workspaceId ?? null,
+      deviceId: trimNonEmpty(activeRemoteSurface.deviceId),
+      hasAuthorization: Boolean(authHeaders.Authorization || authHeaders['X-Aglit-Authorization']),
+      hasRemoteSession: Boolean(authHeaders['X-Aglit-Remote-Session']),
+      hasSessionHeader: Boolean(authHeaders['X-Aglit-Remote-Auth-Session']),
+      hasCsrf: Boolean(authHeaders['X-AGLIT-CSRF']),
+      hasUserEmail: Boolean(
+        authHeaders['X-Aglit-User-Email'] || authHeaders['x-cloudflare-oauth-email']
+      ),
+    });
     return Object.keys(authHeaders).length > 0 ? { uri, headers: authHeaders } : { uri };
   }, [
     accessTokenVersion,
@@ -132,9 +141,6 @@ export function useMobileRemoteSurfaceOverlayState({
   const signingKeysToRestore = signingKeysRef.current;
   const encryptionKeysToRestore = encryptionKeysRef.current;
   const clientInstanceIdToRestore = clientInstanceIdRef.current;
-  const derivedAesKeyBase64ToRestore = derivedAesKeyRef.current
-    ? arrayBufferToBase64(derivedAesKeyRef.current)
-    : null;
 
   const remoteSurfaceBridgeScript = useMemo(() => {
     return buildMobileWebViewBridgeScript({
@@ -151,7 +157,6 @@ export function useMobileRemoteSurfaceOverlayState({
       clientInstanceIdToRestore,
       signingKeysToRestore,
       encryptionKeysToRestore,
-      derivedAesKeyBase64: derivedAesKeyBase64ToRestore,
       webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
       iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
       androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
@@ -166,7 +171,6 @@ export function useMobileRemoteSurfaceOverlayState({
     activeRemoteSurface?.workspaceId,
     clientInstanceIdToRestore,
     csrfTokenToRestore,
-    derivedAesKeyBase64ToRestore,
     encryptionKeysToRestore,
     publicSessionIdToRestore,
     remoteSessionCookieResetKey,

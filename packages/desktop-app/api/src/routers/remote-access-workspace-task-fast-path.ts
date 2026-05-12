@@ -6,7 +6,7 @@ import type { Task } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { TaskService } from '../services/task/task-service';
 import { TaskSchedulerService } from '../services/task/task-scheduler-service';
-import { getTaskWorkspaceId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { isTaskAccessibleForWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -152,8 +152,58 @@ const isWorkspaceTaskAccessible = (
   task: Task,
   scopedWorkspaceId: string | undefined,
   defaultWorkspaceId: string | undefined
-): boolean =>
-  !scopedWorkspaceId || getTaskWorkspaceId(task, defaultWorkspaceId) === scopedWorkspaceId;
+): boolean => isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId);
+
+const readTaskPreviewString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
+  const taskRecord = asRecord(task);
+  const sequence = asRecord(taskRecord?.sequence);
+  const tool = asRecord(sequence?.tool);
+  const config = asRecord(tool?.config);
+  const metadata = asRecord(config?.metadata);
+  const preview = asRecord(metadata?.uiPreview);
+  if (!preview) {
+    return undefined;
+  }
+
+  const normalized = {
+    ...(readTaskPreviewString(preview.kind) ? { kind: readTaskPreviewString(preview.kind)! } : {}),
+    ...(readTaskPreviewString(preview.title)
+      ? { title: readTaskPreviewString(preview.title)! }
+      : {}),
+    ...(readTaskPreviewString(preview.subtitle)
+      ? { subtitle: readTaskPreviewString(preview.subtitle)! }
+      : {}),
+    ...(readTaskPreviewString(preview.source)
+      ? { source: readTaskPreviewString(preview.source)! }
+      : {}),
+    ...(readTaskPreviewString(preview.imageUrl)
+      ? { imageUrl: readTaskPreviewString(preview.imageUrl)! }
+      : {}),
+    ...(readTaskPreviewString(preview.iconUrl)
+      ? { iconUrl: readTaskPreviewString(preview.iconUrl)! }
+      : {}),
+    ...(readTaskPreviewString(preview.mediaType)
+      ? { mediaType: readTaskPreviewString(preview.mediaType)! }
+      : {}),
+  };
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
+const materializeTaskForOutput = (task: Task): Task => {
+  const preview = extractTaskPreview(task);
+  return preview ? ({ ...task, preview } as Task) : task;
+};
+
+const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
 
 const buildDirectJsonRpcResponse = (
   requestBody: unknown,
@@ -220,9 +270,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
 
   switch (action) {
     case 'list': {
-      const tasks = (await taskService.listTasks()).filter(task =>
-        isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)
-      );
+      const tasks = await taskService.listTasks();
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,
@@ -230,7 +278,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             {
               success: true,
               action: 'list',
-              tasks,
+              tasks: materializeTasksForOutput(tasks),
             },
             'Listed tasks'
           )

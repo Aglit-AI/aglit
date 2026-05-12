@@ -26,8 +26,10 @@ import {
 } from 'lucide-react';
 
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { isRemoteAccessAuthReady } from '../config/api';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -762,9 +764,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
-  const isSharedRemoteWorkspaceContext = React.useMemo(() => {
-    return Boolean(getRemoteRuntime().workspaceId);
-  }, []);
+  const isSharedRemoteWorkspaceContext = useRemoteScopeStore(state => Boolean(state.workspaceId));
+  const remoteWorkspaceAuthReady =
+    !isSharedRemoteWorkspaceContext || isRemoteAccessAuthReady();
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
   const remoteAuthApiKeyFilter = React.useMemo(() => {
@@ -784,6 +786,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const normalizedOffset = Math.max(0, offset);
       const nextLoadedCount = normalizedOffset + limit;
       setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
+      console.log('[RecentConversationsPanel] fetchSummaries:start', {
+        limit,
+        normalizedOffset,
+        isRemoteWorkspaceContext,
+        isSharedRemoteWorkspaceContext,
+        remoteWorkspaceAuthReady,
+        runtime: getRemoteRuntime(),
+      });
       historyFetchInFlightRef.current = true;
       try {
         await loadRecentConversations(limit, undefined, normalizedOffset, {
@@ -793,6 +803,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
             ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
             : {}),
+        });
+        console.log('[RecentConversationsPanel] fetchSummaries:done', {
+          limit,
+          normalizedOffset,
+          isRemoteWorkspaceContext,
+          isSharedRemoteWorkspaceContext,
+          remoteWorkspaceAuthReady,
         });
       } finally {
         historyFetchInFlightRef.current = false;
@@ -878,14 +895,39 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   // Load conversations on mount
   React.useEffect(() => {
-    if (!includeRecentHistory) {
+    if (!includeRecentHistory || (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)) {
+      if (includeRecentHistory && isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady) {
+        console.log('[RecentConversationsPanel] initial recents fetch skipped: auth not ready', {
+          runtime: getRemoteRuntime(),
+        });
+      }
       return;
     }
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
-  }, [fetchSummaries, includeRecentHistory]);
+  }, [
+    fetchSummaries,
+    includeRecentHistory,
+    isSharedRemoteWorkspaceContext,
+    remoteWorkspaceAuthReady,
+  ]);
 
   React.useEffect(() => {
-    if (!includeRecentHistory || !isRemoteWorkspaceContext) {
+    if (
+      !includeRecentHistory ||
+      !isRemoteWorkspaceContext ||
+      (!remoteAuthApiKeyFilter && !remoteAuthUserEmailFilter) ||
+      (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)
+    ) {
+      if (
+        includeRecentHistory &&
+        isRemoteWorkspaceContext &&
+        isSharedRemoteWorkspaceContext &&
+        !remoteWorkspaceAuthReady
+      ) {
+        console.log('[RecentConversationsPanel] remote recents refresh skipped: auth not ready', {
+          runtime: getRemoteRuntime(),
+        });
+      }
       return;
     }
     setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
@@ -894,8 +936,35 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     fetchSummaries,
     includeRecentHistory,
     isRemoteWorkspaceContext,
+    isSharedRemoteWorkspaceContext,
+    remoteWorkspaceAuthReady,
     remoteAuthApiKeyFilter,
     remoteAuthUserEmailFilter,
+  ]);
+
+  React.useEffect(() => {
+    if (!includeRecentHistory || !isSharedRemoteWorkspaceContext || remoteWorkspaceAuthReady) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      if (!isRemoteAccessAuthReady()) {
+        return;
+      }
+      console.log('[RecentConversationsPanel] remote auth became ready; fetching recents', {
+        runtime: getRemoteRuntime(),
+      });
+      void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0);
+    }, 500);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [
+    fetchSummaries,
+    includeRecentHistory,
+    isSharedRemoteWorkspaceContext,
+    remoteWorkspaceAuthReady,
   ]);
 
   // Fallback polling only when SSE is disconnected
@@ -1345,7 +1414,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [runHistoryScrollChecks]);
 
   React.useEffect(() => {
-    if (showSearchResults || !hasMore || isLoadingMoreHistory) {
+    if (
+      showSearchResults ||
+      !hasMore ||
+      isLoadingMoreHistory ||
+      isSharedRemoteWorkspaceContext
+    ) {
       return;
     }
 
@@ -1359,6 +1433,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     displaySummaries.length,
     hasMore,
+    isSharedRemoteWorkspaceContext,
     isLoadingMoreHistory,
     runHistoryScrollChecks,
     showSearchResults,

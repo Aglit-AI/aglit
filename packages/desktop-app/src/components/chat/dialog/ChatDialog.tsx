@@ -52,6 +52,7 @@ import {
 } from '../../../utils/aglitWorkspace';
 import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
+import { waitForRemoteDesktopStartReady } from '../../../utils/remoteDesktopStart';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
@@ -529,6 +530,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       remoteScopedSurface === 'home');
   const enableInlinePublicStreamLayout =
     isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
+  const enablePublicDesktopAutostart =
+    enableInlinePublicStreamLayout && !isRemoteScopedWorkspaceChatSurface;
   const isSplitLayoutEnabled = windowed || enableInlinePublicStreamLayout;
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
@@ -4286,7 +4289,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
     isPublicLayout: enableInlinePublicStreamLayout,
-    enablePublicDesktopAutostart: enableInlinePublicStreamLayout,
+    enablePublicDesktopAutostart,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,
@@ -4376,6 +4379,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         desktopStream?.agentId ??
         (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
         'root-agent';
+
+      const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
+      if (!remoteDesktopStartReady) {
+        showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
+        return;
+      }
 
       const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
         input: {

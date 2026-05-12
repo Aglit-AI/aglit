@@ -33,7 +33,11 @@ import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
 import { isElectronDesktopContext } from './config/app-execution-context';
-import { getRemoteRuntime, hasRemoteWorkspaceContext } from './config/remote-runtime';
+import {
+  getRemoteRuntime,
+  hasRemoteWorkspaceContext,
+  isRemoteRuntimeScoped,
+} from './config/remote-runtime';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -64,6 +68,7 @@ import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { WidgetsPage } from './pages/widgets/WidgetsPage';
 import { useAgentStore } from './stores/agentStore';
+import { useRemoteScopeStore } from './stores/remoteScopeStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -323,14 +328,10 @@ export default function App({
     if (typeof window === 'undefined') {
       return;
     }
-    const pathname = window.location?.pathname || '';
-    const isLocalVanityRemoteSurface = window.location.hostname.endsWith('.localhost');
-    const isRemoteRuntimeSurface = pathname.startsWith('/devices/') || isLocalVanityRemoteSurface;
+    const isRemoteRuntimeSurface = isRemoteRuntimeScoped();
     if (isRemoteRuntimeSurface) {
       return;
     }
-    delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
-    delete (window as any).__REMOTE_CHAT_BASE_PATH__;
     const injectedBaseUrl =
       typeof (window as any).__API_BASE_URL__ === 'string'
         ? (window as any).__API_BASE_URL__.trim()
@@ -551,19 +552,19 @@ export default function App({
   const shouldShowBrowserLoginDialog =
     isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&
     Boolean(
-      hasRemoteWorkspaceContext(remoteRuntime ?? undefined) ||
-      window.location.pathname.startsWith('/devices/') ||
-      window.location.hostname.endsWith('.localhost')
+      hasRemoteWorkspaceContext(remoteRuntime ?? undefined) &&
+      isRemoteRuntimeScoped(remoteRuntime ?? undefined)
     );
   const isPublicRemoteContext =
     typeof window !== 'undefined' &&
     Boolean(
-      remoteRuntime?.enabled &&
+      isRemoteRuntimeScoped(remoteRuntime ?? undefined) &&
       !hasRemoteWorkspaceContext(remoteRuntime ?? undefined) &&
-      window.location.pathname.startsWith('/devices/')
+      remoteScopeDeviceId
     );
   const isRemoteRuntimeSurface = isWorkspaceRemoteContext || isPublicRemoteContext;
   const isOverlayWindow =
@@ -930,6 +931,7 @@ export default function App({
               agentId: string;
               mode?: 'text' | 'voice';
               skipIntroPhrase?: boolean;
+              focus?: boolean;
             }) => void
           ) => () => void;
           avatarMode?: {
@@ -954,6 +956,14 @@ export default function App({
       const mode: 'text' | 'voice' = data?.mode === 'voice' ? 'voice' : 'text';
       if (!sessionId || !agentId) {
         console.warn('[App] Chat deep link missing sessionId/agentId:', data);
+        return;
+      }
+      if (data?.focus === false) {
+        console.log('[App] Ignoring no-focus chat deep link for background session launch:', {
+          agentId,
+          sessionId,
+          mode,
+        });
         return;
       }
       if (!electronAPI.avatarMode?.enable) {

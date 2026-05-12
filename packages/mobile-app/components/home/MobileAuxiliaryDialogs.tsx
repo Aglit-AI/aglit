@@ -133,8 +133,8 @@ export function ChatLandingAglitPickerModal({
   const tabSubtitle = isWorkspaceTab
     ? selectedComputerName
       ? `Choose a workspace on ${selectedComputerName}.`
-      : 'Select a desktop first to view its workspaces.'
-    : 'Choose a desktop, then pick one of its workspaces.';
+      : 'Select a computer first to view its workspaces.'
+    : 'Choose a computer, then pick one of its workspaces.';
 
   if (!visible) {
     return null;
@@ -154,14 +154,14 @@ export function ChatLandingAglitPickerModal({
             <View style={styles.chatLandingPickerSheet}>
               <View style={styles.chatLandingPickerHeader}>
                 <View style={styles.chatLandingPickerHeaderText}>
-                  <Text style={styles.chatLandingPickerTitle}>Desktop and workspace</Text>
+                  <Text style={styles.chatLandingPickerTitle}>Computer and workspace</Text>
                   <View style={styles.chatLandingPickerBreadcrumbRow}>
                     <TouchableOpacity
                       style={styles.chatLandingPickerBreadcrumbButton}
                       onPress={() => onTabChange('computers')}
                       activeOpacity={0.82}
                       accessibilityRole="button"
-                      accessibilityLabel="Show all desktops"
+                      accessibilityLabel="Show all computers"
                     >
                       <Text
                         style={[
@@ -169,7 +169,7 @@ export function ChatLandingAglitPickerModal({
                           !isWorkspaceTab && styles.chatLandingPickerBreadcrumbTextActive,
                         ]}
                       >
-                        Desktop
+                        Computer
                       </Text>
                     </TouchableOpacity>
                     <ChevronRight
@@ -188,7 +188,7 @@ export function ChatLandingAglitPickerModal({
                       disabled={!hasSelectedComputer}
                       activeOpacity={0.82}
                       accessibilityRole="button"
-                      accessibilityLabel="Show workspaces for the selected desktop"
+                      accessibilityLabel="Show workspaces for the selected computer"
                     >
                       <Text
                         style={[
@@ -231,7 +231,7 @@ export function ChatLandingAglitPickerModal({
                 {isWorkspaceTab ? (
                   devices.length === 0 && !hasSelectedComputer && !hasVisibleWorkspaceOptions ? (
                     <View style={styles.devicePickerEmpty}>
-                      <Text style={styles.devicePickerEmptyText}>No desktops registered.</Text>
+                      <Text style={styles.devicePickerEmptyText}>No computers registered.</Text>
                       <TouchableOpacity
                         style={styles.devicePickerEmptyLinkButton}
                         onPress={onOpenComputerSetup}
@@ -243,14 +243,14 @@ export function ChatLandingAglitPickerModal({
                   ) : !hasSelectedComputer && !hasVisibleWorkspaceOptions ? (
                     <View style={styles.devicePickerEmpty}>
                       <Text style={styles.devicePickerEmptyText}>
-                        Select a desktop to view its workspaces.
+                        Select a computer to view its workspaces.
                       </Text>
                     </View>
                   ) : workspaceLoading ? (
                     <View style={styles.devicePickerEmpty}>
                       <ActivityIndicator size="small" color="#38bdf8" />
                       <Text style={styles.devicePickerEmptyText}>
-                        Loading workspaces for {selectedComputerName || 'this desktop'}…
+                        Loading workspaces for {selectedComputerName || 'this computer'}…
                       </Text>
                     </View>
                   ) : sections.length === 0 ? (
@@ -325,7 +325,7 @@ export function ChatLandingAglitPickerModal({
                     </View>
                   ) : devices.length === 0 ? (
                     <View style={styles.devicePickerEmpty}>
-                      <Text style={styles.devicePickerEmptyText}>No desktops registered.</Text>
+                      <Text style={styles.devicePickerEmptyText}>No computers registered.</Text>
                       <TouchableOpacity
                         style={styles.devicePickerEmptyLinkButton}
                         onPress={onOpenComputerSetup}
@@ -341,7 +341,7 @@ export function ChatLandingAglitPickerModal({
                           device.deviceId === switchingDeviceId ||
                           device.deviceId === activeDeviceId;
                         const isLinked = !!linkedDeviceIds[device.deviceId];
-                        const deviceLabel = device.deviceName?.trim() || 'Desktop';
+                        const deviceLabel = device.deviceName?.trim() || 'Computer';
                         return (
                           <TouchableOpacity
                             key={device.deviceId}

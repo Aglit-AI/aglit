@@ -283,6 +283,10 @@ export async function startElectronBridgeServer(
         return res.json({ success: true });
       }
 
+      if (!shouldFocus) {
+        return res.json({ success: true });
+      }
+
       const targetWindow =
         mainWindow && !mainWindow.isDestroyed()
           ? mainWindow
@@ -308,6 +312,7 @@ export async function startElectronBridgeServer(
         mode,
         skipIntroPhrase,
         hideLiveStreams,
+        focus: shouldFocus,
       });
 
       return res.json({ success: true });

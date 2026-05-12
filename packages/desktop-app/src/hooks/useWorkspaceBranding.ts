@@ -45,24 +45,15 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
 };
 
 const isRemoteSurfacePath = (pathname: string): boolean =>
-  isRemoteAccessPagePath(pathname) || isRemoteChatPagePath(pathname);
+  isRemoteAccessPagePath(pathname) ||
+  isRemoteChatPagePath(pathname) ||
+  pathname.startsWith('/devices/');
 
 const shouldUseLocalWorkspaceBrandingAsset = (pathname: string): boolean => {
   if (!isRemoteSurfacePath(pathname)) {
     return true;
   }
-  if (typeof window === 'undefined') {
-    return true;
-  }
-  const runtime = (window as any).__REMOTE_RUNTIME__;
-  if (!runtime || typeof runtime !== 'object') {
-    return false;
-  }
-  const workspaceId =
-    typeof (runtime as { workspaceId?: unknown }).workspaceId === 'string'
-      ? (runtime as { workspaceId: string }).workspaceId.trim()
-      : '';
-  return workspaceId.length === 0;
+  return false;
 };
 
 const resolveWorkspaceBrandingAssetUrl = (

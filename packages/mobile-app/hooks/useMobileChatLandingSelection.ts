@@ -3,14 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type ExamplePhraseWithTags,
   type HomePersonalization,
+  RuntimeApiEndpoint,
   buildHomePersonalizationScopeId,
+  createRuntimeApiClient,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import type { AgentSummary, HomeTrackedReference, MobileManagedSource } from '../types/mobileApp';
 import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
+import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 
 import { useMobilePhotoSuggestionLibrary } from '../components/home/useMobilePhotoSuggestionLibrary';
 import { useMobileChatLandingFeed } from './useMobileChatLandingFeed';
@@ -272,6 +276,7 @@ export function useMobileChatLandingSelection(props: any) {
     defaultWorkspaceId,
     selectedWorkspaceId,
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     resolveAgentTarget,
     activeRemoteDeviceId,
@@ -281,13 +286,13 @@ export function useMobileChatLandingSelection(props: any) {
     mountedChatTarget,
     setMountedChatTarget,
     selectedChatLandingAgentIdRef,
-    selectedWorkspaceIdRef,
     chatLandingFeedRequestIdRef,
     executeFileTool,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     fetchWithRetry,
     buildAuthHeaders,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     handleAccountDeleted,
@@ -301,20 +306,74 @@ export function useMobileChatLandingSelection(props: any) {
     resetRemoteAccessCredentials,
   } = props;
   const shouldPrewarmPersistentChat = false;
-  const rootChatLandingAssistant = useMemo(
-    () =>
-      agents.find((agent: AgentSummary) => agent.id === rootAgentId) ??
-      ({
-        id: rootAgentId,
-        name: rootAgentName,
-      } as AgentSummary),
-    [agents, rootAgentId, rootAgentName]
+  const remoteAccessRootUrl = useMemo(
+    () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
+    [remoteAccessApiUrl]
   );
+  const remoteRuntimeClient = useMemo(
+    () =>
+      createRuntimeApiClient({
+        baseUrl: remoteAccessRootUrl,
+        context: 'remote',
+      }),
+    [remoteAccessRootUrl]
+  );
+  const remoteRequester = useMemo(
+    () =>
+      createMobileRemoteRuntimeRequester({
+        client: remoteRuntimeClient,
+        prepareRemoteSessionRequest,
+        parseRemoteJsonResponse,
+        refreshAccessTokenSafely,
+        repairRemoteSessionAuth,
+      }),
+    [
+      parseRemoteJsonResponse,
+      prepareRemoteSessionRequest,
+      refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
+      remoteRuntimeClient,
+    ]
+  );
+  const resolveSelectedWorkspaceRequestId = useCallback(() => {
+    const reservedDefaultId =
+      typeof defaultWorkspaceId === 'string' ? defaultWorkspaceId.trim() : '';
+    const resolvedWorkspaceId =
+      typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId.trim() : '';
+    if (
+      resolvedWorkspaceId &&
+      resolvedWorkspaceId !== reservedDefaultId &&
+      resolvedWorkspaceId !== DEFAULT_CHAT_LANDING_AGLIT_ID
+    ) {
+      return resolvedWorkspaceId;
+    }
+    return 'personal';
+  }, [defaultWorkspaceId, selectedWorkspaceId]);
+  const [hydratedRootAgentSummary, setHydratedRootAgentSummary] = useState<AgentSummary | null>(
+    null
+  );
+  const rootAgentFromList = useMemo(
+    () => agents.find((agent: AgentSummary) => agent.id === rootAgentId) ?? null,
+    [agents, rootAgentId]
+  );
+  const rootChatLandingAssistant = useMemo(() => {
+    const preferredAgent = rootAgentFromList ?? hydratedRootAgentSummary;
+    if (preferredAgent) {
+      return preferredAgent;
+    }
+    return {
+      id: rootAgentId,
+      name: rootAgentName,
+      shortDescription: '',
+      description: '',
+      examplePhrases: [],
+      scenarios: [],
+    } as AgentSummary;
+  }, [hydratedRootAgentSummary, rootAgentFromList, rootAgentId, rootAgentName]);
 
   const {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredWorkspaceId,
     selectedChatLandingAglit,
     chatLandingBadgeTitle,
     chatLandingBadgeSubtitle,
@@ -329,6 +388,106 @@ export function useMobileChatLandingSelection(props: any) {
     defaultWorkspaceId,
     selectedWorkspaceId,
   });
+
+  useEffect(() => {
+    if (
+      !hasSession ||
+      !remoteAuthBootstrapReady ||
+      !activeRemoteDeviceId ||
+      selectedWorkspaceId == null ||
+      selectedWorkspaceId.trim().length === 0
+    ) {
+      return;
+    }
+    if (selectedChatLandingAglit.kind !== 'default') {
+      return;
+    }
+    const candidateAgent = rootAgentFromList ?? hydratedRootAgentSummary;
+    const hasDescription =
+      String(candidateAgent?.shortDescription ?? '').trim().length > 0 ||
+      String(candidateAgent?.description ?? '').trim().length > 0;
+    if (hasDescription) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadRootAgent = async () => {
+      const workspaceId = resolveSelectedWorkspaceRequestId();
+      const agentUrl = remoteRuntimeClient.urlFromInput(
+        RuntimeApiEndpoint.GET_AGENT,
+        { agentId: rootAgentId },
+        {
+          query: {
+            workspaceId,
+            deviceId: activeRemoteDeviceId,
+          },
+        }
+      );
+      try {
+        if (__DEV__) {
+          console.log('[mobile root agent] request:start', {
+            workspaceId,
+            deviceId: activeRemoteDeviceId,
+            url: agentUrl,
+          });
+        }
+        const response = await remoteRequester.request(agentUrl);
+        if (!response.ok) {
+          const errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
+          if (__DEV__) {
+            console.warn('[mobile root agent] request:failed', {
+              workspaceId,
+              deviceId: activeRemoteDeviceId,
+              status: response.status,
+              body: errorBody,
+            });
+          }
+          return;
+        }
+        const data = (await parseRemoteJsonResponse(response.clone())) as { agent?: AgentSummary };
+        if (cancelled || !data?.agent) {
+          return;
+        }
+        setHydratedRootAgentSummary(data.agent);
+        if (__DEV__) {
+          console.log('[mobile root agent] request:success', {
+            workspaceId,
+            deviceId: activeRemoteDeviceId,
+            id: data.agent.id ?? null,
+            name: data.agent.name ?? null,
+            shortDescription: data.agent.shortDescription ?? null,
+            description: data.agent.description ?? null,
+          });
+        }
+      } catch (error) {
+        if (!cancelled && __DEV__) {
+          console.warn('[mobile root agent] request:error', {
+            workspaceId,
+            deviceId: activeRemoteDeviceId,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    };
+
+    void loadRootAgent();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeRemoteDeviceId,
+    hasSession,
+    hydratedRootAgentSummary,
+    parseRemoteJsonResponse,
+    remoteAuthBootstrapReady,
+    remoteRequester,
+    remoteRuntimeClient,
+    resolveSelectedWorkspaceRequestId,
+    rootAgentFromList,
+    rootAgentId,
+    selectedChatLandingAglit.kind,
+    selectedWorkspaceId,
+  ]);
 
   const workspacePrimaryAssistantId =
     firstNonEmptyString(
@@ -429,9 +588,9 @@ export function useMobileChatLandingSelection(props: any) {
 
   const selectedChatLandingAgentId =
     firstNonEmptyString(
-      selectedChatLandingAgentSummary.id,
       selectedWorkspaceAgentId,
       workspacePrimaryAssistantId,
+      selectedChatLandingAgentSummary.id,
       rootAgentId
     ) ?? rootAgentId;
 
@@ -450,20 +609,15 @@ export function useMobileChatLandingSelection(props: any) {
 
   useEffect(() => {
     selectedChatLandingAgentIdRef.current = selectedChatLandingAgentId;
-    selectedWorkspaceIdRef.current = selectedChatLandingAglit.id;
-  }, [
-    selectedChatLandingAgentId,
-    selectedChatLandingAgentIdRef,
-    selectedChatLandingAglit.id,
-    selectedWorkspaceIdRef,
-  ]);
+  }, [selectedChatLandingAgentId, selectedChatLandingAgentIdRef]);
 
   const { loadChatLandingFeed } = useMobileChatLandingFeed({
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
-    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
     chatLandingLastResolvedFeedKeyRef,
     setChatLandingPersonalization,
     setChatLandingFeedTaskItems,
@@ -475,6 +629,7 @@ export function useMobileChatLandingSelection(props: any) {
     remoteAccessApiUrl,
     fetchWithRetry,
     buildAuthHeaders,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     handleAccountDeleted,
@@ -619,14 +774,65 @@ export function useMobileChatLandingSelection(props: any) {
       firstNonEmptyString(
         selectedChatLandingAgentSummary?.shortDescription,
         selectedChatLandingAgentSummary?.description,
-        selectedChatLandingAglit.primaryAssistantShortDescription
+        selectedChatLandingAglit.primaryAssistantShortDescription,
+        rootChatLandingAssistant.shortDescription,
+        rootChatLandingAssistant.description
       ) ?? '',
     [
       firstNonEmptyString,
+      rootChatLandingAssistant.description,
+      rootChatLandingAssistant.shortDescription,
       selectedChatLandingAgentSummary,
       selectedChatLandingAglit.primaryAssistantShortDescription,
     ]
   );
+
+  useEffect(() => {
+    if (!__DEV__) {
+      return;
+    }
+    console.log('[mobile chat landing description] resolved sources', {
+      workspaceId:
+        typeof selectedChatLandingAglit.id === 'string' ? selectedChatLandingAglit.id : null,
+      workspaceKind: selectedChatLandingAglit.kind ?? null,
+      workspacePrimaryAssistantId,
+      selectedWorkspaceAgentId,
+      selectedAgentId: selectedChatLandingAgentId,
+      selectedAgentSummary: selectedChatLandingAgentSummary
+        ? {
+            id: selectedChatLandingAgentSummary.id ?? null,
+            name: selectedChatLandingAgentSummary.name ?? null,
+            shortDescription: selectedChatLandingAgentSummary.shortDescription ?? null,
+            description: selectedChatLandingAgentSummary.description ?? null,
+          }
+        : null,
+      workspaceAgents: workspaceAgents.map((agent: any) => ({
+        id: firstNonEmptyString(agent?.id) ?? null,
+        name: firstNonEmptyString(agent?.name) ?? null,
+      })),
+      workspacePrimaryAssistantShortDescription:
+        selectedChatLandingAglit.primaryAssistantShortDescription ?? null,
+      rootChatLandingAssistant: rootChatLandingAssistant
+        ? {
+            id: rootChatLandingAssistant.id ?? null,
+            name: rootChatLandingAssistant.name ?? null,
+            shortDescription: rootChatLandingAssistant.shortDescription ?? null,
+            description: rootChatLandingAssistant.description ?? null,
+          }
+        : null,
+      resolvedDescription: chatLandingDescription,
+    });
+  }, [
+    chatLandingDescription,
+    firstNonEmptyString,
+    rootChatLandingAssistant,
+    selectedChatLandingAgentId,
+    selectedChatLandingAgentSummary,
+    selectedChatLandingAglit,
+    selectedWorkspaceAgentId,
+    workspaceAgents,
+    workspacePrimaryAssistantId,
+  ]);
   const selectedWorkspaceAgentIndex = useMemo(
     () =>
       workspaceAgents.findIndex((agent: any) =>
@@ -657,6 +863,12 @@ export function useMobileChatLandingSelection(props: any) {
       setDefaultChatLandingBackgroundPersonalization(null);
       setChatLandingFeedTaskItems([]);
       setChatLandingUseWorkspaceTaskRailOnly(false);
+      return;
+    }
+    if (selectedChatLandingAglit.kind === 'reference') {
+      setChatLandingPersonalization(null);
+      setChatLandingFeedTaskItems([]);
+      setChatLandingUseWorkspaceTaskRailOnly(true);
       return;
     }
     void loadChatLandingFeedStable(
@@ -741,7 +953,6 @@ export function useMobileChatLandingSelection(props: any) {
   return {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredWorkspaceId,
     selectedChatLandingAglit,
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,

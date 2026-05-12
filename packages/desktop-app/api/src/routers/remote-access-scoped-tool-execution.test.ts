@@ -5,7 +5,7 @@ import {
 } from './remote-access-scoped-tool-execution';
 
 describe('remote-access-scoped-tool-execution', () => {
-  test('honors root-agent for workspace-scoped p1_task runs', () => {
+  test('does not force root-agent for workspace-scoped p1_task runs', () => {
     const body = {
       params: {
         name: 'p1_task',
@@ -19,8 +19,8 @@ describe('remote-access-scoped-tool-execution', () => {
       },
     };
 
-    expect(shouldHonorRootAgentForScopedToolExecution(body)).toBe(true);
-    expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('root-agent');
+    expect(shouldHonorRootAgentForScopedToolExecution(body)).toBe(false);
+    expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('xai-lucas-agent');
   });
 
   test('keeps workspace-scoped p1_chat UI actions on the route agent', () => {
@@ -72,6 +72,6 @@ describe('remote-access-scoped-tool-execution', () => {
     };
 
     expect(getRequestedScopedToolExecutionAgentId(body)).toBeNull();
-    expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('root-agent');
+    expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('xai-lucas-agent');
   });
 });

@@ -1,4 +1,5 @@
 import {
+  buildRemoteBrowserRoutePath,
   getLocalAppPublicOrigin,
   getProductionAppOrigin,
   isBrowserHostedAppHostname,
@@ -8,7 +9,121 @@ import {
 
 const isLocalDevHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
-  return isLoopbackHostname(normalized) || isBrowserHostedAppHostname(normalized) || normalized.endsWith('.localhost');
+  return (
+    isLoopbackHostname(normalized) ||
+    isBrowserHostedAppHostname(normalized) ||
+    normalized.endsWith('.localhost')
+  );
+};
+
+const readTrimmedSearchParam = (url: URL, key: string): string | null => {
+  const value = url.searchParams.get(key);
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizeRemoteSurfaceName = (
+  value: string | null
+): 'home' | 'chat' | 'computer' | 'terminal' => {
+  const normalized = value?.trim().toLowerCase() || '';
+  if (normalized === 'home') {
+    return 'home';
+  }
+  if (normalized === 'computer') {
+    return 'computer';
+  }
+  if (normalized === 'terminal' || normalized === 'container') {
+    return 'terminal';
+  }
+  return 'chat';
+};
+
+const isInternalRemoteAccessPath = (pathname: string): boolean => {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  return normalized === '/remote-access' || normalized.startsWith('/remote-access/');
+};
+
+export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): string => {
+  const redirectUrl = new URL(currentUrl);
+  if (!isInternalRemoteAccessPath(redirectUrl.pathname)) {
+    return redirectUrl.toString();
+  }
+
+  const workspaceId = readTrimmedSearchParam(redirectUrl, 'workspaceId');
+  const deviceId = readTrimmedSearchParam(redirectUrl, 'deviceId');
+  const surface = normalizeRemoteSurfaceName(
+    readTrimmedSearchParam(redirectUrl, 'surface') ?? readTrimmedSearchParam(redirectUrl, 'page')
+  );
+  const sessionId =
+    readTrimmedSearchParam(redirectUrl, 'sessionId') ??
+    readTrimmedSearchParam(redirectUrl, 'session');
+
+  if (deviceId && workspaceId) {
+    if (surface === 'home') {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceHome', {
+        deviceId,
+        workspaceId,
+      });
+    } else if (surface === 'computer') {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceComputer', {
+        deviceId,
+        workspaceId,
+      });
+    } else if (surface === 'terminal') {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceTerminal', {
+        deviceId,
+        workspaceId,
+      });
+    } else if (sessionId) {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceChatSession', {
+        deviceId,
+        workspaceId,
+        sessionId,
+      });
+    } else {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
+        deviceId,
+        workspaceId,
+      });
+    }
+  } else if (deviceId) {
+    if (surface === 'computer') {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceComputer', {
+        deviceId,
+      });
+    } else if (surface === 'terminal') {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceTerminal', {
+        deviceId,
+      });
+    } else if (surface === 'chat') {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChat', {
+        deviceId,
+      });
+    } else {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceHome', {
+        deviceId,
+      });
+    }
+  } else {
+    redirectUrl.pathname = '/';
+  }
+
+  redirectUrl.searchParams.delete('workspaceId');
+  redirectUrl.searchParams.delete('deviceId');
+  redirectUrl.searchParams.delete('surface');
+  redirectUrl.searchParams.delete('page');
+  redirectUrl.searchParams.delete('session');
+  redirectUrl.searchParams.delete('sessionId');
+
+  const mode = readTrimmedSearchParam(redirectUrl, 'mode');
+  if (mode !== 'voice') {
+    redirectUrl.searchParams.delete('mode');
+  }
+
+  return redirectUrl.toString();
 };
 
 export const buildRemoteWorkspaceLoginUrl = (
@@ -23,7 +138,7 @@ export const buildRemoteWorkspaceLoginUrl = (
     ? (options?.localAppOrigin ?? getLocalAppPublicOrigin())
     : (options?.productionAppOrigin ?? getProductionAppOrigin());
   const loginUrl = new URL('/', loginOrigin);
-  loginUrl.searchParams.set('redirectTo', workspaceUrl.toString());
+  loginUrl.searchParams.set('redirectTo', normalizeUserFacingRemoteRedirectTarget(currentUrl));
   loginUrl.searchParams.set('login', '1');
   return loginUrl.toString();
 };

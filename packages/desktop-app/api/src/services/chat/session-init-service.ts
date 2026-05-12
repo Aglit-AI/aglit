@@ -44,6 +44,7 @@ export interface InitSessionParams {
   context?: string | null;
   workspaceId?: string | null;
   userInitiated?: boolean;
+  remotelyInitiated?: boolean;
   autoApproveTools?: boolean;
   remoteAuth?: SessionContext['remoteAuth'];
 }
@@ -223,6 +224,7 @@ export async function initializeAgentSession(
     context,
     workspaceId,
     userInitiated,
+    remotelyInitiated,
     autoApproveTools,
     remoteAuth,
   } = params;
@@ -387,6 +389,8 @@ export async function initializeAgentSession(
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
+      remotelyInitiated: remotelyInitiated === true,
+      remoteLaunched: remotelyInitiated === true,
       ...(typeof resolvedAutoApproveTools === 'boolean'
         ? { autoApproveTools: resolvedAutoApproveTools }
         : {}),

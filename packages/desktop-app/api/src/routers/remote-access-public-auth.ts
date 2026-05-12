@@ -424,6 +424,8 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   const host = req.get('Host') ?? undefined;
   const existingToken = getRemoteSessionToken(req);
   const shouldForceNewSession = options.forceNewSession === true;
+  const encryptionPublicKey =
+    typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
 
   if (!shouldForceNewSession && existingToken) {
     const tokenResult = await remoteSessionService.validateSessionToken({
@@ -460,8 +462,6 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     return null;
   }
 
-  const encryptionPublicKey =
-    typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
   if (!encryptionPublicKey) {
     throw new Error('Encryption public key is required.');
   }

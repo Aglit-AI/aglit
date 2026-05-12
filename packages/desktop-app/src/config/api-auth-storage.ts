@@ -64,18 +64,17 @@ const isRemoteAccessPagePath = (pathname: string): boolean =>
     if (!hasRemoteWorkspaceContext()) {
       return false;
     }
-    const injectedBase =
-      (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ ||
-      (window as any).__REMOTE_CHAT_API_BASE_PATH__ ||
-      (window as any).__API_BASE_URL__;
-    return typeof injectedBase === 'string' && injectedBase.includes('/remote-access/api');
+    const runtime = getRemoteRuntime();
+    return (
+      typeof runtime.apiBasePath === 'string' && runtime.apiBasePath.includes('/remote-access/api')
+    );
   })();
 
 const isRemoteAccessContext = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  return isRemoteAccessPagePath(window.location?.pathname || '') || hasRemoteWorkspaceContext();
+  return isRemoteAccessPagePath(window.location?.pathname || '');
 };
 
 export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {

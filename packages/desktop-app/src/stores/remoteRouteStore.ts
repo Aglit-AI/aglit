@@ -5,12 +5,10 @@ import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
   buildRemoteAccessViewPath,
-  getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
-  getRemoteRouteState,
 } from '../config/api';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
-import { getRemoteRuntime } from '../config/remote-runtime';
+import { matchRemoteRoute } from '../config/remote-route-paths';
+import { useRemoteScopeStore } from './remoteScopeStore';
 
 export type RemoteRouteView = 'new-chat' | 'home' | 'chat' | 'container' | 'computer' | 'terminal';
 
@@ -46,6 +44,10 @@ type RemoteRouteSnapshot = Omit<
   RemoteRouteState,
   'hydrateFromLocation' | 'setSessionInitAgentId' | 'replaceRoute' | 'pushRoute'
 >;
+
+export const isCanonicalRemoteDeviceSurface = (
+  route: Pick<RemoteRouteSnapshot, 'deviceId' | 'view'>
+): boolean => Boolean(route.deviceId && (route.view === 'computer' || route.view === 'terminal'));
 
 const trimString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -92,13 +94,10 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   }
 
   const url = new URL(window.location.href);
-  const routeState = getRemoteRouteState(url.pathname);
-  const deviceId = getRemoteDeviceId();
-  const workspaceIdFromLocation = getRemoteWorkspaceIdFromLocation();
-  const runtimeWorkspaceId = getRemoteRuntime().workspaceId;
+  const routeState = matchRemoteRoute(url.pathname);
   return normalizeRemoteRouteState({
-    deviceId,
-    workspaceId: workspaceIdFromLocation ?? runtimeWorkspaceId,
+    deviceId: routeState.deviceId,
+    workspaceId: routeState.workspaceId,
     view: routeState.page,
     sessionId: routeState.sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
@@ -160,6 +159,7 @@ const writeRemoteRouteToHistory = (
   } else {
     window.history.pushState({}, '', nextUrl);
   }
+  window.dispatchEvent(new PopStateEvent('popstate'));
   window.dispatchEvent(
     new CustomEvent('aglit:remote-url-changed', {
       detail: {
@@ -171,6 +171,10 @@ const writeRemoteRouteToHistory = (
 };
 
 const initialState = parseRemoteRouteFromWindow();
+useRemoteScopeStore.getState().setRouteScope({
+  workspaceId: initialState.workspaceId,
+  deviceId: initialState.deviceId,
+});
 
 const toRemoteRouteSnapshot = (state: RemoteRouteState): RemoteRouteSnapshot => ({
   deviceId: state.deviceId,
@@ -186,6 +190,10 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
   hydrateFromLocation: () => {
     const parsed = parseRemoteRouteFromWindow();
+    useRemoteScopeStore.getState().setRouteScope({
+      workspaceId: parsed.workspaceId,
+      deviceId: parsed.deviceId,
+    });
     set(current =>
       normalizeRemoteRouteState({
         ...parsed,
@@ -211,6 +219,10 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
         normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
     });
     writeRemoteRouteToHistory(nextState, true);
+    useRemoteScopeStore.getState().setRouteScope({
+      workspaceId: nextState.workspaceId,
+      deviceId: nextState.deviceId,
+    });
     set(nextState);
   },
   pushRoute: patch => {
@@ -223,14 +235,10 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
         normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
     });
     writeRemoteRouteToHistory(nextState, false);
+    useRemoteScopeStore.getState().setRouteScope({
+      workspaceId: nextState.workspaceId,
+      deviceId: nextState.deviceId,
+    });
     set(nextState);
   },
 }));
-
-if (typeof window !== 'undefined') {
-  const syncFromLocation = () => {
-    useRemoteRouteStore.getState().hydrateFromLocation();
-  };
-  window.addEventListener('popstate', syncFromLocation);
-  window.addEventListener('aglit:remote-url-changed', syncFromLocation as EventListener);
-}

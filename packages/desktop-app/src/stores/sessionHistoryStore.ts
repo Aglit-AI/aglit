@@ -6,11 +6,12 @@ import { isRemoteAccessAuthReady, setPublicChatSessionOwnerToken } from '../conf
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
+import { useRemoteScopeStore } from './remoteScopeStore';
 
 let recentConversationsLoadPromise: Promise<void> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
-const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 4000;
+const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 
 interface SessionHistoryState {
   summaries: P1ChatConversationSummary[];
@@ -64,7 +65,7 @@ const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  if (!getRemoteRuntime().workspaceId) {
+  if (!useRemoteScopeStore.getState().workspaceId) {
     return true;
   }
   return isRemoteAccessAuthReady();
@@ -85,12 +86,11 @@ const shouldSuppressRemoteHistory = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const runtime = getRemoteRuntime();
-  if (!runtime.enabled) {
+  const remoteScope = useRemoteScopeStore.getState();
+  if (!remoteScope.enabled) {
     return false;
   }
-  const pathname = window.location.pathname || '';
-  return !runtime.workspaceId && pathname.startsWith('/devices/');
+  return !remoteScope.workspaceId && Boolean(remoteScope.deviceId);
 };
 
 const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary | null => {
@@ -208,7 +208,8 @@ const loadRecentConversationSummaries = async (
       hasMore: false,
     };
   }
-  const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
+  const isRemote = isRemoteChatMode();
+  const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
   if (workspaceId && !hasUsableRemoteWorkspaceAuth()) {
     return {
       summaries: [],
@@ -222,9 +223,9 @@ const loadRecentConversationSummaries = async (
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(normalizedOffset),
-    ...(agentId ? { agentId } : {}),
+    ...(!isRemote && agentId ? { agentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
+    ...(!isRemote && workspaceId ? { workspaceId } : {}),
   });
   const data = (await getRuntimeAPI().fetchJson<{
     success?: boolean;
@@ -278,14 +279,15 @@ const buildRecentConversationRequestKey = (
   offset?: number,
   _options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
 ): string => {
-  const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
+  const isRemote = isRemoteChatMode();
+  const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
     limit,
     offset: offset ?? 0,
-    agentId: agentId ?? null,
+    agentId: isRemote ? null : (agentId ?? null),
     showHiddenChats,
-    workspaceId: workspaceId ?? null,
+    workspaceId: isRemote ? null : (workspaceId ?? null),
   });
 };
 
@@ -303,11 +305,16 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     offset?: number,
     options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
   ) => {
-    if (recentConversationsLoadPromise) {
-      return recentConversationsLoadPromise;
+    const isWorkspaceRemote = Boolean(useRemoteScopeStore.getState().workspaceId);
+    if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
+      return;
     }
 
     const normalizedOffset = Math.max(0, Math.trunc(offset ?? 0));
+    if (recentConversationsLoadPromise && normalizedOffset > 0) {
+      return recentConversationsLoadPromise;
+    }
+
     const isBackgroundRefresh =
       normalizedOffset === 0 &&
       typeof document !== 'undefined' &&
@@ -356,7 +363,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           };
         });
       } catch (error) {
-        const isWorkspaceRemote = Boolean(getRemoteRuntime().workspaceId);
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
           set(state => ({
             summaries: normalizedOffset > 0 ? state.summaries : [],

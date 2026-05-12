@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { RuntimeApiEndpoint, type LiveStream } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { waitForRemoteDesktopStartReady } from '../../../utils/remoteDesktopStart';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import {
@@ -121,17 +122,24 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
     try {
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
-        input: {
-          sessionId,
-          displayId: 1,
-          // Prefer WebRTC for interactive remote desktop. The viewer already
-          // falls back to persisted frames if the low-latency path fails.
-          streamTransport: 'webrtc',
-          reason: 'UI: Start desktop stream (dialog)',
-          ...(!isPublicLayout && agentId?.trim() ? { agentId: agentId.trim() } : {}),
-        },
-      });
+      const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
+      if (!remoteDesktopStartReady) {
+        setDesktopStartStatus(t('chat.desktopMirroring.unableStartDesktopStream'));
+        showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
+        return;
+      }
+      const result = await getRuntimeAPI().requestEndpoint(
+        RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+        {
+          input: {
+            sessionId,
+            displayId: 1,
+            streamTransport: 'webrtc',
+            reason: 'UI: Start desktop stream (dialog)',
+            ...(!isPublicLayout && agentId?.trim() ? { agentId: agentId.trim() } : {}),
+          },
+        }
+      );
       if (!result?.success) {
         setDesktopStartStatus(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
         showInfo(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));

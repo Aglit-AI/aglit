@@ -2,6 +2,7 @@ import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { type PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import {
   RemoteClientSession,
   RemoteSessionLocation,
@@ -40,6 +41,7 @@ import {
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
 import { useAuth } from '../../hooks/useAuth';
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { isInternalAdminEmail } from '../../utils/internalAdmin';
 
 interface SessionListItem extends BaseListItem {
@@ -106,6 +108,8 @@ type CompanyRolesResponse = {
   roles?: CompanyMembershipRow[];
   error?: string;
 };
+
+const publicApiClient = createDesktopPublicApiClient();
 
 type CompanyOverviewResponse = {
   success?: boolean;
@@ -679,10 +683,8 @@ export function SecuritySessionsPage() {
   }, []);
 
   const refreshCompanyRoles = useCallback(async () => {
-    const response = await typedApi.call<CompanyRolesResponse>({
-      method: 'GET',
-      path: '/oauth/company/roles',
-    });
+    const response = (await publicApiClient.invoke('/companies/me/roles', {})) as PublicApiRouteOutput<'/companies/me/roles'> &
+      CompanyRolesResponse;
 
     if (!response?.success) {
       throw new Error(response?.error || 'Failed to load company roles');

@@ -2,13 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 import {
   clearPublicChatAuthSessionId,
-  getRemoteDeviceId,
   clearRemoteSessionId,
   clearRemoteSessionToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
-  getRemoteWorkspaceIdFromLocation,
 } from '../config/api';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import {
@@ -18,6 +17,7 @@ import {
 } from '../utils/remoteSurfaceAuthApi';
 import {
   generateEncryptionKeyPair,
+  getEncryptionKeyInfo,
   hasEncryptionKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
@@ -99,9 +99,12 @@ export function useRemoteSurfaceAuthGate(
       });
 
       try {
+        const remoteScope = useRemoteScopeStore.getState();
         const workspaceId =
-          readTrimmedString(routeContext?.workspaceId) ?? getRemoteWorkspaceIdFromLocation();
-        const deviceId = readTrimmedString(routeContext?.deviceId) ?? getRemoteDeviceId();
+          readTrimmedString(routeContext?.workspaceId) ??
+          readTrimmedString(remoteScope.workspaceId);
+        const deviceId =
+          readTrimmedString(routeContext?.deviceId) ?? readTrimmedString(remoteScope.deviceId);
         const clientInstanceId = getRemoteSessionClientId();
         const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
           const result = await checkRemoteSurfaceAuth({
@@ -133,20 +136,83 @@ export function useRemoteSurfaceAuthGate(
             bootstrapResult.sessionId && bootstrapResult.sessionToken
           );
           const encryptionReady = await hasEncryptionKey();
+          const mobileEmbed = detectMobileEmbed();
           console.log('[useRemoteSurfaceAuthGate] authenticate ok', {
             hasSessionId: bootstrapResult.sessionId !== null,
             hasSessionToken: bootstrapResult.sessionToken !== null,
             hasBootstrapMaterial,
             encryptionReady,
+            mobileEmbed,
           });
 
-          if ((hasBootstrapMaterial || existingToken) && encryptionReady) {
+          if (mobileEmbed) {
+            const mobileEncryptionKeyInfo = await getEncryptionKeyInfo().catch(error => {
+              console.warn(
+                '[useRemoteSurfaceAuthGate] Failed to read mobile encryption key info:',
+                error
+              );
+              return null;
+            });
+
+            if (mobileEncryptionKeyInfo?.publicKeyBase64) {
+              const authenticateResult = await authenticateRemoteSurface({
+                workspaceId,
+                deviceId,
+                includeRemoteSessionToken: false,
+                body: {
+                  clientInstanceId,
+                  encryptionPublicKey: mobileEncryptionKeyInfo.publicKeyBase64,
+                  encryptionKeyAlgorithm: 'ECDH-P256',
+                  ...(workspaceId ? { workspaceId } : {}),
+                  ...(deviceId ? { deviceId } : {}),
+                },
+              });
+              const authenticatePayload = authenticateResult.payload;
+
+              if (authenticateResult.ok && authenticatePayload?.authenticated === true) {
+                const authenticatedBootstrap = await applyRemoteSessionBootstrapPayload(
+                  authenticatePayload,
+                  {
+                    logPrefix: '[useRemoteSurfaceAuthGate]',
+                    persistChatAuthSession: true,
+                  }
+                );
+                const nextEncryptionReady = await hasEncryptionKey();
+                console.log('[useRemoteSurfaceAuthGate] mobile auth binding ok', {
+                  hasSessionId: authenticatedBootstrap.sessionId !== null,
+                  hasSessionToken: authenticatedBootstrap.sessionToken !== null,
+                  hasServerEncryptionPublicKey:
+                    authenticatedBootstrap.serverEncryptionPublicKey !== null,
+                  encryptionReady: nextEncryptionReady,
+                });
+
+                if (
+                  authenticatedBootstrap.sessionId !== null &&
+                  authenticatedBootstrap.sessionToken !== null &&
+                  nextEncryptionReady
+                ) {
+                  setStatus('ready');
+                  setRequiresEmail(false);
+                  return true;
+                }
+              }
+
+              payload = authenticatePayload;
+            } else {
+              payload = {
+                authenticated: false,
+                requiresTwoFactor: true,
+                reason: 'no_encryption_key',
+                message: 'Encryption key material is required for this device.',
+              };
+            }
+          } else if ((hasBootstrapMaterial || existingToken) && encryptionReady) {
             setStatus('ready');
             setRequiresEmail(false);
             return true;
           }
 
-          if (!detectMobileEmbed()) {
+          if (!mobileEmbed) {
             const signingKeyPair = await generateKeyPair().catch(error => {
               console.warn(
                 '[useRemoteSurfaceAuthGate] Failed to generate signing keypair:',

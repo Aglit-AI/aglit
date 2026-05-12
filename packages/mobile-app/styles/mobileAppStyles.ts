@@ -292,11 +292,11 @@ export const mobileAppStyles = StyleSheet.create({
     letterSpacing: 1.6,
   },
   heroTitle: {
-    fontSize: 28,
+    fontSize: 22,
     color: '#f8fafc',
     fontWeight: '800',
     textAlign: 'center',
-    lineHeight: 34,
+    lineHeight: 28,
   },
   heroTitleAccent: {
     color: '#38bdf8',
@@ -307,10 +307,6 @@ export const mobileAppStyles = StyleSheet.create({
     lineHeight: 22,
     textAlign: 'center',
     maxWidth: 320,
-  },
-  heroSubtitleAccent: {
-    color: '#7dd3fc',
-    fontWeight: '700',
   },
   requirementNote: {
     color: '#94a3b8',
@@ -2978,6 +2974,34 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatWebView: {
     flex: 1,
+    backgroundColor: '#0b1224',
+  },
+  remoteSurfaceModalRoot: {
+    flex: 1,
+    alignSelf: 'stretch',
+    backgroundColor: '#0b1224',
+  },
+  remoteSurfaceOverlay: {
+    flex: 1,
+    alignSelf: 'stretch',
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#0b1224',
+    zIndex: 9999,
+  },
+  remoteSurfaceContent: {
+    flex: 1,
+    alignSelf: 'stretch',
+    width: '100%',
+    height: '100%',
+    overflow: 'hidden',
+    backgroundColor: '#0b1224',
+  },
+  remoteSurfaceWebView: {
+    flex: 1,
+    alignSelf: 'stretch',
+    width: '100%',
+    height: '100%',
     backgroundColor: '#0b1224',
   },
   assistantFabWrapper: {

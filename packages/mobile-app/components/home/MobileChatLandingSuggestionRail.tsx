@@ -303,10 +303,12 @@ const MobileChatLandingSuggestionCard = ({
   const badgeImageUrl = item.thumbUrl ?? item.imageUrl;
   const backgroundImageUrl = item.backgroundImageUrl ?? item.imageUrl;
   const hasImage = typeof backgroundImageUrl === 'string' && backgroundImageUrl.trim().length > 0;
-  const badgeImageSource = loadImages
+  const [badgeImageFailed, setBadgeImageFailed] = useState(false);
+  const [backgroundImageFailed, setBackgroundImageFailed] = useState(false);
+  const badgeImageSource = loadImages && !badgeImageFailed
     ? buildImageSource(badgeImageUrl, imageRequestHeaders)
     : undefined;
-  const backgroundImageSource = loadImages
+  const backgroundImageSource = loadImages && !backgroundImageFailed
     ? buildImageSource(backgroundImageUrl, imageRequestHeaders)
     : undefined;
   const shouldCenterContent = item.centerContent === true;
@@ -343,6 +345,14 @@ const MobileChatLandingSuggestionCard = ({
     </>
   );
 
+  useEffect(() => {
+    setBadgeImageFailed(false);
+  }, [badgeImageUrl]);
+
+  useEffect(() => {
+    setBackgroundImageFailed(false);
+  }, [backgroundImageUrl]);
+
   if (item.variant === 'image-pill') {
     return (
       <TouchableOpacity style={styles.cardButton} onPress={onPress} activeOpacity={0.88}>
@@ -352,6 +362,7 @@ const MobileChatLandingSuggestionCard = ({
               source={backgroundImageSource}
               style={styles.imageCardBackdrop}
               resizeMode="cover"
+              onError={() => setBackgroundImageFailed(true)}
             />
           ) : null}
           <LinearGradient
@@ -366,7 +377,12 @@ const MobileChatLandingSuggestionCard = ({
           <View style={styles.imageCardInner}>
             <View style={styles.imageThumbFrame}>
               {badgeImageSource ? (
-                <Image source={badgeImageSource} style={styles.imageThumb} resizeMode="cover" />
+                <Image
+                  source={badgeImageSource}
+                  style={styles.imageThumb}
+                  resizeMode="cover"
+                  onError={() => setBadgeImageFailed(true)}
+                />
               ) : (
                 <View style={styles.imageThumbFallback}>
                   <Sparkles size={14} color="#e0f2fe" strokeWidth={2.2} />
@@ -424,7 +440,12 @@ const MobileChatLandingSuggestionCard = ({
           <View style={styles.compactCardContent}>
             <View style={[styles.iconTile, styles.musicIconTile]}>
               {badgeImageSource ? (
-                <Image source={badgeImageSource} style={styles.tileImage} resizeMode="cover" />
+                <Image
+                  source={badgeImageSource}
+                  style={styles.tileImage}
+                  resizeMode="cover"
+                  onError={() => setBadgeImageFailed(true)}
+                />
               ) : (
                 <Music4 size={14} color="#cffafe" strokeWidth={2.2} />
               )}
@@ -457,7 +478,12 @@ const MobileChatLandingSuggestionCard = ({
           <View style={styles.compactCardContent}>
             <View style={[styles.iconTile, styles.newsIconTile]}>
               {badgeImageSource ? (
-                <Image source={badgeImageSource} style={styles.tileImage} resizeMode="cover" />
+                <Image
+                  source={badgeImageSource}
+                  style={styles.tileImage}
+                  resizeMode="cover"
+                  onError={() => setBadgeImageFailed(true)}
+                />
               ) : Icon ? (
                 <Icon size={14} color="#bae6fd" strokeWidth={2.2} />
               ) : (
@@ -490,7 +516,12 @@ const MobileChatLandingSuggestionCard = ({
           <View style={styles.compactCardContent}>
             <View style={[styles.iconTile, badgeImageUrl ? styles.iconTileImageOnly : null]}>
               {badgeImageSource ? (
-                <Image source={badgeImageSource} style={styles.tileImage} resizeMode="contain" />
+                <Image
+                  source={badgeImageSource}
+                  style={styles.tileImage}
+                  resizeMode="contain"
+                  onError={() => setBadgeImageFailed(true)}
+                />
               ) : Icon ? (
                 <Icon size={14} color="#bae6fd" strokeWidth={2.2} />
               ) : null}
@@ -536,6 +567,7 @@ const MobileChatLandingSuggestionCard = ({
               source={backgroundImageSource}
               style={styles.defaultCardImage}
               resizeMode="cover"
+              onError={() => setBackgroundImageFailed(true)}
             />
             <LinearGradient
               colors={['rgba(2,6,23,0.22)', 'rgba(2,6,23,0.88)']}

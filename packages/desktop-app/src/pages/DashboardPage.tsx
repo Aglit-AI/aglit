@@ -11,9 +11,7 @@ import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { matchRemoteRoute } from '@/config/remote-route-paths';
-import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import {
@@ -35,6 +33,7 @@ import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import type { ApiAgent } from '@/types/api';
 import {
@@ -150,17 +149,6 @@ const isHomeTaskVisible = (task: Record<string, unknown>): boolean => {
   return source !== 'personalization' && !hasTaskCategory(task, 'personalization');
 };
 
-const findExactTaskById = <T extends { id: string }>(
-  tasks: readonly T[],
-  taskId: string | null | undefined
-): T | null => {
-  const normalizedTaskId = typeof taskId === 'string' ? taskId.trim().toLowerCase() : '';
-  if (!normalizedTaskId) {
-    return null;
-  }
-  return tasks.find(task => task.id.trim().toLowerCase() === normalizedTaskId) ?? null;
-};
-
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 const formatTimeOfDay = (timeOfDay: string | undefined): string => {
@@ -264,6 +252,10 @@ const readTaskPreviewString = (
 const extractTaskPreviewMetadata = (
   task: Record<string, unknown>
 ): { title?: string; subtitle?: string; imageUrl?: string } => {
+  const topLevelPreview =
+    task.preview && typeof task.preview === 'object'
+      ? (task.preview as Record<string, unknown>)
+      : null;
   const sequence =
     task.sequence && typeof task.sequence === 'object'
       ? (task.sequence as Record<string, unknown>)
@@ -281,9 +273,10 @@ const extractTaskPreviewMetadata = (
       ? (config.metadata as Record<string, unknown>)
       : null;
   const preview =
-    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+    topLevelPreview ??
+    (metadata?.uiPreview && typeof metadata.uiPreview === 'object'
       ? (metadata.uiPreview as Record<string, unknown>)
-      : null;
+      : null);
 
   return {
     title: readTaskPreviewString(preview, 'title'),
@@ -490,18 +483,11 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const forcedReferenceId = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-
-    const isRemoteSurface = getRemoteRuntime().enabled;
-    if (!isRemoteSurface) {
-      return null;
-    }
-
-    return getRemoteWorkspaceIdFromLocation();
-  }, []);
+    const activeWorkspaceId = remoteScopeWorkspaceId?.trim();
+    return activeWorkspaceId || null;
+  }, [remoteScopeWorkspaceId]);
   const isScopedRemoteWorkspace = forcedReferenceId !== null;
   const hideRemoteHomeExtras = isRemoteScopedLocation();
   const {
@@ -513,8 +499,17 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
-  const shouldLoadPersonalTasks = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
-  const { data: tasks = [] } = useTasks({ enabled: shouldLoadPersonalTasks });
+  const selectedWorkspaceTaskScopeId =
+    selectedWorkspace.kind === 'reference'
+      ? selectedWorkspace.workspaceId || selectedWorkspace.id
+      : null;
+  const shouldLoadTasks =
+    selectedWorkspace.kind === 'reference' ||
+    (!isRemoteScopedLocation() && selectedWorkspace.kind === 'default');
+  const { data: tasks = [] } = useTasks({
+    enabled: shouldLoadTasks,
+    workspaceId: selectedWorkspaceTaskScopeId,
+  });
   const referencesBySlug = useMemo(
     () => createReferencesBySlug(availableWorkspaceReferences),
     [availableWorkspaceReferences]
@@ -698,7 +693,12 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const scopedTasks = useMemo(
     () =>
       tasks
-        .filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace))
+        .filter(task => {
+          if (selectedWorkspace.kind === 'reference') {
+            return true;
+          }
+          return matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace);
+        })
         .filter(task => isHomeTaskVisible(task as Record<string, unknown>)),
     [selectedWorkspace, tasks]
   );
@@ -1066,54 +1066,68 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+  const workspaceReferenceTaskResourcesById = useMemo(
+    () =>
+      new Map(
+        workspaceReferenceResources.tasks.map(task => [
+          task.id,
+          {
+            name: task.name?.trim() || '',
+            description: task.description?.trim() || '',
+          },
+        ])
+      ),
+    [workspaceReferenceResources.tasks]
+  );
   const homeTaskEntries = useMemo(
     () =>
-      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.tasks.length > 0
-        ? workspaceReferenceResources.tasks.map(resource => {
-            const resolvedTask = findExactTaskById(tasks, resource.id);
-            return {
-              id: resource.id,
-              runTaskId: resource.id,
-              task: resolvedTask ?? null,
-              taskName: resource.name?.trim() || t('home.tasks.untitledTask'),
-              taskSubtitle: resource.description?.trim() || '',
-              triggerSummary: resolvedTask
-                ? formatTaskTriggerSummary(resolvedTask as Record<string, unknown>)
-                : null,
-              previewImageUrl: resolvedTask
-                ? (() => {
-                    const preview = extractTaskPreviewMetadata(
-                      resolvedTask as Record<string, unknown>
-                    );
-                    return preview.imageUrl
-                      ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-                          (preview.imageUrl.startsWith('/')
-                            ? `file://${preview.imageUrl}`
-                            : preview.imageUrl))
-                      : null;
-                  })()
-                : null,
-            };
-          })
-        : homeTasks.map(task => {
-            const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-            return {
-              id: task.id,
-              runTaskId: task.id,
-              task,
-              taskName: preview.title || task.name?.trim() || t('home.tasks.untitledTask'),
-              taskSubtitle: preview.subtitle || task.description?.trim() || '',
-              triggerSummary: formatTaskTriggerSummary(task as Record<string, unknown>),
-              previewImageUrl: preview.imageUrl
-                ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-                  (preview.imageUrl.startsWith('/')
-                    ? `file://${preview.imageUrl}`
-                    : preview.imageUrl))
-                : null,
-            };
-          }),
-    [homeTasks, selectedWorkspace, t, tasks, workspaceReferenceResources.tasks]
+      homeTasks.map(task => {
+        const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+        const fallbackResource =
+          selectedWorkspace.kind === 'reference'
+            ? workspaceReferenceTaskResourcesById.get(task.id) ?? null
+            : null;
+        return {
+          id: task.id,
+          runTaskId: task.id,
+          task,
+          taskName:
+            preview.title ||
+            fallbackResource?.name ||
+            task.name?.trim() ||
+            t('home.tasks.untitledTask'),
+          taskSubtitle:
+            preview.subtitle || fallbackResource?.description || task.description?.trim() || '',
+          triggerSummary: formatTaskTriggerSummary(task as Record<string, unknown>),
+          previewImageUrl: preview.imageUrl
+            ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+              (preview.imageUrl.startsWith('/')
+                ? `file://${preview.imageUrl}`
+                : preview.imageUrl))
+            : null,
+        };
+      }),
+    [homeTasks, selectedWorkspace.kind, t, workspaceReferenceTaskResourcesById]
   );
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') {
+      return;
+    }
+    console.log('[desktop dashboard tasks] final task rail', {
+      workspaceId:
+        selectedWorkspace.kind === 'reference'
+          ? selectedWorkspace.workspaceId || selectedWorkspace.id
+          : selectedWorkspace.id,
+      workspaceKind: selectedWorkspace.kind,
+      rawTaskIds: tasks.map(task => task.id),
+      homeTaskIds: homeTasks.map(task => task.id),
+      homeTaskEntries: homeTaskEntries.map(task => ({
+        id: task.id,
+        taskName: task.taskName,
+        runTaskId: task.runTaskId,
+      })),
+    });
+  }, [homeTaskEntries, homeTasks, selectedWorkspace, tasks]);
   const homeTasksRowRef = useRef<HTMLDivElement | null>(null);
   const homeAgentsRowRef = useRef<HTMLDivElement | null>(null);
   const homeBuildRowRef = useRef<HTMLDivElement | null>(null);

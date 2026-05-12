@@ -49,6 +49,7 @@ import type {
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_PREFIXES,
+  ROOT_AGENT_ID,
   buildRuntimeApiPath,
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
@@ -63,7 +64,6 @@ import {
 } from './services/remote/remote-access-service';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
-import { SystemSettingsService } from './services/system-settings-service';
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
 import {
@@ -1452,10 +1452,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain',
-      });
+      agentId = ROOT_AGENT_ID;
+      req.resolvedAgent = {
+        ...(req.resolvedAgent ?? {}),
+        agentId: ROOT_AGENT_ID,
+        subdomainHash: req.resolvedAgent?.subdomainHash ?? ROOT_AGENT_ID,
+        isVerified: req.resolvedAgent?.isVerified ?? false,
+      };
     }
 
     if (isWorkspaceReferenceIconRequest) {
@@ -1515,6 +1518,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
   app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
   app.use('/workspaces', workspaceRouter);
+  app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
 
   const proxyLoopbackWorkspaceWebRtcRequest = async (
     req: any,
@@ -1763,90 +1767,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // NOTE: agent metadata and chat-config routes are handled by the canonical remote router.
 
   // Provider settings endpoints for remote access
-  const getSystemSettingsService = (): SystemSettingsService | null => {
-    try {
-      return container.resolve(SystemSettingsService);
-    } catch (error) {
-      console.warn('⚠️ [RemoteAccess] SystemSettingsService unavailable:', error);
-      return null;
-    }
-  };
-
-  app.get('/api/users/me/provider-settings', ensureAnywhereAccessEnabled, async (_req, res) => {
-    try {
-      const systemSettingsService = getSystemSettingsService();
-      if (!systemSettingsService) {
-        return res.status(503).json({
-          success: false,
-          error: 'settings_unavailable',
-          message: 'Settings service is not available.',
-        });
-      }
-
-      const settings = await systemSettingsService.getSettings();
-      res.json({
-        success: true,
-        providerSettings: settings.providerSettings || {},
-      });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to get provider settings:', error);
-      res.status(500).json({
-        success: false,
-        error: 'failed_to_get_settings',
-        message: error instanceof Error ? error.message : 'Failed to get provider settings',
-      });
-    }
-  });
-
-  app.put('/api/users/me/provider-settings', ensureAnywhereAccessEnabled, async (req, res) => {
-    try {
-      const systemSettingsService = getSystemSettingsService();
-      if (!systemSettingsService) {
-        return res.status(503).json({
-          success: false,
-          error: 'settings_unavailable',
-          message: 'Settings service is not available.',
-        });
-      }
-
-      const { providerSettings } = req.body || {};
-
-      if (providerSettings && typeof providerSettings === 'object') {
-        const validProviders = ['aglit', 'claude', 'codex', 'gemini', 'qwen', 'copilot', 'ollama'];
-        const { chatProvider, visionProvider } = providerSettings as Record<string, any>;
-        if (
-          (chatProvider !== undefined &&
-            chatProvider !== null &&
-            !validProviders.includes(chatProvider)) ||
-          (visionProvider !== undefined &&
-            visionProvider !== null &&
-            !validProviders.includes(visionProvider))
-        ) {
-          return res.status(400).json({
-            success: false,
-            error: 'invalid_provider',
-            message: `Invalid provider. Must be one of: ${validProviders.join(', ')}`,
-          });
-        }
-      }
-
-      const updatedSettings = await systemSettingsService.updateSettings({
-        providerSettings: providerSettings || {},
-      });
-      res.json({
-        success: true,
-        providerSettings: updatedSettings.providerSettings || {},
-      });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to update provider settings:', error);
-      res.status(500).json({
-        success: false,
-        error: 'failed_to_update_settings',
-        message: error instanceof Error ? error.message : 'Failed to update provider settings',
-      });
-    }
-  });
-
   // Import at top of file or inline - using dynamic import for simplicity
   app.get('/api/users/me/provider-models', ensureAnywhereAccessEnabled, async (_req, res) => {
     try {
@@ -2205,7 +2125,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const remoteApiMiddlewares = [requireApiKey] as const;
 
-  const proxyRequestToMainServer = async (req: any, res: any) => {
+  const proxyRequestToMainServer = async (
+    req: any,
+    res: any,
+    options: { targetPath?: string } = {}
+  ) => {
     try {
       if (
         isReferenceScopedRemoteAccess(req) &&
@@ -2217,7 +2141,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       if (!verifiedRemoteWorkerRequest.ok) {
         return;
       }
-      const targetUrl = `${getMainServerUrl()}${req.originalUrl}`;
+      const targetUrl = `${getMainServerUrl()}${options.targetPath ?? req.originalUrl}`;
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
         ...(req.headers['x-aglit-authorization']
@@ -2409,6 +2333,39 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     await proxyRequestToMainServer(req, res);
   });
+
+  app.get(
+    `${REMOTE_ACCESS_API_PREFIX}/system/user-settings`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      const search = typeof req.url === 'string' && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      await proxyRequestToMainServer(req, res, {
+        targetPath: `/api/system/user-settings${search}`,
+      });
+    }
+  );
+
+  app.put(
+    `${REMOTE_ACCESS_API_PREFIX}/system/user-settings`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      const search = typeof req.url === 'string' && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      await proxyRequestToMainServer(req, res, {
+        targetPath: `/api/system/user-settings${search}`,
+      });
+    }
+  );
+
+  app.get(
+    `${REMOTE_ACCESS_API_PREFIX}/system/user-settings/setup-status`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      const search = typeof req.url === 'string' && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      await proxyRequestToMainServer(req, res, {
+        targetPath: `/api/system/user-settings/setup-status${search}`,
+      });
+    }
+  );
 
   // Encrypted notification image blobs fetched by mobile notification extensions.
   // These blobs are already E2E encrypted per device and are unlocked client-side only.

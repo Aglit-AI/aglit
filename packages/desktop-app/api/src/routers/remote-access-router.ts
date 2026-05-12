@@ -213,19 +213,95 @@ const getRemoteWorkspaceIdFromRequest = (req: Request): string | null => {
     : null;
 };
 
+const normalizeRemoteString = (value: unknown): string =>
+  typeof value === 'string' ? value : '';
+
+const normalizeRemoteStringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+
+const normalizeRemoteExamplePhrases = (value: unknown) =>
+  Array.isArray(value)
+    ? value
+        .map(entry => {
+          if (!entry || typeof entry !== 'object') {
+            return null;
+          }
+          const phrase = normalizeRemoteString((entry as Record<string, unknown>).phrase).trim();
+          if (!phrase) {
+            return null;
+          }
+          return {
+            phrase,
+            tags: normalizeRemoteStringArray((entry as Record<string, unknown>).tags),
+          };
+        })
+        .filter((entry): entry is { phrase: string; tags: string[] } => Boolean(entry))
+    : [];
+
+const normalizeRemoteAgentScenarios = (value: unknown) =>
+  Array.isArray(value)
+    ? value
+        .map(entry => {
+          if (!entry || typeof entry !== 'object') {
+            return null;
+          }
+          const record = entry as Record<string, unknown>;
+          const id = normalizeRemoteString(record.id).trim();
+          const name = normalizeRemoteString(record.name).trim();
+          if (!id || !name) {
+            return null;
+          }
+          return {
+            id,
+            name,
+            description: normalizeRemoteString(record.description),
+            toolId:
+              typeof record.toolId === 'string' && record.toolId.trim().length > 0
+                ? record.toolId
+                : undefined,
+            createChatMessage:
+              typeof record.createChatMessage === 'string' &&
+              record.createChatMessage.trim().length > 0
+                ? record.createChatMessage
+                : undefined,
+            variables:
+              record.variables && typeof record.variables === 'object'
+                ? (record.variables as Record<string, string>)
+                : undefined,
+          };
+        })
+        .filter(
+          (
+            entry
+          ): entry is {
+            id: string;
+            name: string;
+            description: string;
+            toolId: string | undefined;
+            createChatMessage: string | undefined;
+            variables: Record<string, string> | undefined;
+          } => Boolean(entry)
+        )
+    : [];
+
+const normalizeRemoteAgentRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+
 const serializeRemoteAgent = (agent: any) => ({
-  id: agent.id,
-  name: agent.name,
-  shortDescription: agent.shortDescription,
-  description: agent.description,
-  picture: agent.picture,
-  tags: agent.tags,
-  examplePhrases: agent.examplePhrases,
-  version: agent.version,
-  categories: agent.categories,
-  isDefault: agent.isDefault,
-  hidden: agent.hidden,
-  scenarios: agent.scenarios,
+  id: normalizeRemoteString(agent?.id),
+  name: normalizeRemoteString(agent?.name),
+  shortDescription: normalizeRemoteString(agent?.shortDescription),
+  description: normalizeRemoteString(agent?.description),
+  picture: typeof agent?.picture === 'string' ? agent.picture : null,
+  tags: normalizeRemoteStringArray(agent?.tags),
+  examplePhrases: normalizeRemoteExamplePhrases(agent?.examplePhrases),
+  version: typeof agent?.version === 'number' ? agent.version : undefined,
+  categories: normalizeRemoteStringArray(agent?.categories),
+  isDefault: agent?.isDefault === true,
+  hidden: agent?.hidden === true,
+  managedSource: normalizeRemoteAgentRecord(agent?.managedSource),
+  importSource: normalizeRemoteAgentRecord(agent?.importSource),
+  scenarios: normalizeRemoteAgentScenarios(agent?.scenarios),
 });
 
 const readCookieValue = (cookieHeader: unknown, name: string): string | null => {

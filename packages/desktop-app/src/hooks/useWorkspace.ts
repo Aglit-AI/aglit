@@ -14,13 +14,13 @@ import {
   getDesktopLocalPackageResourceUrl,
   getDesktopDirectUrl,
   getPublicChatAuthSessionId,
-  getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '@/config/remote-runtime';
 import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
+import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -571,54 +571,17 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const runtime = getRemoteRuntime();
-  const pathname = window.location.pathname || '';
-  if (runtime.enabled && !runtime.workspaceId && pathname.startsWith('/devices/')) {
-    return false;
-  }
-  if (runtime.enabled) {
-    return true;
-  }
-
-  const params = new URLSearchParams(window.location.search ?? '');
-  const workspaceReferenceId = params.get('workspaceId');
-  const hasWorkspaceReferenceId =
-    typeof workspaceReferenceId === 'string' && workspaceReferenceId.trim().length > 0;
-  const remoteApiBasePath = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
-  const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
-
-  if (
-    hasWorkspaceReferenceId &&
-    (typeof remoteApiBasePath === 'string' || typeof remoteBasePath === 'string')
-  ) {
-    return true;
-  }
-  if (typeof remoteApiBasePath === 'string' && remoteApiBasePath.trim().length > 0) {
-    return true;
-  }
-
-  if (typeof remoteBasePath === 'string' && remoteBasePath.trim().length > 0) {
-    return true;
-  }
-
   return getRemoteRuntime().enabled;
 };
 
 const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const runtime = getRemoteRuntime();
-  const pathname = window.location.pathname || '';
-  return runtime.enabled && !runtime.workspaceId && pathname.startsWith('/devices/');
+  const remoteScope = useRemoteScopeStore.getState();
+  return remoteScope.enabled && !remoteScope.workspaceId && Boolean(remoteScope.deviceId);
 };
 
 const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const runtime = getRemoteRuntime();
-  return runtime.enabled && Boolean(runtime.workspaceId || getRemoteWorkspaceIdFromLocation());
+  const remoteScope = useRemoteScopeStore.getState();
+  return remoteScope.enabled && Boolean(remoteScope.workspaceId);
 };
 
 const shouldApplyAccessibleRoleFiltering = (): boolean => {
@@ -962,50 +925,47 @@ const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | nul
 export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const queryClient = useQueryClient();
   const remoteRuntime = getRemoteRuntime();
-  const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeContext = useRemoteScopeStore(state => state.activeContext);
+  const scopedWorkspaceId = remoteScopeWorkspaceId;
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const bootstrappedAccess = useMemo<ActiveWorkspaceAccess | null>(() => {
-    if (typeof window === 'undefined') {
+    if (!remoteScopeContext) {
       return null;
     }
-    const injected = (window as any).__AGLIT_REMOTE_CONTEXT__;
-    if (!injected || typeof injected !== 'object') {
-      return null;
-    }
-    const workspaceId = toTrimmedString((injected as Record<string, unknown>).workspaceId);
-    const slug = toTrimmedString((injected as Record<string, unknown>).slug);
+    const workspaceId = toTrimmedString(remoteScopeContext.workspaceId);
+    const slug =
+      toTrimmedString(remoteScopeContext.slug) ||
+      toTrimmedString(remoteScopeContext.displayName) ||
+      workspaceId;
     if (!workspaceId || !slug) {
       return null;
     }
     return {
       workspaceId,
       slug,
-      displayName: toTrimmedString((injected as Record<string, unknown>).displayName),
-      companyId: toTrimmedString((injected as Record<string, unknown>).companyId),
-      organizationId: toTrimmedString((injected as Record<string, unknown>).organizationId),
-      teamId: toTrimmedString((injected as Record<string, unknown>).teamId),
-      companyName: toTrimmedString((injected as Record<string, unknown>).companyName),
-      organizationName: toTrimmedString((injected as Record<string, unknown>).organizationName),
-      teamName: toTrimmedString((injected as Record<string, unknown>).teamName),
-      companyLogoUrl: toTrimmedString((injected as Record<string, unknown>).companyLogoUrl),
-      documentIconUrl: toTrimmedString((injected as Record<string, unknown>).documentIconUrl),
+      displayName: toTrimmedString(remoteScopeContext.displayName),
+      companyId: undefined,
+      organizationId: undefined,
+      teamId: undefined,
+      companyName: toTrimmedString(remoteScopeContext.companyName),
+      organizationName: toTrimmedString(remoteScopeContext.organizationName),
+      teamName: toTrimmedString(remoteScopeContext.teamName),
+      companyLogoUrl: toTrimmedString(remoteScopeContext.companyLogoUrl),
+      documentIconUrl: toTrimmedString(remoteScopeContext.documentIconUrl),
       remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-        (injected as Record<string, unknown>).remoteAccessAllowedEmailPatterns
+        remoteScopeContext.remoteAccessAllowedEmailPatterns
       ),
-      websiteBranding: normalizeWebsiteBranding(
-        (injected as Record<string, unknown>).websiteBranding
-      ),
-      primaryAssistantAgentId: toTrimmedString(
-        (injected as Record<string, unknown>).primaryAssistantAgentId
-      ),
-      apiKeyId: toTrimmedString((injected as Record<string, unknown>).apiKeyId),
-      apiKeyName: toTrimmedString((injected as Record<string, unknown>).apiKeyName),
-      bootstrapResources: (injected as Record<string, unknown>).bootstrapResources,
+      websiteBranding: normalizeWebsiteBranding(remoteScopeContext.websiteBranding),
+      primaryAssistantAgentId: toTrimmedString(remoteScopeContext.resolvedAgentId),
+      apiKeyId: undefined,
+      apiKeyName: undefined,
+      bootstrapResources: undefined,
       activatedAt: 0,
     };
-  }, []);
+  }, [remoteScopeContext]);
   const effectiveActiveAccess = useMemo<ActiveWorkspaceAccess | null>(() => {
     if (activeAccess?.workspaceId?.trim()) {
       return activeAccess;
@@ -1269,7 +1229,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       }),
     [effectiveActiveAccess, agents, resolvedReferences, rootAgent]
   );
-  const forcedReferenceId = options?.forcedReferenceId?.trim() || null;
+  const forcedReferenceId =
+    options?.forcedReferenceId?.trim() ||
+    (remoteRuntime.enabled ? scopedWorkspaceId?.trim() || null : null);
   const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {
     if (forcedReferenceId) {
       return (

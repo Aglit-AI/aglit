@@ -221,12 +221,10 @@ export async function executeTool<
     typeof window !== 'undefined' &&
     (() => {
       const runtime = getRemoteRuntime();
-      const hasRemoteBaseHint =
-        typeof (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ === 'string' ||
-        typeof (window as any).__REMOTE_CHAT_BASE_PATH__ === 'string';
-      return runtime.enabled || hasRemoteBaseHint;
+      return runtime.enabled;
     })();
-  const agentId = normalizeExecutionAgentId(providedAgentId) ?? 'root-agent';
+  const normalizedProvidedAgentId = normalizeExecutionAgentId(providedAgentId);
+  const agentId = normalizedProvidedAgentId ?? 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -277,8 +275,14 @@ export async function executeTool<
         getRemoteDeviceId()!.trim().length > 0);
 
     if (shouldUseRemoteRuntimeApi) {
-      const runtimeApi = isRemoteChatMode ? getRuntimeAPI() : createPublicRemoteRuntimeAPI(agentId);
-      response = (await runtimeApi.executeTool(request, agentId)) as ToolExecutionResponse<
+      const runtimeApi =
+        isRemoteChatMode
+          ? getRuntimeAPI()
+          : createPublicRemoteRuntimeAPI(normalizedProvidedAgentId ?? agentId);
+      response = (await runtimeApi.executeTool(
+        request,
+        normalizedProvidedAgentId ?? undefined
+      )) as ToolExecutionResponse<
         ToolOutput<TToolId>
       >;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {

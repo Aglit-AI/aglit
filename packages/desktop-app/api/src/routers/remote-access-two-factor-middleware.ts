@@ -380,9 +380,15 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const response = res as Response;
     const method = req.method.toUpperCase();
     const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+    const isAuthGetRequest = req.path === AUTH_ROUTE && method === 'GET';
+    const isAuthPostRequest = req.path === AUTH_ROUTE && method === 'POST';
 
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
+      return next();
+    }
+
+    if (isAuthGetRequest || isAuthPostRequest) {
       return next();
     }
 
@@ -398,12 +404,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       if (source === 'header' && token) {
         const host = remoteReq.get('Host') ?? undefined;
         RemoteAccessAssetsServer.setRemoteSessionCookie(response, token, host);
-      }
-
-      const isAuthGetRequest = req.path === AUTH_ROUTE && method === 'GET';
-      const isAuthPostRequest = req.path === AUTH_ROUTE && method === 'POST';
-      if (isAuthGetRequest) {
-        return next();
       }
 
       // Cookie-authenticated safe reads should not require per-request signing.

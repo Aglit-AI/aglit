@@ -83,7 +83,8 @@ process.on('unhandledRejection', reason => {
 });
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_LOG_RETENTION_DAYS = 7;
+const DEFAULT_LOG_RETENTION_DAYS = 1;
+const MAX_ARCHIVED_LOG_BYTES = 1024 * 1024 * 1024;
 const WINDOWS_APP_USER_MODEL_ID = 'ai.aglit.desktop';
 function detectImageMimeType(buffer: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' {
   if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e) {
@@ -492,7 +493,7 @@ const cleanupArchivedLogs = (
   const legacyPrefix = `${baseName}.old`;
 
   // Collect all rotated log files with their stats
-  const rotatedFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
+  const rotatedFiles: Array<{ fullPath: string; mtimeMs: number; sizeBytes: number }> = [];
 
   entries.forEach(entry => {
     if (!entry.isFile()) {
@@ -527,7 +528,7 @@ const cleanupArchivedLogs = (
       return;
     }
 
-    rotatedFiles.push({ fullPath, mtimeMs: stats.mtimeMs });
+    rotatedFiles.push({ fullPath, mtimeMs: stats.mtimeMs, sizeBytes: stats.size });
   });
 
   // If we still have more than maxFiles, remove the oldest ones
@@ -541,6 +542,20 @@ const cleanupArchivedLogs = (
       } catch {
         // Ignore cleanup errors
       }
+    }
+  }
+
+  rotatedFiles.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let retainedBytes = rotatedFiles.reduce((sum, file) => sum + file.sizeBytes, 0);
+  for (const file of rotatedFiles) {
+    if (retainedBytes <= MAX_ARCHIVED_LOG_BYTES) {
+      break;
+    }
+    try {
+      fs.rmSync(file.fullPath);
+      retainedBytes -= file.sizeBytes;
+    } catch {
+      // Ignore cleanup errors so logging never fails.
     }
   }
 };
@@ -4754,17 +4769,6 @@ const registerAppLevelIpcHandlers = () => {
         const since =
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
         const sessions = webrtc.listSessionsSince(since);
-        console.log('[RemoteDesktopWebRtc][IPC] list-pending-sessions', {
-          since,
-          count: sessions.length,
-          sessions: sessions.map(session => ({
-            sessionId: session.sessionId,
-            chatSessionId: session.chatSessionId,
-            agentId: session.agentId ?? null,
-            streamId: session.streamId,
-            target: session.target ?? null,
-          })),
-        });
         return {
           success: true,
           sessions,
@@ -4793,18 +4797,8 @@ const registerAppLevelIpcHandlers = () => {
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
         const result = webrtc.getEventsSince(sessionId, since, 'host');
         if (!result) {
-          console.warn('[RemoteDesktopWebRtc][IPC] get-host-events miss', {
-            sessionId,
-            since,
-          });
           return { success: false, error: 'Session not found' };
         }
-        console.log('[RemoteDesktopWebRtc][IPC] get-host-events', {
-          sessionId,
-          since,
-          eventCount: result.events.length,
-          eventTypes: result.events.map(event => event.type),
-        });
         return {
           success: true,
           events: result.events,
@@ -5043,7 +5037,7 @@ const registerAppLevelIpcHandlers = () => {
           dataBase64: buffer.toString('base64'),
         };
         const elapsedMs = Date.now() - captureStartMs;
-        if (elapsedMs >= 150) {
+        if (elapsedMs >= 500) {
           console.log('[RemoteDesktopWebRtc] capture_frame_slow', {
             sessionId,
             streamType,
@@ -9454,7 +9448,22 @@ async function handleDeepLink(url: string): Promise<void> {
       return null;
     };
 
-    const focusWindowAndSend = async (channel: string, payload: any): Promise<void> => {
+    const focusWindowAndSend = async (
+      channel: string,
+      payload: any,
+      options?: { focus?: boolean }
+    ): Promise<void> => {
+      const shouldFocus = options?.focus !== false;
+      if (!shouldFocus) {
+        const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+        if (!targetWindow) {
+          console.log('[DeepLink] Skipping no-focus chat dispatch because no main window exists');
+          return;
+        }
+        sendToRendererWhenReady(channel, payload);
+        return;
+      }
+
       if (await ensureMainWindowForDeepLink()) {
         if (isMacDemoModeHidden()) {
           sendToRendererWhenReady(channel, payload);
@@ -9492,9 +9501,21 @@ async function handleDeepLink(url: string): Promise<void> {
       const agentId = explicitAgentId || resolveAgentIdForSessionId(sessionId);
       const modeParam = parsed.searchParams.get('mode')?.trim().toLowerCase();
       const mode = modeParam === 'voice' ? 'voice' : 'text';
+      const focusRequested =
+        parsed.searchParams.get('focus')?.trim().toLowerCase() === '0' ||
+        parsed.searchParams.get('focus')?.trim().toLowerCase() === 'false'
+          ? false
+          : true;
       const skipIntroPhrase =
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === '1' ||
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === 'true';
+
+      if (!focusRequested) {
+        console.log(
+          `💬 [DeepLink] Background session launch requested - sessionId: ${sessionId}, agentId: ${agentId ?? ''}`
+        );
+        return;
+      }
 
       if (!agentId) {
         console.warn('⚠️ [DeepLink] Session deep link could not resolve agentId:', {
@@ -9506,6 +9527,7 @@ async function handleDeepLink(url: string): Promise<void> {
           agentId: '',
           mode,
           skipIntroPhrase,
+          focus: true,
         });
         return;
       }
@@ -9518,6 +9540,7 @@ async function handleDeepLink(url: string): Promise<void> {
         agentId,
         mode,
         skipIntroPhrase,
+        focus: true,
       });
     };
 

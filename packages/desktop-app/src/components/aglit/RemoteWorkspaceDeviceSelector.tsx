@@ -314,9 +314,7 @@ export function RemoteWorkspaceDeviceSelector({
       devices.filter(
         (device): device is RemoteHeaderDeviceOption =>
           typeof device.deviceId === 'string' &&
-          device.deviceId.trim().length > 0 &&
-          typeof device.deviceName === 'string' &&
-          device.deviceName.trim().length > 0
+          device.deviceId.trim().length > 0
       ),
     [devices]
   );
@@ -340,7 +338,11 @@ export function RemoteWorkspaceDeviceSelector({
 
   const selectedDevice =
     normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
-  const selectedDeviceLabel = selectedDevice?.deviceName ?? toFallbackDeviceLabel(selectedDeviceId);
+  const toDeviceLabel = (device: RemoteHeaderDeviceOption): string =>
+    typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
+      ? device.deviceName
+      : toFallbackDeviceLabel(device.deviceId);
+  const selectedDeviceLabel = selectedDevice ? toDeviceLabel(selectedDevice) : toFallbackDeviceLabel(selectedDeviceId);
   const selectedWorkspace =
     workspaces.find(workspace => workspace.id === selectedWorkspaceId) ?? workspaces[0];
   const selectedWorkspaceIconSrc = selectedWorkspace
@@ -363,49 +365,38 @@ export function RemoteWorkspaceDeviceSelector({
 
   return (
     <div ref={containerRef} className="relative w-full max-w-[18rem] shrink-0">
-      <div className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))]">
-        <span className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/[0.06] ring-1 ring-white/10">
-          <DevicePlatformIcon
-            platform={selectedDevice?.platform}
-            className="h-4 w-4 text-white"
+      <button
+        type="button"
+        onClick={() => {
+          setIsOpen(current => !current);
+        }}
+        className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))] focus:outline-none focus-visible:border-sky-300/30 focus-visible:ring-1 focus-visible:ring-sky-300/20"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-label="Select remote device and workspace"
+      >
+        {selectedWorkspaceIconSrc ? (
+          <img
+            src={selectedWorkspaceIconSrc}
+            alt=""
+            className="h-[18px] w-[18px] shrink-0 rounded object-contain"
           />
+        ) : (
+          <DefaultWorkspaceIcon className="h-[18px] w-[18px] shrink-0 bg-white" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[12px] font-semibold leading-[1.2] text-slate-100">
+            {selectedDeviceLabel}
+          </span>
+          <span className="mt-0.5 block truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-300/80">
+            {selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : 'Workspace'}
+          </span>
         </span>
-        <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
-          <button
-            type="button"
-            onClick={() => {
-              setIsOpen(current => !current);
-            }}
-            className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden rounded-[14px] focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-300/20"
-            aria-haspopup="dialog"
-            aria-expanded={isOpen}
-            aria-label="Select remote device and workspace"
-          >
-            <span className="truncate text-[11px] font-semibold text-sky-400">
-              {selectedDeviceLabel}
-            </span>
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-            <span className="min-w-0 flex items-center gap-1.5 overflow-hidden">
-              {selectedWorkspaceIconSrc ? (
-                <img
-                  src={selectedWorkspaceIconSrc}
-                  alt=""
-                  className="h-[16px] w-[16px] shrink-0 rounded object-contain"
-                />
-              ) : (
-                <DefaultWorkspaceIcon className="h-[16px] w-[16px] shrink-0 bg-white" />
-              )}
-              <span className="truncate text-[11px] font-semibold text-slate-100">
-                {selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : 'Workspace'}
-              </span>
-            </span>
-            <ChevronDown
-              size={15}
-              className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
-        </div>
-      </div>
+        <ChevronDown
+          size={15}
+          className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
+        />
+      </button>
 
       {isOpen ? (
         <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[22rem] max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
@@ -506,7 +497,7 @@ export function RemoteWorkspaceDeviceSelector({
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center justify-between gap-2">
                             <span className="truncate text-[13px] font-semibold text-slate-50">
-                              {device.deviceName}
+                              {toDeviceLabel(device)}
                             </span>
                             <span
                               aria-hidden="true"

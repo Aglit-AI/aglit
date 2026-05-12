@@ -77,11 +77,13 @@ type HostWebRtcErrorPayload = {
   permission?: 'screen-recording';
 };
 
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 100;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 200;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 500;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
-const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 12;
-const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 250;
+const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
+const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
 const DESKTOP_WEBRTC_TARGET_FPS = 30;
 const DESKTOP_WEBRTC_MAX_FPS = 60;
@@ -422,7 +424,10 @@ export function RemoteDesktopWebRtcHostProvider({
   const lastHandledRequestRef = useRef<string | null>(null);
   const activeRequestRef = useRef<RemoteDesktopWebRtcRequest | null>(null);
   const activeHostTokenRef = useRef(0);
+  const lastHostEventAtRef = useRef(0);
+  const lastHostEventSessionIdRef = useRef<string | null>(null);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
+  const pendingSessionPollInFlightRef = useRef(false);
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
   const emptyDiscoveryPollCountRef = useRef(0);
   const reliableInputQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -471,6 +476,8 @@ export function RemoteDesktopWebRtcHostProvider({
     sinceRef.current = 0;
     activeRequestRef.current = null;
     activeAgentIdRef.current = null;
+    lastHostEventAtRef.current = 0;
+    lastHostEventSessionIdRef.current = null;
     pendingMoveMessageRef.current = null;
     if (moveDispatchTimerRef.current != null) {
       window.clearTimeout(moveDispatchTimerRef.current);
@@ -532,6 +539,15 @@ export function RemoteDesktopWebRtcHostProvider({
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
       return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN;
     }
+    if (activeRequestRef.current) {
+      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS;
+    }
+    if (emptyDiscoveryPollCountRef.current >= 12) {
+      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE;
+    }
+    if (emptyDiscoveryPollCountRef.current >= 4) {
+      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE;
+    }
     return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS;
   }, []);
 
@@ -542,20 +558,57 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       const mountedSessionId = sessionIdRef.current;
       if (mountedSessionId && request.chatSessionId && request.chatSessionId !== mountedSessionId) {
+        if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+          console.log('[RemoteDesktopWebRtcHost] Skipping pending request for different session', {
+            mountedSessionId,
+            requestChatSessionId: request.chatSessionId,
+            webrtcSessionId: request.webrtcSessionId,
+            streamId: request.streamId,
+          });
+        }
         return false;
       }
       const currentSessionId = request.chatSessionId ?? sessionIdRef.current;
       if (!currentSessionId) {
+        if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+          console.log('[RemoteDesktopWebRtcHost] Skipping pending request without session context', {
+            mountedSessionId,
+            requestChatSessionId: request.chatSessionId,
+            webrtcSessionId: request.webrtcSessionId,
+            streamId: request.streamId,
+          });
+        }
         return false;
       }
       if (!request?.webrtcSessionId || !request.streamId) {
         return false;
       }
-      if (lastHandledRequestRef.current === request.webrtcSessionId) {
-        return true;
-      }
       const activeRequest = activeRequestRef.current;
       const activePeer = peerRef.current;
+      const sameRequestStillActive =
+        lastHandledRequestRef.current === request.webrtcSessionId &&
+        activeRequest?.webrtcSessionId === request.webrtcSessionId &&
+        activePeer != null &&
+        !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
+        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState);
+      if (sameRequestStillActive) {
+        return true;
+      }
+      if (lastHandledRequestRef.current === request.webrtcSessionId) {
+        console.warn('[RemoteDesktopWebRtcHost] Clearing stale handled request marker', {
+          sessionId: currentSessionId,
+          webrtcSessionId: request.webrtcSessionId,
+          streamId: request.streamId,
+          hasActiveRequest: Boolean(activeRequest),
+          hasActivePeer: Boolean(activePeer),
+          connectionState: activePeer?.connectionState ?? null,
+          iceConnectionState: activePeer?.iceConnectionState ?? null,
+        });
+        lastHandledRequestRef.current = null;
+        if (activeRequest?.webrtcSessionId === request.webrtcSessionId) {
+          activeRequestRef.current = null;
+        }
+      }
       const activeRequestCreatedAt =
         typeof activeRequest?.createdAt === 'number' ? activeRequest.createdAt : 0;
       const incomingRequestCreatedAt =
@@ -572,6 +625,14 @@ export function RemoteDesktopWebRtcHostProvider({
         (activeRequest.appId ?? '') === (request.appId ?? '') &&
         (activeRequest.windowId ?? '') === (request.windowId ?? '') &&
         (activeRequest.displayId ?? null) === (request.displayId ?? null);
+      const hasRecentHostActivity =
+        lastHostEventSessionIdRef.current === activeRequest?.webrtcSessionId &&
+        lastHostEventAtRef.current > 0 &&
+        Date.now() - lastHostEventAtRef.current < 2500;
+      const peerTransportConnected =
+        activePeer &&
+        ['connected', 'completed'].includes(activePeer.iceConnectionState) &&
+        ['connected'].includes(activePeer.connectionState);
       const activeSessionHealthy =
         activePeer &&
         activeRequest &&
@@ -584,7 +645,8 @@ export function RemoteDesktopWebRtcHostProvider({
         (activeRequest.windowId ?? '') === (request.windowId ?? '') &&
         (activeRequest.displayId ?? null) === (request.displayId ?? null) &&
         !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
-        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState);
+        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState) &&
+        (peerTransportConnected || hasRecentHostActivity);
       if (activeSessionHealthy && !isNewerEquivalentRequest) {
         console.log(
           '[RemoteDesktopWebRtcHost] Deferring replacement WebRTC request while active host is healthy',
@@ -628,6 +690,8 @@ export function RemoteDesktopWebRtcHostProvider({
       activeHostTokenRef.current = hostToken;
       cleanupPeer();
       lastHandledRequestRef.current = request.webrtcSessionId;
+      lastHostEventAtRef.current = 0;
+      lastHostEventSessionIdRef.current = null;
       activeRequestRef.current = {
         ...request,
         createdAt: incomingRequestCreatedAt,
@@ -978,27 +1042,33 @@ export function RemoteDesktopWebRtcHostProvider({
         };
 
         peer.onicegatheringstatechange = () => {
-          console.log('[RemoteDesktopWebRtcHost] ICE gathering state changed', {
-            streamId: request.streamId,
-            webrtcSessionId: request.webrtcSessionId,
-            iceGatheringState: peer.iceGatheringState,
-          });
+          if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+            console.log('[RemoteDesktopWebRtcHost] ICE gathering state changed', {
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+              iceGatheringState: peer.iceGatheringState,
+            });
+          }
         };
 
         peer.oniceconnectionstatechange = () => {
-          console.log('[RemoteDesktopWebRtcHost] ICE connection state changed', {
-            streamId: request.streamId,
-            webrtcSessionId: request.webrtcSessionId,
-            iceConnectionState: peer.iceConnectionState,
-          });
+          if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+            console.log('[RemoteDesktopWebRtcHost] ICE connection state changed', {
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+              iceConnectionState: peer.iceConnectionState,
+            });
+          }
         };
 
         peer.onconnectionstatechange = () => {
-          console.log('[RemoteDesktopWebRtcHost] Peer connection state changed', {
-            streamId: request.streamId,
-            webrtcSessionId: request.webrtcSessionId,
-            connectionState: peer.connectionState,
-          });
+          if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+            console.log('[RemoteDesktopWebRtcHost] Peer connection state changed', {
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+              connectionState: peer.connectionState,
+            });
+          }
           if (peer.connectionState === 'connected') {
             if (disconnectedCleanupTimer != null) {
               window.clearTimeout(disconnectedCleanupTimer);
@@ -1187,6 +1257,8 @@ export function RemoteDesktopWebRtcHostProvider({
               if (!isCurrentHost()) {
                 return;
               }
+              lastHostEventAtRef.current = Date.now();
+              lastHostEventSessionIdRef.current = request.webrtcSessionId;
               const ts = typeof event?.timestamp === 'number' ? event.timestamp : sinceRef.current;
               sinceRef.current = Math.max(sinceRef.current, ts);
               if (
@@ -1307,6 +1379,10 @@ export function RemoteDesktopWebRtcHostProvider({
       stopPendingSessionPolling();
       return;
     }
+    if (pendingSessionPollInFlightRef.current) {
+      return;
+    }
+    pendingSessionPollInFlightRef.current = true;
 
     try {
       const payload = canUseElectronWebRtcSignalingBridge()
@@ -1357,6 +1433,15 @@ export function RemoteDesktopWebRtcHostProvider({
             continue;
           }
           if (seenPendingSessionIdsRef.current.has(sessionKey)) {
+            if (isSessionActivelyHandled(sessionKey)) {
+              nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
+              continue;
+            }
+            console.warn('[RemoteDesktopWebRtcHost] Skipping stale previously seen pending WebRTC session', {
+              sessionId: sessionKey,
+              chatSessionId: sessionRecord?.chatSessionId,
+              streamId: sessionRecord?.streamId,
+            });
             nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;
           }
@@ -1415,6 +1500,7 @@ export function RemoteDesktopWebRtcHostProvider({
     } catch (error) {
       console.warn('[RemoteDesktopWebRtcHost] Failed polling pending sessions:', error);
     } finally {
+      pendingSessionPollInFlightRef.current = false;
       pendingSessionPollTimerRef.current = null;
       if (canRunLocalWebRtcHost()) {
         const nextDelay = getNextDiscoveryPollDelay();
@@ -1426,6 +1512,7 @@ export function RemoteDesktopWebRtcHostProvider({
   }, [
     buildNoCacheHeaders,
     getNextDiscoveryPollDelay,
+    isSessionActivelyHandled,
     startHostForRequest,
     stopPendingSessionPolling,
   ]);
@@ -1434,10 +1521,38 @@ export function RemoteDesktopWebRtcHostProvider({
     if (!canRunLocalWebRtcHost()) {
       return;
     }
-    if (pendingSessionPollTimerRef.current == null) {
+    if (
+      pendingSessionPollTimerRef.current == null &&
+      !pendingSessionPollInFlightRef.current
+    ) {
       void pollPendingSessions();
     }
   }, [pollPendingSessions]);
+
+  function isSessionActivelyHandled(webrtcSessionId: string): boolean {
+    if (lastHandledRequestRef.current !== webrtcSessionId) {
+      return false;
+    }
+    if (activeRequestRef.current?.webrtcSessionId !== webrtcSessionId) {
+      return false;
+    }
+    const activePeer = peerRef.current;
+    if (!activePeer) {
+      return false;
+    }
+    const peerTransportConnected =
+      ['connected', 'completed'].includes(activePeer.iceConnectionState) &&
+      ['connected'].includes(activePeer.connectionState);
+    const hasRecentHostActivity =
+      lastHostEventSessionIdRef.current === webrtcSessionId &&
+      lastHostEventAtRef.current > 0 &&
+      Date.now() - lastHostEventAtRef.current < 2500;
+    return (
+      !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
+      !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState) &&
+      (peerTransportConnected || hasRecentHostActivity)
+    );
+  }
 
   useEffect(() => {
     if (!canRunLocalWebRtcHost()) {
@@ -1445,11 +1560,13 @@ export function RemoteDesktopWebRtcHostProvider({
     }
     // Public remote viewers do not dispatch local bridge events in this window,
     // so ensure host-side session discovery starts proactively.
-    console.log('[RemoteDesktopWebRtcHost] Mounting host provider and requesting discovery poll', {
-      sessionId,
-      visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-      hasElectronInvoke: Boolean(getElectronInvoke()),
-    });
+    if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+      console.log('[RemoteDesktopWebRtcHost] Mounting host provider and requesting discovery poll', {
+        sessionId,
+        visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
+        hasElectronInvoke: Boolean(getElectronInvoke()),
+      });
+    }
     requestPendingSessionPolling();
     return () => {
       stopPendingSessionPolling();
@@ -1467,11 +1584,6 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       emptyDiscoveryPollCountRef.current = 0;
       requestPendingSessionPolling();
-      void startHostForRequest(data).then(handled => {
-        if (handled) {
-          seenPendingSessionIdsRef.current.add(data.webrtcSessionId);
-        }
-      });
     };
 
     let sessionEventName: string | null = null;
@@ -1506,11 +1618,6 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       emptyDiscoveryPollCountRef.current = 0;
       requestPendingSessionPolling();
-      void startHostForRequest(data).then(handled => {
-        if (handled) {
-          seenPendingSessionIdsRef.current.add(data.webrtcSessionId);
-        }
-      });
     };
 
     window.addEventListener('aglit-remote-desktop-webrtc-request' as any, handleGlobal as any);

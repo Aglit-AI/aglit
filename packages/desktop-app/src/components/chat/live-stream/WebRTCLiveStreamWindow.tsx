@@ -81,6 +81,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     showFooter = true,
     forceWindowChrome = false,
     transparentHeader = false,
+    allowFrameFallback: allowFrameFallbackOverride,
   } = props;
   const {
     streamId,
@@ -183,7 +184,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     Boolean(sessionId) &&
     Boolean(streamId);
   const allowFrameFallback =
-    visualFrames.length > 0 || (status !== 'ended' && allowScopedRemoteDesktopFrameFallback);
+    allowFrameFallbackOverride ??
+    (visualFrames.length > 0 || (status !== 'ended' && allowScopedRemoteDesktopFrameFallback));
 
   useEffect(() => {
     if (typeof window === 'undefined') {

@@ -840,10 +840,23 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         /^\/devices\/[^/]+\/(?:computer|terminal)(?:\/.*)?$/.test(
           typeof req.originalUrl === 'string' ? (req.originalUrl.split('?')[0]?.trim() ?? '') : ''
         ));
+    const isRemoteAccessApiScope =
+      mode === 'remote' &&
+      (requestPath.startsWith('/remote-access/api') ||
+        requestPath.startsWith('/api/') ||
+        requestPath === '/api' ||
+        (typeof req.baseUrl === 'string' &&
+          (req.baseUrl === '/remote-access/api' ||
+            req.baseUrl.startsWith('/remote-access/api/') ||
+            req.baseUrl === '/api' ||
+            req.baseUrl.startsWith('/api/'))));
     const isRemoteAuthBootstrapRoute =
       mode === 'remote' && isRemoteAccessAuthPath(normalizedSecurityPath);
+    const isRemoteShellBootstrapRoute =
+      mode === 'remote' && !isRemoteAccessApiScope;
     const allowRemoteBootstrapWithoutAuth =
-      mode === 'remote' && (isRemoteAuthBootstrapRoute || isRemoteDeviceShellRequest);
+      mode === 'remote' &&
+      (isRemoteAuthBootstrapRoute || isRemoteDeviceShellRequest || isRemoteShellBootstrapRoute);
     const clearRequestApiKey = () => {
       delete req.headers['x-api-key'];
       delete req.headers['X-Api-Key'];
@@ -1332,6 +1345,15 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             `ℹ️ [RemoteAccessSec] [${requestId}] Ignoring passive remote user email header for non-user endpoint`
           );
         } else if (
+          isRemoteShellBootstrapRoute &&
+          !normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined)
+        ) {
+          req.remoteUser = { email: remoteUserEmail };
+          (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
+          console.log(
+            `ℹ️ [RemoteAccessSec] [${requestId}] Allowing shell bootstrap without established auth for ${normalizedSecurityPath}`
+          );
+        } else if (
           allowRemoteBootstrapWithoutAuth &&
           !hasRemoteUserAuthArtifacts &&
           !normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined)
@@ -1340,6 +1362,15 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
           console.log(
             `ℹ️ [RemoteAccessSec] [${requestId}] Allowing remote bootstrap without established auth for ${normalizedSecurityPath}`
+          );
+        } else if (
+          isRemoteAuthBootstrapRoute &&
+          !normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined)
+        ) {
+          req.remoteUser = { email: remoteUserEmail };
+          (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
+          console.log(
+            `ℹ️ [RemoteAccessSec] [${requestId}] Allowing remote auth bootstrap with passive remote identity for ${normalizedSecurityPath}`
           );
         } else {
           // Prefer bearer/OAuth token if present; otherwise require a valid remote session token

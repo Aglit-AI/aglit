@@ -61,12 +61,15 @@ export function RemoteDeviceSelector({
       devices.filter(
         (device): device is RemoteHeaderDeviceOption =>
           typeof device.deviceId === 'string' &&
-          device.deviceId.trim().length > 0 &&
-          typeof device.deviceName === 'string' &&
-          device.deviceName.trim().length > 0
+          device.deviceId.trim().length > 0
       ),
     [devices]
   );
+
+  const toDeviceLabel = (device: RemoteHeaderDeviceOption): string =>
+    typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
+      ? device.deviceName
+      : device.deviceId;
 
   const selectedDevice =
     normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
@@ -99,7 +102,7 @@ export function RemoteDeviceSelector({
             Device
           </span>
           <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
-            {selectedDevice.deviceName}
+            {toDeviceLabel(selectedDevice)}
           </span>
         </span>
         {!isSingleton ? (
@@ -145,7 +148,7 @@ export function RemoteDeviceSelector({
                         Device
                       </span>
                       <span className="block truncate text-[13px] font-semibold text-slate-50">
-                        {device.deviceName}
+                        {toDeviceLabel(device)}
                       </span>
                     </span>
                     {isSelected ? <Check size={16} className="shrink-0 text-sky-200" /> : null}

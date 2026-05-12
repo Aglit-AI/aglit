@@ -77,6 +77,7 @@ type DeepLinkOpenChatPayload = {
   mode?: 'text' | 'voice';
   skipIntroPhrase?: boolean;
   hideLiveStreams?: boolean;
+  focus?: boolean;
 };
 type DeepLinkNavigatePayload = {
   view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
@@ -863,6 +864,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       mode?: 'text' | 'voice';
       skipIntroPhrase?: boolean;
       hideLiveStreams?: boolean;
+      focus?: boolean;
     }) => void
   ): (() => void) => {
     openChatListeners.add(callback);

@@ -109,6 +109,8 @@ export interface LiveStreamWindowBaseProps {
   transparentHeader?: boolean;
   /** Whether to render the standard stream footer */
   showFooter?: boolean;
+  /** Override whether the viewer may fall back to captured frames when WebRTC is unavailable */
+  allowFrameFallback?: boolean;
   /** Optional stream switch callback for header controls */
   onOpenStream?: (sessionId: string, streamId: string, source: string) => void;
   /** Optional list of available visual streams for stream switch controls */

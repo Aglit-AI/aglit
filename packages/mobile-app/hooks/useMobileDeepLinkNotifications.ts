@@ -28,6 +28,35 @@ import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 import type { ActiveChatTarget } from '../types/mobileApp';
 
 const NOTIFICATION_RESPONSE_MAX_AGE_MS = 60_000;
+const HANDLED_INITIAL_DEEP_LINK_LIMIT = 20;
+
+type GlobalWithInitialDeepLinks = typeof globalThis & {
+  __aglitMobileHandledInitialDeepLinks?: Set<string>;
+};
+
+const getHandledInitialDeepLinks = (): Set<string> => {
+  const globalWithLinks = globalThis as GlobalWithInitialDeepLinks;
+  if (!globalWithLinks.__aglitMobileHandledInitialDeepLinks) {
+    globalWithLinks.__aglitMobileHandledInitialDeepLinks = new Set<string>();
+  }
+  return globalWithLinks.__aglitMobileHandledInitialDeepLinks;
+};
+
+const rememberHandledInitialDeepLink = (url: string): boolean => {
+  const handled = getHandledInitialDeepLinks();
+  if (handled.has(url)) {
+    return false;
+  }
+  handled.add(url);
+  while (handled.size > HANDLED_INITIAL_DEEP_LINK_LIMIT) {
+    const oldest = handled.values().next().value;
+    if (typeof oldest !== 'string') {
+      break;
+    }
+    handled.delete(oldest);
+  }
+  return true;
+};
 
 type MobileDeepLinkAgent = {
   id: string;
@@ -976,9 +1005,21 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           return;
         }
         void Linking.getInitialURL().then(url => {
-          if (url) {
-            handleDeepLink(url);
+          const normalizedUrl = typeof url === 'string' ? url.trim() : '';
+          if (!normalizedUrl) {
+            return;
           }
+          if (!rememberHandledInitialDeepLink(normalizedUrl)) {
+            initialUrlResolvedRef.current = true;
+            return;
+          }
+          const initialTarget = parseDeepLink(normalizedUrl);
+          if (initialTarget?.type === 'remote-surface') {
+            console.log('[DeepLink] Ignoring initial remote surface deep link to avoid stale app-load takeover');
+            initialUrlResolvedRef.current = true;
+            return;
+          }
+          handleDeepLink(normalizedUrl);
         });
       };
       probeInitialUrl();

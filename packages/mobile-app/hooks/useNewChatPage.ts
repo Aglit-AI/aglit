@@ -3,7 +3,7 @@ import { Alert } from 'react-native';
 
 import { ClipboardCheck, MessageSquare, Terminal } from 'lucide-react-native';
 
-import { buildWorkspaceReferenceAssetPath } from '@aglit-ai/types';
+import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 
 import { REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
 import {
@@ -15,7 +15,6 @@ import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-s
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 import { useMobileChatLandingBackgroundSelection } from './useMobileChatLandingBackgroundSelection';
 import { useMobileChatLandingMediaAssets } from './useMobileChatLandingMediaAssets';
-import { useMobileChatLandingPickerEffects } from './useMobileChatLandingPickerEffects';
 import type { MobileToolExecutor } from './useMobileToolExecutors';
 
 type TaskRecord = {
@@ -24,6 +23,7 @@ type TaskRecord = {
   name?: string;
   description?: string;
   imageUrl?: string;
+  icon?: string;
   isPersonalized?: boolean;
   [key: string]: unknown;
 };
@@ -90,7 +90,11 @@ const readTaskPreviewString = (
 
 const extractTaskPreviewMetadata = (
   task: Record<string, unknown>
-): { title?: string; subtitle?: string; imageUrl?: string } => {
+): { title?: string; subtitle?: string; imageUrl?: string; iconUrl?: string } => {
+  const topLevelPreview =
+    task.preview && typeof task.preview === 'object'
+      ? (task.preview as Record<string, unknown>)
+      : null;
   const sequence =
     task.sequence && typeof task.sequence === 'object'
       ? (task.sequence as Record<string, unknown>)
@@ -108,15 +112,17 @@ const extractTaskPreviewMetadata = (
       ? (config.metadata as Record<string, unknown>)
       : null;
   const preview =
-    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+    topLevelPreview ??
+    (metadata?.uiPreview && typeof metadata.uiPreview === 'object'
       ? (metadata.uiPreview as Record<string, unknown>)
-      : null;
+      : null);
 
   return {
     title: readTaskPreviewString(preview, 'title'),
     subtitle:
       readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
     imageUrl: readTaskPreviewString(preview, 'imageUrl'),
+    iconUrl: readTaskPreviewString(preview, 'iconUrl'),
   };
 };
 
@@ -170,16 +176,6 @@ const buildMobileWorkspaceBrandingPersonalization = (
     return existingPersonalization;
   }
 
-  const existingBackgrounds = Array.isArray(existingPersonalization?.backgrounds)
-    ? existingPersonalization.backgrounds
-    : [];
-  const hasExistingBackgrounds = existingBackgrounds.some(backgroundItem =>
-    Boolean(firstNonEmptyString((toObjectRecord(backgroundItem) ?? {}).assetUrl as string))
-  );
-  if (hasExistingBackgrounds) {
-    return existingPersonalization;
-  }
-
   return {
     version: 1,
     updatedAt:
@@ -227,6 +223,39 @@ export function useNewChatPage(props: Record<string, unknown>) {
     selectedChatLandingAglit.companyLogoUrl.trim().length > 0
       ? selectedChatLandingAglit.companyLogoUrl.trim()
       : null;
+  const appendRemoteAccessDeviceId = props.appendRemoteAccessDeviceId as (
+    url: string,
+    deviceIdOverride?: string | null
+  ) => string;
+  const rootAgentId = (props.rootAgentId as string | null | undefined)?.trim() ?? '';
+  const selectedWorkspaceTaskFallbackIconUrl = useMemo(() => {
+    if (selectedChatLandingAglit.kind !== 'reference') {
+      return selectedWorkspaceLogoUrl;
+    }
+
+    if (selectedWorkspaceLogoUrl && /^https?:\/\//i.test(selectedWorkspaceLogoUrl)) {
+      return selectedWorkspaceLogoUrl;
+    }
+
+    const workspaceId =
+      typeof selectedChatLandingAglit.id === 'string' ? selectedChatLandingAglit.id.trim() : '';
+    if (!workspaceId) {
+      return selectedWorkspaceLogoUrl;
+    }
+
+    const remoteAccessOrigin = REMOTE_ACCESS_API_URL.replace(/\/remote-access\/api\/?$/i, '');
+    const iconPath = buildWorkspaceReferenceIconPath(workspaceId, {
+      ...(rootAgentId ? { agentId: rootAgentId } : {}),
+    });
+
+    return appendRemoteAccessDeviceId(`${remoteAccessOrigin}${iconPath}`);
+  }, [
+    appendRemoteAccessDeviceId,
+    rootAgentId,
+    selectedChatLandingAglit.id,
+    selectedChatLandingAglit.kind,
+    selectedWorkspaceLogoUrl,
+  ]);
   const effectiveChatLandingPersonalization = useMemo(
     () =>
       buildMobileWorkspaceBrandingPersonalization(
@@ -273,19 +302,6 @@ export function useNewChatPage(props: Record<string, unknown>) {
     value: boolean
   ) => void;
   const executeTaskTool = props.executeTaskTool as MobileToolExecutor<'p1_task'>;
-  const hasLoadedChatLandingWorkspacePreferenceRef =
-    props.hasLoadedChatLandingWorkspacePreferenceRef as { current: boolean };
-  const chatLandingAglitOptions = (props.chatLandingAglitOptions as unknown[]) ?? [];
-  const selectedWorkspaceId = (props.selectedWorkspaceId as string) ?? '';
-  const preferredWorkspaceId = (props.preferredWorkspaceId as string | null) ?? null;
-  const hasUserSelectedWorkspaceRef = props.hasUserSelectedWorkspaceRef as {
-    current: boolean;
-  };
-  const setSelectedWorkspaceId = props.setSelectedWorkspaceId as (value: string) => void;
-  const setSelectedHomeScopeValue = props.setSelectedHomeScopeValue as (value: string) => void;
-  const buildHomeScopeValueForChatLandingAglit = props.buildHomeScopeValueForChatLandingAglit as (
-    option: unknown
-  ) => string;
   const chatLandingPersonalizationWasRunningRef = props.chatLandingPersonalizationWasRunningRef as {
     current: boolean;
   };
@@ -320,50 +336,24 @@ export function useNewChatPage(props: Record<string, unknown>) {
 
   const chatLandingTaskItems = useMemo(() => {
     const itemsById = new Map<string, Record<string, unknown>>();
-
-    for (const task of chatLandingFeedTaskItems) {
-      const matchedTask = chatLandingSortedTasks.find(candidate => candidate.id === task.id);
-      const matchedTaskRecord = matchedTask ? (matchedTask as Record<string, unknown>) : null;
-      const matchedPreview = matchedTaskRecord ? extractTaskPreviewMetadata(matchedTaskRecord) : {};
-      const previewImageUrl = firstNonEmptyString(
-        typeof task.imageUrl === 'string' ? task.imageUrl : null,
-        matchedPreview.imageUrl,
-        typeof matchedTaskRecord?.imageUrl === 'string'
-          ? (matchedTaskRecord.imageUrl as string)
-          : null,
-        selectedWorkspaceLogoUrl
-      );
-      itemsById.set(`task-${task.id}`, {
-        id: `task-${task.id}`,
-        title:
-          typeof task.title === 'string' && task.title.trim().length > 0
-            ? task.title.trim()
-            : t('mobileApp.tasks.untitledTask'),
-        description: task.description,
-        icon: ClipboardCheck,
-        imageUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
-        thumbUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
-        isPersonalized: task.isPersonalized === true,
-        onPress: () => {
-          launchTaskFromSuggestion((matchedTask ?? task) as TaskRecord, 'workspace-feed');
-        },
-      });
-    }
+    const shouldUseWorkspaceScopedTasksOnly =
+      chatLandingUseWorkspaceTaskRailOnly || selectedChatLandingAglit.kind === 'reference';
 
     for (const task of chatLandingSortedTasks) {
-      if (itemsById.has(`task-${task.id}`)) {
-        continue;
-      }
       const taskRecord = task as Record<string, unknown>;
       const preview = extractTaskPreviewMetadata(taskRecord);
       const taskName =
         typeof task.name === 'string' && task.name.trim().length > 0
           ? task.name.trim()
           : preview.title || t('mobileApp.tasks.untitledTask');
+      const iconUrl = firstNonEmptyString(
+        typeof taskRecord.icon === 'string' ? taskRecord.icon : null,
+        preview.iconUrl
+      );
       const previewImageUrl = firstNonEmptyString(
         preview.imageUrl,
         typeof taskRecord.imageUrl === 'string' ? taskRecord.imageUrl : null,
-        selectedWorkspaceLogoUrl
+        selectedWorkspaceTaskFallbackIconUrl
       );
       itemsById.set(`task-${task.id}`, {
         id: `task-${task.id}`,
@@ -371,7 +361,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
         description: preview.subtitle || task.description,
         icon: ClipboardCheck,
         imageUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
-        thumbUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
+        thumbUrl: resolveChatLandingRenderableAssetUrl(iconUrl ?? previewImageUrl),
         isPersonalized: false,
         onPress: () => {
           launchTaskFromSuggestion(task, 'task-list');
@@ -379,13 +369,33 @@ export function useNewChatPage(props: Record<string, unknown>) {
       });
     }
 
-    return Array.from(itemsById.values());
+    const resolvedItems = Array.from(itemsById.values());
+    if (__DEV__) {
+      console.log('[mobile new chat tasks] final task items', {
+        workspaceId:
+          typeof selectedChatLandingAglit.id === 'string' ? selectedChatLandingAglit.id : null,
+        workspaceKind: selectedChatLandingAglit.kind ?? null,
+        shouldUseWorkspaceScopedTasksOnly,
+        feedTaskIds: chatLandingFeedTaskItems.map(task => task.id),
+        sortedTaskIds: chatLandingSortedTasks.map(task => task.id),
+        finalTaskItems: resolvedItems.map(item => ({
+          id: item.id ?? null,
+          title: item.title ?? null,
+          imageUrl: item.imageUrl ?? null,
+          thumbUrl: item.thumbUrl ?? null,
+        })),
+      });
+    }
+
+    return resolvedItems;
   }, [
     chatLandingFeedTaskItems,
     chatLandingSortedTasks,
+    chatLandingUseWorkspaceTaskRailOnly,
     launchTaskFromSuggestion,
     resolveChatLandingRenderableAssetUrl,
-    selectedWorkspaceLogoUrl,
+    selectedChatLandingAglit.kind,
+    selectedWorkspaceTaskFallbackIconUrl,
     t,
   ]);
 
@@ -599,23 +609,6 @@ export function useNewChatPage(props: Record<string, unknown>) {
     setChatLandingRefreshingSuggestions,
     t,
   ]);
-
-  useMobileChatLandingPickerEffects({
-    hasLoadedChatLandingWorkspacePreferenceRef,
-    chatLandingAglitOptions,
-    selectedWorkspaceId,
-    preferredWorkspaceId,
-    hasUserSelectedWorkspaceRef,
-    setSelectedWorkspaceId,
-    setSelectedHomeScopeValue,
-    buildHomeScopeValueForChatLandingAglit,
-    hasSession,
-    hasActiveChatLandingPersonalizationRun,
-    chatLandingPersonalizationWasRunningRef,
-    loadChatLandingFeed,
-    selectedChatLandingAgentId,
-    selectedChatLandingAglit,
-  });
 
   return {
     chatLandingDisplayedSuggestionItems,

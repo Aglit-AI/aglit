@@ -24,7 +24,6 @@ type UseMobileHomeTaskRunnerProps = {
   logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
   executeTaskTool: MobileToolExecutor<'p1_task'>;
   selectedChatLandingAgentIdRef: MutableRefObject<string | null>;
-  selectedWorkspaceIdRef: MutableRefObject<string | null>;
   resolveAgentTarget: (
     agentId: string,
     fallbackDeviceId: string | null
@@ -232,7 +231,6 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
     logAppEvent,
     executeTaskTool,
     selectedChatLandingAgentIdRef,
-    selectedWorkspaceIdRef,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     rootAgentId,
@@ -253,8 +251,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
       const selectedWorkspaceId =
         toTrimmedString(selectedRemoteWorkspaceId) === DEFAULT_CHAT_LANDING_AGLIT_ID
           ? null
-          : (toTrimmedString(selectedRemoteWorkspaceId) ??
-            toTrimmedString(selectedWorkspaceIdRef.current));
+          : toTrimmedString(selectedRemoteWorkspaceId);
       const taskToolWorkspaceArgs = selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {};
       console.log('[mobile task launch] enter runTaskFromHome', {
         tappedTaskId: task.id,
@@ -353,7 +350,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             sessionId: launchedSessionId,
             agentId: launchedAgentId,
             selectedChatLandingAgentId: selectedChatLandingAgentIdRef.current,
-            selectedWorkspaceId: selectedWorkspaceIdRef.current,
+            selectedWorkspaceId: selectedRemoteWorkspaceId,
           });
           const resolvedAgent = resolveAgentTarget(
             launchedAgentId || rootAgentId,
@@ -410,7 +407,6 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
       rootAgentId,
       runningTaskId,
       selectedChatLandingAgentIdRef,
-      selectedWorkspaceIdRef,
       selectedRemoteWorkspaceId,
       setRunningTaskId,
       suppressAutoTwoFactorDialogRef,

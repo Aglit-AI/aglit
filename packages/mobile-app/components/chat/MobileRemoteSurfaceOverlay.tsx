@@ -54,7 +54,34 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
 
   const shouldMountWebView = appLifecycleState !== 'background';
   const isComputerSurface = activeRemoteSurface?.surface === 'computer';
-  const overlayContentHeight = chatViewportHeight;
+  const overlayContentHeight = isComputerSurface ? '100%' : chatViewportHeight;
+  const overlayStyle = isComputerSurface
+    ? styles.remoteSurfaceOverlay
+    : [
+        styles.chatOverlay,
+        {
+          width: chatViewportWidth,
+          height: windowHeight,
+        },
+      ];
+  const contentStyle = isComputerSurface
+    ? styles.remoteSurfaceContent
+    : [
+        styles.chatContent,
+        {
+          width: chatViewportWidth,
+          height: chatViewportHeight,
+        },
+      ];
+  const webViewStyle = isComputerSurface
+    ? styles.remoteSurfaceWebView
+    : [
+        styles.chatWebView,
+        {
+          width: chatViewportWidth,
+          height: overlayContentHeight,
+        },
+      ];
 
   useEffect(() => {
     const orientationLockModule = OrientationLockModule;
@@ -83,24 +110,10 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
 
   const overlay = (
     <View
-      style={[
-        styles.chatOverlay,
-        {
-          width: chatViewportWidth,
-          height: windowHeight,
-        },
-      ]}
+      style={overlayStyle}
       pointerEvents="auto"
     >
-      <View
-        style={[
-          styles.chatContent,
-          {
-            width: chatViewportWidth,
-            height: chatViewportHeight,
-          },
-        ]}
-      >
+      <View style={contentStyle}>
         {remoteSurfaceSource && shouldMountWebView ? (
           <>
             <WebView
@@ -108,13 +121,7 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
               ref={remoteSurfaceWebViewRef}
               source={remoteSurfaceSource}
               startInLoadingState={false}
-              style={[
-                styles.chatWebView,
-                {
-                  width: chatViewportWidth,
-                  height: overlayContentHeight,
-                },
-              ]}
+              style={webViewStyle}
               injectedJavaScriptBeforeContentLoaded={remoteSurfaceBridgeScript}
               injectedJavaScript="true;"
               javaScriptEnabled
@@ -217,7 +224,7 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
         landscapeOnly
         onRequestClose={onCloseRemoteSurface}
       >
-        {overlay}
+        <View style={styles.remoteSurfaceModalRoot}>{overlay}</View>
       </MobileAppModal>
     );
   }

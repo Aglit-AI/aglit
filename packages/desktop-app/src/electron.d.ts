@@ -288,6 +288,7 @@ interface ElectronAPI {
       mode?: 'text' | 'voice';
       skipIntroPhrase?: boolean;
       hideLiveStreams?: boolean;
+      focus?: boolean;
     }) => void
   ) => () => void;
   onDeepLinkNavigate?: (

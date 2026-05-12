@@ -21,6 +21,21 @@ interface StoredEncryptionEntry {
 
 let cachedDb: IDBDatabase | null = null;
 let cachedDeviceKey: CryptoKey | null = null; // Cache the derived AES key
+let mobileBridgeCacheInvalidationInstalled = false;
+
+function installMobileBridgeCacheInvalidation(): void {
+  if (
+    mobileBridgeCacheInvalidationInstalled ||
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function'
+  ) {
+    return;
+  }
+  mobileBridgeCacheInvalidationInstalled = true;
+  window.addEventListener('aglitMobileBridgeRuntimeUpdated', () => {
+    cachedDeviceKey = null;
+  });
+}
 
 async function openDatabase(): Promise<IDBDatabase> {
   if (cachedDb) {
@@ -259,6 +274,7 @@ function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
   if (typeof window === 'undefined') {
     return null;
   }
+  installMobileBridgeCacheInvalidation();
   const injected = (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
   if (injected && typeof injected === 'object') {
     return injected as InjectedEncryptionKeys;
@@ -271,6 +287,7 @@ function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
  * Uses cached key if available, otherwise derives from ECDH.
  */
 async function getDerivedAesKey(): Promise<CryptoKey> {
+  installMobileBridgeCacheInvalidation();
   if (cachedDeviceKey) {
     return cachedDeviceKey;
   }
@@ -279,17 +296,6 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
   const injectedKeys = getInjectedEncryptionKeys();
   if (injectedKeys) {
     try {
-      if (typeof injectedKeys.aesKeyBase64 === 'string' && injectedKeys.aesKeyBase64.length > 0) {
-        const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
-        const aesKey = await crypto.subtle.importKey('raw', keyBuffer, { name: 'AES-GCM' }, false, [
-          'encrypt',
-          'decrypt',
-        ]);
-        cachedDeviceKey = aesKey;
-        console.log('[requestEncryption] Using injected AES key from mobile app');
-        return aesKey;
-      }
-
       if (
         typeof injectedKeys.privateKeyBase64 === 'string' &&
         injectedKeys.privateKeyBase64.length > 0 &&
@@ -350,6 +356,17 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
         );
         cachedDeviceKey = aesKey;
         console.log('[requestEncryption] Derived AES key from injected mobile ECDH material');
+        return aesKey;
+      }
+
+      if (typeof injectedKeys.aesKeyBase64 === 'string' && injectedKeys.aesKeyBase64.length > 0) {
+        const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
+        const aesKey = await crypto.subtle.importKey('raw', keyBuffer, { name: 'AES-GCM' }, false, [
+          'encrypt',
+          'decrypt',
+        ]);
+        cachedDeviceKey = aesKey;
+        console.warn('[requestEncryption] Using legacy injected AES key from mobile app');
         return aesKey;
       }
     } catch (error) {

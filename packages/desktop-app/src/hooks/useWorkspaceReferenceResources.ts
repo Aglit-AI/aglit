@@ -1,9 +1,11 @@
 import { typedApi } from '@/api/desktop-api';
+import { runtimeAPI } from '@/api/runtime-api';
 import { getRemoteDeviceId } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
+import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useEffect, useMemo, useState } from 'react';
-import { buildWorkspaceReferenceResourcesPath } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, buildWorkspaceReferenceResourcesPath } from '@aglit-ai/types';
 
 export type WorkspaceReferenceResource = {
   id: string;
@@ -108,9 +110,20 @@ const normalizeResources = (
   desktopAppProfiles: normalizeResourceList(resources?.desktopAppProfiles),
 });
 
+const hasAnyWorkspaceReferenceResources = (resources: WorkspaceReferenceResources): boolean =>
+  resources.agents.length > 0 ||
+  resources.tasks.length > 0 ||
+  resources.customTools.length > 0 ||
+  resources.skills.length > 0 ||
+  resources.widgets.length > 0 ||
+  resources.browserProfiles.length > 0 ||
+  resources.containerProfiles.length > 0 ||
+  resources.desktopAppProfiles.length > 0;
+
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = workspaceId?.trim() || null;
   const remoteRuntime = getRemoteRuntime();
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const bootstrapResources = useMemo(
     () =>
@@ -127,13 +140,14 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
   const shouldUseBootstrapOnly =
     remoteRuntime.enabled &&
     normalizedWorkspaceId !== null &&
-    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId;
+    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
+    hasAnyWorkspaceReferenceResources(bootstrapResources);
   const accessActivationToken =
     shouldApplyScopeFilters && typeof activeAccess?.activatedAt === 'number'
       ? String(activeAccess.activatedAt)
       : '';
   const hasResolvedRemoteWorkspaceAccess = shouldApplyScopeFilters
-    ? Boolean(normalizedWorkspaceId && (!remoteRuntime.workspaceId || remoteRuntime.authReady))
+    ? Boolean(normalizedWorkspaceId && (!remoteScopeWorkspaceId || remoteRuntime.authReady))
     : true;
   const companyId = shouldApplyScopeFilters ? toTrimmedString(activeAccess?.companyId) : undefined;
   const organizationId = shouldApplyScopeFilters
@@ -203,16 +217,25 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     const queryString = searchParams.toString();
     const loadPromise =
       existingInflight ??
-      typedApi
-        .call<ReferenceResourcesResponse>({
-          method: 'GET',
-          path: buildWorkspaceReferenceResourcesPath(
-            normalizedWorkspaceId,
-            queryString
-              ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
-              : {}
-          ),
-        })
+      (remoteRuntime.enabled
+        ? runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_WORKSPACE_REFERENCE_RESOURCES, {
+            input: { workspaceId: normalizedWorkspaceId },
+            query: {
+              ...(companyId ? { companyId } : {}),
+              ...(organizationId ? { organizationId } : {}),
+              ...(teamId ? { teamId } : {}),
+              ...(deviceId ? { deviceId } : {}),
+            },
+          })
+        : typedApi.call<ReferenceResourcesResponse>({
+            method: 'GET',
+            path: buildWorkspaceReferenceResourcesPath(
+              normalizedWorkspaceId,
+              queryString
+                ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
+                : {}
+            ),
+          }))
         .then(result => {
           const response = (result ?? null) as ReferenceResourcesResponse | null;
           if (!response?.success) {

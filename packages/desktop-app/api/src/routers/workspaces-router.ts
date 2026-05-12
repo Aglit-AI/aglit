@@ -94,6 +94,10 @@ const readTaskPreviewString = (
 const extractTaskPreviewMetadata = (
   task: Record<string, unknown>
 ): { title?: string; description?: string; imageUrl?: string } => {
+  const topLevelPreview =
+    task.preview && typeof task.preview === 'object'
+      ? (task.preview as Record<string, unknown>)
+      : null;
   const sequence =
     task.sequence && typeof task.sequence === 'object'
       ? (task.sequence as Record<string, unknown>)
@@ -111,9 +115,10 @@ const extractTaskPreviewMetadata = (
       ? (config.metadata as Record<string, unknown>)
       : null;
   const preview =
-    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+    topLevelPreview ??
+    (metadata?.uiPreview && typeof metadata.uiPreview === 'object'
       ? (metadata.uiPreview as Record<string, unknown>)
-      : null;
+      : null);
 
   return {
     title: readTaskPreviewString(preview, 'title'),
@@ -6338,21 +6343,15 @@ export function createPackageResourcesRouter(
       return;
     }
 
-    const normalizedWorkspaceId = workspaceId.toLowerCase();
     const scopeId = buildHomePersonalizationScopeId(workspaceId);
 
     try {
-      const [personalization, tasks] = await Promise.all([
+      const [personalization, snapshot] = await Promise.all([
         personalizationService.read(scopeId),
-        taskService.listTasks(),
+        getManagedResourcesSnapshot(storageManager, { bustCache: true }),
       ]);
-      const taskItems = tasks
-        .filter(task => {
-          const taskRecord = task as unknown as Record<string, unknown>;
-          const taskWorkspaceId = extractTaskWorkspaceId(taskRecord)?.toLowerCase() ?? null;
-          return taskWorkspaceId === normalizedWorkspaceId;
-        })
-        .map(task => {
+      const taskItems = snapshot.tasks.map(entry => {
+          const task = entry.task;
           const taskRecord = task as unknown as Record<string, unknown>;
           const preview = extractTaskPreviewMetadata(taskRecord);
           const imageUrl = resolveTaskRailImageUrl(taskRecord);

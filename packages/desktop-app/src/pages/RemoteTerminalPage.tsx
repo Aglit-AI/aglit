@@ -10,14 +10,13 @@ import {
 } from '../components/terminal/InteractiveTerminal';
 import {
   REMOTE_API_PREFIX,
-  getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
 } from '../config/api';
 import { getRemoteSessionId } from '../config/api-auth-storage';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
@@ -31,6 +30,20 @@ import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceSc
 
 const terminalLaunchPromises = new Map<string, Promise<TerminalSessionDescriptor>>();
 
+const normalizeWorkspaceScopedAgentId = (
+  agentId: string | null | undefined,
+  workspaceId: string | null
+): string | null => {
+  const trimmed = agentId?.trim() || null;
+  if (!trimmed) {
+    return null;
+  }
+  if (workspaceId && trimmed === ROOT_AGENT_ID) {
+    return null;
+  }
+  return trimmed;
+};
+
 export function RemoteTerminalPage() {
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -38,6 +51,8 @@ export function RemoteTerminalPage() {
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
     if (typeof window === 'undefined') {
@@ -53,12 +68,8 @@ export function RemoteTerminalPage() {
   });
   const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurfaceLocation();
   const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
-  const effectiveWorkspaceId =
-    routeWorkspaceId?.trim() ||
-    getRemoteWorkspaceIdFromLocation() ||
-    remoteResolvedContext?.workspaceId?.trim() ||
-    null;
-  const effectiveDeviceId = getRemoteDeviceId();
+  const effectiveWorkspaceId = remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
+  const effectiveDeviceId = remoteScopeDeviceId?.trim() || null;
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? null : routeSessionId
   );
@@ -90,18 +101,16 @@ export function RemoteTerminalPage() {
   }, [canonicalRemoteDeviceSurface, routeSessionId, sessionId]);
 
   const sessionInitializationAgentId =
-    routeSessionInitAgentId?.trim() ||
-    routeAgentId?.trim() ||
-    remoteResolvedContext?.resolvedAgentId?.trim() ||
+    normalizeWorkspaceScopedAgentId(routeSessionInitAgentId, effectiveWorkspaceId) ||
+    normalizeWorkspaceScopedAgentId(routeAgentId, effectiveWorkspaceId) ||
+    normalizeWorkspaceScopedAgentId(remoteResolvedContext?.resolvedAgentId, effectiveWorkspaceId) ||
     (effectiveWorkspaceId ? null : ROOT_AGENT_ID);
-  const effectiveAgentId = canonicalRemoteDeviceSurface ? null : sessionInitializationAgentId;
-  const explicitAgentId = effectiveAgentId ?? undefined;
-  const resolvedTerminalAgentId =
-    effectiveAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
+  const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
+  const explicitAgentId = effectiveAgentId;
+  const resolvedTerminalAgentId = effectiveAgentId ?? '';
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
-      workspaceId: effectiveAuthReady ? effectiveWorkspaceId : null,
       apiBasePath: REMOTE_API_PREFIX,
       pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
       authReady: effectiveAuthReady,
@@ -217,12 +226,12 @@ export function RemoteTerminalPage() {
         ? {
             agentId: sessionInitializationAgentId,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-            userInitiated: true,
+            remotelyInitiated: true,
           }
         : {
             useDefaultAgent: true,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-            userInitiated: true,
+            remotelyInitiated: true,
           }
       : sessionInitializationAgentId
         ? {

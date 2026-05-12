@@ -12,14 +12,12 @@ import '@fontsource/sora/500.css';
 import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
-import { REMOTE_API_PREFIX } from './config/api';
 import { isRemoteBrowserRoutePath } from './config/remote-route-paths';
-import { applyRemoteRuntimeWindowState } from './config/remote-runtime';
+import { isRemoteRuntimeScoped } from './config/remote-runtime';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
@@ -37,32 +35,11 @@ const isTwoFactorMode = window.location.pathname.includes('/two-factor');
 const startupPathname = window.location.pathname || '';
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
-const isVanityWorkspaceHost =
-  typeof window !== 'undefined' && isVanityWorkspaceHostname(window.location.hostname);
 const isRemotePageMode =
+  isRemoteRuntimeScoped() ||
   startupPathname.startsWith('/devices/') ||
   isRemoteAccessPath ||
-  isRemoteBrowserRoutePath(startupPathname) ||
-  isVanityWorkspaceHost;
-if (isRemotePageMode) {
-  const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
-  const apiBasePath =
-    typeof injectedRuntime?.apiBasePath === 'string' &&
-    injectedRuntime.apiBasePath.trim().length > 0
-      ? injectedRuntime.apiBasePath.trim()
-      : REMOTE_API_PREFIX;
-  const injectedWorkspaceId =
-    typeof injectedRuntime?.workspaceId === 'string' &&
-    injectedRuntime.workspaceId.trim().length > 0
-      ? injectedRuntime.workspaceId.trim()
-      : null;
-  applyRemoteRuntimeWindowState({
-    workspaceId: injectedWorkspaceId,
-    apiBasePath,
-    pageBasePath: apiBasePath.replace(/\/api$/, ''),
-    authReady: injectedRuntime?.authReady === true,
-  });
-}
+  isRemoteBrowserRoutePath(startupPathname);
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
 
 if (
@@ -101,9 +78,6 @@ if (
   }
 }
 if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
-  delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
-  delete (window as any).__REMOTE_CHAT_BASE_PATH__;
-  delete (window as any).__REMOTE_RUNTIME__;
   const injectedBaseUrl =
     typeof (window as any).__API_BASE_URL__ === 'string'
       ? (window as any).__API_BASE_URL__.trim()

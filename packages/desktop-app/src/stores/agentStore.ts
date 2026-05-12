@@ -6,7 +6,7 @@ import {
 import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/root-agent';
 import { create } from 'zustand';
 
-import { apiClient } from '../api/api-client';
+import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteSessionToken } from '../config/api-auth-storage';
 import { executeTool } from '../hooks/useToolsAPI';
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -14,6 +14,7 @@ import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
 import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
 import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
+import { useRemoteScopeStore } from './remoteScopeStore';
 import type { ApiAgent, ApiKey } from '../types/api';
 
 // Helper function to get tool context with fallback to default
@@ -280,38 +281,38 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
   if (runtime.enabled && !getRemoteSessionToken()) {
     return [];
   }
+  const remoteScope = useRemoteScopeStore.getState();
+  if (runtime.enabled && !remoteScope.workspaceId && Boolean(remoteScope.deviceId)) {
+    return [];
+  }
 
-  const isUserRemote = runtime.enabled;
-  const candidatePaths = isUserRemote ? ['/agents'] : ['/chat-config'];
-
-  for (const path of candidatePaths) {
-    try {
-      const payload = (await apiClient
-        .call({
-          method: 'GET',
-          path,
-        })
-        .catch(() => null)) as {
-        agents?: ApiAgent[];
-        agent?: ApiAgent;
-      } | null;
-      const remoteAgents = Array.isArray(payload?.agents)
-        ? payload.agents
-        : payload?.agent
-          ? [payload.agent]
-          : [];
-      const agents = remoteAgents
-        .filter((agent): agent is ApiAgent =>
-          Boolean(agent && typeof agent === 'object' && typeof agent.id === 'string' && agent.id)
-        )
-        .map(agent => mapAgentConfigToAgent(agent));
-
-      if (agents.length > 0) {
-        return dedupeAgents(agents);
+  try {
+    const payload = await runtimeAPI.listAgents();
+    const remoteAgents: ApiAgent[] = [];
+    if (Array.isArray(payload.agents)) {
+      for (const agent of payload.agents) {
+        if (agent === null || typeof agent !== 'object') {
+          continue;
+        }
+        const candidateId = (agent as { id?: unknown }).id;
+        if (typeof candidateId !== 'string' || candidateId.length <= 0) {
+          continue;
+        }
+        remoteAgents.push(agent as ApiAgent);
       }
-    } catch (error) {
-      console.warn('[AgentStore] Failed remote agent load:', error);
+    } else {
+      const fallbackAgent = (payload as { agent?: { id?: string; [key: string]: unknown } }).agent;
+      if (fallbackAgent) {
+        remoteAgents.push(fallbackAgent as ApiAgent);
+      }
     }
+    const agents = remoteAgents.map(agent => mapAgentConfigToAgent(agent));
+
+    if (agents.length > 0) {
+      return dedupeAgents(agents);
+    }
+  } catch (error) {
+    console.warn('[AgentStore] Failed remote agent load:', error);
   }
 
   return [];
@@ -336,13 +337,15 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     if (!result.success || !result.data) {
       throw new Error(result.error || 'Failed to load agents');
     }
-    const rawAgents = (result.data as any)?.agents ?? [];
+    const rawAgents = (result.data as { agents?: Array<unknown> }).agents ?? [];
     const agents: Agent[] = (rawAgents as Array<{ id?: string; [key: string]: unknown }>)
       .filter(
         (agent): agent is { id: string; [key: string]: unknown } =>
           typeof agent.id === 'string' && agent.id.length > 0
       )
-      .map(agent => mapAgentConfigToAgent(agent as unknown as ApiAgent & { id: string }));
+      .map((agent: { id: string; [key: string]: unknown }) =>
+        mapAgentConfigToAgent(agent as ApiAgent & { id: string })
+      );
 
     return dedupeAgents(agents);
   } catch (error) {

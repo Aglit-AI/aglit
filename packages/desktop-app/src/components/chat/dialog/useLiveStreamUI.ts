@@ -31,6 +31,7 @@ import {
   streamMatchesTargetTuple,
 } from '../../../stores/liveStreamStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import { waitForRemoteDesktopStartReady } from '../../../utils/remoteDesktopStart';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import {
   getPersistedLastLiveStreamId,
@@ -1202,17 +1203,32 @@ export function useLiveStreamUI({
               return null;
             }
           };
-          const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
-            input: {
-              sessionId: targetSessionId,
-              displayId: 1,
-              // Prefer WebRTC for interactive remote desktop. The viewer already
-              // falls back to persisted frames if the low-latency path fails.
-              streamTransport: 'webrtc',
-              reason,
-              agentId: targetAgentId,
-            },
-          });
+          const remoteDesktopStartReady = await waitForRemoteDesktopStartReady();
+          if (!remoteDesktopStartReady) {
+            const recoveredStream = await recoverRunningDesktopStream();
+            if (recoveredStream) {
+              return recoveredStream;
+            }
+            if (isPublicLayout) {
+              setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
+            }
+            if (announceErrors) {
+              showInfo(streamMessages.unableStartDesktopStreamAskAgent);
+            }
+            return { started: false, streamId: null };
+          }
+          const result = await getRuntimeAPI().requestEndpoint(
+            RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+            {
+              input: {
+                sessionId: targetSessionId,
+                displayId: 1,
+                streamTransport: 'webrtc',
+                reason,
+                agentId: targetAgentId,
+              },
+            }
+          );
 
           if (!result?.success) {
             const recoveredStream = await recoverRunningDesktopStream();
@@ -1474,7 +1490,7 @@ export function useLiveStreamUI({
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,
-            agentId: desktopStream.agentId ?? agentId ?? urlAgentId ?? 'root-agent',
+            agentId: desktopStream.agentId ?? agentId ?? urlAgentId ?? '',
           });
           setActiveStreamId(desktopStream.streamId);
           setPublicDesktopStreamError(null);
@@ -1516,7 +1532,7 @@ export function useLiveStreamUI({
             frames: [],
             annotations: [],
             sessionId: targetSessionId,
-            agentId: agentId ?? urlAgentId ?? 'root-agent',
+            agentId: agentId ?? urlAgentId ?? '',
           });
           setActiveStreamId(streamId);
           pendingDesktopOpenRef.current = false;

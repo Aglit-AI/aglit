@@ -42,6 +42,7 @@ import {
   isSessionOwnerTokenError,
   type APIRequest,
 } from './api-client-helpers';
+import { runtimeAPI } from './runtime-api';
 
 const HOST_SESSION_COOKIE_NAME = 'aglit_session_id';
 const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
@@ -560,6 +561,32 @@ class ApiClient {
         }
       }
 
+      const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+      const shouldDelegateToRuntimeApi =
+        Boolean(remoteRuntime?.enabled) &&
+        !request.isFormData &&
+        !/^https?:\/\//i.test(resolvedPath);
+      if (shouldDelegateToRuntimeApi) {
+        const runtimeRequestOptions = {
+          headers: request.headers,
+          cache: request.skipCache ? ('no-store' as RequestCache) : undefined,
+        };
+        if (request.rawResponse) {
+          return (await runtimeAPI.fetchRaw(
+            request.method,
+            resolvedPath,
+            request.body,
+            runtimeRequestOptions
+          )) as T;
+        }
+        return runtimeAPI.fetchJson<T>(
+          request.method,
+          resolvedPath,
+          request.body,
+          runtimeRequestOptions
+        );
+      }
+
       // Handle headers based on body type
       const headers: Record<string, string> = {
         ...(request.headers || {}),
@@ -572,7 +599,6 @@ class ApiClient {
         }
       }
 
-      const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
       const useLocalDesktopRemote = this.shouldUseLocalDesktopApiForRemoteRuntime();
       const isWorkspaceRemotePath =
         typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
@@ -625,7 +651,6 @@ class ApiClient {
       const isPublicAuthPath =
         normalizedResolvedPath === '/auth' ||
         normalizedResolvedPath === `${REMOTE_API_PREFIX}/auth`;
-      void isPublicAuthPath;
       if (useSymmetricRemoteCrypto) {
         if (
           ownerAuthSessionId &&
@@ -681,9 +706,12 @@ class ApiClient {
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
       const shouldSignRemoteRequests =
         !request.isFormData &&
+        !isPublicAuthPath &&
         (isRemoteSessionMode || (useSymmetricRemoteCrypto && isMutatingRequest));
       const shouldEncryptRemoteRequests =
-        !request.isFormData && (isRemoteSessionMode || useSymmetricRemoteCrypto);
+        !request.isFormData &&
+        !isPublicAuthPath &&
+        (isRemoteSessionMode || useSymmetricRemoteCrypto);
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&

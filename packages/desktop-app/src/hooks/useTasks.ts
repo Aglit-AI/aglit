@@ -10,7 +10,10 @@ import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
   all: ['tasks'] as const,
-  list: () => [...taskKeys.all, 'list'] as const,
+  list: (workspaceId?: string | null) =>
+    workspaceId && workspaceId.trim().length > 0
+      ? ([...taskKeys.all, 'list', workspaceId.trim()] as const)
+      : ([...taskKeys.all, 'list'] as const),
   detail: (taskId: string) => [...taskKeys.all, 'detail', taskId] as const,
   runs: (taskId: string) => [...taskKeys.all, 'runs', taskId] as const,
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
@@ -218,8 +221,16 @@ const resolveTaskRunLaunchContext = async (
   return {};
 };
 
-export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
+export function useTasks(options?: {
+  enabled?: boolean;
+  live?: boolean;
+  workspaceId?: string | null;
+}) {
   const live = options?.live === true;
+  const workspaceId =
+    typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
+      ? options.workspaceId.trim()
+      : null;
   const LIVE_TASKS_POLL_INTERVAL_MS = 10_000;
   const [isVisible, setIsVisible] = useState(() => {
     if (typeof document === 'undefined') {
@@ -244,18 +255,38 @@ export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
   }, []);
 
   return useQuery({
-    queryKey: taskKeys.list(),
+    queryKey: taskKeys.list(workspaceId),
     queryFn: async (): Promise<Task[]> => {
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('[desktop useTasks] request:start', {
+          workspaceId,
+        });
+      }
       const result = await executeTool({
         toolName: 'p1_task',
-        args: { action: 'list' },
+        args: {
+          action: 'list',
+        },
         x_aglit_ai_tool_reason: 'UI: List tasks',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to list tasks');
       }
       // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
-      return dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
+      const tasks = dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('[desktop useTasks] request:result', {
+          workspaceId,
+          count: tasks.length,
+          tasks: tasks.slice(0, 20).map(task => ({
+            id: task.id,
+            name: task.name ?? null,
+            agentId: (task as { agentId?: string | null }).agentId ?? null,
+            managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
+          })),
+        });
+      }
+      return tasks;
     },
     enabled: isVisible && (options?.enabled ?? true),
     staleTime: live ? 0 : 60 * 1000,

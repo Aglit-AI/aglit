@@ -1,5 +1,10 @@
-import type { components } from '@aglit-ai/types';
-import type { ChatModeParam, HomePersonalization, SessionConversation } from '@aglit-ai/types';
+import type {
+  ChatModeParam,
+  HomePersonalization,
+  ListAgentsOutput,
+  SessionConversation,
+  components,
+} from '@aglit-ai/types';
 
 import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
 
@@ -33,7 +38,7 @@ export type AuthPayload = {
   userEmail?: string | null;
 };
 
-export type AgentSummary = components['schemas']['RemoteAgentSummary'] & {};
+export type AgentSummary = ListAgentsOutput['agents'][number];
 
 export type TaskSummary = components['schemas']['Task'];
 

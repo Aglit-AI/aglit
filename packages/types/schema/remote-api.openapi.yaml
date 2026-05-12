@@ -3449,6 +3449,69 @@ paths:
                           type: string
                         shortDescription:
                           type: string
+                        description:
+                          type: string
+                        picture:
+                          type: string
+                          nullable: true
+                        examplePhrases:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              phrase:
+                                type: string
+                              tags:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - phrase
+                        managedSource:
+                          type: object
+                          properties:
+                            workspaceId:
+                              type: string
+                            slug:
+                              type: string
+                            displayName:
+                              type: string
+                            resourceType:
+                              type: string
+                            resourceId:
+                              type: string
+                            sourcePath:
+                              type: string
+                            deepLink:
+                              type: string
+                            companyId:
+                              type: string
+                            organizationId:
+                              type: string
+                            teamId:
+                              type: string
+                            companyName:
+                              type: string
+                            organizationName:
+                              type: string
+                            teamName:
+                              type: string
+                            companyLogoUrl:
+                              type: string
+                        importSource:
+                          type: object
+                          properties:
+                            agentId:
+                              type: string
+                            externalAgentId:
+                              type: string
+                            externalVersion:
+                              type: integer
+                            importedAt:
+                              type: string
+                              format: date-time
+                            sourceUrl:
+                              type: string
                         version:
                           type: integer
                         categories:
@@ -3492,6 +3555,10 @@ paths:
                       required:
                         - id
                         - name
+                        - shortDescription
+                        - description
+                        - examplePhrases
+                        - scenarios
                 required:
                   - success
                   - agents
@@ -3530,6 +3597,69 @@ paths:
                         type: string
                       shortDescription:
                         type: string
+                      description:
+                        type: string
+                      picture:
+                        type: string
+                        nullable: true
+                      examplePhrases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            phrase:
+                              type: string
+                            tags:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - phrase
+                      managedSource:
+                        type: object
+                        properties:
+                          workspaceId:
+                            type: string
+                          slug:
+                            type: string
+                          displayName:
+                            type: string
+                          resourceType:
+                            type: string
+                          resourceId:
+                            type: string
+                          sourcePath:
+                            type: string
+                          deepLink:
+                            type: string
+                          companyId:
+                            type: string
+                          organizationId:
+                            type: string
+                          teamId:
+                            type: string
+                          companyName:
+                            type: string
+                          organizationName:
+                            type: string
+                          teamName:
+                            type: string
+                          companyLogoUrl:
+                            type: string
+                      importSource:
+                        type: object
+                        properties:
+                          agentId:
+                            type: string
+                          externalAgentId:
+                            type: string
+                          externalVersion:
+                            type: integer
+                          importedAt:
+                            type: string
+                            format: date-time
+                          sourceUrl:
+                            type: string
                       version:
                         type: integer
                       categories:
@@ -3573,6 +3703,10 @@ paths:
                     required:
                       - id
                       - name
+                      - shortDescription
+                      - description
+                      - examplePhrases
+                      - scenarios
                 required:
                   - success
         "404":

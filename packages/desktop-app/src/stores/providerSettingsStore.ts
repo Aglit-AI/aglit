@@ -6,6 +6,7 @@ import { fetchProviderSettings as fetchSettings } from '../utils/providerSetting
 import { crossWindowSync } from './crossWindowSync';
 import { typedApi } from '../api/desktop-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { hasEncryptionKey } from '../utils/requestEncryption';
 
 interface ProviderSettingsState {
   // LLM Provider settings
@@ -243,8 +244,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Voice-based approvals - default off
     voiceBasedApprovalsEnabled: false,
 
-    // Preferred UI mode - default to voice mode
-    preferredUIMode: 'voice',
+    // Preferred UI mode - default to text mode
+    preferredUIMode: 'text',
 
     isLoading: false,
     isInitialized: false,
@@ -307,7 +308,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
             if (stored === 'chat') return 'text';
             if (stored === 'speak') return 'voice';
-            return stored ?? 'voice';
+            return stored === 'voice' ? 'voice' : 'text';
           })(),
           isLoading: false,
           isInitialized: true,
@@ -645,7 +646,13 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         // Update local state immediately for responsiveness
         set({ preferredUIMode: mode });
 
+        if (runtime.enabled && runtime.workspaceId) {
+          return;
+        }
         if (runtime.enabled && !runtime.authReady) {
+          return;
+        }
+        if (runtime.enabled && !(await hasEncryptionKey().catch(() => false))) {
           return;
         }
 

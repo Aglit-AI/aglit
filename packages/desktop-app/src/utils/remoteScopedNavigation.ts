@@ -1,7 +1,7 @@
 import type { ChatUIMode } from '@aglit-ai/types';
 
 import type { View } from '../stores/pageStore';
-import { getRemoteRuntime } from '../config/remote-runtime';
+import { getRemoteRuntime, isRemoteRuntimeScoped } from '../config/remote-runtime';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 
@@ -15,7 +15,7 @@ const REMOTE_SCOPED_VIEWS = new Set<View>([
 ]);
 
 export function isRemoteScopedLocation(): boolean {
-  return getRemoteRuntime().enabled;
+  return isRemoteRuntimeScoped(getRemoteRuntime());
 }
 
 function toSurface(
@@ -102,7 +102,8 @@ export function navigateToRemoteScopedChatSession(
     agentId?: string;
   }
 ): void {
-  if (!isRemoteScopedLocation()) {
+  const state = useRemoteRouteStore.getState();
+  if (!state.workspaceId) {
     return;
   }
 
@@ -110,8 +111,6 @@ export function navigateToRemoteScopedChatSession(
   if (!trimmedSessionId) {
     return;
   }
-
-  const state = useRemoteRouteStore.getState();
   const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
   state.pushRoute({
     view: 'chat',

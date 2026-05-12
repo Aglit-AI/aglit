@@ -229,6 +229,35 @@ describe('initializeAgentSession', () => {
     expect(agentSnapshot.version).toBe(11);
   });
 
+  it('persists remoteLaunched on remotely initiated sessions', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-remote-launch',
+        version: 3,
+        toolIds: ['custom_tool_1'],
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-remote-launch',
+        remotelyInitiated: true,
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-remote-launch',
+      result.body.sessionId
+    );
+    expect(sessionConfig.remotelyInitiated).toBe(true);
+    expect(sessionConfig.remoteLaunched).toBe(true);
+  });
+
   it('uses providerModelSettings when providerSettings is unset', async () => {
     const deps = createDeps({
       getAgent: jest.fn().mockResolvedValue({

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatModeParam } from '@aglit-ai/types';
-import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 import { buildMobileRemoteChatUrl } from '../lib/mobileRemoteRoutes';
 
 type CachedChatHtmlEntry = {
@@ -53,10 +52,9 @@ const buildChatTargetCacheKey = (
   if (!target) {
     return null;
   }
-  const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
   const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
   return JSON.stringify({
-    agentId: baseAgentId,
+    agentId: target.agentId,
     sessionId: target.sessionId ?? null,
     workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,

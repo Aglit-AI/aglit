@@ -100,6 +100,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           : undefined;
       const userInitiated =
         typeof requestBody.userInitiated === 'boolean' ? requestBody.userInitiated : undefined;
+      const remotelyInitiated =
+        typeof requestBody.remotelyInitiated === 'boolean'
+          ? requestBody.remotelyInitiated
+          : undefined;
       const autoApproveTools =
         typeof requestBody.autoApproveTools === 'boolean'
           ? requestBody.autoApproveTools
@@ -125,6 +129,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           context,
           workspaceId,
           userInitiated,
+          remotelyInitiated,
           autoApproveTools,
         },
         {
@@ -144,12 +149,21 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         typeof result.body.sessionId === 'string' &&
         result.body.sessionId.trim().length > 0
       ) {
-        const focusResult = await openChatSessionDeepLink({
-          desktopService,
-          agentId,
-          sessionId: result.body.sessionId.trim(),
-          focusRequested,
-        });
+        const isRemoteAccessRequest =
+          typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/');
+        const focusResult =
+          remotelyInitiated === true || isRemoteAccessRequest
+            ? {
+                requested: false,
+                deepLinkUrl: null,
+                opened: false,
+              }
+            : await openChatSessionDeepLink({
+                desktopService,
+                agentId,
+                sessionId: result.body.sessionId.trim(),
+                focusRequested,
+              });
         if (focusRequested && !focusResult.opened) {
           console.warn('⚠️ [AgentRouter] Requested session focus but deep link open failed:', {
             agentId,

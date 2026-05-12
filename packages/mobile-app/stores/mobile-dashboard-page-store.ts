@@ -30,6 +30,9 @@ export type HomePageViewState = {
   handleOpenHomeWidgetLink: (url: string) => void;
   homeTasks: TaskSummary[];
   taskCardWidth: number | `${number}%`;
+  resolveRenderableAssetUrl: (value?: string | null) => string | undefined;
+  chatLandingPreviewImageHeaders?: Record<string, string>;
+  workspaceLogoUrl?: string | null;
   agentsSectionTitle: string;
   agentsLoading: boolean;
   agentsError: string | null;

@@ -10,13 +10,6 @@ import { normalizeHomePersonalizationSources } from '../components/home/homePers
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 
-type CachedChatLandingFeed = {
-  personalization: HomePersonalization | null;
-  taskItems: unknown[];
-  useWorkspaceTaskRailOnly: boolean;
-};
-
-const chatLandingFeedCache = new Map<string, CachedChatLandingFeed>();
 const DEFAULT_HOME_PERSONALIZATION_WORKSPACE_ID = 'default';
 
 const mergeHomePersonalizations = (
@@ -105,7 +98,7 @@ export function useMobileChatLandingFeed(props: any) {
     hasActiveRemoteSessionContext,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
-    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
     chatLandingLastResolvedFeedKeyRef,
     setChatLandingPersonalization,
     setChatLandingFeedTaskItems,
@@ -171,18 +164,24 @@ export function useMobileChatLandingFeed(props: any) {
         ? DEFAULT_HOME_PERSONALIZATION_WORKSPACE_ID
         : normalizedReferenceId;
       const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultWorkspaceId}`;
-      const applyCachedFeed = (): boolean => {
-        const cachedFeed = chatLandingFeedCache.get(requestFeedKey);
-        if (!cachedFeed) {
-          return false;
-        }
-        chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
-        setChatLandingPersonalization(cachedFeed.personalization);
-        setChatLandingFeedTaskItems(cachedFeed.taskItems as any[]);
-        setChatLandingUseWorkspaceTaskRailOnly(cachedFeed.useWorkspaceTaskRailOnly);
-        return true;
-      };
+      if (__DEV__) {
+        console.log('[mobile chat landing feed] request:start', {
+          normalizedAgentId,
+          normalizedReferenceId,
+          isDefaultWorkspace,
+          apiWorkspaceId,
+          selectedWorkspaceId,
+          requestFeedKey,
+        });
+      }
       if (!hasSession || !remoteAuthBootstrapReady || !normalizedAgentId) {
+        if (__DEV__) {
+          console.log('[mobile chat landing feed] request:skip:not-ready', {
+            hasSession,
+            remoteAuthBootstrapReady,
+            normalizedAgentId,
+          });
+        }
         setChatLandingPersonalization(null);
         setChatLandingFeedTaskItems([]);
         setChatLandingUseWorkspaceTaskRailOnly(false);
@@ -191,18 +190,13 @@ export function useMobileChatLandingFeed(props: any) {
       }
 
       if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
-        if (applyCachedFeed()) {
-          return;
+        if (__DEV__) {
+          console.log('[mobile chat landing feed] request:skip:anywhere-access-dialog', {
+            requestFeedKey,
+          });
         }
         return;
       }
-      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
-        if (applyCachedFeed()) {
-          return;
-        }
-        return;
-      }
-
       try {
         const resolvedAgent = resolveAgentTarget(
           normalizedAgentId,
@@ -217,7 +211,7 @@ export function useMobileChatLandingFeed(props: any) {
             { workspaceId: apiWorkspaceId },
             {
               query: {
-                agentId: resolvedAgent.baseAgentId,
+                agentId: resolvedAgent.agentId,
                 scopeId: personalizationScopeId,
                 ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
               },
@@ -243,23 +237,28 @@ export function useMobileChatLandingFeed(props: any) {
         };
 
         if (isDefaultWorkspace) {
-          if (applyCachedFeed()) {
-            return;
-          }
           const personalization = await fetchHomePersonalization();
           const isStaleDefaultRequest =
             chatLandingFeedRequestIdRef.current !== requestId ||
             selectedChatLandingAgentIdRef.current !== normalizedAgentId ||
-            selectedWorkspaceIdRef.current !== defaultWorkspaceId;
+            selectedWorkspaceId !== defaultWorkspaceId;
           if (isStaleDefaultRequest) {
+            if (__DEV__) {
+              console.log('[mobile chat landing feed] request:skip:stale-default', {
+                requestFeedKey,
+                selectedWorkspaceId,
+                defaultWorkspaceId,
+              });
+            }
             return;
           }
-          chatLandingFeedCache.set(requestFeedKey, {
-            personalization,
-            taskItems: [],
-            useWorkspaceTaskRailOnly: false,
-          });
           chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
+          if (__DEV__) {
+            console.log('[mobile chat landing feed] request:default-result', {
+              requestFeedKey,
+              hasPersonalization: Boolean(personalization),
+            });
+          }
           setChatLandingPersonalization(personalization);
           setChatLandingFeedTaskItems([]);
           setChatLandingUseWorkspaceTaskRailOnly(false);
@@ -270,7 +269,7 @@ export function useMobileChatLandingFeed(props: any) {
           { workspaceId: apiWorkspaceId },
           {
             query: {
-              agentId: resolvedAgent.baseAgentId,
+              agentId: resolvedAgent.agentId,
               ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
             },
           }
@@ -281,8 +280,12 @@ export function useMobileChatLandingFeed(props: any) {
         ]);
 
         if (!response.ok) {
-          if (applyCachedFeed()) {
-            return;
+          if (__DEV__) {
+            console.log('[mobile chat landing feed] request:error:response-not-ok', {
+              requestFeedKey,
+              status: response.status,
+              statusText: response.statusText,
+            });
           }
           if (normalizedReferenceId.length > 0) {
             return;
@@ -304,35 +307,54 @@ export function useMobileChatLandingFeed(props: any) {
         const isStaleRequest =
           chatLandingFeedRequestIdRef.current !== requestId ||
           selectedChatLandingAgentIdRef.current !== normalizedAgentId ||
-          selectedWorkspaceIdRef.current !==
+          selectedWorkspaceId !==
             (normalizedReferenceId.length > 0 ? normalizedReferenceId : defaultWorkspaceId);
         if (isStaleRequest) {
+          if (__DEV__) {
+            console.log('[mobile chat landing feed] request:skip:stale-workspace', {
+              requestFeedKey,
+              selectedWorkspaceId,
+              normalizedReferenceId,
+            });
+          }
           return;
         }
 
         const nextTaskItems = Array.isArray(data?.taskItems) ? data.taskItems : [];
         const nextUseWorkspaceTaskRailOnly =
           data?.useWorkspaceTaskRailOnly === true || normalizedReferenceId.length > 0;
-        chatLandingFeedCache.set(requestFeedKey, {
-          personalization: mergedPersonalization,
-          taskItems: nextTaskItems,
-          useWorkspaceTaskRailOnly: nextUseWorkspaceTaskRailOnly,
-        });
+        if (__DEV__) {
+          console.log('[mobile chat landing feed] request:workspace-result', {
+            requestFeedKey,
+            normalizedReferenceId,
+            nextUseWorkspaceTaskRailOnly,
+            taskItemCount: nextTaskItems.length,
+            taskItemsSample: nextTaskItems.slice(0, 10).map((task: any) => ({
+              id: task?.id ?? null,
+              title: task?.title ?? null,
+              description: task?.description ?? null,
+              imageUrl: task?.imageUrl ?? null,
+            })),
+          });
+        }
         chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
         setChatLandingPersonalization(mergedPersonalization);
         setChatLandingFeedTaskItems(nextTaskItems);
         setChatLandingUseWorkspaceTaskRailOnly(nextUseWorkspaceTaskRailOnly);
       } catch (error) {
         console.warn('Failed to load chat landing feed', error);
+        if (__DEV__) {
+          console.log('[mobile chat landing feed] request:error', {
+            requestFeedKey,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
         const reason = getRemoteSessionErrorReason(error);
         const needsKeyReset =
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
           isEncryptionKeyMismatchError(error);
         if (needsKeyReset) {
           resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
-        }
-        if (applyCachedFeed()) {
-          return;
         }
         if (normalizedReferenceId.length > 0) {
           return;
@@ -368,7 +390,7 @@ export function useMobileChatLandingFeed(props: any) {
       resetRemoteAccessCredentials,
       resolveAgentTarget,
       selectedChatLandingAgentIdRef,
-      selectedWorkspaceIdRef,
+      selectedWorkspaceId,
       setChatLandingFeedTaskItems,
       setChatLandingPersonalization,
       setChatLandingUseWorkspaceTaskRailOnly,

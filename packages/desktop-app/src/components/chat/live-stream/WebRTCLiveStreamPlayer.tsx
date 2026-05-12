@@ -645,7 +645,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
       player: debugState,
     };
-    console.log('[WebRTCLiveStreamPlayer] Render state', debugState);
+    if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+      console.log('[WebRTCLiveStreamPlayer] Render state', debugState);
+    }
   }, [
     allowFrameFallback,
     displayFallbackFramePath,

@@ -42,6 +42,7 @@ import {
   isEncryptedEnvelope,
 } from '../../utils/requestEncryption';
 import { getSigningHeaders, signUrl } from '../../utils/requestSigning';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;
@@ -87,8 +88,9 @@ function isRemotePublicChat(): boolean {
     return false;
   }
   const pathname = window.location?.pathname || '';
+  const remoteScope = useRemoteScopeStore.getState();
   return (
-    (getRemoteRuntime().enabled && !getRemoteRuntime().authReady) ||
+    (remoteScope.enabled && !remoteScope.authReady) ||
     isRemoteChatPagePath(pathname) ||
     isRemoteAccessPagePath(pathname)
   );
@@ -116,14 +118,15 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
     };
   }
   const runtime = getRemoteRuntime();
+  const remoteScope = useRemoteScopeStore.getState();
   if (runtime.enabled) {
     return {
       apiPrefix: runtime.apiBasePath,
       pagePrefix:
         runtime.pageBasePath ??
         (runtime.apiBasePath ? runtime.apiBasePath.replace(/\/api$/, '') : null),
-      isWorkspace: Boolean(runtime.workspaceId),
-      isShared: !runtime.authReady,
+      isWorkspace: Boolean(remoteScope.workspaceId),
+      isShared: !remoteScope.authReady,
     };
   }
   const pathname = typeof window !== 'undefined' ? window.location?.pathname || '' : '';
@@ -359,7 +362,7 @@ async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promi
   if (
     !normalizedSessionId ||
     !getRemoteMediaRouting().isShared ||
-    Boolean(getRemoteRuntime().workspaceId)
+    Boolean(useRemoteScopeStore.getState().workspaceId)
   ) {
     return null;
   }
@@ -870,7 +873,7 @@ async function fetchWithSignedHeaders(
     // Build base headers - signing headers are generated per request attempt
     // so retries never reuse a nonce.
     const authHeaders = getRemoteUserAuthHeaders();
-    if (baseUrl.includes('/session-assets/')) {
+    if (baseUrl.includes('/session-assets/') && !shouldSign) {
       delete authHeaders['X-Aglit-User-Email'];
     }
     const baseHeaders: Record<string, string> = {
@@ -1119,7 +1122,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   // Build base headers - signing headers are generated per request attempt
   // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
-  if (baseUrl.includes('/session-assets/')) {
+  if (baseUrl.includes('/session-assets/') && !shouldSign) {
     delete authHeaders['X-Aglit-User-Email'];
   }
   const baseHeaders: Record<string, string> = {
@@ -1280,7 +1283,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   // Build base headers - signing headers are generated per request attempt
   // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
-  if (baseUrl.includes('/session-assets/')) {
+  if (baseUrl.includes('/session-assets/') && !shouldSign) {
     delete authHeaders['X-Aglit-User-Email'];
   }
   const baseHeaders: Record<string, string> = { ...authHeaders };

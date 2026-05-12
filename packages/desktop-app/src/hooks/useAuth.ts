@@ -7,7 +7,7 @@ import {
   type PublicApiXRequestTokenResponse,
 } from '@aglit-ai/public-api-client';
 import {
-  getLocalAppViteOrigin,
+  getLocalAppPublicOrigin,
   getLocalOAuthCallbackOrigin,
   getProductionAppOrigin,
   isLoopbackHostname,
@@ -21,6 +21,7 @@ import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 
 import { useSubscriptionClear } from './useUser';
+import { normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
 
 interface UseAuthResult {
   user: UserType | null;
@@ -69,6 +70,8 @@ const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
 const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
+const REMOTE_LAUNCHED_STORAGE_KEY = 'aglit_remote_launched';
+const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 
 const resolvePublicApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
@@ -161,9 +164,20 @@ const buildBrowserHostedLoginUrl = (
 
   const hostname = window.location.hostname.trim().toLowerCase();
   const isLocalBrowserShell = isLoopbackHostname(hostname) || hostname.endsWith('.localhost');
-  const loginBaseUrl = isLocalBrowserShell ? getLocalAppViteOrigin('localhost') : getProductionAppOrigin();
+  const loginBaseUrl = isLocalBrowserShell
+    ? getLocalAppPublicOrigin()
+    : getProductionAppOrigin();
   const loginUrl = new URL('/', loginBaseUrl);
-  loginUrl.searchParams.set('redirectTo', window.location.href);
+  const currentUrl = new URL(window.location.href);
+  const hasRemoteLaunchFlag =
+    currentUrl.searchParams.get(REMOTE_LAUNCHED_QUERY_PARAM) === '1' ||
+    window.sessionStorage.getItem(REMOTE_LAUNCHED_STORAGE_KEY) === '1';
+  if (hasRemoteLaunchFlag) {
+    loginUrl.searchParams.set(
+      'redirectTo',
+      normalizeUserFacingRemoteRedirectTarget(window.location.href)
+    );
+  }
   loginUrl.searchParams.set('login', '1');
   loginUrl.searchParams.set('provider', provider);
   return loginUrl.toString();

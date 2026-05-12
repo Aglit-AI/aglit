@@ -25,7 +25,11 @@ import {
 } from 'recharts';
 
 import { typedApi } from '../../api/desktop-api';
-import { getDesktopLocalPackageResourceUrl } from '../../config/api';
+import {
+  getDesktopLocalPackageResourceUrl,
+  getScopedPackageResourceUrl,
+} from '../../config/api';
+import { isRemoteRuntimeScoped } from '../../config/remote-runtime';
 import { useRendererCoolingMode } from '../../hooks/useRendererCoolingMode';
 import { scheduleForegroundResume } from '../../utils/foregroundResume';
 import { MarkdownRenderer } from '../MarkdownRenderer';
@@ -108,7 +112,10 @@ const shouldUseLocalVanityDirectHomeWidgetsFetch = (): boolean => {
     return false;
   }
   const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+  return (
+    !isRemoteRuntimeScoped() &&
+    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost'))
+  );
 };
 
 const getHomeWidgetScopeCacheKey = (scopeFilter?: HomeWidgetsScopeFilter): string => {
@@ -529,27 +536,45 @@ const widgetMatchesScope = (
   );
 };
 
-const normalizeWidgetAssetUrl = (url: string | undefined): string | undefined => {
+const normalizeWidgetAssetUrl = (
+  url: string | undefined,
+  workspaceId?: string | null
+): string | undefined => {
   if (typeof url !== 'string' || url.trim().length === 0) {
     return undefined;
   }
   if (!url.startsWith('/system/package-resources/')) {
     return url;
   }
+  if (isRemoteRuntimeScoped()) {
+    return getScopedPackageResourceUrl(url, workspaceId);
+  }
   return getDesktopLocalPackageResourceUrl(url);
 };
 
-const normalizeWidgetAssetUrls = (widget: HomeWidgetItem): HomeWidgetItem => {
+const normalizeWidgetAssetUrls = (
+  widget: HomeWidgetItem,
+  scopedWorkspaceId: string | null
+): HomeWidgetItem => {
+  const managedSource = asRecord(widget.managedSource);
+  const managedSourceWorkspaceId =
+    typeof managedSource?.workspaceId === 'string' && managedSource.workspaceId.trim().length > 0
+      ? managedSource.workspaceId.trim()
+      : null;
+  const fallbackWorkspaceId = managedSourceWorkspaceId || scopedWorkspaceId;
+
   return {
     ...widget,
-    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl),
+    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl, fallbackWorkspaceId),
     media: Array.isArray(widget.media)
       ? widget.media.map(media => ({
           ...media,
-          url: normalizeWidgetAssetUrl(media.url) ?? media.url,
+          url: normalizeWidgetAssetUrl(media.url, fallbackWorkspaceId) ?? media.url,
           ...(typeof media.thumbnailUrl === 'string'
             ? {
-                thumbnailUrl: normalizeWidgetAssetUrl(media.thumbnailUrl) ?? media.thumbnailUrl,
+                thumbnailUrl:
+                  normalizeWidgetAssetUrl(media.thumbnailUrl, fallbackWorkspaceId) ??
+                  media.thumbnailUrl,
               }
             : {}),
         }))
@@ -1195,7 +1220,9 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
           throw new Error(t('home.widgets.loadError'));
         }
         const nextWidgets = Array.isArray(response.widgets)
-          ? response.widgets.map(normalizeWidgetAssetUrls)
+          ? response.widgets.map(widget =>
+              normalizeWidgetAssetUrls(widget, scopedWorkspaceId ? scopedWorkspaceId : null)
+            )
           : [];
         homeWidgetSnapshotCache.set(scopeCacheKey, nextWidgets);
         setWidgets(nextWidgets);

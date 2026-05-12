@@ -90,7 +90,7 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
     if (optionAgentId !== undefined) {
       return optionAgentId;
     }
-    return getExplicitAgentIdFromLocation() ?? 'root-agent';
+    return getExplicitAgentIdFromLocation() ?? null;
   }, [optionAgentId]);
 
   // Create memoized config
@@ -128,6 +128,7 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
         useDefaultAgent: _useDefaultAgent,
         ...rest
       } = params;
+      const effectiveUserInitiated = userInitiated ?? (rest.remotelyInitiated === true ? false : true);
 
       const normalizedParams: InitSessionParams =
         'useDefaultAgent' in params && params.useDefaultAgent
@@ -135,19 +136,19 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
               ...rest,
               useDefaultAgent: true,
               ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
-              userInitiated: userInitiated ?? true,
+              userInitiated: effectiveUserInitiated,
             }
           : targetAgentId
             ? {
                 ...rest,
                 agentId: targetAgentId,
                 ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
-                userInitiated: userInitiated ?? true,
+                userInitiated: effectiveUserInitiated,
               }
             : {
                 ...rest,
                 workspaceId: normalizedWorkspaceId as string,
-                userInitiated: userInitiated ?? true,
+                userInitiated: effectiveUserInitiated,
               };
 
       const result = await apiRef.current.initSession(normalizedParams);

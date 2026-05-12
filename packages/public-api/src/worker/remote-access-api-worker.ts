@@ -292,7 +292,11 @@ interface RemoteChatEnv {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   ASSETS?: Fetcher;
   __STATIC_CONTENT?: KVNamespace;
@@ -6308,16 +6312,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     canonicalPathname === REMOTE_ACCESS_CHAT_AUTH_PATH;
   const pageEntryMatch = matchRemoteBrowserRoute(canonicalPathname);
 
-  const remoteAccessSessionAssetsMatch = canonicalPathname.match(
-    /^\/remote-access\/(?:api\/)?session-assets\/([^/]+)(?:\/|$)/
-  );
-  if (remoteAccessSessionAssetsMatch) {
-    const agentIdFromPath = decodeURIComponent(remoteAccessSessionAssetsMatch[1] ?? '').trim();
-    if (agentIdFromPath && !url.searchParams.has('agentId')) {
-      url.searchParams.set('agentId', agentIdFromPath);
-    }
-  }
-
   url.pathname = canonicalPathname;
 
   const allowViteDev =
@@ -6480,7 +6474,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       Boolean(pageEntryMatch));
   const vanitySubdomain =
     resolvedVanitySubdomain ||
-    (requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+    (requestHostname !== 'app.aglit.ai' &&
+    (requestHostname.endsWith('.aglit.ai') || requestHostname.endsWith('.localhost'))
       ? requestHostname.split('.')[0] || null
       : null);
   const requestedWorkspaceId =
@@ -7073,7 +7068,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   };
 
-  const isScopedChatAuthRoute = url.pathname === REMOTE_ACCESS_CHAT_AUTH_PATH;
+  const isScopedChatAuthRoute =
+    url.pathname === REMOTE_ACCESS_CHAT_AUTH_PATH || url.pathname === REMOTE_ACCESS_AUTH_PATH;
   if (isScopedChatAuthRoute) {
     const authMethod = c.req.raw.method.toUpperCase();
     const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);
@@ -7318,6 +7314,60 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return buildScopedAuthFallbackResponse(fallbackAuth.authenticated ? 200 : 401, {
         tunnelState: 'offline',
         retryable: true,
+      });
+    }
+
+    if (
+      hasScopedAccessContext &&
+      isAuthRequest &&
+      (c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD')
+    ) {
+      const authModeHint = 'email';
+      const bootstrapDevicePool =
+        availableWorkspaceDevices ?? orderDevicesByHealthAndRecency(enabledDevices);
+      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(bootstrapDevicePool);
+      const now = Date.now();
+      const hasAnyHealthyBootstrapDevice = orderedBootstrapDevices.some(device =>
+        isRemoteDeviceHealthy(device, now)
+      );
+      const selectedBootstrapDevice =
+        (requestedDeviceId
+          ? orderedBootstrapDevices.find(
+              device =>
+                remoteDeviceIdsMatch(device.deviceId, requestedDeviceId) &&
+                (!hasAnyHealthyBootstrapDevice || isRemoteDeviceHealthy(device, now))
+            )
+          : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices);
+      let bootstrapPayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
+        requestedDeviceId,
+        selectedDevice: selectedBootstrapDevice,
+        devices: orderedBootstrapDevices,
+        authModeHint,
+      }) as unknown as Record<string, unknown>;
+      if (publishedWorkspaceAccessPayload) {
+        bootstrapPayload = {
+          ...bootstrapPayload,
+          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
+        };
+      }
+      bootstrapPayload = {
+        ...bootstrapPayload,
+        authenticated: fallbackAuth.authenticated,
+        requiresApiKey: fallbackAuth.requiresApiKey,
+        requiresEmail: fallbackAuth.requiresEmail,
+        authMode: fallbackAuth.authMode,
+        ...(fallbackAuth.requiresEmail
+          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
+          : {}),
+        ...(fallbackAuth.authenticatedEmail
+          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
+          : {}),
+      };
+      return new Response(JSON.stringify(stripLoginDeviceMetadata(bootstrapPayload)), {
+        status: fallbackAuth.authenticated ? 200 : 401,
+        headers: new Headers({
+          'content-type': 'application/json; charset=UTF-8',
+        }),
       });
     }
 

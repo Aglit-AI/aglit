@@ -4590,6 +4590,8 @@ export interface SessionConfigPayload {
   prewarmed?: boolean;
   title?: string | null;
   userInitiated?: boolean;
+  remotelyInitiated?: boolean;
+  remoteLaunched?: boolean;
   learningQueuedAt?: string | null;
   respondedAt?: string | null;
   pendingLearningPayload?: PendingLearningPayload | null;
