@@ -55,6 +55,7 @@ const GOOGLE_MONITORED_MAILBOX_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ];
+const GOOGLE_GMAIL_SEND_ONLY_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
 const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
   [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES].flatMap(scope => {
     const alias = scope.startsWith('https://www.googleapis.com/auth/')
@@ -97,6 +98,17 @@ const scopesMatchExactly = (left: string[], right: string[]): boolean => {
   const rightSet = new Set(normalizedRight);
   return normalizedLeft.every(scope => rightSet.has(scope));
 };
+
+type GoogleScopeKey = 'login' | 'gsuite';
+
+const buildGoogleScopeKey = (scopes: string[]): GoogleScopeKey =>
+  scopesMatchExactly(normalizeScopeList(scopes), GOOGLE_LOGIN_SCOPES) ? 'login' : 'gsuite';
+
+const getRequiredGoogleScopeKey = (requiredScopes: string[]): GoogleScopeKey =>
+  buildGoogleScopeKey(requiredScopes);
+
+const normalizeGoogleSessionEmail = (email: string | undefined | null): string =>
+  typeof email === 'string' ? email.trim().toLowerCase() : '';
 
 const verifyGoogleTokenScopes = async (
   accessToken: string
@@ -385,6 +397,60 @@ export class UserOAuthRouter {
       this.getGoogleClientSecret()
     );
   }
+
+  private static getGoogleGmailSendClientId(): string {
+    const envFallback = this.getGoogleOAuthEnvFallback();
+    return (
+      process.env.GOOGLE_GMAIL_SEND_CLIENT_ID ||
+      envFallback.GOOGLE_GMAIL_SEND_CLIENT_ID ||
+      this.getGoogleClientId()
+    );
+  }
+
+  private static getGoogleGmailSendClientSecret(): string {
+    const envFallback = this.getGoogleOAuthEnvFallback();
+    return (
+      process.env.GOOGLE_GMAIL_SEND_CLIENT_SECRET ||
+      envFallback.GOOGLE_GMAIL_SEND_CLIENT_SECRET ||
+      this.getGoogleClientSecret()
+    );
+  }
+
+  private static resolveGoogleOAuthClientConfig(scopes: string[]): {
+    clientId: string;
+    clientSecret: string;
+    includeGrantedScopes: boolean;
+  } {
+    const normalizedScopes = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
+    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_LOGIN_SCOPES);
+    const isGmailSendOnlyScopeSet = scopesMatchExactly(
+      normalizedScopes,
+      GOOGLE_GMAIL_SEND_ONLY_SCOPES
+    );
+    const isFullWorkspaceScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_WORKSPACE_SCOPES);
+
+    if (isLoginOnlyScopeSet) {
+      return {
+        clientId: this.getGoogleLoginClientId(),
+        clientSecret: this.getGoogleLoginClientSecret(),
+        includeGrantedScopes: false,
+      };
+    }
+
+    if (isGmailSendOnlyScopeSet) {
+      return {
+        clientId: this.getGoogleGmailSendClientId(),
+        clientSecret: this.getGoogleGmailSendClientSecret(),
+        includeGrantedScopes: false,
+      };
+    }
+
+    return {
+      clientId: this.getGoogleClientId(),
+      clientSecret: this.getGoogleClientSecret(),
+      includeGrantedScopes: isFullWorkspaceScopeSet,
+    };
+  }
   private static readonly FACEBOOK_APP_ID =
     process.env.AGLIT_FACEBOOK_LOGIN_APP_ID ||
     process.env.FACEBOOK_LOGIN_APP_ID ||
@@ -602,19 +668,17 @@ export class UserOAuthRouter {
   private buildGoogleOAuthUrl(state: string, scopes: string[] = GOOGLE_WORKSPACE_SCOPES): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
     const normalizedScopes = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
-    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_LOGIN_SCOPES);
+    const googleClientConfig = UserOAuthRouter.resolveGoogleOAuthClientConfig(normalizedScopes);
 
     const params = new URLSearchParams({
-      client_id: isLoginOnlyScopeSet
-        ? UserOAuthRouter.getGoogleLoginClientId()
-        : UserOAuthRouter.getGoogleClientId(),
+      client_id: googleClientConfig.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: normalizedScopes.join(' '),
       state,
       access_type: 'offline',
       prompt: 'consent',
-      include_granted_scopes: isLoginOnlyScopeSet ? 'false' : 'true',
+      include_granted_scopes: googleClientConfig.includeGrantedScopes ? 'true' : 'false',
     });
 
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
@@ -699,18 +763,44 @@ export class UserOAuthRouter {
     return normalizeScopeList(resolved, fallbackScopes);
   }
 
-  private getMostRecentGoogleSession(storage: UnifiedOAuthStorage): UserOAuthSession | null {
+  private getMostRecentGoogleSession(
+    storage: UnifiedOAuthStorage,
+    requiredScopes: string[] = [],
+    preferredEmail?: string | null
+  ): UserOAuthSession | null {
+    const normalizedRequiredScopes = normalizeScopeList(requiredScopes);
+    const requiredScopeKey = getRequiredGoogleScopeKey(normalizedRequiredScopes);
+    const normalizedPreferredEmail = normalizeGoogleSessionEmail(preferredEmail);
     return (
       Object.values(storage.userSessions)
         .filter(
           session =>
             session.session.isActive &&
-            normalizePublicApiRefreshProvider(session.user.provider) === 'google'
+            normalizePublicApiRefreshProvider(session.user.provider) === 'google' &&
+            (normalizedRequiredScopes.length === 0 ||
+              hasAllScopes(session.tokens.scopes, normalizedRequiredScopes))
         )
-        .sort(
-          (a, b) =>
+        .sort((a, b) => {
+          const leftEmail = normalizeGoogleSessionEmail(a.user.email);
+          const rightEmail = normalizeGoogleSessionEmail(b.user.email);
+          const leftEmailMatch =
+            normalizedPreferredEmail.length > 0 && leftEmail === normalizedPreferredEmail;
+          const rightEmailMatch =
+            normalizedPreferredEmail.length > 0 && rightEmail === normalizedPreferredEmail;
+          if (leftEmailMatch !== rightEmailMatch) {
+            return leftEmailMatch ? -1 : 1;
+          }
+          const leftExact =
+            (a.tokens.scopeKey ?? buildGoogleScopeKey(a.tokens.scopes ?? [])) === requiredScopeKey;
+          const rightExact =
+            (b.tokens.scopeKey ?? buildGoogleScopeKey(b.tokens.scopes ?? [])) === requiredScopeKey;
+          if (leftExact !== rightExact) {
+            return leftExact ? -1 : 1;
+          }
+          return (
             new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
-        )[0] || null
+          );
+        })[0] || null
     );
   }
 
@@ -744,6 +834,11 @@ export class UserOAuthRouter {
     const tokenExpiresIn =
       typeof params.expiresIn === 'number' && params.expiresIn > 0 ? params.expiresIn : 3600;
     const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
+    const normalizedScopes = normalizeScopeList(
+      params.scopes,
+      params.requestedScopes ?? GOOGLE_LOGIN_SCOPES
+    );
+    const scopeKey = buildGoogleScopeKey(normalizedScopes);
 
     return {
       sessionId,
@@ -761,10 +856,8 @@ export class UserOAuthRouter {
         refreshToken: params.refreshToken,
         tokenType: 'Bearer',
         expiresAt: tokenExpiry.toISOString(),
-        scopes: normalizeScopeList(
-          params.scopes,
-          params.requestedScopes ?? GOOGLE_LOGIN_SCOPES
-        ),
+        scopes: normalizedScopes,
+        scopeKey,
       },
       publicApiSession:
         typeof params.publicApiSession?.sessionId === 'string' &&
@@ -792,13 +885,10 @@ export class UserOAuthRouter {
     requestedScopes?: string[]
   ): Promise<LocalGoogleExchangeResult> {
     const normalizedRequestedScopes = normalizeScopeList(requestedScopes, GOOGLE_LOGIN_SCOPES);
-    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedRequestedScopes, GOOGLE_LOGIN_SCOPES);
-    const googleClientId = isLoginOnlyScopeSet
-      ? UserOAuthRouter.getGoogleLoginClientId()
-      : UserOAuthRouter.getGoogleClientId();
-    const googleClientSecret = isLoginOnlyScopeSet
-      ? UserOAuthRouter.getGoogleLoginClientSecret()
-      : UserOAuthRouter.getGoogleClientSecret();
+    const googleClientConfig =
+      UserOAuthRouter.resolveGoogleOAuthClientConfig(normalizedRequestedScopes);
+    const googleClientId = googleClientConfig.clientId;
+    const googleClientSecret = googleClientConfig.clientSecret;
     if (!googleClientSecret) {
       throw new Error('Google OAuth client secret is not configured locally');
     }
@@ -889,13 +979,10 @@ export class UserOAuthRouter {
     fallbackScopes: string[] = GOOGLE_WORKSPACE_SCOPES
   ): Promise<LocalGoogleRefreshResult | null> {
     const normalizedFallbackScopes = normalizeScopeList(fallbackScopes, GOOGLE_WORKSPACE_SCOPES);
-    const isLoginOnlyScopeSet = scopesMatchExactly(normalizedFallbackScopes, GOOGLE_LOGIN_SCOPES);
-    const googleClientId = isLoginOnlyScopeSet
-      ? UserOAuthRouter.getGoogleLoginClientId()
-      : UserOAuthRouter.getGoogleClientId();
-    const googleClientSecret = isLoginOnlyScopeSet
-      ? UserOAuthRouter.getGoogleLoginClientSecret()
-      : UserOAuthRouter.getGoogleClientSecret();
+    const googleClientConfig =
+      UserOAuthRouter.resolveGoogleOAuthClientConfig(normalizedFallbackScopes);
+    const googleClientId = googleClientConfig.clientId;
+    const googleClientSecret = googleClientConfig.clientSecret;
     if (!refreshToken.trim() || !googleClientSecret) {
       return null;
     }
@@ -1228,6 +1315,9 @@ export class UserOAuthRouter {
               refreshToken: tokenData.refreshToken || session.tokens.refreshToken,
               expiresAt: new Date(Date.now() + (tokenData.expiresIn || 3600) * 1000).toISOString(),
               scopes: normalizeScopeList(tokenData.scopes, session.tokens.scopes),
+              scopeKey: buildGoogleScopeKey(
+                normalizeScopeList(tokenData.scopes, session.tokens.scopes)
+              ),
             },
             session: {
               ...session.session,
@@ -1323,8 +1413,10 @@ export class UserOAuthRouter {
       const requiredScopes = this.resolveRequestedGoogleScopes(
         req.query.scopes ?? GOOGLE_MONITORED_MAILBOX_SCOPES
       );
+      const preferredEmail =
+        typeof req.query.email === 'string' ? normalizeGoogleSessionEmail(req.query.email) : '';
       const session = this.unifiedStorage
-        ? this.getMostRecentGoogleSession(this.unifiedStorage)
+        ? this.getMostRecentGoogleSession(this.unifiedStorage, requiredScopes, preferredEmail)
         : null;
 
       if (!session) {
@@ -3373,10 +3465,19 @@ export class UserOAuthRouter {
             session.session.isActive &&
             normalizePublicApiRefreshProvider(session.user.provider) === 'google'
         )
-        .sort(
-          (a, b) =>
+        .sort((a, b) => {
+          const requiredScopeKey = getRequiredGoogleScopeKey(normalizedRequiredScopes);
+          const leftExact =
+            (a.tokens.scopeKey ?? buildGoogleScopeKey(a.tokens.scopes ?? [])) === requiredScopeKey;
+          const rightExact =
+            (b.tokens.scopeKey ?? buildGoogleScopeKey(b.tokens.scopes ?? [])) === requiredScopeKey;
+          if (leftExact !== rightExact) {
+            return leftExact ? -1 : 1;
+          }
+          return (
             new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
-        );
+          );
+        });
 
       if (googleSessions.length === 0) {
         return {
@@ -3538,6 +3639,7 @@ export class UserOAuthRouter {
               refreshToken: nextRefreshToken,
               expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
               scopes,
+              scopeKey: buildGoogleScopeKey(scopes),
             },
             session: {
               ...sessionToRefresh.session,
@@ -3629,6 +3731,7 @@ export class UserOAuthRouter {
         refreshToken: nextRefreshToken,
         expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
         scopes,
+        scopeKey: buildGoogleScopeKey(scopes),
       },
       session: {
         ...sessionToRefresh.session,

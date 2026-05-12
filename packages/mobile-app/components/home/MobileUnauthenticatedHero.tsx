@@ -4,10 +4,12 @@ import Svg, { Path } from 'react-native-svg';
 
 type MobileUnauthenticatedHeroProps = {
   styles: Record<string, any>;
-  titlePrefix: string;
-  computerLabel: string;
-  workForYouLabel: string;
-  withLucasLabel: string;
+  titleFirstAccent: string;
+  titleFirstRest: string;
+  titleSecondAccent: string;
+  titleSecondRest: string;
+  titleThirdAccent: string;
+  titleThirdRest: string;
   subtitle: string;
   requirementNote: string;
   authError: string | null;
@@ -33,10 +35,12 @@ type MobileUnauthenticatedHeroProps = {
 
 export function MobileUnauthenticatedHero({
   styles,
-  titlePrefix,
-  computerLabel,
-  workForYouLabel,
-  withLucasLabel,
+  titleFirstAccent,
+  titleFirstRest,
+  titleSecondAccent,
+  titleSecondRest,
+  titleThirdAccent,
+  titleThirdRest,
   subtitle,
   requirementNote,
   authError,
@@ -66,19 +70,29 @@ export function MobileUnauthenticatedHero({
       <View style={styles.heroContent}>
         {logoBadge}
         <Text style={styles.heroTitle}>
-          {titlePrefix} <Text style={styles.heroTitleAccent}>{computerLabel}</Text>
+          <Text style={styles.heroTitleAccent}>{titleFirstAccent}</Text> {titleFirstRest}{' '}
+          <Text style={styles.heroTitleAccent}>{titleSecondAccent}</Text> {titleSecondRest}
           {'\n'}
-          {workForYouLabel}
+          <Text style={styles.heroTitleAccent}>{titleThirdAccent}</Text> {titleThirdRest}
         </Text>
-        <Text style={styles.heroSubtitle}>
-          <Text style={styles.heroSubtitleAccent}>{withLucasLabel}</Text> {subtitle}
-        </Text>
+        <Text style={styles.heroSubtitle}>{subtitle}</Text>
         <Text style={styles.requirementNote}>{requirementNote}</Text>
 
         {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
 
         <View style={styles.unauthenticatedSection}>
           <View style={styles.signInButtonsContainer}>
+            <TouchableOpacity
+              style={[styles.emailButton, isSigningIn && styles.emailButtonDisabled]}
+              disabled={isSigningIn}
+              onPress={onShowEmailLogin}
+              activeOpacity={0.85}
+            >
+              <View style={styles.emailButtonContent}>
+                <Text style={styles.emailButtonLabel}>{emailLabel}</Text>
+              </View>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={[styles.googleButton, isSigningIn && styles.googleButtonDisabled]}
               disabled={isSigningIn}
@@ -180,17 +194,6 @@ export function MobileUnauthenticatedHero({
                     <Text style={styles.facebookButtonLabel}>{facebookLabel}</Text>
                   </>
                 )}
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.emailButton, isSigningIn && styles.emailButtonDisabled]}
-              disabled={isSigningIn}
-              onPress={onShowEmailLogin}
-              activeOpacity={0.85}
-            >
-              <View style={styles.emailButtonContent}>
-                <Text style={styles.emailButtonLabel}>{emailLabel}</Text>
               </View>
             </TouchableOpacity>
           </View>

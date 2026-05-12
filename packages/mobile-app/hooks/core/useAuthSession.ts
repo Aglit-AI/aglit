@@ -7,9 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import {
   buildNativeFacebookOAuthAuthorizeUrl,
-  buildNativeGoogleOAuthAuthorizeUrl,
   createNativeFacebookOAuthState,
-  createNativeGoogleOAuthState,
 } from '../../auth/mobileOAuth';
 import {
   API_BASE_URL,
@@ -18,12 +16,10 @@ import {
   FACEBOOK_OAUTH_REDIRECT_URI,
   GOOGLE_LOGIN_ANDROID_CLIENT_ID,
   GOOGLE_LOGIN_IOS_CLIENT_ID,
-  GOOGLE_NATIVE_CALLBACK_URL,
   GOOGLE_OAUTH_REDIRECT_URI,
-  GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
   X_OAUTH_REDIRECT_URI,
 } from '../../config/mobileRuntimeConfig';
-import { arrayBufferToBase64, deriveAESKey, generateNonce } from '../../crypto';
+import { deriveAESKey, generateNonce } from '../../crypto';
 import { setMobileTelemetryAccessToken } from '../../datadog';
 import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
@@ -535,9 +531,8 @@ export function useAuthSession(props: any) {
     try {
       const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         iosClientId: GOOGLE_LOGIN_IOS_CLIENT_ID,
-        ...(Platform.OS === 'android'
-          ? { androidClientId: GOOGLE_LOGIN_ANDROID_CLIENT_ID }
-          : {}),
+        ...(Platform.OS === 'android' ? { androidClientId: GOOGLE_LOGIN_ANDROID_CLIENT_ID } : {}),
+        offlineAccess: false,
         scopes: ['openid', 'email', 'profile'],
       };
       GoogleSignin.configure(googleSignInConfig);
@@ -576,7 +571,6 @@ export function useAuthSession(props: any) {
     sharedKeychainModule,
     inferSigningAlgorithm,
     deriveAESKey,
-    arrayBufferToBase64,
     generateNonce,
     clearRefreshTimer,
     refreshAccessToken,
@@ -619,6 +613,7 @@ export function useAuthSession(props: any) {
     handleVerifyEmailCode,
     handleXSignIn,
     isEmailCodeSent,
+    emailDebugCodeHint,
     hasRequestedDemoAccess,
     isEmailIneligible,
     isEmailLoginVisible,
@@ -657,12 +652,8 @@ export function useAuthSession(props: any) {
     facebookAppId: FACEBOOK_APP_ID,
     appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
     xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
-    googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
-    googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
     logAppEvent,
     describeGoogleSignInError,
-    createNativeGoogleOAuthState,
-    buildNativeGoogleOAuthAuthorizeUrl,
     createNativeFacebookOAuthState,
     buildNativeFacebookOAuthAuthorizeUrl,
   });
@@ -683,6 +674,7 @@ export function useAuthSession(props: any) {
     handleVerifyEmailCode,
     handleXSignIn,
     isEmailCodeSent,
+    emailDebugCodeHint,
     hasRequestedDemoAccess,
     isEmailIneligible,
     isEmailLoginVisible,

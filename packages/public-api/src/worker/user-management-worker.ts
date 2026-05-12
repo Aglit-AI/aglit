@@ -123,6 +123,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
   // Preferred credentials for Facebook Login (user sign-in via /create-with-oauth).
   FACEBOOK_LOGIN_APP_ID?: string;
   FACEBOOK_LOGIN_APP_SECRET?: string;
@@ -169,6 +171,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;
   GOOGLE_OAUTH_ACCESS_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
   // FCM Push Notification configuration (Android)
   FCM_SERVICE_ACCOUNT_JSON?: string;
   FCM_PROJECT_ID?: string;
@@ -4036,21 +4040,27 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
   };
 };
 
-const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<void> => {
-  const refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
+const sendEmailLoginCode = async (
+  env: Env,
+  to: string,
+  code: string,
+  options: { refreshTokenOverride?: string | null } = {}
+): Promise<{ delivery: 'gmail' } | { delivery: 'dev-fallback'; debugCode: string }> => {
+  const clientId = env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim() || env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim() || env.GOOGLE_CLIENT_SECRET;
+  const refreshToken =
+    options.refreshTokenOverride?.trim() ||
+    env.GOOGLE_GMAIL_SEND_REFRESH_TOKEN?.trim() ||
+    env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
   if (!refreshToken) {
-    if ((env.ENVIRONMENT || '').trim().toLowerCase() !== 'production') {
-      console.warn('[email-login][dev] Generated local email login code', {
-        email: to,
-        code,
-      });
-      return;
-    }
     throw new Error('Google OAuth refresh token is not configured.');
   }
 
   const content = buildEmailLoginCodeContent(code);
-  const fromAddress = env.GOOGLE_OAUTH_FROM_EMAIL?.trim() || EMAIL_LOGIN_FROM;
+  const fromAddress =
+    env.GOOGLE_GMAIL_SEND_FROM_EMAIL?.trim() ||
+    env.GOOGLE_OAUTH_FROM_EMAIL?.trim() ||
+    EMAIL_LOGIN_FROM;
   const raw = buildMimeMessage({
     from: fromAddress,
     to,
@@ -4060,8 +4070,8 @@ const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<v
   });
 
   const tokenBody = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID,
-    client_secret: env.GOOGLE_CLIENT_SECRET,
+    client_id: clientId,
+    client_secret: clientSecret,
     refresh_token: refreshToken,
     grant_type: 'refresh_token',
   });
@@ -4094,6 +4104,8 @@ const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<v
     const sendError = await sendResponse.text().catch(() => '');
     throw new Error(`Failed to send Gmail message: ${sendError || sendResponse.status}`);
   }
+
+  return { delivery: 'gmail' };
 };
 
 const shouldDelegateEmailLoginAuth = (_env: Env): boolean => false;
@@ -4544,17 +4556,21 @@ app.post('/auth/email/request-code', async c => {
     );
 
     try {
-      await sendEmailLoginCode(c.env, normalizedEmail, code);
+      const deliveryResult = await sendEmailLoginCode(c.env, normalizedEmail, code);
+
+      return c.json({
+        success: true,
+        codeSent: true,
+        expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
+        delivery: deliveryResult.delivery,
+        ...(deliveryResult.delivery === 'dev-fallback'
+          ? { debugCode: deliveryResult.debugCode }
+          : {}),
+      });
     } catch (error) {
       await c.env.USER_SESSIONS.delete(challengeKeyForEmail(normalizedEmail));
       throw error;
     }
-
-    return c.json({
-      success: true,
-      codeSent: true,
-      expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
-    });
   } catch (error) {
     console.error('Email login code request error:', error);
     return c.json(

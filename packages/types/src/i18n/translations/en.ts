@@ -1331,10 +1331,13 @@ export const en = {
         confirmMessage: 'This will stop all active sessions immediately.',
       },
       hero: {
-        computer: 'desktop',
-        workForYou: 'work for you.',
-        withLucas: 'With Lucas,',
-        anythingAnywhereAnytime: 'your computer can do anything, anytime, anywhere.',
+        titleFirstAccent: 'Real',
+        titleFirstRest: 'computers.',
+        titleSecondAccent: 'Real',
+        titleSecondRest: 'intelligence.',
+        titleThirdAccent: 'Real',
+        titleThirdRest: 'results.',
+        subtitle: 'Have your own AI worker do anything, anytime, anywhere.',
       },
       tasks: {
         title: 'Tasks',
@@ -5969,17 +5972,17 @@ export const en = {
       brandName: 'Aglit AI',
       seo: {
         home: {
-          title: 'Aglit AI | Let your computer work for you',
+          title: 'Aglit AI | Real computers. Real intelligence. Real results.',
           description:
-            'Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals, scoped permissions, and local-first control.',
+            'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.',
           keywords:
             'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent',
           ogImageAlt: 'Aglit AI secure computer agent platform',
         },
         app: {
-          title: 'Aglit AI App | Secure Computer Agent Workspace',
+          title: 'Aglit AI App | Real computers. Real intelligence. Real results.',
           description:
-            'Use the Aglit AI app to run secure computer agents with controlled access and approval workflows.',
+            'Have your own AI worker do anything, anytime, anywhere in the Aglit AI app with controlled access and approval workflows.',
           ogImageAlt: 'Aglit AI secure computer agent',
         },
         privacy: {
@@ -6004,14 +6007,15 @@ export const en = {
             'Security overview for Aglit AI computer agents, including approvals, scoped access, and observability.',
         },
         blog: {
-          title: 'Aglit AI Blog | Secure Computer Agent Insights',
+          title: 'Aglit AI Blog | Real Computer Automation',
           description:
-            'Read practical guides on secure computer agents, automation safety, and operating AI workflows with control.',
+            'Read practical guides on real computer automation, automation safety, and operating AI workflows with control.',
           ogImageAlt: 'Aglit AI blog',
           topicNotFoundTitle: 'Topic Not Found | Aglit AI Blog',
-          topicNotFoundDescription: 'Browse the Aglit AI blog for secure computer agent guides.',
+          topicNotFoundDescription: 'Browse the Aglit AI blog for real computer automation guides.',
           articleNotFoundTitle: 'Article Not Found | Aglit AI Blog',
-          articleNotFoundDescription: 'Browse the Aglit AI blog for secure computer agent guides.',
+          articleNotFoundDescription:
+            'Browse the Aglit AI blog for real computer automation guides.',
         },
         subscription: {
           successTitle: 'Subscription Activated | Aglit AI',
@@ -6053,10 +6057,13 @@ export const en = {
           mac: 'Mac',
         },
         hero: {
-          titlePrefix: 'Let your',
-          titleHighlight: 'computer',
-          titleSuffix: 'work for you.',
-          tagline: 'With Lucas, your computer can do anything, anytime, anywhere.',
+          titleFirstAccent: 'Real',
+          titleFirstRest: 'computers.',
+          titleSecondAccent: 'Real',
+          titleSecondRest: 'intelligence.',
+          titleThirdAccent: 'Real',
+          titleThirdRest: 'results.',
+          tagline: 'Have your own AI worker do anything, anytime, anywhere.',
           downloadMac: 'Download for Mac',
           downloadWindows: 'Download for Windows',
         },
@@ -6142,7 +6149,7 @@ export const en = {
               description: 'Approval-first controls and scoped permissions.',
             },
             secureAgent: {
-              title: 'Secure Computer Agent',
+              title: 'Real Computer Automation',
               description: 'Foundation guides and evaluation checklists.',
             },
             browserTerminal: {
@@ -6358,7 +6365,7 @@ export const en = {
         backToAglit: 'Back to Aglit',
         title: 'Security at Aglit AI',
         subtitle:
-          'Let your computer work for you while staying in control. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.',
+          'Real computers. Real intelligence. Real results. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.',
         sections: {
           approvalFirst: {
             title: 'Approval-first execution',
@@ -6386,7 +6393,7 @@ export const en = {
             title: 'Recommended next reads',
             cards: {
               secureComputerAgent: {
-                title: 'Secure Computer Agent',
+                title: 'Real Computer Automation',
                 body: 'Security-first rollout patterns and controls.',
               },
               automationGuardrails: {
@@ -6402,7 +6409,7 @@ export const en = {
           backToAglit: 'Back to Aglit',
           title: 'Aglit Blog',
           subtitle:
-            'Practical guides on secure computer agents, automation guardrails, and how to let your computer work for you without losing control.',
+            'Practical guides on secure computer agents, automation guardrails, and how to get real results without losing control.',
           topicClustersTitle: 'Topic Clusters',
           topicClustersSubtitle:
             'Explore grouped guides by intent so teams can go deeper on the exact automation security problem they are solving.',

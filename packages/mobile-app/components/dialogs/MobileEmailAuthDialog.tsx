@@ -1,4 +1,12 @@
-import { ActivityIndicator, Keyboard, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Mail, Sparkles as SparklesIcon, X } from 'lucide-react-native';
@@ -21,6 +29,7 @@ type MobileEmailAuthDialogProps = {
   verifyEmailCodeLabel: string;
   requestDemoAccessLabel: string;
   emailCodeSentLabel: string;
+  emailDebugCodeHint?: string | null;
   emailIneligibleLabel: string;
   emailDemoRequestSuccessLabel: string;
   onClose: () => void;
@@ -47,6 +56,7 @@ export function MobileEmailAuthDialog({
   verifyEmailCodeLabel,
   requestDemoAccessLabel,
   emailCodeSentLabel,
+  emailDebugCodeHint,
   emailIneligibleLabel,
   emailDemoRequestSuccessLabel,
   onClose,
@@ -60,12 +70,12 @@ export function MobileEmailAuthDialog({
     ? 'Request access'
     : isEmailCodeSent
       ? 'Verify your email'
-      : 'Continue with Email';
+      : 'Login with Corporate Email';
   const subtitle = isEmailIneligible
     ? 'Your company is not enabled yet.'
     : isEmailCodeSent
       ? 'Enter the 6-digit code we emailed you.'
-      : 'Enter your work email to receive a one-time sign-in code.';
+      : 'Enter your corporate email to receive a one-time sign-in code.';
 
   return (
     <MobileAppModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -134,9 +144,9 @@ export function MobileEmailAuthDialog({
                           isSigningIn && styles.twoFactorResendButtonTextDisabled,
                         ]}
                       >
-                          {isSigningIn ? 'SENDING' : 'RESEND'}
-                        </Text>
-                      </TouchableOpacity>
+                        {isSigningIn ? 'SENDING' : 'RESEND'}
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                   <TextInput
                     style={styles.twoFactorCodeInput}
@@ -153,6 +163,9 @@ export function MobileEmailAuthDialog({
                     editable={!isSigningIn}
                   />
                   <Text style={styles.twoFactorFooterHint}>{emailCodeSentLabel}</Text>
+                  {emailDebugCodeHint ? (
+                    <Text style={styles.twoFactorFooterHint}>{emailDebugCodeHint}</Text>
+                  ) : null}
                 </View>
               </>
             ) : (
@@ -172,7 +185,8 @@ export function MobileEmailAuthDialog({
                 styles.twoFactorGradientButton,
                 (isSigningIn ||
                   (!isEmailIneligible &&
-                    (!emailAddress.trim() || (isEmailCodeSent && verificationCode.length !== 6)))) &&
+                    (!emailAddress.trim() ||
+                      (isEmailCodeSent && verificationCode.length !== 6)))) &&
                   styles.twoFactorButtonDisabled,
               ]}
               onPress={() => {
@@ -213,7 +227,9 @@ export function MobileEmailAuthDialog({
                   </>
                 ) : (
                   <>
-                    {isEmailIneligible ? <SparklesIcon size={14} color="#fff" strokeWidth={2.2} /> : null}
+                    {isEmailIneligible ? (
+                      <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
+                    ) : null}
                     <Text style={styles.twoFactorGradientButtonText}>
                       {isEmailIneligible
                         ? requestDemoAccessLabel

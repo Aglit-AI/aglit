@@ -57,6 +57,7 @@ export interface UserOAuthSession {
     tokenType: 'Bearer';
     expiresAt: string; // ISO date string
     scopes: string[];
+    scopeKey?: 'login' | 'gsuite';
   };
   /**
    * Public API app-session material returned by /users/create-with-oauth.

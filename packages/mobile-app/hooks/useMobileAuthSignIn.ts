@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import * as Device from 'expo-device';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import type { CreateUserWithOAuthRequest } from '@aglit-ai/types';
@@ -202,12 +201,8 @@ export function useMobileAuthSignIn(props: any) {
     facebookAppId,
     appleOauthRedirectUri,
     xOauthRedirectUri,
-    googleNativeCallbackUrl,
-    googleStrictAndroidNativeAuth,
     logAppEvent,
     describeGoogleSignInError,
-    createNativeGoogleOAuthState,
-    buildNativeGoogleOAuthAuthorizeUrl,
     createNativeFacebookOAuthState,
     buildNativeFacebookOAuthAuthorizeUrl,
   } = props;
@@ -217,6 +212,7 @@ export function useMobileAuthSignIn(props: any) {
   const [isEmailCodeSent, setIsEmailCodeSent] = useState(false);
   const [isEmailIneligible, setIsEmailIneligible] = useState(false);
   const [hasRequestedDemoAccess, setHasRequestedDemoAccess] = useState(false);
+  const [emailDebugCodeHint, setEmailDebugCodeHint] = useState<string | null>(null);
   const emailVerifyInFlight = { current: false };
   const resolvePublicApiUrl = useCallback(
     <Path extends PublicApiRoutePath>(
@@ -257,6 +253,7 @@ export function useMobileAuthSignIn(props: any) {
     setIsEmailCodeSent(false);
     setIsEmailIneligible(false);
     setHasRequestedDemoAccess(false);
+    setEmailDebugCodeHint(null);
     setVerificationCode('');
     setAuthError(null);
   }, [setAuthError]);
@@ -267,6 +264,7 @@ export function useMobileAuthSignIn(props: any) {
       setIsEmailCodeSent(false);
       setIsEmailIneligible(false);
       setHasRequestedDemoAccess(false);
+      setEmailDebugCodeHint(null);
       setVerificationCode('');
       setAuthError(null);
     },
@@ -330,15 +328,23 @@ export function useMobileAuthSignIn(props: any) {
         setIsEmailCodeSent(false);
         setVerificationCode('');
         setIsEmailIneligible(true);
+        setEmailDebugCodeHint(null);
         logAppEvent('signin_email_ineligible', {});
         return;
       }
 
-      await fetchEmailAuth('/auth/email/request-code', { email: normalizedEmail });
+      const requestPayload = (await fetchEmailAuth('/auth/email/request-code', {
+        email: normalizedEmail,
+      })) as { debugCode?: string } | undefined;
 
       setEmailAddress(normalizedEmail);
       setIsEmailIneligible(false);
       setIsEmailCodeSent(true);
+      setEmailDebugCodeHint(
+        typeof requestPayload?.debugCode === 'string' && requestPayload.debugCode.trim().length > 0
+          ? `Dev code: ${requestPayload.debugCode.trim()}`
+          : null
+      );
       setVerificationCode('');
       logAppEvent('signin_email_code_requested', {});
     } catch (error) {
@@ -428,6 +434,7 @@ export function useMobileAuthSignIn(props: any) {
       setIsEmailCodeSent(false);
       setIsEmailIneligible(false);
       setHasRequestedDemoAccess(false);
+      setEmailDebugCodeHint(null);
       setIsEmailLoginVisible(false);
       setAuthError(null);
       logAppEvent('signin_completed', { provider: 'email' });
@@ -562,7 +569,11 @@ export function useMobileAuthSignIn(props: any) {
 
       if (!exchangeResponse.ok) {
         const reason = await exchangeResponse.text();
-        console.error('[auth] Native Google token exchange failed', exchangeResponse.status, reason);
+        console.error(
+          '[auth] Native Google token exchange failed',
+          exchangeResponse.status,
+          reason
+        );
         throw new Error(reason || 'Failed to complete Google Sign In.');
       }
 
@@ -856,31 +867,6 @@ export function useMobileAuthSignIn(props: any) {
     finalizeWithXAuthorizationCodeRef.current = finalizeWithXAuthorizationCode;
   }, [finalizeWithXAuthorizationCode, finalizeWithXAuthorizationCodeRef]);
 
-  const startAndroidGoogleBrowserOAuthFallback = useCallback(async () => {
-    const state = createNativeGoogleOAuthState();
-    pendingGoogleBrowserOAuthStateRef.current = {
-      value: state,
-      createdAtMs: Date.now(),
-    };
-    const authUrl = buildNativeGoogleOAuthAuthorizeUrl(state);
-    console.warn('[auth] Falling back to browser OAuth flow for Google Sign-In', {
-      redirectUri: googleOauthRedirectUri,
-      callbackUrl: googleNativeCallbackUrl,
-    });
-    try {
-      await Linking.openURL(authUrl);
-    } catch (error) {
-      pendingGoogleBrowserOAuthStateRef.current = null;
-      throw error;
-    }
-  }, [
-    buildNativeGoogleOAuthAuthorizeUrl,
-    createNativeGoogleOAuthState,
-    googleNativeCallbackUrl,
-    googleOauthRedirectUri,
-    pendingGoogleBrowserOAuthStateRef,
-  ]);
-
   const finalizeWithAppleAuth = useCallback(
     async (params: {
       identityToken: string;
@@ -996,6 +982,22 @@ export function useMobileAuthSignIn(props: any) {
         }
       };
 
+      const hasPreviousGoogleGrant = (() => {
+        try {
+          return typeof (GoogleSignin as any).hasPreviousSignIn === 'function'
+            ? Boolean((GoogleSignin as any).hasPreviousSignIn())
+            : false;
+        } catch (grantCheckError) {
+          console.warn('[auth] Failed to inspect previous Google sign-in state', grantCheckError);
+          return false;
+        }
+      })();
+
+      if (hasPreviousGoogleGrant) {
+        console.log('[auth] Clearing previous Google grant before sign-in to avoid stale scopes');
+        await resetGoogleSignInState();
+      }
+
       const runGoogleSignIn = async () => {
         const account = await GoogleSignin.signIn();
         console.log('[auth] Google account result', account);
@@ -1046,7 +1048,9 @@ export function useMobileAuthSignIn(props: any) {
       let nativeGoogleAccessToken = await getNativeGoogleAccessToken();
 
       if (!signInResult.serverAuthCode && !nativeGoogleAccessToken) {
-        console.warn('[auth] Missing serverAuthCode and access token on first attempt; retrying once');
+        console.warn(
+          '[auth] Missing serverAuthCode and access token on first attempt; retrying once'
+        );
         await resetGoogleSignInState();
         signInResult = await runGoogleSignIn();
         nativeGoogleAccessToken = await getNativeGoogleAccessToken();
@@ -1061,37 +1065,18 @@ export function useMobileAuthSignIn(props: any) {
       }
 
       if (!signInResult.serverAuthCode && !nativeGoogleAccessToken) {
-        console.warn('[auth] Missing serverAuthCode in Google sign-in response', {
+        console.warn('[auth] Missing native Google token in Google sign-in response', {
           hasServerAuthCode: signInResult.hasRootServerAuthCode,
           hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
         });
-        const shouldBlockBrowserFallbackForParity =
-          isAndroid && __DEV__ && !Device.isDevice && googleStrictAndroidNativeAuth;
-        if (isAndroid && !shouldBlockBrowserFallbackForParity) {
-          await startAndroidGoogleBrowserOAuthFallback();
-          logAppEvent('signin_fallback_started', {
-            provider: 'google',
-            reason: 'missing_server_auth_code',
-          });
-          return;
-        }
-        if (shouldBlockBrowserFallbackForParity) {
-          throw new Error(
-            'Strict Android native auth parity mode: missing server auth code from native Google Sign-In on emulator.'
-          );
-        }
-        throw new Error('No authorization code or Google access token returned from Google.');
+        throw new Error('Google Sign-In did not return a usable login token. Please try again.');
       }
 
       if (signInResult.email) {
         setUserEmail(signInResult.email);
       }
 
-      if (nativeGoogleAccessToken) {
-        await finalizeWithGoogleAccessToken(nativeGoogleAccessToken);
-      } else {
-        await finalizeWithAuthorizationCode(signInResult.serverAuthCode!);
-      }
+      await finalizeWithGoogleAccessToken(nativeGoogleAccessToken!);
       logAppEvent('signin_completed', { provider: 'google' });
     } catch (error: any) {
       const diagnostics = describeGoogleSignInError(error);
@@ -1108,36 +1093,6 @@ export function useMobileAuthSignIn(props: any) {
           reason: 'play_services_unavailable',
         });
       } else if (diagnostics.isDeveloperError || diagnostics.isServiceInvalid) {
-        const shouldBlockBrowserFallbackForParity =
-          Platform.OS === 'android' && __DEV__ && !Device.isDevice && googleStrictAndroidNativeAuth;
-        if (Platform.OS === 'android' && !shouldBlockBrowserFallbackForParity) {
-          try {
-            await startAndroidGoogleBrowserOAuthFallback();
-            logAppEvent('signin_fallback_started', {
-              provider: 'google',
-              reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
-            });
-            return;
-          } catch (fallbackError) {
-            console.error('[auth] Browser OAuth fallback failed', fallbackError);
-            logAppEvent('signin_failed', {
-              provider: 'google',
-              reason: 'fallback_open_failed',
-            });
-          }
-        }
-        if (shouldBlockBrowserFallbackForParity) {
-          setAuthError(
-            'Strict Android native auth parity mode blocked browser fallback after DEVELOPER_ERROR/SERVICE_INVALID. Fix Android OAuth client SHA fingerprints before release.'
-          );
-          logAppEvent('signin_failed', {
-            provider: 'google',
-            reason: diagnostics.isDeveloperError
-              ? 'developer_error_strict_native'
-              : 'service_invalid_strict_native',
-          });
-          return;
-        }
         setAuthError(
           'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
         );
@@ -1146,34 +1101,6 @@ export function useMobileAuthSignIn(props: any) {
           reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
         });
       } else if (diagnostics.isInternalError) {
-        const shouldBlockBrowserFallbackForParity =
-          Platform.OS === 'android' && __DEV__ && !Device.isDevice && googleStrictAndroidNativeAuth;
-        if (Platform.OS === 'android' && !shouldBlockBrowserFallbackForParity) {
-          try {
-            await startAndroidGoogleBrowserOAuthFallback();
-            logAppEvent('signin_fallback_started', {
-              provider: 'google',
-              reason: 'internal_error',
-            });
-            return;
-          } catch (fallbackError) {
-            console.error('[auth] Browser OAuth fallback failed', fallbackError);
-            logAppEvent('signin_failed', {
-              provider: 'google',
-              reason: 'fallback_open_failed',
-            });
-          }
-        }
-        if (shouldBlockBrowserFallbackForParity) {
-          setAuthError(
-            'Strict Android native auth parity mode blocked browser fallback after INTERNAL_ERROR. Fix Play Services/OAuth config mismatch before release.'
-          );
-          logAppEvent('signin_failed', {
-            provider: 'google',
-            reason: 'internal_error_strict_native',
-          });
-          return;
-        }
         setAuthError(
           'Google Sign-In failed with INTERNAL_ERROR. Verify Play Services and Google OAuth Android client/signing fingerprints.'
         );
@@ -1196,15 +1123,11 @@ export function useMobileAuthSignIn(props: any) {
     }
   }, [
     describeGoogleSignInError,
-    finalizeWithAuthorizationCode,
     finalizeWithGoogleAccessToken,
-    googleStrictAndroidNativeAuth,
     logAppEvent,
-    pendingGoogleBrowserOAuthStateRef,
     setAuthError,
     setIsSigningIn,
     setUserEmail,
-    startAndroidGoogleBrowserOAuthFallback,
   ]);
 
   const handleAppleSignIn = useCallback(async () => {
@@ -1492,6 +1415,7 @@ export function useMobileAuthSignIn(props: any) {
     handleVerifyEmailCode,
     handleXSignIn,
     isEmailCodeSent,
+    emailDebugCodeHint,
     hasRequestedDemoAccess,
     isEmailIneligible,
     isEmailLoginVisible,

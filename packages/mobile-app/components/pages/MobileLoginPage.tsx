@@ -1,8 +1,8 @@
-import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
 import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { LogoBadge } from '../common/LogoBadge';
+import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { MobileUnauthenticatedHero } from '../home/MobileUnauthenticatedHero';
 
 export function MobileLoginPage() {
@@ -16,15 +16,17 @@ export function MobileLoginPage() {
     <>
       <MobileUnauthenticatedHero
         styles={styles}
-        titlePrefix={t('webApp.marketing.hero.titlePrefix')}
-        computerLabel={t('mobileApp.hero.computer')}
-        workForYouLabel={t('mobileApp.hero.workForYou')}
-        withLucasLabel={t('mobileApp.hero.withLucas')}
-        subtitle={t('mobileApp.hero.anythingAnywhereAnytime')}
+        titleFirstAccent={t('mobileApp.hero.titleFirstAccent')}
+        titleFirstRest={t('mobileApp.hero.titleFirstRest')}
+        titleSecondAccent={t('mobileApp.hero.titleSecondAccent')}
+        titleSecondRest={t('mobileApp.hero.titleSecondRest')}
+        titleThirdAccent={t('mobileApp.hero.titleThirdAccent')}
+        titleThirdRest={t('mobileApp.hero.titleThirdRest')}
+        subtitle={t('mobileApp.hero.subtitle')}
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
-        emailLabel="Continue with Email"
+        emailLabel="Login with Corporate Email"
         xLabel="Continue with X"
         facebookLabel="Continue with Facebook"
         appleLabel={t('common.auth.signInWithApple')}
@@ -40,6 +42,7 @@ export function MobileLoginPage() {
         authError={state.authError}
         isSigningIn={state.isSigningIn}
         isEmailCodeSent={state.isEmailCodeSent}
+        emailDebugCodeHint={state.emailDebugCodeHint}
         isEmailIneligible={state.isEmailIneligible}
         hasRequestedDemoAccess={state.hasRequestedDemoAccess}
         emailAddress={state.emailAddress}

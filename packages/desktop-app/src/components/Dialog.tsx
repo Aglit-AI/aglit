@@ -174,7 +174,7 @@ export const Dialog = memo(function Dialog({
 
   const containerBaseClasses =
     variant === 'default'
-      ? 'overflow-hidden rounded-[28px] border border-slate-700/80 bg-slate-950/96 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl'
+      ? 'overflow-hidden rounded-[28px] border border-slate-700/80 bg-slate-900 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)]'
       : variant === 'floating-window'
         ? 'bg-slate-900 border-2 border-slate-600/80 rounded-xl shadow-[0_25px_80px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.1)]'
         : 'bg-transparent border-none shadow-none rounded-none';

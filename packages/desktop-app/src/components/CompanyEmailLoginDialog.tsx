@@ -1,7 +1,16 @@
-import { type ReactNode, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, memo, useCallback, useMemo } from 'react';
 
-import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
-import { AlertTriangle } from 'lucide-react';
+import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import {
+  type EmailLoginDialogRequestCodeResult,
+  type EmailLoginDialogVerifyCodeResult,
+  CompanyEmailLoginDialog as SharedCompanyEmailLoginDialog,
+} from '@aglit-ai/shared-ui';
+import {
+  buildWorkspaceReferenceIconPath,
+  getLocalAppPublicOrigin,
+  getProductionAppOrigin,
+} from '@aglit-ai/types';
 
 import analyticsService from '../analytics';
 import {
@@ -13,18 +22,17 @@ import {
   setRemoteUserEmail,
 } from '../config/api';
 import { getVanityBrandingForHostname } from '../config/vanityBranding';
+import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   getPersistedWorkspaceAccess,
   useWorkspaceAccessStore,
 } from '../stores/workspaceAccessStore';
-import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
-import { Dialog } from './Dialog';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
-import { OneTimeCodeField } from './shared/OneTimeCodeField';
 
 interface CompanyEmailLoginDialogProps {
   isOpen: boolean;
@@ -83,6 +91,59 @@ const isEmailAllowedByPattern = (email: string, pattern: string): boolean => {
   return normalizedEmail === normalizedPattern;
 };
 
+const isLocalHostLike = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized.endsWith('.localhost')
+  );
+};
+
+const resolveCanonicalPublicAppOrigin = (): string => {
+  if (typeof window === 'undefined' || typeof window.location?.origin !== 'string') {
+    return getProductionAppOrigin();
+  }
+
+  const hostname = window.location.hostname.trim().toLowerCase();
+  if (
+    hostname === 'app.aglit.ai' ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === 'app.localhost'
+  ) {
+    return window.location.origin;
+  }
+  if (hostname.endsWith('.localhost')) {
+    return getLocalAppPublicOrigin();
+  }
+  if (hostname.endsWith('.aglit.ai')) {
+    return getProductionAppOrigin();
+  }
+  return window.location.origin;
+};
+
+const writeCurrentOriginSessionCookies = (payload: {
+  sessionId?: string | null;
+  csrfToken?: string | null;
+}) => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return;
+  }
+  if (!isLocalHostLike(window.location.hostname)) {
+    return;
+  }
+
+  const attributes = ['path=/', 'SameSite=Lax'];
+  if (payload.sessionId) {
+    document.cookie = `aglit_session_id=${encodeURIComponent(payload.sessionId)}; ${attributes.join('; ')}`;
+  }
+  if (payload.csrfToken) {
+    document.cookie = `aglit_csrf_token=${encodeURIComponent(payload.csrfToken)}; ${attributes.join('; ')}`;
+  }
+};
+
 export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   isOpen,
   onSuccess,
@@ -91,13 +152,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
-  const [validating, setValidating] = useState(false);
-  const [email, setEmail] = useState('');
-  const [verificationCode, setVerificationCode] = useState('');
-  const [requestingCode, setRequestingCode] = useState(false);
-  const [codeSent, setCodeSent] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const verificationCodeInputId = useId();
+  const publicApiClient = useMemo(
+    () =>
+      createPublicApiClient({
+        baseUrl: resolveCanonicalPublicAppOrigin(),
+        credentials: 'include',
+      }),
+    []
+  );
   const trackEvent = useCallback((eventName: string, payload?: Record<string, unknown>) => {
     analyticsService.trackEvent(eventName, {
       current_domain: typeof window !== 'undefined' ? window.location.hostname : undefined,
@@ -121,15 +183,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     return getRemoteDeviceId();
   }, []);
-  const bootstrappedWorkspaceAccess = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-    const injected = (window as any).__AGLIT_REMOTE_CONTEXT__;
-    return injected && typeof injected === 'object'
-      ? (injected as Partial<WorkspaceAccessPayload>)
-      : null;
-  }, []);
+  const remoteResolvedContext = useRemoteScopeStore(state => state.activeContext);
   const publicLoginHint = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -152,13 +206,31 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         ? activeWorkspaceAccess
         : null;
     const fallbackAccess =
-      bootstrappedWorkspaceAccess &&
-      typeof bootstrappedWorkspaceAccess.workspaceId === 'string' &&
-      bootstrappedWorkspaceAccess.workspaceId.trim() === workspaceId
-        ? bootstrappedWorkspaceAccess
+      remoteResolvedContext &&
+      typeof remoteResolvedContext.workspaceId === 'string' &&
+      remoteResolvedContext.workspaceId.trim() === workspaceId
+        ? ({
+            workspaceId: remoteResolvedContext.workspaceId,
+            slug:
+              remoteResolvedContext.slug ||
+              remoteResolvedContext.displayName ||
+              remoteResolvedContext.workspaceId,
+            displayName: remoteResolvedContext.displayName,
+            companyName: remoteResolvedContext.companyName,
+            organizationName: remoteResolvedContext.organizationName,
+            teamName: remoteResolvedContext.teamName,
+            companyLogoUrl: remoteResolvedContext.companyLogoUrl,
+            remoteAccessAllowedEmailPatterns:
+              remoteResolvedContext.remoteAccessAllowedEmailPatterns,
+            websiteBranding: remoteResolvedContext.websiteBranding,
+            primaryAssistantAgentId: remoteResolvedContext.resolvedAgentId,
+            primaryAssistantName: remoteResolvedContext.resolvedAgentName,
+            primaryAssistantShortDescription: remoteResolvedContext.resolvedAgentShortDescription,
+            primaryAssistantExamplePhrases: remoteResolvedContext.resolvedAgentExamplePhrases,
+          } as Partial<WorkspaceAccessPayload>)
         : null;
     return activeAccess ?? fallbackAccess ?? persistedWorkspaceAccess;
-  }, [activeWorkspaceAccess, bootstrappedWorkspaceAccess, persistedWorkspaceAccess, workspaceId]);
+  }, [activeWorkspaceAccess, persistedWorkspaceAccess, remoteResolvedContext, workspaceId]);
   const vanityBrandingHint = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -254,17 +326,23 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns]
   );
   const companyLogoSrc = useMemo(() => {
-    const raw =
+    let raw: string | null = null;
+    if (
       typeof vanityBrandingHint?.companyLogoUrl === 'string' &&
       vanityBrandingHint.companyLogoUrl.trim().length > 0
-        ? vanityBrandingHint.companyLogoUrl
-        : typeof publicLoginHint?.companyLogoUrl === 'string' &&
-            publicLoginHint.companyLogoUrl.trim().length > 0
-          ? publicLoginHint.companyLogoUrl
-        : typeof workspaceAccessHint?.companyLogoUrl === 'string' &&
-            workspaceAccessHint.companyLogoUrl.trim().length > 0
-          ? workspaceAccessHint.companyLogoUrl
-          : null;
+    ) {
+      raw = vanityBrandingHint.companyLogoUrl;
+    } else if (
+      typeof publicLoginHint?.companyLogoUrl === 'string' &&
+      publicLoginHint.companyLogoUrl.trim().length > 0
+    ) {
+      raw = publicLoginHint.companyLogoUrl;
+    } else if (
+      typeof workspaceAccessHint?.companyLogoUrl === 'string' &&
+      workspaceAccessHint.companyLogoUrl.trim().length > 0
+    ) {
+      raw = workspaceAccessHint.companyLogoUrl;
+    }
     const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
     if (typeof raw !== 'string' || raw.trim().length === 0) {
       return null;
@@ -304,66 +382,49 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       );
     }
     return trimmedRaw;
-  }, [deviceId, publicLoginHint, vanityBrandingHint, workspaceAccessHint, workspaceId]);
+  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint, workspaceId]);
+
   const requestEmailCode = useCallback(
-    async (rawEmail: string) => {
+    async (rawEmail: string): Promise<EmailLoginDialogRequestCodeResult> => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
       if (!normalizedEmail) {
-        setError('Email is required.');
-        return;
+        return { ok: false, message: 'Email is required.' };
       }
       const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
       if (companyScopedError) {
-        setError(companyScopedError);
-        return;
+        return { ok: false, message: companyScopedError };
       }
-      setRequestingCode(true);
-      setError(null);
+
       try {
-        const { ok, payload } = await authenticateRemoteSurface({
-          workspaceId,
-          deviceId,
-          body: {
-            email: normalizedEmail,
-            requestCode: true,
-            ...(workspaceId ? { workspaceId } : {}),
-            ...(deviceId ? { deviceId } : {}),
-          },
+        await publicApiClient.invoke('/auth/email/request-code', {
+          email: normalizedEmail,
         });
-        if (!ok) {
-          const message =
-            payload && typeof payload.message === 'string'
-              ? payload.message
-              : 'Unable to send verification code.';
-          setError(message);
-          return;
-        }
-        setCodeSent(true);
+        return { ok: true };
       } catch (requestError) {
-        setError(requestError instanceof Error ? requestError.message : 'Unable to send code.');
-      } finally {
-        setRequestingCode(false);
+        return {
+          ok: false,
+          message: requestError instanceof Error ? requestError.message : 'Unable to send code.',
+        };
       }
     },
     [deviceId, validateCompanyScopedEmail, workspaceId]
   );
 
-  const verifyEmailCode = useCallback(async () => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const code = verificationCode.trim();
-    if (!normalizedEmail || !code) {
-      setError('Email and code are required.');
-      return;
-    }
-    const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
-    if (companyScopedError) {
-      setError(companyScopedError);
-      return;
-    }
+  const verifyEmailCode = useCallback(
+    async (
+      rawEmail: string,
+      rawCode: string
+    ): Promise<EmailLoginDialogVerifyCodeResult<CompanyEmailLoginSuccessPayload>> => {
+      const normalizedEmail = rawEmail.trim().toLowerCase();
+      const code = rawCode.trim();
+      if (!normalizedEmail || !code) {
+        return { ok: false, message: 'Email and code are required.' };
+      }
+      const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
+      if (companyScopedError) {
+        return { ok: false, message: companyScopedError };
+      }
 
-    setValidating(true);
-    setError(null);
-    try {
       let signingKeyPair:
         | {
             privateKey: CryptoKey;
@@ -381,24 +442,43 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       try {
         encryptionKeyPair = await generateEncryptionKeyPair();
       } catch (encryptionError) {
-        setError(
-          encryptionError instanceof Error
-            ? encryptionError.message
-            : 'Encryption support is required to continue.'
-        );
-        return;
+        return {
+          ok: false,
+          message:
+            encryptionError instanceof Error
+              ? encryptionError.message
+              : 'Encryption support is required to continue.',
+        };
+      }
+
+      try {
+        const verifyPayload = await publicApiClient.invoke('/auth/email/verify-code', {
+          email: normalizedEmail,
+          code,
+        });
+        writeCurrentOriginSessionCookies({
+          sessionId: typeof verifyPayload.sessionId === 'string' ? verifyPayload.sessionId : null,
+          csrfToken: typeof verifyPayload.csrfToken === 'string' ? verifyPayload.csrfToken : null,
+        });
+      } catch (verifyError) {
+        return {
+          ok: false,
+          message:
+            verifyError instanceof Error && verifyError.message.trim().length > 0
+              ? verifyError.message
+              : 'Invalid or expired verification code.',
+        };
       }
 
       const clientInstanceId = getRemoteSessionClientId();
       const { ok, payload } = await authenticateRemoteSurface({
         workspaceId,
         deviceId,
+        includeRemoteSessionToken: false,
         headers: deviceId
           ? { 'X-Aglit-Device-Label': resolvedCompanyName || `remote-device:${deviceId}` }
           : undefined,
         body: {
-          email: normalizedEmail,
-          code,
           clientInstanceId,
           signingPublicKey: signingKeyPair?.publicKeyBase64,
           signingKeyAlgorithm: signingKeyPair?.algorithm,
@@ -413,8 +493,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           payload && typeof payload.message === 'string'
             ? payload.message
             : 'Invalid or expired verification code.';
-        setError(message);
-        return;
+        return { ok: false, message };
       }
 
       if (signingKeyPair) {
@@ -443,18 +522,20 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
             { serverPublicKeyBase64: serverPublicKey }
           );
         } catch (storeError) {
-          setError(
-            storeError instanceof Error
-              ? storeError.message
-              : 'Unable to store encryption keys for this session.'
-          );
-          return;
+          return {
+            ok: false,
+            message:
+              storeError instanceof Error
+                ? storeError.message
+                : 'Unable to store encryption keys for this session.',
+          };
         }
 
         await applyRemoteSessionBootstrapPayload(payload, {
           logPrefix: '[CompanyEmailLoginDialog]',
         });
       }
+
       setRemoteUserEmail(normalizedEmail);
       applyRemoteResolvedContextPayload(payload);
       const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
@@ -481,8 +562,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       } else {
         clearActiveWorkspaceAccess();
       }
-      setVerificationCode('');
-      onSuccess({
+
+      const successPayload = {
         authenticated: payload?.authenticated === true,
         authenticatedEmail:
           typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail : undefined,
@@ -501,147 +582,42 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           ? payload.availableDevices
           : undefined,
         aglitAccess,
-      });
-    } catch (verifyError) {
-      setError(verifyError instanceof Error ? verifyError.message : 'Unable to verify code.');
-    } finally {
-      setValidating(false);
-    }
-  }, [
-    clearActiveWorkspaceAccess,
-    email,
-    onSuccess,
-    validateCompanyScopedEmail,
-    verificationCode,
-    deviceId,
-    workspaceId,
-    workspaceAccessHint,
-    resolvedCompanyName,
-  ]);
+      } satisfies CompanyEmailLoginSuccessPayload;
 
-  useEffect(() => {
-    if (isOpen) {
-      trackEvent('remote_chat_email_login_prompt_shown');
-    }
-  }, [isOpen, trackEvent]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setCodeSent(false);
-      setVerificationCode('');
-      setEmail('');
-      setError(null);
-    }
-  }, [isOpen]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!codeSent) {
-      void requestEmailCode(email);
-      return;
-    }
-    void verifyEmailCode();
-  };
+      return { ok: true, payload: successPayload };
+    },
+    [
+      clearActiveWorkspaceAccess,
+      deviceId,
+      resolvedCompanyName,
+      setActiveWorkspaceAccess,
+      validateCompanyScopedEmail,
+      workspaceId,
+    ]
+  );
 
   return (
-    <Dialog
+    <SharedCompanyEmailLoginDialog
       isOpen={isOpen}
-      onClose={() => {}}
-      title="Email Verification"
+      title="Login"
+      emailPromptText={emailPromptText}
+      emailPlaceholder={emailPlaceholder}
+      onRequestCode={requestEmailCode}
+      onVerifyCode={verifyEmailCode}
+      onSuccess={payload => {
+        onSuccess(payload as CompanyEmailLoginSuccessPayload | undefined);
+      }}
+      onDialogShown={() => {
+        trackEvent('remote_chat_email_login_prompt_shown');
+      }}
+      showHeader
       showCloseButton={false}
-      showHeaderIcon={false}
-      headerContent={
-        <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-800/80 px-4 py-4 sm:px-6 sm:py-5">
-          <div className="flex items-center gap-3">
-            {companyLogoSrc ? (
-              <span className="inline-flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl border border-slate-700/70 shadow-[0_8px_24px_rgba(15,23,42,0.35)]">
-                <img
-                  src={companyLogoSrc}
-                  alt={resolvedCompanyName || 'Company logo'}
-                  className="h-full w-full object-cover"
-                />
-              </span>
-            ) : null}
-            <div className="flex flex-col gap-1">
-              <h2 className="text-sm font-semibold leading-tight text-slate-50 sm:text-lg">
-                Email Verification
-              </h2>
-            </div>
-          </div>
-        </div>
-      }
-    >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {contextPanel ? <div className="space-y-3">{contextPanel}</div> : null}
-
-        <p className="text-sm text-blue-100/80 leading-relaxed">{emailPromptText}</p>
-
-        {error && (
-          <div className="bg-red-900/30 border border-red-700/50 rounded-lg p-3">
-            <div className="flex items-center gap-2 text-red-300">
-              <AlertTriangle size={16} />
-              <span className="text-sm font-medium">{error}</span>
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-3">
-          <div className="space-y-2">
-            <label className="block text-sm font-medium text-blue-200">Email</label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="email"
-                placeholder={emailPlaceholder}
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="min-w-0 flex-1 px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm"
-                autoFocus
-                disabled={validating || requestingCode}
-              />
-              <button
-                type="button"
-                onClick={() => void requestEmailCode(email)}
-                disabled={!email.trim() || validating || requestingCode}
-                className="inline-flex h-10 items-center justify-center rounded-lg border border-blue-500/40 bg-blue-500/15 px-4 text-sm font-semibold text-white transition hover:bg-blue-500/25 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {requestingCode ? 'Sending...' : codeSent ? 'Resend Code' : 'Send Code'}
-              </button>
-            </div>
-          </div>
-          {codeSent ? (
-            <OneTimeCodeField
-              inputId={verificationCodeInputId}
-              label="Verification Code"
-              value={verificationCode}
-              onChange={setVerificationCode}
-              resendLabel="Resend Code"
-              resendPendingLabel="Sending code..."
-              onResend={() => void requestEmailCode(email)}
-              resendDisabled={!email.trim() || validating || requestingCode}
-              resending={requestingCode}
-              disabled={validating}
-              placeholder="123456"
-              maxLength={6}
-              labelClassName="text-blue-200"
-              resendClassName="text-slate-200 hover:text-white"
-              inputClassName="border-slate-600/60 bg-slate-800/50 text-slate-100 focus:border-blue-500/50 focus:ring-blue-500/50"
-            />
-          ) : null}
-        </div>
-
-        {codeSent ? (
-          <div className="flex justify-end pt-4 border-t border-blue-400/20">
-            <button
-              type="submit"
-              disabled={!email.trim() || validating || !verificationCode.trim()}
-              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-            >
-              <span>{validating ? 'Verifying...' : 'Verify & Access'}</span>
-            </button>
-          </div>
-        ) : null}
-      </form>
-    </Dialog>
+      companyLogoSrc={companyLogoSrc}
+      companyName={resolvedCompanyName}
+      contextPanel={contextPanel}
+      className="w-full max-w-md"
+      contentClassName="px-4 py-4 sm:px-6 sm:py-6"
+      headerClassName="px-4 py-4 sm:px-6 sm:py-5"
+    />
   );
 });

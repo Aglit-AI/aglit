@@ -6,12 +6,7 @@
  */
 
 // Agent preview components
-export {
-  AgentPreviewTabs,
-  OverviewTab,
-  ToolsTab,
-  SecurityTab,
-} from './components/agent-preview';
+export { AgentPreviewTabs, OverviewTab, ToolsTab, SecurityTab } from './components/agent-preview';
 
 export type {
   AgentPreviewTabsProps,
@@ -31,6 +26,15 @@ export {
   SecuritySectionCard,
   StringListEditor,
 } from './components/security';
+
+export {
+  CompanyEmailLoginDialog,
+  type CompanyEmailLoginDialogProps,
+  type EmailLoginDialogRequestCodeResult,
+  type EmailLoginDialogVerifyCodeResult,
+} from './components/CompanyEmailLoginDialog';
+
+export { OneTimeCodeField } from './components/OneTimeCodeField';
 
 export type {
   BrowserSecurityCardProps,

@@ -29,9 +29,22 @@ export type EmailLoginEnv = {
   GOOGLE_CLIENT_SECRET: string;
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   ENVIRONMENT?: string;
 };
+
+export type EmailLoginSendOptions = {
+  refreshTokenOverride?: string | null;
+  fromAddressOverride?: string | null;
+};
+
+type EmailLoginDeliveryResult =
+  | { delivery: 'gmail' }
+  | { delivery: 'dev-fallback'; debugCode: string };
 
 export class EmailLoginError extends Error {
   status: number;
@@ -180,21 +193,28 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
   };
 };
 
-const sendEmailLoginCode = async (env: EmailLoginEnv, to: string, code: string): Promise<void> => {
-  const refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
+const sendEmailLoginCode = async (
+  env: EmailLoginEnv,
+  to: string,
+  code: string,
+  options: EmailLoginSendOptions = {}
+): Promise<EmailLoginDeliveryResult> => {
+  const clientId = env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim() || env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim() || env.GOOGLE_CLIENT_SECRET;
+  const refreshToken =
+    options.refreshTokenOverride?.trim() ||
+    env.GOOGLE_GMAIL_SEND_REFRESH_TOKEN?.trim() ||
+    env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
   if (!refreshToken) {
-    if ((env.ENVIRONMENT || '').trim().toLowerCase() !== 'production') {
-      console.warn('[email-login][dev] Generated local email login code', {
-        email: to,
-        code,
-      });
-      return;
-    }
     throw new Error('Google OAuth refresh token is not configured.');
   }
 
   const content = buildEmailLoginCodeContent(code);
-  const fromAddress = env.GOOGLE_OAUTH_FROM_EMAIL?.trim() || EMAIL_LOGIN_FROM;
+  const fromAddress =
+    options.fromAddressOverride?.trim() ||
+    env.GOOGLE_GMAIL_SEND_FROM_EMAIL?.trim() ||
+    env.GOOGLE_OAUTH_FROM_EMAIL?.trim() ||
+    EMAIL_LOGIN_FROM;
   const raw = buildMimeMessage({
     from: fromAddress,
     to,
@@ -204,8 +224,8 @@ const sendEmailLoginCode = async (env: EmailLoginEnv, to: string, code: string):
   });
 
   const tokenBody = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID,
-    client_secret: env.GOOGLE_CLIENT_SECRET,
+    client_id: clientId,
+    client_secret: clientSecret,
     refresh_token: refreshToken,
     grant_type: 'refresh_token',
   });
@@ -216,6 +236,7 @@ const sendEmailLoginCode = async (env: EmailLoginEnv, to: string, code: string):
     body: tokenBody.toString(),
   });
   if (!tokenResponse.ok) {
+    const tokenError = await tokenResponse.text().catch(() => '');
     throw new Error('Failed to refresh Gmail access token.');
   }
   const tokenPayload = (await tokenResponse.json()) as { access_token?: string };
@@ -240,6 +261,8 @@ const sendEmailLoginCode = async (env: EmailLoginEnv, to: string, code: string):
     const text = await sendResponse.text().catch(() => '');
     throw new Error(text || 'Failed to send email login code.');
   }
+
+  return { delivery: 'gmail' };
 };
 
 const getSigningSecret = (env: EmailLoginEnv): string => {
@@ -253,8 +276,15 @@ const getSigningSecret = (env: EmailLoginEnv): string => {
 export const requestEmailLoginChallengeCode = async (
   env: EmailLoginEnv,
   email: string,
-  clientIp: string
-): Promise<{ success: true; codeSent: true; expiresInSeconds: number }> => {
+  clientIp: string,
+  options: EmailLoginSendOptions = {}
+): Promise<{
+  success: true;
+  codeSent: true;
+  expiresInSeconds: number;
+  delivery: 'gmail' | 'dev-fallback';
+  debugCode?: string;
+}> => {
   const normalizedEmail = normalizeEmailAddress(email);
   if (!normalizedEmail) {
     throw new EmailLoginError(400, {
@@ -306,17 +336,20 @@ export const requestEmailLoginChallengeCode = async (
   });
 
   try {
-    await sendEmailLoginCode(env, normalizedEmail, code);
+    const deliveryResult = await sendEmailLoginCode(env, normalizedEmail, code, options);
+    return {
+      success: true,
+      codeSent: true,
+      expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
+      delivery: deliveryResult.delivery,
+      ...(deliveryResult.delivery === 'dev-fallback'
+        ? { debugCode: deliveryResult.debugCode }
+        : {}),
+    };
   } catch (error) {
     await env.USER_SESSIONS.delete(challengeKeyForEmail(normalizedEmail));
     throw error;
   }
-
-  return {
-    success: true,
-    codeSent: true,
-    expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
-  };
 };
 
 export const verifyEmailLoginChallengeCode = async (
