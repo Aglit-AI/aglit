@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Aglit AI | Let your computer work for you</title>
+    <title>Aglit AI | Real computers. Real intelligence. Real results.</title>
 
     <!-- Primary Meta Tags -->
     <meta
       name="description"
-      content="Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals, scoped permissions, and local-first control."
+      content="Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control."
     />
     <meta name="keywords" content="secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent" />
     <meta name="author" content="Aglit AI Inc." />
@@ -23,10 +23,10 @@
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://aglit.ai/" />
-    <meta property="og:title" content="Aglit AI | Let your computer work for you" />
+    <meta property="og:title" content="Aglit AI | Real computers. Real intelligence. Real results." />
     <meta
       property="og:description"
-      content="Let your computer work for you with Aglit AI and explicit approvals for secure computer automation."
+      content="Have your own AI worker do anything, anytime, anywhere with Aglit AI and explicit approvals for secure computer automation."
     />
     <meta property="og:image" content="https://aglit.ai/logo.png" />
     <meta property="og:image:alt" content="Aglit AI secure computer agent platform" />
@@ -38,10 +38,10 @@
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://aglit.ai/" />
-    <meta name="twitter:title" content="Aglit AI | Let your computer work for you" />
+    <meta name="twitter:title" content="Aglit AI | Real computers. Real intelligence. Real results." />
     <meta
       name="twitter:description"
-      content="Let your computer work for you with Aglit AI, including explicit approvals and scoped permissions."
+      content="Have your own AI worker do anything, anytime, anywhere with Aglit AI, including explicit approvals and scoped permissions."
     />
     <meta name="twitter:image" content="https://aglit.ai/logo.png" />
     <meta name="twitter:site" content="@aglitai" />
@@ -71,14 +71,14 @@
           "@type": "WebSite",
           "name": "Aglit AI",
           "url": "https://aglit.ai/",
-          "description": "Let your computer work for you with Aglit AI, a secure computer agent platform for browser, app, and terminal automation."
+          "description": "Have your own AI worker do anything, anytime, anywhere with Aglit AI for browser, app, and terminal automation."
         },
         {
           "@type": "SoftwareApplication",
           "name": "Aglit AI",
           "applicationCategory": "BusinessApplication",
           "operatingSystem": "macOS, Windows, Linux",
-          "description": "Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals and scoped permissions.",
+          "description": "Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals and scoped permissions.",
           "url": "https://aglit.ai/",
           "downloadUrl": "https://aglit.ai/",
           "publisher": {
@@ -94,9 +94,7 @@
       ]
     }
     </script>
-    <script src="/startup-bootstrap.js"></script>
     <script src="/oauth-callback-bridge.js?v=20260509a"></script>
-    <link rel="preload" href="/startup-triangle-overlay.svg" as="image" />
     <!-- Inline critical styles to prevent white flash before CSS loads -->
     <style>
       :root {
@@ -157,36 +155,40 @@
         overflow: hidden;
         text-align: center;
       }
-      .startup-screen .startup-content::before {
-        display: none;
+      .startup-screen .startup-video-shell {
+        position: absolute;
+        inset: clamp(140px, 24vw, 360px);
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        border-radius: clamp(22px, 3vw, 34px);
+        background: #06152a;
       }
-      .startup-screen .startup-content::after {
+      .startup-screen .startup-video-shell::after {
         content: '';
         position: absolute;
-        left: 50%;
-        top: 50%;
-        width: min(82vw, 1160px);
-        height: min(68vh, 640px);
-        transform: translate(-50%, -53%);
-        background: url('/startup-triangle-overlay.svg');
-        background-size: 100% 100%;
-        background-position: center;
-        background-repeat: no-repeat;
-        mask-image: radial-gradient(
-          ellipse 72% 56% at 50% 50%,
-          #000 56%,
-          rgba(0, 0, 0, 0.6) 70%,
-          transparent 90%
-        );
-        -webkit-mask-image: radial-gradient(
-          ellipse 72% 56% at 50% 50%,
-          #000 56%,
-          rgba(0, 0, 0, 0.6) 70%,
-          transparent 90%
-        );
-        image-rendering: auto;
-        opacity: 1;
+        inset: 0;
         pointer-events: none;
+      }
+      .startup-screen .startup-video-backdrop {
+        display: none;
+      }
+      .startup-screen .startup-video {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        opacity: 0.94;
+        object-fit: contain;
+        object-position: center center;
+        filter: none;
+        transform: none;
+      }
+      .startup-screen.startup-hidden .startup-video-shell {
+        opacity: 0;
+        transform: scale(1.015);
       }
       .startup-screen .startup-logo {
         display: none;
@@ -241,21 +243,6 @@
     </style>
   </head>
   <body>
-    <div id="initial-startup-screen" class="startup-screen">
-      <div class="startup-ambient"></div>
-      <div class="startup-content">
-        <div class="startup-logo">
-          <img src="/logo-icon.png" alt="Aglit AI logo" />
-        </div>
-        <div class="startup-progress">
-          <div class="bar"></div>
-        </div>
-        <p id="initial-startup-status">Starting Aglit AI...</p>
-        <p class="startup-definition">
-          <span class="term">aglit</span><span class="part">(n.)</span>a little agent that runs on your computer
-        </p>
-      </div>
-    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <!-- Google tag (gtag.js) is initialized via analytics.ts after user consent -->

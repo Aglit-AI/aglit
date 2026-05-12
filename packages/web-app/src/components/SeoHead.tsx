@@ -202,8 +202,8 @@ export function SeoHead({
   twitterCard = 'summary_large_image',
   twitterSite = '@aglitai',
   structuredData,
-  iconHref,
-  appleTouchIconHref,
+  iconHref = '/favicon.png',
+  appleTouchIconHref = '/favicon.png',
 }: SeoHeadProps): null {
   useEffect(() => {
     if (typeof document === 'undefined') {

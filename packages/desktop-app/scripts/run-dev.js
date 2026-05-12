@@ -221,16 +221,27 @@ env.AGLIT_DISABLE_DIST_CACHE = env.AGLIT_DISABLE_DIST_CACHE || '1';
 env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 // Local dev should not emit Cloudflare Web Analytics traffic by default.
 env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS || '1';
+env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
+  env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
+  `http://127.0.0.1:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}/api/models/v1`;
 
 const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') === '1';
 const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
 const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '1') !== '0';
 const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '1') !== '0';
 
-const commands = ['pnpm run dev:update-server', 'pnpm run dev:electron', 'pnpm run dev:web'];
+const commands = [
+  'node scripts/run-dev-service.js --label update-feed --port 5500 --host localhost -- pnpm run dev:update-server',
+  'pnpm run dev:electron',
+  'node scripts/run-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 -- pnpm run dev:web',
+];
 
 if (enableWebAppWatch) {
-  commands.splice(3, 0, 'pnpm --filter @aglit-ai/web-app run dev:app');
+  commands.splice(
+    3,
+    0,
+    'node scripts/run-dev-service.js --label web-app-vite --port 6173 --host 127.0.0.1 -- pnpm --filter @aglit-ai/web-app run dev:app'
+  );
 } else {
   console.log(
     '[run-dev] Authenticated web-app watcher disabled. Set AGLIT_DEV_WATCH_WEB_APP=1 to restore app.localhost HMR.'
@@ -258,7 +269,7 @@ if (enablePublicChatWatch) {
 }
 
 const pnpmExecPath = process.env.npm_execpath;
-let command = 'pnpm';
+let command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const strictDevOrchestration = String(process.env.AGLIT_DEV_STRICT_ORCHESTRATION || '0') === '1';
 let args = ['exec', 'concurrently', ...(strictDevOrchestration ? ['-k'] : []), ...commands];
 if (!strictDevOrchestration) {
@@ -268,10 +279,18 @@ if (!strictDevOrchestration) {
 }
 
 if (pnpmExecPath) {
-  command = process.execPath;
-  args = [pnpmExecPath, ...args];
-} else if (process.platform === 'win32') {
-  command = 'pnpm.cmd';
+  const normalizedExecPath = pnpmExecPath.toLowerCase();
+  const isNodeLauncher =
+    normalizedExecPath.endsWith('.js') ||
+    normalizedExecPath.endsWith('.cjs') ||
+    normalizedExecPath.endsWith('.mjs');
+
+  if (isNodeLauncher) {
+    command = process.execPath;
+    args = [pnpmExecPath, ...args];
+  } else {
+    command = pnpmExecPath;
+  }
 }
 
 const child = spawn(command, args, {

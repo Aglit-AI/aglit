@@ -593,9 +593,9 @@ const buildTitleMetaSuggestion = page => {
 
   if (pathname === '/') {
     return {
-      title: 'Aglit AI | Let your computer work for you',
+      title: 'Aglit AI | Real computers. Real intelligence. Real results.',
       description:
-        'Let your computer work for you with Aglit AI, a secure computer agent for browser, app, and terminal automation.',
+        'Have your own AI worker do anything, anytime, anywhere with Aglit AI for browser, app, and terminal automation.',
       reason: 'Homepage should keep the core tagline and clarify secure computer-agent intent.',
     };
   }
@@ -606,7 +606,7 @@ const buildTitleMetaSuggestion = page => {
     return {
       title: `${readable} | Aglit AI Blog`,
       description:
-        'Let your computer work for you with practical guidance on secure computer agents, approvals, and automation guardrails.',
+        'Get real results with practical guidance on secure computer agents, approvals, and automation guardrails.',
       reason: 'Blog page has impressions but low CTR; tighten title to query language and brand.',
     };
   }
@@ -615,7 +615,7 @@ const buildTitleMetaSuggestion = page => {
     return {
       title: 'Security for AI Computer Agents | Aglit AI',
       description:
-        'Let your computer work for you with approval-driven AI automation, scoped permissions, and auditable actions.',
+        'Get real results with approval-driven AI automation, scoped permissions, and auditable actions.',
       reason: 'Security page should map directly to buyer-intent search terms.',
     };
   }
@@ -624,7 +624,7 @@ const buildTitleMetaSuggestion = page => {
   return {
     title: `${readable} | Aglit AI`,
     description:
-      'Let your computer work for you with Aglit AI, a secure computer agent platform with explicit approvals and scoped access.',
+      'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals and scoped access.',
     reason: 'Default recommendation for low-CTR page with search visibility.',
   };
 };

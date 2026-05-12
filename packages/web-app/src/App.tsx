@@ -1,8 +1,6 @@
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
-import { isLocalAppHostname } from '@aglit-ai/types';
-
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
@@ -15,6 +13,7 @@ import {
   resolveSeoLocale,
   withLanguageQueryParam,
 } from './utils/seoLocalization';
+import { isLocalWebAppHost } from './config';
 
 const BlogIndexPage = lazy(() =>
   import('./pages/BlogIndexPage').then(module => ({ default: module.BlogIndexPage }))
@@ -40,7 +39,7 @@ const SubscriptionCancelledPage = lazy(() => import('./pages/SubscriptionCancell
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
 const HOME_DESCRIPTION =
-  'Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals, scoped permissions, and local-first control.';
+  'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
 const APP_CANONICAL_BASE_URL = 'https://app.aglit.ai';
@@ -172,10 +171,7 @@ const isAppHost = (): boolean => {
     return false;
   }
   const { hostname } = window.location;
-  if (hostname === 'app.aglit.ai' || hostname.startsWith('app.')) {
-    return true;
-  }
-  return isLocalAppHostname(hostname);
+  return isLocalWebAppHost(hostname);
 };
 
 function AnalyticsListener() {

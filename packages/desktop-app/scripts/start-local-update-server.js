@@ -56,8 +56,18 @@ const scheduleValidation = () => {
   }, 200);
 };
 
+let feedWatcher = null;
 try {
-  fs.watch(feedDir, { persistent: false }, scheduleValidation);
+  feedWatcher = fs.watch(feedDir, { persistent: false }, scheduleValidation);
+  feedWatcher.on('error', error => {
+    console.warn('⚠️ Feed directory watcher disabled:', error?.message || error);
+    try {
+      feedWatcher?.close();
+    } catch {
+      // ignore
+    }
+    feedWatcher = null;
+  });
 } catch (error) {
   console.warn('⚠️ Unable to watch feed directory for changes:', error);
 }

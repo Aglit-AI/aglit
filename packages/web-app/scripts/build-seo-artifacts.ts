@@ -35,9 +35,9 @@ const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '../dist');
 const indexHtmlPath = path.resolve(distDir, 'index.html');
 
-const HOME_TITLE = 'Aglit AI | Let your computer work for you';
+const HOME_TITLE = 'Aglit AI | Real computers. Real intelligence. Real results.';
 const HOME_DESCRIPTION =
-  'Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals, scoped permissions, and local-first control.';
+  'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.';
 const HOME_KEYWORDS =
   'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
@@ -502,9 +502,9 @@ const staticRoutes: SeoRoute[] = [
   },
   {
     routePath: '/blog',
-    title: 'Aglit AI Blog | Secure Computer Agent Insights',
+    title: 'Aglit AI Blog | Real Computer Automation',
     description:
-      'Read practical guides on secure computer agents, automation safety, and operating AI workflows with control.',
+      'Read practical guides on real computer automation, automation safety, and operating AI workflows with control.',
     canonicalUrl: BLOG_CANONICAL_BASE_URL,
     robots: DEFAULT_ROBOTS,
     ogImage: HOME_OG_IMAGE,

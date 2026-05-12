@@ -35,7 +35,7 @@ export type BlogTopicEntry = {
 export const BLOG_POSTS: BlogPostEntry[] = [
   {
     slug: 'secure-computer-agent-guide',
-    title: 'Secure Computer Agent Guide: How to Automate Without Losing Control',
+    title: 'Real Computer Automation Guide: How to Automate Without Losing Control',
     summary:
       'A practical guide to running computer agents safely with approvals, scoped permissions, and auditability.',
     description:
@@ -308,11 +308,11 @@ export const BLOG_POSTS_BY_SLUG = Object.fromEntries(
 export const BLOG_TOPICS: BlogTopicEntry[] = [
   {
     slug: 'secure-computer-agent',
-    title: 'Secure Computer Agent',
+    title: 'Real Computer Automation',
     summary:
-      'Foundational guides for selecting and deploying secure computer agents with clear approvals and scope controls.',
+      'Foundational guides for deploying real computer automation with clear approvals, scope controls, and auditability.',
     description:
-      'Explore secure computer agent best practices, platform comparisons, and rollout guidance for controlled automation.',
+      'Explore real computer automation best practices, platform comparisons, and rollout guidance for controlled automation.',
     keywords:
       'secure computer agent, OpenClaw alternative, AI computer agent security, approval-first automation',
     featuredSlugs: ['secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],

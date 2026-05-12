@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Aglit AI App | Secure Computer Agent Workspace</title>
+    <title>Aglit AI App | Real computers. Real intelligence. Real results.</title>
 
     <!-- App Meta Tags -->
     <meta
       name="description"
-      content="Use the Aglit AI app to run secure computer agents with controlled access, explicit approvals, and local-first workflow automation."
+      content="Have your own AI worker do anything, anytime, anywhere in the Aglit AI app with controlled access, explicit approvals, and local-first workflow automation."
     />
     <meta name="author" content="Aglit AI Inc." />
     <meta
@@ -27,10 +27,10 @@
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://app.aglit.ai/" />
-    <meta property="og:title" content="Aglit AI App | Secure Computer Agent Workspace" />
+    <meta property="og:title" content="Aglit AI App | Real computers. Real intelligence. Real results." />
     <meta
       property="og:description"
-      content="Run secure computer agents with explicit approvals and scoped permissions in the Aglit AI app."
+      content="Have your own AI worker do anything, anytime, anywhere in the Aglit AI app with explicit approvals and scoped permissions."
     />
     <meta property="og:image" content="https://aglit.ai/logo.png" />
     <meta property="og:image:alt" content="Aglit AI secure computer agent workspace" />
@@ -40,10 +40,10 @@
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://app.aglit.ai/" />
-    <meta name="twitter:title" content="Aglit AI App | Secure Computer Agent Workspace" />
+    <meta name="twitter:title" content="Aglit AI App | Real computers. Real intelligence. Real results." />
     <meta
       name="twitter:description"
-      content="Run secure computer agents with explicit approvals and scoped permissions in the Aglit AI app."
+      content="Have your own AI worker do anything, anytime, anywhere in the Aglit AI app with explicit approvals and scoped permissions."
     />
     <meta name="twitter:image" content="https://aglit.ai/logo.png" />
     <meta name="twitter:site" content="@aglitai" />
@@ -52,6 +52,7 @@
     <!-- Favicons -->
     <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="apple-touch-icon" href="./favicon.png" />
+    <link rel="preload" href="/aglit-splash-screen.mp4" as="video" type="video/mp4" />
     <link rel="canonical" href="https://app.aglit.ai/" />
     <script src="/startup-bootstrap.js"></script>
     <script src="/oauth-callback-bridge.js?v=20260509a"></script>
@@ -93,13 +94,7 @@
         pointer-events: none;
       }
       .startup-screen .startup-grid {
-        position: absolute;
-        inset: 0;
-        background-image:
-          linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
-          linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
-        background-size: 120px 120px;
-        opacity: 0.8;
+        display: none;
       }
       .startup-screen .startup-content {
         position: relative;
@@ -111,20 +106,40 @@
         text-align: center;
         padding: 2rem;
       }
-      .startup-screen .startup-logo {
-        width: 64px;
-        height: 64px;
-        border-radius: 16px;
-        background: linear-gradient(135deg, #3b82f6, #22d3ee);
-        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
+      .startup-screen .startup-video-shell {
+        position: absolute;
+        inset: clamp(140px, 24vw, 360px);
+        z-index: 1;
         display: flex;
         align-items: center;
         justify-content: center;
+        overflow: hidden;
+        border-radius: clamp(22px, 3vw, 34px);
+        background: #06152a;
       }
-      .startup-screen .startup-logo img {
-        width: 36px;
-        height: 36px;
-        filter: brightness(0) invert(1);
+      .startup-screen .startup-video-shell::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .startup-screen .startup-video-backdrop {
+        display: none;
+      }
+      .startup-screen .startup-video {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        opacity: 0.94;
+        object-fit: contain;
+        object-position: center center;
+        filter: none;
+        transform: none;
+      }
+      .startup-screen.startup-hidden .startup-video-shell {
+        opacity: 0;
+        transform: scale(1.015);
       }
       .startup-screen .startup-progress {
         width: 200px;
@@ -165,8 +180,13 @@
     <div id="initial-startup-screen" class="startup-screen">
       <div class="startup-grid"></div>
       <div class="startup-content">
-        <div class="startup-logo">
-          <img src="/logo-icon.png" alt="Aglit AI logo" />
+        <div class="startup-video-shell">
+          <video class="startup-video-backdrop" autoplay muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true">
+            <source src="/aglit-splash-screen.mp4" type="video/mp4" />
+          </video>
+          <video class="startup-video" autoplay muted playsinline preload="auto" disablepictureinpicture disableremoteplayback>
+            <source src="/aglit-splash-screen.mp4" type="video/mp4" />
+          </video>
         </div>
         <div class="startup-progress">
           <div class="bar"></div>

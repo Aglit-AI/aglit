@@ -32,7 +32,6 @@ import {
 // Import Cloudflare Workers types
 import type {
   AnalyticsEngineDataset,
-  ExecutionContext,
   KVNamespace,
   R2Bucket,
 } from '@cloudflare/workers-types';
@@ -40,7 +39,6 @@ import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
 } from './remote-access-api-worker';
-import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
@@ -63,6 +61,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
@@ -73,6 +73,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;
   GOOGLE_OAUTH_ACCESS_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   REMOTE_ACCESS_SERVER_PORT?: string;
   // APNs Push Notification secrets (APPLE_BUNDLE_ID is shared with Sign In)
@@ -126,20 +128,6 @@ const CORS_ALLOW_HEADERS = Array.from(
 const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie, X-Aglit-Encrypted';
 const CORS_MAX_AGE = '86400';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const APP_HOST_DEFAULT_VANITY_SUBDOMAIN = 'aglit';
-const APP_HOST_DEFAULT_WORKSPACE_ID =
-  (
-    (
-      generatedEnterpriseWorkspaces as {
-        workspaces?: Array<{ workspaceId?: string; vanitySubdomains?: string[] }>;
-      }
-    ).workspaces ?? []
-  ).find(
-    workspace =>
-      Array.isArray(workspace.vanitySubdomains) &&
-      workspace.vanitySubdomains.includes(APP_HOST_DEFAULT_VANITY_SUBDOMAIN)
-  )?.workspaceId ?? null;
-
 const DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
   '/favicon.png',
   '/logo-icon.png',
@@ -249,32 +237,6 @@ app.use('*', async (c, next) => {
     return next();
   }
   return fetch(new Request(proxyUrl.toString(), c.req.raw));
-});
-
-app.use('*', async (c, next) => {
-  const url = new URL(c.req.url);
-  if (url.hostname === 'app.aglit.ai' && (url.pathname === '/' || url.pathname === '')) {
-    const shouldPreserveAppShellRoute =
-      url.searchParams.get('login') === '1' ||
-      url.searchParams.has('provider') ||
-      url.searchParams.has('redirectTo');
-    if (shouldPreserveAppShellRoute) {
-      return next();
-    }
-    const rewrittenUrl = new URL(c.req.url);
-    rewrittenUrl.pathname = '/remote-access';
-    if (APP_HOST_DEFAULT_WORKSPACE_ID) {
-      rewrittenUrl.searchParams.set('workspaceId', APP_HOST_DEFAULT_WORKSPACE_ID);
-      rewrittenUrl.searchParams.set('surface', 'chat');
-      rewrittenUrl.searchParams.set('mode', 'chat');
-    }
-    return app.fetch(
-      new Request(rewrittenUrl.toString(), c.req.raw),
-      c.env,
-      (c as { executionCtx?: ExecutionContext }).executionCtx
-    );
-  }
-  return next();
 });
 
 app.use('*', async (c, next) => {

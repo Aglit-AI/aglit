@@ -14,7 +14,7 @@ declare global {
   }
 }
 
-const shouldShowStartupSplash = Boolean(window.__AGLIT_SHOW_STARTUP_SPLASH__);
+const shouldShowStartupSplash = false;
 const splashShownAt = performance.now();
 const MIN_STARTUP_SCREEN_MS = 0;
 

@@ -89,7 +89,7 @@ function resolveScenariosDir(): string | undefined {
   return fs.existsSync(dir) ? dir : undefined;
 }
 
-function readAgentStoreNamespaceId(): string {
+function readAgentStoreNamespaceId(): string | null {
   const explicit =
     process.env.AGENT_STORE_NAMESPACE_ID ||
     process.env.AGLIT_AGENT_STORE_NAMESPACE_ID ||
@@ -98,6 +98,12 @@ function readAgentStoreNamespaceId(): string {
 
   const wranglerPath = path.resolve(projectRoot, '../public-api/wrangler.toml');
   if (!fs.existsSync(wranglerPath)) {
+    if (IS_DEV) {
+      console.log(
+        '[default-workspace] Skipping AGENT_STORE upload in dev: wrangler.toml was not found.'
+      );
+      return null;
+    }
     throw new Error('AGENT_STORE namespace id not provided and wrangler.toml not found');
   }
   const toml = fs.readFileSync(wranglerPath, 'utf8');
@@ -105,6 +111,12 @@ function readAgentStoreNamespaceId(): string {
     /\[\[kv_namespaces\]\][\s\S]*?binding\s*=\s*"AGENT_STORE"[\s\S]*?id\s*=\s*"([^"]+)"/
   );
   if (!match) {
+    if (IS_DEV) {
+      console.log(
+        '[default-workspace] Skipping AGENT_STORE upload in dev: no AGENT_STORE binding was found in wrangler.toml.'
+      );
+      return null;
+    }
     throw new Error('Unable to find AGENT_STORE namespace id in wrangler.toml');
   }
   return match[1];
@@ -200,6 +212,10 @@ async function main() {
   const toolsDir = resolveToolsDir();
   const scenariosDir = resolveScenariosDir();
   const namespaceId = readAgentStoreNamespaceId();
+  if (!namespaceId) {
+    console.log('[default-workspace] Built defaults, skipping AGENT_STORE upload for local dev.');
+    return;
+  }
 
   const entries = Object.entries(DEFAULT_WORKSPACE_AGENTS);
   if (entries.length === 0) {

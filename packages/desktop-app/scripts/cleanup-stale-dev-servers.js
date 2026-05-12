@@ -174,6 +174,20 @@ const getCommandLine = pid => {
   return getCommandLineUnix(pid);
 };
 
+const isElectronDevProcess = commandLine => {
+  const normalized = normalizeCommandLine(commandLine).toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('/packages/desktop-app/scripts/run-dev-electron.js') ||
+    normalized.includes('/packages/desktop-app/scripts/launch-electron.js') ||
+    normalized.includes('/packages/desktop-app/dist-dev-electron/desktop-app/electron/main.js') ||
+    normalized.includes('/packages/desktop-app/.cache/dev-electron-dist/electron.app/contents/macos/electron') ||
+    normalized.includes('/library/application support/aglit ai (dev)/')
+  );
+};
+
 const isKnownDevProcess = commandLine => {
   const normalized = normalizeCommandLine(commandLine);
   if (!normalized) {
@@ -195,6 +209,7 @@ const isKnownDevProcess = commandLine => {
     normalized.includes('api/dev-server.ts') ||
     normalized.includes('run-dev-electron') ||
     normalized.includes('launch-electron') ||
+    isElectronDevProcess(normalized) ||
     normalized.includes('vite') ||
     normalized.includes('wrangler') ||
     normalized.includes('public-api') ||
@@ -300,11 +315,14 @@ const collectAncestorPids = rows => {
 const isDuplicateBackgroundWatcher = commandLine => {
   const normalized = normalizeCommandLine(commandLine);
   if (!normalized.includes(normalizeCommandLine(REPO_ROOT))) {
-    return false;
+    return isElectronDevProcess(normalized);
   }
   return (
     normalized.includes('node_modules/.bin/vite build --mode development --watch') ||
     normalized.includes('packages/desktop-app/scripts/run-dev.js') ||
+    normalized.includes('packages/desktop-app/scripts/run-dev-electron.js') ||
+    normalized.includes('packages/desktop-app/scripts/launch-electron.js') ||
+    normalized.includes('packages/desktop-app/dist-dev-electron/desktop-app/electron/main.js') ||
     normalized.includes('packages/public-api/infra/scripts/dev-local.js') ||
     normalized.includes('scripts/dev/dev-watch.js')
   );

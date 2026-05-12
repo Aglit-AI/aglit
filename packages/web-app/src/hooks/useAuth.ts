@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 import {
   getLocalOAuthCallbackOrigin,
-  isLocalAppHostname as isSharedLocalAppHostname,
   isLoopbackHostname,
 } from '@aglit-ai/types';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
@@ -11,6 +10,7 @@ import { clearAllSigningKeys } from '../utils/requestSigning';
 import { clearEncryptionKey } from '../utils/requestEncryption';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient } from '../lib/publicApiClient';
+import { isLocalWebAppHost } from '../config';
 
 interface User {
   id: string;
@@ -66,7 +66,7 @@ export const getAppProtocolScheme = (): string => {
   }
 
   const { hostname } = window.location;
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0'
+  return isLocalWebAppHost(hostname) || isLoopbackHostname(hostname)
     ? 'aglit-ai-dev'
     : 'aglit-ai';
 };
@@ -183,7 +183,7 @@ const resolveRedirectBase = (): string => {
 
   if (
     isLoopbackHostname(window.location.hostname) ||
-    isSharedLocalAppHostname(window.location.hostname)
+    isLocalWebAppHost(window.location.hostname)
   ) {
     return getLocalOAuthCallbackOrigin();
   }
@@ -212,8 +212,6 @@ type HostSessionPayload = {
   accessTokenExpiresAt?: string | null;
 };
 
-const isLocalAppHostname = (hostname: string): boolean => isSharedLocalAppHostname(hostname);
-
 export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   if (typeof window === 'undefined') {
     return;
@@ -221,9 +219,9 @@ export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
 
   const { hostname, protocol } = window.location;
   const isProdAppHost = hostname.endsWith('aglit.ai');
-  const isLocalAppHost = isLocalAppHostname(hostname);
-  const isLocalLoopbackHost = isLoopbackHostname(hostname);
-  if (!isProdAppHost && !isLocalAppHost && !isLocalLoopbackHost) {
+  const isLocalAppHost = isLocalWebAppHost(hostname);
+  const shouldSetCookies = isProdAppHost || isLocalAppHost;
+  if (!shouldSetCookies) {
     return;
   }
 
@@ -250,7 +248,7 @@ export const redirectToLogin = () => {
   }
 
   const { hostname, origin, pathname, search, hash } = window.location;
-  if (hostname === 'app.aglit.ai' || isLocalAppHostname(hostname)) {
+  if (isLocalWebAppHost(hostname)) {
     const currentUrl = new URL(`${pathname}${search}${hash}`, origin);
     const currentParams = currentUrl.searchParams;
     if (currentParams.get('login') === '1') {
@@ -263,7 +261,7 @@ export const redirectToLogin = () => {
     return;
   }
 
-  if (isLoopbackHostname(hostname)) {
+  if (isLoopbackHostname(hostname) && !isLocalWebAppHost(hostname)) {
     if (pathname === '/') {
       return;
     }

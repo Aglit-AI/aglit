@@ -16,8 +16,13 @@ const chatBaseEnv =
  * In production, use app.aglit.ai absolute URLs.
  */
 /** Check if the hostname is a local development address */
-const isLocalDevHost = (hostname: string): boolean =>
-  isLoopbackHostname(hostname) || isLocalAppHostname(hostname);
+export const isLocalWebDevHost = (hostname: string): boolean =>
+  isLoopbackHostname(hostname) ||
+  isLocalAppHostname(hostname) ||
+  hostname.trim().toLowerCase().endsWith('.localhost');
+
+export const isLocalWebAppHost = (hostname: string): boolean =>
+  hostname === 'app.aglit.ai' || hostname.startsWith('app.') || isLocalWebDevHost(hostname);
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
@@ -27,7 +32,7 @@ const isVanityWorkspaceHost = (hostname: string): boolean => {
 const getDefaultApiBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     const { hostname } = window.location;
-    if (isLocalDevHost(hostname)) {
+    if (isLocalWebDevHost(hostname)) {
       // Use relative URL - Vite proxy will forward to localhost:8787
       return '/api';
     }
@@ -42,7 +47,7 @@ const getDefaultApiBaseUrl = (): string => {
 const getDefaultChatBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     const { hostname } = window.location;
-    if (isLocalDevHost(hostname)) {
+    if (isLocalWebDevHost(hostname)) {
       // Use empty string for relative URLs - Vite proxy will forward
       return '';
     }

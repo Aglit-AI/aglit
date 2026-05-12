@@ -16,8 +16,9 @@ export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-49218}"
 export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
 export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
 export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
+export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-49280}"
 export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
-export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
+export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-1}"
 export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-0}"
 export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-1}"
 export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-1}"
@@ -73,20 +74,21 @@ mkdir -p "$LOG_DIR"
 # Run manually if needed: pnpm --filter @aglit-ai/default-workspace run dev
 # Run manually if needed: pnpm --filter @aglit-ai/sdk run dev
 
-# Build SDK XPC binaries for local IPC stability (in parallel for faster startup)
-echo "🔧 Building SDK XPC binaries (parallel)..."
+# Build native helpers only when needed so stale build cache issues do not block all panes.
+echo "🔧 Ensuring native desktop helpers are available..."
 
 # Track build failures
 BUILD_FAILED=0
 
-# Start all Swift builds in parallel
-(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-broker" && swift build -c release >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) &
+# Start all helper builds in parallel through the desktop package scripts so they can skip
+# rebuilds when the existing binaries are still valid.
+(cd "$PROJECT_ROOT" && pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-broker -- --dev >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) &
 XPC_BROKER_PID=$!
 
-(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-client" && swift build -c release >/tmp/aglit-sdk-xpc-client-build.log 2>&1) &
+(cd "$PROJECT_ROOT" && pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-client -- --dev >/tmp/aglit-sdk-xpc-client-build.log 2>&1) &
 XPC_CLIENT_PID=$!
 
-(cd "$PROJECT_ROOT/packages/desktop-app/native/screen-capture-helper" && swift build >/tmp/aglit-screen-capture-helper-build.log 2>&1) &
+(cd "$PROJECT_ROOT" && pnpm --filter @aglit-ai/desktop-app run build:screen-capture-helper -- --dev >/tmp/aglit-screen-capture-helper-build.log 2>&1) &
 SCREEN_CAPTURE_PID=$!
 
 # Wait for all builds and check for failures
@@ -125,6 +127,8 @@ pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/model-proxy-service" 2>/dev/null || true
+pkill -9 -f "packages/model-proxy-service" 2>/dev/null || true
 pkill -9 -f "default-workspace.*watch" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/default-workspace" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
@@ -135,6 +139,7 @@ kill_listening_port 49217
 kill_listening_port 49218
 kill_listening_port 49219
 kill_listening_port 49221
+kill_listening_port 49280
 
 # Clear old logs
 > "$LOG_DIR/dev-desktop.log"
@@ -198,10 +203,10 @@ fi
 # Pane 0 (top-left): Desktop (Electron + API + UI)
 tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && pnpm --filter @aglit-ai/desktop-app run dev" C-m
 
-# Pane 1 (top-right): Public API
-tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API ===' && pnpm --filter @aglit-ai/public-api run dev" C-m
+# Pane 1 (top-right): Public API + Model Proxy
+tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m
 
-# Pane 2 (bottom-left): Web App (opt-in; disabled by default to reduce local memory pressure)
+# Pane 2 (bottom-left): Web App
 if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
   tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
 else

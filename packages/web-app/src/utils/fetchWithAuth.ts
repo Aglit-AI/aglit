@@ -12,9 +12,8 @@
  * but needs to complete 2FA/encryption setup. These are identified by specific error codes.
  */
 
-import { isLocalAppHostname } from '@aglit-ai/types';
-
 import { redirectToLogin } from '../hooks/useAuth';
+import { isLocalWebAppHost } from '../config';
 
 /**
  * Error codes that indicate the user is authenticated but needs to complete device setup.
@@ -88,10 +87,7 @@ const shouldAutoRedirectOn401 = (): boolean => {
   }
 
   const { hostname } = window.location;
-  const isProdAppHost = hostname === 'app.aglit.ai' || hostname.startsWith('app.');
-  const isLocalAppHost = isLocalAppHostname(hostname);
-
-  return isProdAppHost || isLocalAppHost;
+  return isLocalWebAppHost(hostname);
 };
 
 /**

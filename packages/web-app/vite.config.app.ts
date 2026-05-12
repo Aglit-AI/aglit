@@ -9,6 +9,7 @@ import { LOCAL_APP_HOSTNAME, LOCAL_APP_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const micromarkUtilSymbolShim = resolve(__dirname, './src/shims/micromark-util-symbol.js');
 const localPublicApiTarget =
   process.env.PUBLIC_API_URL ||
   process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
@@ -37,6 +38,25 @@ const withDevRemoteHtmlProxyFix = (options: ProxyOptions): ProxyOptions => ({
   },
 });
 
+function micromarkUtilSymbolAlias(): Plugin {
+  return {
+    name: 'micromark-util-symbol-compat-alias',
+    enforce: 'pre',
+    resolveId(source) {
+      const specifier = source.split('?')[0];
+
+      if (
+        specifier === 'micromark-util-symbol' ||
+        specifier.startsWith('micromark-util-symbol/')
+      ) {
+        return micromarkUtilSymbolShim;
+      }
+
+      return null;
+    },
+  };
+}
+
 function appHtmlPlugin(): Plugin {
   return {
     name: 'app-html-fallback',
@@ -48,6 +68,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/@') ||
           url.startsWith('/node_modules') ||
           url.startsWith('/api') ||
+          url.startsWith('/auth') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
           url.startsWith('/remote-access/api') ||
@@ -113,6 +134,7 @@ function appHtmlPlugin(): Plugin {
 export default defineConfig(({ mode }) => ({
   plugins: [
     appHtmlPlugin(),
+    micromarkUtilSymbolAlias(),
     react({
       jsxRuntime: 'automatic',
       // Ensure production JSX runtime in production builds
@@ -237,19 +259,29 @@ export default defineConfig(({ mode }) => ({
   },
   resolve: {
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
-    alias: {
-      'micromark-util-symbol$': resolve(
-        __dirname,
-        '../../node_modules/micromark-util-symbol/lib/default.js'
-      ),
-      '@': '/src',
-      '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
-      '@aglit-ai/types/generated/public-api-types': resolve(
-        __dirname,
-        '../types/src/generated/public-api-types.ts'
-      ),
-      '@aglit-ai/public-api-client': resolve(__dirname, '../public-api-client/src/index.ts'),
-    },
+    dedupe: ['micromark-util-symbol', 'micromark-util-character', 'micromark-factory-title'],
+    alias: [
+      {
+        find: /^micromark-factory-title$/,
+        replacement: resolve(__dirname, '../../node_modules/micromark-factory-title/dev/index.js'),
+      },
+      {
+        find: '@',
+        replacement: '/src',
+      },
+      {
+        find: '@aglit-ai/types',
+        replacement: resolve(__dirname, '../types/src/index.ts'),
+      },
+      {
+        find: '@aglit-ai/types/generated/public-api-types',
+        replacement: resolve(__dirname, '../types/src/generated/public-api-types.ts'),
+      },
+      {
+        find: '@aglit-ai/public-api-client',
+        replacement: resolve(__dirname, '../public-api-client/src/index.ts'),
+      },
+    ],
   },
   define: {
     // Ensure React production mode - critical for removing debug info
@@ -279,6 +311,7 @@ export default defineConfig(({ mode }) => ({
     exclude: [
       '@aglit-ai/types',
       '@aglit-ai/public-api-client',
+      'micromark-util-character',
       'micromark-factory-title',
       'micromark-util-symbol',
     ],
