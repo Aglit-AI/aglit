@@ -1681,6 +1681,25 @@ function AppContent(): React.JSX.Element {
     desktopBodyFontFamily: DESKTOP_BODY_FONT_FAMILY,
     desktopChatTitleFontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
   });
+  const chatLandingBackgroundGradientColors = useMemo<readonly [string, string, string] | null>(() => {
+    const theme = chatLandingWorkspaceTheme;
+    if (!theme) {
+      return null;
+    }
+    if (Array.isArray(theme.buttonGradient) && theme.buttonGradient.length >= 3) {
+      return [theme.buttonGradient[0]!, theme.buttonGradient[1]!, theme.buttonGradient[2]!];
+    }
+    if (Array.isArray(theme.accentGradient) && theme.accentGradient.length >= 3) {
+      return [theme.accentGradient[0]!, theme.accentGradient[1]!, theme.accentGradient[2]!];
+    }
+    if (theme.accentPreset === 'ocean-mint') {
+      return ['#0f766e', '#0891b2', '#14b8a6'];
+    }
+    if (theme.accentPreset === 'sunrise') {
+      return ['#ea580c', '#f43f5e', '#f59e0b'];
+    }
+    return null;
+  }, [chatLandingWorkspaceTheme]);
   const { displayedAgents, homeTasks, scopedHomeWidgets, chatLandingSortedTasks } =
     useHomeResourcesScope({
       availableHomeReferences,
@@ -2449,7 +2468,7 @@ function AppContent(): React.JSX.Element {
           backgroundMediaType={chatLandingPageBackgroundMediaType}
           backgroundVideoUri={chatLandingPageBackgroundVideoUri}
           backgroundLoading={chatLandingPageBackgroundLoading}
-          themeGradientColors={chatLandingThemeStyles.gradientColors}
+          themeGradientColors={chatLandingBackgroundGradientColors}
           activeBackgroundDetails={chatLandingActiveBackgroundDetails}
           windowWidth={windowWidth}
           windowHeight={windowHeight}
