@@ -1264,6 +1264,36 @@ function startLocalSubdomainHostProxy() {
         headers: upstreamHeaders,
       },
       upstreamResponse => {
+        const shouldLogViteAssetResponse =
+          typeof req.url === 'string' &&
+          (req.url.startsWith('/remote-access/src/') ||
+            req.url.startsWith('/remote-access/@vite') ||
+            req.url.startsWith('/@vite-plugin-checker-runtime') ||
+            req.url.startsWith('/@react-refresh') ||
+            req.url.startsWith('/@vite/') ||
+            req.url.startsWith('/src/') ||
+            req.url.startsWith('/node_modules/') ||
+            req.url.startsWith('/remote-access/node_modules') ||
+            req.url.startsWith('/@fs') ||
+            req.url.startsWith('/remote-access/@fs'));
+        if (shouldLogViteAssetResponse) {
+          const contentTypeHeader =
+            upstreamResponse.headers['content-type'] ||
+            upstreamResponse.headers['Content-Type'] ||
+            null;
+          const normalizedContentType = Array.isArray(contentTypeHeader)
+            ? contentTypeHeader.join(', ')
+            : contentTypeHeader;
+          const normalizedContentTypeValue =
+            typeof normalizedContentType === 'string'
+              ? normalizedContentType.toLowerCase()
+              : String(normalizedContentType || '');
+          const looksLikeHtml = normalizedContentTypeValue.includes('text/html');
+          const color = looksLikeHtml ? YELLOW : CYAN;
+          console.log(
+            `${color}[subdomain-host-proxy]${RESET} vite asset response ${req.url} <- http://${upstreamTarget.host}:${upstreamTarget.port}${upstreamPath} status=${upstreamResponse.statusCode || 0} content-type=${normalizedContentType || 'unknown'}`
+          );
+        }
         res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
         upstreamResponse.pipe(res);
       }
