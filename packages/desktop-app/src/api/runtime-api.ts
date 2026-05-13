@@ -2301,8 +2301,7 @@ export class RuntimeAPI {
     const path = withScopedRemoteWorkspaceContext(
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
-      }),
-      { includeWorkspaceId: false }
+      })
     );
     return makeRequest<{ success: boolean }>(
       this.context,
@@ -2331,8 +2330,7 @@ export class RuntimeAPI {
     const path = withScopedRemoteWorkspaceContext(
       this.getRoutePath(RuntimeApiEndpoint.REJECT_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
-      }),
-      { includeWorkspaceId: false }
+      })
     );
     return makeRequest<{ success: boolean }>(
       this.context,
@@ -2358,10 +2356,7 @@ export class RuntimeAPI {
     }
 
     const path = withScopedRemoteWorkspaceContext(
-      this.getRoutePath(RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC),
-      {
-        includeWorkspaceId: false,
-      }
+      this.getRoutePath(RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC)
     );
     return makeRequest<{ success: boolean }>(
       this.context,

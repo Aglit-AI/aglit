@@ -56,14 +56,6 @@ const normalizePhraseList = (value: unknown): string[] => {
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
 };
 
-const toComparisonToken = (value?: string | null): string =>
-  (value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
 const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
     return [];
@@ -679,6 +671,14 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     () => lastLoadedWorkspaceReferencesCache !== null
   );
   const shouldUseBootstrapOnlyReferences = shouldUseBootstrapOnlyWorkspaceReferences();
+  const scopeFilters = useMemo(
+    () => buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess),
+    [
+      effectiveActiveAccess?.companyId,
+      effectiveActiveAccess?.organizationId,
+      effectiveActiveAccess?.teamId,
+    ]
+  );
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
@@ -696,12 +696,13 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       );
     }
     const applyDirectRemoteFetch = shouldUseDirectRemoteReferenceFetch();
-    const remoteReferences = await loadDirectRemoteReferences();
+    const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
     if (applyDirectRemoteFetch) {
       return dedupeReferencesByIdForSourceMode(remoteReferences ?? [], sourceMode);
     }
     const searchParams = new URLSearchParams();
     searchParams.set('includeInternal', '1');
+    appendScopeFilterSearchParams(searchParams, scopeFilters);
     const normalized = normalizeReferences(
       (
         await typedApi.call<AglitReferencesResponse>({
@@ -714,7 +715,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     );
 
     return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
-  }, [effectiveActiveAccess, shouldUseBootstrapOnlyReferences, sourceMode]);
+  }, [effectiveActiveAccess, scopeFilters, shouldUseBootstrapOnlyReferences, sourceMode]);
 
   const refreshWorkspaces = useCallback(async () => {
     if (shouldUseBootstrapOnlyReferences) {
@@ -744,7 +745,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       }
       const applyDirectRemoteFetch = shouldUseDirectRemoteReferenceFetch();
       if (applyDirectRemoteFetch) {
-        const synced = await syncDirectRemoteReferences();
+        const synced = await syncDirectRemoteReferences(scopeFilters);
         if (!synced) {
           throw new Error('Failed to sync remote workspaces.');
         }
@@ -817,6 +818,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     loadReferences,
     queryClient,
     refreshAgents,
+    scopeFilters,
     shouldUseBootstrapOnlyReferences,
   ]);
 
