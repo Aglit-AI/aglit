@@ -90,6 +90,30 @@ type UseChatOverlayStateProps = {
   logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
 };
 
+const isLoopbackHostname = (hostname: string | null | undefined) => {
+  const normalized = String(hostname || '')
+    .trim()
+    .toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '[::1]'
+  );
+};
+
+const isLocalDevRemoteChatUrl = (value: string | null | undefined) => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return isLoopbackHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+};
+
 const buildChatTargetCacheKey = (
   target: ActiveChatTarget | null,
   deviceId: string | null
@@ -188,7 +212,32 @@ export function useChatOverlayState({
   const effectiveChatHtmlDeviceId = chatHtmlDeviceId ?? cachedPrefetchedHtmlEntry?.deviceId ?? null;
   const effectiveChatHtmlBaseUrl = cachedPrefetchedHtmlEntry?.baseUrl ?? null;
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
-  const shouldPreferPrefetchedHtml = Platform.OS !== 'web' && Boolean(activeChat);
+  const directChatUri = useMemo(
+    () =>
+      renderedChatTarget
+        ? buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
+            sessionId: renderedChatTarget.sessionId,
+            workspaceId: renderedChatTarget.workspaceId,
+            context: renderedChatTarget.context,
+            examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
+            mode: renderedChatTarget.mode ?? undefined,
+            deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
+          })
+        : null,
+    [
+      activeRemoteDeviceId,
+      renderedChatTarget?.agentId,
+      renderedChatTarget?.context,
+      renderedChatTarget?.examplePhraseFilter,
+      renderedChatTarget?.mode,
+      renderedChatTarget?.sessionId,
+      renderedChatTarget?.workspaceId,
+    ]
+  );
+  const shouldPreferPrefetchedHtml =
+    Platform.OS !== 'web' &&
+    Boolean(activeChat) &&
+    !isLocalDevRemoteChatUrl(effectiveChatHtmlBaseUrl ?? directChatUri);
 
   useEffect(() => {
     if (!renderedChatTarget) {
@@ -196,14 +245,6 @@ export function useChatOverlayState({
     }
     const usingPrefetchedHtml =
       Platform.OS !== 'web' && hasPrefetchedHtml && shouldPreferPrefetchedHtml;
-    const fallbackUri = buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
-      sessionId: renderedChatTarget.sessionId,
-      workspaceId: renderedChatTarget.workspaceId,
-      context: renderedChatTarget.context,
-      examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
-      mode: renderedChatTarget.mode ?? undefined,
-      deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
-    });
     console.log('[chatOverlay] source resolved', {
       targetKey: renderedChatTargetKey,
       sessionId: renderedChatSessionId,
@@ -212,10 +253,10 @@ export function useChatOverlayState({
       prefetchedHtmlSessionId: effectiveChatHtmlSessionId,
       prefetchedHtmlDeviceId: effectiveChatHtmlDeviceId,
       prefetchedHtmlBaseUrl: effectiveChatHtmlBaseUrl,
-      fallbackUri,
+      directChatUri,
     });
   }, [
-    activeRemoteDeviceId,
+    directChatUri,
     effectiveChatHtmlBaseUrl,
     effectiveChatHtmlDeviceId,
     effectiveChatHtmlSessionId,
@@ -236,42 +277,19 @@ export function useChatOverlayState({
     }
 
     if (Platform.OS !== 'web' && hasPrefetchedHtml && shouldPreferPrefetchedHtml) {
-      const prefetchedBaseUrl =
-        effectiveChatHtmlBaseUrl ??
-        buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
-          sessionId: renderedChatTarget.sessionId,
-          workspaceId: renderedChatTarget.workspaceId,
-          context: renderedChatTarget.context,
-          examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
-          mode: renderedChatTarget.mode ?? undefined,
-          deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
-        });
+      const prefetchedBaseUrl = effectiveChatHtmlBaseUrl ?? directChatUri;
       return {
         html: effectiveChatHtmlContent as string,
         baseUrl: prefetchedBaseUrl,
       };
     }
 
-    const uri = buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
-      sessionId: renderedChatTarget.sessionId,
-      workspaceId: renderedChatTarget.workspaceId,
-      context: renderedChatTarget.context,
-      examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
-      mode: renderedChatTarget.mode ?? undefined,
-      deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
-    });
+    const uri = directChatUri;
     const authHeaders = buildAuthHeaders();
     return Object.keys(authHeaders).length > 0 ? { uri, headers: authHeaders } : { uri };
   }, [
-    renderedChatTarget?.agentId,
-    renderedChatTarget?.context,
-    renderedChatTarget?.examplePhraseFilter,
-    renderedChatTarget?.mode,
-    renderedChatTarget?.workspaceId,
-    renderedChatTarget?.sessionId,
     hasSession,
     accessTokenVersion,
-    activeRemoteDeviceId,
     cachedPrefetchedHtmlEntry,
     chatHtmlContent,
     chatHtmlDeviceId,
@@ -282,6 +300,7 @@ export function useChatOverlayState({
     effectiveChatHtmlDeviceId,
     effectiveChatHtmlSessionId,
     buildAuthHeaders,
+    directChatUri,
     hasPrefetchedHtml,
     renderedChatTargetKey,
     renderedChatSessionId,
