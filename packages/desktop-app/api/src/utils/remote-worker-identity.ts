@@ -110,18 +110,7 @@ function stripQuery(path: string): string {
 }
 
 function isSignedPathAllowed(actualPath: string, signedPath: string | null): boolean {
-  if (!signedPath || signedPath === actualPath) {
-    return true;
-  }
-
-  const actualPathname = stripQuery(actualPath);
-  const signedPathname = stripQuery(signedPath);
-  if (!signedPathname.startsWith('/remote-access/api/')) {
-    return false;
-  }
-
-  const signedWithoutRemoteApiPrefix = signedPathname.slice('/remote-access/api'.length) || '/';
-  return signedWithoutRemoteApiPrefix === actualPathname;
+  return !signedPath || signedPath === actualPath;
 }
 
 function normalizeBase64Der(keyMaterial: string): Buffer {
@@ -483,8 +472,7 @@ export function verifyRemoteWorkerEmailIdentity(
     return {
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_INVALID',
-      message:
-        error instanceof Error ? error.message : 'Worker email identity verification failed',
+      message: error instanceof Error ? error.message : 'Worker email identity verification failed',
     };
   }
 

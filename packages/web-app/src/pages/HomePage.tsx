@@ -15,7 +15,6 @@ import {
 import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   buildRemoteBrowserRoutePath,
-  buildWorkspacePackageReferencesPath,
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
 } from '@aglit-ai/types';
@@ -47,6 +46,7 @@ import { useStartupSplash } from '../hooks/useStartupSplash';
 import { type TranslationKey, useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import { trackEvent } from '../utils/analytics';
+import { fetchWithAuth } from '../utils/fetchWithAuth';
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
@@ -162,6 +162,7 @@ type EffectiveAglitsPayload = {
     slug?: string;
     source?: string;
     displayName?: string;
+    companyLogoUrl?: string;
     metadata?: Record<string, unknown>;
   }>;
   deviceId?: string;
@@ -182,6 +183,7 @@ type RemoteWorkspaceReferencesPayload = {
     metadata?: Record<string, unknown>;
     companyId?: string;
     companyName?: string;
+    companyLogoUrl?: string;
     organizationId?: string;
     organizationName?: string;
     teamId?: string;
@@ -379,7 +381,7 @@ const loadRemoteWorkspaceReferences = async (
     typeof window !== 'undefined' && isAuthenticatedWebAppHost(window.location.hostname)
       ? window.location.origin
       : getPreferredDemoOrigin();
-  const url = new URL(buildWorkspacePackageReferencesPath({}), lookupOrigin);
+  const url = new URL('/workspaces', lookupOrigin);
   url.searchParams.set('deviceId', normalizedDeviceId);
   url.searchParams.set('includeInternal', '1');
   const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
@@ -391,7 +393,7 @@ const loadRemoteWorkspaceReferences = async (
     Accept: 'application/json',
   };
 
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithAuth(url.toString(), {
     method: 'GET',
     headers,
     credentials: 'include',
@@ -723,7 +725,7 @@ function MarketingHomePage() {
     }
     const rawLogoUrl = vanityWorkspaceBootstrap?.companyLogoUrl?.trim();
     if (!rawLogoUrl) {
-      return `${window.location.origin}/api/workspace-branding/logo`;
+      return null;
     }
     if (/^https?:\/\//i.test(rawLogoUrl)) {
       return rawLogoUrl;
@@ -731,7 +733,7 @@ function MarketingHomePage() {
     if (rawLogoUrl.startsWith('/')) {
       return `${window.location.origin}${rawLogoUrl}`;
     }
-    return rawLogoUrl;
+    return null;
   }, [vanityWorkspaceBootstrap]);
   const vanityWorkspaceEmailDomainHint = useMemo(() => {
     const allowedPatterns = Array.isArray(

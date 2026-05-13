@@ -1022,11 +1022,8 @@ export const Sidebar = memo(function Sidebar({
     if (item.key === 'new-chat' || item.key === 'home') {
       return true;
     }
-    if (remoteNavEnabled) {
-      return item.key === 'computer' || item.key === 'terminal';
-    }
     if (item.key === 'computer' || item.key === 'terminal') {
-      return false;
+      return remoteNavEnabled;
     }
     if (item.key === 'aglits') {
       return canAccessWorkspacePage;

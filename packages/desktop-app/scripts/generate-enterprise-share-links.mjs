@@ -32,7 +32,7 @@ const outputPath =
     `enterprise-share-links-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`
   );
 const apiKeyNamePrefix = readFlagValue('--name-prefix') ?? 'Share link';
-const packageResourcesPath = readFlagValue('--package-resources');
+const packageResourcesPath = readFlagValue('--workspaces');
 const includeInternal = hasFlag('--include-aglit');
 const requestedHosts = new Set(
   (readFlagValue('--hosts') ?? '')
@@ -68,7 +68,7 @@ if (selectedReferences.length === 0) {
 
 const createApiKey = async reference => {
   const response = await fetch(
-    `${baseUrl.replace(/\/$/, '')}/system/package-resources/references/${encodeURIComponent(
+    `${baseUrl.replace(/\/$/, '')}/workspaces/${encodeURIComponent(
       reference.workspaceId
     )}/api-keys`,
     {

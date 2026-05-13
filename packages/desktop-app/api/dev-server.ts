@@ -174,7 +174,7 @@ const ROUTER_FILE_TO_PATHS: Record<string, string[]> = {
   'terminal-sessions-router.ts': ['/terminal/sessions'],
   'gemini-router.ts': ['/gemini'],
   'performance-metrics-router.ts': ['/performance'],
-  'workspaces-router.ts': ['/system/package-resources', '/workspaces'],
+  'workspaces-router.ts': ['/workspaces'],
 };
 
 // Health endpoint that responds immediately (before full app loads)

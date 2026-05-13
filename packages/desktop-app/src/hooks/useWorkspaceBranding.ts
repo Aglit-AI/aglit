@@ -7,7 +7,7 @@ import {
   isRemoteAccessAuthReady,
   isRemoteChatPagePath,
   isRemoteAccessPagePath,
-  resolveWorkspaceBrandingUrl,
+  resolveWorkspaceIconUrl,
 } from '@/config/api';
 import { buildWorkspaceReferenceAssetPath } from '@aglit-ai/types';
 
@@ -82,16 +82,8 @@ const resolveWorkspaceBrandingAssetUrl = (
 
 const resolveWorkspaceCompanyLogoUrl = (workspace: WorkspaceBrandingSource): string | undefined => {
   const workspaceId = getWorkspaceReferenceId(workspace);
-  const logoValue = workspace.companyLogoUrl?.trim();
-  if (!workspaceId || !logoValue) {
+  if (!workspaceId) {
     return undefined;
-  }
-
-  if (/^https?:\/\//i.test(logoValue)) {
-    return logoValue;
-  }
-  if (logoValue.startsWith('/')) {
-    return resolveWorkspaceBrandingUrl(logoValue, workspaceId);
   }
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
   if (
@@ -101,7 +93,7 @@ const resolveWorkspaceCompanyLogoUrl = (workspace: WorkspaceBrandingSource): str
   ) {
     return undefined;
   }
-  return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', workspaceId);
+  return resolveWorkspaceIconUrl(workspaceId, workspace.companyLogoUrl) ?? undefined;
 };
 
 const lookupKnownWorkspacePalette = (

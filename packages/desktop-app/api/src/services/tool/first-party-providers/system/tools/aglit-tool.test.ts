@@ -22,7 +22,7 @@ describe('AglitTool', () => {
     expect(result.content?.[0]?.text).toContain('action is required');
   });
 
-  it('calls package-resources list endpoint for list_references', async () => {
+  it('calls workspaces list endpoint for list_references', async () => {
     callLocalSdkIpcMock.mockResolvedValue({ success: true, references: [] });
 
     const tool = new AglitTool();
@@ -32,7 +32,7 @@ describe('AglitTool', () => {
     expect(callLocalSdkIpcMock).toHaveBeenCalledTimes(1);
     expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
       method: 'GET',
-      path: '/system/package-resources/references',
+      path: '/workspaces',
       body: undefined,
       headers: undefined,
     });
@@ -47,9 +47,7 @@ describe('AglitTool', () => {
 
     expect(result.isError).toBe(false);
     expect(callLocalSdkIpcMock).not.toHaveBeenCalled();
-    expect((result._meta as any)?.result?.sourceZipUrl).toBe(
-      '/system/package-resources/references/ref-123/source-zip'
-    );
+    expect((result._meta as any)?.result?.sourceZipUrl).toBe('/workspaces/ref-123/source-zip');
   });
 
   it('calls diff endpoint for get_diff', async () => {
@@ -65,7 +63,7 @@ describe('AglitTool', () => {
     expect(result.isError).toBe(false);
     expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
       method: 'GET',
-      path: '/system/package-resources/references/ref-123/diff',
+      path: '/workspaces/ref-123/diff',
       body: undefined,
       headers: undefined,
     });
@@ -87,7 +85,7 @@ describe('AglitTool', () => {
     expect(result.isError).toBe(false);
     expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
       method: 'POST',
-      path: '/system/package-resources/references/ref-123/clone',
+      path: '/workspaces/ref-123/clone',
       body: {
         clonePath: '/tmp/example',
       },

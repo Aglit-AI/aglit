@@ -957,16 +957,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
             (req.query as Record<string, unknown>).agentId = explicitPathAgentId;
           }
-        } else if (requestedDeviceId) {
-          agentId = DEFAULT_REMOTE_AGENT_ID;
-          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-            (req.query as Record<string, unknown>).agentId = agentId;
-          }
-          console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Using device-scoped fallback agentId for remote route: ${agentId} (${req.method} ${req.originalUrl || req.path})`
-          );
-        } else if (allowRemoteWithoutAgent) {
-          agentId = null;
         } else if (requestedWorkspaceId) {
           const workspaceAgentId =
             resolvedWorkspaceAgentId ??
@@ -987,6 +977,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               code: 'AGENT_RESOLUTION_FAILED',
             });
           }
+        } else if (requestedDeviceId) {
+          agentId = DEFAULT_REMOTE_AGENT_ID;
+          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+            (req.query as Record<string, unknown>).agentId = agentId;
+          }
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] Using device-scoped fallback agentId for remote route: ${agentId} (${req.method} ${req.originalUrl || req.path})`
+          );
+        } else if (allowRemoteWithoutAgent) {
+          agentId = null;
         } else {
           // Fall back to subdomain resolution (for direct tunnel access)
           try {

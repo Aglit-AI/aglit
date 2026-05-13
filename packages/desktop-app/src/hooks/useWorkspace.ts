@@ -1,3 +1,4 @@
+import apiClient from '@/api/api-client';
 import { typedApi } from '@/api/desktop-api';
 import {
   buildAglitWorkspaces,
@@ -9,16 +10,9 @@ import {
   type AglitWebsiteBrandingFont,
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
-import {
-  getApiUrl,
-  getDesktopLocalPackageResourceUrl,
-  getDesktopDirectUrl,
-  getPublicChatAuthSessionId,
-  getRemoteUserAuthHeaders,
-} from '@/config/api';
+import { getDesktopLocalPackageResourceUrl } from '@/config/api';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { getRemoteRuntime } from '@/config/remote-runtime';
-import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '@/config/remote-runtime';
 import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
@@ -33,7 +27,6 @@ import {
 } from '@aglit-ai/types';
 
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
-
 type AglitReferencesResponse = {
   success: boolean;
   references?: AglitReferenceSummary[];
@@ -44,19 +37,8 @@ type AglitReferenceSyncResponse = {
   error?: string;
 };
 
-type CompanyRoleRecord = {
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  role?: string;
-};
-
 let lastLoadedWorkspaceReferencesCache: AglitReferenceSummary[] | null = null;
 const lastResolvedWorkspaceCache = new Map<string, AglitWorkspace>();
-const REMOTE_TUNNEL_RETRY_MAX_ATTEMPTS = 4;
-const REMOTE_TUNNEL_RETRY_DELAY_MS = 1200;
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -103,90 +85,6 @@ const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => 
     unique.add(normalized);
   }
   return Array.from(unique);
-};
-
-const normalizeCompanyRoles = (value: unknown): CompanyRoleRecord[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const normalized: CompanyRoleRecord[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object') {
-      continue;
-    }
-    const record = entry as Record<string, unknown>;
-    const scopeType =
-      record.scopeType === 'company' ||
-      record.scopeType === 'organization' ||
-      record.scopeType === 'team'
-        ? record.scopeType
-        : undefined;
-    normalized.push({
-      ...(scopeType ? { scopeType } : {}),
-      ...(toTrimmedString(record.scopeId) ? { scopeId: toTrimmedString(record.scopeId) } : {}),
-      ...(toTrimmedString(record.companyId)
-        ? { companyId: toTrimmedString(record.companyId) }
-        : {}),
-      ...(toTrimmedString(record.organizationId)
-        ? { organizationId: toTrimmedString(record.organizationId) }
-        : {}),
-      ...(toTrimmedString(record.teamId) ? { teamId: toTrimmedString(record.teamId) } : {}),
-      ...(toTrimmedString(record.role) ? { role: toTrimmedString(record.role) } : {}),
-    });
-  }
-
-  return normalized;
-};
-
-const matchesAccessibleCompanyRole = (
-  reference: AglitReferenceSummary,
-  role: CompanyRoleRecord
-): boolean => {
-  const scopeType = toTrimmedString(role.scopeType);
-  if (scopeType === 'team') {
-    return (
-      Boolean(role.teamId && reference.teamId) &&
-      toComparisonToken(role.teamId) === toComparisonToken(reference.teamId)
-    );
-  }
-
-  if (scopeType === 'organization') {
-    return (
-      Boolean(role.organizationId && reference.organizationId) &&
-      toComparisonToken(role.organizationId) === toComparisonToken(reference.organizationId)
-    );
-  }
-
-  return (
-    Boolean(role.companyId && reference.companyId) &&
-    toComparisonToken(role.companyId) === toComparisonToken(reference.companyId)
-  );
-};
-
-const filterReferencesForAccessibleCompanyRoles = (
-  references: AglitReferenceSummary[],
-  roles: CompanyRoleRecord[]
-): AglitReferenceSummary[] => {
-  if (roles.length === 0) {
-    return [];
-  }
-
-  const managedReferences = references.filter(reference =>
-    Boolean(
-      toTrimmedString(
-        reference.scopeType ||
-          reference.scopeId ||
-          reference.companyId ||
-          reference.organizationId ||
-          reference.teamId
-      )
-    )
-  );
-
-  return managedReferences.filter(reference =>
-    roles.some(role => matchesAccessibleCompanyRole(reference, role))
-  );
 };
 
 const normalizeWebsiteBrandingFont = (value: unknown): AglitWebsiteBrandingFont | undefined => {
@@ -596,107 +494,8 @@ const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
   return remoteScope.enabled && Boolean(remoteScope.workspaceId);
 };
 
-const shouldApplyAccessibleRoleFiltering = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  const runtime = getRemoteRuntime();
-  if (runtime.enabled) {
-    if (hasRemoteWorkspaceContext(runtime) || isPublicRemoteRuntime(runtime)) {
-      return Object.keys(getRemoteUserAuthHeaders()).length > 0;
-    }
-    return true;
-  }
-
-  return getRemoteRuntime().enabled;
-};
-
-const buildRemoteApiCandidateUrls = (path: string): string[] => {
-  if (typeof window === 'undefined') {
-    return [];
-  }
-
-  const primaryUrl = getApiUrl(path);
-  const urls = new Set<string>([primaryUrl]);
-  const isBrowserHostedSurface =
-    typeof window.location?.origin === 'string' &&
-    /^https?:\/\//i.test(window.location.origin.trim());
-
-  if (isBrowserHostedSurface) {
-    return Array.from(urls);
-  }
-
-  const desktopDirectUrl = getDesktopDirectUrl();
-
-  if (desktopDirectUrl) {
-    try {
-      const directOrigin = new URL(desktopDirectUrl).origin;
-      const resolvedPrimary = new URL(primaryUrl, window.location.origin);
-      const directUrl = `${directOrigin}${resolvedPrimary.pathname}${resolvedPrimary.search}`;
-      urls.add(directUrl);
-    } catch {
-      // Ignore malformed direct URL and keep primary route.
-    }
-  }
-
-  return Array.from(urls);
-};
-
-const buildRemotePublicApiCandidateUrls = (path: string): string[] => {
-  if (typeof window === 'undefined') {
-    return [];
-  }
-
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const urls = new Set<string>();
-
-  if (window.location.origin && !window.location.origin.startsWith('file://')) {
-    urls.add(`${window.location.origin}${normalizedPath}`);
-  }
-
-  const isBrowserHostedSurface =
-    typeof window.location?.origin === 'string' &&
-    /^https?:\/\//i.test(window.location.origin.trim());
-
-  if (isBrowserHostedSurface) {
-    return Array.from(urls);
-  }
-
-  const desktopDirectUrl = getDesktopDirectUrl();
-  if (desktopDirectUrl) {
-    try {
-      const directOrigin = new URL(desktopDirectUrl).origin;
-      urls.add(`${directOrigin}${normalizedPath}`);
-    } catch {
-      // Ignore malformed direct URL and keep current-origin candidate.
-    }
-  }
-
-  return Array.from(urls);
-};
-
-const REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
-
-const getDirectRemoteFetchHeaders = (): Record<string, string> => {
-  const runtime = getRemoteRuntime();
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    ...getRemoteUserAuthHeaders(),
-  };
-  if (typeof window === 'undefined') {
-    return headers;
-  }
-  const remoteAuthSessionId = hasRemoteWorkspaceContext(runtime)
-    ? null
-    : getPublicChatAuthSessionId();
-  if (remoteAuthSessionId) {
-    headers[REMOTE_AUTH_SESSION_HEADER] = remoteAuthSessionId;
-  }
-  if (isPublicRemoteRuntime(runtime)) {
-    return headers;
-  }
-  return headers;
+const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
+  return false;
 };
 
 type ReferenceScopeFilterPayload = {
@@ -727,62 +526,6 @@ const appendScopeFilterSearchParams = (
   }
   if (filters.teamId) {
     searchParams.set('teamId', filters.teamId);
-  }
-};
-
-const isTunnelBootstrapResponse = async (response: Response): Promise<boolean> => {
-  if (response.status !== 404 && response.status !== 502 && response.status !== 504) {
-    return false;
-  }
-
-  const contentType = response.headers.get('content-type') || '';
-  const responseText = await response.text().catch(() => '');
-  if (!responseText.trim()) {
-    return false;
-  }
-
-  if (contentType.includes('application/json')) {
-    try {
-      const payload = JSON.parse(responseText) as { error?: unknown; message?: unknown };
-      return (
-        typeof payload.error === 'string' &&
-        payload.error.trim().toLowerCase() === 'tunnel_unreachable'
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  return responseText.toLowerCase().includes('remote tunnel not ready yet');
-};
-
-const waitForRemoteTunnelRetry = async (attempt: number): Promise<void> => {
-  const multiplier = Math.max(1, attempt);
-  await new Promise(resolve => {
-    window.setTimeout(resolve, REMOTE_TUNNEL_RETRY_DELAY_MS * multiplier);
-  });
-};
-
-const fetchDirectRemoteJsonWithRetry = async (
-  targetUrl: string,
-  options: RequestInit,
-  attempt = 0
-): Promise<unknown | null> => {
-  try {
-    const response = await fetch(targetUrl, options);
-    if (!response.ok) {
-      if (
-        attempt < REMOTE_TUNNEL_RETRY_MAX_ATTEMPTS &&
-        (await isTunnelBootstrapResponse(response))
-      ) {
-        await waitForRemoteTunnelRetry(attempt + 1);
-        return fetchDirectRemoteJsonWithRetry(targetUrl, options, attempt + 1);
-      }
-      return null;
-    }
-    return response.json().catch(() => null);
-  } catch {
-    return null;
   }
 };
 
@@ -819,44 +562,25 @@ const loadDirectRemoteReferences = async (
     return null;
   }
 
-  const params = new URLSearchParams(window.location.search ?? '');
   const routeState = matchRemoteRoute(window.location.pathname ?? '');
-  const workspaceId = routeState.workspaceId?.trim() || params.get('workspaceId')?.trim() || '';
   const deviceId = routeState.deviceId?.trim() || useRemoteScopeStore.getState().deviceId || '';
   const searchParams = new URLSearchParams();
   searchParams.set('includeInternal', '1');
-  if (workspaceId) {
-    searchParams.set('workspaceId', workspaceId);
-  } else if (deviceId) {
+  if (deviceId) {
     searchParams.set('deviceId', deviceId);
   }
   appendScopeFilterSearchParams(searchParams, filters);
-  const candidateUrls = buildRemoteApiCandidateUrls(
-    buildWorkspacePackageReferencesPath(
-      Object.fromEntries(searchParams.entries()) as Record<string, string>
-    )
-  );
-  if (candidateUrls.length === 0) {
+  try {
+    const payload = await apiClient.call<AglitReferencesResponse>({
+      method: 'GET',
+      path: buildWorkspacePackageReferencesPath(
+        Object.fromEntries(searchParams.entries()) as Record<string, string>
+      ),
+    });
+    return normalizeReferences(payload?.references);
+  } catch {
     return null;
   }
-
-  for (const targetUrl of candidateUrls) {
-    const payload = (await fetchDirectRemoteJsonWithRetry(
-      targetUrl,
-      {
-        method: 'GET',
-        headers: getDirectRemoteFetchHeaders(),
-        credentials: 'include',
-      },
-      0
-    )) as AglitReferencesResponse | null;
-    if (!payload) {
-      continue;
-    }
-    return normalizeReferences(payload?.references);
-  }
-
-  return null;
 };
 
 const syncDirectRemoteReferences = async (
@@ -866,76 +590,16 @@ const syncDirectRemoteReferences = async (
     return false;
   }
 
-  const candidateUrls = buildRemoteApiCandidateUrls(
-    buildWorkspacePackageReferencesSyncServerPath()
-  );
-  if (candidateUrls.length === 0) {
+  try {
+    const payload = await apiClient.call<AglitReferenceSyncResponse>({
+      method: 'POST',
+      path: buildWorkspacePackageReferencesSyncServerPath(),
+      body: filters,
+    });
+    return payload?.success !== false;
+  } catch {
     return false;
   }
-
-  for (const targetUrl of candidateUrls) {
-    try {
-      const response = await fetch(targetUrl, {
-        method: 'POST',
-        headers: {
-          ...getDirectRemoteFetchHeaders(),
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify(filters),
-      });
-
-      if (!response.ok) {
-        continue;
-      }
-
-      const payload = (await response
-        .json()
-        .catch(() => null)) as AglitReferenceSyncResponse | null;
-      if (payload?.success === false) {
-        continue;
-      }
-
-      return true;
-    } catch {
-      continue;
-    }
-  }
-
-  return false;
-};
-
-const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | null> => {
-  if (!shouldUseDirectRemoteReferenceFetch()) {
-    return null;
-  }
-
-  const rolePaths = ['/companies/me/roles'];
-  let sawSuccessfulResponse = false;
-  for (const rolePath of rolePaths) {
-    const candidateUrls = buildRemotePublicApiCandidateUrls(rolePath);
-    for (const targetUrl of candidateUrls) {
-      const payload = (await fetchDirectRemoteJsonWithRetry(
-        targetUrl,
-        {
-          method: 'GET',
-          headers: getDirectRemoteFetchHeaders(),
-          credentials: 'include',
-        },
-        0
-      )) as {
-        success?: boolean;
-        roles?: unknown;
-      } | null;
-      if (!payload) {
-        continue;
-      }
-      sawSuccessfulResponse = true;
-      return normalizeCompanyRoles(payload?.roles);
-    }
-  }
-
-  return sawSuccessfulResponse ? [] : null;
 };
 
 export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
@@ -944,6 +608,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeContext = useRemoteScopeStore(state => state.activeContext);
   const scopedWorkspaceId = remoteScopeWorkspaceId;
+  const routedWorkspaceId = options?.forcedReferenceId?.trim() || scopedWorkspaceId?.trim() || null;
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -983,11 +648,21 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     };
   }, [remoteScopeContext]);
   const effectiveActiveAccess = useMemo<ActiveWorkspaceAccess | null>(() => {
+    if (
+      routedWorkspaceId &&
+      activeAccess?.workspaceId?.trim() &&
+      activeAccess.workspaceId.trim() !== routedWorkspaceId
+    ) {
+      if (bootstrappedAccess?.workspaceId?.trim() === routedWorkspaceId) {
+        return bootstrappedAccess;
+      }
+      return null;
+    }
     if (activeAccess?.workspaceId?.trim()) {
       return activeAccess;
     }
     return bootstrappedAccess;
-  }, [activeAccess, bootstrappedAccess]);
+  }, [activeAccess, bootstrappedAccess, routedWorkspaceId]);
   const activeAccessActivationToken =
     typeof effectiveActiveAccess?.activatedAt === 'number'
       ? effectiveActiveAccess.activatedAt
@@ -1003,9 +678,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const [hasLoadedReferences, setHasLoadedReferences] = useState(
     () => lastLoadedWorkspaceReferencesCache !== null
   );
-  const shouldUseBootstrapOnlyReferences =
-    remoteRuntime.enabled &&
-    Boolean(effectiveActiveAccess?.workspaceId?.trim() || scopedWorkspaceId?.trim());
+  const shouldUseBootstrapOnlyReferences = shouldUseBootstrapOnlyWorkspaceReferences();
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
@@ -1015,31 +688,20 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       const searchParams = new URLSearchParams();
       searchParams.set('includeInternal', '1');
       const payload = (await fetchDirectLocalJson(
-        `/system/package-resources/references?${searchParams.toString()}`
+        `/workspaces?${searchParams.toString()}`
       )) as AglitReferencesResponse | null;
       return dedupeReferencesByIdForSourceMode(
         normalizeReferences(payload?.references),
         sourceMode
       );
     }
-    const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
-    const applyAccessibleRoleFiltering = shouldApplyAccessibleRoleFiltering();
-    const scopeFilters = applyScopeFilters
-      ? buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess)
-      : {};
-    const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
-    if (applyScopeFilters) {
-      const accessibleCompanyRoles = applyAccessibleRoleFiltering
-        ? await loadDirectRemoteCompanyRoles()
-        : null;
-      const filteredReferences = accessibleCompanyRoles
-        ? filterReferencesForAccessibleCompanyRoles(remoteReferences ?? [], accessibleCompanyRoles)
-        : (remoteReferences ?? []);
-      return dedupeReferencesByIdForSourceMode(filteredReferences, sourceMode);
+    const applyDirectRemoteFetch = shouldUseDirectRemoteReferenceFetch();
+    const remoteReferences = await loadDirectRemoteReferences();
+    if (applyDirectRemoteFetch) {
+      return dedupeReferencesByIdForSourceMode(remoteReferences ?? [], sourceMode);
     }
     const searchParams = new URLSearchParams();
     searchParams.set('includeInternal', '1');
-    appendScopeFilterSearchParams(searchParams, scopeFilters);
     const normalized = normalizeReferences(
       (
         await typedApi.call<AglitReferencesResponse>({
@@ -1066,36 +728,30 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
 
     try {
       if (shouldUseBareDeviceLocalWorkspaceFetch()) {
-        const localRefreshResponse = (await fetchDirectLocalJson(
-          '/system/package-resources/references/refresh',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              all: true,
-              applyUpdates: true,
-            }),
-          }
-        )) as AglitReferenceSyncResponse | null;
+        const localRefreshResponse = (await fetchDirectLocalJson('/workspaces/refresh', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            all: true,
+            applyUpdates: true,
+          }),
+        })) as AglitReferenceSyncResponse | null;
         if (localRefreshResponse?.success === false) {
           throw new Error(localRefreshResponse.error || 'Failed to refresh local workspaces.');
         }
       }
-      const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
-      const scopeFilters = applyScopeFilters
-        ? buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess)
-        : {};
-      if (applyScopeFilters) {
-        const synced = await syncDirectRemoteReferences(scopeFilters);
+      const applyDirectRemoteFetch = shouldUseDirectRemoteReferenceFetch();
+      if (applyDirectRemoteFetch) {
+        const synced = await syncDirectRemoteReferences();
         if (!synced) {
           throw new Error('Failed to sync remote workspaces.');
         }
       } else if (!shouldUseBareDeviceLocalWorkspaceFetch()) {
         const localRefreshResponse = await typedApi.call<AglitReferenceSyncResponse>({
           method: 'POST',
-          path: '/system/package-resources/references/refresh',
+          path: '/workspaces/refresh',
           body: {
             all: true,
             applyUpdates: true,

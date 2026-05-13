@@ -119,20 +119,41 @@ export class OAuthStorageHelper {
    * Add or update a user session
    */
   static addSession(storage: UnifiedOAuthStorage, session: UserOAuthSession): UnifiedOAuthStorage {
+    const updatedSessions = { ...storage.userSessions };
+
+    if (session.session.isActive) {
+      for (const [existingSessionId, existingSession] of Object.entries(updatedSessions)) {
+        if (existingSessionId === session.sessionId || !existingSession.session.isActive) {
+          continue;
+        }
+        updatedSessions[existingSessionId] = {
+          ...existingSession,
+          session: {
+            ...existingSession.session,
+            isActive: false,
+          },
+        };
+      }
+    }
+
     const updatedStorage = {
       ...storage,
       userSessions: {
-        ...storage.userSessions,
+        ...updatedSessions,
         [session.sessionId]: session,
       },
     };
 
-    // Update active session index if this session is active
     if (session.session.isActive) {
       updatedStorage.activeSessionIndex = {
-        ...storage.activeSessionIndex,
         [session.user.email]: session.sessionId,
       };
+    } else {
+      const updatedIndex = { ...storage.activeSessionIndex };
+      if (updatedIndex[session.user.email] === session.sessionId) {
+        delete updatedIndex[session.user.email];
+      }
+      updatedStorage.activeSessionIndex = updatedIndex;
     }
 
     return this.updateMetadata(updatedStorage);
@@ -188,6 +209,59 @@ export class OAuthStorageHelper {
       );
 
     return sessions[0] || null;
+  }
+
+  /**
+   * Resolve the single authoritative active desktop session.
+   *
+   * This intentionally fails closed when multiple different user emails are
+   * active at the same time. Remote access and other device-scoped behavior
+   * must never silently hop between accounts based on "most recent activity".
+   */
+  static getExplicitCurrentSession(storage: UnifiedOAuthStorage): UserOAuthSession | null {
+    const activeSessions = Object.values(storage.userSessions).filter(
+      session => session.session.isActive
+    );
+
+    if (activeSessions.length === 0) {
+      return null;
+    }
+
+    if (activeSessions.length === 1) {
+      return activeSessions[0] || null;
+    }
+
+    const activeEmails = Array.from(
+      new Set(
+        activeSessions
+          .map(session => session.user.email?.trim().toLowerCase())
+          .filter((email): email is string => Boolean(email))
+      )
+    );
+
+    if (activeEmails.length !== 1) {
+      return null;
+    }
+
+    const activeEmail = activeEmails[0];
+    const indexedSessionEntry = Object.entries(storage.activeSessionIndex).find(
+      ([email]) => email.trim().toLowerCase() === activeEmail
+    );
+    const indexedSessionId = indexedSessionEntry?.[1];
+    if (!indexedSessionId) {
+      return null;
+    }
+
+    const indexedSession = storage.userSessions[indexedSessionId];
+    if (!indexedSession?.session.isActive) {
+      return null;
+    }
+
+    if (indexedSession.user.email?.trim().toLowerCase() !== activeEmail) {
+      return null;
+    }
+
+    return indexedSession;
   }
 
   /**

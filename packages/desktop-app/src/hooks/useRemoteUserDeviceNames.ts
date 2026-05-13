@@ -4,19 +4,19 @@ import type { PublicApiDeviceListResponse } from '@aglit-ai/public-api-client';
 
 import { getPublicRemoteDeviceId } from '@/config/api';
 
+type PublicApiClientLike = {
+  invoke: (
+    path: '/users/me/devices',
+    input: Record<string, never>
+  ) => Promise<Record<string, unknown> | PublicApiDeviceListResponse | null>;
+};
+
 const shouldSkipVanityRemoteUserDevicesFetch = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
   const hostname = window.location.hostname.trim().toLowerCase();
   return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
-};
-
-type PublicApiClientLike = {
-  invoke: (
-    path: '/users/me/devices',
-    input: Record<string, never>
-  ) => Promise<Record<string, unknown> | PublicApiDeviceListResponse | null>;
 };
 
 const readTrimmedString = (value: unknown): string | null => {

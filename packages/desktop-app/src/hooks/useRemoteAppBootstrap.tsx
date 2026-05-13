@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type PublicApiDeviceListResponse,
@@ -12,6 +12,7 @@ import {
 import { Smartphone } from 'lucide-react';
 
 import analyticsService from '../analytics';
+import { runtimeAPI } from '../api/runtime-api';
 import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
@@ -30,7 +31,7 @@ import {
   getRemoteUserAuthHeaders,
   isRemoteAccessAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
-  resolveWorkspaceBrandingUrl,
+  resolveWorkspaceIconUrl,
   setStoredRemoteWorkspaceDeviceId,
 } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
@@ -39,6 +40,7 @@ import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remot
 import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import { useRemoteUserDeviceNames } from '../hooks/useRemoteUserDeviceNames';
 import type { View } from '../stores/pageStore';
+import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import {
   applyRemoteResolvedContextPayload,
   useRemoteResolvedContextStore,
@@ -119,9 +121,15 @@ const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
+  'challenge_revoked',
+  'revoked',
+  'expired',
   'signing_key_missing',
   'signature_required',
   'invalid_signature',
+  'signature_expired',
+  'invalid_timestamp',
+  'nonce_reused',
   'invalid_session',
   'missing_session',
   'no_encryption_key',
@@ -158,6 +166,45 @@ const normalizeExplicitNonRootAgentId = (value: string | null | undefined): stri
   return trimmed;
 };
 
+const getConfiguredPublicApiOriginOverride = (): string | null => {
+  const configured =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.VITE_PUBLIC_API_BASE_URL === 'string'
+      ? import.meta.env.VITE_PUBLIC_API_BASE_URL.trim()
+      : '';
+  if (!configured || typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    return new URL(configured, window.location.origin).origin;
+  } catch {
+    return null;
+  }
+};
+
+const resolveCanonicalPublicAppOrigin = (): string => {
+  if (typeof window === 'undefined' || typeof window.location?.origin !== 'string') {
+    return getProductionAppOrigin();
+  }
+
+  const configuredOrigin = getConfiguredPublicApiOriginOverride();
+  if (configuredOrigin) {
+    return configuredOrigin;
+  }
+
+  const hostname = window.location.hostname.trim().toLowerCase();
+  if (hostname === 'app.aglit.ai' || hostname === 'app.localhost') {
+    return window.location.origin;
+  }
+  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return getLocalPublicApiOrigin('localhost');
+  }
+  if (hostname.endsWith('.localhost') || hostname.endsWith('.aglit.ai')) {
+    return window.location.origin;
+  }
+  return window.location.origin;
+};
+
 const upsertDocumentLinkHref = (rel: string, href: string): void => {
   if (typeof document === 'undefined') {
     return;
@@ -183,25 +230,7 @@ const resolveRemoteWorkspaceDocumentIconHref = (
   if (!isRemoteAccessAuthReady()) {
     return null;
   }
-  const rawLogo = firstMeaningfulLabel(access.companyLogoUrl);
-  if (!rawLogo) {
-    return null;
-  }
-  if (
-    rawLogo.startsWith('/api/workspace-branding') ||
-    rawLogo.startsWith('/remote-access/api/workspace-branding')
-  ) {
-    return null;
-  }
-  if (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('/')) {
-    return resolveWorkspaceBrandingUrl(rawLogo, access.workspaceId);
-  }
-
-  const workspaceId = access.workspaceId?.trim();
-  if (!workspaceId) {
-    return null;
-  }
-  return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', workspaceId);
+  return resolveWorkspaceIconUrl(access.workspaceId, firstMeaningfulLabel(access.companyLogoUrl));
 };
 
 const applyRemoteWorkspaceDocumentBranding = (
@@ -256,24 +285,6 @@ const isLocalVanityRemoteWorkspaceHost = (): boolean => {
     hostname.endsWith('.localhost') ||
     (hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai')
   );
-};
-
-const resolveCanonicalPublicAppOrigin = (): string => {
-  if (typeof window === 'undefined' || typeof window.location?.origin !== 'string') {
-    return getProductionAppOrigin();
-  }
-
-  const hostname = window.location.hostname.trim().toLowerCase();
-  if (hostname === 'app.aglit.ai' || hostname === 'app.localhost') {
-    return window.location.origin;
-  }
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    return getLocalPublicApiOrigin('localhost');
-  }
-  if (hostname.endsWith('.aglit.ai')) {
-    return getProductionAppOrigin();
-  }
-  return window.location.origin;
 };
 
 export interface RemoteMobileAppDownloadHintProps {
@@ -576,41 +587,122 @@ const ensureSelectedRemoteHeaderDevice = (
   ];
 };
 
-const loadFirstRemoteWorkspaceReferenceId = async (deviceId: string): Promise<string | null> => {
+const loadRemoteWorkspaceReferenceIds = async (deviceId: string): Promise<string[]> => {
   if (typeof window === 'undefined') {
-    return null;
+    return [];
   }
 
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
   if (!normalizedDeviceId) {
-    return null;
+    return [];
   }
 
   const searchParams = new URLSearchParams();
   searchParams.set('deviceId', normalizedDeviceId);
   searchParams.set('includeInternal', '1');
-  const targetUrl = getApiUrl(
-    `${buildWorkspacePackageReferencesPath()}?${searchParams.toString()}`
-  );
+  try {
+    const response = await fetch(
+      getApiUrl(
+        buildWorkspacePackageReferencesPath(
+          Object.fromEntries(searchParams.entries()) as Record<string, string>
+        )
+      ),
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...getRemoteUserAuthHeaders(),
+        },
+        credentials: 'include',
+      }
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to load workspace references (${response.status})`);
+    }
+    const payload = (await response
+      .json()
+      .catch(() => null)) as RemoteWorkspaceReferencesResponse | null;
+    const referenceIds = Array.isArray(payload?.references)
+      ? payload.references
+          .map(reference => resolveCanonicalWorkspaceReferenceId(reference))
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      : [];
+    console.info('[RemoteSurface] loadRemoteWorkspaceReferenceIds', {
+      deviceId: normalizedDeviceId,
+      referenceIds,
+      referenceCount: referenceIds.length,
+    });
+    return referenceIds;
+  } catch {
+    console.warn('[RemoteSurface] loadRemoteWorkspaceReferenceIds failed', {
+      deviceId: normalizedDeviceId,
+    });
+    return [];
+  }
+};
+
+const loadFirstRemoteWorkspaceReferenceId = async (deviceId: string): Promise<string | null> => {
+  const referenceIds = await loadRemoteWorkspaceReferenceIds(deviceId);
+  return referenceIds[0] ?? null;
+};
+
+const loadLocalRemoteDevDevice = async (): Promise<RemoteHeaderDeviceOption | null> => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
 
   try {
-    const response = await fetch(targetUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        ...getRemoteUserAuthHeaders(),
-      },
-      credentials: 'include',
-    });
-    if (!response.ok) {
+    const payload = (await runtimeAPI.fetchJson('GET', '/system/remote-user-access')) as {
+      success?: boolean;
+      status?: {
+        enabled?: boolean;
+        tunnelUrl?: string | null;
+        deviceId?: string | null;
+        deviceName?: string | null;
+      } | null;
+    } | null;
+    if (!payload?.success) {
       return null;
     }
-    const payload = (await response.json()) as RemoteWorkspaceReferencesResponse | null;
-    const firstReference = Array.isArray(payload?.references) ? payload.references[0] : null;
-    return resolveCanonicalWorkspaceReferenceId(firstReference);
+    const status = payload?.status;
+    const enabled = status?.enabled !== false;
+    const tunnelUrl = readTrimmedString(status?.tunnelUrl);
+    const deviceId = getPublicRemoteDeviceId(readTrimmedString(status?.deviceId) || '');
+    const deviceName = normalizeRemoteHeaderDeviceName(
+      readTrimmedString(status?.deviceName) || 'This device'
+    );
+    if (!enabled || !tunnelUrl || !deviceId || !deviceName) {
+      return null;
+    }
+    return {
+      deviceId,
+      deviceName,
+    };
   } catch {
     return null;
   }
+};
+
+const loadRemoteUserDeviceList = async (
+  publicApiClient: ReturnType<typeof createPublicApiClient>
+): Promise<PublicApiDeviceListResponse | null> => {
+  const response = (await publicApiClient.invoke(
+    '/users/me/devices',
+    {}
+  )) as PublicApiDeviceListResponse | null;
+  console.info('[RemoteSurface] loadRemoteUserDeviceList', {
+    success: response?.success,
+    totalDevices: response?.totalDevices,
+    deviceIds: Array.isArray(response?.devices)
+      ? response.devices
+          .map(device => (typeof device?.deviceId === 'string' ? device.deviceId.trim() : ''))
+          .filter(Boolean)
+      : [],
+  });
+  if (!response?.success) {
+    throw new Error('Failed to load remote devices');
+  }
+  return response;
 };
 
 const applyRemoteUserDeviceNames = (
@@ -659,6 +751,7 @@ export interface RemoteAppBootstrapState {
 }
 
 export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
+  const setRemoteBootstrapState = useRemoteBootstrapStore(state => state.setBootstrapState);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
 
   useEffect(() => {
@@ -736,6 +829,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }),
     []
   );
+  const shouldIgnoreInjectedDeviceSelection =
+    localRemoteDevHost && !deviceId && !workspaceReferenceId && !isCanonicalDeviceSurface;
 
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -748,7 +843,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   >(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
-    normalizeRemoteHeaderDevices(injectedRemoteBootstrap, {})
+    shouldIgnoreInjectedDeviceSelection
+      ? []
+      : normalizeRemoteHeaderDevices(injectedRemoteBootstrap, {})
   );
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => hasMobileBridgeReady());
@@ -764,15 +861,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     enabled: canExposeRemoteRuntimeScope,
   });
   const [remoteHeaderSelectedDeviceId, setRemoteHeaderSelectedDeviceId] = useState<string | null>(
-    getRemoteHeaderDeviceIdFromPayload(
-      injectedRemoteBootstrap,
-      deviceId,
-      remoteUserDeviceNameById
-    ) ||
-      deviceId ||
-      null
+    shouldIgnoreInjectedDeviceSelection
+      ? deviceId || null
+      : getRemoteHeaderDeviceIdFromPayload(
+          injectedRemoteBootstrap,
+          deviceId,
+          remoteUserDeviceNameById
+        ) ||
+          deviceId ||
+          null
   );
   const [error, setError] = useState<string | null>(null);
+  const lastAuthenticatedScopeRef = useRef<{
+    workspaceId: string | null;
+    deviceId: string | null;
+  } | null>(null);
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
@@ -856,6 +959,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [isMobileEmbed]);
 
   useEffect(() => {
+    if (shouldIgnoreInjectedDeviceSelection) {
+      return;
+    }
     const bootstrapDevices = normalizeRemoteHeaderDevices(
       injectedRemoteBootstrap,
       remoteUserDeviceNameById
@@ -872,7 +978,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setRemoteHeaderSelectedDeviceId(bootstrapDeviceId);
       setStoredRemoteWorkspaceDeviceId(bootstrapDeviceId);
     }
-  }, [deviceId, injectedRemoteBootstrap, remoteHeaderSelectedDeviceId, remoteUserDeviceNameById]);
+  }, [
+    deviceId,
+    injectedRemoteBootstrap,
+    remoteHeaderSelectedDeviceId,
+    remoteUserDeviceNameById,
+    shouldIgnoreInjectedDeviceSelection,
+  ]);
 
   useEffect(() => {
     if (
@@ -915,13 +1027,48 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   const runAuthCheck = useCallback(async () => {
-    const effectiveDeviceId = remoteHeaderSelectedDeviceId || deviceId;
-    if (!effectiveDeviceId && !localVanityRemoteWorkspaceHost) {
+    let currentEffectiveDeviceId = remoteHeaderSelectedDeviceId || deviceId;
+    if (localRemoteDevHost) {
+      const localDevDevice = await loadLocalRemoteDevDevice();
+      if (localDevDevice) {
+        const localDeviceId = localDevDevice.deviceId;
+        const previousEffectiveDeviceId = currentEffectiveDeviceId;
+        currentEffectiveDeviceId = localDeviceId;
+        setRemoteHeaderDevices(currentDevices => {
+          const filtered = currentDevices.filter(device => device.deviceId !== localDeviceId);
+          return [localDevDevice, ...filtered];
+        });
+        setRemoteHeaderSelectedDeviceId(localDeviceId);
+        setStoredRemoteWorkspaceDeviceId(localDeviceId);
+        if (previousEffectiveDeviceId !== localDeviceId) {
+          const fallbackWorkspaceId =
+            workspaceReferenceId || (await loadFirstRemoteWorkspaceReferenceId(localDeviceId));
+          if (fallbackWorkspaceId) {
+            replaceRoute({
+              deviceId: localDeviceId,
+              workspaceId: fallbackWorkspaceId,
+              view: routeView,
+              sessionId: requestedSessionId,
+            });
+            return;
+          }
+        }
+      }
+    }
+
+    const effectiveDeviceId = currentEffectiveDeviceId;
+    console.info('[RemoteSurface] runAuthCheck:start', {
+      routeDeviceId: deviceId,
+      effectiveDeviceId,
+      workspaceReferenceId,
+      routeView,
+      requestedSessionId,
+      localRemoteDevHost,
+      localVanityRemoteWorkspaceHost,
+    });
+    if (!effectiveDeviceId && !localVanityRemoteWorkspaceHost && !localRemoteDevHost) {
       try {
-        const devicesResponse = (await publicApiClient.invoke(
-          '/users/me/devices',
-          {}
-        )) as PublicApiDeviceListResponse | null;
+        const devicesResponse = await loadRemoteUserDeviceList(publicApiClient);
         if (devicesResponse?.success !== true) {
           throw new Error('Failed to load remote devices');
         }
@@ -974,6 +1121,19 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
+    if (!effectiveDeviceId && localRemoteDevHost) {
+      setIsInitializing(false);
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
+      setIsAuthenticated(false);
+      setRemoteRuntimeAuthReady(false);
+      setShowLoginDialog(canPromptForRemoteLogin);
+      setShowTwoFactorPage(false);
+      setError('Local remote access is not available from this desktop app yet.');
+      return;
+    }
+
     if (!workspaceReferenceId && effectiveDeviceId) {
       const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
       if (fallbackWorkspaceId) {
@@ -983,6 +1143,55 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           view: 'new-chat',
           sessionId: requestedSessionId,
         });
+        return;
+      }
+    }
+
+    if (localRemoteDevHost && effectiveDeviceId && !workspaceReferenceId) {
+      const localWorkspaceReferenceIds = await loadRemoteWorkspaceReferenceIds(effectiveDeviceId);
+      const canonicalWorkspaceId = localWorkspaceReferenceIds[0] ?? null;
+      if (
+        canonicalWorkspaceId &&
+        !localWorkspaceReferenceIds.includes(workspaceReferenceId || '')
+      ) {
+        replaceRoute({
+          deviceId: effectiveDeviceId,
+          workspaceId: canonicalWorkspaceId,
+          view: 'new-chat',
+          sessionId: requestedSessionId,
+        });
+        return;
+      }
+      await refreshRemoteUserDeviceNames().catch(() => undefined);
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
+      setError('No remote workspaces are available for this local desktop device.');
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
+      setIsAuthenticated(false);
+      setRemoteRuntimeAuthReady(false);
+      setIsInitializing(false);
+      return;
+    }
+
+    if (
+      workspaceReferenceId &&
+      effectiveDeviceId &&
+      isAuthenticated &&
+      remoteRuntimeAuthReady &&
+      getRemoteSessionId() &&
+      getRemoteSessionToken()
+    ) {
+      const lastAuthenticatedScope = lastAuthenticatedScopeRef.current;
+      if (
+        lastAuthenticatedScope?.workspaceId === workspaceReferenceId &&
+        lastAuthenticatedScope?.deviceId === effectiveDeviceId
+      ) {
+        setIsInitializing(false);
+        setError(null);
+        setShowLoginDialog(false);
+        setShowTwoFactorPage(false);
         return;
       }
     }
@@ -1000,9 +1209,26 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       };
 
       let { ok, status, payload } = await runCheckAuthRequest(true);
+      console.info('[RemoteSurface] runAuthCheck:authResponse', {
+        ok,
+        status,
+        reason: readTrimmedString(payload?.reason),
+        authenticated: payload?.authenticated === true,
+        requiresTwoFactor: payload?.requiresTwoFactor === true,
+        requiresEmail: payload?.requiresEmail === true,
+        selectedDeviceId:
+          typeof payload?.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : null,
+        workspaceId: typeof payload?.workspaceId === 'string' ? payload.workspaceId.trim() : null,
+      });
       if (getRemoteSessionToken() && !ok && shouldRetryRemoteAuthCheckWithoutSession(payload)) {
         clearStaleRemoteWorkspaceSessionState();
         ({ ok, status, payload } = await runCheckAuthRequest(false));
+        console.info('[RemoteSurface] runAuthCheck:authResponseRetry', {
+          ok,
+          status,
+          reason: readTrimmedString(payload?.reason),
+          authenticated: payload?.authenticated === true,
+        });
       }
 
       const resolvedContext = applyRemoteResolvedContextPayload(payload);
@@ -1214,19 +1440,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setShowTwoFactorPage(false);
         setIsAuthenticated(true);
         setRemoteRuntimeAuthReady(true);
-        return;
-      }
-
-      if (status === 401) {
-        clearStaleRemoteWorkspaceSessionState();
-        setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountSecondaryLabel(null);
-        setAuthenticatedAccountUsesUserOauth(false);
-        setError(null);
-        setShowLoginDialog(canPromptForRemoteLogin);
-        setShowTwoFactorPage(false);
-        setIsAuthenticated(false);
-        setRemoteRuntimeAuthReady(false);
+        lastAuthenticatedScopeRef.current = {
+          workspaceId: resolvedWorkspaceId || workspaceReferenceId || null,
+          deviceId: payloadDeviceId || effectiveDeviceId || null,
+        };
         return;
       }
 
@@ -1235,7 +1452,22 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         payload?.requiresTwoFactor === true ||
         (reason !== null && REMOTE_SESSION_SETUP_REASONS.has(reason));
       const requiresEmail = payload?.requiresEmail === true;
+
+      if (status === 401) {
+        lastAuthenticatedScopeRef.current = null;
+        clearStaleRemoteWorkspaceSessionState();
+        setAuthenticatedAccountLabel(null);
+        setAuthenticatedAccountSecondaryLabel(null);
+        setAuthenticatedAccountUsesUserOauth(false);
+        setError(null);
+        setShowLoginDialog(canPromptForRemoteLogin && !requiresTwoFactor);
+        setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor && !requiresEmail);
+        setIsAuthenticated(false);
+        setRemoteRuntimeAuthReady(false);
+        return;
+      }
       if (ok && requiresTwoFactor) {
+        lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountSecondaryLabel(null);
@@ -1248,6 +1480,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
+      lastAuthenticatedScopeRef.current = null;
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
@@ -1263,6 +1496,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
     } catch (authError) {
       console.error('[RemoteSurface] Auth check failed:', authError);
+      lastAuthenticatedScopeRef.current = null;
       clearStaleRemoteWorkspaceSessionState();
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
@@ -1280,6 +1514,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     deviceId,
     localVanityRemoteWorkspaceHost,
     localRemoteDevHost,
+    publicApiClient,
     refreshRemoteUserDeviceNames,
     remoteHeaderSelectedDeviceId,
     remoteUserDeviceNameById,
@@ -1339,6 +1574,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
   const effectiveRemoteHeaderSelectedDeviceId =
     remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
+  const hasOptimisticRemoteShellContext = Boolean(
+    (workspaceReferenceId || isCanonicalDeviceSurface) &&
+    (isRemoteAccessAuthReady() ||
+      getRemoteSessionToken() ||
+      getRemoteSessionId() ||
+      canOptimisticallyRenderMobileRemoteApp)
+  );
   const remoteViewRequiresWorkspace =
     routeView === 'new-chat' || routeView === 'home' || routeView === 'chat';
   const requiresWorkspaceBootstrap =
@@ -1353,11 +1595,80 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         ? 'error'
         : requiresWorkspaceBootstrap
           ? 'booting'
-          : isAuthenticated || canOptimisticallyRenderMobileRemoteApp
+          : isAuthenticated ||
+              canOptimisticallyRenderMobileRemoteApp ||
+              hasOptimisticRemoteShellContext
             ? 'authenticated'
             : isInitializing
               ? 'booting'
               : 'needs_email';
+
+  useEffect(() => {
+    console.info('[RemoteSurface] bootstrapStatus', {
+      status,
+      isInitializing,
+      isAuthenticated,
+      remoteRuntimeAuthReady,
+      showLoginDialog,
+      showTwoFactorPage,
+      error,
+      deviceId,
+      routeDeviceId,
+      workspaceReferenceId,
+      effectiveRemoteHeaderSelectedDeviceId,
+      requiresWorkspaceBootstrap,
+      remoteHeaderDeviceCount: effectiveRemoteHeaderDevices.length,
+    });
+  }, [
+    deviceId,
+    effectiveRemoteHeaderDevices.length,
+    effectiveRemoteHeaderSelectedDeviceId,
+    error,
+    isAuthenticated,
+    isInitializing,
+    remoteRuntimeAuthReady,
+    requiresWorkspaceBootstrap,
+    routeDeviceId,
+    showLoginDialog,
+    showTwoFactorPage,
+    status,
+    workspaceReferenceId,
+  ]);
+
+  useEffect(() => {
+    const hasResolvedDeviceContext = Boolean(
+      effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId
+    );
+    const staleNoDevicesError =
+      typeof error === 'string' && error.includes('No remote devices are available');
+    if (!staleNoDevicesError || !hasResolvedDeviceContext) {
+      return;
+    }
+
+    console.info('[RemoteSurface] Clearing stale no-device error after device resolution.', {
+      error,
+      routeDeviceId,
+      deviceId,
+      effectiveRemoteHeaderSelectedDeviceId,
+      remoteHeaderDeviceCount: effectiveRemoteHeaderDevices.length,
+      workspaceReferenceId,
+    });
+
+    setError(null);
+    if (!workspaceReferenceId && !isInitializing) {
+      setIsInitializing(true);
+      void runAuthCheck();
+    }
+  }, [
+    deviceId,
+    effectiveRemoteHeaderDevices.length,
+    effectiveRemoteHeaderSelectedDeviceId,
+    error,
+    isInitializing,
+    routeDeviceId,
+    runAuthCheck,
+    workspaceReferenceId,
+  ]);
 
   const handleLoginSuccess = useCallback(
     (payload?: CompanyEmailLoginSuccessPayload) => {
@@ -1424,6 +1735,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (!normalized || normalized === remoteHeaderSelectedDeviceId) {
         return;
       }
+      setError(null);
       setRemoteHeaderSelectedDeviceId(normalized);
       setStoredRemoteWorkspaceDeviceId(normalized);
       if (!workspaceReferenceId) {
@@ -1480,11 +1792,59 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     void runAuthCheck();
   }, [runAuthCheck]);
 
+  useEffect(() => {
+    setRemoteBootstrapState({
+      status,
+      showShell: true,
+      initialView,
+      remoteAuthenticated:
+        isAuthenticated ||
+        canOptimisticallyRenderMobileRemoteApp ||
+        hasOptimisticRemoteShellContext,
+      remoteAuthResolved: status === 'authenticated',
+      remoteAccountLabel: authenticatedAccountLabel,
+      remoteAccountSecondaryLabel: workspaceHeaderLabel ?? authenticatedAccountSecondaryLabel,
+      onRemoteAccountLogout: handleAccountLogout,
+      remoteHeaderDevices: effectiveRemoteHeaderDevices,
+      remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
+      onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
+      onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
+      shouldShowMobileAppHint,
+      onDownloadClick: handleDownloadClick,
+      showLoginDialog,
+      onLoginSuccess: handleLoginSuccess,
+      onTwoFactorComplete: handleTwoFactorComplete,
+      error,
+    });
+  }, [
+    authenticatedAccountLabel,
+    authenticatedAccountSecondaryLabel,
+    canOptimisticallyRenderMobileRemoteApp,
+    effectiveRemoteHeaderDevices,
+    effectiveRemoteHeaderSelectedDeviceId,
+    error,
+    handleAccountLogout,
+    handleDownloadClick,
+    handleLoginSuccess,
+    handleRemoteHeaderDeviceSelect,
+    handleRemoteHeaderWorkspaceSelect,
+    handleTwoFactorComplete,
+    hasOptimisticRemoteShellContext,
+    initialView,
+    isAuthenticated,
+    setRemoteBootstrapState,
+    shouldShowMobileAppHint,
+    showLoginDialog,
+    status,
+    workspaceHeaderLabel,
+  ]);
+
   return {
     status,
-    showShell: routeView !== 'computer' && routeView !== 'terminal',
+    showShell: true,
     initialView,
-    remoteAuthenticated: isAuthenticated || canOptimisticallyRenderMobileRemoteApp,
+    remoteAuthenticated:
+      isAuthenticated || canOptimisticallyRenderMobileRemoteApp || hasOptimisticRemoteShellContext,
     remoteAuthResolved: status === 'authenticated',
     remoteAccountLabel: authenticatedAccountLabel,
     remoteAccountSecondaryLabel: workspaceHeaderLabel ?? authenticatedAccountSecondaryLabel,

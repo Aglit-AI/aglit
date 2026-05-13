@@ -927,11 +927,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   // Load conversations on mount
   React.useEffect(() => {
-    if (
-      !includeRecentHistory ||
-      isRemoteWorkspaceContext ||
-      (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)
-    ) {
+    if (!includeRecentHistory || (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)) {
       if (includeRecentHistory && isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady) {
         console.log('[RecentConversationsPanel] initial recents fetch skipped: auth not ready', {
           runtime: getRemoteRuntime(),
@@ -943,7 +939,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     fetchSummaries,
     includeRecentHistory,
-    isRemoteWorkspaceContext,
     isSharedRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
   ]);

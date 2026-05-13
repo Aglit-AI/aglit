@@ -1252,6 +1252,17 @@ export class UserOAuthRouter {
         return createBearerAuthHeaders(spoof.spoofToken);
       }
     }
+    const publicApiSessionId = session.publicApiSession?.sessionId?.trim();
+    if (publicApiSessionId) {
+      const headers: Record<string, string> = {
+        Cookie: `aglit_session_id=${encodeURIComponent(publicApiSessionId)}`,
+      };
+      const csrfToken = session.publicApiSession?.csrfToken?.trim();
+      if (csrfToken) {
+        headers['X-AGLIT-CSRF'] = csrfToken;
+      }
+      return headers;
+    }
     return createBearerAuthHeaders(session.tokens.accessToken);
   }
 
@@ -1260,6 +1271,24 @@ export class UserOAuthRouter {
    */
   private async refreshSessionIfNeeded(session: UserOAuthSession): Promise<UserOAuthSession> {
     const now = new Date();
+    const publicApiSessionId = session.publicApiSession?.sessionId?.trim();
+
+    if (publicApiSessionId) {
+      const updatedSession: UserOAuthSession = {
+        ...session,
+        session: {
+          ...session.session,
+          lastActivity: now.toISOString(),
+        },
+      };
+
+      if (this.unifiedStorage) {
+        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, updatedSession);
+      }
+
+      return updatedSession;
+    }
+
     const fiveMinutesFromNow = new Date(now.getTime() + 5 * 60 * 1000);
     const tokenExpiry = new Date(session.tokens.expiresAt);
 
@@ -2277,8 +2306,8 @@ export class UserOAuthRouter {
       }
 
       if (!userSession && this.unifiedStorage) {
-        // IPC call without cookie - return the most recent user (assumes single-user desktop app)
-        userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
+        // IPC call without cookie - use the single explicit active desktop session.
+        userSession = OAuthStorageHelper.getExplicitCurrentSession(this.unifiedStorage);
       }
 
       if (!userSession) {
@@ -2299,20 +2328,28 @@ export class UserOAuthRouter {
         // Continue with existing session if refresh fails
       }
 
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(userSession);
-      const response = publicApiHeaders
-        ? await createDesktopPublicApiClient().request(
-            '/users/me',
-            {},
-            {
-              headers: publicApiHeaders,
-              signal: AbortSignal.timeout(7000),
-            }
-          )
-        : null;
-      const payload = response?.ok
-        ? ((await response.json()) as { user?: Record<string, unknown> })
-        : null;
+      let payload: { user?: Record<string, unknown> } | null = null;
+      try {
+        const publicApiHeaders = await this.buildPublicApiAuthHeaders(userSession);
+        const response = publicApiHeaders
+          ? await createDesktopPublicApiClient().request(
+              '/users/me',
+              {},
+              {
+                headers: publicApiHeaders,
+                signal: AbortSignal.timeout(7000),
+              }
+            )
+          : null;
+        payload = response?.ok
+          ? ((await response.json()) as { user?: Record<string, unknown> })
+          : null;
+      } catch (error) {
+        console.warn('⚠️ [UserOAuth] Failed to fetch /users/me; using local session data', {
+          error: error instanceof Error ? error.message : String(error),
+          email: userSession.user.email,
+        });
+      }
       const baseUser = payload?.user
         ? {
             ...userSession.user,
@@ -2335,24 +2372,38 @@ export class UserOAuthRouter {
           }
         : userSession.user;
 
-      const companyAssociation =
+      let companyAssociation: AssociatedCompanyInfo | null = null;
+      if (
         payload?.user &&
         typeof payload.user.company === 'object' &&
         payload.user.company !== null &&
         typeof (payload.user.company as any).companyId === 'string'
-          ? {
-              companyId: (payload.user.company as any).companyId,
-              ...(typeof (payload.user.company as any).companyName === 'string'
-                ? { companyName: (payload.user.company as any).companyName }
-                : {}),
-              ...(typeof (payload.user.company as any).organizationId === 'string'
-                ? { organizationId: (payload.user.company as any).organizationId }
-                : {}),
+      ) {
+        companyAssociation = {
+          companyId: (payload.user.company as any).companyId,
+          ...(typeof (payload.user.company as any).companyName === 'string'
+            ? { companyName: (payload.user.company as any).companyName }
+            : {}),
+          ...(typeof (payload.user.company as any).organizationId === 'string'
+            ? { organizationId: (payload.user.company as any).organizationId }
+            : {}),
+        };
+      } else {
+        try {
+          companyAssociation = await this.getCompanyAssociationFromPublicApi(
+            userSession.tokens.accessToken,
+            baseUser.email
+          );
+        } catch (error) {
+          console.warn(
+            '⚠️ [UserOAuth] Failed to fetch company association; using local user only',
+            {
+              error: error instanceof Error ? error.message : String(error),
+              email: baseUser.email,
             }
-          : await this.getCompanyAssociationFromPublicApi(
-              userSession.tokens.accessToken,
-              baseUser.email
-            );
+          );
+        }
+      }
       const spoof = await this.getEffectiveSpoofState(userSession);
       const userResponse = companyAssociation
         ? {
@@ -2384,7 +2435,7 @@ export class UserOAuthRouter {
       return null;
     }
 
-    const session = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
+    const session = OAuthStorageHelper.getExplicitCurrentSession(this.unifiedStorage);
     if (!session || !session.session.isActive) {
       return null;
     }
@@ -2529,6 +2580,39 @@ export class UserOAuthRouter {
     try {
       const localDevDevice = await this.getLocalDevRemoteDevice();
       const currentSession = await this.getCurrentActiveSession();
+      if (localDevDevice) {
+        const now = new Date().toISOString();
+        return res.json({
+          success: true,
+          devices: [
+            {
+              deviceId: localDevDevice.deviceId,
+              deviceName: localDevDevice.deviceName,
+              enabled: true,
+              shared: false,
+              lastSeen: now,
+              lastUpdated: now,
+            },
+          ],
+          registrations: [
+            {
+              registrationType: 'personal',
+              deviceId: localDevDevice.deviceId,
+              deviceName: localDevDevice.deviceName,
+              enabled: true,
+              shared: false,
+              lastSeen: now,
+              lastUpdated: now,
+              ownerEmail: currentSession?.user?.email ?? null,
+              ownerUserId: currentSession?.user?.id ?? null,
+            },
+          ],
+          totalDevices: 1,
+          totalRegistrations: 1,
+          degraded: true,
+        });
+      }
+
       const currentUserEmail =
         typeof currentSession?.user?.email === 'string'
           ? currentSession.user.email.trim().toLowerCase()
@@ -2549,33 +2633,8 @@ export class UserOAuthRouter {
           throw error;
         }
 
-        const devices = localDevDevice
-          ? [
-              {
-                deviceId: localDevDevice.deviceId,
-                deviceName: localDevDevice.deviceName,
-                enabled: true,
-                shared: false,
-                lastSeen: new Date().toISOString(),
-                lastUpdated: new Date().toISOString(),
-              },
-            ]
-          : [];
-        const registrations = localDevDevice
-          ? [
-              {
-                registrationType: 'personal',
-                deviceId: localDevDevice.deviceId,
-                deviceName: localDevDevice.deviceName,
-                enabled: true,
-                shared: false,
-                lastSeen: new Date().toISOString(),
-                lastUpdated: new Date().toISOString(),
-                ownerEmail: currentSession?.user?.email ?? null,
-                ownerUserId: currentSession?.user?.id ?? null,
-              },
-            ]
-          : [];
+        const devices: Array<Record<string, unknown>> = [];
+        const registrations: Array<Record<string, unknown>> = [];
 
         return res.json({
           success: true,
@@ -2628,43 +2687,6 @@ export class UserOAuthRouter {
           )
         : [];
       const registrations = [...ownedRegistrations];
-      if (!localDevDevice) {
-        return res.status(response.status).json({
-          ...(payload as object),
-          success: true,
-          devices,
-          registrations,
-          totalDevices: devices.length,
-          totalRegistrations: registrations.length,
-        });
-      }
-
-      const hasDevice = devices.some(
-        (device: any) =>
-          typeof device?.deviceId === 'string' && device.deviceId === localDevDevice.deviceId
-      );
-      if (!hasDevice) {
-        devices.unshift({
-          deviceId: localDevDevice.deviceId,
-          deviceName: localDevDevice.deviceName,
-          enabled: true,
-          shared: false,
-          lastSeen: new Date().toISOString(),
-          lastUpdated: new Date().toISOString(),
-        });
-        registrations.unshift({
-          registrationType: 'personal',
-          deviceId: localDevDevice.deviceId,
-          deviceName: localDevDevice.deviceName,
-          enabled: true,
-          shared: false,
-          lastSeen: new Date().toISOString(),
-          lastUpdated: new Date().toISOString(),
-          ownerEmail: currentSession?.user?.email ?? null,
-          ownerUserId: currentSession?.user?.id ?? null,
-        });
-      }
-
       return res.status(response.status).json({
         ...(payload as object),
         success: true,
@@ -3166,8 +3188,8 @@ export class UserOAuthRouter {
       }
 
       if (!userSession && this.unifiedStorage) {
-        // IPC call without cookie - logout the most recent user (assumes single-user desktop app)
-        userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
+        // IPC call without cookie - logout the single explicit active desktop session.
+        userSession = OAuthStorageHelper.getExplicitCurrentSession(this.unifiedStorage);
       }
 
       if (userSession && this.unifiedStorage) {
@@ -3209,7 +3231,14 @@ export class UserOAuthRouter {
         await this.persistUnifiedStorage();
       }
 
-      res.clearCookie('session_id');
+      if (
+        typeof (res as Response & { clearCookie?: (name: string) => void }).clearCookie ===
+        'function'
+      ) {
+        (res as Response & { clearCookie: (name: string) => void }).clearCookie('session_id');
+      } else {
+        res.setHeader?.('Set-Cookie', 'session_id=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
+      }
       res.json({ success: true, message: 'Logged out successfully' });
     } catch (error) {
       console.error('Logout error:', error);
@@ -3237,7 +3266,7 @@ export class UserOAuthRouter {
         });
       }
 
-      let userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
+      let userSession = OAuthStorageHelper.getExplicitCurrentSession(this.unifiedStorage);
       if (!userSession) {
         return res.status(401).json({
           error: 'Authentication required',
@@ -3334,9 +3363,9 @@ export class UserOAuthRouter {
       }
 
       // Get the most recent session
-      const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-      if (mostRecentSession && mostRecentSession.tokens.accessToken) {
-        return mostRecentSession.tokens.accessToken;
+      const currentSession = OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage);
+      if (currentSession && currentSession.tokens.accessToken) {
+        return currentSession.tokens.accessToken;
       }
 
       return null;
@@ -3368,7 +3397,7 @@ export class UserOAuthRouter {
       }
 
       // Get the most recent session
-      const session = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+      const session = OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage);
       if (!session || !session.tokens.accessToken) {
         return null;
       }
@@ -3568,95 +3597,85 @@ export class UserOAuthRouter {
         return null;
       }
 
-      const refreshableSessions = Object.values(unifiedStorage.userSessions)
-        .filter(session => session.session.isActive && session.tokens.refreshToken)
-        .sort(
-          (a, b) =>
-            new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
-        );
-
-      for (const sessionToRefresh of refreshableSessions) {
-        const refreshToken = sessionToRefresh.tokens.refreshToken;
-        if (!refreshToken) {
-          continue;
-        }
-
-        const provider = normalizePublicApiRefreshProvider(sessionToRefresh.user.provider);
-
-        try {
-          let newAccessToken: string | undefined;
-          let nextRefreshToken: string | undefined;
-          let expiresIn = 3600;
-          let scopes = normalizeScopeList(undefined, sessionToRefresh.tokens.scopes);
-
-          try {
-            const refreshResponse = await createDesktopPublicApiClient().request(
-              '/users/refresh-token',
-              {
-                refreshToken,
-                userEmail: sessionToRefresh.user.email,
-                provider,
-              },
-              {
-                signal: AbortSignal.timeout(10000), // 10 second timeout
-              }
-            );
-
-            if (refreshResponse.ok) {
-              const tokenData = await refreshResponse.json();
-              newAccessToken = tokenData.accessToken || tokenData.access_token;
-              nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
-              expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
-              scopes = normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes);
-            }
-          } catch {
-            // Allow provider-specific local fallback below when the public API
-            // refresh path is unavailable from the desktop runtime.
-          }
-
-          if (!newAccessToken && provider === 'google') {
-            const localRefresh = await UserOAuthRouter.refreshGoogleAccessTokenLocally(
-              refreshToken,
-              sessionToRefresh.tokens.scopes
-            );
-            if (localRefresh) {
-              newAccessToken = localRefresh.accessToken;
-              nextRefreshToken = localRefresh.refreshToken || sessionToRefresh.tokens.refreshToken;
-              expiresIn = localRefresh.expiresIn;
-              scopes = localRefresh.scopes;
-            }
-          }
-
-          if (!newAccessToken) {
-            continue;
-          }
-
-          const updatedSession: UserOAuthSession = {
-            ...sessionToRefresh,
-            tokens: {
-              ...sessionToRefresh.tokens,
-              accessToken: newAccessToken,
-              refreshToken: nextRefreshToken,
-              expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
-              scopes,
-              scopeKey: buildGoogleScopeKey(scopes),
-            },
-            session: {
-              ...sessionToRefresh.session,
-              lastActivity: new Date().toISOString(),
-            },
-          };
-
-          const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
-          await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
-
-          return newAccessToken;
-        } catch {
-          continue;
-        }
+      const sessionToRefresh = OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage);
+      if (!sessionToRefresh?.tokens.refreshToken) {
+        return null;
       }
 
-      return null;
+      const refreshToken = sessionToRefresh.tokens.refreshToken;
+      const provider = normalizePublicApiRefreshProvider(sessionToRefresh.user.provider);
+
+      try {
+        let newAccessToken: string | undefined;
+        let nextRefreshToken: string | undefined;
+        let expiresIn = 3600;
+        let scopes = normalizeScopeList(undefined, sessionToRefresh.tokens.scopes);
+
+        try {
+          const refreshResponse = await createDesktopPublicApiClient().request(
+            '/users/refresh-token',
+            {
+              refreshToken,
+              userEmail: sessionToRefresh.user.email,
+              provider,
+            },
+            {
+              signal: AbortSignal.timeout(10000), // 10 second timeout
+            }
+          );
+
+          if (refreshResponse.ok) {
+            const tokenData = await refreshResponse.json();
+            newAccessToken = tokenData.accessToken || tokenData.access_token;
+            nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
+            expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
+            scopes = normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes);
+          }
+        } catch {
+          // Allow provider-specific local fallback below when the public API
+          // refresh path is unavailable from the desktop runtime.
+        }
+
+        if (!newAccessToken && provider === 'google') {
+          const localRefresh = await UserOAuthRouter.refreshGoogleAccessTokenLocally(
+            refreshToken,
+            sessionToRefresh.tokens.scopes
+          );
+          if (localRefresh) {
+            newAccessToken = localRefresh.accessToken;
+            nextRefreshToken = localRefresh.refreshToken || sessionToRefresh.tokens.refreshToken;
+            expiresIn = localRefresh.expiresIn;
+            scopes = localRefresh.scopes;
+          }
+        }
+
+        if (!newAccessToken) {
+          return null;
+        }
+
+        const updatedSession: UserOAuthSession = {
+          ...sessionToRefresh,
+          tokens: {
+            ...sessionToRefresh.tokens,
+            accessToken: newAccessToken,
+            refreshToken: nextRefreshToken,
+            expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
+            scopes,
+            scopeKey: buildGoogleScopeKey(scopes),
+          },
+          session: {
+            ...sessionToRefresh.session,
+            lastActivity: new Date().toISOString(),
+          },
+        };
+
+        const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
+        await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
+
+        return newAccessToken;
+      } catch {
+        return null;
+      }
     } catch {
       return null;
     }

@@ -543,7 +543,7 @@ const normalizeWidgetAssetUrl = (
   if (typeof url !== 'string' || url.trim().length === 0) {
     return undefined;
   }
-  if (!url.startsWith('/system/package-resources/')) {
+  if (!url.startsWith('/workspaces/')) {
     return url;
   }
   if (isRemoteRuntimeScoped()) {

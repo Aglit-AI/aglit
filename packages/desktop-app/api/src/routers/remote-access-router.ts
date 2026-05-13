@@ -927,7 +927,7 @@ const createSurfaceApiRouter = (): Router => {
     return handleToolApproval(req, res, 'approve_all');
   });
   router.use(
-    '/system/package-resources',
+    '/workspaces',
     lazyMount(() => {
       const storageManager =
         tryResolve<FileStorageManager>('FileStorageManager') ??
@@ -936,7 +936,7 @@ const createSurfaceApiRouter = (): Router => {
         {
           storageManager,
         },
-        { prefix: 'system/package-resources' }
+        { prefix: 'workspaces' }
       );
     })
   );

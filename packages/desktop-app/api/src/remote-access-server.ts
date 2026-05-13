@@ -16,12 +16,7 @@
  */
 
 import cookieParser from 'cookie-parser';
-import express, {
-  Application,
-  NextFunction,
-  Response,
-  RequestHandler,
-} from 'express';
+import express, { Application, NextFunction, Response, RequestHandler } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -1379,7 +1374,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       req.path === `/workspaces/${encodeURIComponent(expectedReferenceId.trim())}/icon`;
     const requestedReferenceIdFromPath =
       typeof req.path === 'string'
-        ? (req.path.match(/\/system\/package-resources\/references\/([^/]+)\/icon$/)?.[1] ?? '')
+        ? (req.path.match(/\/workspaces\/([^/]+)\/icon$/)?.[1] ?? '')
         : '';
     const requestedReferenceId =
       (typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '') ||
@@ -1920,7 +1915,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     console.warn(`⚠️ [RemoteAccess] logo.png not found at ${logoPath}`);
   }
 
-  const workspaceRoutePrefixes = ['/system/package-resources', '/system/package-resources/'];
+  const workspaceRoutePrefixes = ['/workspaces', '/workspaces/'];
 
   // Canonical remote runtime API
   app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
@@ -2133,7 +2128,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     try {
       if (
         isReferenceScopedRemoteAccess(req) &&
-        !String(req.path || '').startsWith('/system/package-resources/')
+        !String(req.path || '').startsWith('/workspaces/')
       ) {
         return rejectReferenceScopedAccess(res, 'non-package API routes');
       }
@@ -2338,7 +2333,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     `${REMOTE_ACCESS_API_PREFIX}/system/user-settings`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
-      const search = typeof req.url === 'string' && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      const search =
+        typeof req.url === 'string' && req.url.includes('?')
+          ? req.url.slice(req.url.indexOf('?'))
+          : '';
       await proxyRequestToMainServer(req, res, {
         targetPath: `/api/system/user-settings${search}`,
       });
@@ -2349,7 +2347,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     `${REMOTE_ACCESS_API_PREFIX}/system/user-settings`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
-      const search = typeof req.url === 'string' && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      const search =
+        typeof req.url === 'string' && req.url.includes('?')
+          ? req.url.slice(req.url.indexOf('?'))
+          : '';
       await proxyRequestToMainServer(req, res, {
         targetPath: `/api/system/user-settings${search}`,
       });
@@ -2360,7 +2361,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     `${REMOTE_ACCESS_API_PREFIX}/system/user-settings/setup-status`,
     ...remoteApiMiddlewares,
     async (req: any, res: any) => {
-      const search = typeof req.url === 'string' && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      const search =
+        typeof req.url === 'string' && req.url.includes('?')
+          ? req.url.slice(req.url.indexOf('?'))
+          : '';
       await proxyRequestToMainServer(req, res, {
         targetPath: `/api/system/user-settings/setup-status${search}`,
       });

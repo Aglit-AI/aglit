@@ -55,7 +55,7 @@ export const AglitApiKeyAccessDialog = memo(function AglitApiKeyAccessDialog({
         reference?: ResolvedReference;
       }>({
         method: 'POST',
-        path: '/system/package-resources/resolve-api-key',
+        path: '/workspaces/resolve-api-key',
         body: { apiKey: trimmed },
       });
       if (!result?.success || !result.reference) {

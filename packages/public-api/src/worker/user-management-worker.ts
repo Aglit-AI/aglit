@@ -2414,6 +2414,93 @@ const buildScopedRemoteDeviceScopePrefixes = (
   return Array.from(prefixes.values());
 };
 
+const listScopedSharedDevicesForMemberships = async (
+  env: Env,
+  memberships: CompanyMembershipScopeRecord[]
+): Promise<ScopedRemoteDeviceListRow[]> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return [];
+  }
+
+  const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
+  const seenKeys = new Set<string>();
+  const rows: ScopedRemoteDeviceListRow[] = [];
+
+  for (const prefix of prefixes) {
+    const listed = await env.SCOPED_REMOTE_DEVICES.list({ prefix, limit: 200 });
+    for (const entry of listed.keys) {
+      if (seenKeys.has(entry.name)) {
+        continue;
+      }
+      seenKeys.add(entry.name);
+      const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name);
+      if (!raw) {
+        continue;
+      }
+      try {
+        const parsed = normalizeScopedRemoteDeviceListRow(JSON.parse(raw), entry.name);
+        if (parsed && parsed.enabled !== false) {
+          rows.push(parsed);
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return rows.sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
+};
+
+const listManagedRegistryDevicesForUser = (
+  authenticatedUser: AuthenticatedContextUser | undefined
+): Array<{
+  deviceId: string;
+  deviceName: string;
+  platform?: RegisteredDevicePlatform;
+  specs?: RegisteredDeviceSpecs;
+  enabled: boolean;
+  shared: boolean;
+  registeredAt?: string;
+  lastUpdated?: string;
+  lastSeen?: string;
+}> => {
+  const normalizedUserId = authenticatedUser?.id?.trim() || '';
+  const normalizedEmail = authenticatedUser?.email?.trim().toLowerCase() || '';
+  if (!normalizedUserId && !normalizedEmail) {
+    return [];
+  }
+
+  return MANAGED_DEVICE_REGISTRY.flatMap(device => {
+    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+    if (!deviceId) {
+      return [];
+    }
+
+    const ownerUserId = device.remoteAccess?.ownerUserId?.trim() || '';
+    const ownerEmail = device.remoteAccess?.ownerEmail?.trim().toLowerCase() || '';
+    const registeredByUserId = device.remoteAccess?.registeredByUserId?.trim() || '';
+    const registeredByEmail = device.remoteAccess?.registeredByEmail?.trim().toLowerCase() || '';
+    const matchesUser =
+      (normalizedUserId &&
+        (ownerUserId === normalizedUserId || registeredByUserId === normalizedUserId)) ||
+      (normalizedEmail &&
+        (ownerEmail === normalizedEmail || registeredByEmail === normalizedEmail));
+    if (!matchesUser || device.remoteAccess?.enabled === false) {
+      return [];
+    }
+
+    return [
+      {
+        deviceId,
+        deviceName: device.deviceName,
+        ...(device.platform ? { platform: device.platform } : {}),
+        enabled: true,
+        shared: false,
+      },
+    ];
+  });
+};
+
 const loadScopedSharedDeviceForUser = async (
   env: Env,
   userId: string,
@@ -6724,7 +6811,15 @@ const registerRemoteAccess = async (c: any) => {
   }
 
   await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
-  await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+  try {
+    await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+  } catch (error) {
+    console.warn('[UserManagement] Failed to sync legacy demo subdomain registration:', {
+      userId: authenticatedUser.id,
+      deviceId: legacyDeviceId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 
   return c.json({
     success: true,
@@ -6964,8 +7059,26 @@ app.post('/me/devices', requireAuth, async c => {
     }
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
-    await upsertGlobalRemoteDevice(c.env, authenticatedUser, newDevice);
-    await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+
+    try {
+      await upsertGlobalRemoteDevice(c.env, authenticatedUser, newDevice);
+    } catch (error) {
+      console.warn('[UserManagement] Failed to mirror global remote device registration:', {
+        userId: authenticatedUser.id,
+        deviceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    try {
+      await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+    } catch (error) {
+      console.warn('[UserManagement] Failed to sync demo subdomain registration:', {
+        userId: authenticatedUser.id,
+        deviceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
 
     return c.json({
       success: true,
@@ -7014,7 +7127,74 @@ app.get('/me/devices', requireAuth, async c => {
 
     const personalRecord: UserTunnelRecord | null = existingStr ? JSON.parse(existingStr) : null;
     const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
-    const devices = personalDevices.sort(
+    const scopedDevices = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
+    const managedDevices = listManagedRegistryDevicesForUser(acting.subject);
+    infoLog('[RemoteAccess] GET /me/devices sources', {
+      actorUserId: acting.actor.id,
+      subjectUserId: acting.subject.id,
+      subjectEmail: acting.subject.email,
+      personalCount: personalDevices.length,
+      scopedCount: scopedDevices.length,
+      managedCount: managedDevices.length,
+    });
+
+    const visibleDevices = new Map<
+      string,
+      {
+        deviceId: string;
+        deviceName: string;
+        agentEmailBoxes?: AgentEmailBox[];
+        platform?: RegisteredDevicePlatform;
+        specs?: RegisteredDeviceSpecs;
+        enabled: boolean;
+        shared: boolean;
+        registeredAt?: string;
+        lastUpdated?: string;
+        lastSeen?: string;
+      }
+    >();
+
+    for (const device of personalDevices) {
+      visibleDevices.set(device.deviceId, {
+        deviceId: device.deviceId,
+        deviceName: device.deviceName,
+        agentEmailBoxes: device.agentEmailBoxes,
+        platform: device.platform,
+        specs: device.specs,
+        enabled: device.enabled,
+        shared: false,
+        registeredAt: device.registeredAt,
+        lastUpdated: device.lastUpdated,
+        lastSeen: device.lastSeen,
+      });
+    }
+
+    for (const device of scopedDevices) {
+      if (visibleDevices.has(device.deviceId)) {
+        continue;
+      }
+      visibleDevices.set(device.deviceId, {
+        deviceId: device.deviceId,
+        deviceName: device.deviceName,
+        agentEmailBoxes: device.agentEmailBoxes,
+        platform: device.platform,
+        specs: device.specs,
+        enabled: device.enabled !== false,
+        shared: true,
+        registeredAt: device.registeredAt,
+        lastUpdated: device.lastUpdated,
+        lastSeen: device.lastSeen,
+      });
+    }
+
+    for (const device of managedDevices) {
+      if (visibleDevices.has(device.deviceId)) {
+        continue;
+      }
+      visibleDevices.set(device.deviceId, device);
+    }
+
+    const devices = Array.from(visibleDevices.values()).sort(
       (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
     );
 
@@ -7033,7 +7213,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastSeen: d.lastSeen,
         // Don't expose tunnelUrl for security
       })),
-      totalDevices: personalRecord?.devices?.length ?? 0,
+      totalDevices: devices.length,
     });
   } catch (error) {
     console.error('List devices error:', error);

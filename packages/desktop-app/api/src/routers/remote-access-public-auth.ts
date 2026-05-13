@@ -717,6 +717,21 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
   if (result.reason === 'already_verified' && result.session) {
     const rotatedToken = await remoteSessionService.rotateSessionToken(result.session.sessionId);
+    let repairedServerEncryptionPublicKey: string | null = null;
+    if (!result.session.encryptionServerPublicKey) {
+      try {
+        const repair = await remoteSessionService.repairEncryptionKeys(result.session.sessionId);
+        if (repair.repaired && repair.serverPublicKey) {
+          repairedServerEncryptionPublicKey = repair.serverPublicKey;
+          result.session.encryptionServerPublicKey = repair.serverPublicKey;
+        }
+      } catch (repairError) {
+        console.error(
+          '❌ [RemoteAccessAuth] Failed to repair encryption keys for already-verified session:',
+          repairError
+        );
+      }
+    }
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     if (rotatedToken) {
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
@@ -730,6 +745,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         referenceAccess,
       }),
       aglitAccess: referenceAccess,
+      ...(repairedServerEncryptionPublicKey
+        ? { serverEncryptionPublicKey: repairedServerEncryptionPublicKey }
+        : {}),
     });
     return true;
   }

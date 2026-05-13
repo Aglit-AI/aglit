@@ -221,12 +221,6 @@ export default defineConfig(async ({ mode, command }) => {
           changeOrigin: true,
           secure: false,
         },
-        '/remote-access/user/api': withOriginalHostHeaders({
-          target: localPublicApiTarget,
-          changeOrigin: true,
-          secure: false,
-          ws: true,
-        }),
         '/remote-access/api': withOriginalHostHeaders({
           target: localPublicApiTarget,
           changeOrigin: true,

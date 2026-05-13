@@ -534,7 +534,6 @@ const LOCAL_DESKTOP_API_EXACT_PATHS = new Set([
   '/users/refresh-token',
   '/companies/me/roles',
   '/company/roles',
-  '/users/me/devices',
 ]);
 const LOCAL_WORKER_LOOPBACK_HOST = '127.0.0.1';
 
@@ -550,9 +549,16 @@ const isLocalDesktopApiPath = (pathname: string): boolean => {
 
 const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
   const isLocalAppRequest = isLocalAppHost(url.hostname, env);
-  const defaultViteOrigin = isLocalAppRequest
-    ? getLocalAppViteOrigin(LOCAL_WORKER_LOOPBACK_HOST)
-    : getLocalDesktopViteOrigin(LOCAL_WORKER_LOOPBACK_HOST);
+  const isRemoteSurfacePageRequest =
+    url.pathname === '/remote-access' ||
+    url.pathname.startsWith('/remote-access/') ||
+    url.pathname === '/devices' ||
+    url.pathname.startsWith('/devices/') ||
+    isLocalViteAssetPath(url.pathname);
+  const defaultViteOrigin =
+    isLocalAppRequest && !isRemoteSurfacePageRequest
+      ? getLocalAppViteOrigin(LOCAL_WORKER_LOOPBACK_HOST)
+      : getLocalDesktopViteOrigin(LOCAL_WORKER_LOOPBACK_HOST);
   const proxyOrigin = isLocalPublicApiPath(url.pathname)
     ? getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)
     : isLocalDesktopApiPath(url.pathname)
@@ -564,6 +570,8 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
   proxyUrl.search = url.search;
   return proxyUrl;
 };
+
+const getLocalRemoteAccessOrigin = (): string => 'http://127.0.0.1:49218';
 
 const buildModelsProxyUrl = (url: URL, env: Env): URL => {
   const proxyUrl = new URL(`${getModelsProxyTunnelOrigin(env)}${url.pathname}`);
@@ -619,12 +627,18 @@ const forwardVanityRequestToPublicApi = async (params: {
   vanitySubdomain: string;
   routingEntry: GeneratedWorkspaceRoutingEntry;
 }): Promise<Response> => {
-  const selectedDevice = await selectPreferredWorkspaceDevice(
-    params.env,
-    params.routingEntry.companyId,
-    params.routingEntry.workspaceId
-  );
-  const selectedDeviceId = toPublicRemoteDeviceId(selectedDevice?.deviceId) || '';
+  const shouldResolvePreferredDevice = params.url.pathname !== '/';
+  const selectedDevice = shouldResolvePreferredDevice
+    ? await selectPreferredWorkspaceDevice(
+        params.env,
+        params.routingEntry.companyId,
+        params.routingEntry.workspaceId
+      )
+    : null;
+  const selectedDeviceId =
+    shouldResolvePreferredDevice && selectedDevice
+      ? toPublicRemoteDeviceId(selectedDevice.deviceId) || ''
+      : '';
   const pathnameSegments = params.url.pathname.split('/');
   const workspaceSegmentIndex = pathnameSegments.indexOf('workspaces');
   const pathWorkspaceId =
@@ -639,12 +653,6 @@ const forwardVanityRequestToPublicApi = async (params: {
       params.routingEntry.workspaceId
     );
     redirectUrl.pathname = pathnameSegments.join('/');
-    return Response.redirect(redirectUrl.toString(), 302);
-  }
-  if (params.url.pathname === '/' && selectedDeviceId && params.routingEntry.workspaceId) {
-    const redirectUrl = new URL(params.url.toString());
-    redirectUrl.pathname = `/devices/${encodeURIComponent(selectedDeviceId)}/workspaces/${encodeURIComponent(params.routingEntry.workspaceId)}/chats`;
-    redirectUrl.search = params.url.search;
     return Response.redirect(redirectUrl.toString(), 302);
   }
   const isVanityRootAssetRequest =
@@ -793,6 +801,11 @@ app.all('*', async c => {
   });
 
   if (isLocalAppHost(hostname, c.env as Env)) {
+    if (url.pathname.startsWith('/remote-access/api/')) {
+      const proxyUrl = new URL(`${getLocalRemoteAccessOrigin()}${url.pathname}${url.search}`);
+      const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+      return fetch(proxiedRequest);
+    }
     const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
     logEvent(c, 'LOCAL_APP_HOST_PROXY', {
       hostname,

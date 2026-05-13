@@ -181,7 +181,6 @@
   "api/src/services/tool/first-party-providers/app/shared/random-photo-sampler.ts",
   "src/analytics.ts",
   "api/src/remote-chat-server.ts",
-  "api/src/routers/package-resources-router.pointer.test.ts",
   "api/src/routers/remote-access-assets-server.ts",
   "api/src/routers/session-assets-router.ts",
   "api/src/routers/session-live-stream-router.ts",

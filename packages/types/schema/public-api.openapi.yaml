@@ -26,8 +26,6 @@ x-aglit-public-api-client:
     - /api/subscriptions/webhook
     - /auth/apple/callback
     - /api/users/me/aglits/company-allowlist
-    - /api/users/me/aglits/references/{workspaceId}
-    - /api/users/me/aglits/references/{workspaceId}/refresh
     - /api/users/me/remote-access
     - /me/devices
     - /me/remote-access

@@ -167,7 +167,7 @@ export function RemoteDesktopPage() {
     normalizeWorkspaceScopedAgentId(routeSessionInitAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(routeAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(remoteResolvedContext?.resolvedAgentId, effectiveWorkspaceId) ||
-    (effectiveWorkspaceId ? null : ROOT_AGENT_ID);
+    ROOT_AGENT_ID;
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
   const remoteDesktopAgentId = sessionInitializationAgentId?.trim() || undefined;
   const explicitAgentId = effectiveAgentId;
@@ -245,9 +245,10 @@ export function RemoteDesktopPage() {
   ]);
 
   useEffect(() => {
+    const remoteApiBasePath = REMOTE_API_PREFIX;
     applyRemoteRuntimeWindowState({
-      apiBasePath: REMOTE_API_PREFIX,
-      pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
+      apiBasePath: remoteApiBasePath,
+      pageBasePath: remoteApiBasePath.replace(/\/api$/, ''),
       authReady: effectiveAuthReady,
     });
   }, [effectiveAuthReady, effectiveWorkspaceId]);

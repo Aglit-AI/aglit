@@ -20,10 +20,10 @@ const DEFAULT_REMOTE_APP_BIN =
   '/Users/aglit/Applications/Aglit AI.app/Contents/MacOS/Aglit AI';
 const DEFAULT_REMOTE_PACKAGE_RESOURCES =
   process.env.AGLIT_ENTERPRISE_RUNTIME_PACKAGE_RESOURCES ||
-  '$HOME/Library/Application Support/Aglit AI/package-resources.json';
+  '$HOME/Library/Application Support/Aglit AI/workspaces.json';
 const DEFAULT_REMOTE_MANAGED_INDEX_URL =
   process.env.AGLIT_ENTERPRISE_RUNTIME_MANAGED_INDEX_URL ||
-  'http://127.0.0.1:49117/system/package-resources/managed-index';
+  'http://127.0.0.1:49117/workspaces/managed-index';
 
 const repoRoot = path.resolve(new URL('../../..', import.meta.url).pathname);
 

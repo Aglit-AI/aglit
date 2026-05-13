@@ -17,6 +17,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { WebSocketServer } from 'ws';
 import http from 'http';
+import { getAllowedLocalAppOrigins } from '@aglit-ai/types';
 
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
@@ -170,8 +171,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
   const buildSkillsRouter = () => createSkillsRouter();
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
-  const buildWorkspaceCompatibilityRouter = () =>
-    createWorkspaceRouter(undefined, { prefix: 'system/package-resources' });
 
   return [
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
@@ -183,11 +182,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/remote-user-access', name: 'Remote User Access', build: buildRemoteUserAccessRouter },
     { path: '/me/push', name: 'Push Notifications', build: buildPushNotificationRouter },
     { path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
-    {
-      path: '/system/package-resources',
-      name: 'Workspace Compatibility',
-      build: buildWorkspaceCompatibilityRouter,
-    },
     { path: '/workspaces', name: 'Workspaces', build: buildWorkspaceRouter },
     { path: '/system', name: 'System', build: buildSystemRouter },
     { path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
@@ -209,7 +203,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   ];
 }
 
-function createCanonicalUserApiRouter(
+export function createCanonicalUserApiRouter(
   storageManager: BootstrapResult['storageManager']
 ): express.Router {
   const userOAuthRouter = new UserOAuthRouter(storageManager);
@@ -532,19 +526,22 @@ export async function createApp(
 
   app.use(
     cors({
-      origin: [
-        `http://localhost:${desktopAppPort}`,
-        `http://127.0.0.1:${desktopAppPort}`,
-        `http://localhost:${webAppPort}`,
-        `http://127.0.0.1:${webAppPort}`,
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-        'http://localhost:5174',
-        'http://127.0.0.1:5174',
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-        'https://playground.ai.cloudflare.com',
-      ],
+      origin: Array.from(
+        new Set([
+          `http://localhost:${desktopAppPort}`,
+          `http://127.0.0.1:${desktopAppPort}`,
+          `http://localhost:${webAppPort}`,
+          `http://127.0.0.1:${webAppPort}`,
+          'http://localhost:5173',
+          'http://127.0.0.1:5173',
+          'http://localhost:5174',
+          'http://127.0.0.1:5174',
+          'http://localhost:3000',
+          'http://127.0.0.1:3000',
+          ...getAllowedLocalAppOrigins(),
+          'https://playground.ai.cloudflare.com',
+        ])
+      ),
       credentials: true,
     })
   );

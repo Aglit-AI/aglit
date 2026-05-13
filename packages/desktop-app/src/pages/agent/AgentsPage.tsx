@@ -1256,7 +1256,7 @@ export function AgentsPage() {
           references?: PackageReferenceScope[];
         }>({
           method: 'GET',
-          path: '/system/package-resources/references',
+          path: '/workspaces',
         });
         if (cancelled || !response?.success || !Array.isArray(response.references)) {
           return;

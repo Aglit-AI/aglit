@@ -23,7 +23,7 @@ import {
 } from './global-skills-service';
 
 const getStorePath = (): string => path.join(mockUserDataPath, 'skills', 'global-skills.json');
-const getPackageResourcesPath = (): string => path.join(mockUserDataPath, 'package-resources.json');
+const getPackageResourcesPath = (): string => path.join(mockUserDataPath, 'workspaces.json');
 
 const createManagedSkillFixturePackage = (): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-skill-fixture-'));

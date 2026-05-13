@@ -1371,7 +1371,7 @@ describe('Remote chat proxy session sync security', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('/remote-access/user/api/system/package-resources/home-widgets')) {
+      if (url.includes('/remote-access/user/api/workspaces/home-widgets')) {
         const headers = request?.headers ?? new Headers();
         expect(headers.get('x-aglit-user-email')).toBe('developers@aglit.ai');
         expect(headers.get('cf-access-authenticated-user-email')).toBeNull();
@@ -1397,7 +1397,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/user/api/system/package-resources/home-widgets?deviceId=device-shared',
+        '/remote-access/user/api/workspaces/home-widgets?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -1494,7 +1494,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
       const url = typeof input === 'string' ? input : (request?.url ?? '');
-      if (url.includes('/remote-access/api/system/package-resources/references')) {
+      if (url.includes('/remote-access/api/workspaces')) {
         expect(url).toContain('https://owner-tunnel.example.com');
         const headers = request?.headers ?? new Headers();
         expect(headers.get('x-aglit-user-email')).toBe('developers@aglit.ai');
@@ -1516,7 +1516,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/system/package-resources/references?deviceId=device-shared',
+        '/remote-access/api/workspaces?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -1620,7 +1620,7 @@ describe('Remote chat proxy session sync security', () => {
       expect(url).toBe(
         'https://app.aglit.ai/remote-access/assets/company-assets/xai/company-logo.png'
       );
-      expect(url.includes('/remote-access/api/system/package-resources/references/')).toBe(false);
+      expect(url.includes('/remote-access/api/workspaces/')).toBe(false);
       const headers = new Headers(init?.headers ?? request?.headers ?? {});
       expect(headers.get('x-api-key')).toBeNull();
       return new Response('fake-image', {
@@ -2363,9 +2363,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = input instanceof Request ? input : new Request(input);
       const url = request.url;
-      if (
-        url.includes('/remote-access/api/system/package-resources/references/workspace123/assets/')
-      ) {
+      if (url.includes('/remote-access/api/workspaces/workspace123/assets/')) {
         expect(url).toContain('https://owner-tunnel.example.com');
         expect(request.headers.get('x-api-key')).toBeNull();
         return new Response('<svg></svg>', {
@@ -2382,7 +2380,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/system/package-resources/references/workspace123/assets/branding%2Fbackgrounds%2Fwebsite-hero.svg?workspaceId=workspace123&deviceId=device-shared',
+        'https://xai.aglit.ai/remote-access/api/workspaces/workspace123/assets/branding%2Fbackgrounds%2Fwebsite-hero.svg?workspaceId=workspace123&deviceId=device-shared',
         {
           method: 'GET',
           headers: {

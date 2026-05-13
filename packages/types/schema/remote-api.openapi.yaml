@@ -1270,7 +1270,7 @@ paths:
                         type: array
                         items:
                           type: string
-  /system/package-resources/home-widgets:
+  /workspaces/home-widgets:
     get:
       operationId: listWorkspaceHomeWidgets
       summary: List workspace home widgets
@@ -1303,7 +1303,7 @@ paths:
                       type: object
                 required:
                   - success
-  /system/package-resources/references:
+  /workspaces:
     get:
       operationId: listWorkspacePackageReferences
       summary: List workspace package references
@@ -2227,7 +2227,7 @@ paths:
             application/json:
               schema:
                 type: object
-  /system/package-resources/references/{workspaceId}/resources:
+  /workspaces/{workspaceId}/resources:
     get:
       operationId: getWorkspaceReferenceResources
       summary: Get workspace reference resources
@@ -3711,7 +3711,7 @@ paths:
                   - success
         "404":
           description: Agent not found
-  /system/package-resources/references/sync-server:
+  /workspaces/sync-server:
     post:
       operationId: syncWorkspacePackageReferences
       summary: Sync workspace package references from server
@@ -3729,7 +3729,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  /system/package-resources/references/{workspaceId}/assets/{assetPath}:
+  /workspaces/{workspaceId}/assets/{assetPath}:
     get:
       operationId: getWorkspaceReferenceAsset
       summary: Fetch workspace package asset
@@ -3754,7 +3754,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /system/package-resources/references/{workspaceId}/icon:
+  /workspaces/{workspaceId}/icon:
     get:
       operationId: getWorkspaceReferenceIcon
       summary: Fetch workspace reference icon
@@ -3774,7 +3774,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /system/package-resources/references/{workspaceId}/widgets/{widgetId}/icon:
+  /workspaces/{workspaceId}/widgets/{widgetId}/icon:
     get:
       operationId: getWorkspaceWidgetIcon
       summary: Fetch workspace widget icon
@@ -3799,7 +3799,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /system/package-resources/references/{workspaceId}/widgets/{widgetId}/media/{mediaIndex}:
+  /workspaces/{workspaceId}/widgets/{widgetId}/media/{mediaIndex}:
     get:
       operationId: getWorkspaceWidgetMedia
       summary: Fetch workspace widget media asset

@@ -406,7 +406,7 @@ class InMemoryStorageManager {
   }
 }
 
-describe('package-resources router pointer mode', () => {
+describe('workspaces router pointer mode', () => {
   beforeEach(() => {
     if (container.isRegistered('ApiKeyService')) {
       container.reset();
@@ -419,20 +419,20 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
     });
@@ -447,7 +447,7 @@ describe('package-resources router pointer mode', () => {
 
     // Pointer mode should only write tracking records, not local tasks/agents databases.
     expect(storage.getDatabaseKeys('tasks')).toEqual([]);
-    expect(storage.getDatabaseKeys('package-resources')).toEqual(
+    expect(storage.getDatabaseKeys('workspaces')).toEqual(
       expect.arrayContaining([`reference:${referenceId}`])
     );
   });
@@ -464,18 +464,18 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -493,7 +493,7 @@ describe('package-resources router pointer mode', () => {
       })
     );
 
-    const referencesResponse = await request(app).get('/system/package-resources/references');
+    const referencesResponse = await request(app).get('/workspaces');
     expect(referencesResponse.status).toBe(200);
     expect(referencesResponse.body.success).toBe(true);
     expect(referencesResponse.body.references).toEqual(
@@ -518,13 +518,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -550,7 +550,7 @@ describe('package-resources router pointer mode', () => {
       origin: 'server' as const,
     };
 
-    await storage.put('package-resources', 'reference:ws_team_alpha', {
+    await storage.put('workspaces', 'reference:ws_team_alpha', {
       ...baseRecord,
       id: 'ws_team_alpha',
       slug: 'alpha-workspace',
@@ -561,7 +561,7 @@ describe('package-resources router pointer mode', () => {
       organizationId: 'org-meridian',
       teamId: 'team-alpha',
     });
-    await storage.put('package-resources', 'reference:ws_team_beta', {
+    await storage.put('workspaces', 'reference:ws_team_beta', {
       ...baseRecord,
       id: 'ws_team_beta',
       slug: 'beta-workspace',
@@ -572,7 +572,7 @@ describe('package-resources router pointer mode', () => {
       organizationId: 'org-meridian',
       teamId: 'team-beta',
     });
-    await storage.put('package-resources', 'reference:ws_unscoped', {
+    await storage.put('workspaces', 'reference:ws_unscoped', {
       ...baseRecord,
       id: 'ws_unscoped',
       slug: 'unscoped-workspace',
@@ -580,7 +580,7 @@ describe('package-resources router pointer mode', () => {
     });
 
     const scopedResponse = await request(app).get(
-      '/system/package-resources/references?workspaceId=ws_team_alpha&teamId=team-alpha'
+      '/workspaces?workspaceId=ws_team_alpha&teamId=team-alpha'
     );
     expect(scopedResponse.status).toBe(200);
     expect(scopedResponse.body?.success).toBe(true);
@@ -591,9 +591,7 @@ describe('package-resources router pointer mode', () => {
       }),
     ]);
 
-    const workspaceOnlyResponse = await request(app).get(
-      '/system/package-resources/references?workspaceId=ws_unscoped'
-    );
+    const workspaceOnlyResponse = await request(app).get('/workspaces?workspaceId=ws_unscoped');
     expect(workspaceOnlyResponse.status).toBe(200);
     expect(workspaceOnlyResponse.body?.success).toBe(true);
     expect(workspaceOnlyResponse.body?.references).toEqual([
@@ -609,19 +607,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage({ plainTasks: true });
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
     });
@@ -683,19 +681,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage({ plainTasks: true, taskUsesManagedAgent: true });
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
     });
@@ -720,13 +718,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -740,7 +738,7 @@ describe('package-resources router pointer mode', () => {
     );
     fs.writeFileSync(path.join(logoDir, 'company.png'), pngBytes);
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyLogoUrl: 'assets/company.png',
@@ -751,7 +749,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const iconResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`
+      `/workspaces/${encodeURIComponent(workspaceId)}/icon`
     );
     expect(iconResponse.status).toBe(200);
     expect(iconResponse.header['content-type']).toContain('image/png');
@@ -764,13 +762,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -780,7 +778,7 @@ describe('package-resources router pointer mode', () => {
     fs.mkdirSync(logoDir, { recursive: true });
     fs.writeFileSync(path.join(logoDir, 'company.txt'), 'not-an-image', 'utf8');
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyLogoUrl: 'assets/company.txt',
@@ -791,7 +789,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const iconResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`
+      `/workspaces/${encodeURIComponent(workspaceId)}/icon`
     );
     expect(iconResponse.status).toBe(415);
     expect(iconResponse.body.success).toBe(false);
@@ -803,19 +801,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyLogoUrl: 'https://example.com/logo.png',
@@ -844,7 +842,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const iconResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`
+        `/workspaces/${encodeURIComponent(workspaceId)}/icon`
       );
       expect(iconResponse.status).toBe(200);
       expect(iconResponse.header['content-type']).toContain('image/png');
@@ -865,19 +863,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage({ includeWidgets: true });
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
     });
@@ -935,7 +933,7 @@ describe('package-resources router pointer mode', () => {
     );
 
     const widgetsResponse = await request(app).get(
-      `/system/package-resources/home-widgets?workspaceId=${encodeURIComponent(workspaceId)}`
+      `/workspaces/home-widgets?workspaceId=${encodeURIComponent(workspaceId)}`
     );
     expect(widgetsResponse.status).toBe(200);
     expect(widgetsResponse.body.success).toBe(true);
@@ -951,7 +949,7 @@ describe('package-resources router pointer mode', () => {
             expect.objectContaining({
               id: 'screenshot',
               url: expect.stringContaining(
-                `/system/package-resources/references/${encodeURIComponent(workspaceId)}/widgets/`
+                `/workspaces/${encodeURIComponent(workspaceId)}/widgets/`
               ),
             }),
           ]),
@@ -963,7 +961,7 @@ describe('package-resources router pointer mode', () => {
     expect(widgetId).toBeTruthy();
 
     const mediaResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/widgets/${encodeURIComponent(widgetId)}/media/1`
+      `/workspaces/${encodeURIComponent(workspaceId)}/widgets/${encodeURIComponent(widgetId)}/media/1`
     );
     expect(mediaResponse.status).toBe(200);
     expect(mediaResponse.header['content-type']).toContain('image/png');
@@ -976,20 +974,20 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
     const nowIso = new Date().toISOString();
-    await storage.put('package-resources', 'reference:ws_conflict_a', {
+    await storage.put('workspaces', 'reference:ws_conflict_a', {
       id: 'ws_shared_conflict',
       slug: 'aglit-workspace',
       sourceType: 'local_path',
@@ -1012,7 +1010,7 @@ describe('package-resources router pointer mode', () => {
         customTools: 1,
       },
     });
-    await storage.put('package-resources', 'reference:ws_conflict_b', {
+    await storage.put('workspaces', 'reference:ws_conflict_b', {
       id: 'ws_shared_conflict',
       slug: 'aglit-workspace',
       sourceType: 'local_path',
@@ -1036,7 +1034,7 @@ describe('package-resources router pointer mode', () => {
       },
     });
 
-    const response = await request(app).get('/system/package-resources/managed-index');
+    const response = await request(app).get('/workspaces/managed-index');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
     expect(Array.isArray(response.body.conflicts)).toBe(true);
@@ -1057,13 +1055,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -1072,7 +1070,7 @@ describe('package-resources router pointer mode', () => {
     const packagePathB = createFixturePackage();
     const nowIso = new Date().toISOString();
 
-    await storage.put('package-resources', 'reference:ws_refresh_a', {
+    await storage.put('workspaces', 'reference:ws_refresh_a', {
       id: 'ws_shared_refresh',
       slug: 'fixture-workspace-a',
       sourceType: 'local_path',
@@ -1095,7 +1093,7 @@ describe('package-resources router pointer mode', () => {
         customTools: 1,
       },
     });
-    await storage.put('package-resources', 'reference:ws_refresh_b', {
+    await storage.put('workspaces', 'reference:ws_refresh_b', {
       id: 'ws_shared_refresh',
       slug: 'fixture-workspace-b',
       sourceType: 'local_path',
@@ -1120,7 +1118,7 @@ describe('package-resources router pointer mode', () => {
     });
 
     const response = await request(app)
-      .post('/system/package-resources/references/refresh')
+      .post('/workspaces/refresh')
       .send({ all: true, applyUpdates: true });
 
     expect(response.status).toBe(409);
@@ -1135,13 +1133,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -1149,7 +1147,7 @@ describe('package-resources router pointer mode', () => {
     const packagePath = createFixturePackage();
     const nowIso = new Date().toISOString();
 
-    await storage.put('package-resources', 'reference:ws_new', {
+    await storage.put('workspaces', 'reference:ws_new', {
       id: 'ws_new',
       slug: 'meridian-ai-workspace',
       sourceType: 'local_path',
@@ -1172,7 +1170,7 @@ describe('package-resources router pointer mode', () => {
         customTools: 1,
       },
     });
-    await storage.put('package-resources', 'reference:ws_old', {
+    await storage.put('workspaces', 'reference:ws_old', {
       id: 'ws_old',
       slug: 'meridian-workspace',
       sourceType: 'local_path',
@@ -1196,7 +1194,7 @@ describe('package-resources router pointer mode', () => {
       },
     });
 
-    const response = await request(app).get('/system/package-resources/managed-index');
+    const response = await request(app).get('/workspaces/managed-index');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
     expect(Array.isArray(response.body.managed?.tasks)).toBe(true);
@@ -1217,13 +1215,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -1252,7 +1250,7 @@ describe('package-resources router pointer mode', () => {
 
     const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(workspaceRoot);
     try {
-      const response = await request(app).get('/system/package-resources/references');
+      const response = await request(app).get('/workspaces');
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.references).not.toEqual(
@@ -1263,7 +1261,7 @@ describe('package-resources router pointer mode', () => {
         ])
       );
 
-      expect(storage.getDatabaseKeys('package-resources')).not.toEqual(
+      expect(storage.getDatabaseKeys('workspaces')).not.toEqual(
         expect.arrayContaining([expect.stringMatching(/^reference:/)])
       );
     } finally {
@@ -1279,13 +1277,13 @@ describe('package-resources router pointer mode', () => {
       const app = express();
       app.use(express.json());
       app.use(
-        '/system/package-resources',
+        '/workspaces',
         createPackageResourcesRouter(
           {
             storageManager: storage as any,
           },
           {
-            prefix: 'system/package-resources',
+            prefix: 'workspaces',
           }
         )
       );
@@ -1320,7 +1318,7 @@ describe('package-resources router pointer mode', () => {
         )
       );
 
-      await storage.put('package-resources', 'reference:ws_meridian_legacy', {
+      await storage.put('workspaces', 'reference:ws_meridian_legacy', {
         id: 'ws_meridian_legacy',
         slug: 'meridian-ai-workspace',
         displayName: 'Meridian',
@@ -1352,7 +1350,7 @@ describe('package-resources router pointer mode', () => {
         },
       });
 
-      const response = await request(app).get('/system/package-resources/references');
+      const response = await request(app).get('/workspaces');
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.references).toEqual(
@@ -1366,9 +1364,7 @@ describe('package-resources router pointer mode', () => {
         ])
       );
 
-      const iconResponse = await request(app).get(
-        '/system/package-resources/references/ws_meridian_legacy/icon'
-      );
+      const iconResponse = await request(app).get('/workspaces/ws_meridian_legacy/icon');
       expect(iconResponse.status).toBe(200);
       expect(iconResponse.headers['content-type']).toMatch(/^image\//);
     });
@@ -1380,13 +1376,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -1411,7 +1407,7 @@ describe('package-resources router pointer mode', () => {
       )
     );
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
     });
@@ -1422,9 +1418,7 @@ describe('package-resources router pointer mode', () => {
     const workspaceId = importResponse.body.reference?.id;
     expect(typeof workspaceId).toBe('string');
 
-    const iconResponse = await request(app).get(
-      `/system/package-resources/references/${workspaceId}/icon`
-    );
+    const iconResponse = await request(app).get(`/workspaces/${workspaceId}/icon`);
     expect(iconResponse.status).toBe(200);
     expect(iconResponse.headers['content-type']).toMatch(/^image\//);
   });
@@ -1435,19 +1429,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -1459,7 +1453,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const createKeyResponse = await request(app)
-      .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`)
+      .post(`/workspaces/${encodeURIComponent(workspaceId)}/api-keys`)
       .send({
         name: 'Company scope key',
       });
@@ -1469,7 +1463,7 @@ describe('package-resources router pointer mode', () => {
 
     const rawApiKey = createKeyResponse.body.apiKey.key as string;
     const listKeysResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`
+      `/workspaces/${encodeURIComponent(workspaceId)}/api-keys`
     );
     expect(listKeysResponse.status).toBe(200);
     expect(listKeysResponse.body.success).toBe(true);
@@ -1482,11 +1476,9 @@ describe('package-resources router pointer mode', () => {
       ])
     );
 
-    const resolveResponse = await request(app)
-      .post('/system/package-resources/resolve-api-key')
-      .send({
-        apiKey: rawApiKey,
-      });
+    const resolveResponse = await request(app).post('/workspaces/resolve-api-key').send({
+      apiKey: rawApiKey,
+    });
     expect(resolveResponse.status).toBe(200);
     expect(resolveResponse.body.success).toBe(true);
     expect(resolveResponse.body.reference).toEqual(
@@ -1498,7 +1490,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('registers IPC route for /system/package-resources/references', async () => {
+  it('registers IPC route for /workspaces', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     createPackageResourcesRouter(
@@ -1506,13 +1498,13 @@ describe('package-resources router pointer mode', () => {
         storageManager: storage as any,
       },
       {
-        prefix: 'system/package-resources',
+        prefix: 'workspaces',
       } as any
     );
 
     const response = await BaseRouter.handleApiRequest({
       method: 'GET',
-      path: '/system/package-resources/references',
+      path: '/workspaces',
     });
     expect(response).toEqual(
       expect.objectContaining({
@@ -1529,13 +1521,13 @@ describe('package-resources router pointer mode', () => {
         storageManager: storage as any,
       },
       {
-        prefix: 'system/package-resources',
+        prefix: 'workspaces',
       } as any
     );
 
     const response = await BaseRouter.handleApiRequest({
       method: 'GET',
-      path: '/remote-access/api/system/package-resources/references?includeInternal=1',
+      path: '/remote-access/api/workspaces?includeInternal=1',
     });
 
     expect(response).toEqual(
@@ -1553,13 +1545,13 @@ describe('package-resources router pointer mode', () => {
         storageManager: storage as any,
       },
       {
-        prefix: 'system/package-resources',
+        prefix: 'workspaces',
       } as any
     );
 
     const response = await BaseRouter.handleApiRequest({
       method: 'GET',
-      path: '/remote-access/api/system/package-resources/references?includeInternal=1',
+      path: '/remote-access/api/workspaces?includeInternal=1',
     });
 
     expect(response).toEqual(
@@ -1575,19 +1567,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -1601,7 +1593,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const resourcesResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
+      `/workspaces/${encodeURIComponent(workspaceId)}/resources`
     );
     expect(resourcesResponse.status).toBe(200);
     expect(resourcesResponse.body.success).toBe(true);
@@ -1677,19 +1669,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -1702,13 +1694,13 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const deniedResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources?companyId=other.com`
+      `/workspaces/${encodeURIComponent(workspaceId)}/resources?companyId=other.com`
     );
     expect(deniedResponse.status).toBe(404);
     expect(deniedResponse.body?.success).toBe(false);
 
     const allowedResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources?companyId=aglit.ai`
+      `/workspaces/${encodeURIComponent(workspaceId)}/resources?companyId=aglit.ai`
     );
     expect(allowedResponse.status).toBe(200);
     expect(allowedResponse.body?.success).toBe(true);
@@ -1720,19 +1712,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage({ plainTasks: true });
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
     });
@@ -1742,7 +1734,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const resourcesResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
+      `/workspaces/${encodeURIComponent(workspaceId)}/resources`
     );
     expect(resourcesResponse.status).toBe(200);
     expect(resourcesResponse.body.success).toBe(true);
@@ -1805,20 +1797,18 @@ describe('package-resources router pointer mode', () => {
         const app = express();
         app.use(express.json());
         app.use(
-          '/system/package-resources',
+          '/workspaces',
           createPackageResourcesRouter(
             {
               storageManager: storage as any,
             },
             {
-              prefix: 'system/package-resources',
+              prefix: 'workspaces',
             }
           )
         );
 
-        const syncResponse = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const syncResponse = await request(app).post('/workspaces/sync-server').send({});
         expect(syncResponse.status).toBe(200);
         expect(syncResponse.body.success).toBe(true);
         expect(syncResponse.body.references).toEqual(
@@ -1834,7 +1824,7 @@ describe('package-resources router pointer mode', () => {
           ])
         );
 
-        const listResponse = await request(app).get('/system/package-resources/references');
+        const listResponse = await request(app).get('/workspaces');
         expect(listResponse.status).toBe(200);
         expect(listResponse.body.success).toBe(true);
         expect(listResponse.body.references).toEqual(
@@ -1914,20 +1904,18 @@ describe('package-resources router pointer mode', () => {
         const app = express();
         app.use(express.json());
         app.use(
-          '/system/package-resources',
+          '/workspaces',
           createPackageResourcesRouter(
             {
               storageManager: storage as any,
             },
             {
-              prefix: 'system/package-resources',
+              prefix: 'workspaces',
             }
           )
         );
 
-        const syncResponse = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const syncResponse = await request(app).post('/workspaces/sync-server').send({});
         expect(syncResponse.status).toBe(200);
         expect(syncResponse.body.success).toBe(true);
         expect(syncResponse.body.references).toEqual(
@@ -2000,29 +1988,25 @@ describe('package-resources router pointer mode', () => {
         const app = express();
         app.use(express.json());
         app.use(
-          '/system/package-resources',
+          '/workspaces',
           createPackageResourcesRouter(
             {
               storageManager: storage as any,
             },
             {
-              prefix: 'system/package-resources',
+              prefix: 'workspaces',
             }
           )
         );
 
-        const firstSyncResponse = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const firstSyncResponse = await request(app).post('/workspaces/sync-server').send({});
         expect(firstSyncResponse.status).toBe(200);
         expect(firstSyncResponse.body.success).toBe(true);
         expect(firstSyncResponse.body.created).toBe(1);
         const firstReference = firstSyncResponse.body.references?.[0];
         expect(String(firstReference?.id || '').trim()).toBeTruthy();
 
-        const secondSyncResponse = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const secondSyncResponse = await request(app).post('/workspaces/sync-server').send({});
         expect(secondSyncResponse.status).toBe(200);
         expect(secondSyncResponse.body.success).toBe(true);
         expect(secondSyncResponse.body.created).toBe(0);
@@ -2038,7 +2022,7 @@ describe('package-resources router pointer mode', () => {
           ])
         );
 
-        const listResponse = await request(app).get('/system/package-resources/references');
+        const listResponse = await request(app).get('/workspaces');
         expect(listResponse.status).toBe(200);
         expect(listResponse.body.success).toBe(true);
         expect(
@@ -2079,7 +2063,7 @@ describe('package-resources router pointer mode', () => {
       metadata.companyName = 'Meridian AI';
       fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
 
-      await storage.put('package-resources', 'reference:ws_fixture_generated_sync', {
+      await storage.put('workspaces', 'reference:ws_fixture_generated_sync', {
         id: 'ws_fixture_generated_sync',
         slug: 'fixture-workspace',
         displayName: 'Fixture Aglit',
@@ -2140,20 +2124,18 @@ describe('package-resources router pointer mode', () => {
         const app = express();
         app.use(express.json());
         app.use(
-          '/system/package-resources',
+          '/workspaces',
           createPackageResourcesRouter(
             {
               storageManager: storage as any,
             },
             {
-              prefix: 'system/package-resources',
+              prefix: 'workspaces',
             }
           )
         );
 
-        const response = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const response = await request(app).post('/workspaces/sync-server').send({});
         expect(response.status).toBe(200);
         expect(response.body.success).toBe(true);
         expect(response.body.references).toEqual(
@@ -2166,11 +2148,11 @@ describe('package-resources router pointer mode', () => {
         );
 
         const pinnedReference = await storage.get(
-          'package-resources',
+          'workspaces',
           'reference:fixture_sync_pinned_workspace_123456'
         );
         const staleGeneratedReference = await storage.get(
-          'package-resources',
+          'workspaces',
           'reference:ws_fixture_generated_sync'
         );
 
@@ -2196,7 +2178,7 @@ describe('package-resources router pointer mode', () => {
         },
       });
 
-      await storage.put('package-resources', 'reference:empty_patterns', {
+      await storage.put('workspaces', 'reference:empty_patterns', {
         id: 'empty_patterns',
         slug: 'meridian-ai-aglit',
         displayName: 'Meridian',
@@ -2260,24 +2242,22 @@ describe('package-resources router pointer mode', () => {
         const app = express();
         app.use(express.json());
         app.use(
-          '/system/package-resources',
+          '/workspaces',
           createPackageResourcesRouter(
             {
               storageManager: storage as any,
             },
             {
-              prefix: 'system/package-resources',
+              prefix: 'workspaces',
             }
           )
         );
 
-        const response = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const response = await request(app).post('/workspaces/sync-server').send({});
         expect(response.status).toBe(200);
         expect(response.body.success).toBe(true);
 
-        const syncedReference = await storage.get('package-resources', 'reference:empty_patterns');
+        const syncedReference = await storage.get('workspaces', 'reference:empty_patterns');
         expect((syncedReference as any)?.remoteAccessAllowedEmailPatterns ?? []).toEqual([]);
       } finally {
         (global as any).fetch = originalFetch;
@@ -2296,24 +2276,24 @@ describe('package-resources router pointer mode', () => {
       const app = express();
       app.use(express.json());
       app.use(
-        '/system/package-resources',
+        '/workspaces',
         createPackageResourcesRouter(
           {
             storageManager: storage as any,
           },
           {
-            prefix: 'system/package-resources',
+            prefix: 'workspaces',
           }
         )
       );
 
       const initialCreateResponse = await request(app)
-        .post('/system/package-resources/references')
+        .post('/workspaces')
         .send({ packagePath: packageRoot });
       expect(initialCreateResponse.status).toBe(201);
       expect(initialCreateResponse.body.reference?.id).toBe('fixture_pinned_workspace_123456');
 
-      await storage.put('package-resources', 'reference:ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
+      await storage.put('workspaces', 'reference:ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
         ...(initialCreateResponse.body.reference as Record<string, unknown>),
         id: 'ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         sourcePath: packageRoot,
@@ -2323,17 +2303,17 @@ describe('package-resources router pointer mode', () => {
       });
 
       const importResponse = await request(app)
-        .post('/system/package-resources/import')
+        .post('/workspaces/import')
         .send({ packagePath: packageRoot });
       expect(importResponse.status).toBe(200);
       expect(importResponse.body.reference?.id).toBe('fixture_pinned_workspace_123456');
 
       const pinnedReference = await storage.get(
-        'package-resources',
+        'workspaces',
         'reference:fixture_pinned_workspace_123456'
       );
       const disabledLegacyReference = await storage.get(
-        'package-resources',
+        'workspaces',
         'reference:ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
       );
       expect((pinnedReference as any)?.id).toBe('fixture_pinned_workspace_123456');
@@ -2389,20 +2369,18 @@ describe('package-resources router pointer mode', () => {
         const app = express();
         app.use(express.json());
         app.use(
-          '/system/package-resources',
+          '/workspaces',
           createPackageResourcesRouter(
             {
               storageManager: storage as any,
             },
             {
-              prefix: 'system/package-resources',
+              prefix: 'workspaces',
             }
           )
         );
 
-        const syncResponse = await request(app)
-          .post('/system/package-resources/references/sync-server')
-          .send({});
+        const syncResponse = await request(app).post('/workspaces/sync-server').send({});
         expect(syncResponse.status).toBe(200);
         expect(syncResponse.body.success).toBe(true);
 
@@ -2463,20 +2441,18 @@ describe('package-resources router pointer mode', () => {
       const app = express();
       app.use(express.json());
       app.use(
-        '/system/package-resources',
+        '/workspaces',
         createPackageResourcesRouter(
           {
             storageManager: storage as any,
           },
           {
-            prefix: 'system/package-resources',
+            prefix: 'workspaces',
           }
         )
       );
 
-      const syncResponse = await request(app)
-        .post('/system/package-resources/references/sync-server')
-        .send({});
+      const syncResponse = await request(app).post('/workspaces/sync-server').send({});
 
       expect(syncResponse.status).toBe(200);
       expect(syncResponse.body.success).toBe(true);
@@ -2488,24 +2464,24 @@ describe('package-resources router pointer mode', () => {
     }
   });
 
-  it('creates non-local package pointer references via /references', async () => {
+  it('creates non-local workspace pointers via /workspaces', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
-    const createResponse = await request(app).post('/system/package-resources/references').send({
+    const createResponse = await request(app).post('/workspaces').send({
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'package',
@@ -2532,19 +2508,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -2587,7 +2563,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const publishResponse = await request(app)
-        .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/publish`)
+        .post(`/workspaces/${encodeURIComponent(workspaceId)}/publish`)
         .send({
           scopeType: 'company',
           scopeId: 'aglit.ai',
@@ -2623,19 +2599,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const nowIso = new Date().toISOString();
-    await storage.put('package-resources', 'reference:ws_local_company_only', {
+    await storage.put('workspaces', 'reference:ws_local_company_only', {
       id: 'ws_local_company_only',
       slug: 'aglit-local',
       displayName: 'Aglit Local',
@@ -2667,9 +2643,7 @@ describe('package-resources router pointer mode', () => {
     (global as any).fetch = fetchMock;
 
     try {
-      const response = await request(app).get(
-        '/system/package-resources/references/ws_local_company_only/resources'
-      );
+      const response = await request(app).get('/workspaces/ws_local_company_only/resources');
       expect(response.status).toBe(200);
       expect(response.body?.success).toBe(true);
       expect(response.body?.warning).toContain('not available locally');
@@ -2685,18 +2659,18 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
-    const createResponse = await request(app).post('/system/package-resources/references').send({
+    const createResponse = await request(app).post('/workspaces').send({
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'package',
@@ -2709,7 +2683,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const noAuthResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
+      `/workspaces/${encodeURIComponent(workspaceId)}/resources`
     );
     expect(noAuthResponse.status).toBe(401);
     expect(noAuthResponse.body?.success).toBe(false);
@@ -2771,13 +2745,13 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const unauthorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
+        `/workspaces/${encodeURIComponent(workspaceId)}/resources`
       );
       expect(unauthorizedResponse.status).toBe(403);
       expect(unauthorizedResponse.body?.success).toBe(false);
 
       const authorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
+        `/workspaces/${encodeURIComponent(workspaceId)}/resources`
       );
       expect(authorizedResponse.status).toBe(200);
       expect(authorizedResponse.body?.success).toBe(true);
@@ -2796,18 +2770,18 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
-    const createResponse = await request(app).post('/system/package-resources/references').send({
+    const createResponse = await request(app).post('/workspaces').send({
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'zip_url',
@@ -2882,12 +2856,12 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const unauthorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/source-zip`
+        `/workspaces/${encodeURIComponent(workspaceId)}/source-zip`
       );
       expect(unauthorizedResponse.status).toBe(403);
 
       const authorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/source-zip`
+        `/workspaces/${encodeURIComponent(workspaceId)}/source-zip`
       );
       expect(authorizedResponse.status).toBe(200);
       expect(authorizedResponse.headers['content-type']).toContain('application/zip');
@@ -2903,19 +2877,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -2936,7 +2910,7 @@ describe('package-resources router pointer mode', () => {
     expect(result.changedReferences).toBeGreaterThanOrEqual(1);
     expect(result.appliedUpdates).toBeGreaterThanOrEqual(1);
 
-    const listResponse = await request(app).get('/system/package-resources/references');
+    const listResponse = await request(app).get('/workspaces');
     expect(listResponse.status).toBe(200);
     const updated = (listResponse.body?.references || []).find(
       (entry: any) => entry.id === workspaceId
@@ -3008,7 +2982,7 @@ describe('package-resources router pointer mode', () => {
         fetchMock.mock.calls.some(call => String(call[0] || '').includes('/users/me/workspaces'))
       ).toBe(false);
 
-      const stored = await storage.get('package-resources', 'reference:ws_server_pkg_auto');
+      const stored = await storage.get('workspaces', 'reference:ws_server_pkg_auto');
       expect(stored).toBeNull();
     } finally {
       (global as any).fetch = originalFetch;
@@ -3021,19 +2995,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const nowIso = new Date().toISOString();
-    await storage.put('package-resources', 'reference:ws_internal_local', {
+    await storage.put('workspaces', 'reference:ws_internal_local', {
       id: 'ws_internal_local',
       slug: 'aglit-workspace',
       packageName: '@aglit-ai/aglit-workspace',
@@ -3060,7 +3034,7 @@ describe('package-resources router pointer mode', () => {
       },
     });
 
-    const response = await request(app).get('/system/package-resources/references');
+    const response = await request(app).get('/workspaces');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
     expect(response.body.references).not.toEqual(
@@ -3084,19 +3058,19 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
     const packagePath = createFixturePackage();
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -3107,7 +3081,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const historyResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
+      `/workspaces/${encodeURIComponent(workspaceId)}/history`
     );
     expect(historyResponse.status).toBe(200);
     expect(historyResponse.body.success).toBe(true);
@@ -3145,13 +3119,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -3159,7 +3133,7 @@ describe('package-resources router pointer mode', () => {
     const packagePath = createFixturePackage();
     initializeGitRepository(packagePath);
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -3170,7 +3144,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const historyResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
+      `/workspaces/${encodeURIComponent(workspaceId)}/history`
     );
     expect(historyResponse.status).toBe(200);
     expect(historyResponse.body.success).toBe(true);
@@ -3202,18 +3176,18 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
 
-    const createResponse = await request(app).post('/system/package-resources/references').send({
+    const createResponse = await request(app).post('/workspaces').send({
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'package',
@@ -3250,7 +3224,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const historyResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
+        `/workspaces/${encodeURIComponent(workspaceId)}/history`
       );
       expect(historyResponse.status).toBe(200);
       expect(historyResponse.body.success).toBe(true);
@@ -3286,13 +3260,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -3305,7 +3279,7 @@ describe('package-resources router pointer mode', () => {
       'repo'
     );
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -3316,7 +3290,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const cloneResponse = await request(app)
-      .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/clone`)
+      .post(`/workspaces/${encodeURIComponent(workspaceId)}/clone`)
       .send({
         repositoryUrl: pathToFileURL(bareRepoPath).toString(),
         clonePath: cloneTargetPath,
@@ -3353,13 +3327,13 @@ describe('package-resources router pointer mode', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/system/package-resources',
+      '/workspaces',
       createPackageResourcesRouter(
         {
           storageManager: storage as any,
         },
         {
-          prefix: 'system/package-resources',
+          prefix: 'workspaces',
         }
       )
     );
@@ -3372,7 +3346,7 @@ describe('package-resources router pointer mode', () => {
       'repo'
     );
 
-    const importResponse = await request(app).post('/system/package-resources/import').send({
+    const importResponse = await request(app).post('/workspaces/import').send({
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
@@ -3383,7 +3357,7 @@ describe('package-resources router pointer mode', () => {
     expect(workspaceId).toBeTruthy();
 
     const cloneResponse = await request(app)
-      .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/clone`)
+      .post(`/workspaces/${encodeURIComponent(workspaceId)}/clone`)
       .send({
         repositoryUrl: pathToFileURL(bareRepoPath).toString(),
         clonePath: cloneTargetPath,
@@ -3393,7 +3367,7 @@ describe('package-resources router pointer mode', () => {
     updateFixtureMetadataVersion(cloneTargetPath, '2.0.0-dev');
 
     const diffResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/diff`
+      `/workspaces/${encodeURIComponent(workspaceId)}/diff`
     );
 
     expect(diffResponse.status).toBe(200);

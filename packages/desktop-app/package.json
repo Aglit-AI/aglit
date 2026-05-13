@@ -421,7 +421,7 @@
       },
       {
         "from": "../../packages/aglit-workspace/dist/defaults",
-        "to": "package-resources/aglit-workspace",
+        "to": "workspaces/aglit-workspace",
         "filter": [
           "**/*"
         ]

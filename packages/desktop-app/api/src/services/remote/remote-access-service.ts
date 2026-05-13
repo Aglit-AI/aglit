@@ -596,9 +596,7 @@ export class RemoteAccessService extends EventEmitter {
         );
 
         if (oauthStorage?.userSessions) {
-          const sessions = Object.values(oauthStorage.userSessions) as UserOAuthSession[];
-          const activeSession =
-            OAuthStorageHelper.getMostRecentSession(oauthStorage) ?? sessions[0];
+          const activeSession = OAuthStorageHelper.getExplicitCurrentSession(oauthStorage);
 
           if (activeSession?.user?.id) {
             return activeSession.user.id;
@@ -630,7 +628,11 @@ export class RemoteAccessService extends EventEmitter {
       if (typeof this.storageManager.list === 'function') {
         const userIds = (await this.storageManager.list('users')) ?? [];
         for (const userId of userIds) {
-          if (typeof userId !== 'string' || userId.trim().length === 0 || userId === 'default-user') {
+          if (
+            typeof userId !== 'string' ||
+            userId.trim().length === 0 ||
+            userId === 'default-user'
+          ) {
             continue;
           }
           const user = await this.storageManager.get<any>('users', userId);
@@ -759,8 +761,29 @@ export class RemoteAccessService extends EventEmitter {
           .getSetting<string>('remoteAccessDeviceName')
           .catch(() => undefined)
       : undefined;
-    const remoteAccessDeviceName =
+    const hasManagedDeviceNameOverride = typeof managedOverrides.deviceName === 'string';
+    let remoteAccessDeviceName =
       managedOverrides.deviceName ?? storedRemoteAccessDeviceName ?? undefined;
+    if (
+      !hasManagedDeviceNameOverride &&
+      typeof remoteAccessDeviceName === 'string' &&
+      /^(demo mac|demo windows)$/i.test(remoteAccessDeviceName.trim())
+    ) {
+      remoteAccessDeviceName = getDeviceName();
+      if (systemSettingsService) {
+        try {
+          await systemSettingsService.updateSettings({
+            remoteAccessDeviceName,
+          });
+        } catch (error) {
+          this.log(
+            `⚠️ [RemoteAccess] Failed to persist remoteAccessDeviceName: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
+    }
     if (systemSettingsService) {
       remoteAccessDeviceId =
         remoteAccessDeviceId ||
@@ -1145,7 +1168,8 @@ export class RemoteAccessService extends EventEmitter {
       const userService = container.resolve('UserInformationService') as any;
 
       // Get the current user and check if they have anywhere access enabled
-      const userId = (await this.getUserIdFromContext()) ?? (await this.getFallbackAnywhereAccessUserId());
+      const userId =
+        (await this.getUserIdFromContext()) ?? (await this.getFallbackAnywhereAccessUserId());
       if (!userId) {
         return false;
       }
@@ -1172,7 +1196,11 @@ export class RemoteAccessService extends EventEmitter {
       const userService = container.resolve('UserInformationService') as any;
       if (typeof userService?.getCurrentUser === 'function') {
         const user = await userService.getCurrentUser();
-        return user?.id || (await this.getPrimaryUserId()) || (await this.getFallbackAnywhereAccessUserId());
+        return (
+          user?.id ||
+          (await this.getPrimaryUserId()) ||
+          (await this.getFallbackAnywhereAccessUserId())
+        );
       }
       return (await this.getPrimaryUserId()) ?? (await this.getFallbackAnywhereAccessUserId());
     } catch {
@@ -4684,15 +4712,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       activeSession = unifiedStorage
-        ? (Object.values(unifiedStorage.userSessions)
-            .filter(session => session.session.isActive)
-            .sort(
-              (a, b) =>
-                new Date(b.session.lastActivity).getTime() -
-                new Date(a.session.lastActivity).getTime()
-            )
-            .find(session => session.publicApiSession?.sessionId) ??
-          OAuthStorageHelper.getMostRecentSession(unifiedStorage))
+        ? OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage)
         : null;
       const publicApiSession = activeSession?.publicApiSession;
       desktopOAuthSessionId = activeSession?.sessionId ?? null;
@@ -4743,9 +4763,11 @@ export class RemoteAccessService extends EventEmitter {
       return headers;
     };
 
-    const preferBearerAuth =
-      Boolean(bearerAccessToken) && (oauthProvider === 'google' || !publicApiSessionId);
-    const initialAuthMode: 'cookie' | 'bearer' = preferBearerAuth ? 'bearer' : 'cookie';
+    const initialAuthMode: 'cookie' | 'bearer' = publicApiSessionId
+      ? 'cookie'
+      : bearerAccessToken
+        ? 'bearer'
+        : 'cookie';
 
     const clearStoredPublicApiSession = async (): Promise<void> => {
       if (!unifiedStorage || !activeSession || !desktopOAuthSessionId) {

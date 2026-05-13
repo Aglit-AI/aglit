@@ -967,7 +967,7 @@ async function runElectronAutomationSmoke(
           `Failed to export Meridian defaults before import. ${exportDefaultsResult.stderr || exportDefaultsResult.stdout}`
         );
       }
-      const importResponse = await fetch(`${harness.baseUrl}/system/package-resources/import`, {
+      const importResponse = await fetch(`${harness.baseUrl}/workspaces/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

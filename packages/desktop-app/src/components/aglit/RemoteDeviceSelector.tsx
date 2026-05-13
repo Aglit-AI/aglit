@@ -60,8 +60,7 @@ export function RemoteDeviceSelector({
     () =>
       devices.filter(
         (device): device is RemoteHeaderDeviceOption =>
-          typeof device.deviceId === 'string' &&
-          device.deviceId.trim().length > 0
+          typeof device.deviceId === 'string' && device.deviceId.trim().length > 0
       ),
     [devices]
   );
@@ -138,7 +137,7 @@ export function RemoteDeviceSelector({
                     }}
                     className={`flex w-full items-center gap-3 rounded-[18px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition ${
                       isSelected
-                        ? 'border-sky-300/22 bg-[linear-gradient(135deg,rgba(56,189,248,0.14),rgba(59,130,246,0.1),rgba(15,23,42,0.24))] shadow-[0_12px_28px_-24px_rgba(56,189,248,0.7),inset_0_1px_0_rgba(255,255,255,0.08)]'
+                        ? 'border-white/14 bg-[linear-gradient(135deg,rgba(255,255,255,0.14),rgba(125,211,252,0.12),rgba(15,23,42,0.26))] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(255,255,255,0.16),inset_0_0_0_1px_rgba(255,255,255,0.05)] backdrop-blur-[18px]'
                         : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
                     }`}
                   >

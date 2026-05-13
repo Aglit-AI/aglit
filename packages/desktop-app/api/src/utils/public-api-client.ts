@@ -3,9 +3,9 @@ import {
   type PublicApiRouteInput,
   type PublicApiRoutePath,
 } from '@aglit-ai/public-api-client';
-import { getAppBaseUrl } from '../config/remote-config';
+import { getManagementApiBaseUrl } from '../config/remote-config';
 
-export const createDesktopPublicApiClient = (baseUrl = getAppBaseUrl()) =>
+export const createDesktopPublicApiClient = (baseUrl = getManagementApiBaseUrl()) =>
   createPublicApiClient({
     baseUrl,
   });

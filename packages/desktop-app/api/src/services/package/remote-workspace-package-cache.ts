@@ -13,7 +13,7 @@ type RemoteZipReference = {
   version?: string;
 };
 
-const REMOTE_ZIP_CACHE_ROOT = path.join('package-resources', 'remote-zips');
+const REMOTE_ZIP_CACHE_ROOT = path.join('workspaces', 'remote-zips');
 const READY_MARKER = '.ready';
 
 function toTrimmedString(value: unknown): string {

@@ -75,6 +75,7 @@ import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
+import { useRemoteBootstrapStore } from './stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from './stores/remoteRouteStore';
 import { useRemoteScopeStore } from './stores/remoteScopeStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
@@ -214,6 +215,13 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
 
 const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
 
+const isRemoteRouteBoundView = (view: View): boolean =>
+  view === 'new-chat' ||
+  view === 'home' ||
+  view === 'chat' ||
+  view === 'computer' ||
+  view === 'terminal';
+
 type WorkspaceAccessResponse = {
   success?: boolean;
   canAccessWorkspacePage?: boolean;
@@ -255,33 +263,43 @@ interface AppProps {
   remoteScoped?: boolean;
   showShell?: boolean;
   initialView?: View;
-  remoteAuthenticated?: boolean;
-  remoteAuthResolved?: boolean;
   remoteAccountLabel?: string | null;
   remoteAccountSecondaryLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
-  remoteHeaderDevices?: Array<{
-    deviceId: string;
-    deviceName: string;
-  }>;
-  remoteHeaderSelectedDeviceId?: string | null;
-  onSelectRemoteHeaderDevice?: ((deviceId: string) => void) | null;
-  onSelectRemoteHeaderWorkspace?: ((workspaceId: string) => void) | null;
 }
 
 export default function App(props: AppProps = {}) {
   if (props.remoteScoped) {
-    return <RemoteScopedApp {...props} />;
+    return <RemoteScopedApp />;
   }
   return <AppShell {...props} />;
 }
 
-function RemoteScopedApp(props: AppProps) {
+function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  const shouldRenderShellWithErrorDialog =
+    remote.status === 'error' &&
+    typeof remote.error === 'string' &&
+    (remote.error.includes('No remote devices are available') ||
+      remote.error.includes('No remote workspaces are available'));
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
+  }
+
+  if (shouldRenderShellWithErrorDialog) {
+    return (
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+        <AppShell remoteScoped={true} />
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-[6px]">
+          <div className="pointer-events-auto max-w-md rounded-xl border border-slate-700/70 bg-slate-900/80 p-6 text-slate-100 shadow-2xl">
+            <h2 className="text-lg font-semibold">Anywhere Access</h2>
+            <p className="mt-2 text-sm text-slate-300">{remote.error}</p>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (remote.status === 'error') {
@@ -334,23 +352,7 @@ function RemoteScopedApp(props: AppProps) {
     );
   }
 
-  return (
-    <AppShell
-      {...props}
-      remoteScoped={true}
-      showShell={remote.showShell}
-      initialView={remote.initialView}
-      remoteAuthenticated={remote.remoteAuthenticated}
-      remoteAuthResolved={remote.remoteAuthResolved}
-      remoteAccountLabel={remote.remoteAccountLabel}
-      remoteAccountSecondaryLabel={remote.remoteAccountSecondaryLabel}
-      onRemoteAccountLogout={remote.onRemoteAccountLogout}
-      remoteHeaderDevices={remote.remoteHeaderDevices}
-      remoteHeaderSelectedDeviceId={remote.remoteHeaderSelectedDeviceId}
-      onSelectRemoteHeaderDevice={remote.onSelectRemoteHeaderDevice}
-      onSelectRemoteHeaderWorkspace={remote.onSelectRemoteHeaderWorkspace}
-    />
-  );
+  return <AppShell remoteScoped={true} />;
 }
 
 const detectMobileEmbeddedRemote = (): boolean => {
@@ -373,21 +375,34 @@ function AppShell({
   remoteScoped = false,
   showShell = true,
   initialView,
-  remoteAuthenticated = false,
-  remoteAuthResolved = false,
   remoteAccountLabel = null,
   remoteAccountSecondaryLabel = null,
   onRemoteAccountLogout = null,
-  remoteHeaderDevices = [],
-  remoteHeaderSelectedDeviceId = null,
-  onSelectRemoteHeaderDevice = null,
-  onSelectRemoteHeaderWorkspace = null,
 }: AppProps = {}) {
   const { t } = useTypedTranslation();
+  const storeShowShell = useRemoteBootstrapStore(state => state.showShell);
+  const storeInitialView = useRemoteBootstrapStore(state => state.initialView);
+  const storeRemoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
+  const storeRemoteAuthResolved = useRemoteBootstrapStore(state => state.remoteAuthResolved);
+  const storeRemoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  const storeRemoteAccountSecondaryLabel = useRemoteBootstrapStore(
+    state => state.remoteAccountSecondaryLabel
+  );
+  const storeOnRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
+  const effectiveShowShell = remoteScoped ? storeShowShell : showShell;
+  const effectiveInitialView = remoteScoped ? storeInitialView : initialView;
+  const effectiveRemoteAccountLabel = remoteScoped ? storeRemoteAccountLabel : remoteAccountLabel;
+  const effectiveRemoteAccountSecondaryLabel = remoteScoped
+    ? storeRemoteAccountSecondaryLabel
+    : remoteAccountSecondaryLabel;
+  const effectiveOnRemoteAccountLogout = remoteScoped
+    ? storeOnRemoteAccountLogout
+    : onRemoteAccountLogout;
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const shellForcedReferenceId = remoteScoped
@@ -414,7 +429,7 @@ function AppShell({
   const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
 
   const effectiveView = remoteScoped ? remoteRouteView : currentView;
-  const showSharedShell = showShell && !isMobileEmbeddedRemote;
+  const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote;
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -599,8 +614,8 @@ function AppShell({
     signInWithMicrosoft,
     signInWithX,
   } = useAuth();
-  const isAuthenticated = remoteScoped ? remoteAuthenticated : storeIsAuthenticated;
-  const isAuthResolved = remoteScoped ? remoteAuthResolved : storeIsAuthResolved;
+  const isAuthenticated = remoteScoped ? storeRemoteAuthenticated : storeIsAuthenticated;
+  const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);
 
@@ -699,17 +714,17 @@ function AppShell({
   const voiceIsCapturing = useVoiceServiceStore(state => state.isCapturing);
 
   useEffect(() => {
-    if (!remoteScoped || !initialView) {
+    if (!remoteScoped || !effectiveInitialView) {
       return;
     }
     if (initialRemoteViewAppliedRef.current) {
       return;
     }
     initialRemoteViewAppliedRef.current = true;
-    if (currentView !== initialView) {
-      setCurrentView(initialView);
+    if (currentView !== effectiveInitialView) {
+      setCurrentView(effectiveInitialView);
     }
-  }, [currentView, initialView, remoteScoped, setCurrentView]);
+  }, [currentView, effectiveInitialView, remoteScoped, setCurrentView]);
 
   useEffect(() => {
     if (remoteScoped) {
@@ -730,6 +745,26 @@ function AppShell({
       window.cancelAnimationFrame(rafId);
     };
   }, [currentView, hasMountedNewChatOnce, remoteScoped]);
+
+  useEffect(() => {
+    if (!remoteScoped || typeof window === 'undefined') {
+      return;
+    }
+
+    const syncRemoteRoute = () => {
+      hydrateRemoteRouteFromLocation();
+    };
+
+    syncRemoteRoute();
+    window.addEventListener('popstate', syncRemoteRoute);
+    window.addEventListener('aglit:remote-route-change', syncRemoteRoute as EventListener);
+    window.addEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
+    return () => {
+      window.removeEventListener('popstate', syncRemoteRoute);
+      window.removeEventListener('aglit:remote-route-change', syncRemoteRoute as EventListener);
+      window.removeEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
+    };
+  }, [hydrateRemoteRouteFromLocation, remoteScoped]);
 
   useActiveSessionsStream(
     !remoteScoped &&
@@ -2046,7 +2081,7 @@ function AppShell({
         try {
           const response = await typedApi.call<{ success?: boolean; error?: string }>({
             method: 'POST',
-            path: '/system/package-resources/references/sync-server',
+            path: '/workspaces/sync-server',
             body: {},
           });
 
@@ -2100,7 +2135,7 @@ function AppShell({
       const [workspaceAccess, remoteSessions] = await Promise.allSettled([
         typedApi.call<WorkspaceAccessResponse>({
           method: 'GET',
-          path: '/system/package-resources/access',
+          path: '/workspaces/access',
         }),
         typedApi.call<RemoteSessionsAccessResponse>({
           method: 'GET',
@@ -2648,6 +2683,9 @@ function AppShell({
     if (remoteRouteView === currentView) {
       return;
     }
+    if (!isRemoteRouteBoundView(currentView)) {
+      return;
+    }
     setCurrentView(remoteRouteView);
   }, [currentView, remoteRouteView, remoteScoped, setCurrentView]);
 
@@ -2785,9 +2823,9 @@ function AppShell({
               collapsed={sidebarCollapsed}
               onToggleCollapse={handleToggleSidebarCollapse}
               remoteScoped={remoteScoped}
-              remoteAccountLabel={remoteAccountLabel}
-              remoteAccountSecondaryLabel={remoteAccountSecondaryLabel}
-              onRemoteAccountLogout={onRemoteAccountLogout}
+              remoteAccountLabel={effectiveRemoteAccountLabel}
+              remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
+              onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
               canAccessWorkspacePage={canAccessWorkspacePage}
               canAccessRemoteSessionsPage={hasRemoteSessionsPage}
             />
@@ -2872,12 +2910,7 @@ function AppShell({
                             </div>
                           </div>
                         ) : (
-                          <NewChatPage
-                            remoteHeaderDevices={remoteHeaderDevices}
-                            remoteHeaderSelectedDeviceId={remoteHeaderSelectedDeviceId}
-                            onSelectRemoteHeaderDevice={onSelectRemoteHeaderDevice}
-                            onSelectRemoteHeaderWorkspace={onSelectRemoteHeaderWorkspace}
-                          />
+                          <NewChatPage />
                         )}
                       </div>
                     )}

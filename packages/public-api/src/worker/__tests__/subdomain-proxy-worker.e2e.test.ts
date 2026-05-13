@@ -131,16 +131,26 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/models/aglit.vrm');
   });
 
-  it('redirects vanity root requests to the canonical workspace chats route in production', async () => {
+  it('forwards vanity root requests through the remote-access app surface in production', async () => {
     const env = createEnv();
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
+      new Response('<!doctype html><title>remote</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }) as never
+    );
 
     const response = await app.request('https://aglit.aglit.ai/', { method: 'GET' }, env);
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      `https://aglit.aglit.ai/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}/chats`
+    expect(response.status).toBe(200);
+    expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access?mode=chat');
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
+    expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
+      AGLIT_WORKSPACE_ID
     );
-    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
+    expect((request as Request).headers.get('x-aglit-resolved-device-id')).toBeNull();
   });
 
   it('strips forged internal resolution headers before forwarding vanity requests', async () => {
@@ -306,16 +316,27 @@ describe('subdomain proxy worker', () => {
     );
   });
 
-  it('redirects vanity root requests to the canonical workspace chats route in development', async () => {
+  it('forwards vanity root requests through the remote-access app surface in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>remote</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
 
     const response = await app.request('http://aglit.localhost:8788/', { method: 'GET' }, env);
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      `http://aglit.localhost:8788/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}/chats`
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('http://127.0.0.1:8787/remote-access?mode=chat');
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
+    expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
+      AGLIT_WORKSPACE_ID
     );
+    expect((request as Request).headers.get('x-aglit-resolved-device-id')).toBeNull();
   });
 
   it('routes app.localhost root requests to the local app vite server in development', async () => {

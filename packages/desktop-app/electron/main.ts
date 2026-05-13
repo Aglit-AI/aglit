@@ -1929,7 +1929,8 @@ import {
   createChatsRouter,
   createDesktopSessionRouter,
   createGeminiRouter,
-  createPackageResourcesRouter,
+  createCanonicalUserApiRouter,
+  createWorkspaceRouter,
   createPerformanceMetricsRouter,
   createPublicApiRouter,
   createPushNotificationRouter,
@@ -6269,6 +6270,10 @@ async function initializeServices() {
       });
       console.log('✅ OAuth router created');
 
+      console.log('🔧 Creating canonical user API router...');
+      const canonicalUserApiRouter = createCanonicalUserApiRouter(storageManager);
+      console.log('✅ Canonical user API router created');
+
       // Create subscription router
       console.log('🔧 Creating subscription router...');
       const subscriptionRouter = createSubscriptionRouter({
@@ -6318,10 +6323,7 @@ async function initializeServices() {
 
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
-      const packageResourcesRouter = createPackageResourcesRouter(
-        { storageManager },
-        { prefix: 'system/package-resources' }
-      );
+      const workspaceRouter = createWorkspaceRouter({ storageManager }, { prefix: 'workspaces' });
 
       // Create and mount the performance metrics router
       console.log('🔧 Creating performance metrics router...');
@@ -6765,6 +6767,12 @@ async function initializeServices() {
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
       validateAndMountRouter('/user', userRouter, 'User');
+      validateAndMountRouter('/', canonicalUserApiRouter, 'Canonical User API');
+      validateAndMountRouter(
+        '/api',
+        canonicalUserApiRouter,
+        'Canonical User API (API compatibility)'
+      );
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/api', oauthRouter, 'OAuth API');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
@@ -6775,11 +6783,7 @@ async function initializeServices() {
       // /system/setup paths aren't swallowed by the generic handler.
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
-      validateAndMountRouter(
-        '/system/package-resources',
-        packageResourcesRouter,
-        'Package Resources'
-      );
+      validateAndMountRouter('/workspaces', workspaceRouter, 'Workspaces');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
@@ -8683,13 +8687,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     };
 
-    const allowDevFrontendFallback =
-      String(process.env.AGLIT_DEV_ALLOW_UI_FALLBACK || '0') === '1';
+    const allowDevFrontendFallback = String(process.env.AGLIT_DEV_ALLOW_UI_FALLBACK || '0') === '1';
     const devFrontendInitialRetryCount = Math.max(
       1,
       Number.parseInt(
-        process.env.AGLIT_DEV_FRONTEND_CONNECT_RETRIES ||
-          (allowDevFrontendFallback ? '30' : '120'),
+        process.env.AGLIT_DEV_FRONTEND_CONNECT_RETRIES || (allowDevFrontendFallback ? '30' : '120'),
         10
       ) || (allowDevFrontendFallback ? 30 : 120)
     );

@@ -2,7 +2,7 @@ import { ApiKeyService } from '../auth/api-key-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { getManagedResourcesSnapshot } from './managed-aglit-pointer-service';
 
-const PACKAGE_TRACKING_DATABASE = 'package-resources';
+const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
 const STORAGE_TIMEOUT_MS = 1500;

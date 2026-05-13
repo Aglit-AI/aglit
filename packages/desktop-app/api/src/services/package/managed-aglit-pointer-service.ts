@@ -8,10 +8,10 @@ import type { AgentConfig, AglitWidgetDefinition, Task, TaskStatus } from '@agli
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveRemoteZipPackageRoots } from './remote-workspace-package-cache';
 
-const PACKAGE_TRACKING_DATABASE = 'package-resources';
+const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
 const DEFAULT_PACKAGE_SLUG = 'default-workspace';
-const BUNDLED_PACKAGE_RESOURCES_DIR = 'package-resources';
+const BUNDLED_PACKAGE_RESOURCES_DIR = 'workspaces';
 const SNAPSHOT_CACHE_TTL_MS = 2_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

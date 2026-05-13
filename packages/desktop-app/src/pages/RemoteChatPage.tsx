@@ -11,7 +11,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useLocation } from 'react-router-dom';
 
 import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
@@ -52,6 +51,7 @@ import {
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   getResolvedPublicAuthContext,
+  isRemoteAccessAuthReady,
   isRemoteAccessPagePath,
   isRemoteChatPagePath,
   setPublicRuntimeApiKey,
@@ -219,6 +219,18 @@ const isScopedRemoteChatReady = (): boolean => {
     return false;
   }
   return useRemoteScopeStore.getState().authReady === true;
+};
+
+const hasOptimisticScopedRemoteChatAuth = (): boolean => {
+  if (!isScopedRemoteChatRoute()) {
+    return false;
+  }
+  return (
+    isScopedRemoteChatReady() ||
+    isRemoteAccessAuthReady() ||
+    Boolean(getRemoteSessionToken()) ||
+    Boolean(getRemoteSessionId())
+  );
 };
 
 const shouldBypassWorkspaceSessionValidation = (): boolean => {
@@ -968,7 +980,6 @@ const toWorkspaceBrandingScope = (workspace: AglitWorkspace): ChatDialogWorkspac
 
 export function RemoteChatPage() {
   const { t } = useTypedTranslation();
-  const location = useLocation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const scopedWorkspaceId = remoteScopeWorkspaceId;
   const { selectedWorkspace: remoteWorkspace } = useWorkspace({
@@ -1030,9 +1041,9 @@ export function RemoteChatPage() {
     return 'public';
   };
   const [agent, setAgent] = useState<ApiAgent | null>(null);
-  const [isInitializing, setIsInitializing] = useState(() => !isScopedRemoteChatReady());
+  const [isInitializing, setIsInitializing] = useState(() => !hasOptimisticScopedRemoteChatAuth());
   const [hasCompletedInitialAuthValidation, setHasCompletedInitialAuthValidation] = useState(() =>
-    isScopedRemoteChatReady()
+    hasOptimisticScopedRemoteChatAuth()
   );
   const [error, setError] = useState<string | null>(null);
   const [, setConnectionNotice] = useState<string | null>(null);
@@ -1041,7 +1052,7 @@ export function RemoteChatPage() {
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
   const [agentId, setAgentId] = useState<string | null>(() => readInjectedAgentId());
-  const [isAuthenticated, setIsAuthenticated] = useState(() => isScopedRemoteChatReady());
+  const [isAuthenticated, setIsAuthenticated] = useState(() => hasOptimisticScopedRemoteChatAuth());
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
@@ -2153,6 +2164,26 @@ export function RemoteChatPage() {
   }, [remoteRouteSessionId, rewriteCurrentRemoteUrl]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const notifyLocationChanged = () => {
+      setUrlRewriteRevision(current => current + 1);
+    };
+
+    window.addEventListener('popstate', notifyLocationChanged);
+    window.addEventListener('aglit:remote-route-change', notifyLocationChanged as EventListener);
+    return () => {
+      window.removeEventListener('popstate', notifyLocationChanged);
+      window.removeEventListener(
+        'aglit:remote-route-change',
+        notifyLocationChanged as EventListener
+      );
+    };
+  }, []);
+
+  useEffect(() => {
     if (typeof window === 'undefined' || cacheHydratedRef.current) {
       return;
     }
@@ -2283,7 +2314,13 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     applyUrlParams();
-  }, [applyUrlParams, location.pathname, location.search]);
+  }, [
+    applyUrlParams,
+    remoteRouteAgentId,
+    remoteRouteSessionId,
+    remoteScopeWorkspaceId,
+    urlRewriteRevision,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -5090,11 +5127,11 @@ export function RemoteChatPage() {
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const resolvedAgentId =
-    (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null) ??
-    (typeof initialSessionSnapshot?.agentId === 'string' &&
-    initialSessionSnapshot.agentId.trim().length > 0
-      ? initialSessionSnapshot.agentId.trim()
-      : null);
+    normalizePrimaryAssistantAgentId(agentId) ??
+    normalizePrimaryAssistantAgentId(initialSessionSnapshot?.agentId ?? null) ??
+    normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
+    normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
+    null;
   const hasChatShellContent = Boolean(isAuthenticated && resolvedAgentId);
   const hasMainContent = hasChatShellContent;
   const isWaitingForSessionHydration = Boolean(

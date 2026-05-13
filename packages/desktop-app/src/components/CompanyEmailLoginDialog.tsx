@@ -13,7 +13,7 @@ import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteWorkspaceIdFromLocation,
-  resolveWorkspaceBrandingUrl,
+  resolveWorkspaceIconUrl,
   setRemoteUserEmail,
 } from '../config/api';
 import { getVanityBrandingForHostname } from '../config/vanityBranding';
@@ -30,7 +30,8 @@ import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
-const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/remote-access/assets/company-assets/aglit/company-logo.png';
+const DEFAULT_REMOTE_COMPANY_LOGO_SRC =
+  '/remote-access/assets/company-assets/aglit/company-logo.png';
 
 interface CompanyEmailLoginDialogProps {
   isOpen: boolean;
@@ -375,21 +376,27 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       !trimmedRaw.startsWith('./') &&
       !trimmedRaw.startsWith('../')
     ) {
-      return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', normalizedWorkspaceId);
+      return (
+        resolveWorkspaceIconUrl(normalizedWorkspaceId, trimmedRaw) ??
+        DEFAULT_REMOTE_COMPANY_LOGO_SRC
+      );
     }
     if (/^https?:\/\//i.test(trimmedRaw)) {
       return trimmedRaw;
     }
     if (trimmedRaw.startsWith('/')) {
-      return resolveWorkspaceBrandingUrl(trimmedRaw, normalizedWorkspaceId || undefined);
-    }
-    if (trimmedRaw.startsWith('./') || trimmedRaw.startsWith('../')) {
-      return trimmedRaw;
+      return (
+        resolveWorkspaceIconUrl(normalizedWorkspaceId || undefined, trimmedRaw) ??
+        DEFAULT_REMOTE_COMPANY_LOGO_SRC
+      );
     }
     if (normalizedWorkspaceId) {
-      return resolveWorkspaceBrandingUrl('/api/workspace-branding/logo', normalizedWorkspaceId);
+      return (
+        resolveWorkspaceIconUrl(normalizedWorkspaceId, trimmedRaw) ??
+        DEFAULT_REMOTE_COMPANY_LOGO_SRC
+      );
     }
-    return trimmedRaw;
+    return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
   }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint, workspaceId]);
 
   const requestEmailCode = useCallback(

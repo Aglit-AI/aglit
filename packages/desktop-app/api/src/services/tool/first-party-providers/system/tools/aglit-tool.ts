@@ -121,20 +121,17 @@ export class AglitTool extends BaseTool {
   private async executeAction(action: AglitAction, args: AglitToolInput): Promise<unknown> {
     switch (action) {
       case 'status':
-        return this.requestJson('GET', '/system/package-resources/status');
+        return this.requestJson('GET', '/workspaces/status');
 
       case 'list_references':
-        return this.requestJson('GET', '/system/package-resources/references');
+        return this.requestJson('GET', '/workspaces');
 
       case 'get_resources': {
         const workspaceId = trimToUndefined(args.workspaceId);
         if (!workspaceId) {
           throw new Error('workspaceId is required for get_resources.');
         }
-        return this.requestJson(
-          'GET',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
-        );
+        return this.requestJson('GET', `/workspaces/${encodeURIComponent(workspaceId)}/resources`);
       }
 
       case 'get_history': {
@@ -142,10 +139,7 @@ export class AglitTool extends BaseTool {
         if (!workspaceId) {
           throw new Error('workspaceId is required for get_history.');
         }
-        return this.requestJson(
-          'GET',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
-        );
+        return this.requestJson('GET', `/workspaces/${encodeURIComponent(workspaceId)}/history`);
       }
 
       case 'get_diff': {
@@ -153,10 +147,7 @@ export class AglitTool extends BaseTool {
         if (!workspaceId) {
           throw new Error('workspaceId is required for get_diff.');
         }
-        return this.requestJson(
-          'GET',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/diff`
-        );
+        return this.requestJson('GET', `/workspaces/${encodeURIComponent(workspaceId)}/diff`);
       }
 
       case 'list_api_keys': {
@@ -164,10 +155,7 @@ export class AglitTool extends BaseTool {
         if (!workspaceId) {
           throw new Error('workspaceId is required for list_api_keys.');
         }
-        return this.requestJson(
-          'GET',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`
-        );
+        return this.requestJson('GET', `/workspaces/${encodeURIComponent(workspaceId)}/api-keys`);
       }
 
       case 'create_api_key': {
@@ -177,7 +165,7 @@ export class AglitTool extends BaseTool {
         }
         return this.requestJson(
           'POST',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`,
+          `/workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
           pickDefined({
             name: trimToUndefined(args.name),
           })
@@ -192,14 +180,14 @@ export class AglitTool extends BaseTool {
         }
         return this.requestJson(
           'DELETE',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(keyId)}`
+          `/workspaces/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(keyId)}`
         );
       }
 
       case 'import_local':
         return this.requestJson(
           'POST',
-          '/system/package-resources/import',
+          '/workspaces/import',
           pickDefined({
             packagePath: trimToUndefined(args.packagePath),
             updatePreference: args.updatePreference,
@@ -222,7 +210,7 @@ export class AglitTool extends BaseTool {
         }
         return this.requestJson(
           'POST',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/clone`,
+          `/workspaces/${encodeURIComponent(workspaceId)}/clone`,
           pickDefined({
             clonePath: trimToUndefined(args.clonePath),
             repositoryUrl: trimToUndefined(args.repositoryUrl),
@@ -233,7 +221,7 @@ export class AglitTool extends BaseTool {
       case 'register_reference':
         return this.requestJson(
           'POST',
-          '/system/package-resources/references',
+          '/workspaces',
           pickDefined({
             sourceType: args.sourceType,
             source: trimToUndefined(args.source),
@@ -261,7 +249,7 @@ export class AglitTool extends BaseTool {
         }
         return this.requestJson(
           'POST',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/publish`,
+          `/workspaces/${encodeURIComponent(workspaceId)}/publish`,
           pickDefined({
             scopeType: args.scopeType,
             scopeId: trimToUndefined(args.scopeId),
@@ -282,7 +270,7 @@ export class AglitTool extends BaseTool {
       }
 
       case 'get_publish_eligibility':
-        return this.requestJson('GET', '/system/package-resources/references/publish-eligibility');
+        return this.requestJson('GET', '/workspaces/publish-eligibility');
 
       case 'get_publish_status': {
         const workspaceId = trimToUndefined(args.workspaceId);
@@ -291,7 +279,7 @@ export class AglitTool extends BaseTool {
         }
         return this.requestJson(
           'GET',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/publish-status`
+          `/workspaces/${encodeURIComponent(workspaceId)}/publish-status`
         );
       }
 
@@ -302,7 +290,7 @@ export class AglitTool extends BaseTool {
         }
         return this.requestJson(
           'PUT',
-          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resource-selection`,
+          `/workspaces/${encodeURIComponent(workspaceId)}/resource-selection`,
           {
             resourceSelection:
               args.resourceSelection && typeof args.resourceSelection === 'object'
@@ -315,7 +303,7 @@ export class AglitTool extends BaseTool {
       case 'refresh_references':
         return this.requestJson(
           'POST',
-          '/system/package-resources/references/refresh',
+          '/workspaces/refresh',
           pickDefined({
             all: args.all === true,
             workspaceId: trimToUndefined(args.workspaceId),
@@ -326,7 +314,7 @@ export class AglitTool extends BaseTool {
       case 'sync_server_references':
         return this.requestJson(
           'POST',
-          '/system/package-resources/references/sync-server',
+          '/workspaces/sync-server',
           pickDefined({
             companyId: trimToUndefined(args.companyId),
             organizationId: trimToUndefined(args.organizationId),
@@ -342,7 +330,7 @@ export class AglitTool extends BaseTool {
         if (!workspaceId) {
           throw new Error('workspaceId is required for get_source_zip_url.');
         }
-        const path = `/system/package-resources/references/${encodeURIComponent(workspaceId)}/source-zip`;
+        const path = `/workspaces/${encodeURIComponent(workspaceId)}/source-zip`;
         return {
           success: true,
           workspaceId,
@@ -505,10 +493,9 @@ export class AglitTool extends BaseTool {
       return null;
     }
 
-    const referencesPayload = (await this.requestJson(
-      'GET',
-      '/system/package-resources/references'
-    )) as Record<string, unknown> | unknown[];
+    const referencesPayload = (await this.requestJson('GET', '/workspaces')) as
+      | Record<string, unknown>
+      | unknown[];
     const references = Array.isArray(referencesPayload)
       ? referencesPayload
       : Array.isArray((referencesPayload as Record<string, unknown>)?.references)

@@ -705,8 +705,10 @@ function CompanyDevicesPageContent({
   }, [manageableScopes, registerScopeKey]);
 
   const fetchCompanyRoles = useCallback(async (): Promise<CompanyMembershipRow[]> => {
-    const response = (await publicApiClient.invoke('/companies/me/roles', {})) as PublicApiRouteOutput<'/companies/me/roles'> &
-      CompanyRolesResponse;
+    const response = (await publicApiClient.invoke(
+      '/companies/me/roles',
+      {}
+    )) as PublicApiRouteOutput<'/companies/me/roles'> & CompanyRolesResponse;
     if (!response?.success) {
       throw new Error(response?.error || t('security.companyDevices.failedCompanyRoles'));
     }
@@ -959,7 +961,7 @@ function CompanyDevicesPageContent({
   const loadAvailableWorkspaceReferences = useCallback(async () => {
     const response = await typedApi.call<PackageReferencesResponse>({
       method: 'GET',
-      path: '/system/package-resources/references',
+      path: '/workspaces',
     });
     if (!response?.success) {
       throw new Error(response?.error || t('security.companyDevices.workspacePublishLoadFailed'));
@@ -1024,7 +1026,7 @@ function CompanyDevicesPageContent({
     try {
       const response = await typedApi.call<PublishReferenceResponse>({
         method: 'POST',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/publish`,
+        path: `/workspaces/${encodeURIComponent(referenceId)}/publish`,
         body: {
           scopeType: 'company',
           scopeId: companyId,

@@ -134,10 +134,10 @@ export function RemoteTerminalPage() {
     normalizeWorkspaceScopedAgentId(routeSessionInitAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(routeAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(remoteResolvedContext?.resolvedAgentId, effectiveWorkspaceId) ||
-    (effectiveWorkspaceId ? null : ROOT_AGENT_ID);
+    ROOT_AGENT_ID;
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
   const explicitAgentId = effectiveAgentId;
-  const resolvedTerminalAgentId = effectiveAgentId ?? '';
+  const resolvedTerminalAgentId = effectiveAgentId ?? ROOT_AGENT_ID;
 
   useEffect(() => {
     const pageStartMs = getNow();
@@ -188,9 +188,10 @@ export function RemoteTerminalPage() {
   }, [effectiveAuthReady, effectiveDeviceId, effectiveWorkspaceId]);
 
   useEffect(() => {
+    const remoteApiBasePath = REMOTE_API_PREFIX;
     applyRemoteRuntimeWindowState({
-      apiBasePath: REMOTE_API_PREFIX,
-      pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
+      apiBasePath: remoteApiBasePath,
+      pageBasePath: remoteApiBasePath.replace(/\/api$/, ''),
       authReady: effectiveAuthReady,
     });
   }, [effectiveAuthReady, effectiveWorkspaceId]);

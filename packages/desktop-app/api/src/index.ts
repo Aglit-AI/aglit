@@ -8,7 +8,13 @@ void MANAGED_FAST_DEPLOY_PROBE;
  */
 
 // Export standalone server and bootstrap
-export { startServer, createApp, type ServerOptions, type ServerInstance } from './server';
+export {
+  startServer,
+  createApp,
+  createCanonicalUserApiRouter,
+  type ServerOptions,
+  type ServerInstance,
+} from './server';
 export {
   bootstrapServices,
   getBootstrapResult,
@@ -39,7 +45,7 @@ export {
 } from './routers/remote-access-mcp-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
-export { createWorkspaceRouter, createPackageResourcesRouter } from './routers/workspaces-router';
+export { createWorkspaceRouter } from './routers/workspaces-router';
 export { createPublicApiRouter } from './routers/public-api-router';
 export { createPushNotificationRouter } from './routers/push-notification-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';

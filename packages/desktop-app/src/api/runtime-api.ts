@@ -73,33 +73,28 @@ import {
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { HomePersonalization } from '@aglit-ai/types';
 import type { ApiAgent } from '../types/api';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 const { buildRemoteSessionHeaders } = publicApiClient;
 
 function getScopedAglitReferenceId(): string | null {
-  return getRemoteWorkspaceIdFromLocation();
+  const state = useRemoteScopeStore.getState();
+  return (
+    state.workspaceId?.trim() ||
+    state.activeContext?.workspaceId?.trim() ||
+    getRemoteWorkspaceIdFromLocation()
+  );
 }
 
-function withScopedRemoteWorkspaceContext(
-  path: string,
-  options?: { includeWorkspaceId?: boolean }
-): string {
-  const workspaceId = getScopedAglitReferenceId();
+function withScopedRemoteWorkspaceContext(path: string): string {
   const deviceId = getRemoteDeviceId();
-  if ((!workspaceId && !deviceId) || typeof window === 'undefined') {
+  if (!deviceId || typeof window === 'undefined') {
     return path;
   }
   try {
     const target = new URL(path, window.location.origin);
-    if (options?.includeWorkspaceId !== false && !target.searchParams.has('workspaceId')) {
-      if (workspaceId) {
-        target.searchParams.set('workspaceId', workspaceId);
-      }
-    }
     if (!target.searchParams.has('deviceId')) {
-      if (deviceId) {
-        target.searchParams.set('deviceId', deviceId);
-      }
+      target.searchParams.set('deviceId', deviceId);
     }
     return `${target.pathname}${target.search}${target.hash}`;
   } catch {
@@ -130,7 +125,7 @@ const shouldUseLocalDesktopApiForRemoteRuntime = (): boolean => {
 
 const isSignedRemoteRuntimeContext = (): boolean => {
   if (shouldUseLocalDesktopApiForRemoteRuntime()) {
-    return true;
+    return false;
   }
   const runtime = getRemoteRuntime();
   return runtime.enabled && (runtime.authReady || Boolean(getRemoteSessionToken()));
@@ -140,9 +135,6 @@ const isUserRemoteRuntimeContext = (): boolean => isSignedRemoteRuntimeContext()
 
 const getResolvedRemoteApiPrefix = (): string => {
   const runtime = getRemoteRuntime();
-  if (runtime.enabled && runtime.authReady && !hasRemoteWorkspaceContext(runtime)) {
-    return REMOTE_USER_API_PREFIX;
-  }
   const apiBasePath = runtime.apiBasePath?.trim();
   return apiBasePath && apiBasePath.length > 0
     ? apiBasePath.replace(/\/+$/, '')
@@ -165,7 +157,7 @@ const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
     return path;
   }
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  for (const prefix of [REMOTE_API_PREFIX, REMOTE_USER_API_PREFIX]) {
+  for (const prefix of [REMOTE_API_PREFIX]) {
     if (normalized.startsWith(prefix)) {
       return normalized.slice(prefix.length) || '/';
     }
@@ -189,7 +181,6 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   REMOTE_API_PREFIX,
-  REMOTE_USER_API_PREFIX,
   getDesktopLocalApiBaseUrl,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
@@ -534,11 +525,7 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
       ? withScopedRemoteWorkspaceContext(runtimeAdjustedPath)
       : runtimeAdjustedPath;
 
-  if (
-    context === 'remote' &&
-    shouldUseLocalDesktopApiForRemoteRuntime() &&
-    !scopedPath.startsWith('/remote-access/')
-  ) {
+  if (context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime()) {
     const baseUrl = getDesktopLocalApiBaseUrl().replace(/\/+$/, '');
     const strippedPath = stripRemoteApiPrefixForLocalDesktop(scopedPath);
     const normalizedPath = strippedPath.startsWith('/') ? strippedPath : `/${strippedPath}`;
@@ -549,9 +536,6 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');
 
   if (scopedPath.startsWith('/remote-access/')) {
-    if (context === 'remote' && typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}${scopedPath}`;
-    }
     try {
       const base = new URL(
         baseUrl,
@@ -565,8 +549,7 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 
   // Check if baseUrl already contains a remote access prefix
   // This happens when __API_BASE_URL__ is set with the full path (e.g., from proxy worker)
-  const baseUrlHasRemotePrefix =
-    baseUrl.includes(REMOTE_API_PREFIX) || baseUrl.includes(REMOTE_USER_API_PREFIX);
+  const baseUrlHasRemotePrefix = baseUrl.includes(REMOTE_API_PREFIX);
 
   // If base URL already has the prefix, don't add it again
   if (baseUrlHasRemotePrefix) {
@@ -844,15 +827,17 @@ const buildHeaders = async (
   let headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  const isRemoteSessionContext = context === 'remote' && isUserRemoteRuntimeContext();
-  const isRemoteShared = context === 'remote' && !isRemoteSessionContext;
+  const isLocalDesktopRemote = context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime();
+  const isRemoteSessionContext =
+    context === 'remote' && !isLocalDesktopRemote && isUserRemoteRuntimeContext();
+  const isRemoteShared = context === 'remote' && !isLocalDesktopRemote && !isRemoteSessionContext;
 
   if (isRemoteSessionContext) {
     const remoteAuthHeaders = getRemoteUserAuthHeaders();
     Object.assign(headers, remoteAuthHeaders);
   }
 
-  if (context === 'remote') {
+  if (context === 'remote' && !isLocalDesktopRemote) {
     const clientInstanceId = getRemoteSessionClientId();
     if (clientInstanceId) {
       headers['X-Aglit-Client-Instance'] = clientInstanceId;
@@ -961,8 +946,10 @@ const makeRequest = async <T>(
     }
   }
 
-  const isRemoteSessionContext = context === 'remote' && isUserRemoteRuntimeContext();
-  const isRemoteShared = context === 'remote' && !isRemoteSessionContext;
+  const isLocalDesktopRemote = context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime();
+  const isRemoteSessionContext =
+    context === 'remote' && !isLocalDesktopRemote && isUserRemoteRuntimeContext();
+  const isRemoteShared = context === 'remote' && !isLocalDesktopRemote && !isRemoteSessionContext;
   let publicAuthSessionId = isRemoteShared ? getPublicChatAuthSessionId() : null;
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
@@ -1026,13 +1013,19 @@ const makeRequest = async <T>(
     : null;
   const url = buildUrlForContext(context, path);
 
-  const response = await fetch(url, {
-    method,
-    headers,
-    body: payload !== undefined ? JSON.stringify(payload) : undefined,
-    credentials: 'include',
-    ...(options?.cache ? { cache: options.cache } : {}),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      credentials: 'include',
+      ...(options?.cache ? { cache: options.cache } : {}),
+    });
+  } catch (fetchError) {
+    const message = fetchError instanceof Error ? fetchError.message : String(fetchError);
+    throw new Error(`Fetch failed for ${method} ${url}: ${message}`);
+  }
 
   // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
@@ -1184,8 +1177,10 @@ const makeRawRequest = async (
   options?: RuntimeRequestOptions
 ): Promise<Response> => {
   let payload: any = body === null || body === undefined ? undefined : body;
-  const isRemoteSessionContext = context === 'remote' && isUserRemoteRuntimeContext();
-  const isRemoteShared = context === 'remote' && !isRemoteSessionContext;
+  const isLocalDesktopRemote = context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime();
+  const isRemoteSessionContext =
+    context === 'remote' && !isLocalDesktopRemote && isUserRemoteRuntimeContext();
+  const isRemoteShared = context === 'remote' && !isLocalDesktopRemote && !isRemoteSessionContext;
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
@@ -1375,25 +1370,7 @@ export class RuntimeAPI {
     if (model) body.model = model;
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
-    const fallbackReferenceId = (() => {
-      if (!this.isSharedRemoteContext()) {
-        return null;
-      }
-      try {
-        if (typeof window === 'undefined' || !window.location?.href) {
-          return null;
-        }
-        const parsed = new URL(window.location.href);
-        const candidate = parsed.searchParams.get('workspaceId');
-        if (!candidate) {
-          return null;
-        }
-        const trimmed = candidate.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      } catch {
-        return null;
-      }
-    })();
+    const fallbackReferenceId = this.isSharedRemoteContext() ? getScopedAglitReferenceId() : null;
     const normalizedAglitReferenceId =
       typeof workspaceId === 'string' && workspaceId.trim().length > 0
         ? workspaceId.trim()
@@ -2294,9 +2271,14 @@ export class RuntimeAPI {
         });
         return this.fetchJson<T>('POST', path, requestWithAgentContext);
       }
-      const path = withScopedRemoteWorkspaceContext(
+      const workspaceId = getScopedAglitReferenceId();
+      const basePath = withScopedRemoteWorkspaceContext(
         this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC)
       );
+      const path =
+        workspaceId && !/(?:^|[?&])workspaceId=/.test(basePath)
+          ? `${basePath}${basePath.includes('?') ? '&' : '?'}workspaceId=${encodeURIComponent(workspaceId)}`
+          : basePath;
       return this.fetchJson<T>('POST', path, requestWithAgentContext);
     }
 

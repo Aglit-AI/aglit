@@ -15,10 +15,7 @@ import {
   isRemoteAccessPagePath,
 } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
-import {
-  getRemoteRuntime,
-  isUserRemoteRuntime,
-} from '../config/remote-runtime';
+import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
   decryptPayload,
@@ -313,8 +310,8 @@ class ApiClient {
     }
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const isWorkspaceBootstrapPath =
-      normalizedPath.startsWith('/system/package-resources/references') ||
-      normalizedPath.startsWith(`${REMOTE_API_PREFIX}/system/package-resources/references`);
+      normalizedPath.startsWith('/workspaces') ||
+      normalizedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces`);
     if (!isWorkspaceBootstrapPath) {
       return false;
     }
@@ -386,7 +383,9 @@ class ApiClient {
   }
 
   private hasUsableHostSessionCookies(): boolean {
-    return Boolean(readBrowserCookie(HOST_SESSION_COOKIE_NAME) && readBrowserCookie(HOST_CSRF_COOKIE_NAME));
+    return Boolean(
+      readBrowserCookie(HOST_SESSION_COOKIE_NAME) && readBrowserCookie(HOST_CSRF_COOKIE_NAME)
+    );
   }
 
   private async hydrateHostSessionCookies(): Promise<void> {
@@ -397,11 +396,15 @@ class ApiClient {
     if (!this.hostSessionHydrationPromise) {
       this.hostSessionHydrationPromise = (async () => {
         try {
-          const response = await this.publicApiClient.request('/users/me', {}, {
-            headers: {
-              ...getRemoteUserAuthHeaders(),
-            },
-          });
+          const response = await this.publicApiClient.request(
+            '/users/me',
+            {},
+            {
+              headers: {
+                ...getRemoteUserAuthHeaders(),
+              },
+            }
+          );
           if (!response.ok) {
             return;
           }
@@ -603,7 +606,8 @@ class ApiClient {
       const isWorkspaceRemotePath =
         typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
       const isRemoteSessionMode =
-        useLocalDesktopRemote || Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime));
+        useLocalDesktopRemote ||
+        Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime));
 
       if (typeof window !== 'undefined' && isRemoteSessionMode) {
         const remoteSessionToken = getRemoteSessionToken();
@@ -687,9 +691,15 @@ class ApiClient {
       }
       let body: BodyInit | undefined;
 
-      if (!this.isElectron() && request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') {
+      if (
+        !this.isElectron() &&
+        request.method !== 'GET' &&
+        request.method !== 'HEAD' &&
+        request.method !== 'OPTIONS'
+      ) {
         await this.hydrateHostSessionCookies();
-        const csrfToken = readBrowserCookie(HOST_CSRF_COOKIE_NAME) ?? readBrowserCookie(LEGACY_CSRF_COOKIE_NAME);
+        const csrfToken =
+          readBrowserCookie(HOST_CSRF_COOKIE_NAME) ?? readBrowserCookie(LEGACY_CSRF_COOKIE_NAME);
         if (csrfToken && !hasHeader(headers, 'x-aglit-csrf')) {
           headers['X-AGLIT-CSRF'] = csrfToken;
         }

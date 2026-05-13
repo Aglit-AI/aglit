@@ -27,7 +27,7 @@ describe('Widget tool (p1_widget) E2E', () => {
     }
 
     const packagePath = path.resolve(process.cwd(), 'packages/aglit-workspace');
-    const trackResponse = await fetch(`${harness.baseUrl}/system/package-resources/references`, {
+    const trackResponse = await fetch(`${harness.baseUrl}/workspaces`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -51,7 +51,7 @@ describe('Widget tool (p1_widget) E2E', () => {
     }
 
     const resourcesResponse = await fetch(
-      `${harness.baseUrl}/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
+      `${harness.baseUrl}/workspaces/${encodeURIComponent(workspaceId)}/resources`
     );
     if (!resourcesResponse.ok) {
       throw new Error(`Failed to read reference resources: ${await resourcesResponse.text()}`);
@@ -100,7 +100,7 @@ describe('Widget tool (p1_widget) E2E', () => {
     }
 
     if (createdReference && workspaceId) {
-      await fetch(`${harness.baseUrl}/system/package-resources/references/${workspaceId}`, {
+      await fetch(`${harness.baseUrl}/workspaces/${workspaceId}`, {
         method: 'DELETE',
       });
     }

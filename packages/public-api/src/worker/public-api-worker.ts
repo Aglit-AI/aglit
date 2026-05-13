@@ -11,6 +11,7 @@ import {
   getAllowedLocalDesktopOrigins,
   getAllowedLocalPublicApiOrigins,
   getLocalAppPublicOrigin,
+  getLocalDesktopRuntimeOrigin,
 } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp, {
@@ -30,11 +31,7 @@ import {
 } from './public-api-route-spec-validation';
 
 // Import Cloudflare Workers types
-import type {
-  AnalyticsEngineDataset,
-  KVNamespace,
-  R2Bucket,
-} from '@cloudflare/workers-types';
+import type { AnalyticsEngineDataset, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
 import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
@@ -149,9 +146,8 @@ const isLocalViteAssetPath = (pathname: string): boolean =>
   DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS.has(pathname);
 
 const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
-  pathname === '/system/package-resources/references' ||
-  pathname.startsWith('/system/package-resources/references/') ||
-  pathname === '/system/package-resources/home-widgets' ||
+  pathname.startsWith('/remote-access/api/') ||
+  pathname === '/workspaces/home-widgets' ||
   pathname.startsWith('/workspaces/');
 
 const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
@@ -159,11 +155,23 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
     const viteOrigin = env.DEV_VITE_SERVER_URL?.trim() || 'http://127.0.0.1:5174';
     return new URL(`${viteOrigin}${url.pathname}${url.search}`);
   }
+  if (url.pathname === '/remote-access/api/system/remote-user-access') {
+    return new URL(
+      `${getLocalDesktopRuntimeOrigin('localhost')}/system/remote-user-access${url.search}`
+    );
+  }
+  if (url.pathname === '/remote-access/api/workspaces') {
+    return new URL(`${getLocalDesktopRuntimeOrigin('localhost')}/workspaces${url.search}`);
+  }
+  if (url.pathname.startsWith('/remote-access/api/')) {
+    return null;
+  }
   if (isDevRemoteSurfaceApiPath(url.pathname)) {
     const remoteAccessOrigin =
       env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
       `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`;
-    return new URL(`${remoteAccessOrigin.replace(/\/+$/, '')}/remote-access/api${url.pathname}${url.search}`);
+    const normalizedRemoteAccessOrigin = remoteAccessOrigin.replace(/\/+$/, '');
+    return new URL(`${normalizedRemoteAccessOrigin}/remote-access/api${url.pathname}${url.search}`);
   }
   return null;
 };
@@ -228,15 +236,28 @@ app.use('*', async (c, next) => {
   if (env.ENVIRONMENT === 'production') {
     return next();
   }
+  const url = new URL(c.req.url);
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
     return next();
   }
-  const url = new URL(c.req.url);
   const proxyUrl = buildDevRemoteSurfaceProxyUrl(url, env);
   if (!proxyUrl) {
     return next();
   }
-  return fetch(new Request(proxyUrl.toString(), c.req.raw));
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete('host');
+  headers.delete('Host');
+  const method = c.req.raw.method.toUpperCase();
+  const body = method === 'GET' || method === 'HEAD' ? undefined : c.req.raw.body;
+  return fetch(
+    new Request(proxyUrl.toString(), {
+      method,
+      headers,
+      body,
+      ...(body ? ({ duplex: 'half' } as const) : {}),
+      redirect: 'manual',
+    })
+  );
 });
 
 app.use('*', async (c, next) => {

@@ -16,6 +16,8 @@ import {
 } from './remote-route-paths';
 import {
   buildRemoteBrowserRoutePath,
+  buildWorkspaceReferenceIconPath,
+  getLocalDesktopRuntimeOrigin,
   getLocalPublicApiOrigin,
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
@@ -137,6 +139,9 @@ export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string)
   }
 
   const normalizedPath = remoteRuntimeApiBasePath.trim().replace(/\/$/, '');
+  if (isRemoteDevHostLocation(window.location)) {
+    return `${getLocalPublicApiOrigin('localhost')}${normalizedPath}`;
+  }
   return `${window.location.origin}${normalizedPath}`;
 };
 
@@ -150,7 +155,6 @@ type RemoteRuntimeApiBase = {
 };
 
 export const REMOTE_API_PREFIX = '/remote-access/api';
-export const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
 
 export const buildRemoteChatPath = (deviceId?: string | null): string => {
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId ?? null);
@@ -391,7 +395,7 @@ const normalizeRelativePath = (path: string): string => {
 
 export const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
   const normalized = normalizeRelativePath(path);
-  for (const prefix of [REMOTE_API_PREFIX, REMOTE_USER_API_PREFIX]) {
+  for (const prefix of [REMOTE_API_PREFIX]) {
     if (normalized.startsWith(prefix)) {
       return normalized.slice(prefix.length) || '/';
     }
@@ -678,21 +682,45 @@ const getDesktopLocalApiBaseUrlInternal = (): string => {
   }
 
   const rawRendererHost = window.location.hostname?.trim() || '127.0.0.1';
-  const rendererHost = rawRendererHost.endsWith('.localhost') ? '127.0.0.1' : rawRendererHost;
-  const apiPort = import.meta.env.VITE_API_PORT || '49117';
+  const rendererHost =
+    rawRendererHost === 'localhost' || rawRendererHost.endsWith('.localhost')
+      ? '127.0.0.1'
+      : rawRendererHost;
+  const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
 
-  if (shouldUseLocalDesktopApiForRemoteRuntimeSurface()) {
-    const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
-    return `${protocol}//${rendererHost}:${apiPort}`;
+  if (
+    shouldUseLocalDesktopApiForRemoteRuntimeSurface() ||
+    isRemoteDevHostLocation(window.location)
+  ) {
+    const runtimeOrigin = getLocalDesktopRuntimeOrigin(rendererHost);
+    try {
+      const parsedRuntimeOrigin = new URL(runtimeOrigin);
+      return `${protocol}//${parsedRuntimeOrigin.host}`;
+    } catch {
+      return runtimeOrigin;
+    }
   }
 
   try {
     const candidate = new URL(fallbackBaseUrl, window.location.origin);
-    const protocol = candidate.protocol || 'http:';
-    const port = candidate.port || apiPort;
-    return `${protocol}//${rendererHost}:${port}`;
+    const candidateProtocol = candidate.protocol || 'http:';
+    const port =
+      candidate.port ||
+      (() => {
+        try {
+          return new URL(getLocalDesktopRuntimeOrigin(rendererHost)).port || '49217';
+        } catch {
+          return '49217';
+        }
+      })();
+    return `${candidateProtocol}//${rendererHost}:${port}`;
   } catch {
-    return `http://${rendererHost}:${apiPort}`;
+    try {
+      const parsedRuntimeOrigin = new URL(getLocalDesktopRuntimeOrigin(rendererHost));
+      return `${protocol}//${parsedRuntimeOrigin.host}`;
+    } catch {
+      return `http://${rendererHost}:49217`;
+    }
   }
 };
 
@@ -712,7 +740,6 @@ const resolveDefaultPort = (): string => {
 };
 
 export const getApiBaseUrl = (): string => getApiBaseUrlInternal();
-
 export const getDesktopLocalApiBaseUrl = (): string => getDesktopLocalApiBaseUrlInternal();
 
 export const API_CONFIG = {
@@ -732,6 +759,16 @@ export const getApiUrl = (path: string = '') => {
   }
 
   const normalizedPath = normalizeRelativePath(path);
+  if (
+    shouldUseLocalDesktopApiForRemoteRuntimeSurface() &&
+    normalizedPath !== '/api' &&
+    !normalizedPath.startsWith('/api/')
+  ) {
+    const strippedPath = stripRemoteApiPrefixForLocalDesktop(normalizedPath);
+    return ensureRemoteAgentQuery(
+      joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), strippedPath)
+    );
+  }
   const remoteBase = typeof window !== 'undefined' ? getRemoteRuntimeApiBase() : null;
 
   if (normalizedPath === '/api' || normalizedPath.startsWith('/api/')) {
@@ -852,6 +889,32 @@ export const resolveWorkspaceBrandingUrl = (
   } catch {
     return resolved;
   }
+};
+
+export const resolveWorkspaceIconUrl = (
+  workspaceId?: string | null,
+  companyLogoUrl?: string | null
+): string | null => {
+  const normalizedWorkspaceId =
+    typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
+  const rawLogo = typeof companyLogoUrl === 'string' ? companyLogoUrl.trim() : '';
+
+  if (/^https?:\/\//i.test(rawLogo)) {
+    return rawLogo;
+  }
+
+  if (rawLogo.startsWith('/')) {
+    return resolveWorkspaceBrandingUrl(rawLogo, normalizedWorkspaceId);
+  }
+
+  if (!normalizedWorkspaceId) {
+    return null;
+  }
+
+  return resolveWorkspaceBrandingUrl(
+    buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
+    normalizedWorkspaceId
+  );
 };
 
 export const getDesktopLocalPackageResourceUrl = (path: string): string => {
