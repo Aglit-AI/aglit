@@ -129,8 +129,13 @@ export function MobileAppBackground({
     }
     return ['#0f172a', '#111827', '#020617'];
   }, [themeGradientColors]);
-  const leftGlowColor = fallbackGradientColors[0] ?? '#38bdf8';
-  const rightGlowColor = fallbackGradientColors[2] ?? fallbackGradientColors[1] ?? '#2563eb';
+  const hasExplicitThemeGradient = Boolean(themeGradientColors && themeGradientColors.length === 3);
+  const leftGlowColor = hasExplicitThemeGradient
+    ? (fallbackGradientColors[0] ?? '#38bdf8')
+    : '#38bdf8';
+  const rightGlowColor = hasExplicitThemeGradient
+    ? (fallbackGradientColors[2] ?? fallbackGradientColors[1] ?? '#2563eb')
+    : '#2563eb';
   useEffect(() => {
     console.log('[mobile background] resolved theme fallback', {
       hasSession,
@@ -592,13 +597,17 @@ export function MobileAppBackground({
 
   return (
     <>
-      <LinearGradient
-        colors={fallbackGradientColors}
-        locations={[0, 0.48, 1]}
-        start={{ x: 0.08, y: 0 }}
-        end={{ x: 0.92, y: 1 }}
-        style={styles.gradientBackground}
-      />
+      {hasExplicitThemeGradient ? (
+        <LinearGradient
+          colors={fallbackGradientColors}
+          locations={[0, 0.48, 1]}
+          start={{ x: 0.08, y: 0 }}
+          end={{ x: 0.92, y: 1 }}
+          style={styles.gradientBackground}
+        />
+      ) : (
+        <View style={styles.gradientBackground} />
+      )}
 
       {hasSession && (backgroundSource || motionBackgroundHtml) ? (
         <View pointerEvents="none" style={styles.personalizedBackgroundLayer}>
@@ -648,11 +657,19 @@ export function MobileAppBackground({
         <Svg width={windowWidth} height={windowHeight} style={StyleSheet.absoluteFill}>
           <Defs>
             <RadialGradient id="mobileCosmosGlowLeft" cx="14%" cy="12%" rx="58%" ry="46%">
-              <Stop offset="0%" stopColor={leftGlowColor} stopOpacity="0.2" />
+              <Stop
+                offset="0%"
+                stopColor={leftGlowColor}
+                stopOpacity={hasExplicitThemeGradient ? '0.2' : '0.14'}
+              />
               <Stop offset="100%" stopColor={leftGlowColor} stopOpacity="0" />
             </RadialGradient>
             <RadialGradient id="mobileCosmosGlowRight" cx="86%" cy="86%" rx="56%" ry="48%">
-              <Stop offset="0%" stopColor={rightGlowColor} stopOpacity="0.22" />
+              <Stop
+                offset="0%"
+                stopColor={rightGlowColor}
+                stopOpacity={hasExplicitThemeGradient ? '0.22' : '0.16'}
+              />
               <Stop offset="100%" stopColor={rightGlowColor} stopOpacity="0" />
             </RadialGradient>
           </Defs>
