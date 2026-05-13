@@ -15,6 +15,7 @@ export function MobileAppShell(props: {
   backgroundMediaType?: 'image' | 'video' | null;
   backgroundVideoUri?: string | null;
   backgroundLoading?: boolean;
+  themeGradientColors?: readonly [string, string, string] | null;
   activeBackgroundDetails?: any;
   windowWidth: number;
   windowHeight: number;
@@ -46,6 +47,7 @@ export function MobileAppShell(props: {
     backgroundMediaType,
     backgroundVideoUri,
     backgroundLoading,
+    themeGradientColors,
     activeBackgroundDetails,
     windowWidth,
     windowHeight,
@@ -82,6 +84,7 @@ export function MobileAppShell(props: {
         backgroundMediaType={backgroundMediaType}
         backgroundVideoUri={backgroundVideoUri}
         backgroundLoading={backgroundLoading}
+        themeGradientColors={themeGradientColors}
         activeBackgroundDetails={activeBackgroundDetails}
         windowWidth={windowWidth}
         windowHeight={windowHeight}

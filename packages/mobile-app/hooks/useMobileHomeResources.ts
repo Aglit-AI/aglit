@@ -5,13 +5,22 @@ import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRe
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
 
 type RemotePackageReferencesResponse = {
+  success?: boolean;
   effectiveReferences?: Array<Record<string, unknown>>;
   references?: Array<Record<string, unknown>>;
+};
+
+type WorkspaceResourcesResponse = {
+  success?: boolean;
+  resources?: {
+    tasks?: Array<{ id?: string }>;
+  };
 };
 
 const isExpectedHomeWidgetBootstrapError = (error: unknown): boolean => {
@@ -149,14 +158,17 @@ const dedupeHomeReferences = (
 };
 
 export function useMobileHomeResources(props: any) {
+  const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
+    state => state.remoteAuthBootstrapReady
+  );
+  const storeHasActiveRemoteSessionContext = useMobileRemoteAuthStore(
+    state => state.hasActiveRemoteSessionContext
+  );
   const {
     hasSession,
     remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     executeTaskTool,
-    selectedWorkspaceIdRef,
-    selectedWorkspaceId,
-    preferredWorkspaceId,
     parseRemoteJsonResponse,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
@@ -181,14 +193,15 @@ export function useMobileHomeResources(props: any) {
     rootAgentId,
     desktopUnreachable,
   } = props;
+  const effectiveRemoteAuthBootstrapReady =
+    storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
+  const effectiveHasActiveRemoteSessionContext =
+    storeHasActiveRemoteSessionContext || hasActiveRemoteSessionContext;
   const chatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.chatLandingAglitRefreshing
   );
   const setChatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.setChatLandingAglitRefreshing
-  );
-  const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
-    state => state.selectedWorkspaceId
   );
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const remoteRuntimeBaseUrl = useMemo(() => {
@@ -223,6 +236,7 @@ export function useMobileHomeResources(props: any) {
       remoteRuntimeClient,
     ]
   );
+
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
     if (typeof setAgentsError === 'function') {
       setAgentsError((current: string | null) => (current === desktopUnreachable ? null : current));
@@ -242,7 +256,7 @@ export function useMobileHomeResources(props: any) {
   }, [clearDesktopUnreachableIfHealthy, hasSession, remoteDevicesCount]);
 
   const loadTasks = useCallback(async () => {
-    if (!hasSession || !remoteAuthBootstrapReady) {
+    if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
       setTasks([]);
       setTasksLoading(false);
       return;
@@ -250,25 +264,58 @@ export function useMobileHomeResources(props: any) {
     if (showAnywhereAccessDialog) {
       return;
     }
-    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+    if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
       setTasksLoading(false);
       return;
     }
 
     setTasksLoading(true);
     try {
-      const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId;
-      const workspaceCandidates = [
-        currentSelection,
-        typeof selectedWorkspaceIdRef?.current === 'string' ? selectedWorkspaceIdRef.current : null,
-        selectedRemoteWorkspaceId,
-        typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
-        typeof preferredWorkspaceId === 'string' ? preferredWorkspaceId : null,
-      ];
+      const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId.trim();
       const resolvedWorkspaceId =
-        workspaceCandidates
-          .map(value => (typeof value === 'string' ? value.trim() : ''))
-          .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) ?? null;
+        currentSelection.length > 0 && currentSelection !== DEFAULT_CHAT_LANDING_AGLIT_ID
+          ? currentSelection
+          : null;
+
+      let workspaceTaskIds: Set<string> | null = null;
+      if (resolvedWorkspaceId) {
+        try {
+          const resourcesUrl = remoteRuntimeClient.url(
+            RuntimeApiEndpoint.GET_WORKSPACE_REFERENCE_RESOURCES,
+            { workspaceId: resolvedWorkspaceId },
+            {
+              query: activeRemoteDeviceIdRef.current
+                ? { deviceId: activeRemoteDeviceIdRef.current }
+                : undefined,
+            }
+          );
+          const resourcesResponse = await remoteRequester.request(resourcesUrl, {
+            method: 'GET',
+            extraHeaders: {
+              'Cache-Control': 'no-cache',
+            },
+          });
+          if (resourcesResponse.ok) {
+            const resourcesPayload = (await parseRemoteJsonResponse(
+              resourcesResponse
+            )) as WorkspaceResourcesResponse | null;
+            const taskEntries = Array.isArray(resourcesPayload?.resources?.tasks)
+              ? resourcesPayload.resources.tasks
+              : [];
+            workspaceTaskIds = new Set(
+              taskEntries
+                .map(entry => (typeof entry?.id === 'string' ? entry.id.trim() : ''))
+                .filter(Boolean)
+            );
+          }
+        } catch (error) {
+          console.warn('[mobile tasks] Failed to load workspace task resources', {
+            workspaceId: resolvedWorkspaceId,
+            error,
+          });
+        }
+      }
+
       const result = await executeTaskTool(
         {
           action: 'list',
@@ -276,7 +323,14 @@ export function useMobileHomeResources(props: any) {
         },
         'UI: List mobile home tasks'
       );
-      const nextTasks = Array.isArray(result.tasks) ? result.tasks : [];
+      const fetchedTasks = Array.isArray(result.tasks) ? result.tasks : [];
+      const nextTasks =
+        resolvedWorkspaceId && workspaceTaskIds
+          ? fetchedTasks.filter((task: Record<string, unknown>) => {
+              const taskId = typeof task?.id === 'string' ? task.id.trim() : '';
+              return taskId.length > 0 && workspaceTaskIds?.has(taskId);
+            })
+          : fetchedTasks;
       setTasks(nextTasks);
     } catch (error) {
       console.warn('Failed to load tasks', error);
@@ -295,30 +349,45 @@ export function useMobileHomeResources(props: any) {
     executeTaskTool,
     getRemoteSessionErrorReason,
     hasSession,
-    remoteAuthBootstrapReady,
-    hasActiveRemoteSessionContext,
+    effectiveRemoteAuthBootstrapReady,
+    effectiveHasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
-    preferredWorkspaceId,
-    selectedWorkspaceId,
-    selectedWorkspaceIdRef,
-    selectedRemoteWorkspaceId,
+    parseRemoteJsonResponse,
+    remoteRequester,
+    remoteRuntimeClient,
     setTasks,
     setTasksLoading,
     showAnywhereAccessDialog,
   ]);
 
   const loadHomeReferences = useCallback(async () => {
-    if (!hasSession || !remoteAuthBootstrapReady) {
+    if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
+      console.log('[home-references] Skipping load: session/bootstrap not ready', {
+        hasSession,
+        remoteAuthBootstrapReady: effectiveRemoteAuthBootstrapReady,
+      });
       setAvailableHomeReferences([]);
       return;
     }
     if (showAnywhereAccessDialog) {
+      console.log('[home-references] Skipping load: anywhere access dialog open');
+      return;
+    }
+    if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
+      console.log('[home-references] Skipping load: remote session context missing', {
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        hasActiveRemoteSessionContext: effectiveHasActiveRemoteSessionContext,
+      });
       return;
     }
 
     try {
+      console.log('[home-references] Starting load', {
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current || null,
+        rootAgentId,
+      });
       const referencesUrl = remoteRuntimeClient.url(
         RuntimeApiEndpoint.LIST_WORKSPACE_PACKAGE_REFERENCES,
         {},
@@ -342,7 +411,11 @@ export function useMobileHomeResources(props: any) {
         clearDesktopUnreachableIfHealthy();
         return;
       }
-      if (!response.ok) {
+      let data: RemotePackageReferencesResponse | null = null;
+      if (response.ok) {
+        data = (await parseRemoteJsonResponse(response)) as RemotePackageReferencesResponse | null;
+      }
+      if (!response.ok && !data) {
         console.warn('[home-references] Failed to load references', {
           status: response.status,
           statusText: response.statusText,
@@ -362,15 +435,40 @@ export function useMobileHomeResources(props: any) {
         }
         return;
       }
-
-      const data = (await parseRemoteJsonResponse(
-        response
-      )) as RemotePackageReferencesResponse | null;
       const resolvedReferences = Array.isArray(data?.effectiveReferences)
         ? data.effectiveReferences
         : data && 'references' in data && Array.isArray(data.references)
           ? data.references
           : [];
+      console.log('[home-references] Raw response summary', {
+        deviceId: activeRemoteDeviceIdRef.current || null,
+        rootAgentId,
+        effectiveReferenceCount: Array.isArray(data?.effectiveReferences)
+          ? data.effectiveReferences.length
+          : 0,
+        referenceCount:
+          data && 'references' in data && Array.isArray(data.references)
+            ? data.references.length
+            : 0,
+        sample: resolvedReferences.slice(0, 5).map((reference: any) => ({
+          id: toTrimmedString(reference?.id) || null,
+          slug: toTrimmedString(reference?.slug) || null,
+          displayName: toTrimmedString(reference?.displayName) || null,
+          scopeType:
+            reference?.scopeType === 'company' ||
+            reference?.scopeType === 'organization' ||
+            reference?.scopeType === 'team'
+              ? reference.scopeType
+              : null,
+          scopeId: toTrimmedString(reference?.scopeId) || null,
+          companyId: toTrimmedString(reference?.companyId) || null,
+          organizationId: toTrimmedString(reference?.organizationId) || null,
+          teamId: toTrimmedString(reference?.teamId) || null,
+          companyName: toTrimmedString(reference?.companyName) || null,
+          organizationName: toTrimmedString(reference?.organizationName) || null,
+          teamName: toTrimmedString(reference?.teamName) || null,
+        })),
+      });
       const normalized = resolvedReferences
         .map((reference: any) => {
           const metadata =
@@ -437,7 +535,7 @@ export function useMobileHomeResources(props: any) {
             primaryAssistantExamplePhrases,
           };
         })
-        .filter((reference: any) => reference.id.length > 0 && reference.slug.length > 0)
+        .filter((reference: any) => reference.id.length > 0)
         .sort((left: any, right: any) =>
           (left.displayName || left.slug || left.id).localeCompare(
             right.displayName || right.slug || right.id
@@ -448,9 +546,33 @@ export function useMobileHomeResources(props: any) {
         deviceId: activeRemoteDeviceIdRef.current || null,
         rootAgentId,
         workspaceIds: normalized.map((reference: any) => reference.id),
+        sample: normalized.slice(0, 5).map((reference: any) => ({
+          id: reference.id,
+          slug: reference.slug || null,
+          displayName: reference.displayName || null,
+          scopeType: reference.scopeType || null,
+          scopeId: reference.scopeId || null,
+          companyId: reference.companyId || null,
+          organizationId: reference.organizationId || null,
+          teamId: reference.teamId || null,
+        })),
       });
       clearDesktopUnreachableIfHealthy();
       const deduped = dedupeHomeReferences(normalized);
+      console.log('[home-references] Deduped references', {
+        count: deduped.length,
+        workspaceIds: deduped.map((reference: any) => reference.id),
+        sample: deduped.slice(0, 5).map((reference: any) => ({
+          id: reference.id,
+          slug: reference.slug || null,
+          displayName: reference.displayName || null,
+          scopeType: reference.scopeType || null,
+          scopeId: reference.scopeId || null,
+          companyId: reference.companyId || null,
+          organizationId: reference.organizationId || null,
+          teamId: reference.teamId || null,
+        })),
+      });
       setAvailableHomeReferences(deduped);
       void SecureStore.setItemAsync(
         LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY,
@@ -482,8 +604,8 @@ export function useMobileHomeResources(props: any) {
     clearDesktopUnreachableIfHealthy,
     getRemoteSessionErrorReason,
     hasSession,
-    remoteAuthBootstrapReady,
-    hasActiveRemoteSessionContext,
+    effectiveRemoteAuthBootstrapReady,
+    effectiveHasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
     parseRemoteJsonResponse,
     remoteRequester,
@@ -496,7 +618,7 @@ export function useMobileHomeResources(props: any) {
   ]);
 
   const refreshChatLandingAglits = useCallback(async () => {
-    if (!hasSession || !remoteAuthBootstrapReady || chatLandingAglitRefreshing) {
+    if (!hasSession || !effectiveRemoteAuthBootstrapReady || chatLandingAglitRefreshing) {
       return;
     }
 
@@ -552,7 +674,7 @@ export function useMobileHomeResources(props: any) {
 
   const loadHomeWidgets = useCallback(
     async (options?: { silent?: boolean }) => {
-      if (!hasSession || !remoteAuthBootstrapReady) {
+      if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
         setHomeWidgets([]);
         setHomeWidgetsLoading(false);
         return;
@@ -561,7 +683,7 @@ export function useMobileHomeResources(props: any) {
         return;
       }
       const silent = options?.silent === true;
-      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
         if (!silent) {
           setHomeWidgetsLoading(false);
         }
@@ -648,8 +770,8 @@ export function useMobileHomeResources(props: any) {
       clearDesktopUnreachableIfHealthy,
       getRemoteSessionErrorReason,
       hasSession,
-      remoteAuthBootstrapReady,
-      hasActiveRemoteSessionContext,
+      effectiveRemoteAuthBootstrapReady,
+      effectiveHasActiveRemoteSessionContext,
       homeWidgetsRefreshInFlightRef,
       isEncryptionKeyMismatchError,
       remoteRequester,

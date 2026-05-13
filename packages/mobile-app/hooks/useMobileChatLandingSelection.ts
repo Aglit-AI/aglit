@@ -67,7 +67,6 @@ const parseManagedSourceUrl = (value: unknown): MobileManagedSource | null => {
       return toTrimmedString(raw ?? undefined);
     };
     return {
-      workspaceId: read('workspaceId'),
       slug: read('slug'),
       companyId: read('companyId'),
       organizationId: read('organizationId'),
@@ -116,8 +115,6 @@ const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSour
     undefined;
 
   if (
-    !readManagedString(managedSource, 'workspaceId') &&
-    !parsedSourceUrl?.workspaceId &&
     !slug &&
     !readManagedString(managedSource, 'companyId') &&
     !parsedSourceUrl?.companyId &&
@@ -130,7 +127,6 @@ const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSour
   }
 
   return {
-    workspaceId: readManagedString(managedSource, 'workspaceId') || parsedSourceUrl?.workspaceId,
     slug,
     companyId: readManagedString(managedSource, 'companyId') || parsedSourceUrl?.companyId,
     organizationId:
@@ -145,12 +141,6 @@ const referenceMatchesManagedSource = (
 ): boolean => {
   if (!source) {
     return false;
-  }
-
-  const workspaceId = (reference.id ?? '').trim().toLowerCase();
-  const sourceReferenceId = (source.workspaceId ?? '').trim().toLowerCase();
-  if (workspaceId && sourceReferenceId && workspaceId === sourceReferenceId) {
-    return true;
   }
 
   const referenceScope = buildManagedScopeIdentity(reference);
@@ -272,6 +262,7 @@ export function useMobileChatLandingSelection(props: any) {
     defaultWorkspaceId,
     selectedWorkspaceId,
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     resolveAgentTarget,
     activeRemoteDeviceId,
@@ -288,6 +279,7 @@ export function useMobileChatLandingSelection(props: any) {
     remoteAccessApiUrl,
     fetchWithRetry,
     buildAuthHeaders,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     handleAccountDeleted,
@@ -460,6 +452,7 @@ export function useMobileChatLandingSelection(props: any) {
 
   const { loadChatLandingFeed } = useMobileChatLandingFeed({
     hasSession,
+    remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
@@ -475,6 +468,7 @@ export function useMobileChatLandingSelection(props: any) {
     remoteAccessApiUrl,
     fetchWithRetry,
     buildAuthHeaders,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
     handleAccountDeleted,
@@ -657,6 +651,18 @@ export function useMobileChatLandingSelection(props: any) {
       setDefaultChatLandingBackgroundPersonalization(null);
       setChatLandingFeedTaskItems([]);
       setChatLandingUseWorkspaceTaskRailOnly(false);
+      chatLandingLastResolvedFeedKeyRef.current = null;
+      return;
+    }
+    setChatLandingPersonalization(null);
+    setChatLandingFeedTaskItems([]);
+    setChatLandingUseWorkspaceTaskRailOnly(false);
+    chatLandingLastResolvedFeedKeyRef.current = null;
+    if (
+      selectedChatLandingAglit.kind === 'reference' &&
+      workspaceAgents.length === 0 &&
+      matchesAgentId(selectedChatLandingAgentId, rootAgentId)
+    ) {
       return;
     }
     void loadChatLandingFeedStable(
@@ -666,9 +672,12 @@ export function useMobileChatLandingSelection(props: any) {
   }, [
     hasSession,
     loadChatLandingFeedStable,
+    matchesAgentId,
+    rootAgentId,
     selectedChatLandingAgentId,
     selectedChatLandingAglit.id,
     selectedChatLandingAglit.kind,
+    workspaceAgents.length,
   ]);
 
   useEffect(() => {

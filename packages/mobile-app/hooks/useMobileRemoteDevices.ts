@@ -115,8 +115,7 @@ export function useMobileRemoteDevices(props: any) {
       const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
         ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
         : [];
-      const storedDevices = await loadStoredRemoteDevices();
-      const devices = fetchedDevices.length > 0 ? fetchedDevices : storedDevices;
+      const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       setRemoteDevices(devices);
       if (fetchedDevices.length > 0) {
@@ -124,6 +123,8 @@ export function useMobileRemoteDevices(props: any) {
           LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY,
           JSON.stringify(fetchedDevices)
         ).catch(() => {});
+      } else {
+        void SecureStore.deleteItemAsync(LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY).catch(() => {});
       }
 
       const prunedSessionMap: Record<string, RemoteSessionRecord> = Object.fromEntries(
@@ -217,6 +218,13 @@ export function useMobileRemoteDevices(props: any) {
     } catch (error) {
       console.warn('[remote-access] Failed to load devices:', error);
       setRemoteDevicesError('Failed to load devices');
+      if (__DEV__) {
+        // In local dev, do not resurrect stale prod devices from SecureStore when the
+        // live device fetch fails. That makes the app look like it is targeting prod
+        // even though the current API target is local.
+        setRemoteDevices(current => current);
+        return;
+      }
       const storedDevices = await loadStoredRemoteDevices();
       setRemoteDevices(current => (current.length > 0 ? current : storedDevices));
     } finally {

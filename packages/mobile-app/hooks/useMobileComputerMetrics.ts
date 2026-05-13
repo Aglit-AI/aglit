@@ -31,6 +31,13 @@ type UseMobileComputerMetricsProps = {
   repairRemoteSessionAuth: (reason?: string) => Promise<boolean>;
 };
 
+type ComputerMetricsEndpointResponse = {
+  success?: boolean;
+  capturedAt?: string;
+  system?: ComputerMetricsSnapshot['system'];
+  aglit?: ComputerMetricsSnapshot['aglit'];
+};
+
 export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
   const {
     hasSession,
@@ -187,9 +194,23 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
       if (parsedToolSnapshot) {
         return parsedToolSnapshot;
       }
-      return null;
+      const fallbackUrl = `${remoteAccessRootUrl}/api/users/me/computer-metrics`;
+      const fallbackResponse = await remoteRequester.request(fallbackUrl, {
+        method: 'GET',
+      });
+      if (!fallbackResponse.ok) {
+        console.warn('[computer-metrics] fallback endpoint failed', {
+          status: fallbackResponse.status,
+        });
+        return null;
+      }
+      const fallbackPayload = await parseRemoteJsonResponse<ComputerMetricsEndpointResponse>(
+        fallbackResponse.clone()
+      );
+      return toSnapshot(fallbackPayload as ComputerMetricsSnapshot | ComputerMetricsToolResult);
     }, [
       activeRemoteDeviceIdRef,
+      remoteAccessRootUrl,
       parseRemoteJsonResponse,
       remoteRequester,
       remoteRuntimeClient,

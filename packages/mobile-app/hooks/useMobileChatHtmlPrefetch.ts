@@ -13,6 +13,27 @@ type CachedChatHtmlEntry = {
 
 const latestChatHtmlBySession = new Map<string, CachedChatHtmlEntry>();
 
+const collectModuleScriptDiagnostics = (html: string) => {
+  const moduleScriptSources = Array.from(
+    html.matchAll(/<script\b[^>]*type=['"]module['"][^>]*src=['"]([^'"]+)['"][^>]*>/gi),
+    match => match[1]
+  );
+  const inlineModuleImports = Array.from(
+    html.matchAll(/<script\b[^>]*type=['"]module['"][^>]*>([\s\S]*?)<\/script>/gi)
+  )
+    .flatMap(match =>
+      Array.from(
+        match[1].matchAll(/import\s+(?:[^'"]+\s+from\s+)?['"]([^'"]+)['"]/g),
+        entry => entry[1]
+      )
+    )
+    .filter(Boolean);
+  return {
+    moduleScriptSources: moduleScriptSources.slice(0, 10),
+    inlineModuleImports: inlineModuleImports.slice(0, 10),
+  };
+};
+
 export const getCachedChatHtmlBySession = (
   sessionId: string | null | undefined
 ): CachedChatHtmlEntry | null => {
@@ -194,7 +215,9 @@ export function useMobileChatHtmlPrefetch(props: any) {
           throw new Error(`Failed to fetch chat HTML: ${response.status}`);
         }
 
+        const contentType = response.headers.get('content-type');
         const html = await response.text();
+        const moduleDiagnostics = collectModuleScriptDiagnostics(html);
         const sanitized = sanitizeRemoteChatHtml(html, chatUrl);
 
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
@@ -205,6 +228,11 @@ export function useMobileChatHtmlPrefetch(props: any) {
           target: target.title,
           surface: target.surface ?? 'chat',
           sessionId: target.sessionId,
+          responseUrl: response.url,
+          contentType,
+          baseUrl: chatUrl,
+          moduleScriptSources: moduleDiagnostics.moduleScriptSources,
+          inlineModuleImports: moduleDiagnostics.inlineModuleImports,
           length: html.length,
         });
         const normalizedSessionId =

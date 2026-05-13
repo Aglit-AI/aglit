@@ -33,15 +33,22 @@ const resolveChatLandingWorkspaceLogoUri = (
   }
 
   const rawLogo = option.companyLogoUrl?.trim() || '';
-  if (/^https?:\/\//i.test(rawLogo)) {
-    return rawLogo;
+  const remoteAccessOrigin = remoteAccessApiUrl.replace(/\/remote-access\/api\/?$/i, '');
+  if (rawLogo) {
+    if (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('/')) {
+      try {
+        const resolvedLogoUrl = new URL(rawLogo, remoteAccessOrigin).toString();
+        return appendRemoteAccessDeviceId(resolvedLogoUrl, activeRemoteDeviceId);
+      } catch {
+        // Fall through to the generated workspace icon URL.
+      }
+    }
   }
 
   const trimmedRootAgentId = typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
   const iconPath = buildWorkspaceReferenceIconPath(option.id, {
     ...(trimmedRootAgentId ? { agentId: trimmedRootAgentId } : {}),
   });
-  const remoteAccessOrigin = remoteAccessApiUrl.replace(/\/remote-access\/api\/?$/i, '');
   const iconUrl = `${remoteAccessOrigin}${iconPath}`;
 
   return appendRemoteAccessDeviceId(iconUrl, activeRemoteDeviceId);
@@ -118,6 +125,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   }, [activeRemoteDeviceId, fallbackActiveDeviceName, remoteDevices]);
   const unifiedRemoteDevices = useMemo(() => {
     const byId = new Map<string, RemoteDesktopDevice>();
+    const hasLiveRemoteDevices = remoteDevices.length > 0;
 
     for (const device of remoteDevices) {
       if (device?.deviceId) {
@@ -128,14 +136,16 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       }
     }
 
-    for (const linkedDevice of fallbackLinkedDevices) {
-      if (!byId.has(linkedDevice.deviceId)) {
-        byId.set(linkedDevice.deviceId, linkedDevice);
+    if (!hasLiveRemoteDevices) {
+      for (const linkedDevice of fallbackLinkedDevices) {
+        if (!byId.has(linkedDevice.deviceId)) {
+          byId.set(linkedDevice.deviceId, linkedDevice);
+        }
       }
     }
 
     const activeId = activeRemoteDeviceId?.trim();
-    if (activeId && !byId.has(activeId)) {
+    if (activeId && !hasLiveRemoteDevices && !byId.has(activeId)) {
       byId.set(activeId, {
         deviceId: activeId,
         deviceName: activeRemoteDeviceName ?? 'Desktop',
@@ -241,6 +251,13 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       if (!option) {
         return;
       }
+      console.log('[mobile workspace picker] selecting workspace', {
+        requestedWorkspaceId: id,
+        currentWorkspaceId: selectedWorkspaceIdRef?.current ?? null,
+        nextWorkspaceId: option.id,
+        nextWorkspaceKind: option.kind,
+        nextScopeLabel: option.scopeLabel ?? null,
+      });
       hasUserSelectedWorkspaceRef.current = true;
       if (selectedWorkspaceIdRef) {
         selectedWorkspaceIdRef.current = option.id;

@@ -9,7 +9,6 @@ export function useMobileChatLandingPickerEffects(props: any) {
     hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
     selectedWorkspaceId,
-    preferredWorkspaceId,
     hasUserSelectedWorkspaceRef,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
@@ -36,28 +35,25 @@ export function useMobileChatLandingPickerEffects(props: any) {
     const hasSelectedOption = chatLandingAglitOptions.some(
       (option: any) => option.id === selectedWorkspaceId
     );
-    const preferredOption =
-      chatLandingAglitOptions.find((option: any) => option.id === preferredWorkspaceId) ?? null;
-    const shouldAdoptPreferredWorkspace =
-      Boolean(preferredOption) &&
-      preferredOption.id !== selectedWorkspaceId &&
-      !hasUserSelectedWorkspaceRef.current &&
-      (!hasSelectedOption ||
-        !selectedWorkspaceId ||
-        selectedWorkspaceId === DEFAULT_CHAT_LANDING_AGLIT_ID);
-    if (!hasSelectedOption || shouldAdoptPreferredWorkspace) {
-      hasUserSelectedWorkspaceRef.current = false;
-      setSelectedWorkspaceId(preferredWorkspaceId);
-      if (preferredOption) {
-        setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
+    if (!hasSelectedOption) {
+      const fallbackOption =
+        chatLandingAglitOptions.find(
+          (option: any) => option.id === DEFAULT_CHAT_LANDING_AGLIT_ID
+        ) ??
+        chatLandingAglitOptions[0] ??
+        null;
+      if (!fallbackOption) {
+        return;
       }
+      hasUserSelectedWorkspaceRef.current = false;
+      setSelectedWorkspaceId(fallbackOption.id);
+      setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(fallbackOption));
     }
   }, [
     buildHomeScopeValueForChatLandingAglit,
     chatLandingAglitOptions,
     hasLoadedChatLandingWorkspacePreferenceRef,
     hasUserSelectedWorkspaceRef,
-    preferredWorkspaceId,
     selectedWorkspaceId,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,

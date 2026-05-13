@@ -228,10 +228,6 @@ export function useHomeResourcesScope({
         return false;
       }
 
-      if (managedSource?.workspaceId && managedSource.workspaceId === selectedChatLandingAglit.id) {
-        return true;
-      }
-
       const taskAgentId = toTrimmedString(record.agentId);
       return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });

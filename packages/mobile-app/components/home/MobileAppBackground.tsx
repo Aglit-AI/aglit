@@ -14,8 +14,8 @@ import { WebView } from 'react-native-webview';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { MapPin, Sparkles, X } from 'lucide-react-native';
-import { MobileAppModal } from '../common/MobileAppModal';
 
+import { MobileAppModal } from '../common/MobileAppModal';
 import {
   type MobileHomePersonalizationSourceDescriptor,
   MobileHomeSourceInline,
@@ -41,6 +41,7 @@ type MobileAppBackgroundProps = {
   backgroundMediaType?: 'image' | 'video' | null;
   backgroundVideoUri?: string | null;
   backgroundLoading?: boolean;
+  themeGradientColors?: readonly [string, string, string] | null;
   activeBackgroundDetails?: ActiveBackgroundDetails | null;
   windowWidth: number;
   windowHeight: number;
@@ -88,6 +89,7 @@ export function MobileAppBackground({
   backgroundKey,
   backgroundMediaType,
   backgroundVideoUri,
+  themeGradientColors,
   activeBackgroundDetails,
   windowWidth,
   windowHeight,
@@ -117,6 +119,35 @@ export function MobileAppBackground({
   );
   const mediaUri = backgroundMediaType === 'video' ? backgroundVideoUri : backgroundImageUri;
   const mediaBaseUrl = useMemo(() => buildMediaBaseUrl(mediaUri), [mediaUri]);
+  const fallbackGradientColors = useMemo<[string, string, string]>(() => {
+    if (themeGradientColors && themeGradientColors.length === 3) {
+      return [
+        themeGradientColors[0] ?? '#0f172a',
+        themeGradientColors[1] ?? themeGradientColors[0] ?? '#111827',
+        themeGradientColors[2] ?? themeGradientColors[1] ?? '#020617',
+      ];
+    }
+    return ['#0f172a', '#111827', '#020617'];
+  }, [themeGradientColors]);
+  const leftGlowColor = fallbackGradientColors[0] ?? '#38bdf8';
+  const rightGlowColor = fallbackGradientColors[2] ?? fallbackGradientColors[1] ?? '#2563eb';
+  useEffect(() => {
+    console.log('[mobile background] resolved theme fallback', {
+      hasSession,
+      backgroundKey: backgroundKey ?? null,
+      backgroundMediaType: backgroundMediaType ?? null,
+      hasBackgroundSource: Boolean(backgroundSource),
+      themeGradientColors: themeGradientColors ?? null,
+      fallbackGradientColors,
+    });
+  }, [
+    backgroundKey,
+    backgroundMediaType,
+    backgroundSource,
+    fallbackGradientColors,
+    hasSession,
+    themeGradientColors,
+  ]);
   const motionBackgroundHtml = useMemo(() => {
     const isVideo = backgroundMediaType === 'video' && Boolean(backgroundVideoUri);
     const isImage = backgroundMediaType !== 'video' && Boolean(backgroundImageUri);
@@ -561,7 +592,13 @@ export function MobileAppBackground({
 
   return (
     <>
-      <View style={styles.gradientBackground} />
+      <LinearGradient
+        colors={fallbackGradientColors}
+        locations={[0, 0.48, 1]}
+        start={{ x: 0.08, y: 0 }}
+        end={{ x: 0.92, y: 1 }}
+        style={styles.gradientBackground}
+      />
 
       {hasSession && (backgroundSource || motionBackgroundHtml) ? (
         <View pointerEvents="none" style={styles.personalizedBackgroundLayer}>
@@ -611,12 +648,12 @@ export function MobileAppBackground({
         <Svg width={windowWidth} height={windowHeight} style={StyleSheet.absoluteFill}>
           <Defs>
             <RadialGradient id="mobileCosmosGlowLeft" cx="14%" cy="12%" rx="58%" ry="46%">
-              <Stop offset="0%" stopColor="#38bdf8" stopOpacity="0.14" />
-              <Stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+              <Stop offset="0%" stopColor={leftGlowColor} stopOpacity="0.2" />
+              <Stop offset="100%" stopColor={leftGlowColor} stopOpacity="0" />
             </RadialGradient>
             <RadialGradient id="mobileCosmosGlowRight" cx="86%" cy="86%" rx="56%" ry="48%">
-              <Stop offset="0%" stopColor="#2563eb" stopOpacity="0.16" />
-              <Stop offset="100%" stopColor="#2563eb" stopOpacity="0" />
+              <Stop offset="0%" stopColor={rightGlowColor} stopOpacity="0.22" />
+              <Stop offset="100%" stopColor={rightGlowColor} stopOpacity="0" />
             </RadialGradient>
           </Defs>
           <Rect width={windowWidth} height={windowHeight} fill="url(#mobileCosmosGlowLeft)" />

@@ -5,6 +5,7 @@ import type { MobileAnalyticsParams } from '../../analytics';
 import type { MobileHomeWidgetItem } from '../../components/home/MobileHomeWidgetsSection';
 import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
 import { useMobileHomeRefreshStore } from '../../stores/mobile-home-refresh-store';
+import { useMobileRemoteAuthStore } from '../../stores/mobile-remote-auth-store';
 import type {
   ActiveChatTarget,
   AgentSummary,
@@ -76,6 +77,16 @@ export function useHomePageLifecycle({
   setChatsLoading,
   logAppEvent,
 }: UseHomePageLifecycleProps): void {
+  const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
+    state => state.remoteAuthBootstrapReady
+  );
+  const storeHasActiveRemoteSessionContext = useMobileRemoteAuthStore(
+    state => state.hasActiveRemoteSessionContext
+  );
+  const effectiveRemoteAuthBootstrapReady =
+    storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
+  const effectiveHasActiveRemoteSessionContext =
+    storeHasActiveRemoteSessionContext || hasActiveRemoteSessionContext;
   const refreshingRef = useRef(false);
   const prevActiveChatRef = useRef(activeChat);
   const lastHomeBootstrapKeyRef = useRef<string | null>(null);
@@ -118,7 +129,7 @@ export function useHomePageLifecycle({
       return;
     }
 
-    if (isRestoringSession || !remoteAuthBootstrapReady) {
+    if (isRestoringSession || !effectiveRemoteAuthBootstrapReady) {
       lastHomeBootstrapKeyRef.current = null;
       return;
     }
@@ -129,7 +140,7 @@ export function useHomePageLifecycle({
     }
 
     const bootstrapKey = resolvedActiveDeviceId
-      ? `${resolvedActiveDeviceId}:${hasActiveRemoteSessionContext ? 'ready' : 'pending'}`
+      ? `${resolvedActiveDeviceId}:${effectiveHasActiveRemoteSessionContext ? 'ready' : 'pending'}`
       : 'no-device';
     if (lastHomeBootstrapKeyRef.current === bootstrapKey) {
       return;
@@ -143,7 +154,7 @@ export function useHomePageLifecycle({
       loadHomeReferences: runLoadHomeReferences,
       loadHomeWidgets: runLoadHomeWidgets,
     } = homeResourceLoadersRef.current;
-    if (resolvedActiveDeviceId && !hasActiveRemoteSessionContext) {
+    if (resolvedActiveDeviceId && !effectiveHasActiveRemoteSessionContext) {
       void runLoadHomeReferences();
       return;
     }
@@ -160,9 +171,9 @@ export function useHomePageLifecycle({
     chatFetchLimitDefault,
     clearRefreshState,
     hasSession,
-    hasActiveRemoteSessionContext,
+    effectiveHasActiveRemoteSessionContext,
     isRestoringSession,
-    remoteAuthBootstrapReady,
+    effectiveRemoteAuthBootstrapReady,
     resetChatPage,
     setAgents,
     setAgentsPage,
@@ -186,7 +197,12 @@ export function useHomePageLifecycle({
   }, [activeChat, clearRefreshState, setAgentsLoading, setChatsLoading, setIsRestoringSession]);
 
   const handlePullToRefresh = useCallback(async () => {
-    if (!hasSession || isRestoringSession || !remoteAuthBootstrapReady || refreshingRef.current) {
+    if (
+      !hasSession ||
+      isRestoringSession ||
+      !effectiveRemoteAuthBootstrapReady ||
+      refreshingRef.current
+    ) {
       return;
     }
     if (showAnywhereAccessDialog) {
@@ -229,7 +245,7 @@ export function useHomePageLifecycle({
     chatFetchLimit,
     hasSession,
     isRestoringSession,
-    remoteAuthBootstrapReady,
+    effectiveRemoteAuthBootstrapReady,
     loadAgents,
     loadChats,
     loadHomeReferences,

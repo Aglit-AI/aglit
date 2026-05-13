@@ -3,9 +3,16 @@ import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 export function useMobileAgentsAndChats(props: any) {
+  const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
+    state => state.remoteAuthBootstrapReady
+  );
+  const storeHasActiveRemoteSessionContext = useMobileRemoteAuthStore(
+    state => state.hasActiveRemoteSessionContext
+  );
   const {
     hasSession,
     remoteAuthBootstrapReady,
@@ -60,10 +67,12 @@ export function useMobileAgentsAndChats(props: any) {
     desktopUnreachable,
     deviceSetupRequired,
     hasOpenChatTarget,
-    selectedWorkspaceIdRef,
-    selectedWorkspaceId,
     defaultWorkspaceId,
   } = props;
+  const effectiveRemoteAuthBootstrapReady =
+    storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
+  const effectiveHasActiveRemoteSessionContext =
+    storeHasActiveRemoteSessionContext || hasActiveRemoteSessionContext;
   const remoteAccessRootUrl = useMemo(
     () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
     [remoteAccessApiUrl]
@@ -75,9 +84,6 @@ export function useMobileAgentsAndChats(props: any) {
         context: 'remote',
       }),
     [remoteAccessRootUrl]
-  );
-  const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
-    state => state.selectedWorkspaceId
   );
   const buildRemoteRuntimeUrl = useCallback(
     (
@@ -97,24 +103,16 @@ export function useMobileAgentsAndChats(props: any) {
   const resolveAgentListWorkspaceId = useCallback(() => {
     const reservedDefaultId =
       typeof defaultWorkspaceId === 'string' ? defaultWorkspaceId.trim() : '';
-    const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId;
-    const candidates = [
-      currentSelection,
-      typeof selectedWorkspaceIdRef?.current === 'string' ? selectedWorkspaceIdRef.current : '',
-      selectedRemoteWorkspaceId,
-      typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : '',
-    ];
-    const resolvedWorkspaceId =
-      candidates
-        .map(value => value.trim())
-        .find(
-          value =>
-            value.length > 0 &&
-            value !== reservedDefaultId &&
-            value !== DEFAULT_CHAT_LANDING_AGLIT_ID
-        ) ?? '';
-    return resolvedWorkspaceId || 'personal';
-  }, [defaultWorkspaceId, selectedWorkspaceId, selectedWorkspaceIdRef, selectedRemoteWorkspaceId]);
+    const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId.trim();
+    if (
+      currentSelection.length === 0 ||
+      currentSelection === reservedDefaultId ||
+      currentSelection === DEFAULT_CHAT_LANDING_AGLIT_ID
+    ) {
+      return null;
+    }
+    return currentSelection;
+  }, [defaultWorkspaceId]);
   const remoteRequester = useMemo(
     () =>
       createMobileRemoteRuntimeRequester({
@@ -134,7 +132,7 @@ export function useMobileAgentsAndChats(props: any) {
   );
 
   const loadAgents = useCallback(async () => {
-    if (!hasSession || !remoteAuthBootstrapReady) {
+    if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
       setAgentsPage(0);
       setAgents([]);
       setAgentsLoading(false);
@@ -143,7 +141,7 @@ export function useMobileAgentsAndChats(props: any) {
     if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
       return;
     }
-    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+    if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
       setAgentsLoading(false);
       return;
     }
@@ -153,6 +151,20 @@ export function useMobileAgentsAndChats(props: any) {
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride: string) => {
         const workspaceId = resolveAgentListWorkspaceId();
+        if (!workspaceId) {
+          if (__DEV__) {
+            console.log('[loadAgents] skipping agents list: no scoped workspace selected yet', {
+              activeDeviceId: activeRemoteDeviceIdRef.current,
+              deviceId: deviceIdOverride,
+            });
+          }
+          return new Response(JSON.stringify({ success: true, agents: [], totalCount: 0 }), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          });
+        }
         const agentsUrl = buildRemoteRuntimeUrlFromInput(
           RuntimeApiEndpoint.LIST_AGENTS,
           { workspaceId },
@@ -405,7 +417,7 @@ export function useMobileAgentsAndChats(props: any) {
 
   const loadChats = useCallback(
     async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
-      if (!hasSession || !remoteAuthBootstrapReady) {
+      if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
         setChats([]);
         setTotalChatCount(0);
         setChatFetchLimit(chatFetchLimitDefault);
@@ -429,7 +441,7 @@ export function useMobileAgentsAndChats(props: any) {
       if (chatFetchInFlightRef.current) {
         return;
       }
-      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
         setChatsLoading(false);
         setIsLoadingMoreChats(false);
         chatFetchInFlightRef.current = false;
@@ -854,8 +866,8 @@ export function useMobileAgentsAndChats(props: any) {
       getRemoteSessionErrorReason,
       handleAccountDeleted,
       hasSession,
-      remoteAuthBootstrapReady,
-      hasActiveRemoteSessionContext,
+      effectiveRemoteAuthBootstrapReady,
+      effectiveHasActiveRemoteSessionContext,
       hasOpenChatTarget,
       hasStoredRemoteSessionForDevice,
       buildRemoteRuntimeUrl,

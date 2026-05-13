@@ -18,6 +18,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
     logAppEvent,
     hasSession,
     isRestoringSession,
+    remoteAuthBootstrapReady,
     selectedMainSection,
     remoteDevicesLoading,
     remoteDevicesCount,
@@ -236,12 +237,14 @@ export function useAnywhereAccessDialogEntry(props: any) {
     Boolean(encryptionKeysRef.current) &&
     Boolean(derivedAesKeyRef.current);
   const needsRemoteAuthRepair =
+    remoteAuthBootstrapReady &&
     hasSession &&
     !isRestoringSession &&
     hasKnownRemoteDeviceContext &&
     !hasCompleteRemoteAuthState &&
     selectedMainSection === 'chat';
   const shouldAutoOpenNoDevicesSetup =
+    remoteAuthBootstrapReady &&
     hasSession &&
     !isRestoringSession &&
     !remoteDevicesLoading &&

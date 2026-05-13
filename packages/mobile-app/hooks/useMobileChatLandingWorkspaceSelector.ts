@@ -1,10 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import type {
-  AgentSummary,
-  CompanyRoleRecord,
-  HomeTrackedReference,
-  MobileManagedSource,
-} from '../types/mobileApp';
+import type { AgentSummary, HomeTrackedReference, MobileManagedSource } from '../types/mobileApp';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
 const DEFAULT_WORKSPACE_LABEL = 'Personal workspace';
@@ -232,7 +227,6 @@ const parseManagedSourceUrl = (value: unknown): MobileManagedSource | null => {
       return toTrimmedString(raw ?? undefined);
     };
     return {
-      workspaceId: read('workspaceId'),
       slug: read('slug'),
       companyId: read('companyId'),
       organizationId: read('organizationId'),
@@ -279,8 +273,6 @@ const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSour
     undefined;
 
   if (
-    !readManagedString(managedSource, 'workspaceId') &&
-    !parsedSourceUrl?.workspaceId &&
     !slug &&
     !readManagedString(managedSource, 'companyId') &&
     !parsedSourceUrl?.companyId &&
@@ -293,7 +285,6 @@ const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSour
   }
 
   return {
-    workspaceId: readManagedString(managedSource, 'workspaceId') || parsedSourceUrl?.workspaceId,
     slug,
     companyId: readManagedString(managedSource, 'companyId') || parsedSourceUrl?.companyId,
     organizationId:
@@ -308,12 +299,6 @@ const referenceMatchesManagedSource = (
 ): boolean => {
   if (!source) {
     return false;
-  }
-
-  const workspaceId = (reference.id ?? '').trim().toLowerCase();
-  const sourceReferenceId = (source.workspaceId ?? '').trim().toLowerCase();
-  if (workspaceId && sourceReferenceId && workspaceId === sourceReferenceId) {
-    return true;
   }
 
   const referenceScope = buildManagedScopeIdentity(reference);
@@ -335,31 +320,6 @@ const matchesAgentId = (agentId: string, candidateId: string): boolean => {
   return parseCompositeAgentId(normalizedCandidateId).agentId === normalizedAgentId;
 };
 
-const matchesAccessibleCompanyRole = (
-  reference: HomeTrackedReference,
-  role: CompanyRoleRecord
-): boolean => {
-  const scopeType = firstLocalNonEmptyString(role.scopeType);
-  if (scopeType === 'team') {
-    return (
-      Boolean(role.teamId && reference.teamId) &&
-      toComparisonToken(role.teamId) === toComparisonToken(reference.teamId)
-    );
-  }
-
-  if (scopeType === 'organization') {
-    return (
-      Boolean(role.organizationId && reference.organizationId) &&
-      toComparisonToken(role.organizationId) === toComparisonToken(reference.organizationId)
-    );
-  }
-
-  return (
-    Boolean(role.companyId && reference.companyId) &&
-    toComparisonToken(role.companyId) === toComparisonToken(reference.companyId)
-  );
-};
-
 export function useMobileChatLandingWorkspaceSelector(props: any) {
   const {
     agents,
@@ -374,74 +334,14 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
   } = props;
   const lastValidVisibleHomeReferencesRef = useRef<HomeTrackedReference[]>([]);
   const visibleHomeReferences = useMemo(() => {
-    const shouldApplyManagedWorkspaceFiltering =
-      activeRemoteDeviceShared && accessibleCompanyRoles.length > 0;
-    const managedReferences = shouldApplyManagedWorkspaceFiltering
-      ? availableHomeReferences.filter((reference: HomeTrackedReference) =>
-          Boolean(
-            firstLocalNonEmptyString(
-              reference.scopeType,
-              reference.scopeId,
-              reference.companyId,
-              reference.organizationId,
-              reference.teamId
-            )
-          )
-        )
-      : availableHomeReferences;
-
-    if (!shouldApplyManagedWorkspaceFiltering) {
-      return managedReferences;
-    }
-
-    if (accessibleCompanyRoles.length === 0) {
-      return managedReferences;
-    }
-
-    const matchingReferences = managedReferences.filter((reference: HomeTrackedReference) =>
-      Boolean(
-        accessibleCompanyRoles.some((role: CompanyRoleRecord) =>
-          matchesAccessibleCompanyRole(reference, role)
-        )
-      )
-    );
-
-    console.log('[mobile workspace filter]', {
-      activeRemoteDeviceShared,
-      roleCount: accessibleCompanyRoles.length,
-      managedReferenceCount: managedReferences.length,
-      matchingReferenceCount: matchingReferences.length,
-      sampleManagedScopes: managedReferences.slice(0, 5).map((reference: HomeTrackedReference) => ({
-        id: reference.id,
-        companyId: reference.companyId ?? null,
-        organizationId: reference.organizationId ?? null,
-        teamId: reference.teamId ?? null,
-        scopeType: reference.scopeType ?? null,
-        scopeId: reference.scopeId ?? null,
-      })),
-      sampleRoles: accessibleCompanyRoles.slice(0, 5).map((role: CompanyRoleRecord) => ({
-        companyId: role.companyId ?? null,
-        organizationId: role.organizationId ?? null,
-        teamId: role.teamId ?? null,
-        scopeType: role.scopeType ?? null,
-        scopeId: role.scopeId ?? null,
-        role: role.role ?? null,
-      })),
-    });
-
-    return matchingReferences.length > 0 ? matchingReferences : managedReferences;
-  }, [accessibleCompanyRoles, activeRemoteDeviceShared, availableHomeReferences]);
+    return availableHomeReferences;
+  }, [availableHomeReferences]);
   const stableVisibleHomeReferences = useMemo(() => {
-    const shouldApplyManagedWorkspaceFiltering =
-      activeRemoteDeviceShared && accessibleCompanyRoles.length > 0;
-    if (!shouldApplyManagedWorkspaceFiltering) {
-      return visibleHomeReferences;
-    }
     if (visibleHomeReferences.length > 0) {
       return visibleHomeReferences;
     }
     return lastValidVisibleHomeReferencesRef.current;
-  }, [accessibleCompanyRoles.length, activeRemoteDeviceShared, visibleHomeReferences]);
+  }, [visibleHomeReferences]);
   useEffect(() => {
     if (visibleHomeReferences.length > 0) {
       lastValidVisibleHomeReferencesRef.current = visibleHomeReferences;
@@ -647,10 +547,37 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     }
     console.log('[mobile workspace selector]', {
       referenceCount: availableHomeReferences.length,
+      visibleRawCount: visibleHomeReferences.length,
       visibleReferenceCount: stableVisibleHomeReferences.length,
       optionCount: chatLandingAglitOptions.length,
       selectedWorkspaceId,
       preferredWorkspaceId,
+      activeRemoteDeviceShared,
+      accessibleRoleCount: accessibleCompanyRoles.length,
+      references: availableHomeReferences
+        .slice(0, 10)
+        .map((reference: (typeof availableHomeReferences)[number]) => ({
+          id: reference.id,
+          slug: reference.slug ?? null,
+          displayName: reference.displayName ?? null,
+          scopeType: reference.scopeType ?? null,
+          scopeId: reference.scopeId ?? null,
+          companyId: reference.companyId ?? null,
+          organizationId: reference.organizationId ?? null,
+          teamId: reference.teamId ?? null,
+        })),
+      visibleReferences: stableVisibleHomeReferences
+        .slice(0, 10)
+        .map((reference: (typeof stableVisibleHomeReferences)[number]) => ({
+          id: reference.id,
+          slug: reference.slug ?? null,
+          displayName: reference.displayName ?? null,
+          scopeType: reference.scopeType ?? null,
+          scopeId: reference.scopeId ?? null,
+          companyId: reference.companyId ?? null,
+          organizationId: reference.organizationId ?? null,
+          teamId: reference.teamId ?? null,
+        })),
       optionIds: chatLandingAglitOptions.map(option => ({
         id: option.id,
         kind: option.kind,
@@ -660,9 +587,13 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     });
   }, [
     availableHomeReferences.length,
+    accessibleCompanyRoles.length,
+    activeRemoteDeviceShared,
     chatLandingAglitOptions,
     preferredWorkspaceId,
     selectedWorkspaceId,
+    stableVisibleHomeReferences,
+    visibleHomeReferences.length,
     stableVisibleHomeReferences.length,
   ]);
 

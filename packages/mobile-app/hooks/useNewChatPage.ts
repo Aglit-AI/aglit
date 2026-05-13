@@ -277,7 +277,6 @@ export function useNewChatPage(props: Record<string, unknown>) {
     props.hasLoadedChatLandingWorkspacePreferenceRef as { current: boolean };
   const chatLandingAglitOptions = (props.chatLandingAglitOptions as unknown[]) ?? [];
   const selectedWorkspaceId = (props.selectedWorkspaceId as string) ?? '';
-  const preferredWorkspaceId = (props.preferredWorkspaceId as string | null) ?? null;
   const hasUserSelectedWorkspaceRef = props.hasUserSelectedWorkspaceRef as {
     current: boolean;
   };
@@ -320,9 +319,13 @@ export function useNewChatPage(props: Record<string, unknown>) {
 
   const chatLandingTaskItems = useMemo(() => {
     const itemsById = new Map<string, Record<string, unknown>>();
+    const restrictToWorkspaceFeed = selectedChatLandingAglit.kind === 'reference';
 
     for (const task of chatLandingFeedTaskItems) {
       const matchedTask = chatLandingSortedTasks.find(candidate => candidate.id === task.id);
+      if (restrictToWorkspaceFeed && !matchedTask) {
+        continue;
+      }
       const matchedTaskRecord = matchedTask ? (matchedTask as Record<string, unknown>) : null;
       const matchedPreview = matchedTaskRecord ? extractTaskPreviewMetadata(matchedTaskRecord) : {};
       const previewImageUrl = firstNonEmptyString(
@@ -379,7 +382,36 @@ export function useNewChatPage(props: Record<string, unknown>) {
       });
     }
 
-    return Array.from(itemsById.values());
+    const nextItems = Array.from(itemsById.values());
+    if (__DEV__) {
+      console.log('[mobile new chat page] task rail', {
+        workspaceId:
+          typeof selectedChatLandingAglit.id === 'string' ? selectedChatLandingAglit.id : null,
+        workspaceKind:
+          typeof selectedChatLandingAglit.kind === 'string' ? selectedChatLandingAglit.kind : null,
+        restrictToWorkspaceFeed,
+        feedTaskCount: chatLandingFeedTaskItems.length,
+        sortedTaskCount: chatLandingSortedTasks.length,
+        renderedTaskCount: nextItems.length,
+        sampleRenderedTasks: nextItems.slice(0, 5).map(item => ({
+          id: typeof item.id === 'string' ? item.id : null,
+          title: typeof item.title === 'string' ? item.title : null,
+          imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : null,
+        })),
+        brandingBackgroundPath:
+          typeof (selectedChatLandingAglit.websiteBranding as Record<string, unknown> | undefined)
+            ?.background === 'object' && selectedChatLandingAglit.websiteBranding
+            ? normalizeWorkspaceBrandingAssetPath(
+                ((
+                  (selectedChatLandingAglit.websiteBranding as Record<string, unknown>)
+                    ?.background as Record<string, unknown> | undefined
+                )?.path ?? null) as unknown
+              )
+            : null,
+      });
+    }
+
+    return nextItems;
   }, [
     chatLandingFeedTaskItems,
     chatLandingSortedTasks,
@@ -604,7 +636,6 @@ export function useNewChatPage(props: Record<string, unknown>) {
     hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
     selectedWorkspaceId,
-    preferredWorkspaceId,
     hasUserSelectedWorkspaceRef,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,

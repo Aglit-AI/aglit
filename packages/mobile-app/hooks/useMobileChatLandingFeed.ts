@@ -9,6 +9,7 @@ import type { HomePersonalization } from '@aglit-ai/types';
 import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 
 type CachedChatLandingFeed = {
   personalization: HomePersonalization | null;
@@ -99,6 +100,12 @@ const parseHomePersonalizationText = (text: string): HomePersonalization | null 
 };
 
 export function useMobileChatLandingFeed(props: any) {
+  const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
+    state => state.remoteAuthBootstrapReady
+  );
+  const storeHasActiveRemoteSessionContext = useMobileRemoteAuthStore(
+    state => state.hasActiveRemoteSessionContext
+  );
   const {
     hasSession,
     remoteAuthBootstrapReady,
@@ -125,6 +132,10 @@ export function useMobileChatLandingFeed(props: any) {
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
   } = props;
+  const effectiveRemoteAuthBootstrapReady =
+    storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
+  const effectiveHasActiveRemoteSessionContext =
+    storeHasActiveRemoteSessionContext || hasActiveRemoteSessionContext;
 
   const remoteRuntimeBaseUrl = useMemo(() => {
     try {
@@ -171,18 +182,33 @@ export function useMobileChatLandingFeed(props: any) {
         ? DEFAULT_HOME_PERSONALIZATION_WORKSPACE_ID
         : normalizedReferenceId;
       const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultWorkspaceId}`;
+      console.log('[mobile chat landing feed] request:start', {
+        requestId,
+        agentId: normalizedAgentId || null,
+        workspaceId: normalizedReferenceId || defaultWorkspaceId,
+        selectedWorkspaceId: selectedWorkspaceIdRef.current ?? null,
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current ?? null,
+        hasSession,
+        effectiveRemoteAuthBootstrapReady,
+        effectiveHasActiveRemoteSessionContext,
+      });
       const applyCachedFeed = (): boolean => {
         const cachedFeed = chatLandingFeedCache.get(requestFeedKey);
         if (!cachedFeed) {
           return false;
         }
+        console.log('[mobile chat landing feed] request:cache-hit', {
+          requestId,
+          workspaceId: normalizedReferenceId || defaultWorkspaceId,
+          agentId: normalizedAgentId || null,
+        });
         chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
         setChatLandingPersonalization(cachedFeed.personalization);
         setChatLandingFeedTaskItems(cachedFeed.taskItems as any[]);
         setChatLandingUseWorkspaceTaskRailOnly(cachedFeed.useWorkspaceTaskRailOnly);
         return true;
       };
-      if (!hasSession || !remoteAuthBootstrapReady || !normalizedAgentId) {
+      if (!hasSession || !effectiveRemoteAuthBootstrapReady || !normalizedAgentId) {
         setChatLandingPersonalization(null);
         setChatLandingFeedTaskItems([]);
         setChatLandingUseWorkspaceTaskRailOnly(false);
@@ -196,7 +222,7 @@ export function useMobileChatLandingFeed(props: any) {
         }
         return;
       }
-      if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
         if (applyCachedFeed()) {
           return;
         }
@@ -259,6 +285,12 @@ export function useMobileChatLandingFeed(props: any) {
             taskItems: [],
             useWorkspaceTaskRailOnly: false,
           });
+          console.log('[mobile chat landing feed] request:success-default', {
+            requestId,
+            workspaceId: normalizedReferenceId || defaultWorkspaceId,
+            agentId: normalizedAgentId || null,
+            hasPersonalization: Boolean(personalization),
+          });
           chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
           setChatLandingPersonalization(personalization);
           setChatLandingFeedTaskItems([]);
@@ -318,12 +350,36 @@ export function useMobileChatLandingFeed(props: any) {
           taskItems: nextTaskItems,
           useWorkspaceTaskRailOnly: nextUseWorkspaceTaskRailOnly,
         });
+        console.log('[mobile chat landing feed] request:success', {
+          requestId,
+          workspaceId: normalizedReferenceId || defaultWorkspaceId,
+          agentId: normalizedAgentId || null,
+          taskItemCount: nextTaskItems.length,
+          useWorkspaceTaskRailOnly: nextUseWorkspaceTaskRailOnly,
+          hasPersonalization: Boolean(mergedPersonalization),
+          sampleTaskItems: nextTaskItems.slice(0, 5).map((task: any) => ({
+            id: typeof task?.id === 'string' ? task.id : null,
+            title: typeof task?.title === 'string' ? task.title : null,
+            imageUrl: typeof task?.imageUrl === 'string' ? task.imageUrl : null,
+            thumbUrl: typeof task?.thumbUrl === 'string' ? task.thumbUrl : null,
+          })),
+          hasBackgrounds:
+            Array.isArray((mergedPersonalization as any)?.backgrounds) &&
+            (mergedPersonalization as any).backgrounds.length > 0,
+        });
         chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
         setChatLandingPersonalization(mergedPersonalization);
         setChatLandingFeedTaskItems(nextTaskItems);
         setChatLandingUseWorkspaceTaskRailOnly(nextUseWorkspaceTaskRailOnly);
       } catch (error) {
         console.warn('Failed to load chat landing feed', error);
+        console.log('[mobile chat landing feed] request:error', {
+          requestId,
+          workspaceId: normalizedReferenceId || defaultWorkspaceId,
+          agentId: normalizedAgentId || null,
+          selectedWorkspaceId: selectedWorkspaceIdRef.current ?? null,
+          message: error instanceof Error ? error.message : String(error ?? ''),
+        });
         const reason = getRemoteSessionErrorReason(error);
         const needsKeyReset =
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
@@ -354,8 +410,8 @@ export function useMobileChatLandingFeed(props: any) {
       decryptResponseData,
       defaultWorkspaceId,
       hasSession,
-      remoteAuthBootstrapReady,
-      hasActiveRemoteSessionContext,
+      effectiveRemoteAuthBootstrapReady,
+      effectiveHasActiveRemoteSessionContext,
       homePersonalizationSessionId,
       isEncryptionKeyMismatchError,
       parseRemoteJsonResponse,

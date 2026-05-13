@@ -10,6 +10,7 @@ import {
   TWO_FACTOR_REQUEST_TIMEOUT_MS,
 } from '../config/mobileRuntimeConfig';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
 const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
@@ -169,6 +170,20 @@ export function useAnywhereAccessVerification(props: any) {
   const isTwoFactorLoading = useAnywhereAccessStore(state => state.isTwoFactorLoading);
   const setIsTwoFactorLoading = useAnywhereAccessStore(state => state.setIsTwoFactorLoading);
   const setIsTwoFactorVerifying = useAnywhereAccessStore(state => state.setIsTwoFactorVerifying);
+  const setMobileRemoteAuthDialogVisible = useMobileRemoteAuthStore(
+    state => state.setShowAnywhereAccessDialog
+  );
+  const setMobileRemoteAuthChallenge = useMobileRemoteAuthStore(
+    state => state.setTwoFactorChallenge
+  );
+  const setMobileRemoteAuthError = useMobileRemoteAuthStore(state => state.setTwoFactorError);
+  const setMobileRemoteAuthLoading = useMobileRemoteAuthStore(state => state.setIsTwoFactorLoading);
+  const setMobileRemoteAuthVerifying = useMobileRemoteAuthStore(
+    state => state.setIsTwoFactorVerifying
+  );
+  const setMobileRemoteAuthSessionContext = useMobileRemoteAuthStore(
+    state => state.setHasActiveRemoteSessionContext
+  );
   const {
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
@@ -1103,6 +1118,22 @@ export function useAnywhereAccessVerification(props: any) {
             hasLinkedTargetSession,
             forceNewChallenge: forceNewChallengeRef.current,
           });
+          if (hasLinkedTargetSession && targetDeviceId) {
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            handleAnywhereAccessComplete(
+              'request-challenge:connect-flow reused linked session after auth-only response'
+            );
+            return;
+          }
+
+          if (hasReusableActiveSession) {
+            handleAnywhereAccessComplete(
+              'request-challenge:connect-flow reused active session after auth-only response'
+            );
+            return;
+          }
+
           if (
             await bootstrapRemoteSessionKeys(
               targetDeviceId ?? null,
@@ -1754,5 +1785,27 @@ export function useAnywhereAccessVerification(props: any) {
     requestTwoFactorChallenge,
     showAnywhereAccessDialog,
     twoFactorChallenge,
+  ]);
+
+  useEffect(() => {
+    setMobileRemoteAuthDialogVisible(showAnywhereAccessDialog);
+    setMobileRemoteAuthChallenge(twoFactorChallenge);
+    setMobileRemoteAuthError(twoFactorError);
+    setMobileRemoteAuthLoading(isTwoFactorLoading);
+    setMobileRemoteAuthVerifying(useAnywhereAccessStore.getState().isTwoFactorVerifying);
+    if (showAnywhereAccessDialog) {
+      setMobileRemoteAuthSessionContext(false);
+    }
+  }, [
+    isTwoFactorLoading,
+    setMobileRemoteAuthChallenge,
+    setMobileRemoteAuthDialogVisible,
+    setMobileRemoteAuthError,
+    setMobileRemoteAuthLoading,
+    setMobileRemoteAuthSessionContext,
+    setMobileRemoteAuthVerifying,
+    showAnywhereAccessDialog,
+    twoFactorChallenge,
+    twoFactorError,
   ]);
 }

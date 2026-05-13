@@ -159,8 +159,8 @@ import { useMobileProviderSettings } from './hooks/useMobileProviderSettings';
 import { useMobileRemoteAuthTransport } from './hooks/useMobileRemoteAuthTransport';
 import { useMobileRemoteDevicePickerHandlers } from './hooks/useMobileRemoteDevicePickerHandlers';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
-import { useMobileRemoteSurfaceOverlayState } from './hooks/useMobileRemoteSurfaceOverlayState';
 import { useMobileRemoteSessionDeviceActions } from './hooks/useMobileRemoteSessionDeviceActions';
+import { useMobileRemoteSurfaceOverlayState } from './hooks/useMobileRemoteSurfaceOverlayState';
 import { useMobileToolExecutors } from './hooks/useMobileToolExecutors';
 import { useMobileWebViewRecovery } from './hooks/useMobileWebViewRecovery';
 import { useMobileWorkspaceAndDevicePicker } from './hooks/useMobileWorkspaceAndDevicePicker';
@@ -218,6 +218,7 @@ import { useMobileHomeRefreshStore } from './stores/mobile-home-refresh-store';
 import { useMobileInfoWebDialogStore } from './stores/mobile-info-web-dialog-store';
 import { useMobileMainSectionStore } from './stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from './stores/mobile-nav-drawer-store';
+import { useMobileRemoteAuthStore } from './stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-store';
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type {
@@ -233,6 +234,9 @@ import type {
 } from './types/mobileApp';
 
 configureMobileNotificationSetup();
+
+const accessibleCompanyRolesCacheByUser = new Map<string, CompanyRoleRecord[]>();
+const accessibleCompanyRolesRequestByUser = new Map<string, Promise<CompanyRoleRecord[]>>();
 
 function AppContent(): React.JSX.Element {
   const { t } = useTypedTranslation();
@@ -387,10 +391,22 @@ function AppContent(): React.JSX.Element {
   const [warmingChatTarget, setWarmingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [mountedChatTarget, setMountedChatTarget] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
-  const [activeRemoteSurface, setActiveRemoteSurface] =
-    useState<ActiveRemoteSurfaceTarget | null>(null);
+  const [activeRemoteSurface, setActiveRemoteSurface] = useState<ActiveRemoteSurfaceTarget | null>(
+    null
+  );
   const [remoteSurfaceReady, setRemoteSurfaceReady] = useState(false);
-  const [remoteAuthBootstrapReady, setRemoteAuthBootstrapReady] = useState(false);
+  const remoteAuthBootstrapReady = useMobileRemoteAuthStore(
+    state => state.remoteAuthBootstrapReady
+  );
+  const setRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
+    state => state.setRemoteAuthBootstrapReady
+  );
+  const hasActiveRemoteSessionContext = useMobileRemoteAuthStore(
+    state => state.hasActiveRemoteSessionContext
+  );
+  const setHasActiveRemoteSessionContext = useMobileRemoteAuthStore(
+    state => state.setHasActiveRemoteSessionContext
+  );
   const [appLifecycleState, setAppLifecycleState] = useState(AppState.currentState);
   const [loadedChatTargetKey, setLoadedChatTargetKey] = useState<string | null>(null);
   const [chatLandingDraft, setChatLandingDraft] = useState('');
@@ -825,7 +841,7 @@ function AppContent(): React.JSX.Element {
       device => device.deviceId === activeDeviceId && device.shared === true
     );
   }, [activeRemoteDeviceId, remoteDevices]);
-  const hasActiveRemoteSessionContext = useMemo(() => {
+  const derivedHasActiveRemoteSessionContext = useMemo(() => {
     const activeDeviceId = activeRemoteDeviceId?.trim();
     if (!activeDeviceId) {
       return true;
@@ -834,47 +850,72 @@ function AppContent(): React.JSX.Element {
     return Boolean(
       storedSession?.sessionId &&
       storedSession?.sessionToken &&
-      remoteSessionIdRef.current &&
-      remoteSessionTokenRef.current &&
-      signingKeysRef.current?.privateKeyBase64 &&
-      encryptionKeysRef.current?.privateKeyBase64 &&
-      encryptionKeysRef.current?.serverPublicKeyBase64
+      (remoteAuthBootstrapReady ||
+        (remoteSessionIdRef.current &&
+          remoteSessionTokenRef.current &&
+          signingKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.serverPublicKeyBase64))
     );
-  }, [activeRemoteDeviceId, remoteSessionByDevice, remoteSessionCookieResetKey]);
+  }, [
+    activeRemoteDeviceId,
+    remoteAuthBootstrapReady,
+    remoteSessionByDevice,
+    remoteSessionCookieResetKey,
+  ]);
+  useEffect(() => {
+    setHasActiveRemoteSessionContext(derivedHasActiveRemoteSessionContext);
+  }, [derivedHasActiveRemoteSessionContext, setHasActiveRemoteSessionContext]);
   const mobilePublicApiClient = useMemo(() => createMobilePublicApiClient(API_BASE_URL), []);
   useEffect(() => {
     if (!hasSession) {
       setAccessibleCompanyRoles([]);
       return;
     }
+    const normalizedUserEmail =
+      typeof userEmail === 'string' && userEmail.trim().length > 0
+        ? userEmail.trim().toLowerCase()
+        : null;
+    if (!remoteAuthBootstrapReady || !normalizedUserEmail) {
+      return;
+    }
+    const cachedRoles = accessibleCompanyRolesCacheByUser.get(normalizedUserEmail);
+    if (cachedRoles) {
+      setAccessibleCompanyRoles(cachedRoles);
+      return;
+    }
 
     let cancelled = false;
     const loadAccessibleCompanyRoles = async () => {
       try {
-        const response = await mobilePublicApiClient.request(
-          '/companies/me/roles',
-          {},
-          {
-            headers: (() => {
-              const headers: Record<string, string> = {
-                'Content-Type': 'application/json',
-                ...buildAuthHeaders(),
-              };
-              delete headers['x-aglit-request-nonce'];
-              delete headers['x-aglit-request-signature'];
-              return headers;
-            })(),
-          }
-        );
-        if (!response.ok) {
-          if (!cancelled) {
-            setAccessibleCompanyRoles([]);
-          }
-          return;
+        let request = accessibleCompanyRolesRequestByUser.get(normalizedUserEmail);
+        if (!request) {
+          request = (async () => {
+            const response = await mobilePublicApiClient.request(
+              '/companies/me/roles',
+              {},
+              {
+                headers: (() => {
+                  const headers: Record<string, string> = {
+                    'Content-Type': 'application/json',
+                    ...buildAuthHeaders(),
+                  };
+                  delete headers['x-aglit-request-nonce'];
+                  delete headers['x-aglit-request-signature'];
+                  return headers;
+                })(),
+              }
+            );
+            if (!response.ok) {
+              throw new Error(`Failed to load company roles (${response.status})`);
+            }
+            const payload = await response.json().catch(() => null);
+            return Array.isArray(payload?.roles) ? (payload.roles as CompanyRoleRecord[]) : [];
+          })();
+          accessibleCompanyRolesRequestByUser.set(normalizedUserEmail, request);
         }
-
-        const payload = await response.json().catch(() => null);
-        const roles = Array.isArray(payload?.roles) ? (payload.roles as CompanyRoleRecord[]) : [];
+        const roles = await request;
+        accessibleCompanyRolesCacheByUser.set(normalizedUserEmail, roles);
         if (!cancelled) {
           console.log('[company-roles] Loaded accessible roles', {
             count: roles.length,
@@ -891,6 +932,7 @@ function AppContent(): React.JSX.Element {
         }
       } catch (error) {
         console.warn('[company-roles] Failed to load accessible company roles:', error);
+        accessibleCompanyRolesRequestByUser.delete(normalizedUserEmail);
         if (!cancelled) {
           setAccessibleCompanyRoles([]);
         }
@@ -901,7 +943,7 @@ function AppContent(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [buildAuthHeaders, hasSession, mobilePublicApiClient]);
+  }, [buildAuthHeaders, hasSession, mobilePublicApiClient, remoteAuthBootstrapReady, userEmail]);
   useMobileProviderSettings({
     hasSession,
     loadRemoteDevices,
@@ -984,14 +1026,6 @@ function AppContent(): React.JSX.Element {
       typeof selectedChatLandingAglit.id === 'string'
         ? selectedChatLandingAglit.id
         : null;
-    const firstResolvedWorkspaceOption =
-      chatLandingAglitOptions.find(
-        option =>
-          option?.kind === 'reference' &&
-          typeof option.id === 'string' &&
-          option.id.trim().length > 0 &&
-          option.id.trim() !== DEFAULT_CHAT_LANDING_AGLIT_ID
-      )?.id ?? null;
     return (
       [
         selectedWorkspaceOption,
@@ -1001,8 +1035,6 @@ function AppContent(): React.JSX.Element {
         useMobileRemoteSelectionStore.getState().selectedWorkspaceId,
         typeof selectedWorkspaceIdRef.current === 'string' ? selectedWorkspaceIdRef.current : null,
         typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
-        typeof preferredWorkspaceId === 'string' ? preferredWorkspaceId : null,
-        firstResolvedWorkspaceOption,
       ]
         .map(value => (typeof value === 'string' ? value.trim() : ''))
         .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) || undefined
@@ -1032,12 +1064,7 @@ function AppContent(): React.JSX.Element {
         : pendingTarget;
     queueActiveChat(repairedTarget);
     return true;
-  }, [
-    pendingChatTargetRef,
-    queueActiveChat,
-    remoteSessionByDeviceRef,
-    remoteSessionIdRef,
-  ]);
+  }, [pendingChatTargetRef, queueActiveChat, remoteSessionByDeviceRef, remoteSessionIdRef]);
 
   const {
     clearAuthState,
@@ -1290,6 +1317,7 @@ function AppContent(): React.JSX.Element {
     logAppEvent,
     hasSession,
     isRestoringSession,
+    remoteAuthBootstrapReady,
     selectedMainSection,
     remoteDevicesLoading,
     remoteDevicesCount: remoteDevices.length,
@@ -1376,9 +1404,6 @@ function AppContent(): React.JSX.Element {
       remoteAuthBootstrapReady,
       hasActiveRemoteSessionContext,
       executeTaskTool,
-      selectedWorkspaceIdRef,
-      selectedWorkspaceId,
-      preferredWorkspaceId: selectedWorkspaceIdRef.current,
       fetchWithRetry,
       appendRemoteAccessDeviceId,
       buildAuthHeaders,
@@ -1501,7 +1526,6 @@ function AppContent(): React.JSX.Element {
   const {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredWorkspaceId,
     selectedChatLandingAglit,
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,
@@ -1568,13 +1592,26 @@ function AppContent(): React.JSX.Element {
   const lastWorkspaceResourceRefreshKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!remoteAuthBootstrapReady || !hasSession || !selectedChatLandingAglit?.id) {
+      console.log('[mobile workspace refresh] Skipping refresh effect', {
+        remoteAuthBootstrapReady,
+        hasSession,
+        selectedWorkspaceId: selectedChatLandingAglit?.id ?? null,
+      });
       return;
     }
     const refreshKey = `${activeRemoteDeviceId ?? ''}:${selectedChatLandingAglit.id}`;
     if (lastWorkspaceResourceRefreshKeyRef.current === refreshKey) {
+      console.log('[mobile workspace refresh] Skipping refresh effect: unchanged key', {
+        refreshKey,
+      });
       return;
     }
     lastWorkspaceResourceRefreshKeyRef.current = refreshKey;
+    console.log('[mobile workspace refresh] Running refresh effect', {
+      refreshKey,
+      activeRemoteDeviceId: activeRemoteDeviceId ?? null,
+      selectedWorkspaceId: selectedChatLandingAglit.id,
+    });
     void loadAgents();
     void loadTasks();
     void loadHomeWidgets({ silent: true });
@@ -1774,7 +1811,7 @@ function AppContent(): React.JSX.Element {
     buildHomeScopeValueForChatLandingAglit,
     styles,
     remoteDevicesLoading: effectiveRemoteDevicesLoading,
-    selectedWorkspaceId: selectedChatLandingAglit.id ?? '',
+    selectedWorkspaceId,
     refreshChatLandingAglits,
     openTwoFactorDialogForDevice,
     loadAgents,
@@ -1782,6 +1819,7 @@ function AppContent(): React.JSX.Element {
     loadTasks,
     loadHomeReferences,
     loadHomeWidgets,
+    loadChatLandingFeed,
     chatFetchLimit: CHAT_FETCH_LIMIT,
   });
   const agentsSectionTitle = t('home.agentsSection.title');
@@ -1929,7 +1967,6 @@ function AppContent(): React.JSX.Element {
     hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
     selectedWorkspaceId,
-    preferredWorkspaceId,
     hasUserSelectedWorkspaceRef,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
@@ -2111,18 +2148,12 @@ function AppContent(): React.JSX.Element {
   const dialogs = (
     <>
       <MobileChatHistoryDrawer />
-      <MobileChatLandingPickerDialog
-        landscapeOnly={activeRemoteSurface?.surface === 'computer'}
-      />
+      <MobileChatLandingPickerDialog landscapeOnly={activeRemoteSurface?.surface === 'computer'} />
       <MobileAccountSettingsDrawer />
       <MobileStopAllConfirmDialog />
-      <MobileRemoteDevicePickerDialog
-        landscapeOnly={activeRemoteSurface?.surface === 'computer'}
-      />
+      <MobileRemoteDevicePickerDialog landscapeOnly={activeRemoteSurface?.surface === 'computer'} />
       <MobileApprovalsDialog />
-      <MobileAnywhereAccessDialog
-        landscapeOnly={activeRemoteSurface?.surface === 'computer'}
-      />
+      <MobileAnywhereAccessDialog landscapeOnly={activeRemoteSurface?.surface === 'computer'} />
       <MobileInfoWebDialog />
     </>
   );
@@ -2353,7 +2384,6 @@ function AppContent(): React.JSX.Element {
     hasSession,
     isRestoringSession,
     openRemoteOverlaySurface,
-    preferredWorkspaceId,
     remoteSessionByDevice,
     selectedWorkspaceId,
   ]);
@@ -2419,6 +2449,7 @@ function AppContent(): React.JSX.Element {
           backgroundMediaType={chatLandingPageBackgroundMediaType}
           backgroundVideoUri={chatLandingPageBackgroundVideoUri}
           backgroundLoading={chatLandingPageBackgroundLoading}
+          themeGradientColors={chatLandingThemeStyles.gradientColors}
           activeBackgroundDetails={chatLandingActiveBackgroundDetails}
           windowWidth={windowWidth}
           windowHeight={windowHeight}

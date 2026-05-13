@@ -13,7 +13,7 @@ export type HomeScopeOption = {
 };
 
 export type ManagedScopeSource = {
-  workspaceId?: string;
+  slug?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;

@@ -190,6 +190,42 @@ export function useChatOverlayState({
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
   const shouldPreferPrefetchedHtml = Platform.OS !== 'web' && Boolean(activeChat);
 
+  useEffect(() => {
+    if (!renderedChatTarget) {
+      return;
+    }
+    const usingPrefetchedHtml =
+      Platform.OS !== 'web' && hasPrefetchedHtml && shouldPreferPrefetchedHtml;
+    const fallbackUri = buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
+      sessionId: renderedChatTarget.sessionId,
+      workspaceId: renderedChatTarget.workspaceId,
+      context: renderedChatTarget.context,
+      examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
+      mode: renderedChatTarget.mode ?? undefined,
+      deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
+    });
+    console.log('[chatOverlay] source resolved', {
+      targetKey: renderedChatTargetKey,
+      sessionId: renderedChatSessionId,
+      surface: renderedChatTarget.surface ?? 'chat',
+      usingPrefetchedHtml,
+      prefetchedHtmlSessionId: effectiveChatHtmlSessionId,
+      prefetchedHtmlDeviceId: effectiveChatHtmlDeviceId,
+      prefetchedHtmlBaseUrl: effectiveChatHtmlBaseUrl,
+      fallbackUri,
+    });
+  }, [
+    activeRemoteDeviceId,
+    effectiveChatHtmlBaseUrl,
+    effectiveChatHtmlDeviceId,
+    effectiveChatHtmlSessionId,
+    hasPrefetchedHtml,
+    renderedChatSessionId,
+    renderedChatTarget,
+    renderedChatTargetKey,
+    shouldPreferPrefetchedHtml,
+  ]);
+
   const chatSource = useMemo(() => {
     if (!renderedChatTarget) {
       return null;
@@ -200,16 +236,16 @@ export function useChatOverlayState({
     }
 
     if (Platform.OS !== 'web' && hasPrefetchedHtml && shouldPreferPrefetchedHtml) {
-        const prefetchedBaseUrl =
-          effectiveChatHtmlBaseUrl ??
-          buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
-            sessionId: renderedChatTarget.sessionId,
-            workspaceId: renderedChatTarget.workspaceId,
-            context: renderedChatTarget.context,
-            examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
-            mode: renderedChatTarget.mode ?? undefined,
-            deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
-          });
+      const prefetchedBaseUrl =
+        effectiveChatHtmlBaseUrl ??
+        buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
+          sessionId: renderedChatTarget.sessionId,
+          workspaceId: renderedChatTarget.workspaceId,
+          context: renderedChatTarget.context,
+          examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
+          mode: renderedChatTarget.mode ?? undefined,
+          deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
+        });
       return {
         html: effectiveChatHtmlContent as string,
         baseUrl: prefetchedBaseUrl,
