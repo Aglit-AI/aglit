@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { InteractionManager } from 'react-native';
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 
 const buildChatTargetCacheKey = (
@@ -242,6 +243,34 @@ export function useMobileChatActivation(props: any) {
         Boolean(normalizedTarget.initialSessionSnapshot) &&
         ((normalizedTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
           (normalizedTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
+      const normalizedSessionId =
+        typeof normalizedTarget.sessionId === 'string' &&
+        normalizedTarget.sessionId.trim().length > 0
+          ? normalizedTarget.sessionId.trim()
+          : null;
+      if (
+        normalizedSessionId &&
+        (hasOptimisticSnapshot || normalizedTarget.openLoadingImmediately === true)
+      ) {
+        const now = Date.now();
+        useMobileActiveSessionsStore.getState().setActiveSessions(previous => {
+          const next = new Map(previous);
+          const existing = next.get(normalizedSessionId);
+          next.set(normalizedSessionId, {
+            ...existing,
+            streamId: existing?.streamId ?? normalizedSessionId,
+            agentId: existing?.agentId ?? normalizedTarget.agentId,
+            sessionId: normalizedSessionId,
+            startTime: existing?.startTime ?? now,
+            status: 'active',
+            lastActivity: now,
+            agentName: existing?.agentName ?? normalizedTarget.title,
+            title: normalizedTarget.title,
+            hasPendingApproval: existing?.hasPendingApproval === true,
+          });
+          return next;
+        });
+      }
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       setMountedChatTarget(normalizedTarget);

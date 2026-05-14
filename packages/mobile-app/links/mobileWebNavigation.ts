@@ -18,7 +18,10 @@ export function shouldInterceptWebBackNavigation(url: string): boolean {
   try {
     const parsed = new URL(url);
     const hostname = parsed.hostname?.toLowerCase();
-    if (!hostname || !WEB_BACK_HOSTS.has(hostname)) {
+    const isKnownBackHost =
+      Boolean(hostname && WEB_BACK_HOSTS.has(hostname)) ||
+      (__DEV__ && Boolean(hostname?.endsWith('.localhost')));
+    if (!isKnownBackHost) {
       return false;
     }
     const pathname = parsed.pathname || '/';

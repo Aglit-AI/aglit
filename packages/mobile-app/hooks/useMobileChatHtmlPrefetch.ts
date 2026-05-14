@@ -134,6 +134,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
   const {
     hasSession,
     activeChat,
+    prefetchTarget,
     accessTokenVersion,
     activeRemoteDeviceId,
     buildAuthHeaders,
@@ -302,11 +303,12 @@ export function useMobileChatHtmlPrefetch(props: any) {
   }, [hasSession, setLoadedChatTargetKey, setMountedChatTarget]);
 
   useEffect(() => {
-    if (!activeChat) {
+    const target = activeChat ?? prefetchTarget;
+    if (!target) {
       return;
     }
-    void prefetchChatHtml(activeChat);
-  }, [activeChat, accessTokenVersion, prefetchChatHtml]);
+    void prefetchChatHtml(target);
+  }, [activeChat, accessTokenVersion, prefetchChatHtml, prefetchTarget]);
 
   useEffect(() => {
     const activeSessionId =

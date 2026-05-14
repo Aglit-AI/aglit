@@ -23,15 +23,22 @@ class OrientationLockModule: NSObject {
     }
 
     private func applyOrientation(_ targetOrientation: UIInterfaceOrientation?, mask: UIInterfaceOrientationMask) {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+        scenes
+            .compactMap { $0.keyWindow?.rootViewController }
+            .forEach { rootViewController in
+                rootViewController.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+
         if #available(iOS 16.0, *) {
             let preferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
-            UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .forEach { scene in
-                    scene.requestGeometryUpdate(preferences) { error in
-                        NSLog("[OrientationLock] requestGeometryUpdate failed: \(error.localizedDescription)")
-                    }
+            scenes.forEach { scene in
+                scene.requestGeometryUpdate(preferences) { error in
+                    NSLog("[OrientationLock] requestGeometryUpdate failed: \(error.localizedDescription)")
                 }
+            }
         }
 
         if let targetOrientation {

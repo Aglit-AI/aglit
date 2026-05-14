@@ -1,7 +1,5 @@
-import { Platform, Pressable, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-
-import { X } from 'lucide-react-native';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -44,7 +42,7 @@ export function MobileChatOverlay(props: any) {
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  const shouldShowNativeChatLoading = isVisible && !chatReady;
+  const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource;
   const overlayContentHeight = chatViewportHeight;
 
   const overlay = (
@@ -75,25 +73,6 @@ export function MobileChatOverlay(props: any) {
       >
         {chatSource && shouldMountChatWebView ? (
           <>
-            {isVisible ? (
-              <Pressable
-                accessibilityLabel="Close chat"
-                accessibilityRole="button"
-                onPress={onCloseChatModal}
-                hitSlop={10}
-                style={[
-                  styles.remoteOverlayBackButton,
-                  {
-                    position: 'absolute',
-                    top: Platform.OS === 'ios' ? 18 : 12,
-                    left: 12,
-                    zIndex: 20,
-                  },
-                ]}
-              >
-                <X size={20} color="#e2e8f0" strokeWidth={2.3} />
-              </Pressable>
-            ) : null}
             <WebView
               key={`chat-webview-${webViewReloadKey}-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
@@ -116,7 +95,7 @@ export function MobileChatOverlay(props: any) {
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
               sharedCookiesEnabled
-              cacheEnabled={false}
+              cacheEnabled
               scrollEnabled
               bounces={false}
               originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}

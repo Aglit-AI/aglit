@@ -2320,25 +2320,6 @@ function AppContent(): React.JSX.Element {
           (typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
             ? options.workspaceId.trim()
             : '') || resolveRemoteOverlayWorkspaceId();
-        const existingPendingSurface = pendingRemoteOverlaySurfaceRef.current;
-        const pendingQueuedAtMs = existingPendingSurface?.queuedAtMs ?? Date.now();
-        const shouldWaitForWorkspaceContext =
-          !resolvedRemoteWorkspaceId &&
-          availableHomeReferences.length === 0 &&
-          Date.now() - pendingQueuedAtMs < 3000;
-        if (shouldWaitForWorkspaceContext) {
-          pendingRemoteOverlaySurfaceRef.current = {
-            surface,
-            requestedDeviceId: deviceId,
-            workspaceId: options?.workspaceId ?? resolvedRemoteWorkspaceId ?? null,
-            urlPath:
-              (typeof options?.urlPath === 'string' && options.urlPath.trim().length > 0
-                ? options.urlPath.trim()
-                : null) ?? null,
-            queuedAtMs: pendingQueuedAtMs,
-          };
-          return;
-        }
         const initialSessionIdForDevice =
           remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
         const overlayTarget: ActiveRemoteSurfaceTarget = {
@@ -2359,7 +2340,21 @@ function AppContent(): React.JSX.Element {
                   surface,
                 })
               : buildCanonicalRemoteDeviceViewPath(deviceId, surface)),
-          reloadNonce: `${surface}-${deviceId}-${Date.now()}`,
+        };
+        let openedRemoteSurface = false;
+        const openSurfaceNow = (sessionId?: string | null) => {
+          pendingRemoteOverlaySurfaceRef.current = null;
+          closeChatModal();
+          setRemoteSurfaceReady(false);
+          setActiveRemoteSurface(
+            sessionId && overlayTarget.sessionId !== sessionId
+              ? {
+                  ...overlayTarget,
+                  sessionId,
+                }
+              : overlayTarget
+          );
+          openedRemoteSurface = true;
         };
         const queuePendingSurfaceAfterAuth = () => {
           pendingRemoteOverlaySurfaceRef.current = {
@@ -2413,6 +2408,9 @@ function AppContent(): React.JSX.Element {
         }
         if (hasStoredSession || canReuseActiveSession) {
           applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+          openSurfaceNow(
+            remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current
+          );
         }
         if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
           queuePendingSurfaceAfterAuth();
@@ -2467,17 +2465,20 @@ function AppContent(): React.JSX.Element {
         }
         const finalizedSessionId =
           remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
-        pendingRemoteOverlaySurfaceRef.current = null;
-        closeChatModal();
-        setRemoteSurfaceReady(false);
-        setActiveRemoteSurface(
-          finalizedSessionId && overlayTarget.sessionId !== finalizedSessionId
-            ? {
-                ...overlayTarget,
-                sessionId: finalizedSessionId,
-              }
-            : overlayTarget
-        );
+        if (openedRemoteSurface) {
+          if (finalizedSessionId) {
+            setActiveRemoteSurface(currentSurface =>
+              currentSurface?.deviceId === deviceId && currentSurface.surface === surface
+                ? {
+                    ...currentSurface,
+                    sessionId: finalizedSessionId,
+                  }
+                : currentSurface
+            );
+          }
+        } else {
+          openSurfaceNow(finalizedSessionId);
+        }
       } catch (error) {
         pendingRemoteOverlaySurfaceRef.current = null;
         console.warn('[remote-control] Failed to open remote overlay surface', {
@@ -2654,10 +2655,13 @@ function AppContent(): React.JSX.Element {
       });
     };
 
+    const hasKnownRemoteSurfaceTarget =
+      Boolean(activeRemoteDeviceId?.trim()) || effectiveRemoteDevices.length > 0;
     setChatHistoryDrawerInputState({
       onOpenComputer: () => openScopedRemoteSurfaceFromNav('computer'),
       onOpenTerminal: () => openScopedRemoteSurfaceFromNav('terminal'),
-      remoteControlsDisabled: !hasSession || effectiveRemoteDevicesLoading,
+      remoteControlsDisabled:
+        !hasSession || (effectiveRemoteDevicesLoading && !hasKnownRemoteSurfaceTarget),
       resolveConversationPreviewFramePath,
     });
   }, [
@@ -2749,12 +2753,11 @@ function AppContent(): React.JSX.Element {
         remoteSurfaceBridgeScript={remoteSurfaceBridgeScript}
         remoteSurfaceTargetKey={remoteSurfaceTargetKey}
         shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
-        onCloseRemoteSurface={closeRemoteSurfaceFromHook}
         onHandleWebViewMessage={handleRemoteSurfaceWebViewMessage}
         onHandleTransientWebViewError={handleRemoteSurfaceTransientWebViewError}
         onSetRemoteSurfaceReady={setRemoteSurfaceReady}
+        onCloseRemoteSurface={closeRemoteSurface}
         webViewRetryTimeoutRef={remoteSurfaceWebViewRetryTimeoutRef}
-        renderChatLoadingScreen={renderChatLoadingScreen}
       />
       {renderBiometricGate()}
     </View>
