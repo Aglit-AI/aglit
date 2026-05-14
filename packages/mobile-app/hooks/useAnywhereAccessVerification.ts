@@ -10,7 +10,7 @@ import {
   TWO_FACTOR_REQUEST_TIMEOUT_MS,
 } from '../config/mobileRuntimeConfig';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
-import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
+import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
 const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
@@ -153,6 +153,8 @@ export function useAnywhereAccessVerification(props: any) {
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
     resolveRemoteOverlayWorkspaceId,
+    chatWebViewRef,
+    mountedChatTarget,
   } = props;
   const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
@@ -170,20 +172,6 @@ export function useAnywhereAccessVerification(props: any) {
   const isTwoFactorLoading = useAnywhereAccessStore(state => state.isTwoFactorLoading);
   const setIsTwoFactorLoading = useAnywhereAccessStore(state => state.setIsTwoFactorLoading);
   const setIsTwoFactorVerifying = useAnywhereAccessStore(state => state.setIsTwoFactorVerifying);
-  const setMobileRemoteAuthDialogVisible = useMobileRemoteAuthStore(
-    state => state.setShowAnywhereAccessDialog
-  );
-  const setMobileRemoteAuthChallenge = useMobileRemoteAuthStore(
-    state => state.setTwoFactorChallenge
-  );
-  const setMobileRemoteAuthError = useMobileRemoteAuthStore(state => state.setTwoFactorError);
-  const setMobileRemoteAuthLoading = useMobileRemoteAuthStore(state => state.setIsTwoFactorLoading);
-  const setMobileRemoteAuthVerifying = useMobileRemoteAuthStore(
-    state => state.setIsTwoFactorVerifying
-  );
-  const setMobileRemoteAuthSessionContext = useMobileRemoteAuthStore(
-    state => state.setHasActiveRemoteSessionContext
-  );
   const {
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
@@ -200,7 +188,6 @@ export function useAnywhereAccessVerification(props: any) {
     hadValidSessionRef,
     setAgentsError,
     setChatsError,
-    setWebViewReloadKey,
     logAppEvent,
   } = runtime;
 
@@ -226,10 +213,10 @@ export function useAnywhereAccessVerification(props: any) {
   const handleAnywhereAccessComplete = useCallback(
     (source: string) => {
       const resolvedDeviceId =
-        pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
         twoFactorTargetDeviceIdRef.current ??
         pinnedRemoteDeviceIdRef.current ??
-        activeRemoteDeviceIdRef.current;
+        activeRemoteDeviceIdRef.current ??
+        pickPreferredRemoteDeviceId(null);
       if (resolvedDeviceId && resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(resolvedDeviceId, { reloadWebView: false });
       }
@@ -262,7 +249,9 @@ export function useAnywhereAccessVerification(props: any) {
       setTwoFactorError(null);
       twoFactorTargetDeviceIdRef.current = null;
       const resumedPendingChatTarget = resumePendingChatTargetAfterAuth?.() === true;
-      setWebViewReloadKey((prev: number) => prev + 1);
+      if (mountedChatTarget) {
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'two-factor-completed');
+      }
       logAppEvent('two_factor_completed', {
         flow: twoFactorFlowRef.current,
         had_challenge: Boolean(twoFactorChallenge),
@@ -309,7 +298,6 @@ export function useAnywhereAccessVerification(props: any) {
       setTwoFactorChallenge,
       setTwoFactorCode,
       setTwoFactorError,
-      setWebViewReloadKey,
       showAnywhereAccessDialog,
       twoFactorChallenge,
       twoFactorFlowRef,
@@ -697,9 +685,15 @@ export function useAnywhereAccessVerification(props: any) {
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
-      const preferredTargetDeviceId = pickPreferredRemoteDeviceId(
-        challengeDeviceId || twoFactorTargetDeviceIdRef.current || null
-      );
+      const pinnedTargetDeviceId =
+        challengeDeviceId ||
+        twoFactorTargetDeviceIdRef.current ||
+        pinnedRemoteDeviceIdRef.current ||
+        activeRemoteDeviceIdRef.current ||
+        null;
+      const preferredTargetDeviceId = pinnedTargetDeviceId
+        ? null
+        : pickPreferredRemoteDeviceId(null);
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
         ? (preferredTargetDeviceId ??
           twoFactorTargetDeviceIdRef.current ??
@@ -1350,9 +1344,15 @@ export function useAnywhereAccessVerification(props: any) {
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
-      const preferredTargetDeviceId = pickPreferredRemoteDeviceId(
-        challengeDeviceId || twoFactorTargetDeviceIdRef.current || null
-      );
+      const pinnedTargetDeviceId =
+        challengeDeviceId ||
+        twoFactorTargetDeviceIdRef.current ||
+        pinnedRemoteDeviceIdRef.current ||
+        activeRemoteDeviceIdRef.current ||
+        null;
+      const preferredTargetDeviceId = pinnedTargetDeviceId
+        ? null
+        : pickPreferredRemoteDeviceId(null);
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
         ? (preferredTargetDeviceId ??
           twoFactorTargetDeviceIdRef.current ??
@@ -1671,24 +1671,12 @@ export function useAnywhereAccessVerification(props: any) {
   const isDialogForConnectionLost =
     agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
 
-  const requestTwoFactorChallengeRef = useRef(requestTwoFactorChallenge);
-  const verifyTwoFactorCodeRef = useRef(verifyTwoFactorCode);
-
-  useEffect(() => {
-    requestTwoFactorChallengeRef.current = requestTwoFactorChallenge;
-    verifyTwoFactorCodeRef.current = verifyTwoFactorCode;
-  }, [requestTwoFactorChallenge, verifyTwoFactorCode]);
-
-  const handleDialogRequestChallenge = useCallback(async () => {
-    await requestTwoFactorChallengeRef.current();
-  }, []);
-
-  const handleDialogBootstrapKeys = useCallback(async () => {
+  const handleDialogBootstrapKeysImpl = useCallback(async () => {
     const targetDeviceId =
-      pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
       twoFactorTargetDeviceIdRef.current ??
       pinnedRemoteDeviceIdRef.current ??
-      activeRemoteDeviceIdRef.current;
+      activeRemoteDeviceIdRef.current ??
+      pickPreferredRemoteDeviceId(null);
     return bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'dialog-bootstrap');
   }, [
     activeRemoteDeviceIdRef,
@@ -1698,13 +1686,13 @@ export function useAnywhereAccessVerification(props: any) {
     twoFactorTargetDeviceIdRef,
   ]);
 
-  const handleDialogRepairSessionAuth = useCallback(
+  const handleDialogRepairSessionAuthImpl = useCallback(
     async (reason?: string) => {
       const targetDeviceId =
-        pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
         twoFactorTargetDeviceIdRef.current ??
         pinnedRemoteDeviceIdRef.current ??
-        activeRemoteDeviceIdRef.current;
+        activeRemoteDeviceIdRef.current ??
+        pickPreferredRemoteDeviceId(null);
 
       resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
       const bootstrapped = await bootstrapRemoteSessionKeys(
@@ -1733,6 +1721,36 @@ export function useAnywhereAccessVerification(props: any) {
       suppressAutoTwoFactorDialogRef,
       twoFactorTargetDeviceIdRef,
     ]
+  );
+
+  const requestTwoFactorChallengeRef = useRef(requestTwoFactorChallenge);
+  const handleDialogBootstrapKeysRef = useRef(handleDialogBootstrapKeysImpl);
+  const handleDialogRepairSessionAuthRef = useRef(handleDialogRepairSessionAuthImpl);
+  const verifyTwoFactorCodeRef = useRef(verifyTwoFactorCode);
+
+  useEffect(() => {
+    requestTwoFactorChallengeRef.current = requestTwoFactorChallenge;
+    handleDialogBootstrapKeysRef.current = handleDialogBootstrapKeysImpl;
+    handleDialogRepairSessionAuthRef.current = handleDialogRepairSessionAuthImpl;
+    verifyTwoFactorCodeRef.current = verifyTwoFactorCode;
+  }, [
+    handleDialogBootstrapKeysImpl,
+    handleDialogRepairSessionAuthImpl,
+    requestTwoFactorChallenge,
+    verifyTwoFactorCode,
+  ]);
+
+  const handleDialogRequestChallenge = useCallback(async () => {
+    await requestTwoFactorChallengeRef.current();
+  }, []);
+
+  const handleDialogBootstrapKeys = useCallback(async () => {
+    return handleDialogBootstrapKeysRef.current();
+  }, []);
+
+  const handleDialogRepairSessionAuth = useCallback(
+    async (reason?: string) => handleDialogRepairSessionAuthRef.current(reason),
+    []
   );
 
   const handleDialogVerifyCode = useCallback(async () => {
@@ -1785,27 +1803,5 @@ export function useAnywhereAccessVerification(props: any) {
     requestTwoFactorChallenge,
     showAnywhereAccessDialog,
     twoFactorChallenge,
-  ]);
-
-  useEffect(() => {
-    setMobileRemoteAuthDialogVisible(showAnywhereAccessDialog);
-    setMobileRemoteAuthChallenge(twoFactorChallenge);
-    setMobileRemoteAuthError(twoFactorError);
-    setMobileRemoteAuthLoading(isTwoFactorLoading);
-    setMobileRemoteAuthVerifying(useAnywhereAccessStore.getState().isTwoFactorVerifying);
-    if (showAnywhereAccessDialog) {
-      setMobileRemoteAuthSessionContext(false);
-    }
-  }, [
-    isTwoFactorLoading,
-    setMobileRemoteAuthChallenge,
-    setMobileRemoteAuthDialogVisible,
-    setMobileRemoteAuthError,
-    setMobileRemoteAuthLoading,
-    setMobileRemoteAuthSessionContext,
-    setMobileRemoteAuthVerifying,
-    showAnywhereAccessDialog,
-    twoFactorChallenge,
-    twoFactorError,
   ]);
 }

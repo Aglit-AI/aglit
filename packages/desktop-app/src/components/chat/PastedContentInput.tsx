@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ClipboardEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
@@ -70,6 +71,7 @@ export const PastedContentInput = memo(function PastedContentInput({
   const internalRef = useRef<HTMLDivElement>(null);
   const containerRef = inputRef || internalRef;
   const lastValueRef = useRef(value);
+  const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
 
   // Sync external value into the contenteditable
   useEffect(() => {
@@ -77,11 +79,18 @@ export const PastedContentInput = memo(function PastedContentInput({
     if (!container) return;
     const domValue = container.textContent ?? '';
     if (value === lastValueRef.current && value === domValue) return;
+    if (isDev) {
+      console.log('[PastedContentInput] sync external value', {
+        nextValueLength: value.length,
+        previousValueLength: lastValueRef.current.length,
+        domValueLength: domValue.length,
+      });
+    }
     lastValueRef.current = value;
     if (domValue !== value) {
       container.textContent = value;
     }
-  }, [containerRef, value]);
+  }, [containerRef, isDev, value]);
 
   const emitChange = useCallback(() => {
     const container = containerRef.current;
@@ -94,6 +103,14 @@ export const PastedContentInput = memo(function PastedContentInput({
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
         : null;
+    if (isDev) {
+      console.log('[PastedContentInput] emitChange', {
+        nextTextLength: text.length,
+        previousValueLength: lastValueRef.current.length,
+        propValueLength: value.length,
+        textPreview: text.slice(0, 120),
+      });
+    }
     lastValueRef.current = text;
     onChange(text);
     if (startedAt != null && typeof requestAnimationFrame === 'function' && onInputLatencySample) {
@@ -102,7 +119,7 @@ export const PastedContentInput = memo(function PastedContentInput({
         onInputLatencySample({ latencyMs, textLength: text.length });
       });
     }
-  }, [containerRef, onChange, onInputLatencySample, value]);
+  }, [containerRef, isDev, onChange, onInputLatencySample, value]);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
@@ -181,6 +198,20 @@ export const PastedContentInput = memo(function PastedContentInput({
     [containerRef]
   );
 
+  const handleBlur = useCallback(
+    (_event: FocusEvent<HTMLDivElement>) => {
+      emitChange();
+    },
+    [emitChange]
+  );
+
+  const handleKeyUp = useCallback(
+    (_event: KeyboardEvent<HTMLDivElement>) => {
+      emitChange();
+    },
+    [emitChange]
+  );
+
   return (
     <>
       <style>
@@ -208,7 +239,9 @@ export const PastedContentInput = memo(function PastedContentInput({
         onInput={emitChange}
         onPaste={handlePaste}
         onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
         onClick={handleClick}
+        onBlur={handleBlur}
         data-placeholder={placeholder}
         className={`pasted-content-input ${placeholderMaxLines && placeholderMaxLines > 1 ? 'pasted-content-input--clamped ' : ''}${className || ''}`}
         style={{

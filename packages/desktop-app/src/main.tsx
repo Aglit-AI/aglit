@@ -29,6 +29,7 @@ import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
+  (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'module-start';
 }
 
 const isTwoFactorMode = window.location.pathname.includes('/two-factor');
@@ -184,13 +185,25 @@ const queryClient = new QueryClient({
 // Ensure theme preference applied on startup
 useThemeStore.getState();
 
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'before-root-create';
+}
+
 const root = ReactDOM.createRoot(document.getElementById('root')!);
+
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'after-root-create';
+}
 
 // Get external public key for 2FA mode (passed from mobile app)
 const externalPublicKey =
   isTwoFactorMode && typeof (window as any).__2FA_EXTERNAL_PUBLIC_KEY__ === 'string'
     ? (window as any).__2FA_EXTERNAL_PUBLIC_KEY__
     : undefined;
+
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'before-root-render';
+}
 
 root.render(
   <QueryClientProvider client={queryClient}>
@@ -218,6 +231,10 @@ root.render(
     {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
   </QueryClientProvider>
 );
+
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'after-root-render-call';
+}
 
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.

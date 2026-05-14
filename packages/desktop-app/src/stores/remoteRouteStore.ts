@@ -63,10 +63,16 @@ const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>)
   if (typeof window === 'undefined') {
     return;
   }
+  const callerStack =
+    new Error().stack
+      ?.split('\n')
+      .slice(2, 9)
+      .map(line => line.trim()) ?? [];
   const nextEntry = {
     storeId: REMOTE_ROUTE_STORE_DEBUG_ID,
     action,
     payload,
+    callerStack,
     href: window.location.href,
     timestamp: Date.now(),
   };
@@ -190,13 +196,6 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.searchParams.set('mode', 'voice');
   } else {
     url.searchParams.delete('mode');
-  }
-
-  const normalizedAgentId = trimString(nextState.agentId);
-  if (normalizedAgentId && normalizedAgentId !== ROOT_AGENT_ID) {
-    url.searchParams.set('agentId', normalizedAgentId);
-  } else {
-    url.searchParams.delete('agentId');
   }
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;

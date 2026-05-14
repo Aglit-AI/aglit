@@ -33,6 +33,7 @@ const REMOTE_SESSION_REPAIRABLE_REASONS = new Set([
 export function useMobileChatWebViewBridge(props: any) {
   const {
     chatWebViewRef,
+    webViewRef,
     renderedChatTargetKey,
     notificationsEnabled,
     sharedKeychainModule,
@@ -54,7 +55,13 @@ export function useMobileChatWebViewBridge(props: any) {
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     runtime,
+    isRemoteSurface = false,
+    closeCurrentView,
   } = props;
+  const activeWebViewRef = webViewRef ?? chatWebViewRef;
+  const closeActiveView =
+    typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
+  const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const dialogBindings = useAnywhereAccessStore(state => state.dialogBindings);
   const setShowAnywhereAccessDialog = useAnywhereAccessStore(
@@ -82,9 +89,136 @@ export function useMobileChatWebViewBridge(props: any) {
     hadValidSessionRef,
     setAgentsError,
     setChatsError,
-    setWebViewReloadKey,
     logAppEvent,
   } = runtime;
+
+  const repairMountedWebViewBridge = useCallback(
+    (reason: string): boolean => {
+      const target = activeWebViewRef.current;
+      if (!target?.injectJavaScript) {
+        return false;
+      }
+
+      const signingKeys = signingKeysRef.current?.privateKeyBase64
+        ? {
+            ...signingKeysRef.current,
+            algorithm:
+              signingKeysRef.current.algorithm ??
+              inferSigningAlgorithm(signingKeysRef.current.publicKeyBase64),
+          }
+        : null;
+      const encryptionKeys = encryptionKeysRef.current?.privateKeyBase64
+        ? encryptionKeysRef.current
+        : null;
+      target.injectJavaScript(`
+(function () {
+  try {
+    if (typeof window.__aglitMobileBridgeApply === 'function') {
+      window.__aglitMobileBridgeApply();
+    }
+    var remoteSessionId = ${JSON.stringify(remoteSessionIdRef.current)};
+    if (remoteSessionId) {
+      window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+    }
+    var remoteSessionToken = ${JSON.stringify(remoteSessionTokenRef.current)};
+    if (remoteSessionToken) {
+      window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+    }
+    var signingKeys = ${JSON.stringify(signingKeys)};
+    if (signingKeys) {
+      window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
+    }
+    var encryptionKeys = ${JSON.stringify(encryptionKeys)};
+    if (
+      encryptionKeys &&
+      typeof encryptionKeys.privateKeyBase64 === 'string' &&
+      encryptionKeys.privateKeyBase64.length > 0 &&
+      typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
+      encryptionKeys.serverPublicKeyBase64.length > 0
+    ) {
+      window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
+        privateKeyBase64: encryptionKeys.privateKeyBase64,
+        serverPublicKeyBase64: encryptionKeys.serverPublicKeyBase64,
+        publicKeyBase64: encryptionKeys.publicKeyBase64 || undefined
+      };
+    }
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+          detail: { reason: ${JSON.stringify(reason)} }
+        })
+      );
+      window.dispatchEvent(new Event('resize'));
+    }
+  } catch (error) {
+    console.warn('aglit-mobile-bridge-repair-error', ${JSON.stringify(reason)}, error);
+  }
+})();
+true;
+      `);
+      return true;
+    },
+    [
+      activeWebViewRef,
+      encryptionKeysRef,
+      inferSigningAlgorithm,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+      signingKeysRef,
+    ]
+  );
+
+  const regenerateRemoteEncryptionMaterial = useCallback(
+    async (reason: string): Promise<boolean> => {
+      console.log('[2FA] Regenerating remote encryption material after WebView auth failure', {
+        reason,
+      });
+      encryptionKeysRef.current = null;
+      derivedAesKeyRef.current = null;
+      forceNewChallengeRef.current = true;
+      await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+      if (sharedKeychainModule?.deleteEncryptionKey) {
+        await sharedKeychainModule
+          .deleteEncryptionKey()
+          .catch((err: unknown) =>
+            console.warn('[2FA] Failed to clear shared encryption key before regeneration:', err)
+          );
+      }
+
+      if (typeof dialogBindings.bootstrapKeys !== 'function') {
+        return false;
+      }
+
+      try {
+        const bootstrapped = await dialogBindings.bootstrapKeys();
+        if (
+          bootstrapped &&
+          signingKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.serverPublicKeyBase64 &&
+          derivedAesKeyRef.current
+        ) {
+          reconnectAttemptRef.current = 0;
+          repairMountedWebViewBridge(`${reason}-regenerated-encryption-material`);
+          return true;
+        }
+      } catch (bootstrapError) {
+        console.warn('[2FA] Failed to regenerate remote encryption material:', bootstrapError);
+      }
+
+      return false;
+    },
+    [
+      derivedAesKeyRef,
+      dialogBindings,
+      encryptionKeysRef,
+      forceNewChallengeRef,
+      reconnectAttemptRef,
+      repairMountedWebViewBridge,
+      sharedKeychainModule,
+      signingKeysRef,
+    ]
+  );
 
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
@@ -205,9 +339,9 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'requestCameraPermission') {
         const granted = await requestCameraPermission();
         logAppEvent('camera_permission_requested', { granted });
-        if (chatWebViewRef.current?.injectJavaScript) {
+        if (activeWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
-          chatWebViewRef.current.injectJavaScript(
+          activeWebViewRef.current.injectJavaScript(
             `window.dispatchEvent(new CustomEvent('aglit-native-camera-permission', { detail: ${detailJson} })); true;`
           );
         }
@@ -216,9 +350,9 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'requestMicrophonePermission') {
         const granted = await requestMicrophonePermission();
         logAppEvent('microphone_permission_requested', { granted });
-        if (chatWebViewRef.current?.injectJavaScript) {
+        if (activeWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
-          chatWebViewRef.current.injectJavaScript(
+          activeWebViewRef.current.injectJavaScript(
             `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
           );
         }
@@ -228,6 +362,7 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'REMOTE_CHAT_READY') {
         console.log('[chat] REMOTE_CHAT_READY received', {
           targetKey: renderedChatTargetKey,
+          isRemoteSurface,
         });
         if (renderedChatTargetKey) {
           setLoadedChatTargetKey(renderedChatTargetKey);
@@ -239,7 +374,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'mobileBackTapped') {
         logAppEvent('chat_mobile_back_tapped');
-        closeChatModal();
+        closeActiveView();
         return;
       }
 
@@ -262,6 +397,9 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'remoteChatSessionChanged') {
+        if (isRemoteSurface) {
+          return;
+        }
         const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
         const nextAgentId = normalizeAgentIdForMatch(
           typeof parsed.agentId === 'string' ? parsed.agentId : null
@@ -421,13 +559,13 @@ export function useMobileChatWebViewBridge(props: any) {
           }
         }
 
-        if (chatWebViewRef.current?.injectJavaScript && id) {
+        if (activeWebViewRef.current?.injectJavaScript && id) {
           const payload = JSON.stringify({
             id,
             signature,
             error: errorMessage,
           });
-          chatWebViewRef.current.injectJavaScript(
+          activeWebViewRef.current.injectJavaScript(
             `window.__AGLIT_HANDLE_SIGN_RESPONSE__ && window.__AGLIT_HANDLE_SIGN_RESPONSE__(${payload}); true;`
           );
         }
@@ -467,12 +605,12 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'remoteSessionAuthRequired') {
         const reason = parsed.detail?.reason as string | undefined;
-        console.warn('[2FA] Auth required from WebView, reason:', reason);
-
         if (!reason || !REMOTE_SESSION_REPAIRABLE_REASONS.has(reason)) {
+          console.warn('[2FA] Auth required from WebView, reason:', reason);
           console.warn('[2FA] Auth event without actionable reason; skipping native repair');
           return;
         }
+        console.log('[2FA] Auth required from WebView, reason:', reason);
 
         if (authRepairInProgressRef.current) {
           console.log('[2FA] Auth repair already in progress, ignoring');
@@ -501,13 +639,29 @@ export function useMobileChatWebViewBridge(props: any) {
           remoteSessionTokenRef.current = null;
           setAgentsError(CONNECTION_LOST);
           setChatsError(CONNECTION_LOST);
-          closeChatModal();
+          closeForFatalAuthFailure();
           return;
         }
 
         const hasSigningKeysInMemory = Boolean(signingKeysRef.current?.privateKeyBase64);
         const hasEncryptionKeysInMemory =
           derivedAesKeyRef.current !== null && encryptionKeysRef.current !== null;
+        const shouldRegenerateEncryptionMaterial =
+          reason === 'no_encryption_key' ||
+          reason === 'e2e_decrypt_failed' ||
+          reason === 'client_key_mismatch' ||
+          reason === 'encryption_required';
+
+        if (shouldRegenerateEncryptionMaterial) {
+          authRepairInProgressRef.current = true;
+          try {
+            if (await regenerateRemoteEncryptionMaterial(reason)) {
+              return;
+            }
+          } finally {
+            authRepairInProgressRef.current = false;
+          }
+        }
 
         if (
           reason === 'signing_key_missing' &&
@@ -534,7 +688,7 @@ export function useMobileChatWebViewBridge(props: any) {
                   '[2FA] Restored signing keys from SecureStore after WebView auth failure'
                 );
                 reconnectAttemptRef.current = 1;
-                setWebViewReloadKey((prev: number) => prev + 1);
+                repairMountedWebViewBridge('signing-key-restored-after-webview-auth-failure');
                 return;
               }
             }
@@ -549,12 +703,15 @@ export function useMobileChatWebViewBridge(props: any) {
         if (
           hasSigningKeysInMemory &&
           hasEncryptionKeysInMemory &&
-          reason === 'signature_required'
+          (reason === 'signature_required' ||
+            reason === 'e2e_decrypt_failed' ||
+            reason === 'client_key_mismatch')
         ) {
           if (typeof dialogBindings.bootstrapKeys === 'function') {
             try {
               console.log(
-                '[2FA] Attempting silent session bootstrap after signature_required to refresh signing material'
+                '[2FA] Attempting silent session bootstrap after auth/key mismatch to refresh session material',
+                { reason }
               );
               const bootstrapped = await dialogBindings.bootstrapKeys();
               if (
@@ -563,14 +720,16 @@ export function useMobileChatWebViewBridge(props: any) {
                 encryptionKeysRef.current?.privateKeyBase64 &&
                 derivedAesKeyRef.current
               ) {
-                console.log('[2FA] Silent session bootstrap succeeded after signature_required');
+                console.log('[2FA] Silent session bootstrap succeeded after auth/key mismatch', {
+                  reason,
+                });
                 reconnectAttemptRef.current = 1;
-                setWebViewReloadKey((prev: number) => prev + 1);
+                repairMountedWebViewBridge(`${reason}-silent-bootstrap-succeeded`);
                 return;
               }
             } catch (bootstrapError) {
               console.warn(
-                '[2FA] Silent session bootstrap failed after signature_required:',
+                '[2FA] Silent session bootstrap failed after auth/key mismatch:',
                 bootstrapError
               );
             }
@@ -581,7 +740,7 @@ export function useMobileChatWebViewBridge(props: any) {
               reason,
             });
             reconnectAttemptRef.current = 1;
-            setWebViewReloadKey((prev: number) => prev + 1);
+            repairMountedWebViewBridge(`${reason}-reinject-existing-auth-material`);
             return;
           }
 
@@ -589,33 +748,11 @@ export function useMobileChatWebViewBridge(props: any) {
           const backoffDelay =
             RECONNECT_BACKOFF_MS[Math.min(currentAttempt, RECONNECT_BACKOFF_MS.length - 1)];
           console.log(
-            `[2FA] Signature repair retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
+            `[2FA] Auth/key repair retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
           );
           reconnectTimeoutRef.current = setTimeout(() => {
             reconnectTimeoutRef.current = null;
-            setWebViewReloadKey((prev: number) => prev + 1);
-          }, backoffDelay);
-          return;
-        }
-
-        if (hasSigningKeysInMemory && hasEncryptionKeysInMemory && reason === 'no_encryption_key') {
-          if (currentAttempt === 0) {
-            console.log('[2FA] Attempting repair by re-injecting existing auth material', {
-              reason,
-            });
-            reconnectAttemptRef.current = 1;
-            setWebViewReloadKey((prev: number) => prev + 1);
-            return;
-          }
-          reconnectAttemptRef.current = currentAttempt + 1;
-          const backoffDelay =
-            RECONNECT_BACKOFF_MS[Math.min(currentAttempt, RECONNECT_BACKOFF_MS.length - 1)];
-          console.log(
-            `[2FA] Re-injected keys failed, scheduling retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
-          );
-          reconnectTimeoutRef.current = setTimeout(() => {
-            reconnectTimeoutRef.current = null;
-            setWebViewReloadKey((prev: number) => prev + 1);
+            repairMountedWebViewBridge(`${reason}-retry`);
           }, backoffDelay);
           return;
         }
@@ -631,7 +768,9 @@ export function useMobileChatWebViewBridge(props: any) {
             if (
               (reason === 'invalid_signature' ||
                 reason === 'invalid_session' ||
-                reason === 'signature_required') &&
+                reason === 'signature_required' ||
+                reason === 'client_key_mismatch' ||
+                reason === 'e2e_decrypt_failed') &&
               typeof dialogBindings.bootstrapKeys === 'function'
             ) {
               try {
@@ -650,7 +789,7 @@ export function useMobileChatWebViewBridge(props: any) {
                   );
                   authRepairInProgressRef.current = false;
                   reconnectAttemptRef.current = 1;
-                  setWebViewReloadKey((prev: number) => prev + 1);
+                  repairMountedWebViewBridge('webview-auth-failure-silent-bootstrap-succeeded');
                   return;
                 }
               } catch (silentBootstrapError) {
@@ -708,7 +847,7 @@ export function useMobileChatWebViewBridge(props: any) {
                 }
                 authRepairInProgressRef.current = false;
                 reconnectAttemptRef.current = 1;
-                setWebViewReloadKey((prev: number) => prev + 1);
+                repairMountedWebViewBridge('restored-keys-from-secure-store');
                 return;
               }
             }
@@ -740,7 +879,7 @@ export function useMobileChatWebViewBridge(props: any) {
                   );
                   authRepairInProgressRef.current = false;
                   reconnectAttemptRef.current = 1;
-                  setWebViewReloadKey((prev: number) => prev + 1);
+                  repairMountedWebViewBridge('restored-encryption-key-from-shared-keychain');
                   return;
                 }
               } catch (sharedKeyError) {
@@ -763,7 +902,7 @@ export function useMobileChatWebViewBridge(props: any) {
                 ) {
                   console.log('[2FA] Silent key bootstrap succeeded after missing local keys');
                   reconnectAttemptRef.current = 1;
-                  setWebViewReloadKey((prev: number) => prev + 1);
+                  repairMountedWebViewBridge('silent-key-bootstrap-succeeded');
                   return;
                 }
               } catch (silentBootstrapError) {
@@ -788,7 +927,7 @@ export function useMobileChatWebViewBridge(props: any) {
             void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
             void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
             remoteSessionTokenRef.current = null;
-            closeChatModal();
+            closeForFatalAuthFailure();
           } catch (err) {
             console.warn('[2FA] Failed to check SecureStore:', err);
             authRepairInProgressRef.current = false;
@@ -796,13 +935,17 @@ export function useMobileChatWebViewBridge(props: any) {
             encryptionKeysRef.current = null;
             derivedAesKeyRef.current = null;
             forceNewChallengeRef.current = true;
-            closeChatModal();
+            closeForFatalAuthFailure();
           }
         })();
         return;
       }
 
       if (parsed.type !== 'publicChatSessionStatus') {
+        return;
+      }
+
+      if (isRemoteSurface) {
         return;
       }
 
@@ -875,8 +1018,10 @@ export function useMobileChatWebViewBridge(props: any) {
     [
       allowAnyDeviceForTwoFactorRef,
       authRepairInProgressRef,
-      chatWebViewRef,
+      activeWebViewRef,
       closeChatModal,
+      closeActiveView,
+      closeForFatalAuthFailure,
       CONNECTION_LOST,
       deriveAESKey,
       dialogBindings,
@@ -904,6 +1049,7 @@ export function useMobileChatWebViewBridge(props: any) {
       requestMicrophonePermission,
       activeRemoteDeviceIdRef,
       remoteSessionByDeviceRef,
+      isRemoteSurface,
       setActiveChat,
       setAgentsError,
       setChatReady,
@@ -915,7 +1061,8 @@ export function useMobileChatWebViewBridge(props: any) {
       setTwoFactorChallenge,
       setTwoFactorCode,
       setTwoFactorError,
-      setWebViewReloadKey,
+      repairMountedWebViewBridge,
+      regenerateRemoteEncryptionMaterial,
       sharedKeychainModule,
       showAnywhereAccessDialog,
       signRawWithKey,

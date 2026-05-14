@@ -38,6 +38,17 @@ type RemoteSurfaceAuthRequestOptions = {
   body?: Record<string, unknown>;
 };
 
+const sanitizeRemoteSurfaceAuthBody = (
+  body: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined => {
+  if (!body) {
+    return undefined;
+  }
+  const sanitizedBody = { ...body };
+  delete sanitizedBody.workspaceId;
+  return sanitizedBody;
+};
+
 export const buildRemoteSurfaceAuthHeaders = (
   options: Pick<RemoteSurfaceAuthRequestOptions, 'includeRemoteSessionToken' | 'headers'> = {}
 ): Record<string, string> => {
@@ -76,7 +87,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
         deviceId: options.deviceId ?? undefined,
       }),
       headers: buildRemoteSurfaceAuthHeaders(options),
-      body: options.body,
+      body: sanitizeRemoteSurfaceAuthBody(options.body),
     })) as RemoteSurfaceAuthPayload | null | undefined;
 
     return {

@@ -249,6 +249,8 @@ const REMOTE_SESSION_SETUP_REASONS = new Set([
   'missing_session',
   'no_encryption_key',
   'encryption_required',
+  'client_key_mismatch',
+  'e2e_decrypt_failed',
 ]);
 
 export const REMOTE_CREDENTIAL_RESET_REASONS = new Set([

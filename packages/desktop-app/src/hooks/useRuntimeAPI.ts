@@ -32,10 +32,7 @@ import {
   InitSessionParams,
 } from '../api/runtime-api';
 
-type UseRuntimeInitSessionParams =
-  | (Omit<Extract<InitSessionParams, { agentId: string }>, 'agentId'> & { agentId?: string })
-  | Extract<InitSessionParams, { workspaceId: string }>
-  | Extract<InitSessionParams, { useDefaultAgent: true }>;
+type UseRuntimeInitSessionParams = Omit<InitSessionParams, 'agentId'> & { agentId?: string };
 
 export interface UseRuntimeAPIOptions {
   /** Explicit agent ID (overrides auto-detection) */
@@ -64,7 +61,9 @@ export interface UseRuntimeAPIResult {
 
   // Convenience methods that track state
   /** Initialize a session and update internal state */
-  initSession: (params: UseRuntimeInitSessionParams) => Promise<{ sessionId: string; success: boolean }>;
+  initSession: (
+    params: UseRuntimeInitSessionParams
+  ) => Promise<{ sessionId: string; success: boolean }>;
 
   /** Set the current session ID */
   setSessionId: (sessionId: string | null) => void;
@@ -117,39 +116,20 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
           ? params.workspaceId.trim()
           : null;
 
-      if (!targetAgentId && !normalizedWorkspaceId && !('useDefaultAgent' in params && params.useDefaultAgent)) {
+      if (!targetAgentId) {
         throw new Error('Agent ID is required for session initialization');
       }
 
-      const {
-        agentId: _agentId,
-        userInitiated,
-        workspaceId: _workspaceId,
-        useDefaultAgent: _useDefaultAgent,
-        ...rest
-      } = params;
-      const effectiveUserInitiated = userInitiated ?? (rest.remotelyInitiated === true ? false : true);
+      const { agentId: _agentId, userInitiated, workspaceId: _workspaceId, ...rest } = params;
+      const effectiveUserInitiated =
+        userInitiated ?? (rest.remotelyInitiated === true ? false : true);
 
-      const normalizedParams: InitSessionParams =
-        'useDefaultAgent' in params && params.useDefaultAgent
-          ? {
-              ...rest,
-              useDefaultAgent: true,
-              ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
-              userInitiated: effectiveUserInitiated,
-            }
-          : targetAgentId
-            ? {
-                ...rest,
-                agentId: targetAgentId,
-                ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
-                userInitiated: effectiveUserInitiated,
-              }
-            : {
-                ...rest,
-                workspaceId: normalizedWorkspaceId as string,
-                userInitiated: effectiveUserInitiated,
-              };
+      const normalizedParams: InitSessionParams = {
+        ...rest,
+        agentId: targetAgentId,
+        ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
+        userInitiated: effectiveUserInitiated,
+      };
 
       const result = await apiRef.current.initSession(normalizedParams);
 

@@ -187,6 +187,14 @@ export function useAnywhereAccessDialogEntry(props: any) {
       if (!target?.deviceId) {
         return;
       }
+      const explicitPinnedTarget =
+        twoFactorTargetDeviceIdRef.current ?? pinnedRemoteDeviceIdRef.current ?? null;
+      if (explicitPinnedTarget && explicitPinnedTarget !== target.deviceId) {
+        console.warn(
+          `[2FA] Ignoring mismatched challenge device ${target.deviceId} from ${context}; keeping explicit target ${explicitPinnedTarget}`
+        );
+        return;
+      }
       if (twoFactorTargetDeviceIdRef.current !== target.deviceId) {
         console.log(`[2FA] Using challenge device ${target.deviceId} from ${context}`);
       }

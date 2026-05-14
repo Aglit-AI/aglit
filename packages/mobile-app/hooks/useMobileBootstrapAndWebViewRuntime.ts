@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
@@ -41,7 +42,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setAuthError,
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
-    setWebViewReloadKey,
     setAppLifecycleState,
     setChatReady,
     refreshTokenStorageKey,
@@ -63,9 +63,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
 
   const syncMountedWebViewBridgeState = useCallback(
     (reason: string): boolean => {
-      if (Platform.OS === 'ios') {
-        return false;
-      }
       if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
         return false;
       }
@@ -191,9 +188,6 @@ true;
 
   const syncMountedWebViewAppState = useCallback(
     (nextState: string, reason: string): boolean => {
-      if (Platform.OS === 'ios') {
-        return false;
-      }
       if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
         return false;
       }
@@ -242,13 +236,13 @@ true;
     }
     webViewAuthVersionRef.current = accessTokenVersion;
     if (!syncMountedWebViewBridgeState('access-token-updated')) {
-      setWebViewReloadKey((prev: number) => prev + 1);
+      injectMobileWebViewBridgeRepair(chatWebViewRef, 'access-token-updated');
     }
   }, [
     accessTokenRef,
     accessTokenVersion,
+    chatWebViewRef,
     mountedChatTarget,
-    setWebViewReloadKey,
     syncMountedWebViewBridgeState,
     webViewAuthVersionRef,
   ]);
@@ -266,11 +260,11 @@ true;
     }
     webViewUserEmailRef.current = normalizedEmail;
     if (!syncMountedWebViewBridgeState('user-email-updated')) {
-      setWebViewReloadKey((prev: number) => prev + 1);
+      injectMobileWebViewBridgeRepair(chatWebViewRef, 'user-email-updated');
     }
   }, [
+    chatWebViewRef,
     mountedChatTarget,
-    setWebViewReloadKey,
     syncMountedWebViewBridgeState,
     userEmail,
     webViewUserEmailRef,
@@ -374,14 +368,20 @@ true;
           if (
             !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-active-remote-session')
           ) {
-            setWebViewReloadKey((prev: number) => prev + 1);
+            injectMobileWebViewBridgeRepair(
+              chatWebViewRef,
+              'bootstrap-restore-active-remote-session'
+            );
           }
         } else if (storedRemoteSessionToken && !remoteSessionTokenRef.current) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
           if (
             !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
           ) {
-            setWebViewReloadKey((prev: number) => prev + 1);
+            injectMobileWebViewBridgeRepair(
+              chatWebViewRef,
+              'bootstrap-restore-legacy-remote-session'
+            );
           }
         }
         if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
@@ -410,7 +410,7 @@ true;
               };
               console.log('[auth] Restored device signing keys from storage');
               if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-signing-keys')) {
-                setWebViewReloadKey((prev: number) => prev + 1);
+                injectMobileWebViewBridgeRepair(chatWebViewRef, 'bootstrap-restore-signing-keys');
               }
             }
           } catch (parseError) {
@@ -442,11 +442,48 @@ true;
                   );
               }
               if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-encryption-keys')) {
-                setWebViewReloadKey((prev: number) => prev + 1);
+                injectMobileWebViewBridgeRepair(
+                  chatWebViewRef,
+                  'bootstrap-restore-encryption-keys'
+                );
               }
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored encryption keys:', parseError);
+          }
+        }
+        if (
+          !encryptionKeysRef.current?.privateKeyBase64 &&
+          sharedKeychainModule &&
+          activeServerPublicKey
+        ) {
+          try {
+            const sharedPrivateKeyBase64 = await sharedKeychainModule.getEncryptionKey();
+            if (sharedPrivateKeyBase64 && sharedPrivateKeyBase64.trim().length > 0) {
+              encryptionKeysRef.current = {
+                privateKeyBase64: sharedPrivateKeyBase64.trim(),
+                publicKeyBase64: '',
+                serverPublicKeyBase64: activeServerPublicKey,
+              };
+              derivedAesKeyRef.current = deriveAESKey(
+                sharedPrivateKeyBase64.trim(),
+                activeServerPublicKey
+              );
+              console.log('[auth] Restored device encryption key from shared keychain');
+              if (
+                !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-shared-encryption-key')
+              ) {
+                injectMobileWebViewBridgeRepair(
+                  chatWebViewRef,
+                  'bootstrap-restore-shared-encryption-key'
+                );
+              }
+            }
+          } catch (sharedKeyError) {
+            console.warn(
+              '[auth] Failed to restore device encryption key from shared keychain:',
+              sharedKeyError
+            );
           }
         }
         if (
@@ -467,7 +504,7 @@ true;
             JSON.stringify(encryptionKeysRef.current)
           ).catch(() => {});
           if (!syncMountedWebViewBridgeStateRef.current('bootstrap-refresh-server-public-key')) {
-            setWebViewReloadKey((prev: number) => prev + 1);
+            injectMobileWebViewBridgeRepair(chatWebViewRef, 'bootstrap-refresh-server-public-key');
           }
         }
         if (!remoteSessionIdRef.current && storedRemoteSessionId) {
@@ -497,10 +534,14 @@ true;
           }
 
           try {
-            const response = await publicApiClient.request('/users/me', {}, {
-              headers: cookieHeaders,
-              credentials: 'omit',
-            });
+            const response = await publicApiClient.request(
+              '/users/me',
+              {},
+              {
+                headers: cookieHeaders,
+                credentials: 'omit',
+              }
+            );
             if (!response.ok) {
               const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
               if (isExplicitlyInvalidSession) {
@@ -646,7 +687,6 @@ true;
     setRemoteAuthBootstrapReady,
     setRemoteSessionByDevice,
     setUserEmail,
-    setWebViewReloadKey,
     sharedKeychainModule,
     signingKeysRef,
     signingKeysStorageKey,

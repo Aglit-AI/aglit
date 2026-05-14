@@ -339,7 +339,10 @@ export function useMobileHomeResources(props: any) {
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
       if (needsKeyReset) {
-        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+        if (!repaired) {
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        }
       }
       setTasks([]);
     } finally {
@@ -353,6 +356,7 @@ export function useMobileHomeResources(props: any) {
     effectiveHasActiveRemoteSessionContext,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
+    repairRemoteSessionAuth,
     resetRemoteAccessCredentials,
     parseRemoteJsonResponse,
     remoteRequester,
@@ -574,10 +578,18 @@ export function useMobileHomeResources(props: any) {
         })),
       });
       setAvailableHomeReferences(deduped);
-      void SecureStore.setItemAsync(
-        LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY,
-        JSON.stringify(deduped)
-      ).catch(() => {});
+      const serializedReferences = JSON.stringify(deduped);
+      if (serializedReferences.length <= 2048) {
+        void SecureStore.setItemAsync(
+          LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY,
+          serializedReferences
+        ).catch(() => {});
+      } else {
+        console.log('[home-references] Skipping SecureStore cache for large reference list', {
+          byteLength: serializedReferences.length,
+          count: deduped.length,
+        });
+      }
     } catch (error) {
       console.warn('Failed to load home references', error);
       const reason = getRemoteSessionErrorReason(error);
@@ -585,7 +597,10 @@ export function useMobileHomeResources(props: any) {
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
       if (needsKeyReset) {
-        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+        if (!repaired) {
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        }
       }
       try {
         const stored = await SecureStore.getItemAsync(LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY);
@@ -611,6 +626,7 @@ export function useMobileHomeResources(props: any) {
     remoteRequester,
     remoteRuntimeClient,
     remoteCredentialResetReasons,
+    repairRemoteSessionAuth,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
     showAnywhereAccessDialog,
@@ -647,7 +663,10 @@ export function useMobileHomeResources(props: any) {
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
       if (needsKeyReset) {
-        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+        if (!repaired) {
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        }
       }
 
       void loadHomeReferences().catch((reloadError: unknown) => {
@@ -668,6 +687,7 @@ export function useMobileHomeResources(props: any) {
     loadAgents,
     loadHomeReferences,
     remoteCredentialResetReasons,
+    repairRemoteSessionAuth,
     resetRemoteAccessCredentials,
     setChatLandingAglitRefreshing,
   ]);
@@ -755,7 +775,10 @@ export function useMobileHomeResources(props: any) {
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
           isEncryptionKeyMismatchError(error);
         if (needsKeyReset) {
-          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+          const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+          if (!repaired) {
+            resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+          }
         }
       } finally {
         if (!silent) {
@@ -777,6 +800,7 @@ export function useMobileHomeResources(props: any) {
       remoteRequester,
       remoteRuntimeClient,
       remoteCredentialResetReasons,
+      repairRemoteSessionAuth,
       resetRemoteAccessCredentials,
       resolveAgentTarget,
       rootAgentId,

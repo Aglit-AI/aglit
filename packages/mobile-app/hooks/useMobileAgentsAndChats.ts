@@ -360,10 +360,11 @@ export function useMobileAgentsAndChats(props: any) {
         return;
       }
       if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
-        console.warn(
-          '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
-        );
-        resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        console.warn('[loadAgents] Remote auth mismatch detected, attempting silent repair');
+        const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+        if (!repaired) {
+          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+        }
         setAgentsError(deviceSetupRequired);
         setAgents([]);
         return;
@@ -400,6 +401,7 @@ export function useMobileAgentsAndChats(props: any) {
     parseCompositeAgentId,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
     remoteRequester,
     remoteCredentialResetReasons,
     remoteSessionIdRef,
@@ -820,10 +822,11 @@ export function useMobileAgentsAndChats(props: any) {
           return;
         }
         if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
-          console.warn(
-            '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
-          );
-          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+          console.warn('[loadChats] Remote auth mismatch detected, attempting silent repair');
+          const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+          if (!repaired) {
+            resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+          }
           setChatsError(deviceSetupRequired);
           setChats([]);
           setTotalChatCount(0);
@@ -878,6 +881,7 @@ export function useMobileAgentsAndChats(props: any) {
       previewDebug,
       prepareRemoteSessionRequest,
       refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
       remoteRequester,
       remoteCredentialResetReasons,
       remoteSessionByDeviceRef,

@@ -150,6 +150,7 @@ import { useMobileChatLandingPickerEffects } from './hooks/useMobileChatLandingP
 import { useMobileChatLandingSelection } from './hooks/useMobileChatLandingSelection';
 import { useMobileChatOpeners } from './hooks/useMobileChatOpeners';
 import { useMobileChatSearchNavigation } from './hooks/useMobileChatSearchNavigation';
+import { useMobileChatWebViewBridge } from './hooks/useMobileChatWebViewBridge';
 import { useMobileComputerMetrics } from './hooks/useMobileComputerMetrics';
 import { useMobileDeepLinkNotifications } from './hooks/useMobileDeepLinkNotifications';
 import { useMobileHomeLayout } from './hooks/useMobileHomeLayout';
@@ -186,6 +187,8 @@ import {
 import {
   buildCanonicalRemoteDeviceViewPath,
   buildCanonicalRemoteWorkspaceSurfacePath,
+  getMobileRemoteSurfacePathOverride,
+  parseMobileRemoteSurfaceNavigationTarget,
 } from './lib/mobileRemoteRoutes';
 import {
   MOBILE_SPOOF_STATE_STORAGE_KEY,
@@ -421,8 +424,10 @@ function AppContent(): React.JSX.Element {
   const hasUserSelectedWorkspaceRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
+  const [remoteSurfaceWebViewReloadKey, setRemoteSurfaceWebViewReloadKey] = useState(0);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
   const chatWebViewRef = useRef<any>(null);
+  const remoteSurfaceWebViewRef = useRef<any>(null);
   const webViewAuthVersionRef = useRef(0);
   const webViewUserEmailRef = useRef<string | null>(null);
   const warmChatOpenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -430,6 +435,8 @@ function AppContent(): React.JSX.Element {
   const pendingRemoteOverlaySurfaceRef = useRef<{
     surface: 'computer' | 'terminal';
     requestedDeviceId?: string | null;
+    workspaceId?: string | null;
+    urlPath?: string | null;
     queuedAtMs: number;
   } | null>(null);
   // Signing and encryption keys for request authentication (native crypto)
@@ -746,11 +753,21 @@ function AppContent(): React.JSX.Element {
   });
 
   const { handleTransientWebViewError, webViewRetryTimeoutRef } = useMobileWebViewRecovery({
-    activeChat: activeChat ?? (activeRemoteSurface as ActiveChatTarget | null),
+    activeChat,
     chatWebViewRef,
     windowWidth,
     windowHeight,
     setWebViewReloadKey,
+  });
+  const {
+    handleTransientWebViewError: handleRemoteSurfaceTransientWebViewError,
+    webViewRetryTimeoutRef: remoteSurfaceWebViewRetryTimeoutRef,
+  } = useMobileWebViewRecovery({
+    activeChat: activeChat ?? (activeRemoteSurface as ActiveChatTarget | null),
+    chatWebViewRef: remoteSurfaceWebViewRef,
+    windowWidth,
+    windowHeight,
+    setWebViewReloadKey: setRemoteSurfaceWebViewReloadKey,
   });
 
   const {
@@ -771,6 +788,8 @@ function AppContent(): React.JSX.Element {
     forceNewChallengeRef,
     setRemoteSessionCookieResetKey,
     setWebViewReloadKey,
+    chatWebViewRef,
+    sharedKeychainModule: SharedKeychainModule,
     deriveAESKey,
     remoteSessionMapStorageKey: REMOTE_SESSION_MAP_STORAGE_KEY,
     activeRemoteDeviceStorageKey: ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
@@ -847,22 +866,18 @@ function AppContent(): React.JSX.Element {
       return true;
     }
     const storedSession = remoteSessionByDevice[activeDeviceId];
-    return Boolean(
-      storedSession?.sessionId &&
-      storedSession?.sessionToken &&
-      (remoteAuthBootstrapReady ||
-        (remoteSessionIdRef.current &&
-          remoteSessionTokenRef.current &&
-          signingKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.serverPublicKeyBase64))
+    const hasUsableRemoteCredentials = Boolean(
+      remoteSessionIdRef.current &&
+      remoteSessionTokenRef.current &&
+      signingKeysRef.current?.privateKeyBase64 &&
+      encryptionKeysRef.current?.privateKeyBase64 &&
+      encryptionKeysRef.current?.serverPublicKeyBase64 &&
+      derivedAesKeyRef.current
     );
-  }, [
-    activeRemoteDeviceId,
-    remoteAuthBootstrapReady,
-    remoteSessionByDevice,
-    remoteSessionCookieResetKey,
-  ]);
+    return Boolean(
+      storedSession?.sessionId && storedSession?.sessionToken && hasUsableRemoteCredentials
+    );
+  }, [activeRemoteDeviceId, remoteSessionByDevice, remoteSessionCookieResetKey]);
   useEffect(() => {
     setHasActiveRemoteSessionContext(derivedHasActiveRemoteSessionContext);
   }, [derivedHasActiveRemoteSessionContext, setHasActiveRemoteSessionContext]);
@@ -1236,11 +1251,10 @@ function AppContent(): React.JSX.Element {
   }, [activeRemoteSurface, logAppEvent]);
 
   useEffect(() => {
-    if (!activeChat || !activeRemoteSurface) {
-      return;
-    }
-    setActiveRemoteSurface(null);
-    setRemoteSurfaceReady(false);
+    // Intentionally do not auto-close the remote surface when chat state changes.
+    // Remote desktop/terminal pages can emit chat/session updates through the shared
+    // WebView bridge, and tearing down the surface here causes the app to snap back
+    // to the chat/new-chat WebView immediately after the stream starts.
   }, [activeChat, activeRemoteSurface]);
 
   const {
@@ -1266,6 +1280,59 @@ function AppContent(): React.JSX.Element {
     remoteSessionCookieResetKey,
     buildAuthHeaders,
     onCloseRemoteSurface: closeRemoteSurface,
+  });
+
+  const remoteSurfaceRuntime = useMemo(
+    () => ({
+      ...anywhereAccess,
+      remoteSessionTokenRef,
+      remoteSessionIdRef,
+      signingKeysRef,
+      encryptionKeysRef,
+      derivedAesKeyRef,
+      setAgentsError,
+      setChatsError,
+      setWebViewReloadKey: setRemoteSurfaceWebViewReloadKey,
+      logAppEvent,
+    }),
+    [
+      anywhereAccess,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      logAppEvent,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+      setAgentsError,
+      setChatsError,
+      signingKeysRef,
+    ]
+  );
+
+  const { handleWebViewMessage: handleRemoteSurfaceWebViewMessage } = useMobileChatWebViewBridge({
+    webViewRef: remoteSurfaceWebViewRef,
+    renderedChatTargetKey: remoteSurfaceTargetKey,
+    notificationsEnabled,
+    sharedKeychainModule: SharedKeychainModule,
+    inferSigningAlgorithm,
+    deriveAESKey,
+    signRawWithKey,
+    signRequestWithKey,
+    requestCameraPermission,
+    requestMicrophonePermission,
+    syncRemoteSessionMapForActiveDevice,
+    closeChatModal,
+    closeCurrentView: closeRemoteSurfaceFromHook,
+    toAbsoluteUrl,
+    setRemoteSessionCookieResetKey,
+    setLoadedChatTargetKey: () => {},
+    setChatReady: setRemoteSurfaceReady,
+    setActiveChat,
+    normalizeAgentIdForMatch,
+    setNotificationsEnabled,
+    activeRemoteDeviceIdRef,
+    remoteSessionByDeviceRef,
+    runtime: remoteSurfaceRuntime,
+    isRemoteSurface: true,
   });
 
   const { openAccountDrawer, deleteAccount } = useMobileAccountActions({
@@ -1681,7 +1748,9 @@ function AppContent(): React.JSX.Element {
     desktopBodyFontFamily: DESKTOP_BODY_FONT_FAMILY,
     desktopChatTitleFontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
   });
-  const chatLandingBackgroundGradientColors = useMemo<readonly [string, string, string] | null>(() => {
+  const chatLandingBackgroundGradientColors = useMemo<
+    readonly [string, string, string] | null
+  >(() => {
     const theme = chatLandingWorkspaceTheme;
     if (!theme) {
       return null;
@@ -1793,6 +1862,8 @@ function AppContent(): React.JSX.Element {
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
+    resolveRemoteOverlayWorkspaceId,
+    mountedChatTarget,
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({
@@ -2178,12 +2249,26 @@ function AppContent(): React.JSX.Element {
   );
 
   const openRemoteOverlaySurface = useCallback(
-    async (surface: 'computer' | 'terminal', requestedDeviceId?: string | null) => {
+    async (
+      surface: 'computer' | 'terminal',
+      requestedDeviceId?: string | null,
+      options?: {
+        workspaceId?: string | null;
+        urlPath?: string | null;
+      }
+    ) => {
       try {
+        setShowNavDrawer(false);
+        cancelPendingChatSchedule();
+        cancelWarmChatOpen();
+        pendingChatTargetRef.current = null;
+
         if (isRestoringSession) {
           pendingRemoteOverlaySurfaceRef.current = {
             surface,
             requestedDeviceId,
+            workspaceId: options?.workspaceId ?? null,
+            urlPath: options?.urlPath ?? null,
             queuedAtMs: Date.now(),
           };
           return;
@@ -2194,6 +2279,8 @@ function AppContent(): React.JSX.Element {
           pendingRemoteOverlaySurfaceRef.current = {
             surface,
             requestedDeviceId,
+            workspaceId: options?.workspaceId ?? null,
+            urlPath: options?.urlPath ?? null,
             queuedAtMs: Date.now(),
           };
           return;
@@ -2229,7 +2316,10 @@ function AppContent(): React.JSX.Element {
           openWorkspaceComputerPicker('computers');
           return;
         }
-        const resolvedRemoteWorkspaceId = resolveRemoteOverlayWorkspaceId();
+        const resolvedRemoteWorkspaceId =
+          (typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
+            ? options.workspaceId.trim()
+            : '') || resolveRemoteOverlayWorkspaceId();
         const existingPendingSurface = pendingRemoteOverlaySurfaceRef.current;
         const pendingQueuedAtMs = existingPendingSurface?.queuedAtMs ?? Date.now();
         const shouldWaitForWorkspaceContext =
@@ -2240,6 +2330,11 @@ function AppContent(): React.JSX.Element {
           pendingRemoteOverlaySurfaceRef.current = {
             surface,
             requestedDeviceId: deviceId,
+            workspaceId: options?.workspaceId ?? resolvedRemoteWorkspaceId ?? null,
+            urlPath:
+              (typeof options?.urlPath === 'string' && options.urlPath.trim().length > 0
+                ? options.urlPath.trim()
+                : null) ?? null,
             queuedAtMs: pendingQueuedAtMs,
           };
           return;
@@ -2253,19 +2348,25 @@ function AppContent(): React.JSX.Element {
           deviceId,
           workspaceId: resolvedRemoteWorkspaceId,
           sessionId: initialSessionIdForDevice ?? undefined,
-          urlPath: resolvedRemoteWorkspaceId
-            ? buildCanonicalRemoteWorkspaceSurfacePath({
-                deviceId,
-                workspaceId: resolvedRemoteWorkspaceId,
-                surface,
-              })
-            : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
+          urlPath:
+            (typeof options?.urlPath === 'string' && options.urlPath.trim().length > 0
+              ? options.urlPath.trim()
+              : null) ??
+            (resolvedRemoteWorkspaceId
+              ? buildCanonicalRemoteWorkspaceSurfacePath({
+                  deviceId,
+                  workspaceId: resolvedRemoteWorkspaceId,
+                  surface,
+                })
+              : buildCanonicalRemoteDeviceViewPath(deviceId, surface)),
           reloadNonce: `${surface}-${deviceId}-${Date.now()}`,
         };
         const queuePendingSurfaceAfterAuth = () => {
           pendingRemoteOverlaySurfaceRef.current = {
             surface,
             requestedDeviceId: deviceId,
+            workspaceId: resolvedRemoteWorkspaceId,
+            urlPath: overlayTarget.urlPath ?? null,
             queuedAtMs: Date.now(),
           };
         };
@@ -2277,8 +2378,25 @@ function AppContent(): React.JSX.Element {
           Boolean(
             signingKeysRef.current?.privateKeyBase64 &&
             encryptionKeysRef.current?.privateKeyBase64 &&
-            encryptionKeysRef.current?.serverPublicKeyBase64
+            encryptionKeysRef.current?.serverPublicKeyBase64 &&
+            derivedAesKeyRef.current
           );
+        const waitForUsableCryptoContext = async (): Promise<boolean> => {
+          if (hasUsableCryptoContext()) {
+            return true;
+          }
+          const deadline = Date.now() + 1500;
+          while (Date.now() < deadline) {
+            applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+            if (hasUsableCryptoContext()) {
+              return true;
+            }
+            await new Promise(resolve => {
+              setTimeout(resolve, 50);
+            });
+          }
+          return hasUsableCryptoContext();
+        };
         const canReuseActiveSession =
           activeRemoteDeviceIdRef.current === deviceId &&
           Boolean(remoteSessionTokenRef.current) &&
@@ -2296,28 +2414,47 @@ function AppContent(): React.JSX.Element {
         if (hasStoredSession || canReuseActiveSession) {
           applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
         }
-        if (hasStoredSession || canReuseActiveSession) {
-          const reuseResult = await tryReuseServerSessionForDevice(deviceId);
-          if (
-            !reuseResult.ok &&
-            (reuseResult.requiresTwoFactor ||
-              reuseResult.reason === 'unauthenticated' ||
-              reuseResult.reason === 'missing_session_fields')
-          ) {
-            queuePendingSurfaceAfterAuth();
-            openTwoFactorDialogForDevice(deviceId);
-            return;
-          }
-        }
         if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
           queuePendingSurfaceAfterAuth();
           openTwoFactorDialogForDevice(deviceId);
           return;
         }
-        if (!hasUsableCryptoContext()) {
+        if (!(await waitForUsableCryptoContext())) {
           queuePendingSurfaceAfterAuth();
           openTwoFactorDialogForDevice(deviceId);
           return;
+        }
+        if (hasStoredSession || canReuseActiveSession) {
+          const reuseResult = await Promise.race([
+            tryReuseServerSessionForDevice(deviceId),
+            new Promise(resolve => {
+              setTimeout(
+                () =>
+                  resolve({
+                    ok: false,
+                    requiresTwoFactor: false,
+                    reason: 'reuse_timeout',
+                  }),
+                2500
+              );
+            }),
+          ]);
+          if ((reuseResult as any).reason === 'reuse_timeout') {
+            console.warn('[remote-control] Timed out reusing server session; opening surface', {
+              surface,
+              deviceId,
+            });
+          }
+          if (
+            !(reuseResult as any).ok &&
+            ((reuseResult as any).requiresTwoFactor ||
+              (reuseResult as any).reason === 'unauthenticated' ||
+              (reuseResult as any).reason === 'missing_session_fields')
+          ) {
+            queuePendingSurfaceAfterAuth();
+            openTwoFactorDialogForDevice(deviceId);
+            return;
+          }
         }
         if (!accessTokenRef.current && hasSession) {
           void refreshAccessTokenSafely().catch(error => {
@@ -2357,6 +2494,8 @@ function AppContent(): React.JSX.Element {
       activeRemoteDeviceIdRef,
       availableHomeReferences.length,
       applyRemoteSessionForDevice,
+      cancelPendingChatSchedule,
+      cancelWarmChatOpen,
       closeChatModal,
       encryptionKeysRef,
       effectiveRemoteDevices,
@@ -2376,9 +2515,26 @@ function AppContent(): React.JSX.Element {
       setAgentsError,
       setChatsError,
       signingKeysRef,
+      setShowNavDrawer,
       tryReuseServerSessionForDevice,
       hasSession,
+      resolveRemoteOverlayWorkspaceId,
     ]
+  );
+
+  const openRemoteSurfaceLink = useCallback(
+    (url: string): boolean => {
+      const target = parseMobileRemoteSurfaceNavigationTarget(url);
+      if (!target) {
+        return false;
+      }
+      void openRemoteOverlaySurface(target.surface, target.deviceId, {
+        workspaceId: target.workspaceId,
+        urlPath: getMobileRemoteSurfacePathOverride(target),
+      });
+      return true;
+    },
+    [openRemoteOverlaySurface]
   );
 
   useEffect(() => {
@@ -2397,8 +2553,41 @@ function AppContent(): React.JSX.Element {
       return;
     }
     pendingRemoteOverlaySurfaceRef.current = null;
-    void openRemoteOverlaySurface(pendingSurface.surface, pendingSurface.requestedDeviceId);
+    const resumedWorkspaceId =
+      (typeof pendingSurface.workspaceId === 'string' &&
+      pendingSurface.workspaceId.trim().length > 0
+        ? pendingSurface.workspaceId.trim()
+        : '') || resolvedWorkspaceId;
+    const resumedDeviceId =
+      (typeof pendingSurface.requestedDeviceId === 'string' &&
+      pendingSurface.requestedDeviceId.trim().length > 0
+        ? pendingSurface.requestedDeviceId.trim()
+        : '') ||
+      activeRemoteDeviceIdRef.current?.trim() ||
+      activeRemoteDeviceId?.trim() ||
+      pickPreferredRemoteDesktopDeviceId(
+        effectiveRemoteDevices,
+        remoteSessionByDeviceRef.current
+      ) ||
+      null;
+    const resumedUrlPath =
+      (typeof pendingSurface.urlPath === 'string' && pendingSurface.urlPath.trim().length > 0
+        ? pendingSurface.urlPath.trim()
+        : '') ||
+      (resumedWorkspaceId && resumedDeviceId
+        ? buildCanonicalRemoteWorkspaceSurfacePath({
+            deviceId: resumedDeviceId,
+            workspaceId: resumedWorkspaceId,
+            surface: pendingSurface.surface,
+          })
+        : null);
+    void openRemoteOverlaySurface(pendingSurface.surface, pendingSurface.requestedDeviceId, {
+      workspaceId: resumedWorkspaceId,
+      urlPath: resumedUrlPath,
+    });
   }, [
+    activeRemoteDeviceId,
+    effectiveRemoteDevices,
     availableHomeReferences.length,
     hasSession,
     isRestoringSession,
@@ -2442,16 +2631,42 @@ function AppContent(): React.JSX.Element {
   });
 
   useEffect(() => {
+    const openScopedRemoteSurfaceFromNav = (surface: 'computer' | 'terminal') => {
+      const workspaceId = resolveRemoteOverlayWorkspaceId();
+      const deviceId =
+        activeRemoteDeviceIdRef.current?.trim() ||
+        activeRemoteDeviceId?.trim() ||
+        pickPreferredRemoteDesktopDeviceId(
+          effectiveRemoteDevices,
+          remoteSessionByDeviceRef.current
+        );
+      const urlPath =
+        workspaceId && deviceId
+          ? buildCanonicalRemoteWorkspaceSurfacePath({
+              deviceId,
+              workspaceId,
+              surface,
+            })
+          : null;
+      return openRemoteOverlaySurface(surface, deviceId, {
+        workspaceId,
+        urlPath,
+      });
+    };
+
     setChatHistoryDrawerInputState({
-      onOpenComputer: () => openRemoteOverlaySurface('computer'),
-      onOpenTerminal: () => openRemoteOverlaySurface('terminal'),
+      onOpenComputer: () => openScopedRemoteSurfaceFromNav('computer'),
+      onOpenTerminal: () => openScopedRemoteSurfaceFromNav('terminal'),
       remoteControlsDisabled: !hasSession || effectiveRemoteDevicesLoading,
       resolveConversationPreviewFramePath,
     });
   }, [
+    activeRemoteDeviceId,
+    effectiveRemoteDevices,
     effectiveRemoteDevicesLoading,
     hasSession,
     openRemoteOverlaySurface,
+    resolveRemoteOverlayWorkspaceId,
     resolveConversationPreviewFramePath,
     setChatHistoryDrawerInputState,
   ]);
@@ -2510,6 +2725,7 @@ function AppContent(): React.JSX.Element {
         webViewBridgeScript={webViewBridgeScript}
         renderedChatTargetKey={renderedChatTargetKey}
         shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
+        openRemoteSurfaceLink={openRemoteSurfaceLink}
         closeChatModal={closeChatModal}
         handleWebViewMessage={handleWebViewMessage}
         handleTransientWebViewError={handleTransientWebViewError}
@@ -2528,16 +2744,16 @@ function AppContent(): React.JSX.Element {
         chatViewportWidth={chatViewportWidth}
         windowHeight={windowHeight}
         chatViewportHeight={chatViewportHeight}
-        webViewReloadKey={webViewReloadKey}
-        remoteSurfaceWebViewRef={chatWebViewRef}
+        webViewReloadKey={remoteSurfaceWebViewReloadKey}
+        remoteSurfaceWebViewRef={remoteSurfaceWebViewRef}
         remoteSurfaceBridgeScript={remoteSurfaceBridgeScript}
         remoteSurfaceTargetKey={remoteSurfaceTargetKey}
         shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
         onCloseRemoteSurface={closeRemoteSurfaceFromHook}
-        onHandleWebViewMessage={handleWebViewMessage}
-        onHandleTransientWebViewError={handleTransientWebViewError}
+        onHandleWebViewMessage={handleRemoteSurfaceWebViewMessage}
+        onHandleTransientWebViewError={handleRemoteSurfaceTransientWebViewError}
         onSetRemoteSurfaceReady={setRemoteSurfaceReady}
-        webViewRetryTimeoutRef={webViewRetryTimeoutRef}
+        webViewRetryTimeoutRef={remoteSurfaceWebViewRetryTimeoutRef}
         renderChatLoadingScreen={renderChatLoadingScreen}
       />
       {renderBiometricGate()}

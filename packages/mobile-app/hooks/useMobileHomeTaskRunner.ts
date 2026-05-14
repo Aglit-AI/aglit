@@ -355,8 +355,9 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             selectedChatLandingAgentId: selectedChatLandingAgentIdRef.current,
             selectedWorkspaceId: selectedWorkspaceIdRef.current,
           });
+          const taskChatAgentId = rootAgentId;
           const resolvedAgent = resolveAgentTarget(
-            launchedAgentId || rootAgentId,
+            taskChatAgentId,
             activeRemoteDeviceIdRef.current
           );
           if (!resolvedAgent.deviceId) {

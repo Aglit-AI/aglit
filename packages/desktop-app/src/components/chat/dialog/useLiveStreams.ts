@@ -2,7 +2,6 @@ import { useCallback, type MutableRefObject } from 'react';
 
 import { WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
-import { useAgentStore } from '../../../stores/agentStore';
 import { getLatestTerminalText, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { debugLogToMain, snapshotToLiveStreamEvent } from './chatDialogStateHelpers';
@@ -30,6 +29,7 @@ const isResolvedChatSessionId = (value: string | null | undefined): value is str
 
 type UseLiveStreamsParams = {
   agentId: string | null | undefined;
+  workspaceId?: string | null | undefined;
   currentSessionId: string | null | undefined;
   currentSessionAgentId: string | null | undefined;
   resolvedAgentId: string | null | undefined;
@@ -42,6 +42,7 @@ type UseLiveStreamsParams = {
 
 export const useLiveStreams = ({
   agentId,
+  workspaceId,
   currentSessionId,
   currentSessionAgentId,
   resolvedAgentId: resolvedAgentIdFromContext,
@@ -192,18 +193,13 @@ export const useLiveStreams = ({
 
       let hydrationSucceeded = false;
       try {
+        const isRemoteRuntime = runtimeAPI.isRemote();
         const isPublicRemote = runtimeAPI.isSharedRemoteContext();
-        const requestedAgentIds = isPublicRemote
+        const requestedAgentIds = isRemoteRuntime
           ? [targetAgentId]
           : Array.from(
               new Set(
-                [
-                  targetAgentId,
-                  currentSessionAgentId,
-                  resolvedAgentIdFromContext,
-                  agentId,
-                  ...useAgentStore.getState().agents.map(entry => entry.id),
-                ].filter(
+                [targetAgentId, currentSessionAgentId, resolvedAgentIdFromContext, agentId].filter(
                   (candidate): candidate is string =>
                     typeof candidate === 'string' &&
                     candidate.trim().length > 0 &&
@@ -211,6 +207,14 @@ export const useLiveStreams = ({
                 )
               )
             );
+
+        debugLogToMain('hydrateSessionLiveStreams:requested-agent-ids', {
+          sessionId: targetSessionId,
+          agentId: targetAgentId,
+          isRemoteRuntime,
+          isPublicRemote,
+          requestedAgentIds,
+        });
 
         const snapshotFetchResults = await Promise.allSettled(
           requestedAgentIds.map(async candidateAgentId => {
@@ -220,7 +224,8 @@ export const useLiveStreams = ({
               {
                 tail: liveStreamHydrationTail,
                 includeSnapshots: true,
-              }
+              },
+              workspaceId ?? undefined
             );
             return { candidateAgentId, response };
           })
@@ -286,13 +291,27 @@ export const useLiveStreams = ({
           snapshotEntries: snapshotEntries.length,
         });
 
-        const allAgentIds = isPublicRemote ? [targetAgentId] : Array.from(discoveredAgentIds);
+        const stateAgentIds = requestedAgentIds;
+        if (discoveredAgentIds.size > requestedAgentIds.length) {
+          debugLogToMain('hydrateSessionLiveStreams:ignoring-expanded-source-agent-ids', {
+            sessionId: targetSessionId,
+            agentId: targetAgentId,
+            requestedAgentIds,
+            ignoredSourceAgentIds: Array.from(discoveredAgentIds).filter(
+              candidate => !requestedAgentIds.includes(candidate)
+            ),
+          });
+        }
         const stateFetchResults = await Promise.allSettled(
-          allAgentIds.map(async candidateAgentId => {
+          stateAgentIds.map(async candidateAgentId => {
             if (!candidateAgentId) {
               return { candidateAgentId: targetAgentId, state: null };
             }
-            const state = await runtimeAPI.getLiveStreamState(targetSessionId, candidateAgentId);
+            const state = await runtimeAPI.getLiveStreamState(
+              targetSessionId,
+              candidateAgentId,
+              workspaceId ?? undefined
+            );
             return { candidateAgentId, state };
           })
         );

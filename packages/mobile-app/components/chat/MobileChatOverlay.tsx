@@ -1,5 +1,7 @@
-import { Platform, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+
+import { X } from 'lucide-react-native';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -17,6 +19,7 @@ export function MobileChatOverlay(props: any) {
     webViewBridgeScript,
     renderedChatTargetKey,
     shouldInterceptWebBackNavigation,
+    onOpenRemoteSurfaceLink,
     onCloseChatModal,
     onHandleWebViewMessage,
     onHandleTransientWebViewError,
@@ -72,6 +75,25 @@ export function MobileChatOverlay(props: any) {
       >
         {chatSource && shouldMountChatWebView ? (
           <>
+            {isVisible ? (
+              <Pressable
+                accessibilityLabel="Close chat"
+                accessibilityRole="button"
+                onPress={onCloseChatModal}
+                hitSlop={10}
+                style={[
+                  styles.remoteOverlayBackButton,
+                  {
+                    position: 'absolute',
+                    top: Platform.OS === 'ios' ? 18 : 12,
+                    left: 12,
+                    zIndex: 20,
+                  },
+                ]}
+              >
+                <X size={20} color="#e2e8f0" strokeWidth={2.3} />
+              </Pressable>
+            ) : null}
             <WebView
               key={`chat-webview-${webViewReloadKey}-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
@@ -119,6 +141,12 @@ export function MobileChatOverlay(props: any) {
                 if (shouldInterceptWebBackNavigation(url)) {
                   onCloseChatModal();
                   return false;
+                }
+                if (typeof onOpenRemoteSurfaceLink === 'function') {
+                  const intercepted = onOpenRemoteSurfaceLink(url);
+                  if (intercepted) {
+                    return false;
+                  }
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
                   return false;

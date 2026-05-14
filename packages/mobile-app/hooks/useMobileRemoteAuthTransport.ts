@@ -6,7 +6,6 @@ import {
   encryptRemoteSessionPayload,
   prepareEncryptedRemoteSessionRequest,
   prepareSignedRemoteSessionRequest,
-  withRemoteSessionDecryptionSync,
 } from '@aglit-ai/public-api-client';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -42,13 +41,15 @@ export function useMobileRemoteAuthTransport(props: any) {
       const reason =
         lowerMessage.includes('ecdh') ||
         lowerMessage.includes('encryption key') ||
-        lowerMessage.includes('no decryption key') ||
-        lowerMessage.includes('decryption failed') ||
-        lowerMessage.includes('ghash')
+        lowerMessage.includes('no decryption key')
           ? 'no_encryption_key'
-          : fallbackReason;
+          : lowerMessage.includes('decryption failed') || lowerMessage.includes('ghash')
+            ? 'e2e_decrypt_failed'
+            : fallbackReason;
       if (reason === 'no_encryption_key') {
-        resetRemoteAccessCredentials?.(reason);
+        console.warn(
+          '[mobile-remote-auth] Preserving device credentials for no_encryption_key to allow key restore or explicit 2FA recovery'
+        );
       }
       const nextError = new Error(
         normalizedMessage.length > 0 ? normalizedMessage : 'Remote session ECDH material is missing'
@@ -56,7 +57,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       nextError.code = reason;
       return nextError;
     },
-    [resetRemoteAccessCredentials]
+    [derivedAesKeyRef, encryptionKeysRef, resetRemoteAccessCredentials, signingKeysRef]
   );
 
   const buildBearerAuthHeaders = useCallback((): Record<string, string> => {
@@ -304,12 +305,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
 
       try {
-        return withRemoteSessionDecryptionSync({
-          payload: data,
-          decrypt: (payload: unknown) => decryptPayload(aesKey as Uint8Array, payload),
-          source: 'mobile-remote-auth-transport',
-          message: 'Encryption key missing for this device. Approve the device again.',
-        }) as T;
+        return decryptPayload(aesKey as Uint8Array, data) as T;
       } catch (err) {
         const encryptionKeys = encryptionKeysRef.current;
         if (encryptionKeys?.privateKeyBase64 && encryptionKeys?.serverPublicKeyBase64) {
@@ -319,22 +315,17 @@ export function useMobileRemoteAuthTransport(props: any) {
               serverPublicKeyBase64: encryptionKeys.serverPublicKeyBase64,
             });
             derivedAesKeyRef.current = freshAesKey;
-            return withRemoteSessionDecryptionSync({
-              payload: data,
-              decrypt: (payload: unknown) => decryptPayload(freshAesKey, payload),
-              source: 'mobile-remote-auth-transport',
-              message: 'Encryption key missing for this device. Approve the device again.',
-            }) as T;
+            return decryptPayload(freshAesKey, data) as T;
           } catch {
             // Fall through to the normal remote-session repair path below.
           }
         }
-        console.error('[decryptResponseData] Decryption failed - keys may be out of sync:', err);
+        console.log('[decryptResponseData] Decryption failed; requesting key repair:', err);
         throw handleRemoteSessionEncryptionFailure(
           new Error(
             `Decryption failed: ${err instanceof Error ? err.message : 'invalid ghash tag'}`
           ),
-          'no_encryption_key'
+          'e2e_decrypt_failed'
         );
       }
     },

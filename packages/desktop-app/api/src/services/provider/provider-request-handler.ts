@@ -212,17 +212,22 @@ const buildProviderFallbackMessage = (
   return `${formatProviderLabel(provider)} error: ${detail}`;
 };
 
-const buildAglitFailoverThought = (options: {
+export const buildAglitFailoverThought = (options: {
   failedProvider: Provider | undefined;
   nextProvider: Provider | undefined;
   providerEventType?: string | null;
 }): string => {
-  const failedProviderLabel = providerDisplayLabel(options.failedProvider ?? null);
-  const nextProviderLabel = providerDisplayLabel(options.nextProvider ?? null);
   if (options.providerEventType === 'provider_quota_exceeded') {
-    return `User has hit ${failedProviderLabel} quota. Switching to ${nextProviderLabel}.`;
+    return 'Aglit hit a provider limit and is retrying with another provider.';
   }
-  return `${failedProviderLabel} ran into a terminal error. Switching to ${nextProviderLabel}.`;
+  return 'Aglit hit a provider error and is retrying with another provider.';
+};
+
+export const buildAglitExhaustedMessage = (providerEventType?: string | null): string => {
+  if (providerEventType === 'provider_quota_exceeded') {
+    return 'Aglit could not complete the request because every available routed provider hit quota or capacity limits.';
+  }
+  return 'Aglit could not complete the request after trying all available routed providers.';
 };
 
 const RECOVERY_SCAFFOLD_MARKERS = [
@@ -3101,11 +3106,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             )
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
-        const aglitPublicModelProxyToken =
-          await resolveAglitPublicModelProxyAccessToken(
-            storageManager,
-            requestScopedPublicApiToken
-          );
+        const aglitPublicModelProxyToken = await resolveAglitPublicModelProxyAccessToken(
+          storageManager,
+          requestScopedPublicApiToken
+        );
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
           availableProviders
@@ -4788,11 +4792,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   }) &&
                   advanceAglitRouteCandidate()
                 ) {
-                  emitAglitFailoverThought({
-                    failedProvider: invocationProvider,
-                    nextProvider: effectiveProviderForAgent,
-                    providerEventType: providerEventPayload?.type ?? 'provider_error',
-                  });
                   setTimeout(() => {
                     startInvocationAttempt(0);
                   }, 150);
@@ -4802,12 +4801,53 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 aglitDeferredProviderEvent = null;
 
                 if (providerEventPayload) {
+                  const exhaustedAglitCandidates =
+                    aglitRoutedAttempt && !hasRemainingAglitFailoverCandidates();
+                  const attemptedAglitProviders = exhaustedAglitCandidates
+                    ? Array.from(
+                        new Set(
+                          aglitRouteCandidates
+                            .slice(0, aglitRouteCandidateIndex + 1)
+                            .map(candidate => candidate.provider)
+                            .filter((provider): provider is Provider => Boolean(provider))
+                        )
+                      )
+                    : [];
+                  const attemptedAglitCandidates = exhaustedAglitCandidates
+                    ? aglitRouteCandidates
+                        .slice(0, aglitRouteCandidateIndex + 1)
+                        .map(candidate => ({
+                          provider: candidate.provider,
+                          model: candidate.model,
+                          transport: candidate.transport ?? 'local',
+                        }))
+                    : [];
+                  const emittedProviderEventMessage = exhaustedAglitCandidates
+                    ? buildAglitExhaustedMessage(providerEventPayload.type)
+                    : providerEventPayload.message;
+                  const emittedProviderEventDetails = exhaustedAglitCandidates
+                    ? {
+                        ...(providerEventPayload.details ?? {}),
+                        routedByAglit: true,
+                        allProvidersExhausted: true,
+                        failedProvider: effectiveProviderForAgent,
+                        failedModel: effectiveModelForAgent,
+                        failedTransport:
+                          aglitRouteCandidates[aglitRouteCandidateIndex]?.transport ?? 'local',
+                        attemptedProviders: attemptedAglitProviders,
+                        attemptedCandidates: attemptedAglitCandidates,
+                        originalMessage: providerEventPayload.message,
+                      }
+                    : providerEventPayload.details;
+                  const emittedProvider = exhaustedAglitCandidates
+                    ? ('aglit' as Provider)
+                    : effectiveProviderForAgent;
                   const providerEvent = {
                     type: providerEventPayload.type,
-                    provider: effectiveProviderForAgent,
+                    provider: emittedProvider,
                     model: effectiveModelForAgent ?? undefined,
-                    message: providerEventPayload.message,
-                    details: providerEventPayload.details,
+                    message: emittedProviderEventMessage,
+                    details: emittedProviderEventDetails,
                     prewarm: isPrewarmInvocation,
                     sessionId: actualSessionId,
                     agentId,
@@ -4815,9 +4855,9 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   safeWrite(providerEvent);
 
                   const shouldSuppressAssistantFallback = Boolean(
-                    providerEventPayload.details &&
-                    typeof providerEventPayload.details === 'object' &&
-                    (providerEventPayload.details as Record<string, unknown>)
+                    emittedProviderEventDetails &&
+                    typeof emittedProviderEventDetails === 'object' &&
+                    (emittedProviderEventDetails as Record<string, unknown>)
                       .suppressAssistantMessage === true
                   );
 
@@ -4825,10 +4865,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     !trimmedAssistantResponse &&
                     !shouldSuppressAssistantFallback &&
                     !providerAlreadyHandedOff &&
-                    providerEventPayload.message.trim().length > 0
+                    emittedProviderEventMessage.trim().length > 0
                   ) {
                     const fallbackMessage = sanitizeRecoveryScaffoldContent(
-                      providerEventPayload.message.trim()
+                      emittedProviderEventMessage.trim()
                     );
                     if (fallbackMessage) {
                       adapterContext.logAssistantMessage(fallbackMessage, {
@@ -4918,11 +4958,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   }) &&
                   advanceAglitRouteCandidate()
                 ) {
-                  emitAglitFailoverThought({
-                    failedProvider: invocationProvider,
-                    nextProvider: effectiveProviderForAgent,
-                    providerEventType: 'provider_error',
-                  });
                   setTimeout(() => {
                     startInvocationAttempt(0);
                   }, 150);
@@ -4947,11 +4982,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 }) &&
                 advanceAglitRouteCandidate()
               ) {
-                emitAglitFailoverThought({
-                  failedProvider: invocationProvider,
-                  nextProvider: effectiveProviderForAgent,
-                  providerEventType: 'provider_error',
-                });
                 setTimeout(() => {
                   startInvocationAttempt(0);
                 }, 150);

@@ -3,6 +3,7 @@ import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-route
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
+import { isLocalWebAppHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
@@ -13,7 +14,6 @@ import {
   resolveSeoLocale,
   withLanguageQueryParam,
 } from './utils/seoLocalization';
-import { isLocalWebAppHost } from './config';
 
 const BlogIndexPage = lazy(() =>
   import('./pages/BlogIndexPage').then(module => ({ default: module.BlogIndexPage }))
@@ -128,13 +128,44 @@ const BLOG_INDEX_STRUCTURED_DATA = {
 };
 
 const APP_ROUTE_FALLBACK = <div className="min-h-screen app-background" aria-hidden="true" />;
+const LOCAL_REMOTE_ACCESS_PORT =
+  typeof import.meta !== 'undefined' &&
+  typeof import.meta.env?.VITE_SUBDOMAIN_PROXY_PORT === 'string' &&
+  import.meta.env.VITE_SUBDOMAIN_PROXY_PORT.trim().length > 0
+    ? import.meta.env.VITE_SUBDOMAIN_PROXY_PORT.trim()
+    : '8788';
+
+const resolveRemoteDocumentRedirectUrl = (to: string): string => {
+  if (typeof window === 'undefined') {
+    return to;
+  }
+  const nextUrl = new URL(to, window.location.origin);
+  if (!isLocalWebAppHost(window.location.hostname)) {
+    return nextUrl.toString();
+  }
+  if (
+    nextUrl.pathname.startsWith('/devices/') ||
+    nextUrl.pathname.startsWith('/remote-access/') ||
+    nextUrl.pathname.startsWith('/agents/')
+  ) {
+    return new URL(
+      `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+      `http://127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}`
+    ).toString();
+  }
+  return nextUrl.toString();
+};
 
 function HardDocumentRedirect({ to }: { to: string }) {
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
-    const nextUrl = new URL(to, window.location.origin).toString();
+    const nextUrl = resolveRemoteDocumentRedirectUrl(to);
+    console.log('[web-app] Hard document redirect', {
+      from: window.location.href,
+      to: nextUrl,
+    });
     if (window.location.href !== nextUrl) {
       window.location.replace(nextUrl);
       return;
@@ -443,10 +474,7 @@ function App() {
         <Suspense fallback={APP_ROUTE_FALLBACK}>
           <Routes>
             {/* Landing page routes (aglit.ai) */}
-            <Route
-              path="/"
-              element={<HomePage />}
-            />
+            <Route path="/" element={<HomePage />} />
             <Route path="/security" element={<SecurityOverviewPage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />
@@ -456,9 +484,24 @@ function App() {
             <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
             <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
             {/* /agents/* and /remote-access/* routes are proxied to worker in dev, served by worker in prod */}
-            <Route path="/remote-access/*" element={<HardDocumentRedirect to={location.pathname + location.search + location.hash} />} />
-            <Route path="/devices/*" element={<HardDocumentRedirect to={location.pathname + location.search + location.hash} />} />
-            <Route path="/agents/*" element={<HardDocumentRedirect to={location.pathname + location.search + location.hash} />} />
+            <Route
+              path="/remote-access/*"
+              element={
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
+              }
+            />
+            <Route
+              path="/devices/*"
+              element={
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
+              }
+            />
+            <Route
+              path="/agents/*"
+              element={
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
+              }
+            />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
             <Route path="/terms" element={<TermsOfServicePage />} />
           </Routes>

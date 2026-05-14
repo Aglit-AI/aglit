@@ -375,7 +375,8 @@ export function RemoteDesktopPage() {
           {
             tail: 20,
             includeSnapshots: true,
-          }
+          },
+          effectiveWorkspaceId
         );
 
         rawSnapshots = response?.snapshots ?? null;
@@ -391,7 +392,8 @@ export function RemoteDesktopPage() {
       if (!rawSnapshots || Object.keys(rawSnapshots).length === 0) {
         const state = await runtimeAPI.getLiveStreamState(
           targetSessionId,
-          targetAgentId ?? undefined
+          targetAgentId ?? undefined,
+          effectiveWorkspaceId
         );
         rawSnapshots =
           state && typeof state === 'object'
@@ -467,7 +469,9 @@ export function RemoteDesktopPage() {
         }
         return remoteSessionId;
       }
-      const authCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+      const authCheck = await runtimeAPI
+        .checkAuth(undefined, effectiveWorkspaceId)
+        .catch(() => null);
       if (authCheck?.authenticated) {
         await applyRemoteSessionBootstrapPayload(authCheck, {
           logPrefix: '[RemoteComputerPage]',
@@ -497,7 +501,7 @@ export function RemoteDesktopPage() {
             remotelyInitiated: true,
           }
         : {
-            useDefaultAgent: true,
+            agentId: ROOT_AGENT_ID,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
             context: REMOTE_DESKTOP_SESSION_CONTEXT,
             focus: false,
@@ -511,6 +515,7 @@ export function RemoteDesktopPage() {
             userInitiated: true,
           }
         : {
+            agentId: ROOT_AGENT_ID,
             workspaceId: effectiveWorkspaceId as string,
             focus: false,
             userInitiated: true,
@@ -580,7 +585,9 @@ export function RemoteDesktopPage() {
             liveStreamStateAgentId,
           });
           if (!repaired) {
-            const preflightAuthCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+            const preflightAuthCheck = await runtimeAPI
+              .checkAuth(undefined, effectiveWorkspaceId)
+              .catch(() => null);
             console.log('[RemoteComputerPage] startStream:checkAuth-fallback', {
               preflightAuthCheck,
             });
@@ -611,6 +618,7 @@ export function RemoteDesktopPage() {
                   ? { agentId: (explicitAgentId ?? liveStreamStateAgentId)! }
                   : {}),
               },
+              query: effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : undefined,
             }
           );
           if (!result?.success) {
@@ -641,7 +649,9 @@ export function RemoteDesktopPage() {
             setStreamId(null);
             const repairedByAuthGate = await refreshAuthGate({ silent: true }).catch(() => false);
             if (!repairedByAuthGate) {
-              await runtimeAPI.checkAuth(sessionId ?? undefined).catch(() => null);
+              await runtimeAPI
+                .checkAuth(sessionId ?? undefined, effectiveWorkspaceId)
+                .catch(() => null);
               await ensureRemoteBrowserSession().catch(() => false);
             }
             await attemptStart();
@@ -722,9 +732,6 @@ export function RemoteDesktopPage() {
   );
 
   useEffect(() => {
-    if (isMobileEmbed) {
-      return;
-    }
     if (!mobileBridgeReady || !mobileAuthReady) {
       return;
     }
@@ -740,7 +747,6 @@ export function RemoteDesktopPage() {
     error,
     mobileAuthReady,
     mobileBridgeReady,
-    isMobileEmbed,
     startStream,
     starting,
     streamId,

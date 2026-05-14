@@ -304,7 +304,9 @@ export function RemoteTerminalPage() {
         return { sessionId: remoteSessionId, agentId: resolvedTerminalAgentId };
       }
       const authCheckStartMs = getNow();
-      const authCheck = await runtimeAPI.checkAuth(undefined).catch(() => null);
+      const authCheck = await runtimeAPI
+        .checkAuth(undefined, effectiveWorkspaceId)
+        .catch(() => null);
       logRemoteTerminalDebug('ensure-session:check-auth-complete', {
         authCheckDurationMs: getNow() - authCheckStartMs,
         authenticated: authCheck?.authenticated === true,
@@ -337,7 +339,7 @@ export function RemoteTerminalPage() {
             remotelyInitiated: true,
           }
         : {
-            useDefaultAgent: true,
+            agentId: ROOT_AGENT_ID,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
             remotelyInitiated: true,
           }
@@ -348,6 +350,7 @@ export function RemoteTerminalPage() {
             userInitiated: true,
           }
         : {
+            agentId: ROOT_AGENT_ID,
             workspaceId: effectiveWorkspaceId as string,
             userInitiated: true,
           };
@@ -421,6 +424,7 @@ export function RemoteTerminalPage() {
         },
         agentId: ensured.agentId,
         sessionId: ensured.sessionId,
+        workspaceId: effectiveWorkspaceId || undefined,
         x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
         userInitiated: true,
       });

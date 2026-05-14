@@ -44,6 +44,7 @@ type UseSessionLifecycleParams = any;
 export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const {
     agentId,
+    workspaceId,
     sessionId,
     currentSession,
     resolvedAgent,
@@ -336,13 +337,18 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         });
         const useRuntimeChatHistory = shouldUseRuntimeChatHistory();
         const toolResult = useRuntimeChatHistory
-          ? await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
-              includeMessages: false,
-              includeToolExecutions: true,
-              includeFullToolData: false,
-              toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-              toolExecutionOffset: 0,
-            })
+          ? await getRuntimeAPI().getChat(
+              targetSessionId,
+              targetAgentId,
+              {
+                includeMessages: false,
+                includeToolExecutions: true,
+                includeFullToolData: false,
+                toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                toolExecutionOffset: 0,
+              },
+              workspaceId ?? undefined
+            )
           : await p1_chatTools.chat(
               {
                 action: 'get',
@@ -518,26 +524,31 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           !primedRuntimeHistorySessionsRef.current.has(targetSessionId)
         ) {
           try {
-            await getRuntimeAPI().checkAuth(targetSessionId);
+            await getRuntimeAPI().checkAuth(targetSessionId, workspaceId ?? undefined);
             primedRuntimeHistorySessionsRef.current.add(targetSessionId);
           } catch (error) {
             console.warn('⚠️ Failed to prime runtime chat history auth:', error);
           }
         }
         const result = useRuntimeChatHistory
-          ? await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
-              includeMessages: true,
-              includeToolExecutions: !shouldHydrateToolsInBackground,
-              includeFullToolData: false,
-              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-              messageOffset: 0,
-              ...(!shouldHydrateToolsInBackground
-                ? {
-                    toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-                    toolExecutionOffset: 0,
-                  }
-                : {}),
-            })
+          ? await getRuntimeAPI().getChat(
+              targetSessionId,
+              targetAgentId,
+              {
+                includeMessages: true,
+                includeToolExecutions: !shouldHydrateToolsInBackground,
+                includeFullToolData: false,
+                messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                messageOffset: 0,
+                ...(!shouldHydrateToolsInBackground
+                  ? {
+                      toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                      toolExecutionOffset: 0,
+                    }
+                  : {}),
+              },
+              workspaceId ?? undefined
+            )
           : await p1_chatTools.chat(
               {
                 action: 'get',

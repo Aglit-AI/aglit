@@ -67,6 +67,7 @@ export function useAnywhereAccessBridge(props: any) {
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
     resolveRemoteOverlayWorkspaceId,
+    mountedChatTarget,
   } = props;
 
   const runtime = {
@@ -121,6 +122,8 @@ export function useAnywhereAccessBridge(props: any) {
     resumePendingChatTargetAfterAuth,
     refreshAccessTokenSafely,
     resolveRemoteOverlayWorkspaceId,
+    chatWebViewRef,
+    mountedChatTarget,
   });
 
   const { handleWebViewMessage } = useMobileChatWebViewBridge({

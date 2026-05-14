@@ -27,6 +27,7 @@ export type UseChatDialogLiveStreamsViewParams = {
   sessionId: string | null;
   currentSession: SessionConversation | null;
   agentId: string | null | undefined;
+  workspaceId?: string | null | undefined;
   isPublicLayout: boolean;
   storeActiveSession: { status?: string } | undefined;
   storeSessionEnded: boolean;
@@ -46,6 +47,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     sessionId,
     currentSession,
     agentId,
+    workspaceId,
     isPublicLayout,
     applySnapshotsToLiveStreamStore,
     sessionContextRef,
@@ -312,7 +314,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
     let cancelled = false;
     void runtimeAPI
-      .getLiveStreamState(targetSessionId, targetAgentId)
+      .getLiveStreamState(targetSessionId, targetAgentId, workspaceId ?? undefined)
       .then(state => {
         if (cancelled || !state || typeof state !== 'object') {
           return;

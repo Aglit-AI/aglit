@@ -22,6 +22,7 @@ type DesktopMirroringDialogProps = {
   targetSessionId: string | null;
   ensureSessionId?: () => Promise<string | null>;
   agentId: string | null;
+  workspaceId?: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
   onClose: () => void;
@@ -39,6 +40,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   targetSessionId,
   ensureSessionId,
   agentId,
+  workspaceId = null,
   allowSessionActions,
   showInfo,
   onClose,
@@ -114,7 +116,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     setStartingDesktop(true);
     if (isPublicLayout) {
       try {
-        await getRuntimeAPI().checkAuth(sessionId);
+        await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
       } catch (error) {
         console.warn('[DesktopMirroringDialog] Failed to refresh public auth before start:', error);
       }
@@ -131,6 +133,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             reason: 'UI: Start desktop stream (dialog)',
             ...(!isPublicLayout && agentId?.trim() ? { agentId: agentId.trim() } : {}),
           },
+          query: workspaceId ? { workspaceId } : undefined,
         }
       );
       if (!result?.success) {
@@ -164,6 +167,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     showInfo,
     onOpenStream,
     t,
+    workspaceId,
   ]);
 
   useEffect(() => {

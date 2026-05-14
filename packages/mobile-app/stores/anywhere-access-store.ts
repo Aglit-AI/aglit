@@ -77,7 +77,13 @@ export const useAnywhereAccessStore = create<AnywhereAccessStoreState>(set => ({
   setIsTwoFactorLoading: value => set({ isTwoFactorLoading: value }),
   setIsTwoFactorVerifying: value => set({ isTwoFactorVerifying: value }),
   setDialogBindings: value =>
-    set(state => ({ dialogBindings: { ...state.dialogBindings, ...value } })),
+    set(state => {
+      const nextDialogBindings = { ...state.dialogBindings, ...value };
+      const hasChanges = (Object.keys(nextDialogBindings) as Array<keyof DialogBindings>).some(
+        key => !Object.is(state.dialogBindings[key], nextDialogBindings[key])
+      );
+      return hasChanges ? { dialogBindings: nextDialogBindings } : state;
+    }),
   resetTwoFactorForm: () =>
     set({
       twoFactorChallenge: null,

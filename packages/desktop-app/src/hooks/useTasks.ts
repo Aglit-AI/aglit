@@ -10,10 +10,10 @@ import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
   all: ['tasks'] as const,
-  list: (workspaceId?: string | null) =>
+  list: (workspaceId?: string | null, agentId?: string | null) =>
     workspaceId && workspaceId.trim().length > 0
-      ? ([...taskKeys.all, 'list', workspaceId.trim()] as const)
-      : ([...taskKeys.all, 'list'] as const),
+      ? ([...taskKeys.all, 'list', workspaceId.trim(), agentId?.trim() || 'any-agent'] as const)
+      : ([...taskKeys.all, 'list', agentId?.trim() || 'any-agent'] as const),
   detail: (taskId: string) => [...taskKeys.all, 'detail', taskId] as const,
   runs: (taskId: string) => [...taskKeys.all, 'runs', taskId] as const,
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
@@ -225,11 +225,16 @@ export function useTasks(options?: {
   enabled?: boolean;
   live?: boolean;
   workspaceId?: string | null;
+  agentId?: string | null;
 }) {
   const live = options?.live === true;
   const workspaceId =
     typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
       ? options.workspaceId.trim()
+      : null;
+  const agentId =
+    typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+      ? options.agentId.trim()
       : null;
   const LIVE_TASKS_POLL_INTERVAL_MS = 10_000;
   const [isVisible, setIsVisible] = useState(() => {
@@ -255,7 +260,7 @@ export function useTasks(options?: {
   }, []);
 
   return useQuery({
-    queryKey: taskKeys.list(workspaceId),
+    queryKey: taskKeys.list(workspaceId, agentId),
     queryFn: async (): Promise<Task[]> => {
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
@@ -277,6 +282,7 @@ export function useTasks(options?: {
           ...(workspaceId ? { workspaceId } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: List tasks',
+        ...(agentId ? { agentId } : {}),
       });
       const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (!result.success || !result.data) {
@@ -291,6 +297,7 @@ export function useTasks(options?: {
           JSON.stringify({
             requestId,
             workspaceId,
+            agentId,
             count: tasks.length,
             elapsedMs: Math.round(normalizedAt - requestStartedAt),
             toolMs: Math.round(toolCompletedAt - requestStartedAt),

@@ -95,6 +95,8 @@ export interface ToolExecutionMetaOptions {
   userHidden?: boolean;
   /** Optional session ID for log grouping */
   sessionId?: string;
+  /** Explicit remote workspace scope for hosted remote pages */
+  workspaceId?: string;
   /** Whether this was initiated by user action (defaults to true for UI calls) */
   userInitiated?: boolean;
   /** Source of the tool execution (e.g., 'user', 'agent') */
@@ -209,6 +211,7 @@ export async function executeTool<
     agentId: providedAgentId,
     userHidden = true,
     sessionId,
+    workspaceId,
     x_aglit_ai_tool_reason,
     userInitiated = true, // Default to true for UI-initiated calls
     source = 'user', // Default to 'user' for UI-initiated calls
@@ -281,7 +284,8 @@ export async function executeTool<
         : createPublicRemoteRuntimeAPI(normalizedProvidedAgentId ?? agentId);
       response = (await runtimeApi.executeTool(
         request,
-        normalizedProvidedAgentId ?? undefined
+        normalizedProvidedAgentId ?? undefined,
+        workspaceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
       const ipcResponse = await window.electronAPI.invoke('api', {
@@ -291,9 +295,11 @@ export async function executeTool<
       });
       response = ipcResponse as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else {
-      response = (await getRuntimeAPI().executeTool(request, agentId)) as ToolExecutionResponse<
-        ToolOutput<TToolId>
-      >;
+      response = (await getRuntimeAPI().executeTool(
+        request,
+        agentId,
+        workspaceId
+      )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     }
 
     if (response.error) {

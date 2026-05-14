@@ -771,6 +771,23 @@ const createSurfaceApiRouter = (): Router => {
   const router = Router();
 
   router.use(remoteAccessSecurity);
+  router.use((req, _res, next) => {
+    if (req.path === '/chats/init') {
+      console.log('[RemoteAccessRouter] chats/init:incoming', {
+        method: req.method,
+        path: req.path,
+        originalUrl: req.originalUrl,
+        query: req.query,
+        hasEncryptedHeader:
+          typeof req.headers['x-aglit-encrypted'] === 'string'
+            ? req.headers['x-aglit-encrypted']
+            : null,
+        hasNonceHeader: typeof req.headers['x-aglit-request-nonce'] === 'string',
+        hasSignatureHeader: typeof req.headers['x-aglit-request-signature'] === 'string',
+      });
+    }
+    return next();
+  });
   router.post('/auth', decryptRemoteAuthBodyMiddleware);
   router.post('/chats/auth', decryptRemoteAuthBodyMiddleware);
   router.post('/auth', async (req, res) => {
@@ -786,7 +803,28 @@ const createSurfaceApiRouter = (): Router => {
     await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
   });
   router.use(requireTwoFactorSession);
+  router.use((req, _res, next) => {
+    if (req.path === '/chats/init') {
+      console.log('[RemoteAccessRouter] chats/init:after-two-factor', {
+        method: req.method,
+        path: req.path,
+        originalUrl: req.originalUrl,
+      });
+    }
+    return next();
+  });
   router.use(decryptRemoteMutationBodyMiddleware);
+  router.use((req, _res, next) => {
+    if (req.path === '/chats/init') {
+      console.log('[RemoteAccessRouter] chats/init:after-decrypt', {
+        method: req.method,
+        path: req.path,
+        originalUrl: req.originalUrl,
+        body: req.body,
+      });
+    }
+    return next();
+  });
   router.get('/chats/active', async (req, res) => {
     const targetUrl = `${getMainServerUrl()}${req.url}`;
     const upstream = await fetch(targetUrl, {

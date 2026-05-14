@@ -16,6 +16,7 @@ export function MobileChatOverlayPanel(props: any) {
     webViewBridgeScript,
     renderedChatTargetKey,
     shouldInterceptWebBackNavigation,
+    openRemoteSurfaceLink,
     closeChatModal,
     handleWebViewMessage,
     handleTransientWebViewError,
@@ -42,6 +43,7 @@ export function MobileChatOverlayPanel(props: any) {
       webViewBridgeScript={webViewBridgeScript}
       renderedChatTargetKey={renderedChatTargetKey}
       shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
+      onOpenRemoteSurfaceLink={openRemoteSurfaceLink}
       onCloseChatModal={closeChatModal}
       onHandleWebViewMessage={handleWebViewMessage}
       onHandleTransientWebViewError={handleTransientWebViewError}

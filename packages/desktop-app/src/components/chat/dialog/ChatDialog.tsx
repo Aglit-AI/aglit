@@ -11,6 +11,7 @@ import type {
 import {
   AVATAR_MODELS,
   RuntimeApiEndpoint,
+  WELL_KNOWN_APP_IDS,
   getAvatarModel,
   normalizeProviderInput,
 } from '@aglit-ai/types';
@@ -63,6 +64,7 @@ import {
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { WebRTCLiveStreamWindow } from '../live-stream/WebRTCLiveStreamWindow';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -487,6 +489,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     messagePlaceholder,
     isOpen,
     agentId,
+    workspaceId = null,
     mode = 'text',
     windowed = false,
     useOverlayChrome = false,
@@ -1476,6 +1479,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const { applySnapshotsToLiveStreamStore, hydrateSessionLiveStreams, forceHydrateLiveStreams } =
     useLiveStreams({
       agentId,
+      workspaceId,
       currentSessionId: currentSession?.id ?? null,
       currentSessionAgentId: currentSession?.agentId ?? null,
       resolvedAgentId: resolvedAgent?.id ?? null,
@@ -1660,6 +1664,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const { deriveHistoryPaginationState, loadOlderHistory } = useSessionHistory({
     agentId,
+    workspaceId,
     sessionId,
     resolvedAgentId: resolvedAgent?.id,
     currentSession,
@@ -1678,6 +1683,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ensureSessionForVoice,
   } = useSessionLifecycle({
     agentId,
+    workspaceId,
     sessionId,
     currentSession,
     resolvedAgent,
@@ -2098,6 +2104,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionId,
       currentSession,
       agentId,
+      workspaceId,
       isPublicLayout,
       storeActiveSession,
       storeSessionEnded,
@@ -4279,6 +4286,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialActiveStreamId,
     sessionId: sessionIdForStreams ?? sessionForTimeline.id ?? null,
     agentId: layoutAgentId,
+    workspaceId,
     isOpen,
     liveStreams,
     orderedStreams,
@@ -4389,6 +4397,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             reason: 'UI: Open computer stream fullscreen',
             agentId: targetAgentId,
           },
+          query: workspaceId ? { workspaceId } : undefined,
         }
       );
 
@@ -4422,6 +4431,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showInfo,
       startingPublicDesktopStream,
       t,
+      workspaceId,
     ]
   );
   const isPublicComputerButtonActive = isSplitLayoutEnabled
@@ -5424,18 +5434,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
       ) : publicPaneStream ? (
-        <LiveStreamWindow
-          event={publicPaneStream}
-          interactionBlocked={liveStreamInteractionBlocked}
-          attachmentSessionId={attachmentSessionId ?? undefined}
-          variant="full"
-          showControls={false}
-          borderless={false}
-          className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
-          onClose={() => setIsSplitStreamPaneCollapsed(true)}
-          onOpenStream={openLiveStreamWithTracking}
-          availableVisualStreams={visualStreams}
-        />
+        publicPaneStream.appId === WELL_KNOWN_APP_IDS.DESKTOP ? (
+          <WebRTCLiveStreamWindow
+            event={publicPaneStream}
+            workspaceId={workspaceId}
+            interactionBlocked={liveStreamInteractionBlocked}
+            variant="full"
+            showControls={false}
+            borderless={false}
+            className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
+            onClose={() => setIsSplitStreamPaneCollapsed(true)}
+            onOpenStream={openLiveStreamWithTracking}
+            availableVisualStreams={visualStreams}
+          />
+        ) : (
+          <LiveStreamWindow
+            event={publicPaneStream}
+            workspaceId={workspaceId}
+            interactionBlocked={liveStreamInteractionBlocked}
+            attachmentSessionId={attachmentSessionId ?? undefined}
+            variant="full"
+            showControls={false}
+            borderless={false}
+            className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
+            onClose={() => setIsSplitStreamPaneCollapsed(true)}
+            onOpenStream={openLiveStreamWithTracking}
+            availableVisualStreams={visualStreams}
+          />
+        )
       ) : (
         <div
           className={`flex h-full w-full items-center justify-center px-6 text-slate-200 ${
@@ -5625,6 +5651,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       attachmentSessionId={attachmentSessionId}
       targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
       agentId={agentId ?? null}
+      workspaceId={workspaceId}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}
       ensureSessionId={ensureSessionForVoice}

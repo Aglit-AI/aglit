@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { Platform } from 'react-native';
 
 import type { ActiveChatTarget } from '../types/mobileApp';
+import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
 type UseMobileWebViewRecoveryProps = {
   activeChat: ActiveChatTarget | null;
@@ -12,7 +13,7 @@ type UseMobileWebViewRecoveryProps = {
 };
 
 export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
-  const { activeChat, chatWebViewRef, windowWidth, windowHeight, setWebViewReloadKey } = props;
+  const { activeChat, chatWebViewRef, windowWidth, windowHeight } = props;
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
 
@@ -32,7 +33,11 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
     }
 
     const previousOrientation =
-      prev.width > 0 && prev.height > 0 ? (prev.width > prev.height ? 'landscape' : 'portrait') : null;
+      prev.width > 0 && prev.height > 0
+        ? prev.width > prev.height
+          ? 'landscape'
+          : 'portrait'
+        : null;
     const nextOrientation = windowWidth > windowHeight ? 'landscape' : 'portrait';
     const orientationChanged =
       previousOrientation !== null && previousOrientation !== nextOrientation;
@@ -67,37 +72,37 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
     };
   }, []);
 
-  const scheduleWebViewReload = useCallback(
+  const scheduleWebViewRepair = useCallback(
     (delayMs = 2000) => {
       if (webViewRetryTimeoutRef.current) {
         clearTimeout(webViewRetryTimeoutRef.current);
       }
       webViewRetryTimeoutRef.current = setTimeout(() => {
         webViewRetryTimeoutRef.current = null;
-        setWebViewReloadKey(prev => prev + 1);
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'transient-webview-error');
       }, delayMs);
     },
-    [setWebViewReloadKey]
+    [chatWebViewRef]
   );
 
   const handleTransientWebViewError = useCallback(
     (statusCode?: number) => {
       if (typeof statusCode !== 'number') {
-        scheduleWebViewReload();
+        scheduleWebViewRepair();
         return;
       }
       // iOS WebView network failures use NSURLErrorDomain negative codes rather than HTTP status
       // codes. These are commonly hit during local remote-surface server restarts and should
       // trigger the same self-healing reload path.
       const transientStatuses = new Set([
-        -1001, -1003, -1004, -1005, -1009, 0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524,
-        525, 530,
+        -1001, -1003, -1004, -1005, -1009, 0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524, 525,
+        530,
       ]);
       if (transientStatuses.has(statusCode)) {
-        scheduleWebViewReload();
+        scheduleWebViewRepair();
       }
     },
-    [scheduleWebViewReload]
+    [scheduleWebViewRepair]
   );
 
   return {

@@ -3157,6 +3157,34 @@ function getLatestRenderableAssistantMessage(agentId: string, sessionId: string)
   return null;
 }
 
+const MAX_RECOVERY_USER_REQUEST_CHARS = 16000;
+
+function getLatestUserMessageForRecovery(agentId: string, sessionId: string): string | null {
+  try {
+    const history = loadConversationHistory({ agentId, sessionId, limit: 40 });
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const entry = history[index];
+      if (entry.role !== 'user') {
+        continue;
+      }
+      const trimmed = typeof entry.content === 'string' ? entry.content.trim() : '';
+      if (!trimmed) {
+        continue;
+      }
+      if (trimmed.length <= MAX_RECOVERY_USER_REQUEST_CHARS) {
+        return trimmed;
+      }
+      return `${trimmed.slice(0, MAX_RECOVERY_USER_REQUEST_CHARS).trimEnd()}\n\n[truncated]`;
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [ChatOrchestratorService] Failed to read recovery user request for session ${sessionId}:`,
+      error
+    );
+  }
+  return null;
+}
+
 export async function waitForSessionCompletion(
   sessionId: string | undefined,
   timeoutMs = 8000
@@ -3998,6 +4026,11 @@ export class ChatOrchestratorService {
             `If you need more information, use p1_system request_clarification.\n` +
             `${unresolvedMessage ?? ''}`.trim()
           : '';
+        const latestUserRequest = getLatestUserMessageForRecovery(agentId, sessionId);
+        const latestUserRequestReminder = latestUserRequest
+          ? `\n\nLatest user request from this session:\n\n${latestUserRequest}\n\n` +
+            `Resume that request now. Do not ask what to work on unless this request is genuinely impossible to understand.`
+          : '';
 
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
@@ -4014,6 +4047,7 @@ export class ChatOrchestratorService {
             `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible; do not default to p1_terminal query unless the task explicitly requires a read-only one-shot query. ` +
             `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
             `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
+            latestUserRequestReminder +
             todoReminder
           : (isErrorRetry
               ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
@@ -4021,7 +4055,8 @@ export class ChatOrchestratorService {
             `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
             `Before ending this run you MUST call either p1_system respond_to_user ` +
             `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
-            `if you need more information. Do not exit early; keep the session waiting for the next user message.`;
+            `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
+            latestUserRequestReminder;
 
         // Restart the invocation asynchronously
         setImmediate(async () => {

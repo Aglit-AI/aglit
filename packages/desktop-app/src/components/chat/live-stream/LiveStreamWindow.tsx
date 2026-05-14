@@ -46,6 +46,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  */
 export const LiveStreamWindow = memo(function LiveStreamWindow({
   event,
+  workspaceId,
   interactionBlocked = false,
   attachmentSessionId,
   fitPreviewToContent = false,
@@ -299,6 +300,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onClose={onClose}
           showControls={showControls}
           className={className}
+          workspaceId={workspaceId}
           startFrame={selectedStartFrame ?? undefined}
           onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
@@ -318,6 +320,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onClose={onClose}
           showControls={showControls}
           className={className}
+          workspaceId={workspaceId}
           startFrame={selectedStartFrame ?? undefined}
           onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}

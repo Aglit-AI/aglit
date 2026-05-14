@@ -935,12 +935,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       return;
     }
+    if (summaries.length > 0) {
+      console.log('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
+        summariesCount: summaries.length,
+        requestedLimit,
+      });
+      return;
+    }
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
   }, [
     fetchSummaries,
     includeRecentHistory,
     isSharedRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
+    requestedLimit,
+    summaries.length,
   ]);
 
   React.useEffect(() => {

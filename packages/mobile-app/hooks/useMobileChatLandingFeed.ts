@@ -385,7 +385,10 @@ export function useMobileChatLandingFeed(props: any) {
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
           isEncryptionKeyMismatchError(error);
         if (needsKeyReset) {
-          resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+          const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+          if (!repaired) {
+            resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
+          }
         }
         if (applyCachedFeed()) {
           return;
@@ -417,6 +420,7 @@ export function useMobileChatLandingFeed(props: any) {
       parseRemoteJsonResponse,
       prepareRemoteSessionRequest,
       refreshAccessTokenSafely,
+      repairRemoteSessionAuth,
       remoteRuntimeClient,
       remoteRequester,
       getRemoteSessionErrorReason,

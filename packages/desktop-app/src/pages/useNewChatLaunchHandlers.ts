@@ -168,7 +168,8 @@ export const useNewChatLaunchHandlers = ({
           const sendResult = await runtimeAPI.sendMessage(
             trimmedPhrase,
             agentId,
-            resolvedSessionId
+            resolvedSessionId,
+            { workspaceId: forcedReferenceId }
           );
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
@@ -248,7 +249,12 @@ export const useNewChatLaunchHandlers = ({
           throw new Error(getChatLaunchError(response, 'Failed to initialize chat'));
         }
         if (trimmedDraft.length > 0) {
-          const sendResult = await runtimeAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
+          const sendResult = await runtimeAPI.sendMessage(
+            trimmedDraft,
+            agentId,
+            resolvedSessionId,
+            { workspaceId: forcedReferenceId }
+          );
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }

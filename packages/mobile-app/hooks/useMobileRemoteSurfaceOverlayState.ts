@@ -49,6 +49,27 @@ type UseMobileRemoteSurfaceOverlayStateProps = {
   onCloseRemoteSurface: () => void;
 };
 
+const buildCookieBackedRemoteSurfaceHeaders = (
+  publicSessionId: string | null,
+  csrfToken: string | null
+): Record<string, string> => {
+  const sessionId = trimNonEmpty(publicSessionId);
+  if (!sessionId) {
+    return {};
+  }
+  const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
+  const headers: Record<string, string> = {
+    Cookie: cookieParts.join('; '),
+  };
+  const normalizedCsrfToken = trimNonEmpty(csrfToken);
+  if (normalizedCsrfToken) {
+    cookieParts.push(`aglit_csrf_token=${encodeURIComponent(normalizedCsrfToken)}`);
+    headers.Cookie = cookieParts.join('; ');
+    headers['X-AGLIT-CSRF'] = normalizedCsrfToken;
+  }
+  return headers;
+};
+
 const trimNonEmpty = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -57,9 +78,7 @@ const trimNonEmpty = (value: string | null | undefined): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const buildRemoteSurfaceTargetKey = (
-  target: ActiveRemoteSurfaceTarget | null
-): string | null => {
+const buildRemoteSurfaceTargetKey = (target: ActiveRemoteSurfaceTarget | null): string | null => {
   if (!target) {
     return null;
   }
@@ -113,7 +132,10 @@ export function useMobileRemoteSurfaceOverlayState({
       surface: activeRemoteSurface.surface,
       urlPath: activeRemoteSurface.urlPath,
     });
-    const authHeaders = buildAuthHeaders();
+    const authHeaders = {
+      ...buildCookieBackedRemoteSurfaceHeaders(publicSessionIdRef.current, csrfTokenRef.current),
+      ...buildAuthHeaders(),
+    };
     return Object.keys(authHeaders).length > 0 ? { uri, headers: authHeaders } : { uri };
   }, [
     accessTokenVersion,
@@ -123,6 +145,8 @@ export function useMobileRemoteSurfaceOverlayState({
     activeRemoteSurface?.urlPath,
     activeRemoteSurface?.workspaceId,
     buildAuthHeaders,
+    csrfTokenRef,
+    publicSessionIdRef,
   ]);
 
   const remoteSessionIdToRestore = remoteSessionIdRef.current;
@@ -135,7 +159,6 @@ export function useMobileRemoteSurfaceOverlayState({
   const derivedAesKeyBase64ToRestore = derivedAesKeyRef.current
     ? arrayBufferToBase64(derivedAesKeyRef.current)
     : null;
-
   const remoteSurfaceBridgeScript = useMemo(() => {
     return buildMobileWebViewBridgeScript({
       currentAccessToken: spoofTokenRef.current || accessTokenRef.current,

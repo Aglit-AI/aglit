@@ -3,6 +3,7 @@ import { useCallback, type MutableRefObject } from 'react';
 import * as SecureStore from 'expo-secure-store';
 
 import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelection';
+import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
 type SigningKeys = {
   privateKeyBase64: string;
@@ -29,6 +30,8 @@ type UseRemoteSessionStateProps = {
   forceNewChallengeRef: MutableRefObject<boolean>;
   setRemoteSessionCookieResetKey: (value: number | ((current: number) => number)) => void;
   setWebViewReloadKey: (value: number | ((current: number) => number)) => void;
+  chatWebViewRef?: MutableRefObject<any>;
+  sharedKeychainModule?: { deleteEncryptionKey?: () => Promise<boolean> } | null;
   deriveAESKey: (privateKeyBase64: string, serverPublicKeyBase64: string) => Uint8Array;
   remoteSessionMapStorageKey: string;
   activeRemoteDeviceStorageKey: string;
@@ -52,6 +55,8 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
     forceNewChallengeRef,
     setRemoteSessionCookieResetKey,
     setWebViewReloadKey,
+    chatWebViewRef,
+    sharedKeychainModule,
     deriveAESKey,
     remoteSessionMapStorageKey,
     activeRemoteDeviceStorageKey,
@@ -99,17 +104,28 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
         void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
       }
 
-      const serverPublicKey = session?.serverPublicKey;
-      if (serverPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
-        if (encryptionKeysRef.current.serverPublicKeyBase64 !== serverPublicKey) {
+      const currentEncryptionKeys = encryptionKeysRef.current;
+      const privateKeyBase64 = currentEncryptionKeys?.privateKeyBase64;
+      const serverPublicKey =
+        session?.serverPublicKey ?? currentEncryptionKeys?.serverPublicKeyBase64 ?? null;
+      if (serverPublicKey && privateKeyBase64) {
+        const shouldPersistUpdatedServerKey =
+          currentEncryptionKeys?.serverPublicKeyBase64 !== serverPublicKey;
+        if (shouldPersistUpdatedServerKey) {
           encryptionKeysRef.current = {
-            ...encryptionKeysRef.current,
+            ...currentEncryptionKeys,
             serverPublicKeyBase64: serverPublicKey,
           };
-          derivedAesKeyRef.current = deriveAESKey(
-            encryptionKeysRef.current.privateKeyBase64,
-            serverPublicKey
-          );
+        }
+        if (shouldPersistUpdatedServerKey || !derivedAesKeyRef.current) {
+          try {
+            derivedAesKeyRef.current = deriveAESKey(privateKeyBase64, serverPublicKey);
+          } catch (error) {
+            derivedAesKeyRef.current = null;
+            console.warn('[remote-access] Failed to derive AES key for active device:', error);
+          }
+        }
+        if (shouldPersistUpdatedServerKey && encryptionKeysRef.current) {
           void SecureStore.setItemAsync(
             encryptionKeysStorageKey,
             JSON.stringify(encryptionKeysRef.current)
@@ -117,8 +133,10 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
         }
       }
 
-      if (options?.reloadWebView !== false) {
+      if (options?.reloadWebView === true) {
         setWebViewReloadKey(prev => prev + 1);
+      } else {
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'remote-session-device-applied');
       }
     },
     [
@@ -128,6 +146,7 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
       derivedAesKeyRef,
       encryptionKeysRef,
       encryptionKeysStorageKey,
+      chatWebViewRef,
       remoteSessionByDeviceRef,
       remoteSessionIdRef,
       remoteSessionIdStorageKey,
@@ -222,11 +241,12 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
       }
       forceNewChallengeRef.current = true;
       setRemoteSessionCookieResetKey(prev => prev + 1);
-      setWebViewReloadKey(prev => prev + 1);
+      injectMobileWebViewBridgeRepair(chatWebViewRef, 'remote-access-credentials-reset');
       void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
       void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
       void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
       void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
+      void sharedKeychainModule?.deleteEncryptionKey?.().catch(() => {});
       return true;
     },
     [
@@ -243,7 +263,8 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
       remoteSessionTokenStorageKey,
       setRemoteSessionByDevice,
       setRemoteSessionCookieResetKey,
-      setWebViewReloadKey,
+      sharedKeychainModule,
+      chatWebViewRef,
       signingKeysRef,
       signingKeysStorageKey,
     ]

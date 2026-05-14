@@ -34,13 +34,28 @@ export const useMobileRemoteAuthStore = create<MobileRemoteAuthStoreState>(set =
   twoFactorError: null,
   isTwoFactorLoading: false,
   isTwoFactorVerifying: false,
-  setRemoteAuthBootstrapReady: value => set({ remoteAuthBootstrapReady: value }),
-  setHasActiveRemoteSessionContext: value => set({ hasActiveRemoteSessionContext: value }),
-  setShowAnywhereAccessDialog: value => set({ showAnywhereAccessDialog: value }),
-  setTwoFactorChallenge: value => set({ twoFactorChallenge: value }),
-  setTwoFactorError: value => set({ twoFactorError: value }),
-  setIsTwoFactorLoading: value => set({ isTwoFactorLoading: value }),
-  setIsTwoFactorVerifying: value => set({ isTwoFactorVerifying: value }),
+  setRemoteAuthBootstrapReady: value =>
+    set(state =>
+      state.remoteAuthBootstrapReady === value ? state : { remoteAuthBootstrapReady: value }
+    ),
+  setHasActiveRemoteSessionContext: value =>
+    set(state =>
+      state.hasActiveRemoteSessionContext === value
+        ? state
+        : { hasActiveRemoteSessionContext: value }
+    ),
+  setShowAnywhereAccessDialog: value =>
+    set(state =>
+      state.showAnywhereAccessDialog === value ? state : { showAnywhereAccessDialog: value }
+    ),
+  setTwoFactorChallenge: value =>
+    set(state => (state.twoFactorChallenge === value ? state : { twoFactorChallenge: value })),
+  setTwoFactorError: value =>
+    set(state => (state.twoFactorError === value ? state : { twoFactorError: value })),
+  setIsTwoFactorLoading: value =>
+    set(state => (state.isTwoFactorLoading === value ? state : { isTwoFactorLoading: value })),
+  setIsTwoFactorVerifying: value =>
+    set(state => (state.isTwoFactorVerifying === value ? state : { isTwoFactorVerifying: value })),
   reset: () =>
     set({
       remoteAuthBootstrapReady: false,

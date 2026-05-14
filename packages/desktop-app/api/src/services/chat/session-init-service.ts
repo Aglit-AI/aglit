@@ -441,6 +441,7 @@ export async function initializeAgentSession(
           body: {
             success: true,
             sessionId: reusableRemoteDesktopSession.sessionId,
+            agentId,
             provider: reusableRemoteDesktopSession.provider ?? normalizedProvider,
             model: reusableRemoteDesktopSession.model ?? normalizedModel,
             agentVersion,
@@ -459,6 +460,7 @@ export async function initializeAgentSession(
         body: {
           success: true,
           sessionId: warmRecord.sessionId,
+          agentId,
           provider: warmRecord.lastProvider ?? normalizedProvider,
           model: warmRecord.lastModel ?? normalizedModel,
           agentVersion,
@@ -545,6 +547,7 @@ export async function initializeAgentSession(
       body: {
         success: true,
         sessionId,
+        agentId,
         provider: normalizedProvider,
         model: normalizedModel,
       },

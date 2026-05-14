@@ -3005,7 +3005,8 @@ const normalizeTunnelOrigin = (
   }
 };
 
-let cachedBaseChatHtml: string | null = null;
+let cachedStaticBaseChatHtml: string | null = null;
+let cachedViteBaseChatHtml: string | null = null;
 let staticAssetManifest: Record<string, string> | null = null;
 let loggedTemplateSource = false;
 
@@ -3082,11 +3083,15 @@ const loadStaticChatTemplate = async (
   env: RemoteChatEnv,
   options: { allowViteDev?: boolean; preserveRelativeViteDevUrls?: boolean } = {}
 ): Promise<string> => {
-  const htmlEntryCandidates = ['index.html', 'chat.html'];
+  const htmlEntryCandidates = ['index.html'];
   // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR).
   // For non-local clients (e.g., Android emulator via 10.0.2.2), prefer the proxied/static assets.
   const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
   if (viteServerUrl && options.allowViteDev !== false) {
+    if (cachedViteBaseChatHtml) {
+      logTemplateSource('Using cached Vite dev chat template', { viteServerUrl });
+      return cachedViteBaseChatHtml;
+    }
     try {
       const response = await fetch(`${viteServerUrl}/index.html`);
       if (response.ok) {
@@ -3111,6 +3116,7 @@ const loadStaticChatTemplate = async (
         if (!options.preserveRelativeViteDevUrls) {
           html = rewriteViteDevUrls(html, viteServerUrl);
         }
+        cachedViteBaseChatHtml = html;
         logTemplateSource('Using Vite dev HTML', { viteServerUrl });
         infoLog('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
         return html;
@@ -3128,9 +3134,9 @@ const loadStaticChatTemplate = async (
     }
   }
 
-  if (cachedBaseChatHtml) {
+  if (cachedStaticBaseChatHtml) {
     logTemplateSource('Using cached chat template');
-    return cachedBaseChatHtml;
+    return cachedStaticBaseChatHtml;
   }
 
   const fetchViaAssetsBinding = async (): Promise<string | null> => {
@@ -3251,7 +3257,7 @@ const loadStaticChatTemplate = async (
     ''
   );
 
-  cachedBaseChatHtml = html;
+  cachedStaticBaseChatHtml = html;
   return html;
 };
 
@@ -5952,13 +5958,17 @@ const serveRemoteAccessPageEntry = async (
 
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
-  const allowViteDev =
-    Boolean(env.DEV_VITE_SERVER_URL?.trim()) &&
-    !prefersBundledMobileShell &&
-    (isDev ||
-      url.hostname === 'localhost' ||
-      url.hostname === '127.0.0.1' ||
-      url.hostname === '::1');
+  // Remote-access pages should use the same bundled shell on web and mobile in local dev.
+  // Mixing Vite HTML with worker-rendered remote routes produces divergent asset paths.
+  const allowViteDev = false;
+  infoLog('[RemoteChatProxy] Rendering remote page shell', {
+    pathname: url.pathname,
+    hostname: url.hostname,
+    clientHint,
+    prefersBundledMobileShell,
+    isDev,
+    allowViteDev,
+  });
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
     preserveRelativeViteDevUrls: false,
@@ -8270,42 +8280,95 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     isLocalDevRequestHost && isRemoteRuntimeApiPath(url.pathname)
       ? getLocalDevRemoteAccessOrigin(env)
       : null;
-  const agentBaseOrResponse = localDevRemoteProxyBaseUrl
-    ? localDevRemoteProxyBaseUrl
-    : hasScopedAccessContext
-      ? user
-        ? await resolveWorkspaceTunnelBaseUrl(
+  let agentBaseOrResponse: string | Response;
+  try {
+    infoLog('[RemoteChatProxy] Resolving upstream target', {
+      method: c.req.raw.method.toUpperCase(),
+      path: url.pathname,
+      hasScopedAccessContext,
+      requestedWorkspaceId,
+      requestedDeviceId,
+      localDevRemoteProxyBaseUrl,
+      hasAuthenticatedUser: Boolean(user?.id),
+      hasProxiedUser: Boolean(proxiedAuthenticatedUser?.email),
+    });
+    agentBaseOrResponse = localDevRemoteProxyBaseUrl
+      ? localDevRemoteProxyBaseUrl
+      : hasScopedAccessContext
+        ? user
+          ? await resolveWorkspaceTunnelBaseUrl(
+              c,
+              requestedWorkspaceId,
+              user.id,
+              requestedDeviceId,
+              requestedDeviceSource,
+              nonce,
+              proxiedAuthenticatedUser?.email ?? null
+            )
+          : await resolveAnonymousWorkspaceTunnelBaseUrl(
+              c,
+              requestedWorkspaceId,
+              requestedDeviceId,
+              requestedDeviceSource,
+              nonce
+            )
+        : await resolveAgentBaseUrl(
             c,
-            requestedWorkspaceId,
-            user.id,
-            requestedDeviceId,
-            requestedDeviceSource,
+            proxiedAuthenticatedUser as AuthenticatedUser,
+            user as { id: string },
+            agentId,
             nonce,
-            proxiedAuthenticatedUser?.email ?? null
-          )
-        : await resolveAnonymousWorkspaceTunnelBaseUrl(
-            c,
-            requestedWorkspaceId,
-            requestedDeviceId,
-            requestedDeviceSource,
-            nonce
-          )
-      : await resolveAgentBaseUrl(
-          c,
-          proxiedAuthenticatedUser as AuthenticatedUser,
-          user as { id: string },
-          agentId,
-          nonce,
-          requestedDeviceId
-        );
+            requestedDeviceId
+          );
+  } catch (error) {
+    console.error('[RemoteChatProxy] Failed to resolve upstream target:', {
+      method: c.req.raw.method.toUpperCase(),
+      path: url.pathname,
+      requestedWorkspaceId,
+      requestedDeviceId,
+      hasScopedAccessContext,
+      error,
+    });
+    return respondWithError(
+      c,
+      {
+        status: 502,
+        code: 'tunnel_resolution_failed',
+        title: 'Connecting to desktop agent…',
+        message: 'We could not resolve the remote desktop target for this request.',
+        hint: 'Retry the request. If it keeps failing, inspect the remote access worker logs.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
+  }
   if (typeof agentBaseOrResponse !== 'string') {
     return agentBaseOrResponse;
   }
-  const agentBaseUrl = agentBaseOrResponse;
+  const normalizeLoopbackBaseUrl = (value: string): string => {
+    try {
+      const parsed = new URL(value);
+      if (parsed.hostname === 'localhost') {
+        parsed.hostname = '127.0.0.1';
+      }
+      return parsed.toString().replace(/\/$/, '');
+    } catch {
+      return value.replace(/\/$/, '');
+    }
+  };
+  const agentBaseUrl = normalizeLoopbackBaseUrl(agentBaseOrResponse);
 
   const forwardedPath = pageEntryMatch
     ? REMOTE_ACCESS_PAGE_PREFIX
     : canonicalizeRemoteAccessPath(url.pathname || '/');
+  infoLog('[RemoteChatProxy] Prepared upstream route', {
+    method: c.req.raw.method.toUpperCase(),
+    path: url.pathname,
+    forwardedPath,
+    requestedWorkspaceId,
+    requestedDeviceId,
+    agentBaseUrl,
+  });
 
   const shouldServePageEntry =
     (forwardedPath === REMOTE_ACCESS_PAGE_PREFIX ||
@@ -8389,7 +8452,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       source: authenticatedUser?.source ?? null,
     });
 
-    const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
+    const proxyAgentOrigin = (() => {
+      const trimmed = currentAgentBaseUrl.replace(/\/$/, '');
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.hostname === 'localhost') {
+          parsed.hostname = '127.0.0.1';
+        }
+        return parsed.toString().replace(/\/$/, '');
+      } catch {
+        return trimmed;
+      }
+    })();
     const upstreamForwardedPath = resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
     if (shouldStripCrossDeviceRemoteSession) {
@@ -8830,36 +8904,50 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       };
 
-      // Don't retry requests with nonces - they'll fail due to replay detection.
-      // The frontend should handle retries with fresh nonces instead.
+      // Most signed requests carry a nonce and are not safe to replay blindly.
+      // Idempotent requests are the exception: if the transport drops before we get a response,
+      // a single retry is worth it to keep remote chat/session streams from freezing on local
+      // dev loopback flakiness.
       const hasSignedNonce = Boolean(
         c.req.header('x-aglit-request-nonce') || c.req.query('_nonce')
       );
+      const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+      const allowSignedTransportRetry = hasSignedNonce && isIdempotentMethod;
 
       let response: Response;
       try {
         response = await executeFetch();
       } catch (error) {
-        if (hasSignedNonce) {
+        if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(
             '[RemoteChatProxy] Upstream fetch failed for signed request, not retrying',
             error
           );
           throw error;
         }
-        console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
+        console.warn(
+          allowSignedTransportRetry
+            ? '[RemoteChatProxy] Upstream fetch failed for signed idempotent request, retrying once...'
+            : '[RemoteChatProxy] Upstream fetch failed, retrying once...',
+          error
+        );
         response = await executeFetch();
       }
 
       if (response.status === 502 || response.status === 503 || response.status === 504) {
-        if (hasSignedNonce) {
+        if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(
             '[RemoteChatProxy] Upstream returned',
             response.status,
             'for signed request, not retrying'
           );
         } else {
-          console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
+          console.warn(
+            allowSignedTransportRetry
+              ? '[RemoteChatProxy] Upstream returned retryable status for signed idempotent request, retrying once'
+              : '[RemoteChatProxy] Upstream returned retryable status, retrying once',
+            response.status
+          );
           await response.body?.cancel();
           response = await executeFetch();
         }
@@ -9285,7 +9373,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (typeof refreshedAgentBaseOrResponse !== 'string') {
           return refreshedAgentBaseOrResponse;
         }
-        currentAgentBaseUrl = refreshedAgentBaseOrResponse;
+        currentAgentBaseUrl = normalizeLoopbackBaseUrl(refreshedAgentBaseOrResponse);
         continue;
       }
 
@@ -9318,7 +9406,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (typeof refreshedAgentBaseOrResponse !== 'string') {
           return refreshedAgentBaseOrResponse;
         }
-        currentAgentBaseUrl = refreshedAgentBaseOrResponse;
+        currentAgentBaseUrl = normalizeLoopbackBaseUrl(refreshedAgentBaseOrResponse);
         continue;
       }
 

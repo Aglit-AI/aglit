@@ -16,6 +16,10 @@ const SUGGESTION_CARD_HEIGHT_CLASS = 'h-[60px]';
 const FALLBACK_AUTO_SCROLL_PX_PER_SECOND = 1.2;
 const LOOP_COPY_COUNT = 3;
 const NEED_MORE_REQUEST_MIN_INTERVAL_MS = 1400;
+const MAX_INLINE_CARD_MEDIA_URL_CHARS = 32_000;
+
+const isOversizedInlineCardMediaUrl = (value: string): boolean =>
+  /^data:image\//i.test(value) && value.length > MAX_INLINE_CARD_MEDIA_URL_CHARS;
 
 const isDocumentActive = (): boolean => {
   if (typeof document === 'undefined') {
@@ -94,7 +98,14 @@ const resolveCardMediaUrl = (...candidates: Array<string | undefined>): string |
     if (!normalized) {
       continue;
     }
-    return resolveSessionAssetSrc([normalized]) ?? normalized;
+    if (isOversizedInlineCardMediaUrl(normalized)) {
+      continue;
+    }
+    const resolved = resolveSessionAssetSrc([normalized]) ?? normalized;
+    if (isOversizedInlineCardMediaUrl(resolved)) {
+      continue;
+    }
+    return resolved;
   }
   return undefined;
 };

@@ -59,6 +59,7 @@ interface UseLiveStreamUIOptions {
   initialActiveStreamId?: string | null;
   sessionId: string | null;
   agentId: string | null;
+  workspaceId?: string | null;
   isOpen: boolean;
   liveStreams: LiveStream[];
   orderedStreams: LiveStream[];
@@ -103,6 +104,7 @@ export function useLiveStreamUI({
   initialActiveStreamId = null,
   sessionId,
   agentId,
+  workspaceId = null,
   isOpen,
   liveStreams,
   orderedStreams,
@@ -516,7 +518,11 @@ export function useLiveStreamUI({
     let cancelled = false;
     const poll = async () => {
       try {
-        const state = await getRuntimeAPI().getLiveStreamState(targetSessionId, targetAgentId);
+        const state = await getRuntimeAPI().getLiveStreamState(
+          targetSessionId,
+          targetAgentId,
+          workspaceId ?? undefined
+        );
         if (cancelled || !state || typeof state !== 'object') {
           return;
         }
@@ -1142,7 +1148,7 @@ export function useLiveStreamUI({
             publicDesktopAuthPrimedSessionRef.current !== targetSessionId
           ) {
             try {
-              await getRuntimeAPI().checkAuth(targetSessionId);
+              await getRuntimeAPI().checkAuth(targetSessionId, workspaceId ?? undefined);
               publicDesktopAuthPrimedSessionRef.current = targetSessionId;
             } catch (error) {
               console.warn('[useLiveStreamUI] Failed to prime workspace session auth:', error);
@@ -1165,7 +1171,8 @@ export function useLiveStreamUI({
             try {
               const state = await getRuntimeAPI().getLiveStreamState(
                 targetSessionId,
-                targetAgentId
+                targetAgentId,
+                workspaceId ?? undefined
               );
               if (!state || typeof state !== 'object') {
                 return null;
@@ -1215,6 +1222,7 @@ export function useLiveStreamUI({
                 reason,
                 agentId: targetAgentId,
               },
+              query: workspaceId ? { workspaceId } : undefined,
             }
           );
 
@@ -1251,7 +1259,11 @@ export function useLiveStreamUI({
             urlAgentId ??
             'root-agent';
           try {
-            const state = await getRuntimeAPI().getLiveStreamState(targetSessionId, targetAgentId);
+            const state = await getRuntimeAPI().getLiveStreamState(
+              targetSessionId,
+              targetAgentId,
+              workspaceId ?? undefined
+            );
             if (state && typeof state === 'object') {
               const runningDesktopStream =
                 Object.values(state)

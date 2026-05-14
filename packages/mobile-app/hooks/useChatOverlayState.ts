@@ -35,6 +35,10 @@ type ChatSource = {
   baseUrl?: string;
 };
 
+const MOBILE_REMOTE_WEBVIEW_HEADERS = {
+  'X-Aglit-Mobile-Client': '1',
+};
+
 type SigningKeysRecord = {
   privateKeyBase64?: string;
   publicKeyBase64?: string;
@@ -125,6 +129,7 @@ const buildChatTargetCacheKey = (
   const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
   return JSON.stringify({
     agentId: baseAgentId,
+    title: target.title,
     sessionId: target.sessionId ?? null,
     workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,
@@ -218,6 +223,7 @@ export function useChatOverlayState({
         ? buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
             sessionId: renderedChatTarget.sessionId,
             workspaceId: renderedChatTarget.workspaceId,
+            title: renderedChatTarget.title,
             context: renderedChatTarget.context,
             examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
             mode: renderedChatTarget.mode ?? undefined,
@@ -227,6 +233,7 @@ export function useChatOverlayState({
     [
       activeRemoteDeviceId,
       renderedChatTarget?.agentId,
+      renderedChatTarget?.title,
       renderedChatTarget?.context,
       renderedChatTarget?.examplePhraseFilter,
       renderedChatTarget?.mode,
@@ -267,7 +274,7 @@ export function useChatOverlayState({
     shouldPreferPrefetchedHtml,
   ]);
 
-  const chatSource = useMemo(() => {
+  const chatSource = useMemo<ChatSource | null>(() => {
     if (!renderedChatTarget) {
       return null;
     }
@@ -280,13 +287,19 @@ export function useChatOverlayState({
       const prefetchedBaseUrl = effectiveChatHtmlBaseUrl ?? directChatUri;
       return {
         html: effectiveChatHtmlContent as string,
-        baseUrl: prefetchedBaseUrl,
+        ...(prefetchedBaseUrl ? { baseUrl: prefetchedBaseUrl } : {}),
       };
     }
 
     const uri = directChatUri;
-    const authHeaders = buildAuthHeaders();
-    return Object.keys(authHeaders).length > 0 ? { uri, headers: authHeaders } : { uri };
+    const authHeaders = {
+      ...buildAuthHeaders(),
+      ...MOBILE_REMOTE_WEBVIEW_HEADERS,
+    };
+    return {
+      ...(uri ? { uri } : {}),
+      headers: authHeaders,
+    };
   }, [
     hasSession,
     accessTokenVersion,

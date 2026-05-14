@@ -44,19 +44,168 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   theme,
 }: NewChatComposerProps) {
   const inputRef = React.useRef<HTMLDivElement | null>(null);
-  const submitWithLiveDraft = React.useCallback(() => {
-    const liveDraft = inputRef.current?.textContent ?? '';
-    if (liveDraft !== draft) {
-      flushSync(() => {
-        onDraftChange(liveDraft);
-      });
-    }
-    onSubmit(liveDraft);
-  }, [draft, onDraftChange, onSubmit]);
+  const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
+  const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
   const pendingAttachment = useAttachmentStore(
     state => state.attachments[attachmentSessionId] ?? null
   );
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
+  const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
+  const canSendNow = canSend || effectiveDraft.trim().length > 0 || Boolean(pendingAttachment);
+
+  React.useEffect(() => {
+    setLiveDraftValue(draft);
+  }, [draft]);
+
+  React.useEffect(() => {
+    const domDraft = inputRef.current?.textContent ?? '';
+    if (domDraft.trim().length === 0) {
+      return;
+    }
+    if (domDraft === liveDraftValue && domDraft === draft) {
+      return;
+    }
+    if (isDev) {
+      console.warn('[NewChatComposer] recovering stale DOM draft into state', {
+        domDraftLength: domDraft.length,
+        liveDraftStateLength: liveDraftValue.length,
+        propDraftLength: draft.length,
+        domDraftPreview: domDraft.slice(0, 120),
+      });
+    }
+    setLiveDraftValue(domDraft);
+    onDraftChange(domDraft);
+  }, [draft, isDev, liveDraftValue, onDraftChange]);
+
+  React.useEffect(() => {
+    const container = inputRef.current;
+    if (!container || typeof MutationObserver === 'undefined') {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      const domDraft = container.textContent ?? '';
+      if (domDraft === liveDraftValue && domDraft === draft) {
+        return;
+      }
+      if (isDev) {
+        console.log('[NewChatComposer] mutation sync', {
+          domDraftLength: domDraft.length,
+          liveDraftStateLength: liveDraftValue.length,
+          propDraftLength: draft.length,
+          domDraftPreview: domDraft.slice(0, 120),
+        });
+      }
+      setLiveDraftValue(domDraft);
+      onDraftChange(domDraft);
+    });
+    observer.observe(container, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => {
+      observer.disconnect();
+    };
+  }, [draft, isDev, liveDraftValue, onDraftChange]);
+
+  const handleDraftChange = React.useCallback(
+    (value: string) => {
+      setLiveDraftValue(value);
+      onDraftChange(value);
+    },
+    [onDraftChange]
+  );
+
+  const resolveSubmitPayload = React.useCallback(() => {
+    const liveDraft = inputRef.current?.textContent ?? '';
+    const normalizedDraft = liveDraft.trim().length > 0 ? liveDraft : effectiveDraft;
+    const hasSubmitPayload = normalizedDraft.trim().length > 0 || Boolean(pendingAttachment);
+    return {
+      hasSubmitPayload,
+      normalizedDraft,
+      liveDraft,
+    };
+  }, [effectiveDraft, pendingAttachment]);
+
+  const submitWithLiveDraft = React.useCallback(() => {
+    const { hasSubmitPayload, liveDraft, normalizedDraft } = resolveSubmitPayload();
+    if (isDev) {
+      console.log('[NewChatComposer] submitWithLiveDraft', {
+        liveDraftLength: liveDraft.length,
+        normalizedDraftLength: normalizedDraft.length,
+        propDraftLength: draft.length,
+        liveDraftStateLength: liveDraftValue.length,
+        canSend,
+        canSendNow,
+        hasSubmitPayload,
+        launchingText,
+        launchingVoice,
+        initializingSession,
+        hasPendingAttachment: Boolean(pendingAttachment),
+        liveDraftPreview: liveDraft.slice(0, 120),
+      });
+    }
+    if (!hasSubmitPayload || launchingText) {
+      return;
+    }
+    if (liveDraft !== draft) {
+      flushSync(() => {
+        handleDraftChange(liveDraft);
+      });
+    }
+    onSubmit(liveDraft);
+  }, [
+    canSendNow,
+    canSend,
+    draft,
+    handleDraftChange,
+    resolveSubmitPayload,
+    initializingSession,
+    isDev,
+    liveDraftValue.length,
+    launchingText,
+    launchingVoice,
+    onSubmit,
+    pendingAttachment,
+  ]);
+
+  React.useEffect(() => {
+    if (!isDev) {
+      return;
+    }
+    if (!inputRef.current) {
+      return;
+    }
+    const domDraft = inputRef.current.textContent ?? '';
+    console.log('[NewChatComposer] render state', {
+      propDraftLength: draft.length,
+      liveDraftStateLength: liveDraftValue.length,
+      domDraftLength: domDraft.length,
+      canSend,
+      canSendNow,
+      launchingText,
+      launchingVoice,
+      initializingSession,
+      hasPendingAttachment: Boolean(pendingAttachment),
+    });
+    if (domDraft.trim().length > 0 && !canSend) {
+      console.warn('[NewChatComposer] dom draft present while canSend=false', {
+        propDraftLength: draft.length,
+        domDraftLength: domDraft.length,
+        domDraftPreview: domDraft.slice(0, 120),
+      });
+    }
+  }, [
+    canSend,
+    canSendNow,
+    draft,
+    initializingSession,
+    isDev,
+    liveDraftValue.length,
+    launchingText,
+    launchingVoice,
+    pendingAttachment,
+  ]);
 
   const attachedInput = React.useMemo(() => {
     if (!pendingAttachment) {
@@ -148,8 +297,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       ) : null}
 
       <PastedContentInput
-        value={draft}
-        onChange={onDraftChange}
+        value={effectiveDraft}
+        onChange={handleDraftChange}
         inputRef={inputRef}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey) {
@@ -193,15 +342,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         <button
           type="button"
           onClick={submitWithLiveDraft}
-          disabled={!canSend || launchingText || initializingSession}
+          disabled={launchingText}
           className={`aglit-accent-primary-button inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-200 ${
-            !canSend || launchingText || initializingSession
+            launchingText
               ? 'cursor-not-allowed'
               : 'ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
           }`}
           style={{
             ...sendButtonStyle,
-            ...((!canSend || launchingText || initializingSession
+            ...((launchingText
               ? undefined
               : {
                   boxShadow:

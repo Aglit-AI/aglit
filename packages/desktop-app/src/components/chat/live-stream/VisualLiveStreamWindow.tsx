@@ -320,6 +320,7 @@ export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
  */
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
+  workspaceId,
   interactionBlocked = false,
   browserProfileId,
   hideUserActionsFromAgent: _hideUserActionsFromAgent,
@@ -903,10 +904,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const payload = await getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, {
-            includeSnapshots: true,
-            tail: 50,
-          });
+          const payload = await getRuntimeAPI().getLiveStreamSnapshots(
+            sessionId,
+            agentId,
+            {
+              includeSnapshots: true,
+              tail: 50,
+            },
+            workspaceId ?? undefined
+          );
           const snapshots = payload?.snapshots ? Object.values(payload.snapshots) : [];
           if (snapshots.length === 0) {
             return;

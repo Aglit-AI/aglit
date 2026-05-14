@@ -24,10 +24,9 @@ import {
   getRemoteSessionId,
   getRemoteSessionToken,
   isRemoteAccessAuthReady,
-  resolveWorkspaceIconUrl,
   setRemoteUserEmail,
 } from '@/config/api';
-import { isRemoteDevHostLocation, matchRemoteRoute } from '@/config/remote-route-paths';
+import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
@@ -61,7 +60,6 @@ import type {
   LiveStream,
   Provider,
   SessionConversation,
-  SessionMessage,
   SessionTodoItem,
   TimeBasedTrigger,
 } from '@aglit-ai/types';
@@ -105,12 +103,11 @@ import { type PendingAttachmentState, useAttachmentStore } from '../stores/attac
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
+import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import { detectMobileEmbed } from '../utils/mobileEmbed';
 import {
@@ -119,7 +116,11 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
-import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
+import {
+  generateEncryptionKeyPair,
+  hasEncryptionKey,
+  storeEncryptionKeyPair,
+} from '../utils/requestEncryption';
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
@@ -248,168 +249,6 @@ const isDefaultWorkspaceOnlyAgent = (
   return agent.id === ROOT_AGENT_ID;
 };
 
-const markOptimisticRemoteUserMessageSent = (sessionId: string, clientMessageId: string | null) => {
-  if (!sessionId || !clientMessageId) {
-    return;
-  }
-  useSessionConversationStore.getState().markMessageAsSent(sessionId, clientMessageId);
-};
-
-const appendOptimisticRemoteUserMessage = (
-  sessionId: string,
-  content: string,
-  options?: {
-    attachments?: SessionMessage['attachments'];
-  }
-): string | null => {
-  const trimmedContent = content.trim();
-  if (!sessionId || trimmedContent.length === 0) {
-    return null;
-  }
-  const clientMessageId = `remote-new-chat-${Date.now().toString(36)}-${Math.random()
-    .toString(36)
-    .slice(2, 8)}`;
-  useSessionConversationStore.getState().appendMessage(sessionId, {
-    id: clientMessageId,
-    clientMessageId,
-    role: 'user',
-    content: trimmedContent,
-    timestamp: new Date(),
-    status: 'queued',
-    ...(options?.attachments && options.attachments.length > 0
-      ? { attachments: options.attachments }
-      : {}),
-    metadata: {
-      source: 'remote_new_chat_submit',
-    },
-  });
-  return clientMessageId;
-};
-
-const removeOptimisticRemoteUserMessage = (sessionId: string, clientMessageId: string | null) => {
-  if (!sessionId || !clientMessageId) {
-    return;
-  }
-  const storeState = useSessionConversationStore.getState();
-  const existingConversation = storeState.getConversation(sessionId);
-  if (!existingConversation?.messages) {
-    return;
-  }
-  const filteredMessages = existingConversation.messages.filter(
-    message => message.clientMessageId !== clientMessageId
-  );
-  if (filteredMessages.length === existingConversation.messages.length) {
-    return;
-  }
-  storeState.updateConversation(sessionId, {
-    ...existingConversation,
-    messages: filteredMessages,
-  });
-};
-
-const QUOTA_ERROR_TOKENS = [
-  'quota exceeded',
-  'resource exhausted',
-  'insufficient quota',
-  'billing',
-  'rate limit',
-  'too many requests',
-  'usage limit',
-  'usage limits',
-  'http 429',
-  'error 429',
-  'status 429',
-  '429',
-];
-
-const AUTH_ERROR_TOKENS = [
-  'unauthorized',
-  'unauthorised',
-  'authentication required',
-  'auth required',
-  'unauthenticated',
-  'invalid api key',
-  'invalid_api_key',
-  'invalid token',
-  'token expired',
-  'expired token',
-  'verify your account',
-  'account verification',
-  'verification required',
-  'verify your identity',
-  'permission denied',
-  'permission_denied',
-  'forbidden',
-  'validation_required',
-  'http 401',
-  'status 401',
-  'error 401',
-  '401',
-  'http 403',
-  'status 403',
-  'error 403',
-  '403',
-];
-
-const isQuotaLikeErrorMessage = (value: string): boolean => {
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return false;
-  }
-  return QUOTA_ERROR_TOKENS.some(token => normalized.includes(token));
-};
-
-const isAuthLikeErrorMessage = (value: string): boolean => {
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return false;
-  }
-  return AUTH_ERROR_TOKENS.some(token => normalized.includes(token));
-};
-
-const extractRemoteInitialSendErrorMessage = (error: unknown): string => {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message.trim();
-  }
-  if (error && typeof error === 'object') {
-    const body = (error as { body?: unknown }).body;
-    if (body && typeof body === 'object') {
-      const message =
-        (typeof (body as { message?: unknown }).message === 'string' &&
-          (body as { message: string }).message.trim()) ||
-        (typeof (body as { error?: unknown }).error === 'string' &&
-          (body as { error: string }).error.trim()) ||
-        null;
-      if (message) {
-        return message;
-      }
-    }
-  }
-  if (typeof error === 'string' && error.trim().length > 0) {
-    return error.trim();
-  }
-  return 'Failed to send message.';
-};
-
-const buildRemoteInitialSendFailureMessage = (error: unknown): SessionMessage => {
-  const rawMessage = extractRemoteInitialSendErrorMessage(error);
-  const isQuota = isQuotaLikeErrorMessage(rawMessage);
-  const isAuth = !isQuota && isAuthLikeErrorMessage(rawMessage);
-  const content = isQuota ? rawMessage : isAuth ? rawMessage : rawMessage;
-
-  return {
-    id: crypto.randomUUID(),
-    role: 'assistant',
-    content,
-    timestamp: new Date(),
-    messageType: 'message',
-    metadata: {
-      providerEventType: isQuota ? 'provider_quota_exceeded' : 'provider_error',
-      source: 'remote_new_chat_submit_error',
-    },
-  };
-};
-
 const stripTrailingWorkspaceSuffix = (value: string | null | undefined): string => {
   if (typeof value !== 'string') {
     return '';
@@ -417,23 +256,12 @@ const stripTrailingWorkspaceSuffix = (value: string | null | undefined): string 
   return value.replace(/\s*\([^)]*\)\s*$/, '').trim();
 };
 
-const finalizeOptimisticRemoteSessionFailure = (
-  sessionId: string,
-  clientMessageId: string | null,
-  error: unknown
-): string => {
-  removeOptimisticRemoteUserMessage(sessionId, clientMessageId);
-  const storeState = useSessionStreamingStore.getState();
-  const failureMessage = buildRemoteInitialSendFailureMessage(error);
-  useSessionConversationStore.getState().appendMessage(sessionId, failureMessage);
-  storeState.markSessionActive(sessionId, {
-    lastActivity: Date.now(),
-    isStreaming: false,
-    hasPendingApproval: false,
-    prewarm: false,
-  });
-  storeState.markSessionStoppedLocally(sessionId, { suppressEnded: true });
-  return failureMessage.content;
+const normalizeSessionAgentId = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 };
 
 const collectExamplePhraseStrings = (
@@ -770,15 +598,6 @@ const resolveSampledPhotoFetchCandidates = (
   return output;
 };
 
-const resolveWorkspaceTaskIconUrl = (
-  workspace: ReturnType<typeof useWorkspace>['selectedWorkspace']
-): string | undefined => {
-  if (isDefaultWorkspace(workspace)) {
-    return undefined;
-  }
-  return resolveWorkspaceIconUrl(workspace.id, workspace.companyLogoUrl) ?? undefined;
-};
-
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {
   const match = dataUrl.match(/^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.+)$/i);
   if (!match) {
@@ -816,6 +635,28 @@ const mergeSampledPhotoLists = (
 };
 
 const MAX_WORKSPACE_TASK_RAIL_ITEMS = 12;
+const DEV_NEW_CHAT_DEBUG_MAX_CHARS = 12_000;
+
+const buildDevNewChatDebugPayload = (payload: unknown): string => {
+  try {
+    const serialized = JSON.stringify(payload, (_key, value) => {
+      if (typeof value === 'string' && value.length > 800) {
+        return `${value.slice(0, 800)}...[truncated ${value.length - 800} chars]`;
+      }
+      if (Array.isArray(value) && value.length > 40) {
+        return [...value.slice(0, 40), `...[truncated ${value.length - 40} items]`];
+      }
+      return value;
+    });
+    return serialized.length > DEV_NEW_CHAT_DEBUG_MAX_CHARS
+      ? `${serialized.slice(0, DEV_NEW_CHAT_DEBUG_MAX_CHARS)}...[truncated ${serialized.length - DEV_NEW_CHAT_DEBUG_MAX_CHARS} chars]`
+      : serialized;
+  } catch (error) {
+    return JSON.stringify({
+      serializationError: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
 
 export const NewChatPage = React.memo(function NewChatPage() {
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -828,49 +669,34 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderWorkspace
   );
-  const devNewChatDebugHistoryKey = 'aglit:new-chat-debug-history';
-  const writeDevNewChatDebug = React.useCallback(
-    (payload: unknown) => {
-      if (typeof window === 'undefined') {
-        return;
+  const writeDevNewChatDebug = React.useCallback((payload: unknown) => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const hostname = window.location.hostname || '';
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1' && !hostname.endsWith('.localhost')) {
+      return;
+    }
+    try {
+      const debugNodeId = 'aglit-new-chat-debug';
+      const serialized = buildDevNewChatDebugPayload({
+        at: new Date().toISOString(),
+        payload,
+      });
+      const existingNode = document.getElementById(debugNodeId);
+      if (existingNode) {
+        existingNode.textContent = serialized;
+      } else {
+        const node = document.createElement('script');
+        node.id = debugNodeId;
+        node.type = 'application/json';
+        node.textContent = serialized;
+        document.head?.appendChild(node);
       }
-      const hostname = window.location.hostname || '';
-      if (
-        hostname !== 'localhost' &&
-        hostname !== '127.0.0.1' &&
-        !hostname.endsWith('.localhost')
-      ) {
-        return;
-      }
-      try {
-        const debugNodeId = 'aglit-new-chat-debug';
-        const serialized = JSON.stringify(payload);
-        const historyEntry = {
-          at: new Date().toISOString(),
-          payload,
-        };
-        const existingNode = document.getElementById(debugNodeId);
-        if (existingNode) {
-          existingNode.textContent = serialized;
-        } else {
-          const node = document.createElement('script');
-          node.id = debugNodeId;
-          node.type = 'application/json';
-          node.textContent = serialized;
-          document.head?.appendChild(node);
-        }
-        const existingHistoryRaw = window.localStorage.getItem(devNewChatDebugHistoryKey);
-        const existingHistory = existingHistoryRaw
-          ? (JSON.parse(existingHistoryRaw) as unknown[])
-          : [];
-        const nextHistory = [...existingHistory, historyEntry].slice(-20);
-        window.localStorage.setItem(devNewChatDebugHistoryKey, JSON.stringify(nextHistory));
-      } catch {
-        // best effort dev-only debug signal
-      }
-    },
-    [devNewChatDebugHistoryKey]
-  );
+    } catch {
+      // best effort dev-only debug signal
+    }
+  }, []);
 
   const { error: showError, success: showSuccess } = useToast();
   const shouldStreamActiveChats = React.useMemo(() => {
@@ -882,6 +708,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
+  const setPendingRemoteNewChatLaunch = useRemoteNewChatLaunchStore(
+    state => state.setPendingLaunch
+  );
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const isRemoteScopedPage = isRemoteScopedLocation();
@@ -939,13 +768,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     : resolveWorkspaceCanonicalId(selectedWorkspace);
   const selectedWorkspaceTaskScopeId =
     resolvedRemoteWorkspaceId || canonicalSelectedWorkspaceId || null;
-  const shouldLoadTasks = Boolean(selectedWorkspaceTaskScopeId) || !isRemoteScopedLocation();
-  const { data: tasks = [] } = useTasks({
-    enabled: shouldLoadTasks,
-    workspaceId: selectedWorkspaceTaskScopeId,
-  });
-  const runTaskMutation = useRunTask();
-  const updateTaskMutation = useUpdateTask();
   const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
   const workspaceReferenceResources = useWorkspaceReferenceResources(
     isDefaultSelectedWorkspace ? null : canonicalSelectedWorkspaceId
@@ -1155,10 +977,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const themedAgentId =
     selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_AGENT_ID;
   const agentId = themedAgentId;
-  const sessionLaunchAgentId =
-    isRemoteScopedLocation() && resolvedRemoteWorkspaceId && themedAgentId === ROOT_AGENT_ID
-      ? undefined
-      : agentId;
+  const sessionLaunchAgentId = agentId;
+  const isRemoteScopedRoute = isRemoteScopedLocation();
+  const shouldLoadTasks = isRemoteScopedRoute
+    ? Boolean(agentId && selectedWorkspaceTaskScopeId)
+    : true;
+  const { data: tasks = [] } = useTasks({
+    enabled: shouldLoadTasks,
+    workspaceId: selectedWorkspaceTaskScopeId,
+    agentId,
+  });
+  const runTaskMutation = useRunTask();
+  const updateTaskMutation = useUpdateTask();
   const selectedAgentRecord = React.useMemo(
     () => agents.find(candidate => candidate.id === agentId) || null,
     [agentId, agents]
@@ -1435,6 +1265,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [agentId, homePersonalization, isDefaultSelectedWorkspace, myraPersonalization]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
+  const createdSessionAgentIdsRef = React.useRef<Record<string, string>>({});
   const suggestionBatchCounterRef = React.useRef(0);
   const suggestionRefreshRequestIdRef = React.useRef(0);
   const appendingSuggestionBatchRef = React.useRef(false);
@@ -1454,6 +1285,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const refreshRandomSuggestionsRef = React.useRef<
     ((options?: { prioritizeLibraryPhotos?: boolean }) => Promise<void>) | null
   >(null);
+  const getCreatedSessionAgentId = React.useCallback(
+    (sessionId: string, fallbackAgentId: string | null | undefined): string | null => {
+      return (
+        normalizeSessionAgentId(createdSessionAgentIdsRef.current[sessionId]) ??
+        normalizeSessionAgentId(fallbackAgentId)
+      );
+    },
+    []
+  );
 
   React.useEffect(() => {
     sampledLibraryPhotosRef.current = sampledLibraryPhotos;
@@ -1536,10 +1376,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     typeof window !== 'undefined' &&
     !isRemoteScopedLocation() &&
     Boolean((window as any).electronAPI?.avatarMode?.enable);
-  const workspaceTaskIconUrl = React.useMemo(
-    () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
-    [selectedWorkspace]
-  );
   const workspaceTaskEntries = React.useMemo(() => {
     const items =
       !isDefaultSelectedWorkspace && workspaceReferenceResources.tasks.length > 0
@@ -1590,6 +1426,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
     return items.slice(0, MAX_WORKSPACE_TASK_RAIL_ITEMS);
   }, [homeTasks, isDefaultSelectedWorkspace, workspaceReferenceResources.tasks]);
+  const [stickyWorkspaceTaskEntries, setStickyWorkspaceTaskEntries] =
+    React.useState(workspaceTaskEntries);
+  React.useEffect(() => {
+    if (workspaceTaskEntries.length === 0) {
+      return;
+    }
+    setStickyWorkspaceTaskEntries(current => {
+      const currentSignature = current.map(task => task.id).join('|');
+      const nextSignature = workspaceTaskEntries.map(task => task.id).join('|');
+      return currentSignature === nextSignature ? current : workspaceTaskEntries;
+    });
+  }, [workspaceTaskEntries]);
+  const effectiveWorkspaceTaskEntries = React.useMemo(
+    () =>
+      workspaceTaskEntries.length > 0 || !isRemoteScopedLocation()
+        ? workspaceTaskEntries
+        : stickyWorkspaceTaskEntries,
+    [stickyWorkspaceTaskEntries, workspaceTaskEntries]
+  );
   const openChatViewForSession = React.useCallback(
     (
       sessionId?: string,
@@ -1607,6 +1462,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
         (typeof window !== 'undefined' && matchRemoteRoute(window.location.pathname).matched);
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute) {
+          console.log('[NewChatPage] openChatViewForSession:navigateRemoteScoped', {
+            sessionId: trimmedSessionId,
+            mode,
+            targetAgentId,
+            currentPath:
+              typeof window !== 'undefined'
+                ? window.location.pathname + window.location.search
+                : '',
+          });
           navigateToRemoteScopedChatSession(trimmedSessionId, { mode, agentId: targetAgentId });
           setCurrentView('chat');
           return;
@@ -1663,7 +1527,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const taskRailItems = React.useMemo(
     () =>
-      workspaceTaskEntries
+      effectiveWorkspaceTaskEntries
         .map(task => {
           const taskName = task.taskName;
           const suggestionTitle = toTaskSuggestionPrompt(taskName);
@@ -1672,7 +1536,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             id: `task-${task.id}`,
             title,
             backgroundImageUrl: task.previewImageUrl,
-            thumbUrl: task.thumbImageUrl || workspaceTaskIconUrl || task.previewImageUrl,
+            thumbUrl: task.thumbImageUrl || task.previewImageUrl,
             icon: ListTodo,
             centerContent: false,
             compact: true,
@@ -1811,8 +1675,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       showError,
       updateTaskMutation.isPending,
       useWorkspaceTaskRailOnly,
-      workspaceTaskEntries,
-      workspaceTaskIconUrl,
+      effectiveWorkspaceTaskEntries,
     ]
   );
   const taskRailItemsSignature = React.useMemo(
@@ -1833,12 +1696,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         workspaceKind: isDefaultSelectedWorkspace ? 'default' : 'managed',
         rawTaskIds: tasks.map(task => task.id),
         homeTaskIds: homeTasks.map(task => task.id),
-        workspaceTaskEntries: workspaceTaskEntries.map(task => ({
+        workspaceTaskEntries: effectiveWorkspaceTaskEntries.map(task => ({
           id: task.id,
           taskName: task.taskName,
           runTaskId: task.runTaskId,
         })),
         taskRailItemIds: taskRailItems.map(item => item.id),
+        stickyWorkspaceTaskEntryIds: stickyWorkspaceTaskEntries.map(task => task.id),
         useWorkspaceTaskRailOnly,
       })
     );
@@ -1847,10 +1711,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     hasRoutedWorkspaceScope,
     homeTasks,
     selectedWorkspace,
+    stickyWorkspaceTaskEntries,
     taskRailItems,
     tasks,
     useWorkspaceTaskRailOnly,
-    workspaceTaskEntries,
+    effectiveWorkspaceTaskEntries,
   ]);
   const agentExamplePhraseRailItems = React.useMemo<AglitCardRailItem[]>(() => {
     if (!isDefaultSelectedWorkspace) {
@@ -2304,20 +2169,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
 
-    if (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) {
-      return;
-    }
-
     const existingSessionToken = getRemoteSessionToken()?.trim() || '';
     const existingSessionId = getRemoteSessionId()?.trim() || '';
+    const existingEncryptionKey = await hasEncryptionKey().catch(() => false);
     if (
-      isRemoteAccessAuthReady() &&
       existingSessionToken.length > 0 &&
-      existingSessionId.length > 0
+      existingEncryptionKey &&
+      (isRemoteAccessAuthReady() || existingSessionId.length > 0)
     ) {
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse', {
-        hasSessionToken: true,
-        hasSessionId: true,
+        authReady: isRemoteAccessAuthReady(),
+        hasSessionToken: existingSessionToken.length > 0,
+        hasSessionId: existingSessionId.length > 0,
+        hasEncryptionKey: existingEncryptionKey,
       });
       return;
     }
@@ -2346,6 +2210,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       deviceId: deviceId ?? null,
       hasExistingSessionToken: existingSessionToken.length > 0,
       hasExistingSessionId: existingSessionId.length > 0,
+      hasExistingEncryptionKey: existingEncryptionKey,
       authReady: isRemoteAccessAuthReady(),
     });
     const { ok, payload } = await authenticateRemoteSurface({
@@ -2435,30 +2300,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
       });
-      const initSessionParams =
-        typeof sessionLaunchAgentId === 'string' && sessionLaunchAgentId.trim().length > 0
-          ? {
-              agentId: sessionLaunchAgentId,
-              workspaceId:
-                resolvedRemoteWorkspaceId ||
-                (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
-              userInitiated: true as const,
-              ...(typeof resolvedAutoApproveTools === 'boolean'
-                ? { autoApproveTools: resolvedAutoApproveTools }
-                : {}),
-              ...(options?.provider ? { provider: options.provider } : {}),
-            }
-          : {
-              useDefaultAgent: true as const,
-              workspaceId:
-                resolvedRemoteWorkspaceId ||
-                (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
-              userInitiated: true as const,
-              ...(typeof resolvedAutoApproveTools === 'boolean'
-                ? { autoApproveTools: resolvedAutoApproveTools }
-                : {}),
-              ...(options?.provider ? { provider: options.provider } : {}),
-            };
+      const initSessionParams = {
+        agentId: sessionLaunchAgentId,
+        workspaceId:
+          resolvedRemoteWorkspaceId ||
+          (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
+        userInitiated: true as const,
+        ...(typeof resolvedAutoApproveTools === 'boolean'
+          ? { autoApproveTools: resolvedAutoApproveTools }
+          : {}),
+        ...(options?.provider ? { provider: options.provider } : {}),
+      };
       const result = await runtimeAPI.initSession(initSessionParams);
       console.log('[NewChatPage] initSession:result', {
         agentId: sessionLaunchAgentId,
@@ -2479,7 +2331,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
       }
-      return result.sessionId.trim();
+      const normalizedSessionId = result.sessionId.trim();
+      const resolvedSessionAgentId =
+        normalizeSessionAgentId(result.agentId) ?? sessionLaunchAgentId;
+      if (resolvedSessionAgentId) {
+        createdSessionAgentIdsRef.current[normalizedSessionId] = resolvedSessionAgentId;
+      }
+      return normalizedSessionId;
     },
     [
       ensureRemoteScopedSession,
@@ -2542,7 +2400,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
       }
-      return result.sessionId.trim();
+      const normalizedSessionId = result.sessionId.trim();
+      createdSessionAgentIdsRef.current[normalizedSessionId] =
+        normalizeSessionAgentId(result.agentId) ?? targetAgentId;
+      return normalizedSessionId;
     },
     [ensureRemoteScopedSession, resolvedRemoteWorkspaceId, selectedWorkspace, writeDevNewChatDebug]
   );
@@ -2715,7 +2576,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (
       isDefaultSelectedWorkspace ||
       useWorkspaceTaskRailOnly ||
-      workspaceTaskEntries.length === 0
+      effectiveWorkspaceTaskEntries.length === 0
     ) {
       return;
     }
@@ -2724,7 +2585,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     isDefaultSelectedWorkspace,
     taskRailItemsSignature,
     useWorkspaceTaskRailOnly,
-    workspaceTaskEntries.length,
+    effectiveWorkspaceTaskEntries.length,
   ]);
 
   React.useEffect(() => {
@@ -2838,53 +2699,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     ...(shouldEnableAutopilot ? { autoApproveTools: true } : {}),
                     ...(providerOverride ? { provider: providerOverride } : {}),
                   });
-            const optimisticClientMessageId = appendOptimisticRemoteUserMessage(
-              launchSessionId,
-              trimmedPhrase
-            );
+            const launchAgentId = getCreatedSessionAgentId(launchSessionId, targetAgentId);
             markOptimisticRemoteSessionActive(
               launchSessionId,
-              targetAgentId,
-              targetAgentId === agentId ? agentDisplayName : null
+              launchAgentId ?? targetAgentId,
+              launchAgentId === agentId ? agentDisplayName : null
             );
+            setPendingRemoteNewChatLaunch({
+              sessionId: launchSessionId,
+              agentId: launchAgentId,
+              workspaceId:
+                resolvedRemoteWorkspaceId ||
+                (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
+              message: trimmedPhrase,
+              attachments: preparedPhotoAttachment ? [preparedPhotoAttachment.payload] : undefined,
+              createdAt: Date.now(),
+            });
             setDraft('');
             setQueuedMessages([]);
             setDraftSessionId(null);
             openChatViewForSession(launchSessionId, { mode: 'text' });
-            void (async () => {
-              try {
-                const launchRuntimeApi = runtimeAPI.instance;
-                const sendResult = await launchRuntimeApi.sendMessage(
-                  trimmedPhrase,
-                  targetAgentId,
-                  launchSessionId,
-                  {
-                    attachments: preparedPhotoAttachment
-                      ? [preparedPhotoAttachment.payload]
-                      : undefined,
-                  }
-                );
-                if (!sendResult?.success) {
-                  throw new Error('Failed to send message');
-                }
-                markOptimisticRemoteUserMessageSent(launchSessionId, optimisticClientMessageId);
-              } catch (error) {
-                const failureMessage = finalizeOptimisticRemoteSessionFailure(
-                  launchSessionId,
-                  optimisticClientMessageId,
-                  error
-                );
-                console.error(
-                  '[NewChatPage] Failed to send scoped remote phrase after navigation:',
-                  {
-                    sessionId: launchSessionId,
-                    agentId: targetAgentId,
-                    error: toErrorLog(error),
-                  }
-                );
-                showError(failureMessage);
-              }
-            })();
           } catch (error) {
             console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
             showError('Failed to start a new chat session.');
@@ -2937,14 +2771,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     },
     [
+      agentDisplayName,
       agentId,
       buildSampledPhotoAttachment,
       canUseWindowedOverlay,
       createSession,
       createSessionForAgent,
       ensureDraftSession,
+      getCreatedSessionAgentId,
+      isDefaultSelectedWorkspace,
       openChatViewForSession,
       openOverlay,
+      resolvedRemoteWorkspaceId,
+      selectedWorkspace.id,
+      setPendingRemoteNewChatLaunch,
       showError,
     ]
   );
@@ -3006,75 +2846,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
             queuedMessageCount: queuedMessages.length,
           });
           const resolvedSessionId = await createSession();
+          const launchAgentId =
+            getCreatedSessionAgentId(
+              resolvedSessionId,
+              sessionLaunchAgentId || primaryAssistantId || ROOT_AGENT_ID
+            ) || ROOT_AGENT_ID;
           console.log('[NewChatPage] handleSubmit:createSession:done', {
             resolvedSessionId,
+            launchAgentId,
           });
-          const optimisticClientMessageId = appendOptimisticRemoteUserMessage(
-            resolvedSessionId,
-            trimmedDraft,
-            {
+          markOptimisticRemoteSessionActive(resolvedSessionId, launchAgentId, agentDisplayName);
+          if (trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0) {
+            setPendingRemoteNewChatLaunch({
+              sessionId: resolvedSessionId,
+              agentId: launchAgentId,
+              workspaceId:
+                resolvedRemoteWorkspaceId ||
+                (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
+              message: trimmedDraft,
               attachments: initialAttachments,
-            }
-          );
-          markOptimisticRemoteSessionActive(
-            resolvedSessionId,
-            sessionLaunchAgentId || primaryAssistantId || ROOT_AGENT_ID,
-            agentDisplayName
-          );
+              createdAt: Date.now(),
+            });
+          }
           setDraft('');
           setQueuedMessages([]);
           setDraftSessionId(null);
           console.log('[NewChatPage] handleSubmit:navigate', {
             sessionId: resolvedSessionId,
             mode: 'text',
+            hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
           openChatViewForSession(resolvedSessionId, {
             mode: 'text',
-            agentId: sessionLaunchAgentId,
+            agentId: launchAgentId,
           });
-          if (trimmedDraft.length > 0) {
-            void (async () => {
-              try {
-                const launchRuntimeApi = runtimeAPI.instance;
-                console.log('[NewChatPage] handleSubmit:sendMessage:start', {
-                  sessionId: resolvedSessionId,
-                  agentId: sessionLaunchAgentId,
-                  draftLength: trimmedDraft.length,
-                  attachmentCount: initialAttachments?.length ?? 0,
-                  chatContext: launchRuntimeApi.getContext(),
-                });
-                const sendResult = await launchRuntimeApi.sendMessage(
-                  trimmedDraft,
-                  sessionLaunchAgentId,
-                  resolvedSessionId,
-                  {
-                    attachments: initialAttachments,
-                  }
-                );
-                console.log('[NewChatPage] handleSubmit:sendMessage:result', {
-                  sessionId: resolvedSessionId,
-                  agentId: sessionLaunchAgentId,
-                  sendResult,
-                });
-                if (!sendResult?.success) {
-                  throw new Error('Failed to send message');
-                }
-                markOptimisticRemoteUserMessageSent(resolvedSessionId, optimisticClientMessageId);
-              } catch (error) {
-                const failureMessage = finalizeOptimisticRemoteSessionFailure(
-                  resolvedSessionId,
-                  optimisticClientMessageId,
-                  error
-                );
-                console.error('[NewChatPage] Failed to send scoped remote chat after navigation:', {
-                  sessionId: resolvedSessionId,
-                  agentId: sessionLaunchAgentId,
-                  error: toErrorLog(error),
-                });
-                showError(failureMessage);
-              }
-            })();
-          }
         } catch (error) {
           console.error('[NewChatPage] Failed to launch scoped remote chat:', {
             agentId: sessionLaunchAgentId,
@@ -3130,17 +2935,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     },
     [
+      agentDisplayName,
+      isDefaultSelectedWorkspace,
       canUseWindowedOverlay,
       sessionLaunchAgentId,
       draft,
       buildAttachmentPayloadFromPending,
       createSession,
       ensureDraftSession,
+      getCreatedSessionAgentId,
       agentId,
       openChatViewForSession,
       openOverlay,
       pendingAttachment,
+      primaryAssistantId,
       queuedMessages.length,
+      resolvedRemoteWorkspaceId,
+      selectedWorkspace.id,
+      setPendingRemoteNewChatLaunch,
       showError,
     ]
   );
@@ -3516,8 +3328,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             attachmentSessionId={attachmentSessionId}
             draft={draft}
             onDraftChange={setDraft}
-            onSubmit={() => {
-              void handleSubmit();
+            onSubmit={(draftOverride?: string) => {
+              void handleSubmit(draftOverride);
             }}
             onStartVoice={() => {
               void handleStartVoice();

@@ -61,6 +61,7 @@ const buildChatTargetCacheKey = (
   target: {
     agentId: string;
     sessionId?: string;
+    title?: string | null;
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: string | null;
@@ -78,6 +79,7 @@ const buildChatTargetCacheKey = (
   const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
   return JSON.stringify({
     agentId: baseAgentId,
+    title: target.title ?? null,
     sessionId: target.sessionId ?? null,
     workspaceId: target.workspaceId ?? null,
     context: target.context ?? null,
@@ -94,6 +96,7 @@ const buildTargetUrl = (
     agentId: string;
     sessionId?: string;
     workspaceId?: string | null;
+    title?: string | null;
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: ChatModeParam | null;
@@ -106,6 +109,7 @@ const buildTargetUrl = (
   return buildMobileRemoteChatUrl(target.agentId, {
     sessionId: target.sessionId,
     workspaceId: target.workspaceId,
+    title: target.title,
     context: target.context,
     examplePhraseFilter: target.examplePhraseFilter,
     mode: target.mode ?? undefined,

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
+import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 
 type AuthenticatedUser = {
   id?: string;
@@ -29,6 +30,7 @@ type ModelsWorkerEnv = {
   MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  ENVIRONMENT?: string;
 };
 
 type ModelsWorkerVariables = {
@@ -49,6 +51,51 @@ const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const WORKER_IDENTITY_VERSION = 'v1';
 let workerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
 let workerIdentityPrivateKeyMaterial: string | null = null;
+type GeneratedWorkspaceCompany = {
+  companyId?: string;
+  companyName?: string;
+};
+
+type GeneratedWorkspaceEntry = {
+  companyId?: string;
+  isDemoComputer?: boolean;
+};
+
+const GENERATED_MODEL_ALLOWLIST = (() => {
+  const companies = Array.isArray((generatedEnterpriseWorkspaces as any)?.companies)
+    ? ((generatedEnterpriseWorkspaces as any).companies as GeneratedWorkspaceCompany[])
+    : [];
+  const workspaces = Array.isArray((generatedEnterpriseWorkspaces as any)?.workspaces)
+    ? ((generatedEnterpriseWorkspaces as any).workspaces as GeneratedWorkspaceEntry[])
+    : [];
+  const demoCompanyIds = new Set(
+    workspaces
+      .filter(workspace => workspace && workspace.isDemoComputer)
+      .map(workspace =>
+        typeof workspace.companyId === 'string' ? workspace.companyId.trim().toLowerCase() : ''
+      )
+      .filter(Boolean)
+  );
+  const records = new Map<string, ModelCompanyAllowlistRecord>();
+  for (const company of companies) {
+    const companyId =
+      typeof company?.companyId === 'string' ? company.companyId.trim().toLowerCase() : '';
+    if (!companyId) {
+      continue;
+    }
+    records.set(companyId, {
+      company: {
+        id: companyId,
+        name:
+          typeof company?.companyName === 'string' && company.companyName.trim().length > 0
+            ? company.companyName.trim()
+            : companyId,
+      },
+      tier: demoCompanyIds.has(companyId) ? 'demo' : 'business',
+    });
+  }
+  return records;
+})();
 
 const base64Url = (buffer: ArrayBuffer): string => {
   let binary = '';
@@ -185,11 +232,23 @@ const resolveAllowlistRecord = async (
     `company:${domain}`,
     { type: 'json' }
   );
-  if (!record?.company?.id || !record?.tier) {
-    return proxyError(403, 'company_not_allowed', 'Company is not enabled for Aglit model proxy.');
+  if (record?.company?.id && record?.tier) {
+    return { user, record };
   }
 
-  return { user, record };
+  if (c.env.ENVIRONMENT !== 'production') {
+    const generatedRecord = GENERATED_MODEL_ALLOWLIST.get(domain);
+    if (generatedRecord) {
+      console.log('[ModelsWorker] Using generated workspace allowlist fallback', {
+        email: normalizedEmail,
+        domain,
+        tier: generatedRecord.tier,
+      });
+      return { user, record: generatedRecord };
+    }
+  }
+
+  return proxyError(403, 'company_not_allowed', 'Company is not enabled for Aglit model proxy.');
 };
 
 const buildCanonicalDispatch = (params: {
@@ -297,15 +356,76 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     headers.set('CF-Access-Client-Secret', c.env.MODEL_WORKER_CF_ACCESS_CLIENT_SECRET);
   }
 
-  let upstream: Response;
-  try {
-    upstream = await fetch(`${baseUrl}${proxyPath}`, {
-      method: c.req.method,
-      headers,
-      body: requestBody ?? undefined,
+  const upstreamUrl = `${baseUrl}${proxyPath}`;
+  const sanitizedBaseUrl = (() => {
+    try {
+      return new URL(baseUrl).origin;
+    } catch {
+      return baseUrl;
+    }
+  })();
+  console.log('[ModelsWorker] Dispatching model request', {
+    dispatchId,
+    method: c.req.method,
+    proxyPath,
+    upstreamOrigin: sanitizedBaseUrl,
+    hasCfAccessClientId: Boolean(c.env.MODEL_WORKER_CF_ACCESS_CLIENT_ID),
+    companyId: allowlist.record.company.id,
+    companyTier: allowlist.record.tier,
+    userEmail: allowlist.user.email ?? null,
+  });
+
+  let upstream: Response | null = null;
+  let lastFetchError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const attemptStartedAt = Date.now();
+    try {
+      upstream = await fetch(upstreamUrl, {
+        method: c.req.method,
+        headers,
+        body: requestBody ?? undefined,
+      });
+      console.log('[ModelsWorker] Model worker response', {
+        dispatchId,
+        attempt,
+        status: upstream.status,
+        statusText: upstream.statusText,
+        elapsedMs: Date.now() - attemptStartedAt,
+      });
+      break;
+    } catch (error) {
+      lastFetchError = error;
+      console.warn('[ModelsWorker] Model worker fetch failed', {
+        dispatchId,
+        attempt,
+        upstreamOrigin: sanitizedBaseUrl,
+        proxyPath,
+        elapsedMs: Date.now() - attemptStartedAt,
+        error:
+          error instanceof Error
+            ? {
+                name: error.name,
+                message: error.message,
+                stack: error.stack?.split('\n').slice(0, 4).join('\n') ?? null,
+              }
+            : String(error),
+      });
+      if (attempt >= 2) {
+        return proxyError(503, 'model_worker_unreachable', 'Aglit model worker is unreachable.');
+      }
+    }
+  }
+
+  if (!upstream) {
+    console.warn('[ModelsWorker] Exhausted model worker retries without response', {
+      dispatchId,
+      upstreamOrigin: sanitizedBaseUrl,
+      proxyPath,
+      lastFetchError:
+        lastFetchError instanceof Error
+          ? { name: lastFetchError.name, message: lastFetchError.message }
+          : String(lastFetchError),
     });
-  } catch (error) {
-    console.warn('[ModelsWorker] Model worker fetch failed:', error);
     return proxyError(503, 'model_worker_unreachable', 'Aglit model worker is unreachable.');
   }
 

@@ -34,6 +34,7 @@ import {
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
 import { isElectronDesktopContext } from './config/app-execution-context';
+import { matchRemoteRoute } from './config/remote-route-paths';
 import {
   clearRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -427,8 +428,24 @@ function AppShell({
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
   const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
+  const [remoteLocationHref, setRemoteLocationHref] = useState(() => {
+    if (!remoteScoped || typeof window === 'undefined') {
+      return '';
+    }
+    return `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  });
+  const remoteRouteFromLocation = useMemo(() => {
+    if (!remoteScoped || typeof window === 'undefined') {
+      return null;
+    }
+    return matchRemoteRoute(window.location.pathname ?? '');
+  }, [remoteLocationHref, remoteScoped]);
 
-  const effectiveView = remoteScoped ? remoteRouteView : currentView;
+  const effectiveRemoteView =
+    remoteScoped && remoteRouteFromLocation?.matched
+      ? remoteRouteFromLocation.page
+      : remoteRouteView;
+  const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote;
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
@@ -752,6 +769,12 @@ function AppShell({
     }
 
     const syncRemoteRoute = () => {
+      console.log('[AppShell] syncRemoteRoute', {
+        href: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+      });
+      setRemoteLocationHref(
+        `${window.location.pathname}${window.location.search}${window.location.hash}`
+      );
       hydrateRemoteRouteFromLocation();
     };
 
@@ -765,6 +788,16 @@ function AppShell({
       window.removeEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
     };
   }, [hydrateRemoteRouteFromLocation, remoteScoped]);
+
+  useEffect(() => {
+    if (!remoteScoped || !remoteRouteFromLocation?.matched) {
+      return;
+    }
+    if (remoteRouteFromLocation.page === remoteRouteView) {
+      return;
+    }
+    hydrateRemoteRouteFromLocation();
+  }, [hydrateRemoteRouteFromLocation, remoteRouteFromLocation, remoteRouteView, remoteScoped]);
 
   useActiveSessionsStream(
     !remoteScoped &&
@@ -2680,14 +2713,27 @@ function AppShell({
     if (!remoteScoped) {
       return;
     }
-    if (remoteRouteView === currentView) {
+    console.log('[AppShell] remote view sync snapshot', {
+      href: remoteLocationHref,
+      remoteRouteView,
+      effectiveRemoteView,
+      currentView,
+    });
+    if (effectiveRemoteView === currentView) {
       return;
     }
     if (!isRemoteRouteBoundView(currentView)) {
       return;
     }
-    setCurrentView(remoteRouteView);
-  }, [currentView, remoteRouteView, remoteScoped, setCurrentView]);
+    setCurrentView(effectiveRemoteView);
+  }, [
+    currentView,
+    effectiveRemoteView,
+    remoteLocationHref,
+    remoteRouteView,
+    remoteScoped,
+    setCurrentView,
+  ]);
 
   // Memoized callbacks to prevent unnecessary re-renders
   const handleToggleSidebarCollapse = useCallback(() => {

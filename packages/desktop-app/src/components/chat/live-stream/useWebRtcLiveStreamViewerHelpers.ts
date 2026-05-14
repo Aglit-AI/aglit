@@ -38,6 +38,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcStartingRef: React.MutableRefObject<boolean>;
   webRtcStateKey: string | null;
   webRtcUnavailableMessage: string | null;
+  workspaceId?: string | null;
   windowId?: string | null;
   windowName?: string | null;
 };

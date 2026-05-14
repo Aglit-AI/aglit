@@ -78,6 +78,7 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcStartingRef,
   webRtcStateKey,
   webRtcUnavailableMessage,
+  workspaceId,
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
@@ -183,7 +184,8 @@ export const useWebRtcLiveStreamViewer = ({
     }
     const streamState = await getRuntimeAPI().getLiveStreamState(
       sessionId,
-      canonicalRemoteDeviceSurface ? undefined : typeof agentId === 'string' ? agentId : undefined
+      canonicalRemoteDeviceSurface ? undefined : typeof agentId === 'string' ? agentId : undefined,
+      workspaceId ?? undefined
     );
     if (!streamState || typeof streamState !== 'object') {
       throw new Error(
@@ -222,6 +224,7 @@ export const useWebRtcLiveStreamViewer = ({
     sessionId,
     streamId,
     streamType,
+    workspaceId,
     webRtcRemoteCryptoReady,
   ]);
 
@@ -477,7 +480,7 @@ export const useWebRtcLiveStreamViewer = ({
         !hasScopedOwnerToken
       ) {
         try {
-          await getRuntimeAPI().checkAuth(sessionId);
+          await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
           viewerAuthPrimedSessionRef.current = sessionId;
         } catch (error) {
           if (!getPublicChatSessionOwnerToken(sessionId)) {

@@ -31,6 +31,7 @@ export type SessionHistoryPaginationState = {
 
 type UseSessionHistoryParams = {
   agentId: string;
+  workspaceId?: string | null;
   sessionId: string | null;
   resolvedAgentId: string | null | undefined;
   currentSession: SessionConversation | null;
@@ -57,6 +58,7 @@ export const defaultHistoryPaginationState = (): SessionHistoryPaginationState =
 
 export const useSessionHistory = ({
   agentId,
+  workspaceId,
   sessionId,
   resolvedAgentId,
   currentSession,
@@ -155,23 +157,28 @@ export const useSessionHistory = ({
     try {
       let olderChunk: SessionConversation | undefined;
       if (getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId) {
-        const runtimeResult = await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
-          includeMessages: shouldLoadMessages,
-          includeToolExecutions: shouldLoadTools,
-          includeFullToolData: false,
-          ...(shouldLoadMessages
-            ? {
-                messageLimit: olderSessionHistoryPageSize,
-                messageOffset: currentPaging.loadedMessages,
-              }
-            : {}),
-          ...(shouldLoadTools
-            ? {
-                toolExecutionLimit: olderSessionHistoryPageSize,
-                toolExecutionOffset: currentPaging.loadedToolExecutions,
-              }
-            : {}),
-        });
+        const runtimeResult = await getRuntimeAPI().getChat(
+          targetSessionId,
+          targetAgentId,
+          {
+            includeMessages: shouldLoadMessages,
+            includeToolExecutions: shouldLoadTools,
+            includeFullToolData: false,
+            ...(shouldLoadMessages
+              ? {
+                  messageLimit: olderSessionHistoryPageSize,
+                  messageOffset: currentPaging.loadedMessages,
+                }
+              : {}),
+            ...(shouldLoadTools
+              ? {
+                  toolExecutionLimit: olderSessionHistoryPageSize,
+                  toolExecutionOffset: currentPaging.loadedToolExecutions,
+                }
+              : {}),
+          },
+          workspaceId ?? undefined
+        );
         olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
           ? ((runtimeResult as { conversation?: SessionConversation | null })
               .conversation as SessionConversation)

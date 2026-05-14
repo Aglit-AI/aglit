@@ -64,12 +64,31 @@ export function useHomeResourcesScope({
   scopedHomeWidgets: MobileHomeWidgetItem[];
   chatLandingSortedTasks: TaskSummary[];
 } {
+  const normalizedSelectedChatLandingAglit = useMemo<ChatLandingAglitOption>(() => {
+    if (
+      selectedChatLandingAglit &&
+      typeof selectedChatLandingAglit === 'object' &&
+      typeof selectedChatLandingAglit.id === 'string' &&
+      typeof selectedChatLandingAglit.kind === 'string'
+    ) {
+      return selectedChatLandingAglit;
+    }
+    return {
+      id: 'default',
+      label: 'Personal workspace',
+      kind: 'default',
+      primaryAssistantAgentId: '',
+      primaryAssistantName: '',
+      primaryAssistantShortDescription: '',
+    };
+  }, [selectedChatLandingAglit]);
+
   const selectedWorkspaceScopeValue = useMemo(
-    () => buildHomeScopeValueForChatLandingAglit(selectedChatLandingAglit),
-    [buildHomeScopeValueForChatLandingAglit, selectedChatLandingAglit]
+    () => buildHomeScopeValueForChatLandingAglit(normalizedSelectedChatLandingAglit),
+    [buildHomeScopeValueForChatLandingAglit, normalizedSelectedChatLandingAglit]
   );
   const selectedHomeScopeIsCurrentWorkspace =
-    selectedChatLandingAglit.kind === 'reference' &&
+    normalizedSelectedChatLandingAglit.kind === 'reference' &&
     selectedWorkspaceScopeValue === selectedHomeScopeValue;
 
   const companyScopedHomeReferences = useMemo(
@@ -268,12 +287,12 @@ export function useHomeResourcesScope({
       const managedSource = toManagedScopeSource(record.managedSource);
       const taskAgentId = toTrimmedString(record.agentId);
 
-      if (selectedChatLandingAglit.kind === 'default') {
+      if (normalizedSelectedChatLandingAglit.kind === 'default') {
         if (hasManagedScopeIdentity(managedSource)) {
           return false;
         }
         if (!taskAgentId) {
-          return matchesChatLandingAglitScope(managedSource, selectedChatLandingAglit);
+          return matchesChatLandingAglitScope(managedSource, normalizedSelectedChatLandingAglit);
         }
         return (
           matchesAgentId(rootAgentId, taskAgentId) ||
@@ -281,13 +300,19 @@ export function useHomeResourcesScope({
         );
       }
 
-      if (matchesChatLandingAglitScope(managedSource, selectedChatLandingAglit)) {
+      if (matchesChatLandingAglitScope(managedSource, normalizedSelectedChatLandingAglit)) {
         return true;
       }
 
       return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });
-  }, [matchesAgentId, rootAgentId, selectedChatLandingAgentId, selectedChatLandingAglit, tasks]);
+  }, [
+    matchesAgentId,
+    normalizedSelectedChatLandingAglit,
+    rootAgentId,
+    selectedChatLandingAgentId,
+    tasks,
+  ]);
 
   const chatLandingSortedTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };

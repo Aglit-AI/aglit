@@ -70,6 +70,7 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -839,6 +840,14 @@ const normalizeAgentForRemoteChat = (agent: ApiAgent | null | undefined): ApiAge
   };
 };
 
+const readRemoteChatTitleParam = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return normalizeRemoteAgentDisplayName(params.get('title') ?? params.get('chatTitle'));
+};
+
 const normalizeAnalyticsLabel = (
   value: string | null | undefined,
   maxLength = 96
@@ -981,7 +990,10 @@ const toWorkspaceBrandingScope = (workspace: AglitWorkspace): ChatDialogWorkspac
 export function RemoteChatPage() {
   const { t } = useTypedTranslation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
-  const scopedWorkspaceId = remoteScopeWorkspaceId;
+  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const effectiveWorkspaceId =
+    remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null;
+  const scopedWorkspaceId = effectiveWorkspaceId;
   const { selectedWorkspace: remoteWorkspace } = useWorkspace({
     forcedReferenceId: scopedWorkspaceId,
   });
@@ -1094,6 +1106,10 @@ export function RemoteChatPage() {
   } | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
+  const pendingRemoteNewChatLaunchSessionIdRef = useRef<string | null>(null);
+  const [processingRemoteNewChatLaunchSessionId, setProcessingRemoteNewChatLaunchSessionId] =
+    useState<string | null>(null);
+  const [remoteNewChatLaunchGateVersion, setRemoteNewChatLaunchGateVersion] = useState(0);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
@@ -1220,7 +1236,7 @@ export function RemoteChatPage() {
 
       try {
         const runtimeApi = getRuntimeAPI();
-        await runtimeApi.updateChatTitle(scenario.name, sessionId);
+        await runtimeApi.updateChatTitle(scenario.name, sessionId, effectiveWorkspaceId);
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to update scenario session title:', {
           sessionId,
@@ -1267,7 +1283,12 @@ export function RemoteChatPage() {
             clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
             status: 'sent',
           });
-          await runtimeApi.sendMessage(launchMessage, agent?.id || agentId || undefined, sessionId);
+          await runtimeApi.sendMessage(
+            launchMessage,
+            agent?.id || agentId || undefined,
+            sessionId,
+            { workspaceId: effectiveWorkspaceId }
+          );
         }
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to append scenario launch user message:', {
@@ -1844,6 +1865,7 @@ export function RemoteChatPage() {
           },
           x_aglit_ai_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
           agentId: targetAgentId,
+          workspaceId: effectiveWorkspaceId || undefined,
         })
           .then(() => {
             trackRemoteEvent('remote_chat_mode_persist_succeeded', {
@@ -1996,7 +2018,7 @@ export function RemoteChatPage() {
     const params = new URLSearchParams(window.location.search);
     const authQuery = new URLSearchParams(
       buildRemoteWorkspaceAuthQuery({
-        workspaceId: remoteScopeWorkspaceId,
+        workspaceId: effectiveWorkspaceId,
         deviceId: getRemoteDeviceId(),
         loginToken: params.get('loginToken')?.trim() || null,
       })
@@ -2059,8 +2081,7 @@ export function RemoteChatPage() {
     const isScopedRemoteRoute = isScopedRemoteChatRoute();
     if (isScopedRemoteRoute) {
       let didRewriteWorkspaceQuery = false;
-      if (params.has('agentId') || params.has('agent')) {
-        params.delete('agentId');
+      if (params.has('agent')) {
         params.delete('agent');
         didRewriteWorkspaceQuery = true;
       }
@@ -2068,6 +2089,12 @@ export function RemoteChatPage() {
         params.delete('deviceId');
         didRewriteWorkspaceQuery = true;
       }
+      console.log('[RemoteChatPage] applyUrlParams:scoped-route', {
+        href: window.location.href,
+        retainedAgentId: params.get('agentId'),
+        removedLegacyAgent: !params.has('agent'),
+        didRewriteWorkspaceQuery,
+      });
       if (didRewriteWorkspaceQuery) {
         rewriteCurrentRemoteUrl(params);
       }
@@ -2110,6 +2137,17 @@ export function RemoteChatPage() {
       explicitSessionIdsRef.current.add(normalizedSessionParam);
     }
     setSessionIdParam(normalizedSessionParam);
+    console.log('[RemoteChatPage] applyUrlParams:resolved', {
+      href: window.location.href,
+      pathAgentId: pathParams.agentId,
+      routeSessionId,
+      normalizedSessionParam,
+      queryAgentId: params.get('agentId'),
+      remoteRouteAgentId,
+      remoteRouteSessionInitAgentId,
+      remoteResolvedContextAgentId: remoteResolvedContext?.resolvedAgentId ?? null,
+      effectiveWorkspaceId,
+    });
     const contextParam = params.get('context');
     const normalizedContext = decodeScenarioContextParam(
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
@@ -4249,6 +4287,104 @@ export function RemoteChatPage() {
   }, [agent, launchPendingScenario]);
 
   useEffect(() => {
+    const normalizedSessionId =
+      typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+        ? sessionIdParam.trim()
+        : null;
+    if (!normalizedSessionId || !isAuthenticated) {
+      return;
+    }
+
+    const pendingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId);
+    if (!pendingLaunch) {
+      return;
+    }
+    if (pendingRemoteNewChatLaunchSessionIdRef.current === normalizedSessionId) {
+      return;
+    }
+
+    pendingRemoteNewChatLaunchSessionIdRef.current = normalizedSessionId;
+    setProcessingRemoteNewChatLaunchSessionId(normalizedSessionId);
+    void (async () => {
+      const consumedLaunch = useRemoteNewChatLaunchStore
+        .getState()
+        .consumeLaunch(normalizedSessionId);
+      if (!consumedLaunch) {
+        pendingRemoteNewChatLaunchSessionIdRef.current = null;
+        setProcessingRemoteNewChatLaunchSessionId(null);
+        setRemoteNewChatLaunchGateVersion(version => version + 1);
+        return;
+      }
+
+      const trimmedMessage = consumedLaunch.message.trim();
+      const clientMessageId = trimmedMessage
+        ? `remote-new-chat-${normalizedSessionId}-${Date.now().toString(36)}`
+        : null;
+
+      if (clientMessageId && trimmedMessage) {
+        appendConversationMessage(normalizedSessionId, {
+          id: clientMessageId,
+          clientMessageId,
+          role: 'user',
+          content: trimmedMessage,
+          timestamp: new Date(),
+          status: 'queued',
+          ...(Array.isArray(consumedLaunch.attachments) && consumedLaunch.attachments.length > 0
+            ? {
+                attachments: consumedLaunch.attachments as any,
+              }
+            : {}),
+          metadata: {
+            source: 'remote_new_chat_handoff',
+          },
+        });
+      }
+
+      try {
+        const runtimeApi = getRuntimeAPI();
+        const launchAgentId = consumedLaunch.agentId?.trim() || agent?.id || agentId || null;
+        if (!launchAgentId) {
+          throw new Error('Agent ID is required for pending remote new-chat launch');
+        }
+        setProcessingRemoteNewChatLaunchSessionId(null);
+        setRemoteNewChatLaunchGateVersion(version => version + 1);
+        await runtimeApi.sendMessage(consumedLaunch.message, launchAgentId, normalizedSessionId, {
+          workspaceId: consumedLaunch.workspaceId,
+          attachments: consumedLaunch.attachments ?? undefined,
+        });
+        if (clientMessageId) {
+          useSessionConversationStore
+            .getState()
+            .markMessageAsSent(normalizedSessionId, clientMessageId);
+        }
+      } catch (error) {
+        console.error('[RemoteChatPage] Failed to send pending remote new-chat launch message:', {
+          sessionId: normalizedSessionId,
+          agentId: consumedLaunch.agentId ?? agent?.id ?? agentId ?? null,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        if (clientMessageId) {
+          const storeState = useSessionConversationStore.getState();
+          const existingConversation = storeState.getConversation(normalizedSessionId);
+          if (existingConversation?.messages) {
+            storeState.updateConversation(normalizedSessionId, {
+              ...existingConversation,
+              messages: existingConversation.messages.filter(
+                message => message.clientMessageId !== clientMessageId
+              ),
+            });
+          }
+        }
+        setError(error instanceof Error ? error.message : 'Failed to send message.');
+      } finally {
+        pendingRemoteNewChatLaunchSessionIdRef.current = null;
+        setProcessingRemoteNewChatLaunchSessionId(null);
+        setRemoteNewChatLaunchGateVersion(version => version + 1);
+      }
+    })();
+  }, [agent?.id, agentId, appendConversationMessage, isAuthenticated, sessionIdParam]);
+
+  useEffect(() => {
     if (!agentId || !isAuthenticated) {
       return;
     }
@@ -4272,6 +4408,7 @@ export function RemoteChatPage() {
         const runtimeApi = getRuntimeAPI();
         const initResult = await runtimeApi.initSession({
           agentId,
+          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
           context: sessionContextParam ?? undefined,
           remotelyInitiated: true,
           focus: false,
@@ -4390,6 +4527,7 @@ export function RemoteChatPage() {
           args: { action: 'get_config', agentId },
           x_aglit_ai_tool_reason: `UI: Get chat config for ${agentId}`,
           agentId,
+          workspaceId: effectiveWorkspaceId || undefined,
         });
 
         console.log('[RemoteChatPage] fetchChatConfig result:', {
@@ -4610,9 +4748,10 @@ export function RemoteChatPage() {
       );
     };
 
+    const shouldBlockOnInitialPreload = !isRemoteAccessPagePath(pathname);
     setInitialSessionSnapshot(preloadSnapshot);
-    setIsInitialSessionSnapshotReady(false);
-    setIsInitialSessionSnapshotLoading(true);
+    setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
+    setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
 
     let cancelled = false;
     const preloadConversation = async () => {
@@ -4624,6 +4763,7 @@ export function RemoteChatPage() {
           sessionAgentId,
           agentId,
           routeAgentId: remoteRouteAgentId,
+          shouldBlockOnInitialPreload,
         });
         const isTransientPreloadError = (error: unknown): boolean => {
           const status =
@@ -4645,13 +4785,18 @@ export function RemoteChatPage() {
         };
 
         const loadConversation = async (): Promise<SessionConversation | null> => {
-          const result = await runtimeApi.getChat(sessionIdParam, sessionAgentId, {
-            includeMessages: true,
-            includeToolExecutions: false,
-            includeFullToolData: false,
-            messageLimit: 80,
-            messageOffset: 0,
-          });
+          const result = await runtimeApi.getChat(
+            sessionIdParam,
+            sessionAgentId,
+            {
+              includeMessages: true,
+              includeToolExecutions: false,
+              includeFullToolData: false,
+              messageLimit: 80,
+              messageOffset: 0,
+            },
+            effectiveWorkspaceId
+          );
           return ((result as any)?.conversation as SessionConversation | undefined) ?? null;
         };
 
@@ -4755,18 +4900,23 @@ export function RemoteChatPage() {
     let cancelled = false;
     let pollTimer: number | null = null;
     let hostedPollAttempts = 0;
-    const hostedPollLimit = 8;
+    const hostedPollLimit = 40;
 
     const pollConversation = async () => {
       try {
         const runtimeApi = getRuntimeAPI();
-        const result = await runtimeApi.getChat(sessionIdParam, sessionAgentId, {
-          includeMessages: true,
-          includeToolExecutions: false,
-          includeFullToolData: false,
-          messageLimit: 120,
-          messageOffset: 0,
-        });
+        const result = await runtimeApi.getChat(
+          sessionIdParam,
+          sessionAgentId,
+          {
+            includeMessages: true,
+            includeToolExecutions: false,
+            includeFullToolData: false,
+            messageLimit: 120,
+            messageOffset: 0,
+          },
+          effectiveWorkspaceId
+        );
         const conversation =
           ((result as any)?.conversation as SessionConversation | undefined) ?? null;
         if (cancelled || !conversation) {
@@ -4808,11 +4958,7 @@ export function RemoteChatPage() {
           .updateConversation(normalizedConversation.id, normalizedConversation);
 
         const liveStreamSnapshots = normalizedConversation.liveStreamSnapshots;
-        if (
-          !isHostedRemoteRoute &&
-          liveStreamSnapshots &&
-          typeof liveStreamSnapshots === 'object'
-        ) {
+        if (liveStreamSnapshots && typeof liveStreamSnapshots === 'object') {
           const snapshots = Object.values(liveStreamSnapshots).filter(Boolean) as LiveStream[];
           if (snapshots.length > 0) {
             useLiveStreamStore
@@ -4820,11 +4966,22 @@ export function RemoteChatPage() {
               .hydrateStreams(normalizedConversation.id, snapshots, normalizedConversation.agentId);
           }
         }
+        const hasAssistantOrSystemReply = (normalizedConversation.messages ?? []).some(message => {
+          if (message.hidden === true) {
+            return false;
+          }
+          return message.role !== 'user';
+        });
+        const hasLiveStreamSnapshots =
+          Boolean(liveStreamSnapshots) &&
+          typeof liveStreamSnapshots === 'object' &&
+          Object.keys(liveStreamSnapshots).length > 0;
         if (
           isHostedRemoteRoute &&
-          ((normalizedConversation.messages?.length ?? 0) > 0 ||
+          (hasAssistantOrSystemReply ||
             (normalizedConversation.toolExecutions?.length ?? 0) > 0 ||
-            normalizedConversation.pausedAction != null)
+            normalizedConversation.pausedAction != null ||
+            hasLiveStreamSnapshots)
         ) {
           hostedPollAttempts = hostedPollLimit;
         }
@@ -4932,14 +5089,28 @@ export function RemoteChatPage() {
         const resolvedAgent = await getRuntimeAPI().getAgent(effectiveId);
 
         if (resolvedAgent) {
-          setAgent(normalizeAgentForRemoteChat(resolvedAgent));
+          const normalizedAgent = normalizeAgentForRemoteChat(resolvedAgent);
+          const routeTitle = readRemoteChatTitleParam();
+          const normalizedAgentName = (normalizedAgent?.name ?? '').trim();
+          const shouldUseRouteTitle =
+            Boolean(routeTitle) &&
+            (!normalizedAgentName ||
+              normalizedAgentName === effectiveId ||
+              normalizedAgentName === attemptedAgentId ||
+              normalizedAgentName.includes('@'));
+          setAgent(
+            shouldUseRouteTitle && normalizedAgent
+              ? { ...normalizedAgent, name: routeTitle as string }
+              : normalizedAgent
+          );
           setError(null);
         } else {
           if (isRemoteAccessPagePath(window.location.pathname)) {
+            const fallbackName = readRemoteChatTitleParam() || effectiveId;
             setAgent(
               normalizeAgentForRemoteChat({
                 id: effectiveId,
-                name: effectiveId,
+                name: fallbackName,
                 wakeWords: [],
               } as ApiAgent)
             );
@@ -4952,10 +5123,15 @@ export function RemoteChatPage() {
         if (attemptedAgentId) {
           fetchedAgentIdsRef.current.delete(attemptedAgentId);
         }
-        console.error('Failed to load agent:', error);
         if (isRemoteAccessPagePath(window.location.pathname) && attemptedAgentId) {
+          console.log('Using remote chat fallback agent metadata:', {
+            agentId: attemptedAgentId,
+            error: error instanceof Error ? error.message : String(error),
+          });
           const fallbackName =
-            (remoteResolvedContext?.resolvedAgentName ?? '').trim() || attemptedAgentId;
+            readRemoteChatTitleParam() ||
+            (remoteResolvedContext?.resolvedAgentName ?? '').trim() ||
+            attemptedAgentId;
           const fallbackDescription =
             (remoteResolvedContext?.resolvedAgentShortDescription ?? '').trim() || undefined;
           setAgent(
@@ -4970,6 +5146,7 @@ export function RemoteChatPage() {
           setIsInitializing(false);
           return;
         }
+        console.error('Failed to load agent:', error);
         setError('Failed to load chat interface. Please check the URL and try again.');
         setIsInitializing(false);
       }
@@ -5167,6 +5344,63 @@ export function RemoteChatPage() {
     !hasChatShellContent &&
     (isInitializing || !signingKeysRestored || isAuthenticated)
   );
+  const hasQueuedRemoteNewChatLaunch = useMemo(() => {
+    const normalizedSessionId =
+      typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+        ? sessionIdParam.trim()
+        : null;
+    return Boolean(
+      normalizedSessionId && useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId)
+    );
+  }, [remoteNewChatLaunchGateVersion, sessionIdParam]);
+  const isProcessingRemoteNewChatLaunch = Boolean(
+    sessionIdParam &&
+    (hasQueuedRemoteNewChatLaunch || processingRemoteNewChatLaunchSessionId === sessionIdParam)
+  );
+  useEffect(() => {
+    console.log('[RemoteChatPage] render loading gate', {
+      href: typeof window !== 'undefined' ? window.location.href : null,
+      isAuthenticated,
+      agentId,
+      resolvedAgentId,
+      sessionIdParam,
+      hasInitialSessionData,
+      hasChatShellContent,
+      isInitialSessionSnapshotLoading,
+      isInitialSessionSnapshotReady,
+      isWaitingForSessionHydration,
+      showSessionLoading,
+      hasQueuedRemoteNewChatLaunch,
+      isProcessingRemoteNewChatLaunch,
+      showBootstrapLoading,
+      showLoginDialog,
+      requiresTwoFactor,
+      error,
+      remoteRouteAgentId,
+      remoteRouteSessionInitAgentId,
+      remoteResolvedContextAgentId: remoteResolvedContext?.resolvedAgentId ?? null,
+    });
+  }, [
+    agentId,
+    error,
+    hasChatShellContent,
+    hasInitialSessionData,
+    hasQueuedRemoteNewChatLaunch,
+    isAuthenticated,
+    isInitialSessionSnapshotLoading,
+    isInitialSessionSnapshotReady,
+    isProcessingRemoteNewChatLaunch,
+    isWaitingForSessionHydration,
+    remoteResolvedContext?.resolvedAgentId,
+    remoteRouteAgentId,
+    remoteRouteSessionInitAgentId,
+    requiresTwoFactor,
+    resolvedAgentId,
+    sessionIdParam,
+    showBootstrapLoading,
+    showLoginDialog,
+    showSessionLoading,
+  ]);
   const shouldUseStartupSplashLoader =
     !suppressEmbeddedLoadingChrome &&
     typeof document !== 'undefined' &&
@@ -5399,7 +5633,7 @@ export function RemoteChatPage() {
         }
         onSuccess={handleLoginSuccess}
       />
-      {showSessionLoading ? (
+      {showSessionLoading || isProcessingRemoteNewChatLaunch ? (
         shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
@@ -5420,6 +5654,7 @@ export function RemoteChatPage() {
             }}
             agentId={resolvedAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
+            workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}
             initialMessage=""
             autoLaunch={false}

@@ -88,6 +88,7 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
     '49217',
   10
 );
+const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
 const SECRET_VARS = [
@@ -139,7 +140,7 @@ const LOCAL_OVERRIDES = {
   REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
   MODEL_WORKER_BASE_URL:
     process.env.MODEL_WORKER_BASE_URL ||
-    `http://127.0.0.1:${process.env.MODEL_PROXY_PORT || '49280'}`,
+    `http://127.0.0.1:${process.env.REMOTE_ACCESS_SERVER_PORT || process.env.MODEL_PROXY_PORT || '49218'}`,
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
@@ -271,6 +272,109 @@ function normalizeProxyPathname(pathname) {
   return typeof pathname === 'string' && pathname.length > 0 ? pathname : '/';
 }
 
+function getLocalRemoteAccessStaticFilePath(pathname) {
+  const normalizedPathname = normalizeProxyPathname(pathname);
+  let relativePath = null;
+  if (normalizedPathname.startsWith('/remote-access/assets/')) {
+    relativePath = normalizedPathname.slice('/remote-access/'.length);
+  } else if (normalizedPathname.startsWith('/devices/assets/')) {
+    relativePath = normalizedPathname.slice('/devices/'.length);
+  }
+  if (!relativePath) {
+    return null;
+  }
+  const distDir = path.join(PUBLIC_API_PACKAGE_ROOT, resolveRemoteAccessAssetsDir());
+  const resolvedPath = path.resolve(distDir, relativePath);
+  const normalizedDistDir = `${path.resolve(distDir)}${path.sep}`;
+  if (!resolvedPath.startsWith(normalizedDistDir)) {
+    return null;
+  }
+  return resolvedPath;
+}
+
+function getStaticContentType(filePath) {
+  const extension = path.extname(filePath).toLowerCase();
+  switch (extension) {
+    case '.js':
+      return 'application/javascript; charset=UTF-8';
+    case '.css':
+      return 'text/css; charset=UTF-8';
+    case '.json':
+      return 'application/json; charset=UTF-8';
+    case '.svg':
+      return 'image/svg+xml';
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    case '.ico':
+      return 'image/x-icon';
+    case '.woff':
+      return 'font/woff';
+    case '.woff2':
+      return 'font/woff2';
+    case '.ttf':
+      return 'font/ttf';
+    case '.mp4':
+      return 'video/mp4';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname) {
+  const filePath = getLocalRemoteAccessStaticFilePath(requestPathname);
+  if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    return false;
+  }
+  const contentType = getStaticContentType(filePath);
+  const size = fs.statSync(filePath).size;
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-store',
+    'Content-Length': size,
+  });
+  if (String(req.method || 'GET').toUpperCase() === 'HEAD') {
+    res.end();
+    return true;
+  }
+  fs.createReadStream(filePath).pipe(res);
+  return true;
+}
+
+function getLocalClientHint(rawUrl, headers = {}) {
+  const mobileHeaderCandidates = [
+    headers['x-aglit-mobile-client'],
+    headers['X-Aglit-Mobile-Client'],
+  ];
+  for (const candidate of mobileHeaderCandidates) {
+    if (typeof candidate === 'string' && candidate.trim() === '1') {
+      return 'mobile';
+    }
+    if (
+      Array.isArray(candidate) &&
+      candidate.some(value => typeof value === 'string' && value.trim() === '1')
+    ) {
+      return 'mobile';
+    }
+  }
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    const clientHint = parsed.searchParams.get('client');
+    return typeof clientHint === 'string' && clientHint.trim().length > 0
+      ? clientHint.trim().toLowerCase()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function pathMatchesPrefix(pathname, prefixes) {
   const normalizedPathname = normalizeProxyPathname(pathname);
   return prefixes.some(
@@ -307,13 +411,12 @@ function resolveLocalAppHostUpstream(pathname, headers = {}) {
   }
 
   if (
-    normalizedPathname === '/' ||
     normalizedPathname === '/remote-access' ||
     normalizedPathname.startsWith('/remote-access/') ||
     normalizedPathname === '/devices' ||
     normalizedPathname.startsWith('/devices/')
   ) {
-    return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
   if (isExplicitDesktopViteRequest(normalizedPathname)) {
@@ -1161,6 +1264,14 @@ function startLocalSubdomainHostProxy() {
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
+    if (tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname)) {
+      console.log(
+        `[subdomain-host-proxy] served local remote asset ${requestPathname} from ${resolveRemoteAccessAssetsDir()}`
+      );
+      return;
+    }
+    const localClientHint = getLocalClientHint(req.url, req.headers);
+    const prefersBundledMobileShell = localClientHint === 'mobile';
     if (
       typeof requestPathname === 'string' &&
       (requestPathname === '/' ||
@@ -1168,41 +1279,49 @@ function startLocalSubdomainHostProxy() {
         requestPathname.startsWith('/remote-access/') ||
         requestPathname === '/devices' ||
         requestPathname.startsWith('/devices/')) &&
-      !requestPathname.startsWith('/remote-access/api/')
+      !requestPathname.startsWith('/remote-access/api/') &&
+      !prefersBundledMobileShell
     ) {
-      console.log(
-        `[subdomain-host-proxy] forcing desktop vite for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
-      );
-      const upstreamPath = resolveLocalProxyRequestPath(req.url);
-      const upstreamHeaders = { ...req.headers };
-      upstreamHeaders.host = `127.0.0.1:${LOCAL_DESKTOP_VITE_PORT}`;
-      upstreamHeaders['x-forwarded-host'] = forwardedHost;
-      upstreamHeaders['x-original-host'] = originalHost;
-      upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
-      const upstreamRequest = http.request(
-        {
-          host: '127.0.0.1',
-          port: LOCAL_DESKTOP_VITE_PORT,
-          method: req.method,
-          path: upstreamPath,
-          headers: upstreamHeaders,
-        },
-        upstreamResponse => {
-          res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
-          upstreamResponse.pipe(res);
-        }
-      );
-      upstreamRequest.on('error', error => {
-        res.writeHead(502, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            error: 'Local desktop Vite upstream failed',
-            message: error.message,
-          })
+      const shouldForceDesktopVite = requestPathname === '/';
+      if (!shouldForceDesktopVite) {
+        console.log(
+          `[subdomain-host-proxy] keeping remote surface on public-api for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
         );
-      });
-      req.pipe(upstreamRequest);
-      return;
+      } else {
+        console.log(
+          `[subdomain-host-proxy] forcing desktop vite for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
+        );
+        const upstreamPath = resolveLocalProxyRequestPath(req.url);
+        const upstreamHeaders = { ...req.headers };
+        upstreamHeaders.host = `127.0.0.1:${LOCAL_DESKTOP_VITE_PORT}`;
+        upstreamHeaders['x-forwarded-host'] = forwardedHost;
+        upstreamHeaders['x-original-host'] = originalHost;
+        upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
+        const upstreamRequest = http.request(
+          {
+            host: '127.0.0.1',
+            port: LOCAL_DESKTOP_VITE_PORT,
+            method: req.method,
+            path: upstreamPath,
+            headers: upstreamHeaders,
+          },
+          upstreamResponse => {
+            res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+            upstreamResponse.pipe(res);
+          }
+        );
+        upstreamRequest.on('error', error => {
+          res.writeHead(502, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: 'Local desktop Vite upstream failed',
+              message: error.message,
+            })
+          );
+        });
+        req.pipe(upstreamRequest);
+        return;
+      }
     }
     const explicitRemoteViteRequest = isExplicitRemoteViteRequest(req.url);
     const explicitDesktopViteRequest =
@@ -1211,14 +1330,10 @@ function startLocalSubdomainHostProxy() {
       ? resolveLocalProxyRequestPath(req.url)
       : getRemotePrefixedViteAssetPath(requestPathname);
     const forceDesktopRemoteSurface =
-      typeof requestPathname === 'string' &&
-      (requestPathname === '/' ||
-        requestPathname === '/remote-access' ||
-        requestPathname.startsWith('/remote-access/') ||
-        requestPathname === '/devices' ||
-        requestPathname.startsWith('/devices/'));
-    const upstreamTarget =
-      forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
+      typeof requestPathname === 'string' && requestPathname === '/' && !prefersBundledMobileShell;
+    const upstreamTarget = prefersBundledMobileShell
+      ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
+      : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
         : explicitDesktopViteRequest || remotePrefixedViteAssetPath
           ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
@@ -1325,6 +1440,8 @@ function startLocalSubdomainHostProxy() {
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
+    const localClientHint = getLocalClientHint(req.url, req.headers);
+    const prefersBundledMobileShell = localClientHint === 'mobile';
     if (
       typeof requestPathname === 'string' &&
       (requestPathname === '/' ||
@@ -1332,41 +1449,49 @@ function startLocalSubdomainHostProxy() {
         requestPathname.startsWith('/remote-access/') ||
         requestPathname === '/devices' ||
         requestPathname.startsWith('/devices/')) &&
-      !requestPathname.startsWith('/remote-access/api/')
+      !requestPathname.startsWith('/remote-access/api/') &&
+      !prefersBundledMobileShell
     ) {
-      console.log(
-        `[subdomain-host-proxy] forcing desktop vite websocket for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
-      );
-      const upstreamSocket = net.connect(LOCAL_DESKTOP_VITE_PORT, '127.0.0.1', () => {
-        const upstreamPath = resolveLocalProxyRequestPath(req.url);
-        const lines = [`GET ${upstreamPath} HTTP/1.1`];
-        for (const [key, value] of Object.entries(req.headers)) {
-          if (!value) {
-            continue;
-          }
-          if (key.toLowerCase() === 'host') {
-            lines.push(`Host: 127.0.0.1:${LOCAL_DESKTOP_VITE_PORT}`);
-            continue;
-          }
-          if (Array.isArray(value)) {
-            for (const entry of value) {
-              lines.push(`${key}: ${entry}`);
+      const shouldForceDesktopVite = requestPathname === '/';
+      if (!shouldForceDesktopVite) {
+        console.log(
+          `[subdomain-host-proxy] keeping remote websocket surface on public-api for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
+        );
+      } else {
+        console.log(
+          `[subdomain-host-proxy] forcing desktop vite websocket for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
+        );
+        const upstreamSocket = net.connect(LOCAL_DESKTOP_VITE_PORT, '127.0.0.1', () => {
+          const upstreamPath = resolveLocalProxyRequestPath(req.url);
+          const lines = [`GET ${upstreamPath} HTTP/1.1`];
+          for (const [key, value] of Object.entries(req.headers)) {
+            if (!value) {
+              continue;
             }
-            continue;
+            if (key.toLowerCase() === 'host') {
+              lines.push(`Host: 127.0.0.1:${LOCAL_DESKTOP_VITE_PORT}`);
+              continue;
+            }
+            if (Array.isArray(value)) {
+              for (const entry of value) {
+                lines.push(`${key}: ${entry}`);
+              }
+              continue;
+            }
+            lines.push(`${key}: ${value}`);
           }
-          lines.push(`${key}: ${value}`);
-        }
-        lines.push(`x-forwarded-host: ${forwardedHost}`);
-        lines.push(`x-original-host: ${originalHost}`);
-        lines.push('Connection: Upgrade');
-        lines.push('Upgrade: websocket');
-        lines.push('\r\n');
-        upstreamSocket.write(lines.join('\r\n'));
-        upstreamSocket.write(head);
-        socket.pipe(upstreamSocket).pipe(socket);
-      });
-      upstreamSocket.on('error', () => socket.destroy());
-      return;
+          lines.push(`x-forwarded-host: ${forwardedHost}`);
+          lines.push(`x-original-host: ${originalHost}`);
+          lines.push('Connection: Upgrade');
+          lines.push('Upgrade: websocket');
+          lines.push('\r\n');
+          upstreamSocket.write(lines.join('\r\n'));
+          upstreamSocket.write(head);
+          socket.pipe(upstreamSocket).pipe(socket);
+        });
+        upstreamSocket.on('error', () => socket.destroy());
+        return;
+      }
     }
     const explicitRemoteViteRequest = isExplicitRemoteViteRequest(req.url);
     const explicitDesktopViteRequest =
@@ -1375,14 +1500,10 @@ function startLocalSubdomainHostProxy() {
       ? resolveLocalProxyRequestPath(req.url)
       : getRemotePrefixedViteAssetPath(requestPathname);
     const forceDesktopRemoteSurface =
-      typeof requestPathname === 'string' &&
-      (requestPathname === '/' ||
-        requestPathname === '/remote-access' ||
-        requestPathname.startsWith('/remote-access/') ||
-        requestPathname === '/devices' ||
-        requestPathname.startsWith('/devices/'));
-    const upstreamTarget =
-      forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
+      typeof requestPathname === 'string' && requestPathname === '/' && !prefersBundledMobileShell;
+    const upstreamTarget = prefersBundledMobileShell
+      ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
+      : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
         : explicitDesktopViteRequest || remotePrefixedViteAssetPath
           ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }

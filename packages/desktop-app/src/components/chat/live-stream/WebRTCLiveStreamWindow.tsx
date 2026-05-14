@@ -82,6 +82,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     forceWindowChrome = false,
     transparentHeader = false,
     allowFrameFallback: allowFrameFallbackOverride,
+    workspaceId,
   } = props;
   const {
     streamId,
@@ -365,6 +366,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcStartingRef,
     webRtcStateKey,
     webRtcUnavailableMessage,
+    workspaceId,
     windowId,
     windowName,
   });

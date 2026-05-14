@@ -45,7 +45,11 @@ import {
   applyRemoteResolvedContextPayload,
   useRemoteResolvedContextStore,
 } from '../stores/remoteResolvedContextStore';
-import { isCanonicalRemoteDeviceSurface, useRemoteRouteStore } from '../stores/remoteRouteStore';
+import {
+  type RemoteRouteView,
+  isCanonicalRemoteDeviceSurface,
+  useRemoteRouteStore,
+} from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
@@ -72,6 +76,41 @@ const clearStaleRemoteWorkspaceSessionState = (): void => {
   clearRemoteSessionToken();
   clearRemoteSessionId();
   clearPublicChatAuthSessionId();
+};
+
+const resolveCurrentRemoteRouteTarget = (fallback: {
+  view: RemoteRouteView;
+  sessionId: string | null;
+}): {
+  view: RemoteRouteView;
+  sessionId: string | null;
+} => {
+  if (typeof window !== 'undefined') {
+    const routeFromLocation = matchRemoteRoute(window.location.pathname);
+    if (
+      routeFromLocation.matched &&
+      routeFromLocation.page === 'chat' &&
+      routeFromLocation.sessionId
+    ) {
+      return {
+        view: 'chat',
+        sessionId: routeFromLocation.sessionId,
+      };
+    }
+    if (routeFromLocation.matched) {
+      return fallback;
+    }
+  }
+
+  const routeFromStore = useRemoteRouteStore.getState();
+  if (routeFromStore.view === 'chat' && routeFromStore.sessionId) {
+    return {
+      view: 'chat',
+      sessionId: routeFromStore.sessionId,
+    };
+  }
+
+  return fallback;
 };
 
 const shouldRetryRemoteAuthCheckWithoutSession = (payload: any): boolean => {
@@ -814,6 +853,25 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const deviceId = routeDeviceId;
   const initialView = routeView as View;
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
+  const routeFromLocation = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return matchRemoteRoute(window.location.pathname ?? '');
+  }, [requestedSessionId, routeView]);
+  const bootstrapRouteTarget = useMemo(
+    () =>
+      routeFromLocation?.matched && routeFromLocation.page === 'chat' && routeFromLocation.sessionId
+        ? {
+            view: 'chat' as const,
+            sessionId: routeFromLocation.sessionId,
+          }
+        : {
+            view: routeView,
+            sessionId: requestedSessionId,
+          },
+    [requestedSessionId, routeFromLocation, routeView]
+  );
   const localRemoteDevHost = useMemo(
     () => (typeof window !== 'undefined' ? isRemoteDevHostLocation(window.location) : false),
     []
@@ -1004,16 +1062,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     ) {
       return;
     }
-    const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {
-      page: routeView,
+    const routeTarget = resolveCurrentRemoteRouteTarget({
+      view: routeView,
       sessionId: requestedSessionId,
+    });
+    const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {
+      page: routeTarget.view,
+      sessionId: routeTarget.sessionId,
     });
     if (window.location.pathname !== nextPath) {
       replaceRoute({
         deviceId: remoteHeaderSelectedDeviceId,
         workspaceId: workspaceReferenceId,
-        view: routeView,
-        sessionId: requestedSessionId,
+        view: routeTarget.view,
+        sessionId: routeTarget.sessionId,
       });
     }
   }, [
@@ -1044,11 +1106,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           const fallbackWorkspaceId =
             workspaceReferenceId || (await loadFirstRemoteWorkspaceReferenceId(localDeviceId));
           if (fallbackWorkspaceId) {
+            const routeTarget = resolveCurrentRemoteRouteTarget({
+              view: routeView,
+              sessionId: requestedSessionId,
+            });
             replaceRoute({
               deviceId: localDeviceId,
               workspaceId: fallbackWorkspaceId,
-              view: routeView,
-              sessionId: requestedSessionId,
+              view: routeTarget.view,
+              sessionId: routeTarget.sessionId,
             });
             return;
           }
@@ -1081,11 +1147,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
           const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(firstDeviceId);
           if (fallbackWorkspaceId) {
+            const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
             replaceRoute({
               deviceId: firstDeviceId,
               workspaceId: fallbackWorkspaceId,
-              view: 'new-chat',
-              sessionId: requestedSessionId,
+              view: routeTarget.view,
+              sessionId: routeTarget.sessionId,
             });
             return;
           }
@@ -1137,11 +1204,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     if (!workspaceReferenceId && effectiveDeviceId) {
       const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
       if (fallbackWorkspaceId) {
+        const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: effectiveDeviceId,
           workspaceId: fallbackWorkspaceId,
-          view: 'new-chat',
-          sessionId: requestedSessionId,
+          view: routeTarget.view,
+          sessionId: routeTarget.sessionId,
         });
         return;
       }
@@ -1154,11 +1222,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         canonicalWorkspaceId &&
         !localWorkspaceReferenceIds.includes(workspaceReferenceId || '')
       ) {
+        const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: effectiveDeviceId,
           workspaceId: canonicalWorkspaceId,
-          view: 'new-chat',
-          sessionId: requestedSessionId,
+          view: routeTarget.view,
+          sessionId: routeTarget.sessionId,
         });
         return;
       }
@@ -1264,11 +1333,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               )
             : null);
         if (!workspaceReferenceId && canonicalWorkspaceId) {
+          const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
           replaceRoute({
             deviceId: payloadDeviceId || effectiveDeviceId,
             workspaceId: canonicalWorkspaceId,
-            view: 'new-chat',
-            sessionId: requestedSessionId,
+            view: routeTarget.view,
+            sessionId: routeTarget.sessionId,
           });
           return;
         }
@@ -1510,6 +1580,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setIsInitializing(false);
     }
   }, [
+    bootstrapRouteTarget,
     canPromptForRemoteLogin,
     deviceId,
     localVanityRemoteWorkspaceHost,
@@ -1520,6 +1591,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteUserDeviceNameById,
     replaceRoute,
     requestedSessionId,
+    routeView,
     workspaceReferenceId,
     isMobileEmbed,
   ]);
