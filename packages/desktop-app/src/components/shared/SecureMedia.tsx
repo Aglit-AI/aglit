@@ -205,9 +205,7 @@ const getCurrentRemoteAssetAgentId = (): string | null => {
     return null;
   }
   const meta = readMetaContent('aglit-remote-agent-id');
-  const queryAgentId = new URLSearchParams(window.location.search).get('agentId');
-  const candidate =
-    typeof queryAgentId === 'string' && queryAgentId.trim().length > 0 ? queryAgentId : meta;
+  const candidate = meta;
   return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null;
 };
 
@@ -240,7 +238,9 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     if (!looksLikeAgentId) {
       return value;
     }
-    return `${prefix}/session-assets/${sessionId}${suffix}`;
+    const scopedValue = `${prefix}/session-assets/${sessionId}${suffix}`;
+    const joiner = scopedValue.includes('?') ? '&' : '?';
+    return `${scopedValue}${joiner}agentId=${encodeURIComponent(decodedSourceAgentId)}`;
   }
 
   const currentAgentId = getCurrentRemoteAssetAgentId();

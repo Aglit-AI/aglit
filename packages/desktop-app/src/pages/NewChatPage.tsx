@@ -81,7 +81,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-import { runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
@@ -103,7 +103,6 @@ import { type PendingAttachmentState, useAttachmentStore } from '../stores/attac
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -565,6 +564,30 @@ const toLikelyFileUri = (value: string): string | null => {
   return null;
 };
 
+const isTaskRailImageUrl = (value: string | undefined): value is string => {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/\/live-streams\/state\.json(?:[?#]|$)/i.test(trimmed)) {
+    return false;
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return trimmed.length <= 32_000;
+  }
+  return /\.(?:png|jpe?g|webp|gif|svg)(?:[?#]|$)/i.test(trimmed);
+};
+
+const resolveTaskRailImageUrl = (value: string | undefined): string | undefined => {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const resolved =
+    resolveSessionAssetSrc([trimmed]) ?? (trimmed.startsWith('/') ? `file://${trimmed}` : trimmed);
+  return isTaskRailImageUrl(resolved) ? resolved : undefined;
+};
+
 const resolveSampledPhotoFetchCandidates = (
   photo: SampledLibraryPhoto,
   agentId: string
@@ -699,18 +722,59 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, []);
 
   const { error: showError, success: showSuccess } = useToast();
-  const shouldStreamActiveChats = React.useMemo(() => {
-    return true;
-  }, []);
-  useActiveSessionsStream(shouldStreamActiveChats);
+  const sendInitialRemoteChatMessage = React.useCallback(
+    async (input: {
+      sessionId: string;
+      agentId: string;
+      workspaceId: string | null;
+      message: string;
+      attachments?: SendMessageAttachmentInput[] | null;
+    }): Promise<void> => {
+      const trimmedMessage = input.message.trim();
+      const attachments = input.attachments?.length ? input.attachments : undefined;
+      if (!trimmedMessage && !attachments) {
+        return;
+      }
+
+      try {
+        console.log('[NewChatPage] initial remote message send:start', {
+          sessionId: input.sessionId,
+          agentId: input.agentId,
+          workspaceId: input.workspaceId,
+          messageLength: trimmedMessage.length,
+          attachmentCount: attachments?.length ?? 0,
+        });
+        const result = await runtimeAPI.sendMessage(trimmedMessage, input.agentId, input.sessionId, {
+          workspaceId: input.workspaceId,
+          attachments,
+        });
+        console.log('[NewChatPage] initial remote message sent', {
+          sessionId: input.sessionId,
+          agentId: input.agentId,
+          success: result.success,
+        });
+        if (result.success === false) {
+          throw new Error('Failed to send message.');
+        }
+      } catch (error) {
+        console.error('[NewChatPage] Failed to send initial remote chat message:', {
+          sessionId: input.sessionId,
+          agentId: input.agentId,
+          error: toErrorLog(error),
+        });
+        const message =
+          error instanceof Error && error.message ? error.message : 'Failed to send message.';
+        showError(message);
+        throw error;
+      }
+    },
+    [showError]
+  );
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
-  const setPendingRemoteNewChatLaunch = useRemoteNewChatLaunchStore(
-    state => state.setPendingLaunch
-  );
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const isRemoteScopedPage = isRemoteScopedLocation();
@@ -979,6 +1043,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agentId = themedAgentId;
   const sessionLaunchAgentId = agentId;
   const isRemoteScopedRoute = isRemoteScopedLocation();
+  useActiveSessionsStream(true, agentId);
   const shouldLoadTasks = isRemoteScopedRoute
     ? Boolean(agentId && selectedWorkspaceTaskScopeId)
     : true;
@@ -1395,11 +1460,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 taskName: task.name?.trim() || 'Untitled Task',
                 taskSubtitle: task.description?.trim() || '',
                 previewImageUrl: undefined as string | undefined,
-                thumbImageUrl:
-                  task.icon && task.icon.trim().length > 0
-                    ? (resolveSessionAssetSrc([task.icon]) ??
-                      (task.icon.startsWith('/') ? `file://${task.icon}` : task.icon))
-                    : undefined,
+                thumbImageUrl: resolveTaskRailImageUrl(task.icon),
                 isPersonalized: false,
               };
             })
@@ -1407,12 +1468,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
             const taskName = preview.title || task.name?.trim() || 'Untitled Task';
             const taskSubtitle = preview.subtitle || task.description?.trim() || '';
-            const previewImageUrl = preview.imageUrl
-              ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-                (preview.imageUrl.startsWith('/')
-                  ? `file://${preview.imageUrl}`
-                  : preview.imageUrl))
-              : undefined;
+            const previewImageUrl = resolveTaskRailImageUrl(preview.imageUrl);
             return {
               id: task.id,
               runTaskId: task.id,
@@ -1486,9 +1542,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               window.location.origin
             );
             nextUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
-            if (targetAgentId) {
-              nextUrl.searchParams.set('agent', targetAgentId);
-            }
             window.history.replaceState({}, '', nextUrl);
             window.dispatchEvent(
               new CustomEvent('aglit:remote-url-changed', {
@@ -2705,20 +2758,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
               launchAgentId ?? targetAgentId,
               launchAgentId === agentId ? agentDisplayName : null
             );
-            setPendingRemoteNewChatLaunch({
+            void sendInitialRemoteChatMessage({
               sessionId: launchSessionId,
-              agentId: launchAgentId,
+              agentId: launchAgentId ?? targetAgentId,
               workspaceId:
                 resolvedRemoteWorkspaceId ||
                 (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
               message: trimmedPhrase,
               attachments: preparedPhotoAttachment ? [preparedPhotoAttachment.payload] : undefined,
-              createdAt: Date.now(),
-            });
+            }).catch(() => undefined);
             setDraft('');
             setQueuedMessages([]);
             setDraftSessionId(null);
-            openChatViewForSession(launchSessionId, { mode: 'text' });
+            openChatViewForSession(launchSessionId, {
+              mode: 'text',
+              agentId: launchAgentId ?? targetAgentId,
+            });
           } catch (error) {
             console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
             showError('Failed to start a new chat session.');
@@ -2784,7 +2839,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       openOverlay,
       resolvedRemoteWorkspaceId,
       selectedWorkspace.id,
-      setPendingRemoteNewChatLaunch,
+      sendInitialRemoteChatMessage,
       showError,
     ]
   );
@@ -2857,7 +2912,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           });
           markOptimisticRemoteSessionActive(resolvedSessionId, launchAgentId, agentDisplayName);
           if (trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0) {
-            setPendingRemoteNewChatLaunch({
+            void sendInitialRemoteChatMessage({
               sessionId: resolvedSessionId,
               agentId: launchAgentId,
               workspaceId:
@@ -2865,8 +2920,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
               message: trimmedDraft,
               attachments: initialAttachments,
-              createdAt: Date.now(),
-            });
+            }).catch(() => undefined);
           }
           setDraft('');
           setQueuedMessages([]);
@@ -2952,7 +3006,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       queuedMessages.length,
       resolvedRemoteWorkspaceId,
       selectedWorkspace.id,
-      setPendingRemoteNewChatLaunch,
+      sendInitialRemoteChatMessage,
       showError,
     ]
   );
@@ -3445,6 +3499,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           {isMobileEmbeddedRemote ? (
             <section className="mt-4 min-h-0 flex-1 overflow-hidden rounded-[28px] border border-white/10 bg-slate-950/35 p-3 shadow-[0_22px_60px_-40px_rgba(2,6,23,0.92)] backdrop-blur-xl">
               <RecentConversationsPanel
+                agentId={agentId}
                 compact={true}
                 title="Recent chats"
                 onConversationClick={handleRecentConversationClick}

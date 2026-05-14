@@ -11,7 +11,6 @@ import type {
 import {
   AVATAR_MODELS,
   RuntimeApiEndpoint,
-  WELL_KNOWN_APP_IDS,
   getAvatarModel,
   normalizeProviderInput,
 } from '@aglit-ai/types';
@@ -64,7 +63,6 @@ import {
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import { WebRTCLiveStreamWindow } from '../live-stream/WebRTCLiveStreamWindow';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -533,7 +531,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const enableInlinePublicStreamLayout =
     isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
   const enablePublicDesktopAutostart =
-    enableInlinePublicStreamLayout && !isRemoteScopedWorkspaceChatSurface;
+    enableInlinePublicStreamLayout &&
+    (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
   const isSplitLayoutEnabled = windowed || enableInlinePublicStreamLayout;
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
@@ -4331,7 +4330,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     desktopStream?.streamId && publicPaneStream?.streamId === desktopStream.streamId
   );
   const isDesktopStreamVisibleInPublicPane = Boolean(
-    isDesktopStreamSelectedForPublicPane && (!isDesktopSplitLayout || shouldUseDesktopSplitLayout)
+    isDesktopStreamSelectedForPublicPane && shouldUseDesktopSplitLayout
   );
   const handleOpenComputerWithSplitReveal = useCallback(
     async (options?: { auto?: boolean }) => {
@@ -4340,11 +4339,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
-      if (
-        isDesktopStreamVisibleInPublicPane ||
-        (activeStream?.appId === 'desktop' && !isSplitWideViewport) ||
-        startingPublicDesktopStream
-      ) {
+      if (isDesktopStreamVisibleInPublicPane || startingPublicDesktopStream) {
         setIsSplitStreamPaneCollapsed(true);
         closeLiveStreamWithTracking();
         return;
@@ -4385,7 +4380,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const targetAgentId =
         desktopStream?.agentId ??
         (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
-        'root-agent';
+        null;
+      if (!targetAgentId) {
+        showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
+        return;
+      }
 
       const result = await runtimeAPI.requestEndpoint(
         RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
@@ -4413,7 +4412,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showInfo(result?.error || t('chat.desktopMirroring.unableStartDesktopStream'));
     },
     [
-      activeStream?.appId,
       agentId,
       allowSessionActions,
       closeLiveStreamWithTracking,
@@ -4421,7 +4419,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleOpenComputer,
       isDesktopStreamVisibleInPublicPane,
       isPublicLayout,
-      isSplitWideViewport,
       openLiveStreamWithTracking,
       resolveStreamSessionId,
       setIsSplitStreamPaneCollapsed,
@@ -4446,7 +4443,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const effectivePublicComputerButtonActive =
     isPublicComputerButtonActive || isExpandedDesktopStreamActive;
-  const isTerminalVisibleInPublicPane = Boolean(terminalDialogOpen && isSplitLayoutEnabled);
+  const isTerminalVisibleInPublicPane = Boolean(terminalDialogOpen && shouldUseDesktopSplitLayout);
+  const effectiveTerminalButtonActive = terminalDialogOpen;
   const handleRemoteTerminalNavigation = useCallback(() => {
     if (terminalDialogOpen) {
       setTerminalDialogOpen(false);
@@ -5252,12 +5250,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
   const visibleCollapsedStreams = useMemo(() => {
-    if (isRemoteScopedPublicLayout) {
-      return orderedStreams.filter(stream => {
-        const streamId = typeof stream.streamId === 'string' ? stream.streamId : '';
-        return stream.appId !== 'desktop' && !streamId.startsWith('display-');
-      });
-    }
     if (!isPublicLayout || !shouldUseDesktopSplitLayout || !desktopStream?.streamId) {
       return orderedStreams;
     }
@@ -5265,7 +5257,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     desktopStream?.streamId,
     isPublicLayout,
-    isRemoteScopedPublicLayout,
     orderedStreams,
     shouldUseDesktopSplitLayout,
   ]);
@@ -5434,34 +5425,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
       ) : publicPaneStream ? (
-        publicPaneStream.appId === WELL_KNOWN_APP_IDS.DESKTOP ? (
-          <WebRTCLiveStreamWindow
-            event={publicPaneStream}
-            workspaceId={workspaceId}
-            interactionBlocked={liveStreamInteractionBlocked}
-            variant="full"
-            showControls={false}
-            borderless={false}
-            className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
-            onClose={() => setIsSplitStreamPaneCollapsed(true)}
-            onOpenStream={openLiveStreamWithTracking}
-            availableVisualStreams={visualStreams}
-          />
-        ) : (
-          <LiveStreamWindow
-            event={publicPaneStream}
-            workspaceId={workspaceId}
-            interactionBlocked={liveStreamInteractionBlocked}
-            attachmentSessionId={attachmentSessionId ?? undefined}
-            variant="full"
-            showControls={false}
-            borderless={false}
-            className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
-            onClose={() => setIsSplitStreamPaneCollapsed(true)}
-            onOpenStream={openLiveStreamWithTracking}
-            availableVisualStreams={visualStreams}
-          />
-        )
+        <LiveStreamWindow
+          event={publicPaneStream}
+          workspaceId={workspaceId}
+          interactionBlocked={liveStreamInteractionBlocked}
+          attachmentSessionId={attachmentSessionId ?? undefined}
+          variant="full"
+          showControls
+          borderless={false}
+          className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
+          onClose={() => setIsSplitStreamPaneCollapsed(true)}
+          onOpenStream={openLiveStreamWithTracking}
+          availableVisualStreams={visualStreams}
+        />
       ) : (
         <div
           className={`flex h-full w-full items-center justify-center px-6 text-slate-200 ${
@@ -5531,7 +5507,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       computerDisabled={!canOpenComputerControl}
       computerActive={effectivePublicComputerButtonActive}
       onOpenTerminal={isPublicLayout ? handleRemoteTerminalNavigation : undefined}
-      terminalActive={isTerminalVisibleInPublicPane}
+      terminalActive={effectiveTerminalButtonActive}
       terminalDisabled={!allowSessionActions}
     />
   ) : null;
@@ -5640,7 +5616,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShowAvatarApprovalDialog(false);
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
-  const shouldRenderExpandedStreamDialog = activeStream !== null && !isRemoteScopedLocation();
+  const shouldRenderExpandedStreamDialog =
+    activeStream !== null && (!isPublicLayout || !shouldUseDesktopSplitLayout);
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
     <DesktopMirroringDialog
       isOpen={true}
@@ -5660,25 +5637,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       useUniversalWindowedSizing={useUniversalWindowedSizing}
     />
   ) : null;
-  const terminalStreamDialog =
-    terminalDialogOpen && isSplitLayoutEnabled && !isPublicLayout ? (
-      <TerminalMirroringDialog
-        isOpen={true}
-        isPublicLayout={isSplitLayoutEnabled}
-        targetSessionId={resolveStreamSessionId(
-          sessionIdForStreams,
-          sessionForTimeline.id,
-          sessionId
-        )}
-        agentId={agentId ?? null}
-        allowSessionActions={allowSessionActions}
-        showInfo={showInfo}
-        executeTool={executeTool}
-        ensureSessionId={ensureSessionForVoice}
-        onClose={() => setTerminalDialogOpen(false)}
-        useUniversalWindowedSizing={useUniversalWindowedSizing}
-      />
-    ) : null;
+  const shouldRenderTerminalDialog =
+    terminalDialogOpen && (!isPublicLayout || !shouldUseDesktopSplitLayout);
+  const terminalStreamDialog = shouldRenderTerminalDialog ? (
+    <TerminalMirroringDialog
+      isOpen={true}
+      isPublicLayout={isSplitLayoutEnabled}
+      targetSessionId={resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)}
+      agentId={agentId ?? null}
+      allowSessionActions={allowSessionActions}
+      showInfo={showInfo}
+      executeTool={executeTool}
+      ensureSessionId={ensureSessionForVoice}
+      onClose={() => setTerminalDialogOpen(false)}
+      useUniversalWindowedSizing={useUniversalWindowedSizing}
+    />
+  ) : null;
 
   const settingsDialogPortal = (
     <ChatSettingsDialogPortal

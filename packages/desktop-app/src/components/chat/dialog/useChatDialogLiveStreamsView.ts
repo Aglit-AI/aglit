@@ -53,13 +53,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     sessionContextRef,
   } = params;
   const publicStateBackfillAttemptAtRef = useRef<Record<string, number>>({});
-  const urlAgentId = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-    const value = new URLSearchParams(window.location.search).get('agentId');
-    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-  }, []);
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
     if (
@@ -294,7 +287,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       return;
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? urlAgentId ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
     if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId) {
       return;
     }
@@ -348,12 +341,12 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     isPublicLayout,
     orderedStreams,
     sessionId,
-    urlAgentId,
+    workspaceId,
   ]);
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? urlAgentId ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
     const snapshots = targetSessionId
       ? sessionContextRef.current[targetSessionId]?.liveStreamSnapshots
       : undefined;
@@ -376,7 +369,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     currentSession?.id,
     sessionContextRef,
     sessionId,
-    urlAgentId,
   ]);
 
   return {

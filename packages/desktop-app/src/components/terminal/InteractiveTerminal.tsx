@@ -40,6 +40,7 @@ interface InteractiveTerminalProps {
   keyboardPanelPlacement?: 'header' | 'footer';
   hideHeaderTitle?: boolean;
   forceTextInputBridge?: boolean;
+  showTextInputBridge?: boolean;
   mobileEmbedMode?: boolean;
 }
 
@@ -66,6 +67,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   keyboardPanelPlacement = 'header',
   hideHeaderTitle = false,
   forceTextInputBridge = false,
+  showTextInputBridge = true,
   mobileEmbedMode = false,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
@@ -166,7 +168,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
     }
     if (!showWrapper) {
       return mobileEmbedMode
-        ? 'overflow-hidden flex h-full min-h-0 flex-col border-x-0 border-b-0 border-t border-slate-800/60 bg-black'
+        ? 'overflow-hidden flex min-h-0 flex-1 flex-col border-x-0 border-b-0 border-t border-slate-800/60 bg-[#1f1f1f]'
         : `${base} flex h-full min-h-0 flex-col`;
     }
     return `${base} min-h-[220px] h-full max-h-[400px]`;
@@ -175,9 +177,12 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   const placeholderClasses = inline
     ? 'flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400'
     : 'flex min-h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400';
+  const showMobilePendingTerminal = mobileEmbedMode && inline && !showWrapper;
 
   const terminalViewStyle =
-    inline && !showWrapper
+    mobileEmbedMode && inline && !showWrapper
+      ? { flex: 1, minHeight: 0 }
+      : inline && !showWrapper
       ? { height: '100%' }
       : inline
         ? { minHeight: '220px', maxHeight: '400px' }
@@ -197,7 +202,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             hasLeadingHeaderContent ? 'justify-between' : 'justify-end'
           } ${
             mobileEmbedMode
-              ? 'sticky top-0 z-20 border-b border-slate-800/80 bg-black/95 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
+              ? 'relative z-20 flex-none border-b border-slate-800/80 bg-black/95 px-[max(env(safe-area-inset-left),0.9rem)] pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
               : transparentHeader
                 ? 'sticky top-0 z-20 bg-slate-950/70 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)] backdrop-blur-md'
                 : ''
@@ -231,6 +236,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
                 onSendInput={terminalState.sendInput}
                 quickActions={!inline || !showWrapper}
                 forceTextInputBridge={forceTextInputBridge}
+                showTextInputBridge={showTextInputBridge}
                 mobileLayout={mobileEmbedMode}
               />
             ) : null}
@@ -274,24 +280,36 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             onInput={terminalState.sendInput}
             onResize={terminalState.resize}
             variant={inline && showWrapper ? 'compact' : 'full'}
+            autoFocusTerminal={!mobileEmbedMode}
           />
         </div>
       ) : (
         <div
           className={
-            showWrapper ? placeholderClasses : 'flex flex-col flex-grow items-center justify-center'
+            showMobilePendingTerminal
+              ? 'flex min-h-0 flex-grow flex-col border-t border-slate-800/70 bg-[#1f1f1f]'
+              : showWrapper
+                ? placeholderClasses
+                : 'flex flex-col flex-grow items-center justify-center'
           }
         >
-          {launching ? 'Launching terminal…' : 'Start the terminal to begin.'}
+          {showMobilePendingTerminal ? (
+            <div className="h-full w-full bg-[#1f1f1f]" />
+          ) : launching ? (
+            'Launching terminal...'
+          ) : (
+            'Start the terminal to begin.'
+          )}
         </div>
       )}
 
       {showKeyboardPanelInFooter && session ? (
-        <div className="border-t border-slate-800/60 bg-slate-950/90 px-3 py-3">
+        <div className="flex-none border-t border-slate-800/60 bg-slate-950/90 px-3 py-3">
           <TerminalKeyboardPanel
             onSendInput={terminalState.sendInput}
             quickActions={!inline || !showWrapper}
             forceTextInputBridge={forceTextInputBridge}
+            showTextInputBridge={showTextInputBridge}
             mobileLayout={mobileEmbedMode}
           />
         </div>

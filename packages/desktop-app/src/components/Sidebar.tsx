@@ -50,6 +50,7 @@ import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
@@ -109,11 +110,23 @@ export const Sidebar = memo(function Sidebar({
 
   const { agents } = useAgentStore();
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const remoteRouteSessionAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
+  const remoteResolvedAgentId = useRemoteResolvedContextStore(
+    state => state.activeContext?.resolvedAgentId ?? null
+  );
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const sidebarForcedReferenceId = remoteScoped
     ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
     : null;
-  useWorkspace({ forcedReferenceId: sidebarForcedReferenceId });
+  const { selectedWorkspace: sidebarWorkspace } = useWorkspace({
+    forcedReferenceId: sidebarForcedReferenceId,
+  });
+  const sidebarRecentAgentId = remoteScoped
+    ? remoteResolvedAgentId?.trim() ||
+      remoteRouteSessionAgentId?.trim() ||
+      sidebarWorkspace.primaryAssistantAgentId?.trim() ||
+      null
+    : null;
   const {
     user,
     isSigningIn,
@@ -485,7 +498,6 @@ export const Sidebar = memo(function Sidebar({
           `/chats/${encodeURIComponent(pendingNavigation.session.id)}`,
           window.location.origin
         );
-        nextUrl.searchParams.set('agent', pendingNavigation.agentId);
         nextUrl.searchParams.set('mode', 'chat');
         window.history.replaceState({}, '', nextUrl);
         window.dispatchEvent(
@@ -1175,6 +1187,7 @@ export const Sidebar = memo(function Sidebar({
           >
             {shouldMountRecentConversations ? (
               <RecentConversationsPanel
+                agentId={sidebarRecentAgentId}
                 compact={collapsed}
                 hideHeader={collapsed || !developerModeEnabled}
                 onConversationClick={handleRecentConversationClick}

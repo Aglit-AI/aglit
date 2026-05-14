@@ -346,11 +346,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   );
   const prefersConnectedVideoSurface =
     webRtcConnected && Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack && hasRenderableVideo;
-  const shouldRefreshFallbackFrame =
-    shouldUseImageFallback &&
-    !prefersConnectedVideoSurface &&
-    streamType === 'desktop' &&
-    !isPreview;
+  const shouldRefreshFallbackFrame = false;
 
   useEffect(() => {
     if (!shouldRefreshFallbackFrame) {
@@ -413,12 +409,19 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       const locationParams = new URLSearchParams(window.location.search);
       const workspaceId = getRemoteWorkspaceIdFromLocation();
       const deviceId = getRemoteDeviceId();
+      const agentId =
+        typeof stream.agentId === 'string' && stream.agentId.trim().length > 0
+          ? stream.agentId.trim()
+          : null;
 
       if (workspaceId && !url.searchParams.has('workspaceId')) {
         url.searchParams.set('workspaceId', workspaceId);
       }
       if (deviceId && !url.searchParams.has('deviceId')) {
         url.searchParams.set('deviceId', deviceId);
+      }
+      if (agentId && !url.searchParams.has('agentId')) {
+        url.searchParams.set('agentId', agentId);
       }
       if (stream.sessionId && !url.searchParams.has('sessionId')) {
         url.searchParams.set('sessionId', stream.sessionId);
@@ -456,13 +459,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       <SecureImage
         src={lastVisibleFrameSrc}
         alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
-        className="h-auto w-auto max-h-full max-w-full object-contain"
+        className="h-full w-full max-h-full max-w-full object-contain"
         draggable={false}
       />
     );
   };
-  const showFallbackFrame =
-    shouldUseImageFallback && Boolean(lastVisibleFrameSrc) && !prefersConnectedVideoSurface;
+  const showFallbackFrame = false;
   const showStatusOverlay =
     !isPreview &&
     !showFallbackFrame &&
@@ -878,6 +880,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       {showTimeline ? (
         <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
           <div className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
+            {visualFrames.length === 0 ? (
+              <div className="flex min-h-[43px] items-center px-2 text-[11px] text-slate-400">
+                No audit frames yet
+              </div>
+            ) : null}
             {visualFrames.map((frame, idx) => {
               const thumbSrc = resolveSessionAssetSrc([frame.path]);
               return (
@@ -902,16 +909,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={onSelectLive}
-              className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
-            >
-              <div className="text-center text-[7px] text-emerald-400 mb-0.5 font-mono">LIVE</div>
-              <div className="flex h-[35px] w-[56px] items-center justify-center rounded border border-emerald-400 bg-black text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-300 ring-1 ring-emerald-400">
-                Live
-              </div>
-            </button>
+            {visualFrames.length > 0 ? (
+              <button
+                type="button"
+                onClick={onSelectLive}
+                className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
+              >
+                <div className="text-center text-[7px] text-emerald-400 mb-0.5 font-mono">
+                  LIVE
+                </div>
+                <div className="flex h-[35px] w-[56px] items-center justify-center rounded border border-emerald-400 bg-black text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-300 ring-1 ring-emerald-400">
+                  Live
+                </div>
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

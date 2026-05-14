@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, deriveStreamTitle, type ToolAnnotation } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
@@ -59,6 +59,85 @@ const buildBrowserAppFocusSelector = ({
   return normalizedAppId ? { appId: normalizedAppId } : { appName: normalizedAppName };
 };
 
+const buildActionFrameMap = (
+  visualFrames: ReturnType<typeof getVisualFrames>,
+  annotations: ToolAnnotation[] | undefined
+): Map<number, ToolAnnotation> => {
+  const map = new Map<number, ToolAnnotation>();
+  if (visualFrames.length === 0 || !annotations?.length) {
+    return map;
+  }
+
+  const findClosestFrameIndex = (targetTimestamp: number): number => {
+    let low = 0;
+    let high = visualFrames.length - 1;
+
+    if (targetTimestamp <= visualFrames[0].timestamp) {
+      return 0;
+    }
+    if (targetTimestamp >= visualFrames[visualFrames.length - 1].timestamp) {
+      return visualFrames.length - 1;
+    }
+
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      if (visualFrames[mid].timestamp === targetTimestamp) {
+        return mid;
+      }
+      if (visualFrames[mid].timestamp < targetTimestamp) {
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    const lower = Math.max(0, high);
+    const upper = Math.min(visualFrames.length - 1, low);
+    const diffLower = Math.abs(targetTimestamp - visualFrames[lower].timestamp);
+    const diffUpper = Math.abs(targetTimestamp - visualFrames[upper].timestamp);
+    return diffLower <= diffUpper ? lower : upper;
+  };
+
+  annotations.forEach(annotation => {
+    const actionTimestamp = annotation.timestamp;
+    if (!Number.isFinite(actionTimestamp)) {
+      return;
+    }
+    const closestFrameIndex = findClosestFrameIndex(actionTimestamp);
+    const frame = visualFrames[closestFrameIndex];
+    if (!frame) {
+      return;
+    }
+    if (Math.abs(actionTimestamp - frame.timestamp) < 10_000) {
+      map.set(closestFrameIndex, annotation);
+    }
+  });
+
+  return map;
+};
+
+const selectActionAuditFrames = (
+  visualFrames: ReturnType<typeof getVisualFrames>,
+  frameToActionMap: Map<number, ToolAnnotation>
+): ReturnType<typeof getVisualFrames> => {
+  if (visualFrames.length === 0 || frameToActionMap.size === 0) {
+    return [];
+  }
+
+  const frameIndices = new Set<number>();
+  frameToActionMap.forEach((_, index) => {
+    if (index > 0) {
+      frameIndices.add(index - 1);
+    }
+    frameIndices.add(index);
+    if (index < visualFrames.length - 1) {
+      frameIndices.add(index + 1);
+    }
+  });
+
+  return visualFrames.filter((_, index) => frameIndices.has(index));
+};
+
 export type WebRTCLiveStreamWindowProps = VisualStreamWindowProps;
 
 export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
@@ -112,6 +191,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
+  const frameToActionMap = useMemo(
+    () => buildActionFrameMap(visualFrames, annotations),
+    [visualFrames, annotations]
+  );
+  const auditFrames = useMemo(
+    () => selectActionAuditFrames(visualFrames, frameToActionMap),
+    [visualFrames, frameToActionMap]
+  );
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
   const filteredLatestAnnotation = useMemo(() => {
@@ -174,9 +261,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
 
   const canToggleFramesVisible =
-    !isPreview &&
-    typeof onChangeStartFrame === 'function' &&
-    (visualFrames.length > 0 || !framesVisible);
+    !isPreview && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
   const allowScopedRemoteDesktopFrameFallback =
     isScopedRemoteChat() &&
@@ -203,6 +288,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       allowScopedRemoteDesktopFrameFallback,
       allowFrameFallback,
       visualFrameCount: visualFrames.length,
+      auditFrameCount: auditFrames.length,
+      actionAnnotationCount: frameToActionMap.size,
     };
     (window as any).__aglitRemoteDesktopWebRtcDebugState = {
       ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
@@ -227,6 +314,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     status,
     streamId,
     streamType,
+    auditFrames.length,
+    frameToActionMap.size,
     visualFrames.length,
   ]);
   const {
@@ -544,9 +633,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       handleSearchShortcut={handleSearchShortcut}
       handleSensitiveTypeSubmit={handleSensitiveTypeSubmit}
       handleTypeSubmit={handleTypeSubmit}
+      framesVisible={framesVisible}
       isInteractive={isRtcInteractive}
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
+      onToggleFramesVisible={
+        canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
+      }
       pendingModifier={pendingModifier}
       pendingModifierLabel={pendingModifierLabel}
       pointerMode={pointerMode}
@@ -635,16 +728,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       lastVisibleFramePath={currentFrame?.path ?? null}
       latestAnnotationReason={latestAnnotation?.toolReason}
       showTimeline={showTimeline}
-      visualFrames={visualFrames}
+      visualFrames={auditFrames}
       onSelectFrame={onChangeStartFrame}
       onSelectLive={() => onChangeStartFrame?.(null)}
       formatTimestamp={formatTimestamp}
       footerText={footerText}
       showFooter={showFooter}
       framesVisible={framesVisible}
-      onToggleFramesVisible={
-        canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
-      }
     />
   );
 });

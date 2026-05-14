@@ -227,9 +227,12 @@ export const useChatInputQueue = (runtime: any) => {
       try {
         const isScopedRemoteRemote = Boolean(getRemoteRuntime().workspaceId);
         if (isScopedRemoteRemote) {
+          if (!activeAgentId) {
+            throw new Error('Agent ID is required to queue a scoped remote chat message');
+          }
           const result = await getRuntimeAPI().sendMessage(
             trimmed,
-            activeAgentId ?? undefined,
+            activeAgentId,
             activeSessionId
           );
           if (!result.success) {

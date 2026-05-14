@@ -5,7 +5,6 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
-import { isCanonicalRemoteDeviceSurfaceLocation } from '../../../utils/remoteSurfaceScope';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
@@ -89,8 +88,7 @@ export const useWebRtcLiveStreamViewer = ({
   const viewerTargetKeyRef = useRef<string | null>(null);
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
-  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurfaceLocation();
-  const preferStableFrameFallback = allowFrameFallback && hasVisualFrames;
+  const preferStableFrameFallback = false;
   const recordViewerDebugStep = useCallback(
     (step: string, extra?: Record<string, unknown>) => {
       if (typeof window === 'undefined') {
@@ -179,12 +177,18 @@ export const useWebRtcLiveStreamViewer = ({
     if (!sessionId || !streamId || !webRtcRemoteCryptoReady) {
       return;
     }
+    const targetSessionId = sessionId;
     if (isWorkspaceRemoteChat()) {
       return;
     }
+    const targetAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required before attaching desktop stream.');
+    }
     const streamState = await getRuntimeAPI().getLiveStreamState(
-      sessionId,
-      canonicalRemoteDeviceSurface ? undefined : typeof agentId === 'string' ? agentId : undefined,
+      targetSessionId,
+      targetAgentId,
       workspaceId ?? undefined
     );
     if (!streamState || typeof streamState !== 'object') {
@@ -219,7 +223,6 @@ export const useWebRtcLiveStreamViewer = ({
     }
   }, [
     agentId,
-    canonicalRemoteDeviceSurface,
     getLiveStreamStateEntry,
     sessionId,
     streamId,
@@ -462,6 +465,15 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcBootstrapping(true);
     setWebRtcUnavailableMessage(null);
     const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
+    const targetAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    const scopedQuery =
+      targetAgentId || workspaceId
+        ? {
+            ...(targetAgentId ? { agentId: targetAgentId } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+          }
+        : undefined;
     const clearStaleStartupLock = (): void => {
       if (instanceToken !== webRtcInstanceTokenRef.current) {
         if (!webRtcPeerRef.current && !webRtcSessionIdRef.current) {
@@ -551,8 +563,9 @@ export const useWebRtcLiveStreamViewer = ({
               : {}),
             ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
             ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
-            ...(agentId?.trim() ? { agentId: agentId.trim() } : {}),
+            ...(targetAgentId ? { agentId: targetAgentId } : {}),
           },
+          query: scopedQuery,
         }
       );
       const webrtcSessionId =
@@ -863,6 +876,7 @@ export const useWebRtcLiveStreamViewer = ({
               from: 'viewer',
               candidate: event.candidate.toJSON(),
             },
+            query: scopedQuery,
           })
           .catch(error => {
             if (!isCurrentWebRtcInstance(instanceToken, peer)) {
@@ -919,6 +933,7 @@ export const useWebRtcLiveStreamViewer = ({
           from: 'viewer',
           sdp: offerSdp,
         },
+        query: scopedQuery,
       });
       recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
       if (!isUsablePeerConnection(peer)) {
@@ -991,6 +1006,7 @@ export const useWebRtcLiveStreamViewer = ({
                 role: 'viewer',
                 since: webRtcSinceRef.current,
               },
+              query: scopedQuery,
               cache: 'no-store',
             }
           );

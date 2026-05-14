@@ -91,10 +91,6 @@ const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const queryAgentId = new URLSearchParams(window.location.search).get('agentId');
-  if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
-    return queryAgentId.trim();
-  }
   const metaElement =
     typeof document !== 'undefined'
       ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
@@ -168,7 +164,7 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
     candidate = getGlobalAgentId() ?? undefined;
   }
 
-  return candidate ?? 'root-agent';
+  return candidate ?? null;
 };
 
 /**

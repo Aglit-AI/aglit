@@ -724,6 +724,7 @@ const normalizePausedAction = (
 */
 
 interface RecentConversationsPanelProps {
+  agentId?: string | null;
   onConversationClick?: (
     summary: P1ChatConversationSummary,
     context: RecentConversationContext
@@ -743,6 +744,7 @@ type ConversationSearchDeepLinkEventDetail = {
 };
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
+  agentId,
   onConversationClick,
   title,
   emptyStateMessage,
@@ -798,7 +800,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       });
       historyFetchInFlightRef.current = true;
       try {
-        await loadRecentConversations(limit, undefined, normalizedOffset, {
+        await loadRecentConversations(limit, agentId?.trim() || undefined, normalizedOffset, {
           ...(isRemoteWorkspaceContext && remoteAuthApiKeyFilter
             ? { remoteAuthApiKey: remoteAuthApiKeyFilter }
             : {}),
@@ -822,6 +824,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
     },
     [
+      agentId,
       isRemoteWorkspaceContext,
       loadRecentConversations,
       remoteAuthApiKeyFilter,

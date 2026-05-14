@@ -28,6 +28,7 @@ interface TerminalStreamViewProps {
   onResize?: (dimensions: { cols: number; rows: number }) => void;
   streamId?: string;
   disableScroll?: boolean;
+  autoFocusTerminal?: boolean;
 }
 
 const OUTER_BASE_CLASSES =
@@ -198,6 +199,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   onResize,
   streamId,
   disableScroll = false,
+  autoFocusTerminal = true,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
@@ -544,7 +546,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       }
     }, 0);
 
-    if (interactiveRef.current) {
+    if (interactiveRef.current && autoFocusTerminal) {
       terminal.focus();
     }
 
@@ -655,13 +657,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, [variant, resolvedStreamId, isCompact, syncHostSizeFromParent]);
+  }, [variant, resolvedStreamId, isCompact, syncHostSizeFromParent, autoFocusTerminal]);
 
   useEffect(() => {
-    if (interactive && terminalRef.current) {
+    if (interactive && autoFocusTerminal && terminalRef.current) {
       terminalRef.current.focus();
     }
-  }, [interactive]);
+  }, [interactive, autoFocusTerminal]);
 
   useEffect(() => {
     const terminal = terminalRef.current;

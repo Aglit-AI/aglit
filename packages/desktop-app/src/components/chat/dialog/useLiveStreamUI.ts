@@ -296,14 +296,6 @@ export function useLiveStreamUI({
       }
       return window.innerWidth >= WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX;
     });
-  const urlAgentId = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-    const value = new URLSearchParams(window.location.search).get('agentId');
-    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-  }, []);
-
   const pendingExpandedStreamRef = useRef<string | null>(null);
   const openStreamOrQueue = useCallback(
     (streamId: string) => {
@@ -507,7 +499,7 @@ export function useLiveStreamUI({
     }
     const targetSessionId = sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? null;
     const targetAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : urlAgentId;
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
     if (!targetSessionId || !targetAgentId) {
       return;
     }
@@ -583,7 +575,7 @@ export function useLiveStreamUI({
     normalizePublicStateStream,
     sessionIdForStreams,
     timelineSessionId,
-    urlAgentId,
+    workspaceId,
     isFreshPublicVisualStream,
     isUsablePublicPreferredStream,
   ]);
@@ -663,10 +655,13 @@ export function useLiveStreamUI({
       }
       return true;
     });
+    const globalStreamMatch = !localSessionId
+      ? (liveStreams.find(stream => stream.streamId === activeStreamId) ?? null)
+      : null;
     const selectedStream =
       streamFromStore ??
       streamFromList ??
-      liveStreams.find(stream => stream.streamId === activeStreamId) ??
+      globalStreamMatch ??
       null;
     if (!selectedStream) {
       return null;
@@ -779,6 +774,15 @@ export function useLiveStreamUI({
     }
     if (!isPublicLayout) {
       return null;
+    }
+    if (
+      streamMatchesSelectionSession(desktopStream) &&
+      isDesktopStream(desktopStream) &&
+      isStreamRunning(desktopStream) &&
+      getVisualFrames(desktopStream).length > 0
+    ) {
+      lastPublicPaneStreamRef.current = desktopStream;
+      return desktopStream;
     }
     const fallbackStream = lastPublicPaneStreamRef.current;
     if (!fallbackStream) {
@@ -1091,10 +1095,7 @@ export function useLiveStreamUI({
   const stopDesktopLiveStream = useCallback(
     async (targetSessionId: string, streamId: string): Promise<void> => {
       const normalizedAgentId =
-        desktopStream?.agentId?.trim() ||
-        (typeof agentId === 'string' ? agentId.trim() : '') ||
-        urlAgentId ||
-        'root-agent';
+        desktopStream?.agentId?.trim() || (typeof agentId === 'string' ? agentId.trim() : '');
       if (!normalizedAgentId || !targetSessionId || !streamId) {
         return;
       }
@@ -1107,7 +1108,7 @@ export function useLiveStreamUI({
         },
       });
     },
-    [agentId, desktopStream?.agentId, urlAgentId]
+    [agentId, desktopStream?.agentId]
   );
 
   const startDesktopStream = useCallback(
@@ -1162,8 +1163,16 @@ export function useLiveStreamUI({
           const targetAgentId =
             desktopStream?.agentId ??
             (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
-            urlAgentId ??
-            'root-agent';
+            null;
+          if (!targetAgentId) {
+            if (isPublicLayout) {
+              setPublicDesktopStreamError(streamMessages.unableStartDesktopStream);
+            }
+            if (announceErrors) {
+              showInfo(streamMessages.unableStartDesktopStream);
+            }
+            return { started: false, streamId: null };
+          }
           const recoverRunningDesktopStream = async (): Promise<{
             started: boolean;
             streamId: string | null;
@@ -1212,19 +1221,31 @@ export function useLiveStreamUI({
               return null;
             }
           };
-          const result = await getRuntimeAPI().requestEndpoint(
+          const requestedStreamTransport = 'webrtc';
+          const startRequest = getRuntimeAPI().requestEndpoint(
             RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
             {
               input: {
                 sessionId: targetSessionId,
                 displayId: 1,
-                streamTransport: 'webrtc',
+                streamTransport: requestedStreamTransport,
                 reason,
                 agentId: targetAgentId,
               },
               query: workspaceId ? { workspaceId } : undefined,
             }
           );
+          const result = await (isPublicLayout
+            ? Promise.race([
+                startRequest,
+                new Promise<never>((_, reject) => {
+                  setTimeout(
+                    () => reject(new Error('Desktop stream start timed out')),
+                    PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS
+                  );
+                }),
+              ])
+            : startRequest);
 
           if (!result?.success) {
             const recoveredStream = await recoverRunningDesktopStream();
@@ -1256,8 +1277,16 @@ export function useLiveStreamUI({
           const targetAgentId =
             desktopStream?.agentId ??
             (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
-            urlAgentId ??
-            'root-agent';
+            null;
+          if (!targetAgentId) {
+            if (isPublicLayout) {
+              setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
+            }
+            if (announceErrors) {
+              showInfo(streamMessages.unableStartDesktopStreamAskAgent);
+            }
+            return { started: false, streamId: null };
+          }
           try {
             const state = await getRuntimeAPI().getLiveStreamState(
               targetSessionId,
@@ -1331,7 +1360,6 @@ export function useLiveStreamUI({
   );
 
   useEffect(() => {
-    if (!pendingDesktopOpenRef.current) return;
     if (!desktopStream) return;
     const targetSessionId =
       desktopStream.sessionId ??
@@ -1346,7 +1374,10 @@ export function useLiveStreamUI({
       clearTimeout(pendingDesktopTimeoutRef.current);
       pendingDesktopTimeoutRef.current = null;
     }
-  }, [desktopStream, fallbackSessionId, sessionIdForStreams, timelineSessionId]);
+    if (isPublicLayout) {
+      setPublicDesktopStreamError(null);
+    }
+  }, [desktopStream, fallbackSessionId, isPublicLayout, sessionIdForStreams, timelineSessionId]);
 
   useEffect(() => {
     return () => {
@@ -1408,10 +1439,17 @@ export function useLiveStreamUI({
       forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
     }
     if (hasReadyDesktopStream && desktopStream?.streamId) {
+      setPublicDesktopStreamError(null);
       setPendingPublicPaneStream(current =>
         current?.streamId === desktopStream.streamId ? null : current
       );
-      if (!activeStreamId && manualPublicStreamSelectionRef.current) {
+      const publicPaneHasSelectedStream = Boolean(
+        activeStreamId || activeStream || publicSelectedVisualStream
+      );
+      if (
+        !activeStreamId &&
+        (manualPublicStreamSelectionRef.current || !publicPaneHasSelectedStream)
+      ) {
         setActiveStreamId(desktopStream.streamId);
       }
       publicDesktopHydrationSessionRef.current = targetSessionId;
@@ -1488,7 +1526,7 @@ export function useLiveStreamUI({
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,
-            agentId: desktopStream.agentId ?? agentId ?? urlAgentId ?? '',
+            agentId: desktopStream.agentId ?? agentId ?? '',
           });
           setActiveStreamId(desktopStream.streamId);
           setPublicDesktopStreamError(null);
@@ -1530,7 +1568,7 @@ export function useLiveStreamUI({
             frames: [],
             annotations: [],
             sessionId: targetSessionId,
-            agentId: agentId ?? urlAgentId ?? '',
+            agentId: agentId ?? '',
           });
           setActiveStreamId(streamId);
           pendingDesktopOpenRef.current = false;

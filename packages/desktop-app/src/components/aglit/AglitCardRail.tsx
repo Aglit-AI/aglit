@@ -21,6 +21,10 @@ const MAX_INLINE_CARD_MEDIA_URL_CHARS = 32_000;
 const isOversizedInlineCardMediaUrl = (value: string): boolean =>
   /^data:image\//i.test(value) && value.length > MAX_INLINE_CARD_MEDIA_URL_CHARS;
 
+const isInvalidCardMediaUrl = (value: string): boolean =>
+  /\/live-streams\/state\.json(?:[?#]|$)/i.test(value) ||
+  /\/events\/stream(?:[?#]|$)/i.test(value);
+
 const isDocumentActive = (): boolean => {
   if (typeof document === 'undefined') {
     return true;
@@ -98,10 +102,16 @@ const resolveCardMediaUrl = (...candidates: Array<string | undefined>): string |
     if (!normalized) {
       continue;
     }
+    if (isInvalidCardMediaUrl(normalized)) {
+      continue;
+    }
     if (isOversizedInlineCardMediaUrl(normalized)) {
       continue;
     }
     const resolved = resolveSessionAssetSrc([normalized]) ?? normalized;
+    if (isInvalidCardMediaUrl(resolved)) {
+      continue;
+    }
     if (isOversizedInlineCardMediaUrl(resolved)) {
       continue;
     }

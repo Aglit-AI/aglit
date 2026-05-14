@@ -1467,11 +1467,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               `/chats/${encodeURIComponent(trimmedSessionId)}`,
               window.location.origin
             );
-            if (targetAgentId) {
-              nextUrl.searchParams.set('agent', targetAgentId);
-            } else {
-              nextUrl.searchParams.delete('agent');
-            }
             nextUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
             window.history.replaceState({}, '', nextUrl);
             window.dispatchEvent(

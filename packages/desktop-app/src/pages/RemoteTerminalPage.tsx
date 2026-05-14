@@ -504,7 +504,13 @@ export function RemoteTerminalPage() {
   }
 
   return (
-    <div className="absolute inset-0 overflow-hidden bg-slate-950">
+    <div
+      className={
+        isMobileEmbed
+          ? 'fixed inset-0 z-[9999] flex h-[100dvh] w-screen overflow-hidden bg-slate-950'
+          : 'absolute inset-0 overflow-hidden bg-slate-950'
+      }
+    >
       <InteractiveTerminal
         launchTerminal={launchTerminal}
         autoLaunch={effectiveAuthReady}
@@ -518,6 +524,7 @@ export function RemoteTerminalPage() {
         keyboardPanelPlacement="footer"
         hideHeaderTitle
         forceTextInputBridge={isMobileEmbed}
+        showTextInputBridge={!isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{ surface: 'remote-device-terminal', userInitiated: true }}

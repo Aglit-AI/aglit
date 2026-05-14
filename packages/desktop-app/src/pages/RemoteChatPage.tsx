@@ -610,11 +610,6 @@ const readInjectedAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const params = new URLSearchParams(window.location.search);
-  const queryAgentId = params.get('agentId') || params.get('agent');
-  if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
-    return queryAgentId.trim();
-  }
   const metaElement =
     typeof document !== 'undefined'
       ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
@@ -807,15 +802,6 @@ const resolveRemoteConversationAgentId = (
   ) {
     return normalizedFallbackAgentId.trim();
   }
-  if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
-    const queryAgentId = normalizePrimaryAssistantAgentId(
-      params.get('agentId') ?? params.get('agent')
-    );
-    if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
-      return queryAgentId.trim();
-    }
-  }
   const matchedRoute = matchRemoteRoute(pathname);
   if (matchedRoute.workspaceId) {
     return null;
@@ -997,6 +983,13 @@ export function RemoteChatPage() {
   const { selectedWorkspace: remoteWorkspace } = useWorkspace({
     forcedReferenceId: scopedWorkspaceId,
   });
+  const remoteWorkspacePrimaryAssistantAgentId = useMemo(
+    () =>
+      !isDefaultWorkspace(remoteWorkspace)
+        ? normalizePrimaryAssistantAgentId(remoteWorkspace.primaryAssistantAgentId)
+        : null,
+    [remoteWorkspace]
+  );
   const remoteWorkspaceBranding = useWorkspaceBranding(remoteWorkspace);
   const remoteWorkspaceThemeStyle = useWorkspaceThemeStyle(remoteWorkspace);
   const remoteWorkspaceSurfaceStyle = useMemo<CSSProperties | undefined>(
@@ -1275,6 +1268,10 @@ export function RemoteChatPage() {
             ? (scenario as any).createChatMessage.trim()
             : '';
         if (launchMessageTemplate.length > 0) {
+          const launchAgentId = agent?.id || agentId;
+          if (!launchAgentId) {
+            throw new Error('Agent ID is required to send a scenario launch message');
+          }
           const launchMessage = launchMessageTemplate.replace(/\{scenarioName\}/g, scenario.name);
           appendConversationMessage(sessionId, {
             role: 'user',
@@ -1285,7 +1282,7 @@ export function RemoteChatPage() {
           });
           await runtimeApi.sendMessage(
             launchMessage,
-            agent?.id || agentId || undefined,
+            launchAgentId,
             sessionId,
             { workspaceId: effectiveWorkspaceId }
           );
@@ -2081,18 +2078,12 @@ export function RemoteChatPage() {
     const isScopedRemoteRoute = isScopedRemoteChatRoute();
     if (isScopedRemoteRoute) {
       let didRewriteWorkspaceQuery = false;
-      if (params.has('agent')) {
-        params.delete('agent');
-        didRewriteWorkspaceQuery = true;
-      }
       if (params.has('deviceId')) {
         params.delete('deviceId');
         didRewriteWorkspaceQuery = true;
       }
       console.log('[RemoteChatPage] applyUrlParams:scoped-route', {
         href: window.location.href,
-        retainedAgentId: params.get('agentId'),
-        removedLegacyAgent: !params.has('agent'),
         didRewriteWorkspaceQuery,
       });
       if (didRewriteWorkspaceQuery) {
@@ -2142,7 +2133,6 @@ export function RemoteChatPage() {
       pathAgentId: pathParams.agentId,
       routeSessionId,
       normalizedSessionParam,
-      queryAgentId: params.get('agentId'),
       remoteRouteAgentId,
       remoteRouteSessionInitAgentId,
       remoteResolvedContextAgentId: remoteResolvedContext?.resolvedAgentId ?? null,
@@ -2253,9 +2243,8 @@ export function RemoteChatPage() {
     const params = new URLSearchParams(window.location.search);
     const pathParams = extractChatRouteParams(window.location.pathname);
     const requestedSurface = resolveRemoteChatSurface(window.location.search);
-    const queryAgentId = params.get('agent')?.trim() || params.get('agentId')?.trim() || null;
     const querySessionId = params.get('sessionId')?.trim() || null;
-    const requestedAgentId = queryAgentId || pathParams.agentId;
+    const requestedAgentId = pathParams.agentId;
     const requestedSessionId = querySessionId || pathParams.sessionId;
     const shouldForceFreshSession = requestedSurface === 'new-chat' && !requestedSessionId;
     const keys = Array.from(
@@ -4146,7 +4135,13 @@ export function RemoteChatPage() {
   // Remote chat should receive active session updates immediately across user, public,
   // and scoped workspace surfaces. Falling back to conversation polling makes session
   // activation appear seconds late.
-  useActiveSessionsStream(isAuthenticated);
+  const activeSessionsAgentId =
+    normalizePrimaryAssistantAgentId(agent?.id ?? null) ??
+    normalizePrimaryAssistantAgentId(agentId ?? null) ??
+    normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
+    remoteWorkspacePrimaryAssistantAgentId ??
+    null;
+  useActiveSessionsStream(isAuthenticated && Boolean(activeSessionsAgentId), activeSessionsAgentId);
 
   // Track connection state for reconnection indicator
   useActiveSessionsConnectionState();
@@ -4678,8 +4673,10 @@ export function RemoteChatPage() {
     const sessionAgentId = resolveRemoteConversationAgentId(
       pathname,
       typeof agentId === 'string' ? agentId : null,
-      (typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
-        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null)
+      ((typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
+        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
+        remoteWorkspacePrimaryAssistantAgentId) ||
+        null
     );
     if (!sessionIdParam || !sessionAgentId) {
       console.log('[RemoteChatPage] preload skipped', {
@@ -4881,6 +4878,7 @@ export function RemoteChatPage() {
     isAuthenticated,
     remoteRouteAgentId,
     remoteResolvedContext?.resolvedAgentId,
+    remoteWorkspacePrimaryAssistantAgentId,
   ]);
 
   useEffect(() => {
@@ -4888,8 +4886,10 @@ export function RemoteChatPage() {
     const sessionAgentId = resolveRemoteConversationAgentId(
       pathname,
       typeof agentId === 'string' ? agentId : null,
-      (typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
-        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null)
+      ((typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
+        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
+        remoteWorkspacePrimaryAssistantAgentId) ||
+        null
     );
     if (!isAuthenticated || !sessionIdParam || !sessionAgentId) {
       return;
@@ -5018,6 +5018,7 @@ export function RemoteChatPage() {
     isAuthenticated,
     sessionIdParam,
     remoteResolvedContext?.resolvedAgentId,
+    remoteWorkspacePrimaryAssistantAgentId,
   ]);
 
   // Load agent info from API if not injected (fallback).
@@ -5033,21 +5034,19 @@ export function RemoteChatPage() {
       try {
         setIsInitializing(true);
 
-        const searchParams = new URLSearchParams(window.location.search);
-        const queryId = searchParams.get('agent') || searchParams.get('agentId');
         const pathParams = extractChatRouteParams(window.location.pathname);
         const derivedPathId = pathParams.agentId;
-        const fallbackId =
-          typeof queryId === 'string' && queryId.trim().length > 0 ? queryId.trim() : null;
         const workspaceFallbackAgentId = resolveRemoteConversationAgentId(
           window.location.pathname,
           remoteRouteSessionInitAgentId,
-          (remoteResolvedContext?.resolvedAgentId ?? '').trim() || null
+          (((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
+            remoteWorkspacePrimaryAssistantAgentId) ||
+            null
         );
         const effectiveId = (
           resolveRemoteConversationAgentId(
             window.location.pathname,
-            derivedPathId || fallbackId || remoteRouteAgentId || null,
+            derivedPathId || remoteRouteAgentId || null,
             workspaceFallbackAgentId
           ) || ''
         ).trim();
@@ -5160,6 +5159,7 @@ export function RemoteChatPage() {
     remoteResolvedContext?.resolvedAgentId,
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
+    remoteWorkspacePrimaryAssistantAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
   ]);
@@ -5170,7 +5170,9 @@ export function RemoteChatPage() {
       pathname,
       remoteRouteSessionInitAgentId ||
         (typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null),
-      (remoteResolvedContext?.resolvedAgentId ?? '').trim() || null
+      (((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
+        remoteWorkspacePrimaryAssistantAgentId) ||
+        null
     );
     if (!fallbackAgentId) {
       return;
@@ -5185,7 +5187,12 @@ export function RemoteChatPage() {
       }
       return prev;
     });
-  }, [agent?.id, remoteResolvedContext?.resolvedAgentId, remoteRouteSessionInitAgentId]);
+  }, [
+    agent?.id,
+    remoteResolvedContext?.resolvedAgentId,
+    remoteRouteSessionInitAgentId,
+    remoteWorkspacePrimaryAssistantAgentId,
+  ]);
 
   // Get live streams for the current session (subscribe directly to the store)
   const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
@@ -5308,6 +5315,7 @@ export function RemoteChatPage() {
     normalizePrimaryAssistantAgentId(initialSessionSnapshot?.agentId ?? null) ??
     normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
+    remoteWorkspacePrimaryAssistantAgentId ??
     null;
   const hasChatShellContent = Boolean(isAuthenticated && resolvedAgentId);
   const hasMainContent = hasChatShellContent;
@@ -5379,6 +5387,7 @@ export function RemoteChatPage() {
       remoteRouteAgentId,
       remoteRouteSessionInitAgentId,
       remoteResolvedContextAgentId: remoteResolvedContext?.resolvedAgentId ?? null,
+      remoteWorkspacePrimaryAssistantAgentId,
     });
   }, [
     agentId,
@@ -5394,6 +5403,7 @@ export function RemoteChatPage() {
     remoteResolvedContext?.resolvedAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
+    remoteWorkspacePrimaryAssistantAgentId,
     requiresTwoFactor,
     resolvedAgentId,
     sessionIdParam,

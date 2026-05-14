@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+
+import { REMOTE_DEVICE_PATH_PREFIX } from '../../../config/remote-route-paths';
 
 interface ToolPillIconProps {
   src?: string | null;
@@ -53,6 +55,23 @@ export const sanitizeToolPillIconSrc = (src?: string | null): string | null => {
   }
 };
 
+export const resolveToolPillIconSrc = (src?: string | null): string | null => {
+  const safeSrc = sanitizeToolPillIconSrc(src);
+  if (!safeSrc) {
+    return null;
+  }
+  if (safeSrc.startsWith('/icons/') && typeof window !== 'undefined') {
+    const pathname = window.location?.pathname ?? '';
+    if (pathname.startsWith(`${REMOTE_DEVICE_PATH_PREFIX}/`)) {
+      return `${REMOTE_DEVICE_PATH_PREFIX}${safeSrc}`;
+    }
+    if (pathname === '/remote-access' || pathname.startsWith('/remote-access/')) {
+      return `/remote-access${safeSrc}`;
+    }
+  }
+  return safeSrc;
+};
+
 export const isEmojiToolPillIcon = (src?: string | null): boolean => {
   if (typeof src !== 'string') {
     return false;
@@ -75,8 +94,12 @@ export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
   forceWhite = false,
 }) => {
   const [didFail, setDidFail] = useState(false);
-  const safeSrc = sanitizeToolPillIconSrc(src);
+  const safeSrc = resolveToolPillIconSrc(src);
   const emojiIcon = isEmojiToolPillIcon(src) ? src!.trim() : null;
+
+  useEffect(() => {
+    setDidFail(false);
+  }, [emojiIcon, safeSrc]);
 
   if (emojiIcon && !didFail) {
     return (

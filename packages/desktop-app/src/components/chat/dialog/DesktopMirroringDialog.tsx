@@ -131,7 +131,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             displayId: 1,
             streamTransport: 'webrtc',
             reason: 'UI: Start desktop stream (dialog)',
-            ...(!isPublicLayout && agentId?.trim() ? { agentId: agentId.trim() } : {}),
+            ...(agentId?.trim() ? { agentId: agentId.trim() } : {}),
           },
           query: workspaceId ? { workspaceId } : undefined,
         }

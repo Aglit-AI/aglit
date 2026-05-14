@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useEffect, useMemo, useRef } from 'react';
 
-import { Clipboard, Hand, Keyboard, Mouse, Search, Shield } from 'lucide-react';
+import { Clipboard, Hand, History, Keyboard, Mouse, Search, Shield } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 
@@ -15,9 +15,11 @@ type WebRtcLiveStreamHeaderControlsProps = {
   handleSearchShortcut: () => void;
   handleSensitiveTypeSubmit: (submitWithReturn?: boolean) => void;
   handleTypeSubmit: () => void;
+  framesVisible?: boolean;
   isInteractive: boolean;
   isPreview: boolean;
   modifierPanelRows: Array<{ key: string; label: string }>;
+  onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
   pointerMode: 'touch' | 'trackpad';
@@ -41,9 +43,11 @@ export function WebRtcLiveStreamHeaderControls({
   handleSearchShortcut,
   handleSensitiveTypeSubmit,
   handleTypeSubmit,
+  framesVisible = false,
   isInteractive,
   isPreview,
   modifierPanelRows,
+  onToggleFramesVisible,
   pendingModifier,
   pendingModifierLabel,
   pointerMode,
@@ -111,7 +115,7 @@ export function WebRtcLiveStreamHeaderControls({
     };
   }, [isTouchLayout, showSensitiveTypePanel]);
 
-  if (isPreview || !isInteractive) {
+  if (isPreview || (!isInteractive && !onToggleFramesVisible)) {
     return undefined;
   }
 
@@ -138,10 +142,10 @@ export function WebRtcLiveStreamHeaderControls({
     }
   };
 
-  const renderMobileControlContent = (
-    label: string,
-    icon: React.ReactNode
-  ): React.ReactNode => (
+  const actionButtonClass =
+    'stream-window-icon-button-plain flex min-h-11 min-w-[3.75rem] shrink-0 items-center justify-center rounded-full px-2 py-2 text-[10px] font-semibold';
+
+  const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
     <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
       <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">
         {label}
@@ -152,78 +156,76 @@ export function WebRtcLiveStreamHeaderControls({
 
   return (
     <div className="relative flex items-center gap-1 overflow-x-auto pr-1 scrollbar-none">
-      <button
-        type="button"
-        onClick={() => setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))}
-        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
-        }`}
-        title={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
-        aria-label={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
-      >
-        {isTouchLayout ? (
-          pointerMode === 'touch' ? (
-            renderMobileControlContent('Touch', <Hand className="h-4 w-4" />)
-          ) : (
-            renderMobileControlContent('Trackpad', <Mouse className="h-4 w-4" />)
-          )
-        ) : pointerMode === 'touch' ? (
-          'Touch'
-        ) : (
-          'Trackpad'
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={handleSearchShortcut}
-        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
-        }`}
-        title="Open search"
-        aria-label="Open apps or search"
-      >
-        {isTouchLayout ? (
-          renderMobileControlContent('Search', <Search className="h-4 w-4" />)
-        ) : (
-          <Search className="h-4 w-4" />
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setShowTypePanel(false);
-          setShowSensitiveTypePanel(value => !value);
-        }}
-        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
-        }`}
-        title="Type sensitive text"
-        aria-label="Type password or sensitive text"
-      >
-        {isTouchLayout ? (
-          renderMobileControlContent('Password', <Shield className="h-4 w-4" />)
-        ) : (
-          <Shield className="h-4 w-4" />
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setShowSensitiveTypePanel(false);
-          setShowTypePanel(value => !value);
-        }}
-        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          isTouchLayout ? 'flex min-h-11 min-w-[3.75rem] items-center justify-center px-2 py-2' : ''
-        }`}
-        title={t('liveStream.visualWindow.typeAndKeysTitle')}
-        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
-      >
-        {isTouchLayout ? (
-          renderMobileControlContent('Keyboard', <Keyboard className="h-4 w-4" />)
-        ) : (
-          <Keyboard className="h-4 w-4" />
-        )}
-      </button>
+      {isInteractive ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))}
+            className={actionButtonClass}
+            title={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
+            aria-label={
+              pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'
+            }
+          >
+            {pointerMode === 'touch'
+              ? renderActionContent('Touch', <Hand className="h-4 w-4" />)
+              : renderActionContent('Trackpad', <Mouse className="h-4 w-4" />)}
+          </button>
+          <button
+            type="button"
+            onClick={handleSearchShortcut}
+            className={actionButtonClass}
+            title="Open search"
+            aria-label="Open apps or search"
+          >
+            {renderActionContent('Search', <Search className="h-4 w-4" />)}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowTypePanel(false);
+              setShowSensitiveTypePanel(value => !value);
+            }}
+            className={actionButtonClass}
+            title="Type sensitive text"
+            aria-label="Type password or sensitive text"
+          >
+            {renderActionContent('Password', <Shield className="h-4 w-4" />)}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowSensitiveTypePanel(false);
+              setShowTypePanel(value => !value);
+            }}
+            className={actionButtonClass}
+            title={t('liveStream.visualWindow.typeAndKeysTitle')}
+            aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
+          >
+            {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" />)}
+          </button>
+        </>
+      ) : null}
+      {onToggleFramesVisible ? (
+        <button
+          type="button"
+          onClick={onToggleFramesVisible}
+          className={actionButtonClass}
+          title={
+            framesVisible
+              ? t('liveStream.windowHeader.hideFrames')
+              : t('liveStream.windowHeader.showFrames')
+          }
+          aria-pressed={framesVisible}
+          aria-label={
+            framesVisible
+              ? t('liveStream.windowHeader.hideFrames')
+              : t('liveStream.windowHeader.showFrames')
+          }
+        >
+          {renderActionContent('Audit', <History className="h-4 w-4" />)}
+        </button>
+      ) : null}
       {showSensitiveTypePanel ? (
         <div
           className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${

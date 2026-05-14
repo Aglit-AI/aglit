@@ -4,7 +4,6 @@ import {
   FormEvent,
   KeyboardEvent,
   MouseEvent,
-  TouchEvent,
   useCallback,
   useMemo,
   useRef,
@@ -26,21 +25,23 @@ type TerminalKeyboardPanelProps = {
   onSendInput: (data: string) => void;
   quickActions?: boolean;
   forceTextInputBridge?: boolean;
+  showTextInputBridge?: boolean;
   mobileLayout?: boolean;
 };
 
 const QUICK_ACTIONS = [
-  { id: 'tab', label: 'Tab', secondaryLabel: 'Auto complete', input: '\t' },
+  { id: 'tab', label: 'Tab', secondaryLabel: 'Complete', input: '\t' },
   { id: 'ctrl-c', label: 'Ctrl+C', secondaryLabel: 'Terminate', input: toTerminalControlChar('c') },
   { id: 'enter', label: 'Enter', secondaryLabel: 'Run', input: '\r' },
-  { id: 'up', label: 'Up', secondaryLabel: 'History', input: '\u001b[A' },
-  { id: 'down', label: 'Down', secondaryLabel: 'Next', input: '\u001b[B' },
+  { id: 'up', label: '↑', secondaryLabel: 'History', input: '\u001b[A' },
+  { id: 'down', label: '↓', secondaryLabel: 'Next', input: '\u001b[B' },
 ];
 
 export function TerminalKeyboardPanel({
   onSendInput,
   quickActions = false,
   forceTextInputBridge = false,
+  showTextInputBridge = true,
   mobileLayout = false,
 }: TerminalKeyboardPanelProps) {
   const { t } = useTypedTranslation();
@@ -108,8 +109,8 @@ export function TerminalKeyboardPanel({
     });
   }, [pendingModifierLabel, t, typeInput]);
   const showMobileInputBridge = useMemo(
-    () => quickActions && (forceTextInputBridge || isMobileLikeClient()),
-    [forceTextInputBridge, quickActions]
+    () => showTextInputBridge && quickActions && (forceTextInputBridge || isMobileLikeClient()),
+    [forceTextInputBridge, quickActions, showTextInputBridge]
   );
 
   const handleMobileInput = useCallback(
@@ -149,29 +150,19 @@ export function TerminalKeyboardPanel({
   );
 
   const dispatchQuickAction = useCallback(
-    (input: string) => {
+    (input: string, event?: MouseEvent<HTMLButtonElement>) => {
+      event?.preventDefault();
       onSendInput(input);
       if (mobileLayout) {
-        mobileInputRef.current?.focus();
+        if (!showMobileInputBridge && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        if (showMobileInputBridge) {
+          mobileInputRef.current?.focus();
+        }
       }
     },
-    [mobileLayout, onSendInput]
-  );
-
-  const handleQuickActionMouseDown = useCallback(
-    (event: MouseEvent<HTMLButtonElement>, input: string) => {
-      event.preventDefault();
-      dispatchQuickAction(input);
-    },
-    [dispatchQuickAction]
-  );
-
-  const handleQuickActionTouchStart = useCallback(
-    (event: TouchEvent<HTMLButtonElement>, input: string) => {
-      event.preventDefault();
-      dispatchQuickAction(input);
-    },
-    [dispatchQuickAction]
+    [mobileLayout, onSendInput, showMobileInputBridge]
   );
 
   return (
@@ -180,7 +171,7 @@ export function TerminalKeyboardPanel({
         <div
           className={
             mobileLayout
-              ? 'flex w-full items-center gap-2 overflow-x-auto pb-1'
+              ? 'flex w-full flex-wrap items-center gap-2 pb-1'
               : 'flex flex-wrap items-center gap-1.5'
           }
         >
@@ -188,12 +179,13 @@ export function TerminalKeyboardPanel({
             <button
               key={action.id}
               type="button"
-              onClick={() => dispatchQuickAction(action.input)}
-              onMouseDown={event => handleQuickActionMouseDown(event, action.input)}
-              onTouchStart={event => handleQuickActionTouchStart(event, action.input)}
+              onClick={event => dispatchQuickAction(action.input, event)}
+              onMouseDown={event => {
+                event.preventDefault();
+              }}
               className={
                 mobileLayout
-                  ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-100 transition hover:bg-slate-800'
+                  ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
                   : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
               }
               title={`${action.label} ${action.secondaryLabel}`}
@@ -207,7 +199,7 @@ export function TerminalKeyboardPanel({
               onSubmit={handleMobileInputSubmit}
               className={
                 mobileLayout
-                  ? 'flex min-w-[12rem] flex-1 items-center gap-2'
+                  ? 'flex min-w-0 basis-full items-center gap-2'
                   : 'flex items-center gap-1.5'
               }
             >
@@ -222,9 +214,10 @@ export function TerminalKeyboardPanel({
                 autoFocus={mobileLayout}
                 inputMode="text"
                 enterKeyHint="send"
+                placeholder={mobileLayout ? 'Type to terminal' : undefined}
                 className={
                   mobileLayout
-                    ? 'min-w-[10rem] flex-1 rounded-xl border border-slate-600/70 bg-slate-950/95 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500'
+                    ? 'min-w-0 flex-1 rounded-xl border border-slate-600/70 bg-slate-950/95 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none focus:border-sky-500'
                     : 'min-w-[7rem] rounded-md border border-slate-600/70 bg-slate-950/90 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-sky-500'
                 }
               />

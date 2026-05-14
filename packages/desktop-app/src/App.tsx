@@ -440,11 +440,16 @@ function AppShell({
     }
     return matchRemoteRoute(window.location.pathname ?? '');
   }, [remoteLocationHref, remoteScoped]);
+  const liveRemoteRouteFromLocation =
+    remoteScoped && typeof window !== 'undefined'
+      ? matchRemoteRoute(window.location.pathname ?? '')
+      : null;
 
-  const effectiveRemoteView =
-    remoteScoped && remoteRouteFromLocation?.matched
-      ? remoteRouteFromLocation.page
-      : remoteRouteView;
+  const effectiveRemoteView: View = remoteScoped
+    ? ((liveRemoteRouteFromLocation?.matched
+        ? liveRemoteRouteFromLocation.page
+        : remoteRouteView) as View)
+    : (remoteRouteFromLocation?.page ?? currentView);
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote;
 
@@ -777,14 +782,32 @@ function AppShell({
       );
       hydrateRemoteRouteFromLocation();
     };
+    const syncRemoteRouteStoreChange = (event: Event) => {
+      const detail =
+        event instanceof CustomEvent
+          ? (event.detail as { nextUrl?: unknown; nextState?: unknown } | undefined)
+          : undefined;
+      if (detail?.nextState) {
+        const nextUrl =
+          typeof detail.nextUrl === 'string' && detail.nextUrl.trim().length > 0
+            ? detail.nextUrl
+            : `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        console.log('[AppShell] syncRemoteRouteStoreChange', {
+          href: nextUrl,
+        });
+        setRemoteLocationHref(nextUrl);
+        return;
+      }
+      syncRemoteRoute();
+    };
 
     syncRemoteRoute();
     window.addEventListener('popstate', syncRemoteRoute);
-    window.addEventListener('aglit:remote-route-change', syncRemoteRoute as EventListener);
+    window.addEventListener('aglit:remote-route-change', syncRemoteRouteStoreChange);
     window.addEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
     return () => {
       window.removeEventListener('popstate', syncRemoteRoute);
-      window.removeEventListener('aglit:remote-route-change', syncRemoteRoute as EventListener);
+      window.removeEventListener('aglit:remote-route-change', syncRemoteRouteStoreChange);
       window.removeEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
     };
   }, [hydrateRemoteRouteFromLocation, remoteScoped]);
