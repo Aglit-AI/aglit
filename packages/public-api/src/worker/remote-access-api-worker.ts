@@ -5524,7 +5524,11 @@ const SENSITIVE_LOG_HEADERS = new Set([
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const readInternalResolutionHeader = (c: HonoRequestContext, name: string): string | null => {
   const url = new URL(c.req.url);
-  const hostname = url.hostname.trim().toLowerCase();
+  const forwardedHost =
+    c.req.header(AGLIT_PROXY_TARGET_HOST_HEADER) ??
+    c.req.header('x-forwarded-host') ??
+    c.req.header('x-original-host');
+  const hostname = (forwardedHost ?? url.hostname).split(',')[0]?.trim().toLowerCase() || '';
   if (hostname === 'app.aglit.ai' || !hostname.endsWith('.aglit.ai')) {
     return null;
   }
@@ -5780,11 +5784,14 @@ const createProxiedRequest = async (
   const normalizedAccept = originalAcceptHeader.toLowerCase();
   const wantsEventStream = normalizedAccept.includes('text/event-stream');
 
+  const attachesRemoteWorkerIdentity = shouldAttachRemoteWorkerIdentity(targetUrl);
+  const suppressUserAuthHeaders =
+    options?.suppressUserAuthHeaders === true || attachesRemoteWorkerIdentity;
   const workerIdentityEmail =
     options?.workerIdentity?.email?.trim().toLowerCase() ||
     user?.email?.trim().toLowerCase() ||
     null;
-  const workerIdentityUserToken = user?.accessToken?.trim() || null;
+  const workerIdentityUserToken = suppressUserAuthHeaders ? null : user?.accessToken?.trim() || null;
   if (workerIdentityEmail) {
     headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   } else {
@@ -5860,7 +5867,7 @@ const createProxiedRequest = async (
   const workerIdentityUserId = '';
   const workerIdentityMode = 'email';
 
-  if (shouldAttachRemoteWorkerIdentity(targetUrl) && workerIdentityEmail) {
+  if (attachesRemoteWorkerIdentity && workerIdentityEmail) {
     const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
     const timestamp = String(Date.now());
     const nonceBytes = new Uint8Array(16);
@@ -6057,7 +6064,7 @@ const serveRemoteAccessPageEntry = async (
       vanitySubdomain,
     }
   );
-  if (isScopedAccessRoute && workspaceId) {
+  if (isScopedAccessRoute && workspaceId && authenticatedUser) {
     const scopedDeviceRecord = deviceId
       ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), deviceId)
       : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId);
@@ -6984,9 +6991,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         vanitySubdomain,
       }
     );
-    const scopedDeviceRecord = requestedDeviceId
-      ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId)
-      : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId);
+    const scopedDeviceRecord = authenticatedUser
+      ? requestedDeviceId
+        ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId)
+        : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
+      : null;
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
       requestedWorkspaceId

@@ -832,12 +832,26 @@ function AppContent(): React.JSX.Element {
     decryptPayload,
     isEncryptedEnvelope,
   });
+  const refreshAccessTokenSafely = useCallback(async () => {
+    const refreshFn = refreshAccessTokenRef.current;
+    if (!refreshFn) {
+      return;
+    }
+    if (!refreshInFlightRef.current) {
+      refreshInFlightRef.current = Promise.resolve(refreshFn()).finally(() => {
+        refreshInFlightRef.current = null;
+      });
+    }
+    await refreshInFlightRef.current;
+  }, []);
   const { remoteDevices, setRemoteDevices, remoteDevicesLoading, loadRemoteDevices } =
     useMobileRemoteDevices({
       hasSession,
+      remoteAuthBootstrapReady,
       refreshKey: accessTokenVersion,
       apiBaseUrl: API_BASE_URL,
       buildAuthHeaders,
+      refreshAccessTokenSafely,
       activeRemoteDeviceIdRef,
       pinnedRemoteDeviceIdRef,
       remoteSessionByDeviceRef,
@@ -978,19 +992,6 @@ function AppContent(): React.JSX.Element {
     ensurePreviewAesKey,
     previewDebug,
   });
-
-  const refreshAccessTokenSafely = useCallback(async () => {
-    const refreshFn = refreshAccessTokenRef.current;
-    if (!refreshFn) {
-      return;
-    }
-    if (!refreshInFlightRef.current) {
-      refreshInFlightRef.current = Promise.resolve(refreshFn()).finally(() => {
-        refreshInFlightRef.current = null;
-      });
-    }
-    await refreshInFlightRef.current;
-  }, []);
 
   const closeChatModalFromRef = useCallback(() => {
     closeChatModalRef.current?.();

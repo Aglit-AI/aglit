@@ -354,6 +354,8 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcSoftRetryCountRef.current += 1;
       const attemptNumber = webRtcSoftRetryCountRef.current;
       stopWebRtcViewer();
+      setWebRtcUnavailableMessage(null);
+      setWebRtcBootstrapping(true);
       webRtcRestartTimerRef.current = window.setTimeout(() => {
         webRtcRestartTimerRef.current = null;
         clearWebRtcAttemptForStream(webRtcStateKey);
@@ -374,6 +376,8 @@ export const useWebRtcLiveStreamViewer = ({
     [
       fallbackToFrames,
       setFallbackToFrames,
+      setWebRtcBootstrapping,
+      setWebRtcUnavailableMessage,
       setRestartNonce,
       shouldUseDedicatedWebRtc,
       stopWebRtcViewer,
@@ -1076,11 +1080,17 @@ export const useWebRtcLiveStreamViewer = ({
               shouldScheduleNextPoll = false;
               webRtcStartingRef.current = false;
               setWebRtcBootstrapping(false);
+              if (payload?.recoverable !== false) {
+                const hostError = new Error(message);
+                if (scheduleWebRtcRestart(hostError, 'poll')) {
+                  return;
+                }
+              }
               setWebRtcUnavailableMessage(message);
+              stopWebRtcViewer();
               if (allowFrameFallback) {
                 setFallbackToFrames(true);
               }
-              stopWebRtcViewer();
               return;
             }
           }
@@ -1390,6 +1400,8 @@ export const useWebRtcLiveStreamViewer = ({
       ) {
         return;
       }
+      setWebRtcUnavailableMessage(null);
+      setWebRtcBootstrapping(true);
       requestWebRtcRetryForStream(webRtcStateKey);
     }, ACTIVE_RECONNECT_INTERVAL_MS);
 
@@ -1399,6 +1411,8 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     preferStableFrameFallback,
+    setWebRtcBootstrapping,
+    setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
     webRtcClientActive,
     webRtcConnectTimeoutRef,
@@ -1424,6 +1438,10 @@ export const useWebRtcLiveStreamViewer = ({
     }
 
     if (fallbackToFrames || webRtcUnavailableMessage) {
+      if (!webRtcConnectedRef.current && !webRtcStartingRef.current) {
+        setWebRtcUnavailableMessage(null);
+        setWebRtcBootstrapping(true);
+      }
       requestWebRtcRetryForStream(webRtcStateKey);
       return;
     }
@@ -1443,6 +1461,8 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     preferStableFrameFallback,
+    setWebRtcBootstrapping,
+    setWebRtcUnavailableMessage,
     setRestartNonce,
     shouldUseDedicatedWebRtc,
     webRtcClientActive,

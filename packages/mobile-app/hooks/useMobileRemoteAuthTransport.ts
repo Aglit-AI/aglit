@@ -66,6 +66,11 @@ export function useMobileRemoteAuthTransport(props: any) {
     const sessionHeaders: Record<string, string> = {};
     if (sessionId && sessionId.length > 0) {
       sessionHeaders[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER] = sessionId;
+      const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
+      if (csrfToken && csrfToken.length > 0) {
+        cookieParts.push(`aglit_csrf_token=${encodeURIComponent(csrfToken)}`);
+      }
+      sessionHeaders.Cookie = cookieParts.join('; ');
     }
     if (csrfToken && csrfToken.length > 0) {
       sessionHeaders['X-AGLIT-CSRF'] = csrfToken;

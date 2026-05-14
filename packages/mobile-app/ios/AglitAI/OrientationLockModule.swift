@@ -26,13 +26,12 @@ class OrientationLockModule: NSObject {
         let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
-        scenes
-            .compactMap { $0.keyWindow?.rootViewController }
-            .forEach { rootViewController in
-                rootViewController.setNeedsUpdateOfSupportedInterfaceOrientations()
-            }
-
         if #available(iOS 16.0, *) {
+            scenes
+                .compactMap { $0.keyWindow?.rootViewController }
+                .forEach { rootViewController in
+                    rootViewController.setNeedsUpdateOfSupportedInterfaceOrientations()
+                }
             let preferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
             scenes.forEach { scene in
                 scene.requestGeometryUpdate(preferences) { error in

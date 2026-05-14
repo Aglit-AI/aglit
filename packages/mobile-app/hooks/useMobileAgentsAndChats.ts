@@ -87,17 +87,9 @@ export function useMobileAgentsAndChats(props: any) {
   );
   const buildRemoteRuntimeUrl = useCallback(
     (
-      endpoint: typeof RuntimeApiEndpoint.LIST_CHATS,
+      endpoint: typeof RuntimeApiEndpoint.LIST_CHATS | typeof RuntimeApiEndpoint.LIST_AGENTS,
       query: Record<string, string | number | boolean | null | undefined>
     ) => remoteRuntimeClient.url(endpoint, {}, { query }),
-    [remoteRuntimeClient]
-  );
-  const buildRemoteRuntimeUrlFromInput = useCallback(
-    (
-      endpoint: typeof RuntimeApiEndpoint.LIST_AGENTS,
-      input: { workspaceId: string },
-      query: Record<string, string | number | boolean | null | undefined>
-    ) => remoteRuntimeClient.urlFromInput(endpoint, input, { query }),
     [remoteRuntimeClient]
   );
   const resolveAgentListWorkspaceId = useCallback(() => {
@@ -130,6 +122,28 @@ export function useMobileAgentsAndChats(props: any) {
       remoteRuntimeClient,
     ]
   );
+  const bootstrapActiveRemoteSessionContext = useCallback(
+    async (source: string): Promise<boolean> => {
+      if (!activeRemoteDeviceIdRef.current || effectiveHasActiveRemoteSessionContext) {
+        return true;
+      }
+      console.warn(`[${source}] remote session context missing; bootstrapping`, {
+        activeDeviceId: activeRemoteDeviceIdRef.current,
+      });
+      const bootstrapKeys = useAnywhereAccessStore.getState().dialogBindings.bootstrapKeys;
+      if (typeof bootstrapKeys !== 'function') {
+        return false;
+      }
+      const bootstrapped = await bootstrapKeys();
+      if (!bootstrapped) {
+        console.warn(`[${source}] remote session context bootstrap did not complete`, {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+        });
+      }
+      return bootstrapped;
+    },
+    [activeRemoteDeviceIdRef, effectiveHasActiveRemoteSessionContext]
+  );
 
   const loadAgents = useCallback(async () => {
     if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
@@ -142,8 +156,11 @@ export function useMobileAgentsAndChats(props: any) {
       return;
     }
     if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-      setAgentsLoading(false);
-      return;
+      const bootstrapped = await bootstrapActiveRemoteSessionContext('loadAgents');
+      if (!bootstrapped) {
+        setAgentsLoading(false);
+        return;
+      }
     }
 
     setAgentsLoading(true);
@@ -151,25 +168,11 @@ export function useMobileAgentsAndChats(props: any) {
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride: string) => {
         const workspaceId = resolveAgentListWorkspaceId();
-        if (!workspaceId) {
-          if (__DEV__) {
-            console.log('[loadAgents] skipping agents list: no scoped workspace selected yet', {
-              activeDeviceId: activeRemoteDeviceIdRef.current,
-              deviceId: deviceIdOverride,
-            });
-          }
-          return new Response(JSON.stringify({ success: true, agents: [], totalCount: 0 }), {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          });
-        }
-        const agentsUrl = buildRemoteRuntimeUrlFromInput(
+        const agentsUrl = buildRemoteRuntimeUrl(
           RuntimeApiEndpoint.LIST_AGENTS,
-          { workspaceId },
           {
             deviceId: deviceIdOverride,
+            ...(workspaceId ? { workspaceId } : {}),
           }
         );
         if (__DEV__) {
@@ -394,6 +397,7 @@ export function useMobileAgentsAndChats(props: any) {
     hasSession,
     remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
+    bootstrapActiveRemoteSessionContext,
     buildRemoteRuntimeUrl,
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
@@ -444,10 +448,13 @@ export function useMobileAgentsAndChats(props: any) {
         return;
       }
       if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-        setChatsLoading(false);
-        setIsLoadingMoreChats(false);
-        chatFetchInFlightRef.current = false;
-        return;
+        const bootstrapped = await bootstrapActiveRemoteSessionContext('loadChats');
+        if (!bootstrapped) {
+          setChatsLoading(false);
+          setIsLoadingMoreChats(false);
+          chatFetchInFlightRef.current = false;
+          return;
+        }
       }
 
       chatFetchInFlightRef.current = true;
@@ -871,6 +878,7 @@ export function useMobileAgentsAndChats(props: any) {
       hasSession,
       effectiveRemoteAuthBootstrapReady,
       effectiveHasActiveRemoteSessionContext,
+      bootstrapActiveRemoteSessionContext,
       hasOpenChatTarget,
       hasStoredRemoteSessionForDevice,
       buildRemoteRuntimeUrl,

@@ -65,6 +65,15 @@ const VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS = new Set([
   '/oauth-callback-bridge.js',
 ]);
 const VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES = ['/models/'] as const;
+const VANITY_STATIC_ASSET_PREFIXES = [
+  ...VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES,
+  '/assets/',
+  '/icons/',
+  '/remote-access/assets/',
+  '/remote-access/icons/',
+] as const;
+const VANITY_STATIC_ASSET_EXTENSION_PATTERN =
+  /\.(?:css|js|mjs|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|mp4|webm)$/i;
 
 const getDefaultDemoDomainRoot = (env: Env): string =>
   env.ENVIRONMENT === 'production' ? 'aglit.ai' : 'localhost';
@@ -242,25 +251,6 @@ type WorkspaceSubdomainRegistration = SubdomainRegistration & {
   companyName?: string;
 };
 
-type ScopedRemoteDeviceRecord = {
-  deviceId: string;
-  enabled?: boolean;
-  lastSeen?: string;
-  lastUpdated?: string;
-  registeredAt?: string;
-  tunnelUrl?: string;
-  managedByRegistry?: boolean;
-  remoteAccessAllowedEmailPatterns?: string[];
-  managedWorkspaces?: Array<{
-    workspaceId?: string;
-    companyId?: string;
-  }>;
-};
-
-const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
-const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
-const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
-
 const GENERATED_WORKSPACE_BY_VANITY_TOKEN = new Map<string, GeneratedWorkspaceRoutingEntry>();
 for (const workspace of (generatedEnterpriseWorkspaces.workspaces as Array<
   Record<string, unknown>
@@ -293,145 +283,6 @@ for (const workspace of (generatedEnterpriseWorkspaces.workspaces as Array<
     });
   }
 }
-
-type ScopedRemoteDeviceHealthRecord = {
-  lastSeen?: string;
-  lastUpdated?: string;
-  registeredAt?: string;
-  tunnelUrl?: string;
-  managedByRegistry?: boolean;
-};
-
-const getRemoteDeviceTimestamp = (device: ScopedRemoteDeviceHealthRecord): number => {
-  const candidates = [device.lastSeen, device.lastUpdated, device.registeredAt];
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string' || candidate.trim().length === 0) {
-      continue;
-    }
-    const parsed = Date.parse(candidate);
-    if (!Number.isNaN(parsed)) {
-      return parsed;
-    }
-  }
-  return 0;
-};
-
-const isRemoteDeviceHealthy = (device: ScopedRemoteDeviceHealthRecord): boolean => {
-  const timestamp = getRemoteDeviceTimestamp(device);
-  if (!timestamp) {
-    return false;
-  }
-  const maxAgeMs =
-    device.managedByRegistry === true &&
-    typeof device.tunnelUrl === 'string' &&
-    device.tunnelUrl.trim().length > 0
-      ? MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS
-      : REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
-  return Date.now() - timestamp <= maxAgeMs;
-};
-
-const compareScopedRemoteDevices = (
-  left: ScopedRemoteDeviceRecord,
-  right: ScopedRemoteDeviceRecord
-): number => {
-  const leftHealthy = isRemoteDeviceHealthy(left);
-  const rightHealthy = isRemoteDeviceHealthy(right);
-  if (leftHealthy !== rightHealthy) {
-    return leftHealthy ? -1 : 1;
-  }
-  return getRemoteDeviceTimestamp(right) - getRemoteDeviceTimestamp(left);
-};
-
-const scopedRemoteDeviceScopePrefix = (
-  scopeType: 'company' | 'organization' | 'team',
-  scopeId: string
-): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
-
-const listScopedRemoteDevices = async (
-  env: Env,
-  prefix: string
-): Promise<ScopedRemoteDeviceRecord[]> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return [];
-  }
-  const listed = await env.SCOPED_REMOTE_DEVICES.list({ prefix, limit: 500 });
-  const devices: ScopedRemoteDeviceRecord[] = [];
-  for (const entry of listed.keys) {
-    if (!entry.name.includes(':device:')) {
-      continue;
-    }
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-      if (
-        parsed &&
-        parsed.enabled !== false &&
-        typeof parsed.deviceId === 'string' &&
-        parsed.deviceId.trim().length > 0
-      ) {
-        devices.push(parsed);
-      }
-    } catch {
-      // Ignore malformed rows and continue.
-    }
-  }
-  return devices;
-};
-
-const selectPreferredWorkspaceDevice = async (
-  env: Env,
-  companyId: string | undefined,
-  workspaceId: string | undefined
-): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
-  const devices: ScopedRemoteDeviceRecord[] = [];
-  if (companyId) {
-    devices.push(
-      ...(await listScopedRemoteDevices(env, scopedRemoteDeviceScopePrefix('company', companyId)))
-    );
-  }
-  devices.push(...(await listScopedRemoteDevices(env, GLOBAL_REMOTE_DEVICE_KEY_PREFIX)));
-
-  const normalizedWorkspaceId = workspaceId?.trim() || '';
-  const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
-  const matchingWorkspaceDevices =
-    normalizedWorkspaceId.length > 0
-      ? devices.filter(device =>
-          Array.isArray(device.managedWorkspaces)
-            ? device.managedWorkspaces.some(workspace => {
-                const candidateWorkspaceId = workspace?.workspaceId?.trim() || '';
-                if (candidateWorkspaceId !== normalizedWorkspaceId) {
-                  return false;
-                }
-                const candidateCompanyId = workspace?.companyId?.trim().toLowerCase() || '';
-                return (
-                  normalizedCompanyId.length === 0 || candidateCompanyId === normalizedCompanyId
-                );
-              })
-            : false
-        )
-      : [];
-  const candidateDevices = matchingWorkspaceDevices.length > 0 ? matchingWorkspaceDevices : devices;
-  candidateDevices.sort(compareScopedRemoteDevices);
-  return candidateDevices[0] ?? null;
-};
-
-const toPublicRemoteDeviceId = (deviceId: string | null | undefined): string | null => {
-  if (typeof deviceId !== 'string') {
-    return null;
-  }
-  const normalizedDeviceId = deviceId.trim();
-  return normalizedDeviceId || null;
-};
 
 const resolveGeneratedWorkspaceRoutingEntryByVanitySubdomain = (
   subdomain: string | null | undefined
@@ -619,6 +470,11 @@ const buildProxyRequest = (
   });
 };
 
+const isVanityStaticAssetRequestPath = (pathname: string): boolean =>
+  VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(pathname) ||
+  VANITY_STATIC_ASSET_PREFIXES.some(prefix => pathname.startsWith(prefix)) ||
+  VANITY_STATIC_ASSET_EXTENSION_PATTERN.test(pathname);
+
 const forwardVanityRequestToPublicApi = async (params: {
   env: Env;
   url: URL;
@@ -627,18 +483,7 @@ const forwardVanityRequestToPublicApi = async (params: {
   vanitySubdomain: string;
   routingEntry: GeneratedWorkspaceRoutingEntry;
 }): Promise<Response> => {
-  const shouldResolvePreferredDevice = params.url.pathname !== '/';
-  const selectedDevice = shouldResolvePreferredDevice
-    ? await selectPreferredWorkspaceDevice(
-        params.env,
-        params.routingEntry.companyId,
-        params.routingEntry.workspaceId
-      )
-    : null;
-  const selectedDeviceId =
-    shouldResolvePreferredDevice && selectedDevice
-      ? toPublicRemoteDeviceId(selectedDevice.deviceId) || ''
-      : '';
+  const isVanityRootAssetRequest = isVanityStaticAssetRequestPath(params.url.pathname);
   const pathnameSegments = params.url.pathname.split('/');
   const workspaceSegmentIndex = pathnameSegments.indexOf('workspaces');
   const pathWorkspaceId =
@@ -655,9 +500,6 @@ const forwardVanityRequestToPublicApi = async (params: {
     redirectUrl.pathname = pathnameSegments.join('/');
     return Response.redirect(redirectUrl.toString(), 302);
   }
-  const isVanityRootAssetRequest =
-    VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(params.url.pathname) ||
-    VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES.some(prefix => params.url.pathname.startsWith(prefix));
   const forwardedPathname =
     params.url.pathname === '/'
       ? '/remote-access'
@@ -672,8 +514,6 @@ const forwardVanityRequestToPublicApi = async (params: {
         headers: {
           'x-aglit-vanity-subdomain': params.vanitySubdomain,
           'x-aglit-resolved-workspace-id': params.routingEntry.workspaceId,
-          'x-aglit-resolved-device-id': selectedDeviceId,
-          'x-aglit-resolved-tunnel-url': selectedDevice?.tunnelUrl,
         },
       }) as never
     ) as unknown as Promise<Response>;
@@ -687,8 +527,6 @@ const forwardVanityRequestToPublicApi = async (params: {
       headers: {
         'x-aglit-vanity-subdomain': params.vanitySubdomain,
         'x-aglit-resolved-workspace-id': params.routingEntry.workspaceId,
-        'x-aglit-resolved-device-id': selectedDeviceId,
-        'x-aglit-resolved-tunnel-url': selectedDevice?.tunnelUrl,
       },
     })
   );

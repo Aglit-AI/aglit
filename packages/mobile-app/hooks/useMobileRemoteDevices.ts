@@ -60,9 +60,11 @@ const normalizeRemoteDesktopDevices = (
 export function useMobileRemoteDevices(props: any) {
   const {
     hasSession,
+    remoteAuthBootstrapReady = true,
     refreshKey,
     apiBaseUrl,
     buildAuthHeaders,
+    refreshAccessTokenSafely,
     activeRemoteDeviceIdRef,
     pinnedRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
@@ -108,10 +110,28 @@ export function useMobileRemoteDevices(props: any) {
       setRemoteDevices([]);
       return;
     }
+    if (!remoteAuthBootstrapReady) {
+      return;
+    }
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const payload = await publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {});
+      const fetchDevices = () => publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {});
+      let payload: PublicApiDeviceListResponse;
+      try {
+        payload = (await fetchDevices()) as PublicApiDeviceListResponse;
+      } catch (error) {
+        const status = (error as { status?: unknown } | null)?.status;
+        if (
+          (status === 401 || status === 403) &&
+          typeof refreshAccessTokenSafely === 'function'
+        ) {
+          await refreshAccessTokenSafely();
+          payload = (await fetchDevices()) as PublicApiDeviceListResponse;
+        } else {
+          throw error;
+        }
+      }
       const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
         ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
         : [];
@@ -239,6 +259,8 @@ export function useMobileRemoteDevices(props: any) {
     persistRemoteSessionMap,
     pinnedRemoteDeviceIdRef,
     publicApiClient,
+    refreshAccessTokenSafely,
+    remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
@@ -249,8 +271,11 @@ export function useMobileRemoteDevices(props: any) {
       setRemoteDevices([]);
       return;
     }
+    if (!remoteAuthBootstrapReady) {
+      return;
+    }
     void loadRemoteDevices();
-  }, [hasSession, loadRemoteDevices, refreshKey]);
+  }, [hasSession, loadRemoteDevices, refreshKey, remoteAuthBootstrapReady]);
 
   return {
     remoteDevices,

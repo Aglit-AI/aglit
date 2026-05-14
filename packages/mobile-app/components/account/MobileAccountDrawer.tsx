@@ -1,6 +1,5 @@
 import {
   ActivityIndicator,
-  Image,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -16,7 +15,6 @@ import {
   Hash,
   LogOut,
   MessageSquare,
-  Settings,
   UserCircle2,
   X,
 } from 'lucide-react-native';
@@ -34,22 +32,6 @@ export function MobileAccountDrawer(props: any) {
     userEmail,
     onSocialLinkPress,
     SocialBrandIconComponent,
-    providerSettingsLoading,
-    providerSettingsError,
-    selectedProvider,
-    providerIcons,
-    providerOptions,
-    providerDisplayLabel,
-    showProviderDropdown,
-    setShowProviderDropdown,
-    onProviderSelect,
-    showVisionProviderSettings,
-    visionProvider,
-    aglitRouteTargets,
-    showVisionProviderDropdown,
-    setShowVisionProviderDropdown,
-    onVisionProviderSelect,
-    onAglitRouteTargetToggle,
     computerMetricsLoading,
     hasComputerMetrics,
     computerMetricCards,
@@ -124,171 +106,6 @@ export function MobileAccountDrawer(props: any) {
                   <SocialBrandIconComponent linkKey={link.key} />
                 </TouchableOpacity>
               ))}
-            </View>
-
-            <View style={styles.providerSettingsSection}>
-              <View style={styles.providerSettingsHeader}>
-                <Settings size={16} color="#38bdf8" strokeWidth={2.2} />
-                <Text style={styles.providerSettingsTitle}>{t('webApp.providerApi')}</Text>
-                {providerSettingsLoading ? (
-                  <Text style={styles.providerLoadingText}>{t('common.status.loading')}</Text>
-                ) : null}
-              </View>
-              <Text style={styles.providerSettingsDescription}>
-                {t('webApp.appPortal.providerDescription')}
-              </Text>
-
-              {providerSettingsError ? (
-                <Text style={styles.providerErrorText}>{providerSettingsError}</Text>
-              ) : null}
-
-              <Text style={styles.providerSectionLabel}>{t('settings.chatAi')}</Text>
-
-              <View style={styles.providerFieldContainer}>
-                <Text style={styles.providerFieldLabel}>{t('webApp.provider')}</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.providerDropdownButton,
-                    providerSettingsLoading && styles.providerDisabled,
-                  ]}
-                  onPress={() =>
-                    !providerSettingsLoading && setShowProviderDropdown(!showProviderDropdown)
-                  }
-                  disabled={providerSettingsLoading}
-                >
-                  <View style={styles.providerDropdownContent}>
-                    {selectedProvider ? (
-                      <Image source={providerIcons[selectedProvider]} style={styles.providerIcon} />
-                    ) : null}
-                    <Text style={styles.providerDropdownText}>
-                      {selectedProvider
-                        ? providerDisplayLabel(selectedProvider)
-                        : t('webApp.appPortal.selectProvider')}
-                    </Text>
-                  </View>
-                  <ChevronDown
-                    size={16}
-                    color="#94a3b8"
-                    style={{ transform: [{ rotate: showProviderDropdown ? '180deg' : '0deg' }] }}
-                  />
-                </TouchableOpacity>
-                {showProviderDropdown ? (
-                  <View style={styles.providerDropdownMenu}>
-                    {providerOptions.map((provider: any) => (
-                      <TouchableOpacity
-                        key={provider}
-                        style={styles.providerDropdownItem}
-                        onPress={() => onProviderSelect(provider)}
-                      >
-                        <View style={styles.providerDropdownContent}>
-                          <Image source={providerIcons[provider]} style={styles.providerIcon} />
-                          <Text style={styles.providerDropdownItemText}>
-                            {providerDisplayLabel(provider)}
-                          </Text>
-                        </View>
-                        {selectedProvider === provider ? (
-                          <Check size={16} color="#38bdf8" strokeWidth={2.2} />
-                        ) : null}
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                ) : null}
-              </View>
-
-              {selectedProvider === 'aglit' ? (
-                <View style={styles.providerFieldContainer}>
-                  <Text style={styles.providerFieldLabel}>Aglit route targets</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {(['claude', 'codex', 'gemini', 'copilot', 'qwen', 'ollama'] as const).map(
-                      provider => {
-                        const enabled = aglitRouteTargets?.includes(provider) === true;
-                        return (
-                          <TouchableOpacity
-                            key={provider}
-                            style={[
-                              styles.providerDropdownButton,
-                              {
-                                width: '48%',
-                                borderColor: enabled ? '#38bdf8' : '#334155',
-                                backgroundColor: enabled ? 'rgba(56,189,248,0.12)' : '#0f172a',
-                              },
-                            ]}
-                            onPress={() => onAglitRouteTargetToggle(provider)}
-                          >
-                            <Text style={styles.providerDropdownText}>
-                              {providerDisplayLabel(provider)}
-                            </Text>
-                            {enabled ? <Check size={16} color="#38bdf8" strokeWidth={2.2} /> : null}
-                          </TouchableOpacity>
-                        );
-                      }
-                    )}
-                  </View>
-                </View>
-              ) : null}
-
-              {showVisionProviderSettings ? (
-                <>
-                  <Text style={styles.providerSectionLabel}>{t('settings.visionAi')}</Text>
-
-                  <View style={styles.providerFieldContainer}>
-                    <Text style={styles.providerFieldLabel}>{t('webApp.provider')}</Text>
-                    <TouchableOpacity
-                      style={[
-                        styles.providerDropdownButton,
-                        providerSettingsLoading && styles.providerDisabled,
-                      ]}
-                      onPress={() =>
-                        !providerSettingsLoading &&
-                        setShowVisionProviderDropdown(!showVisionProviderDropdown)
-                      }
-                      disabled={providerSettingsLoading}
-                    >
-                      <View style={styles.providerDropdownContent}>
-                        {visionProvider ? (
-                          <Image
-                            source={providerIcons[visionProvider]}
-                            style={styles.providerIcon}
-                          />
-                        ) : null}
-                        <Text style={styles.providerDropdownText}>
-                          {visionProvider
-                            ? providerDisplayLabel(visionProvider)
-                            : t('webApp.appPortal.selectProvider')}
-                        </Text>
-                      </View>
-                      <ChevronDown
-                        size={16}
-                        color="#94a3b8"
-                        style={{
-                          transform: [{ rotate: showVisionProviderDropdown ? '180deg' : '0deg' }],
-                        }}
-                      />
-                    </TouchableOpacity>
-                    {showVisionProviderDropdown ? (
-                      <View style={styles.providerDropdownMenu}>
-                        {providerOptions.map((provider: any) => (
-                          <TouchableOpacity
-                            key={provider}
-                            style={styles.providerDropdownItem}
-                            onPress={() => onVisionProviderSelect(provider)}
-                          >
-                            <View style={styles.providerDropdownContent}>
-                              <Image source={providerIcons[provider]} style={styles.providerIcon} />
-                              <Text style={styles.providerDropdownItemText}>
-                                {providerDisplayLabel(provider)}
-                              </Text>
-                            </View>
-                            {visionProvider === provider ? (
-                              <Check size={16} color="#38bdf8" strokeWidth={2.2} />
-                            ) : null}
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                </>
-              ) : null}
             </View>
 
             <View style={styles.providerSettingsSection}>
