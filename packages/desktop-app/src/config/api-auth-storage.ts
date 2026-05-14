@@ -194,10 +194,7 @@ const getPublicChatStorageScope = (): string | null => {
     if (workspaceId) {
       return `workspace:${workspaceId}`;
     }
-    const agentId =
-      sanitizeToken(params.get('agentId')) ??
-      sanitizeToken(readMetaContent('aglit-remote-agent-id')) ??
-      'root-agent';
+    const agentId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
     if (agentId) {
       return `agent:${agentId}`;
     }

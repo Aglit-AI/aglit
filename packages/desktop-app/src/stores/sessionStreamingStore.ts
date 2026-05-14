@@ -380,7 +380,7 @@ const performStateUpdate = () => {
   applySseSnapshot(activeSessions, recentlyEnded);
 };
 
-const subscribeStoreToSseManager = () => {
+const subscribeStoreToSseManager = (agentId?: string | null) => {
   return sseSubscriptionManager.subscribe((immediate?: boolean) => {
     if (immediate) {
       console.log('⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)');
@@ -400,20 +400,21 @@ const subscribeStoreToSseManager = () => {
       debounceTimer = null;
       performStateUpdate();
     }, ZUSTAND_UPDATE_DEBOUNCE_MS);
-  });
+  }, agentId);
 };
 
 let storeSubscriberCount = 0;
 let sseManagerUnsubscribe: (() => void) | null = null;
 
-export const acquireActiveSessionsStoreSubscription = (): (() => void) => {
+export const acquireActiveSessionsStoreSubscription = (agentId?: string | null): (() => void) => {
   if (typeof window === 'undefined') {
     return () => {};
   }
 
   storeSubscriberCount += 1;
+  sseSubscriptionManager.setPreferredAgentId(agentId ?? null);
   if (storeSubscriberCount === 1) {
-    sseManagerUnsubscribe = subscribeStoreToSseManager();
+    sseManagerUnsubscribe = subscribeStoreToSseManager(agentId ?? null);
   }
 
   return () => {

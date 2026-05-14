@@ -6553,18 +6553,25 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   };
   if (
     earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`) ||
-    earlyNormalizedPathname.startsWith('/devices/assets/')
+    earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/icons/`) ||
+    earlyNormalizedPathname.startsWith('/devices/assets/') ||
+    earlyNormalizedPathname.startsWith('/devices/icons/')
   ) {
-    const scopePrefix = earlyNormalizedPathname.startsWith('/devices/assets/')
-      ? '/devices'
-      : REMOTE_ACCESS_PAGE_PREFIX;
+    const scopePrefix =
+      earlyNormalizedPathname.startsWith('/devices/assets/') ||
+      earlyNormalizedPathname.startsWith('/devices/icons/')
+        ? '/devices'
+        : REMOTE_ACCESS_PAGE_PREFIX;
+    const restrictToAssetsDirectory =
+      earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`) ||
+      earlyNormalizedPathname.startsWith('/devices/assets/');
     const assetResponse = await tryServeScopedAssetRequest(
       env,
       scopePrefix,
       earlyNormalizedPathname,
       c.req.method,
       nonce,
-      { restrictToAssetsDirectory: true, allowViteDev: earlyAllowViteDev }
+      { restrictToAssetsDirectory, allowViteDev: earlyAllowViteDev }
     );
     return assetResponse ?? respondWithMissingRemoteAsset();
   }
@@ -6731,6 +6738,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     return respondWithMissingRemoteAsset();
   }
+  if (normalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/icons/`)) {
+    const pageIconResponse = await tryServeScopedAssetRequest(
+      env,
+      REMOTE_ACCESS_PAGE_PREFIX,
+      normalizedPathname,
+      c.req.method,
+      nonce,
+      { allowViteDev }
+    );
+    if (pageIconResponse) {
+      return pageIconResponse;
+    }
+    return respondWithMissingRemoteAsset();
+  }
   if (normalizedPathname.startsWith('/devices/assets/')) {
     const devicePageAssetResponse = await tryServeScopedAssetRequest(
       env,
@@ -6742,6 +6763,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
     if (devicePageAssetResponse) {
       return devicePageAssetResponse;
+    }
+    return respondWithMissingRemoteAsset();
+  }
+  if (normalizedPathname.startsWith('/devices/icons/')) {
+    const devicePageIconResponse = await tryServeScopedAssetRequest(
+      env,
+      '/devices',
+      normalizedPathname,
+      c.req.method,
+      nonce,
+      { allowViteDev }
+    );
+    if (devicePageIconResponse) {
+      return devicePageIconResponse;
     }
     return respondWithMissingRemoteAsset();
   }
@@ -9470,6 +9505,8 @@ export function applyRemoteAccessApiRoutes(
       '/remote-access/*',
       '/devices/assets',
       '/devices/assets/*',
+      '/devices/icons',
+      '/devices/icons/*',
       ...REMOTE_ACCESS_PAGE_ENTRIES,
     ];
     scopedPatterns.push(...SESSION_SYNC_PATHS);
@@ -9486,6 +9523,8 @@ export function applyRemoteAccessApiRoutes(
   targetApp.options('/remote-access/*', handleRemoteAccessOptions as any);
   targetApp.options('/devices/assets', handleRemoteAccessOptions as any);
   targetApp.options('/devices/assets/*', handleRemoteAccessOptions as any);
+  targetApp.options('/devices/icons', handleRemoteAccessOptions as any);
+  targetApp.options('/devices/icons/*', handleRemoteAccessOptions as any);
   for (const pageEntry of REMOTE_ACCESS_PAGE_ENTRIES) {
     targetApp.options(pageEntry, handleRemoteAccessOptions as any);
   }
@@ -9499,6 +9538,8 @@ export function applyRemoteAccessApiRoutes(
   targetApp.all('/remote-access/*', handleChatRequest as any);
   targetApp.all('/devices/assets', handleChatRequest as any);
   targetApp.all('/devices/assets/*', handleChatRequest as any);
+  targetApp.all('/devices/icons', handleChatRequest as any);
+  targetApp.all('/devices/icons/*', handleChatRequest as any);
   for (const pageEntry of REMOTE_ACCESS_PAGE_ENTRIES) {
     targetApp.all(pageEntry, handleChatRequest as any);
   }

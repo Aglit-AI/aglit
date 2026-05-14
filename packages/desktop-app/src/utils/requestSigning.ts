@@ -169,8 +169,8 @@ const waitForMobileSigner = async (
 
   const expectsMobileSigner = Boolean(
     (window as any).__AGLIT_MOBILE_CLIENT__ === true ||
-      (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true ||
-      typeof (window as any).ReactNativeWebView?.postMessage === 'function'
+    (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true ||
+    typeof (window as any).ReactNativeWebView?.postMessage === 'function'
   );
   if (!expectsMobileSigner) {
     return undefined;
@@ -210,6 +210,7 @@ const waitForMobileSigner = async (
 const DB_NAME = 'aglit-request-signing';
 const STORE_NAME = 'signing-keys';
 const DB_VERSION = 2; // Bumped for device-based key storage
+const INDEXED_DB_OPEN_TIMEOUT_MS = 5000;
 
 // Fixed key for device signing key - one key per device
 const DEVICE_KEY_ID = 'device-signing-key';
@@ -258,18 +259,42 @@ function openDatabase(): Promise<IDBDatabase> {
 
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    let settled = false;
+    const settle = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.clearTimeout(timeoutId);
+      callback();
+    };
+    const timeoutId = window.setTimeout(() => {
+      settle(() =>
+        reject(new Error(`Timed out opening signing key DB after ${INDEXED_DB_OPEN_TIMEOUT_MS}ms`))
+      );
+    }, INDEXED_DB_OPEN_TIMEOUT_MS);
 
     request.onerror = () => {
-      reject(new Error(`Failed to open IndexedDB: ${request.error?.message}`));
+      settle(() => reject(new Error(`Failed to open IndexedDB: ${request.error?.message}`)));
+    };
+
+    request.onblocked = () => {
+      settle(() => reject(new Error('Opening signing key DB was blocked by another tab')));
     };
 
     request.onsuccess = () => {
-      cachedDb = request.result;
-      // Clear cache if connection closes
-      cachedDb.onclose = () => {
-        cachedDb = null;
-      };
-      resolve(request.result);
+      settle(() => {
+        cachedDb = request.result;
+        // Clear cache if connection closes
+        cachedDb.onclose = () => {
+          cachedDb = null;
+        };
+        cachedDb.onversionchange = () => {
+          cachedDb?.close();
+          cachedDb = null;
+        };
+        resolve(request.result);
+      });
     };
 
     request.onupgradeneeded = event => {

@@ -162,6 +162,20 @@ const readTaskPreviewString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const isInvalidTaskPreviewMediaUrl = (value: string): boolean =>
+  /\/live-streams\/state\.json(?:[?#]|$)/i.test(value) || /\/events\/stream(?:[?#]|$)/i.test(value);
+
+const readTaskPreviewMediaString = (value: unknown): string | undefined => {
+  const trimmed = readTaskPreviewString(value);
+  if (!trimmed || isInvalidTaskPreviewMediaUrl(trimmed)) {
+    return undefined;
+  }
+  if (/^data:image\//i.test(trimmed) && trimmed.length > 32_000) {
+    return undefined;
+  }
+  return trimmed;
+};
+
 const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
   const taskRecord = asRecord(task);
   const sequence = asRecord(taskRecord?.sequence);
@@ -184,11 +198,11 @@ const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
     ...(readTaskPreviewString(preview.source)
       ? { source: readTaskPreviewString(preview.source)! }
       : {}),
-    ...(readTaskPreviewString(preview.imageUrl)
-      ? { imageUrl: readTaskPreviewString(preview.imageUrl)! }
+    ...(readTaskPreviewMediaString(preview.imageUrl)
+      ? { imageUrl: readTaskPreviewMediaString(preview.imageUrl)! }
       : {}),
-    ...(readTaskPreviewString(preview.iconUrl)
-      ? { iconUrl: readTaskPreviewString(preview.iconUrl)! }
+    ...(readTaskPreviewMediaString(preview.iconUrl)
+      ? { iconUrl: readTaskPreviewMediaString(preview.iconUrl)! }
       : {}),
     ...(readTaskPreviewString(preview.mediaType)
       ? { mediaType: readTaskPreviewString(preview.mediaType)! }

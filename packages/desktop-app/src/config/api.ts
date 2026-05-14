@@ -428,15 +428,6 @@ const getRemoteAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const queryAgentId = normalizeAgentId(params.get('agentId') ?? params.get('agent'));
-    if (queryAgentId) {
-      return queryAgentId;
-    }
-  } catch {
-    /* ignore */
-  }
   return normalizeAgentId(readMetaContent('aglit-remote-agent-id'));
 };
 

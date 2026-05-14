@@ -8,6 +8,7 @@ const DEFAULT_ALGORITHM: EncryptionKeyAlgorithm = 'ECDH-P256';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 const AES_GCM_NONCE_LENGTH = 12;
 const DEVICE_KEY = 'device'; // Single fixed key for the one device entry
+const INDEXED_DB_OPEN_TIMEOUT_MS = 5000;
 
 interface StoredEncryptionEntry {
   key: string; // Always 'device'
@@ -44,9 +45,31 @@ async function openDatabase(): Promise<IDBDatabase> {
 
   return await new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    let settled = false;
+    const settle = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.clearTimeout(timeoutId);
+      callback();
+    };
+    const timeoutId = window.setTimeout(() => {
+      settle(() =>
+        reject(
+          new Error(`Timed out opening encryption key DB after ${INDEXED_DB_OPEN_TIMEOUT_MS}ms`)
+        )
+      );
+    }, INDEXED_DB_OPEN_TIMEOUT_MS);
 
     request.onerror = () => {
-      reject(new Error(`Failed to open encryption key DB: ${request.error?.message}`));
+      settle(() =>
+        reject(new Error(`Failed to open encryption key DB: ${request.error?.message}`))
+      );
+    };
+
+    request.onblocked = () => {
+      settle(() => reject(new Error('Opening encryption key DB was blocked by another tab')));
     };
 
     request.onupgradeneeded = event => {
@@ -59,11 +82,17 @@ async function openDatabase(): Promise<IDBDatabase> {
     };
 
     request.onsuccess = () => {
-      cachedDb = request.result;
-      cachedDb.onclose = () => {
-        cachedDb = null;
-      };
-      resolve(request.result);
+      settle(() => {
+        cachedDb = request.result;
+        cachedDb.onclose = () => {
+          cachedDb = null;
+        };
+        cachedDb.onversionchange = () => {
+          cachedDb?.close();
+          cachedDb = null;
+        };
+        resolve(request.result);
+      });
     };
   });
 }

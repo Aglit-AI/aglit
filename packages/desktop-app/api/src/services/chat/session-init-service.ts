@@ -7,6 +7,7 @@ import {
   ALWAYS_ENABLED_TOOL_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
   ROOT_AGENT_ID,
+  resolveProviderModelSelection,
   type Provider,
   type SessionContext,
 } from '@aglit-ai/types';
@@ -403,6 +404,9 @@ export async function initializeAgentSession(
       normalizedModel = resolvedAgentProviderSettings.chatModel;
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
+    }
+    if (!normalizedModel && normalizedProvider) {
+      normalizedModel = resolveProviderModelSelection(normalizedProvider, null) ?? null;
     }
     normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
 

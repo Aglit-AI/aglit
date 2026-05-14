@@ -224,10 +224,20 @@ const loadRecentConversationSummaries = async (
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const normalizedOffset = Math.max(0, offset ?? 0);
+  const normalizedAgentId =
+    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  if (isRemote && workspaceId && !normalizedAgentId) {
+    return {
+      summaries: [],
+      totalCount: 0,
+      lastScanTime: null,
+      hasMore: false,
+    };
+  }
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(normalizedOffset),
-    ...(!isRemote && agentId ? { agentId } : {}),
+    ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(!isRemote && workspaceId ? { workspaceId } : {}),
   });

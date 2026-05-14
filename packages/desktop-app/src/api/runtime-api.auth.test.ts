@@ -135,7 +135,7 @@ describe('RuntimeAPI remote routing', () => {
     window.history.replaceState({}, '', '/devices/device_demo_123/chats?workspaceId=ws_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
-    await api.listChats();
+    await api.listChats('workspace-agent-1');
 
     const [, init] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String((global.fetch as jest.Mock).mock.calls[0]?.[0])).toContain(
@@ -144,7 +144,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(init?.headers?.['x-api-key']).toBeUndefined();
   });
 
-  it('uses the scoped live stream state route for remote chats even when agentId is provided', async () => {
+  it('uses the scoped live stream state route and explicit agentId request scope for remote chats', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, {}));
 
     window.history.replaceState(
@@ -166,7 +166,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).toContain('deviceId=device_demo_123');
     expect(String(url)).not.toContain('/session-assets/workspace-agent-1/');
-    expect(String(url)).not.toContain('agentId=workspace-agent-1');
+    expect(String(url)).toContain('agentId=workspace-agent-1');
   });
 
   it('uses the public /api namespace for browser desktop runtime tool execution', async () => {

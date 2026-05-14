@@ -137,6 +137,7 @@ export function navigateToRemoteScopedChatSession(
     sessionId: trimmedSessionId,
     mode: options?.mode === 'voice' ? 'voice' : 'text',
     agentId: state.workspaceId && trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
+    sessionInitAgentId: trimmedAgentId || null,
   });
   notifyRemoteChatSessionChanged(
     trimmedSessionId,

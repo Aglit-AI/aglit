@@ -156,8 +156,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     view: routeState.page,
     sessionId: routeState.sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
-    agentId: trimString(url.searchParams.get('agentId')),
-    sessionInitAgentId: trimString(url.searchParams.get('agentId')),
+    agentId: null,
+    sessionInitAgentId: null,
   });
 };
 
@@ -278,12 +278,12 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       currentSnapshot,
       nextState,
     });
-    writeRemoteRouteToHistory(nextState, true);
     useRemoteScopeStore.getState().setRouteScope({
       workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
     set(nextState);
+    writeRemoteRouteToHistory(nextState, true);
   },
   pushRoute: patch => {
     const currentSnapshot = toRemoteRouteSnapshot(get());
@@ -299,11 +299,11 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       currentSnapshot,
       nextState,
     });
-    writeRemoteRouteToHistory(nextState, false);
     useRemoteScopeStore.getState().setRouteScope({
       workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
     set(nextState);
+    writeRemoteRouteToHistory(nextState, false);
   },
 }));

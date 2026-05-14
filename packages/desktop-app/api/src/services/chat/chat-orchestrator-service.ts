@@ -3741,7 +3741,11 @@ export class ChatOrchestratorService {
         configEnv[key] = value;
       }
     }
-    for (const key of ['AGLIT_USE_PUBLIC_MODEL_PROXY', 'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL']) {
+    for (const key of [
+      'AGLIT_USE_PUBLIC_MODEL_PROXY',
+      'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL',
+      'AGLIT_PUBLIC_API_ACCESS_TOKEN',
+    ]) {
       const value = baseEnv[key];
       if (typeof value === 'string' && value.trim().length > 0) {
         configEnv[key] = value;
@@ -4863,6 +4867,11 @@ export class ChatOrchestratorService {
       PYTHONUNBUFFERED: '1',
       NODE_NO_READLINE: '1',
     };
+    if (additionalEnv?.AGLIT_USE_PUBLIC_MODEL_PROXY !== '1') {
+      delete base.AGLIT_USE_PUBLIC_MODEL_PROXY;
+      delete base.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
+      delete base.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    }
     const logDir = PathManager.getDesktopLogDirectory();
     if (logDir) {
       base.AGLIT_DESKTOP_LOG_DIR = logDir;

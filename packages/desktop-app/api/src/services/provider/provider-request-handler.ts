@@ -1062,33 +1062,45 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   // NOTE: No caching - always read fresh settings so provider changes take effect immediately
   const getSystemDefaults = async (): Promise<SystemDefaults> => {
     if (!systemSettingsService) {
-      return { model: null, provider: 'aglit', visionModel: null, visionProvider: 'aglit' };
+      return {
+        model: resolveProviderModelSelection('aglit', null) ?? null,
+        provider: 'aglit',
+        visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
+        visionProvider: 'aglit',
+      };
     }
     try {
       const settings = await systemSettingsService.getSettings();
       const providerSettings = settings.providerSettings;
+      const provider = normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'aglit';
+      const visionProvider =
+        normalizeProvider(providerSettings?.visionProvider ?? undefined) ??
+        normalizeProvider(providerSettings?.chatProvider ?? undefined) ??
+        'aglit';
       return {
         model:
           typeof providerSettings?.chatModel === 'string' && providerSettings.chatModel.length > 0
             ? providerSettings.chatModel
-            : null,
-        provider: normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'aglit',
+            : (resolveProviderModelSelection(provider, null) ?? null),
+        provider,
         visionModel:
           typeof providerSettings?.visionModel === 'string' &&
           providerSettings.visionModel.length > 0
             ? providerSettings.visionModel
-            : null,
-        visionProvider:
-          normalizeProvider(providerSettings?.visionProvider ?? undefined) ??
-          normalizeProvider(providerSettings?.chatProvider ?? undefined) ??
-          'aglit',
+            : (resolveProviderVisionModelSelection(visionProvider, null) ?? null),
+        visionProvider,
       };
     } catch (error) {
       console.warn(
         'âš ï¸ [ProviderInvocationRouter] Failed to load system defaults:',
         error instanceof Error ? error.message : error
       );
-      return { model: null, provider: 'aglit', visionModel: null, visionProvider: 'aglit' };
+      return {
+        model: resolveProviderModelSelection('aglit', null) ?? null,
+        provider: 'aglit',
+        visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
+        visionProvider: 'aglit',
+      };
     }
   };
 

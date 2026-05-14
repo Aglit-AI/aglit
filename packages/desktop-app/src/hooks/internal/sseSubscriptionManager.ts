@@ -190,6 +190,7 @@ class SSESubscriptionManager {
   private toolExecutionIds: Map<string, Set<string>> = new Map();
   private toolExecutionAnonCounts: Map<string, number> = new Map();
   private clientActive = true;
+  private preferredAgentId: string | null = null;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -476,6 +477,10 @@ class SSESubscriptionManager {
    * This helps the remote server filter active sessions for the correct agent.
    */
   private resolveAgentIdHeader(): string | null {
+    if (this.preferredAgentId) {
+      return this.preferredAgentId;
+    }
+
     try {
       const apiAgentId = runtimeAPI.instance.getAgentId();
       if (typeof apiAgentId === 'string' && apiAgentId.trim().length > 0) {
@@ -488,11 +493,28 @@ class SSESubscriptionManager {
     return 'root-agent';
   }
 
+  setPreferredAgentId(agentId?: string | null): void {
+    const nextAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    if (this.preferredAgentId === nextAgentId) {
+      return;
+    }
+    this.preferredAgentId = nextAgentId;
+    if (nextAgentId) {
+      runtimeAPI.instance.setAgentId(nextAgentId);
+    }
+    if (this.listeners.size > 0) {
+      this.disconnect();
+      this.connect();
+    }
+  }
+
   /**
    * Subscribe to session updates. Returns unsubscribe function.
    * Automatically starts SSE connection when first subscriber attaches.
    */
-  subscribe(callback: (immediate?: boolean) => void): () => void {
+  subscribe(callback: (immediate?: boolean) => void, agentId?: string | null): () => void {
+    this.setPreferredAgentId(agentId ?? null);
     this.listeners.add(callback);
 
     // Start connection when first subscriber attaches
@@ -774,8 +796,9 @@ class SSESubscriptionManager {
       };
 
       try {
-        // Use RuntimeAPI for consistent URL generation across all contexts
-        let url = runtimeAPI.getActiveSessionsStreamUrl();
+        const resolvedAgentId = this.resolveAgentIdHeader();
+        // Use RuntimeAPI for consistent URL generation across all contexts.
+        let url = runtimeAPI.getActiveSessionsStreamUrl(resolvedAgentId);
 
         if (urlNeedsSigning(url)) {
           try {
@@ -784,8 +807,6 @@ class SSESubscriptionManager {
             debugWarn('⚠️ [SSEManager] Failed to sign active sessions SSE URL:', signError);
           }
         }
-        const resolvedAgentId = this.resolveAgentIdHeader();
-
         // Use RuntimeAPI for consistent header construction including:
         // - OAuth authorization headers
         // - 2FA session token (X-Aglit-Remote-Session)

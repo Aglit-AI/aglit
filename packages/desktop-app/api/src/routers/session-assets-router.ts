@@ -656,23 +656,6 @@ const candidateAgentsForSession = (
   return candidates;
 };
 
-const discoverAllAgentIds = (storageManager: FileStorageManager): string[] => {
-  try {
-    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
-    if (!fs.existsSync(agentsRoot)) {
-      return [];
-    }
-    return fs
-      .readdirSync(agentsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
-      .map(entry => entry.name)
-      .sort((a, b) => a.localeCompare(b));
-  } catch (error) {
-    console.warn('⚠️ [SessionAssetsRouter] Failed to discover agent ids:', error);
-    return [];
-  }
-};
-
 const snapshotMergeKey = (snapshot: LiveStreamSnapshot, fallbackStreamId: string): string => {
   if (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0) {
     return `stream:${snapshot.streamId.trim()}`;
@@ -690,14 +673,11 @@ const loadMergedLiveStreamState = (
   liveStreamStateService?: StreamStateRepository
 ): Record<string, LiveStreamSnapshot> | null => {
   const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
-  const inMemoryCandidates = Array.from(
-    new Set([requestedAgentId.trim(), ...discoverAllAgentIds(storageManager)])
-  );
   const merged = new Map<string, LiveStreamSnapshot>();
   let foundAny = false;
 
   if (liveStreamStateService) {
-    for (const agentId of inMemoryCandidates) {
+    for (const agentId of candidates) {
       const snapshots = liveStreamStateService.loadStateWithFrames(agentId, sessionId);
       if (!snapshots || typeof snapshots !== 'object' || Object.keys(snapshots).length === 0) {
         continue;

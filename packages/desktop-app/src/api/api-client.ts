@@ -124,16 +124,7 @@ class ApiClient {
         return null;
       }
     };
-    const scopedAgentId =
-      extractAgentIdFromPath(requestPath) ||
-      (() => {
-        const value = new URLSearchParams(window.location.search).get('agentId');
-        if (typeof value !== 'string') {
-          return null;
-        }
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      })();
+    const scopedAgentId = extractAgentIdFromPath(requestPath);
     const extractWorkspaceContextFromPath = (
       candidatePath?: string
     ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {

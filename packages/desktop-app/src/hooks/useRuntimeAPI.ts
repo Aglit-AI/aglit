@@ -69,7 +69,7 @@ export interface UseRuntimeAPIResult {
   setSessionId: (sessionId: string | null) => void;
 
   /** Get URL for active sessions SSE stream */
-  getActiveSessionsStreamUrl: () => string;
+  getActiveSessionsStreamUrl: (agentId?: string | null) => string;
 }
 
 /**
@@ -147,8 +147,8 @@ export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPI
   }, []);
 
   // Get active sessions stream URL
-  const getActiveSessionsStreamUrl = useCallback(() => {
-    return apiRef.current.getActiveSessionsStreamUrl();
+  const getActiveSessionsStreamUrl = useCallback((agentId?: string | null) => {
+    return apiRef.current.getActiveSessionsStreamUrl(agentId ?? null);
   }, []);
 
   return {

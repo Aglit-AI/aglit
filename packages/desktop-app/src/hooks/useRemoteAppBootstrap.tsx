@@ -872,6 +872,34 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           },
     [requestedSessionId, routeFromLocation, routeView]
   );
+  const resolveLiveRemoteRouteTarget = useCallback(
+    (fallback: { view: RemoteRouteView; sessionId: string | null }) => {
+      if (typeof window !== 'undefined') {
+        const routeFromWindow = matchRemoteRoute(window.location.pathname ?? '');
+        if (
+          routeFromWindow.matched &&
+          routeFromWindow.page === 'chat' &&
+          routeFromWindow.sessionId
+        ) {
+          return {
+            view: 'chat' as const,
+            sessionId: routeFromWindow.sessionId,
+          };
+        }
+      }
+
+      const currentRoute = useRemoteRouteStore.getState();
+      if (currentRoute.view === 'chat' && currentRoute.sessionId) {
+        return {
+          view: 'chat' as const,
+          sessionId: currentRoute.sessionId,
+        };
+      }
+
+      return resolveCurrentRemoteRouteTarget(fallback);
+    },
+    []
+  );
   const localRemoteDevHost = useMemo(
     () => (typeof window !== 'undefined' ? isRemoteDevHostLocation(window.location) : false),
     []
@@ -1062,7 +1090,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     ) {
       return;
     }
-    const routeTarget = resolveCurrentRemoteRouteTarget({
+    const routeTarget = resolveLiveRemoteRouteTarget({
       view: routeView,
       sessionId: requestedSessionId,
     });
@@ -1084,6 +1112,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteHeaderSelectedDeviceId,
     replaceRoute,
     requestedSessionId,
+    resolveLiveRemoteRouteTarget,
     routeView,
     workspaceReferenceId,
   ]);
@@ -1106,7 +1135,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           const fallbackWorkspaceId =
             workspaceReferenceId || (await loadFirstRemoteWorkspaceReferenceId(localDeviceId));
           if (fallbackWorkspaceId) {
-            const routeTarget = resolveCurrentRemoteRouteTarget({
+            const routeTarget = resolveLiveRemoteRouteTarget({
               view: routeView,
               sessionId: requestedSessionId,
             });
@@ -1147,7 +1176,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
           const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(firstDeviceId);
           if (fallbackWorkspaceId) {
-            const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
+            const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
             replaceRoute({
               deviceId: firstDeviceId,
               workspaceId: fallbackWorkspaceId,
@@ -1204,7 +1233,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     if (!workspaceReferenceId && effectiveDeviceId) {
       const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
       if (fallbackWorkspaceId) {
-        const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
+        const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: effectiveDeviceId,
           workspaceId: fallbackWorkspaceId,
@@ -1222,7 +1251,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         canonicalWorkspaceId &&
         !localWorkspaceReferenceIds.includes(workspaceReferenceId || '')
       ) {
-        const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
+        const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: effectiveDeviceId,
           workspaceId: canonicalWorkspaceId,
@@ -1333,7 +1362,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               )
             : null);
         if (!workspaceReferenceId && canonicalWorkspaceId) {
-          const routeTarget = resolveCurrentRemoteRouteTarget(bootstrapRouteTarget);
+          const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
           replaceRoute({
             deviceId: payloadDeviceId || effectiveDeviceId,
             workspaceId: canonicalWorkspaceId,
@@ -1591,6 +1620,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteUserDeviceNameById,
     replaceRoute,
     requestedSessionId,
+    resolveLiveRemoteRouteTarget,
     routeView,
     workspaceReferenceId,
     isMobileEmbed,

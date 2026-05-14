@@ -340,6 +340,7 @@ export interface AuthCheckResponse {
 
 export interface ChatSearchParams {
   query: string;
+  agentId: string;
   limit?: number;
   offset?: number;
 }
@@ -439,18 +440,6 @@ export const getExplicitAgentIdFromLocation = (): string | null => {
     typeof meta?.content === 'string' && meta.content.trim().length > 0
       ? meta.content.trim()
       : null;
-
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const queryAgentId = normalizeRuntimeAgentId(
-      params.get('agentId')?.trim() || params.get('agent')?.trim() || null
-    );
-    if (queryAgentId) {
-      return queryAgentId;
-    }
-  } catch {
-    // Fall through to explicit document metadata.
-  }
 
   if (metaAgentId) {
     return normalizeRuntimeAgentId(metaAgentId);
@@ -1056,10 +1045,12 @@ const makeRequest = async <T>(
     }
 
     const isRemoteDecryptFailure =
-      response.status === 400 &&
       isRemoteSessionContext &&
-      typeof errorMessage === 'string' &&
-      errorMessage.toLowerCase().includes('encrypted payload could not be decrypted');
+      (response.status === 400 || response.status === 401) &&
+      (reason === 'client_key_mismatch' ||
+        reason === 'e2e_decrypt_failed' ||
+        (typeof errorMessage === 'string' &&
+          errorMessage.toLowerCase().includes('encrypted payload could not be decrypted')));
     if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted) {
       console.warn('[RuntimeAPI] Retrying remote request after decrypt failure', {
         method,
@@ -1464,9 +1455,13 @@ export class RuntimeAPI {
   /**
    * List all chats.
    */
-  async listChats(): Promise<{ chats: Chat[] }> {
+  async listChats(agentId: string): Promise<{ chats: Chat[] }> {
+    const targetAgentId = normalizeRuntimeAgentId(agentId);
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required');
+    }
     const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
-    const path = this.appendAgentIdParam(basePath);
+    const path = this.appendAgentIdParam(basePath, targetAgentId);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
   }
 
@@ -1474,7 +1469,7 @@ export class RuntimeAPI {
    * Search chats.
    */
   async searchChats(params: ChatSearchParams): Promise<{ chats: Chat[] }> {
-    const { chats } = await this.listChats();
+    const { chats } = await this.listChats(params.agentId);
     const query = params.query.trim().toLowerCase();
     const filtered =
       query.length === 0
@@ -1691,25 +1686,29 @@ export class RuntimeAPI {
    * Get live stream state for a session.
    * Returns the persisted state.json with all live stream metadata.
    *
-   * Remote surfaces use the single scoped session-assets route with no agentId in the path.
-   * Desktop-local runtime continues to use the agent-scoped route.
+   * Remote surfaces use the single scoped session-assets route and pass agentId
+   * explicitly as request scope. Desktop-local runtime continues to use the
+   * agent-scoped route.
    */
   async getLiveStreamState(
     sessionId: string,
-    agentId?: string,
+    agentId: string,
     workspaceId?: string | null
   ): Promise<Record<string, any> | null> {
     let path: string;
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required');
+    }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
-        sessionId,
-      });
+      path = this.appendAgentIdParam(
+        this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+          sessionId,
+        }),
+        targetAgentId
+      );
     } else {
-      if (!targetAgentId) {
-        throw new Error('Agent ID is required');
-      }
       path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
         agentId: targetAgentId,
         sessionId,
@@ -1743,23 +1742,30 @@ export class RuntimeAPI {
    * Get live stream snapshots/events for a session.
    * Used for hydrating live stream state when loading a session.
    *
-   * Remote surfaces hydrate from the single scoped state.json route.
-   * Desktop-local runtime uses the agent-scoped snapshot endpoint.
+   * Remote surfaces hydrate from the single scoped state.json route and pass
+   * agentId explicitly as request scope. Desktop-local runtime uses the
+   * agent-scoped snapshot endpoint.
    *
    * @returns { events: LiveStream[], snapshots: Record<string, LiveStream> } or null
    */
   async getLiveStreamSnapshots(
     sessionId: string,
-    agentId?: string,
+    agentId: string,
     options?: LiveStreamSnapshotQueryOptions,
     workspaceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required');
+    }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const statePath = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
-        sessionId,
-      });
+      const statePath = this.appendAgentIdParam(
+        this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+          sessionId,
+        }),
+        targetAgentId
+      );
 
       try {
         if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
@@ -2007,9 +2013,9 @@ export class RuntimeAPI {
    * Get the URL for the active sessions SSE stream.
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
-  getActiveSessionsStreamUrl(): string {
+  getActiveSessionsStreamUrl(agentId?: string | null): string {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM);
-    const path = this.appendAgentIdParam(basePath);
+    const path = this.appendAgentIdParam(basePath, agentId ?? null);
     return buildUrlForContext(this.context, path);
   }
 
@@ -2106,7 +2112,7 @@ export class RuntimeAPI {
    */
   async sendMessage(
     message: string,
-    agentId?: string,
+    agentId: string,
     sessionId?: string,
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
@@ -2574,8 +2580,8 @@ export const runtimeAPI = {
   },
 
   // Convenience methods that delegate to the singleton
-  getActiveSessionsStreamUrl(): string {
-    return getRuntimeAPI().getActiveSessionsStreamUrl();
+  getActiveSessionsStreamUrl(agentId?: string | null): string {
+    return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
   },
 
   getSessionEventsStreamUrl(sessionId: string, agentId?: string | null): string {
@@ -2625,7 +2631,7 @@ export const runtimeAPI = {
   // Session asset methods
   getLiveStreamState(
     sessionId: string,
-    agentId?: string,
+    agentId: string,
     workspaceId?: string | null
   ): Promise<Record<string, any> | null> {
     return getRuntimeAPI().getLiveStreamState(sessionId, agentId, workspaceId);
@@ -2633,7 +2639,7 @@ export const runtimeAPI = {
 
   getLiveStreamSnapshots(
     sessionId: string,
-    agentId?: string,
+    agentId: string,
     options?: LiveStreamSnapshotQueryOptions,
     workspaceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
@@ -2674,7 +2680,7 @@ export const runtimeAPI = {
 
   sendMessage(
     message: string,
-    agentId?: string,
+    agentId: string,
     sessionId?: string,
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
