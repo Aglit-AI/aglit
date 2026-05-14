@@ -50,7 +50,7 @@ function getFileMtime(filePath) {
   }
 }
 
-const HTML_ENTRY_CANDIDATES = ['index.html', 'chat.html'];
+const HTML_ENTRY_CANDIDATES = ['index.html'];
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 function resolveExistingHtmlEntry(baseDir) {
   for (const filename of HTML_ENTRY_CANDIDATES) {
