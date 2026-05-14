@@ -14,7 +14,7 @@ import {
   getAvatarModel,
   normalizeProviderInput,
 } from '@aglit-ai/types';
-import { Loader2 } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
@@ -530,9 +530,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       remoteScopedSurface === 'home');
   const enableInlinePublicStreamLayout =
     isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
-  const enablePublicDesktopAutostart =
-    enableInlinePublicStreamLayout &&
-    (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
   const isSplitLayoutEnabled = windowed || enableInlinePublicStreamLayout;
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
@@ -540,6 +537,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       : window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
+  const enablePublicDesktopAutostart =
+    enableInlinePublicStreamLayout &&
+    (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
   const useUniversalWindowedSizing = windowed || isPublicLayout;
@@ -5254,12 +5254,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return orderedStreams;
     }
     return orderedStreams.filter(stream => stream.streamId !== desktopStream.streamId);
-  }, [
-    desktopStream?.streamId,
-    isPublicLayout,
-    orderedStreams,
-    shouldUseDesktopSplitLayout,
-  ]);
+  }, [desktopStream?.streamId, isPublicLayout, orderedStreams, shouldUseDesktopSplitLayout]);
 
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -5404,8 +5399,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
+  const closePublicStreamPaneButton = (
+    <button
+      type="button"
+      onClick={event => {
+        event.stopPropagation();
+        setIsSplitStreamPaneCollapsed(true);
+        closeLiveStreamWithTracking();
+      }}
+      onMouseDown={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()}
+      className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+      style={{ zIndex: 999 }}
+      aria-label={t('dialogs.closeDialog')}
+    >
+      <X className="h-4 w-4" />
+    </button>
+  );
+
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
+      {closePublicStreamPaneButton}
       {isTerminalVisibleInPublicPane ? (
         <TerminalMirroringDialog
           isOpen={true}
@@ -5643,7 +5657,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <TerminalMirroringDialog
       isOpen={true}
       isPublicLayout={isSplitLayoutEnabled}
-      targetSessionId={resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)}
+      targetSessionId={resolveStreamSessionId(
+        sessionIdForStreams,
+        sessionForTimeline.id,
+        sessionId
+      )}
       agentId={agentId ?? null}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}

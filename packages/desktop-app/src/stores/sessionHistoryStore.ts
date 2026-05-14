@@ -299,9 +299,9 @@ const buildRecentConversationRequestKey = (
   return JSON.stringify({
     limit,
     offset: offset ?? 0,
-    agentId: isRemote ? null : (agentId ?? null),
+    agentId: agentId ?? null,
     showHiddenChats,
-    workspaceId: isRemote ? null : (workspaceId ?? null),
+    workspaceId: workspaceId ?? null,
   });
 };
 

@@ -2,10 +2,22 @@ import { APP_DOMAIN } from '../config/mobileRuntimeConfig';
 
 const WEB_BACK_HOSTS = (() => {
   const domain = APP_DOMAIN;
+  const hosts = new Set([
+    'aglit.ai',
+    'www.aglit.ai',
+    'app.aglit.ai',
+    'localhost',
+    'app.localhost',
+    '127.0.0.1',
+  ]);
   if (domain.includes('localhost')) {
-    return new Set([domain, 'localhost']);
+    hosts.add(domain);
+    return hosts;
   }
-  return new Set([domain, `www.${domain}`, `app.${domain}`]);
+  hosts.add(domain);
+  hosts.add(`www.${domain}`);
+  hosts.add(`app.${domain}`);
+  return hosts;
 })();
 
 export function shouldInterceptWebBackNavigation(url: string): boolean {

@@ -21,6 +21,11 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
+import {
+  buildActiveSessionStateMap,
+  serializeRecentConversationSummaries,
+} from '../services/chat/recent-conversation-summary';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
@@ -902,6 +907,7 @@ const createSurfaceApiRouter = (): Router => {
   });
   router.get('/chats', async (req, res) => {
     const agentId = getFirstQueryValue(req.query.agentId) ?? undefined;
+    const includeHidden = getFirstQueryValue(req.query.includeHidden) === 'true';
     const result = await container.resolve(ChatHistoryService).getRecentConversations({
       ...(agentId ? { agentId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),
@@ -910,10 +916,13 @@ const createSurfaceApiRouter = (): Router => {
       sortOrder: 'desc',
       includeMessages: false,
       includeToolExecutions: false,
+      includeHidden,
     });
+    const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+    const summaries = serializeRecentConversationSummaries(result.conversations, activeSessionMap);
     return res.json({
       success: true,
-      conversations: result.conversations,
+      summaries,
       totalCount: result.totalCount,
       lastScanTime: result.lastScanTime,
       hasMore: result.hasMore,

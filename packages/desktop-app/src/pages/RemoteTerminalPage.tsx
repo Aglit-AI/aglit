@@ -19,7 +19,6 @@ import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   detectMobileEmbed,
-  handleRemoteSurfaceBackNavigation,
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
@@ -467,7 +466,6 @@ export function RemoteTerminalPage() {
         title="Preparing secure remote session..."
         message="Restoring mobile signing keys before the terminal starts."
         busy
-        showBack={isMobileEmbed}
       />
     );
   }
@@ -518,7 +516,7 @@ export function RemoteTerminalPage() {
         inline
         showControls={false}
         showWrapper={false}
-        onBack={isMobileEmbed ? handleRemoteSurfaceBackNavigation : undefined}
+        onBack={undefined}
         transparentHeader={isMobileEmbed}
         showKeyboardPanel
         keyboardPanelPlacement="footer"

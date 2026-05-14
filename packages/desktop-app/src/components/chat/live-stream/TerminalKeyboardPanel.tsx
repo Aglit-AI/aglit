@@ -1,9 +1,10 @@
 import { useTypedTranslation } from '@/i18n';
 
 import {
+  CSSProperties,
   FormEvent,
   KeyboardEvent,
-  MouseEvent,
+  SyntheticEvent,
   useCallback,
   useMemo,
   useRef,
@@ -14,8 +15,8 @@ import { Keyboard } from 'lucide-react';
 
 import {
   TERMINAL_FUNCTION_KEYS,
-  isMobileLikeClient,
   isMacClient,
+  isMobileLikeClient,
   terminalFunctionKeySequence,
   terminalModifierKeyRows,
   toTerminalControlChar,
@@ -37,6 +38,38 @@ const QUICK_ACTIONS = [
   { id: 'down', label: '↓', secondaryLabel: 'Next', input: '\u001b[B' },
 ];
 
+const MOBILE_QUICK_ACTION_STYLE = {
+  WebkitTouchCallout: 'none',
+  WebkitUserSelect: 'none',
+  touchAction: 'manipulation',
+  userSelect: 'none',
+} as CSSProperties;
+
+const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
+
+const updateRemoteTerminalDebug = (patch: Record<string, unknown>): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const current = ((window as any)[REMOTE_TERMINAL_DEBUG_KEY] ?? {}) as Record<string, unknown>;
+  const next = {
+    ...current,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  (window as any)[REMOTE_TERMINAL_DEBUG_KEY] = next;
+  try {
+    (window as any).ReactNativeWebView?.postMessage?.(
+      JSON.stringify({
+        type: 'remoteTerminalDebug',
+        remoteTerminalDebug: next,
+      })
+    );
+  } catch {
+    // Best-effort mobile diagnostics only.
+  }
+};
+
 export function TerminalKeyboardPanel({
   onSendInput,
   quickActions = false,
@@ -49,6 +82,8 @@ export function TerminalKeyboardPanel({
   const [typeInput, setTypeInput] = useState('');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const lastQuickActionRef = useRef<{ id: string; at: number } | null>(null);
 
   const handleTerminalPanelKey = useCallback(
     (key: string) => {
@@ -141,18 +176,43 @@ export function TerminalKeyboardPanel({
     [onSendInput]
   );
 
-  const handleMobileInputSubmit = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      mobileInputRef.current?.focus();
-    },
-    []
-  );
+  const handleMobileInputSubmit = useCallback((event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    mobileInputRef.current?.focus();
+  }, []);
 
   const dispatchQuickAction = useCallback(
-    (input: string, event?: MouseEvent<HTMLButtonElement>) => {
+    (
+      action: (typeof QUICK_ACTIONS)[number],
+      event?: SyntheticEvent<HTMLElement>,
+      source: string = 'direct'
+    ) => {
       event?.preventDefault();
-      onSendInput(input);
+      const now = Date.now();
+      const lastQuickAction = lastQuickActionRef.current;
+      if (mobileLayout && lastQuickAction?.id === action.id && now - lastQuickAction.at < 350) {
+        updateRemoteTerminalDebug({
+          lastQuickActionDuplicate: {
+            id: action.id,
+            source,
+            at: now,
+          },
+        });
+        return;
+      }
+      lastQuickActionRef.current = { id: action.id, at: now };
+      updateRemoteTerminalDebug({
+        lastQuickAction: {
+          id: action.id,
+          label: `${action.label} ${action.secondaryLabel}`,
+          inputLength: action.input.length,
+          inputCharCodes: Array.from(action.input).map(char => char.charCodeAt(0)),
+          mobileLayout,
+          source,
+          at: now,
+        },
+      });
+      onSendInput(action.input);
       if (mobileLayout) {
         if (!showMobileInputBridge && document.activeElement instanceof HTMLElement) {
           document.activeElement.blur();
@@ -165,10 +225,38 @@ export function TerminalKeyboardPanel({
     [mobileLayout, onSendInput, showMobileInputBridge]
   );
 
+  const handleMobileQuickActionCapture = useCallback(
+    (event: SyntheticEvent<HTMLElement>, source: string) => {
+      if (!mobileLayout) {
+        return;
+      }
+      const rawTarget = event.target;
+      const target = rawTarget instanceof Element ? rawTarget : null;
+      const actionElement = target?.closest('[data-terminal-action-id]');
+      if (!(actionElement instanceof HTMLElement)) {
+        return;
+      }
+      if (!event.currentTarget.contains(actionElement)) {
+        return;
+      }
+      const actionId = actionElement.getAttribute('data-terminal-action-id');
+      const action = QUICK_ACTIONS.find(item => item.id === actionId);
+      if (!action) {
+        return;
+      }
+      suppressNextClickRef.current = true;
+      dispatchQuickAction(action, event, source);
+    },
+    [dispatchQuickAction, mobileLayout]
+  );
+
   return (
     <div className="relative flex items-center gap-2">
       {quickActions ? (
         <div
+          onPointerDownCapture={event => handleMobileQuickActionCapture(event, 'pointerdown')}
+          onTouchEndCapture={event => handleMobileQuickActionCapture(event, 'touchend')}
+          onClickCapture={event => handleMobileQuickActionCapture(event, 'click-capture')}
           className={
             mobileLayout
               ? 'flex w-full flex-wrap items-center gap-2 pb-1'
@@ -179,10 +267,26 @@ export function TerminalKeyboardPanel({
             <button
               key={action.id}
               type="button"
-              onClick={event => dispatchQuickAction(action.input, event)}
+              data-terminal-action-id={action.id}
+              onClick={event => {
+                if (suppressNextClickRef.current) {
+                  suppressNextClickRef.current = false;
+                  event.preventDefault();
+                  return;
+                }
+                dispatchQuickAction(action, event, 'click');
+              }}
+              onPointerDown={event => {
+                if (!mobileLayout) {
+                  return;
+                }
+                suppressNextClickRef.current = true;
+                dispatchQuickAction(action, event, 'pointerdown-button');
+              }}
               onMouseDown={event => {
                 event.preventDefault();
               }}
+              style={mobileLayout ? MOBILE_QUICK_ACTION_STYLE : undefined}
               className={
                 mobileLayout
                   ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'

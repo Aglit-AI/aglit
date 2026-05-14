@@ -68,11 +68,22 @@ const updateRemoteTerminalDebug = (patch: Record<string, unknown>): void => {
     return;
   }
   const current = ((window as any)[REMOTE_TERMINAL_DEBUG_KEY] ?? {}) as Record<string, unknown>;
-  (window as any)[REMOTE_TERMINAL_DEBUG_KEY] = {
+  const next = {
     ...current,
     ...patch,
     updatedAt: Date.now(),
   };
+  (window as any)[REMOTE_TERMINAL_DEBUG_KEY] = next;
+  try {
+    (window as any).ReactNativeWebView?.postMessage?.(
+      JSON.stringify({
+        type: 'remoteTerminalDebug',
+        remoteTerminalDebug: next,
+      })
+    );
+  } catch {
+    // Best-effort mobile diagnostics only.
+  }
 };
 
 const logRemoteTerminalDebug = (message: string, patch: Record<string, unknown> = {}): void => {
@@ -600,7 +611,28 @@ export function useTerminalStream({
 
   const sendInput = useCallback(
     (data: string) => {
+      const attempt = {
+        hasData: Boolean(data),
+        inputLength: data.length,
+        inputCharCodes: Array.from(data).map(char => char.charCodeAt(0)),
+        terminalSessionId: resolvedTerminalSessionId,
+        sessionId: sessionId?.trim() || null,
+        at: Date.now(),
+      };
+      if (isRemoteTerminalSurface) {
+        updateRemoteTerminalDebug({
+          lastInputAttempt: attempt,
+        });
+      }
       if (!data || !resolvedTerminalSessionId) {
+        if (isRemoteTerminalSurface) {
+          updateRemoteTerminalDebug({
+            lastInputDropped: {
+              ...attempt,
+              reason: !data ? 'empty_input' : 'missing_terminal_session_id',
+            },
+          });
+        }
         return;
       }
 
@@ -612,11 +644,26 @@ export function useTerminalStream({
             ...(sessionId?.trim() ? { sessionId: sessionId.trim() } : {}),
           },
         })
+        .then(() => {
+          if (isRemoteTerminalSurface) {
+            updateRemoteTerminalDebug({
+              lastInputSent: attempt,
+            });
+          }
+        })
         .catch((error: unknown) => {
+          if (isRemoteTerminalSurface) {
+            updateRemoteTerminalDebug({
+              lastInputError: {
+                ...attempt,
+                message: error instanceof Error ? error.message : String(error),
+              },
+            });
+          }
           console.warn('[TerminalStream] Failed to send terminal input:', error);
         });
     },
-    [resolvedTerminalSessionId, sessionId]
+    [isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId]
   );
 
   const resize = useCallback(

@@ -63,6 +63,7 @@ export const useWebRtcLiveStreamViewer = ({
   streamId,
   streamType,
   webRtcConnectTimeoutRef,
+  webRtcClientActive,
   webRtcConnectedRef,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
@@ -109,10 +110,12 @@ export const useWebRtcLiveStreamViewer = ({
         ? (current.viewerSteps as unknown[]).slice(-19)
         : [];
       const viewerSteps = [...previousSteps, nextEntry];
-      (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+      const nextDebugState = {
         ...current,
         viewerSteps,
       };
+      (window as any).__aglitRemoteDesktopWebRtcDebugState = nextDebugState;
+      (window as any).__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ = nextDebugState;
       const nodeId = 'aglit-remote-desktop-viewer-steps';
       let node = document.getElementById(nodeId) as HTMLScriptElement | null;
       if (!node) {
@@ -420,6 +423,7 @@ export const useWebRtcLiveStreamViewer = ({
 
   const startWebRtcViewer = useCallback(async () => {
     if (
+      !webRtcClientActive ||
       !shouldUseDedicatedWebRtc ||
       fallbackToFrames ||
       !sessionId ||
@@ -431,6 +435,7 @@ export const useWebRtcLiveStreamViewer = ({
         {
           shouldUseDedicatedWebRtc,
           fallbackToFrames,
+          webRtcClientActive,
           sessionId,
           streamId,
           webRtcRemoteCryptoReady,
@@ -1209,6 +1214,7 @@ export const useWebRtcLiveStreamViewer = ({
     streamId,
     streamType,
     webRtcConnectTimeoutRef,
+    webRtcClientActive,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
@@ -1277,6 +1283,11 @@ export const useWebRtcLiveStreamViewer = ({
       setRestartNonce(version => version + 1);
       return;
     }
+    if (!webRtcClientActive) {
+      setWebRtcBootstrapping(false);
+      stopWebRtcViewer({ reason: 'viewer-inactive' });
+      return;
+    }
     if (!shouldUseDedicatedWebRtc || fallbackToFrames) {
       stopWebRtcViewer({
         reason: !shouldUseDedicatedWebRtc ? 'viewer-disabled' : 'frame-fallback-enabled',
@@ -1328,6 +1339,7 @@ export const useWebRtcLiveStreamViewer = ({
     };
   }, [
     fallbackToFrames,
+    webRtcClientActive,
     browserInteractionWindowId,
     browserTabId,
     desktopDisplayId,
@@ -1354,7 +1366,12 @@ export const useWebRtcLiveStreamViewer = ({
     if (typeof window === 'undefined') {
       return;
     }
-    if (!shouldUseDedicatedWebRtc || !webRtcStateKey || !webRtcRemoteCryptoReady) {
+    if (
+      !webRtcClientActive ||
+      !shouldUseDedicatedWebRtc ||
+      !webRtcStateKey ||
+      !webRtcRemoteCryptoReady
+    ) {
       return;
     }
     if (preferStableFrameFallback) {
@@ -1383,10 +1400,59 @@ export const useWebRtcLiveStreamViewer = ({
     fallbackToFrames,
     preferStableFrameFallback,
     shouldUseDedicatedWebRtc,
+    webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcRemoteCryptoReady,
     webRtcRestartTimerRef,
+    webRtcStartingRef,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
+  ]);
+
+  useEffect(() => {
+    if (
+      !webRtcClientActive ||
+      !shouldUseDedicatedWebRtc ||
+      !webRtcStateKey ||
+      !webRtcRemoteCryptoReady
+    ) {
+      return;
+    }
+    if (preferStableFrameFallback) {
+      return;
+    }
+
+    if (fallbackToFrames || webRtcUnavailableMessage) {
+      requestWebRtcRetryForStream(webRtcStateKey);
+      return;
+    }
+
+    if (
+      !webRtcConnectedRef.current &&
+      !webRtcStartingRef.current &&
+      !webRtcPeerRef.current &&
+      !webRtcSessionIdRef.current &&
+      webRtcStartTimerRef.current == null &&
+      webRtcRestartTimerRef.current == null &&
+      webRtcConnectTimeoutRef.current == null
+    ) {
+      viewerStartAttemptKeyRef.current = null;
+      setRestartNonce(version => version + 1);
+    }
+  }, [
+    fallbackToFrames,
+    preferStableFrameFallback,
+    setRestartNonce,
+    shouldUseDedicatedWebRtc,
+    webRtcClientActive,
+    webRtcConnectTimeoutRef,
+    webRtcConnectedRef,
+    webRtcPeerRef,
+    webRtcRemoteCryptoReady,
+    webRtcRestartTimerRef,
+    webRtcSessionIdRef,
+    webRtcStartTimerRef,
     webRtcStartingRef,
     webRtcStateKey,
     webRtcUnavailableMessage,

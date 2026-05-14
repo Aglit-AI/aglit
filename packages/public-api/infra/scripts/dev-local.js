@@ -327,8 +327,16 @@ function getStaticContentType(filePath) {
 
 function tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname) {
   const filePath = getLocalRemoteAccessStaticFilePath(requestPathname);
-  if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+  if (!filePath) {
     return false;
+  }
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=UTF-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(`Remote access asset not found: ${requestPathname}`);
+    return true;
   }
   const contentType = getStaticContentType(filePath);
   const size = fs.statSync(filePath).size;

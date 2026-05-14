@@ -590,12 +590,21 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       const activeRequest = activeRequestRef.current;
       const activePeer = peerRef.current;
+      const sameRequestHasRecentActivity =
+        lastHostEventSessionIdRef.current === request.webrtcSessionId &&
+        lastHostEventAtRef.current > 0 &&
+        Date.now() - lastHostEventAtRef.current < 2500;
+      const sameRequestTransportConnected =
+        activePeer &&
+        ['connected', 'completed'].includes(activePeer.iceConnectionState) &&
+        ['connected'].includes(activePeer.connectionState);
       const sameRequestStillActive =
         lastHandledRequestRef.current === request.webrtcSessionId &&
         activeRequest?.webrtcSessionId === request.webrtcSessionId &&
         activePeer != null &&
         !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
-        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState);
+        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState) &&
+        (sameRequestTransportConnected || sameRequestHasRecentActivity);
       if (sameRequestStillActive) {
         return true;
       }
@@ -1479,15 +1488,14 @@ export function RemoteDesktopWebRtcHostProvider({
               continue;
             }
             console.warn(
-              '[RemoteDesktopWebRtcHost] Skipping stale previously seen pending WebRTC session',
+              '[RemoteDesktopWebRtcHost] Retrying stale previously seen pending WebRTC session',
               {
                 sessionId: sessionKey,
                 chatSessionId: sessionRecord?.chatSessionId,
                 streamId: sessionRecord?.streamId,
               }
             );
-            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
-            continue;
+            seenPendingSessionIdsRef.current.delete(sessionKey);
           }
           const request: RemoteDesktopWebRtcRequest = {
             streamId: String(sessionRecord?.streamId ?? ''),

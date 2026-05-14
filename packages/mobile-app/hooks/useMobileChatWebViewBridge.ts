@@ -294,6 +294,7 @@ true;
         console.log('[webViewDocumentState]', {
           hasMainDebug: parsed.hasMainDebug,
           mainDebug: parsed.mainDebug,
+          remoteTerminalDebug: parsed.remoteTerminalDebug,
           remoteComputerDebug: parsed.remoteComputerDebug,
           remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug,
           sourceMarker:
@@ -303,6 +304,11 @@ true;
           title: parsed.title,
           text: parsed.text,
         });
+        return;
+      }
+
+      if (parsed.type === 'remoteTerminalDebug') {
+        console.log('[remoteTerminalDebug]', parsed.remoteTerminalDebug);
         return;
       }
 

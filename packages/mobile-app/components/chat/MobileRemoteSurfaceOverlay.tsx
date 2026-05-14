@@ -69,13 +69,17 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     const orientationLockModule = OrientationLockModule;
     if (
       !orientationLockModule ||
-      typeof orientationLockModule.unlockAll !== 'function'
+      typeof orientationLockModule.unlockAll !== 'function' ||
+      typeof orientationLockModule.lockLandscape !== 'function'
     ) {
       return;
     }
-    // Keep the native iOS window in its normal orientation. Desktop landscape is
-    // enforced inside the remote desktop page; rotating the WKWebView/native
-    // scene causes iOS to stop painting the WebView after surface switches.
+    if (activeRemoteSurface?.surface === 'computer') {
+      void orientationLockModule.lockLandscape().catch(() => {});
+      return () => {
+        void orientationLockModule.unlockAll().catch(() => {});
+      };
+    }
     void orientationLockModule.unlockAll().catch(() => {});
   }, [activeRemoteSurface?.surface]);
 
@@ -115,12 +119,7 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
       );
       return [...sameDeviceEntries, nextEntry].slice(-4);
     });
-  }, [
-    activeRemoteSurface,
-    remoteSurfaceBridgeScript,
-    remoteSurfaceSource,
-    remoteSurfaceTargetKey,
-  ]);
+  }, [activeRemoteSurface, remoteSurfaceBridgeScript, remoteSurfaceSource, remoteSurfaceTargetKey]);
 
   useEffect(() => {
     if (remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) {
@@ -151,8 +150,15 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     try {
       const rawData = event?.nativeEvent?.data;
       const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : null;
+      if (parsed?.type === 'remoteTerminalDebug') {
+        console.log('[remoteSurfaceTerminalDebug]', parsed.remoteTerminalDebug);
+        return;
+      }
       if (parsed?.type === 'webViewDocumentState') {
         const text = typeof parsed.text === 'string' ? parsed.text : '';
+        if (entry.target.surface === 'terminal' && parsed.remoteTerminalDebug) {
+          console.log('[remoteSurfaceTerminalDebug]', parsed.remoteTerminalDebug);
+        }
         if (entry.target.surface === 'terminal') {
           const hasTerminalUi = text.trim().length > 0 && !/Launching terminal/i.test(text);
           if (hasTerminalUi) {
@@ -164,16 +170,16 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
               ? parsed.remoteComputerDebug
               : null;
           const hydratedFrameCount =
-            remoteComputerDebug &&
-            typeof remoteComputerDebug.hydratedFrameCount === 'number'
+            remoteComputerDebug && typeof remoteComputerDebug.hydratedFrameCount === 'number'
               ? remoteComputerDebug.hydratedFrameCount
               : 0;
           const hasDesktopControls = /TOUCH|SEARCH|PASSWORD|KEYBOARD|Live stream unavailable/i.test(
             text
           );
-          const hasDesktopStatus = /desktop page is ready|connecting desktop stream|waiting for desktop frames/i.test(
-            text
-          );
+          const hasDesktopStatus =
+            /desktop page is ready|connecting desktop stream|waiting for desktop frames/i.test(
+              text
+            );
           if (hydratedFrameCount > 0 || hasDesktopControls || hasDesktopStatus) {
             markEntryReady(entry.key);
           }
@@ -207,6 +213,23 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     Boolean(remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) ||
     remoteSurfaceReady;
   const shouldShowVisibleOverlay = Boolean(activeRemoteSurface);
+  const isActiveComputerSurface = activeRemoteSurface?.surface === 'computer';
+  const shouldForceLandscapePresentation =
+    isActiveComputerSurface && chatViewportWidth < windowHeight;
+  const remoteSurfaceContentStyle = shouldForceLandscapePresentation
+    ? {
+        position: 'absolute' as const,
+        width: windowHeight,
+        height: chatViewportWidth,
+        left: (chatViewportWidth - windowHeight) / 2,
+        top: (windowHeight - chatViewportWidth) / 2,
+        transform: [{ rotate: '90deg' }],
+      }
+    : {
+        width: chatViewportWidth,
+        height: isActiveComputerSurface ? windowHeight : chatViewportHeight,
+      };
+  const shouldShowNativeBackButton = shouldShowVisibleOverlay && !isActiveComputerSurface;
   const overlayContainerStyle = shouldShowVisibleOverlay
     ? [
         styles.chatOverlay,
@@ -227,22 +250,12 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
       ];
 
   const overlay = (
-    <View
-      style={overlayContainerStyle}
-      pointerEvents={shouldShowVisibleOverlay ? 'auto' : 'none'}
-    >
-      <View
-        style={[
-          styles.chatContent,
-          {
-            width: chatViewportWidth,
-            height: chatViewportHeight,
-          },
-        ]}
-      >
+    <View style={overlayContainerStyle} pointerEvents={shouldShowVisibleOverlay ? 'auto' : 'none'}>
+      <View style={[styles.chatContent, remoteSurfaceContentStyle]}>
         {shouldMountWebView
           ? entriesToRender.map(entry => {
               const isActiveEntry = entry.key === remoteSurfaceTargetKey;
+              const usesEmbeddedBackChrome = entry.target.surface === 'computer';
               const isEntryReady =
                 Boolean(readyByTargetKey[entry.key]) || (isActiveEntry && remoteSurfaceReady);
               return (
@@ -261,7 +274,7 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
                       right: 0,
                       bottom: 0,
                       left: 0,
-                      opacity: isActiveEntry && isEntryReady ? 1 : 0,
+                      opacity: isActiveEntry && (isEntryReady || usesEmbeddedBackChrome) ? 1 : 0,
                       zIndex: isActiveEntry ? 2 : 1,
                     },
                   ]}
@@ -382,9 +395,11 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
               );
             })
           : null}
-        {shouldShowVisibleOverlay && !isActiveTargetReady ? (
+        {shouldShowVisibleOverlay &&
+        !isActiveTargetReady &&
+        activeRemoteSurface?.surface !== 'computer' ? (
           <View
-            pointerEvents="auto"
+            pointerEvents="none"
             style={{
               position: 'absolute',
               top: 0,
@@ -394,24 +409,26 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
               zIndex: 20,
               backgroundColor: '#020617',
             }}
+          />
+        ) : null}
+        {shouldShowNativeBackButton ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to app"
+            hitSlop={12}
+            onPress={onCloseRemoteSurface}
+            style={[
+              styles.remoteOverlayBackButton,
+              {
+                position: 'absolute',
+                top: Platform.OS === 'ios' ? 54 : 20,
+                left: 18,
+                zIndex: 50,
+              },
+            ]}
           >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              onPress={onCloseRemoteSurface}
-              style={[
-                styles.remoteOverlayBackButton,
-                {
-                  position: 'absolute',
-                  top: Platform.OS === 'ios' ? 54 : 20,
-                  left: 18,
-                  zIndex: 30,
-                },
-              ]}
-            >
-              <Text style={{ color: '#f8fafc', fontSize: 28, fontWeight: '800' }}>‹</Text>
-            </Pressable>
-          </View>
+            <Text style={{ color: '#f8fafc', fontSize: 28, fontWeight: '800' }}>‹</Text>
+          </Pressable>
         ) : null}
       </View>
     </View>

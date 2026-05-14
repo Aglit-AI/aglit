@@ -1,11 +1,4 @@
-export type TerminalShellKind =
-  | 'bash'
-  | 'zsh'
-  | 'fish'
-  | 'powershell'
-  | 'cmd'
-  | 'sh'
-  | 'unknown';
+export type TerminalShellKind = 'bash' | 'zsh' | 'fish' | 'powershell' | 'cmd' | 'sh' | 'unknown';
 
 export interface ShellBootstrapFile {
   relativePath: string;
@@ -189,7 +182,8 @@ function buildZshBootstrapRc(): string {
     '  _aglit_find_history_suggestion "$prefix"',
     '  AGLIT_AUTOSUGGEST_SUFFIX="$REPLY"',
     '  if [[ -n "$AGLIT_AUTOSUGGEST_SUFFIX" ]]; then',
-    '    POSTDISPLAY="%F{8}${AGLIT_AUTOSUGGEST_SUFFIX}%f"',
+    '    # POSTDISPLAY is literal ZLE text; prompt escapes render as visible characters.',
+    '    POSTDISPLAY="${AGLIT_AUTOSUGGEST_SUFFIX}"',
     '  else',
     '    POSTDISPLAY=""',
     '  fi',

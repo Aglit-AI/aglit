@@ -658,11 +658,7 @@ export function useLiveStreamUI({
     const globalStreamMatch = !localSessionId
       ? (liveStreams.find(stream => stream.streamId === activeStreamId) ?? null)
       : null;
-    const selectedStream =
-      streamFromStore ??
-      streamFromList ??
-      globalStreamMatch ??
-      null;
+    const selectedStream = streamFromStore ?? streamFromList ?? globalStreamMatch ?? null;
     if (!selectedStream) {
       return null;
     }
@@ -778,7 +774,6 @@ export function useLiveStreamUI({
     if (
       streamMatchesSelectionSession(desktopStream) &&
       isDesktopStream(desktopStream) &&
-      isStreamRunning(desktopStream) &&
       getVisualFrames(desktopStream).length > 0
     ) {
       lastPublicPaneStreamRef.current = desktopStream;
@@ -1481,7 +1476,7 @@ export function useLiveStreamUI({
       }
       const desktopStreamId = desktopStream?.streamId ?? null;
       const desktopStreamIsReady = Boolean(
-        desktopStream && isStreamRunning(desktopStream) && getVisualFrames(desktopStream).length > 0
+        desktopStream && getVisualFrames(desktopStream).length > 0
       );
       const desktopStreamIsShowing = Boolean(
         desktopStreamId &&
@@ -1518,11 +1513,7 @@ export function useLiveStreamUI({
       setDesktopStreamPinned(!isAutomaticOpen);
 
       if (isPublicLayout) {
-        if (
-          desktopStream?.streamId &&
-          isStreamRunning(desktopStream) &&
-          getVisualFrames(desktopStream).length > 0
-        ) {
+        if (desktopStream?.streamId && getVisualFrames(desktopStream).length > 0) {
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,
@@ -1681,7 +1672,7 @@ export function useLiveStreamUI({
       desktopStream &&
       desktopStream.sessionId === targetSessionId &&
       isDesktopStream(desktopStream) &&
-      isStreamRunning(desktopStream)
+      (isStreamRunning(desktopStream) || getVisualFrames(desktopStream).length > 0)
     );
     const hasPendingCurrentDesktopPane = Boolean(
       pendingPublicPaneStream &&

@@ -1461,62 +1461,62 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             }
           }
         } else if (!signingReady || !encryptionReady) {
+          const injectedRemoteUserEmail =
+            typeof window !== 'undefined'
+              ? readTrimmedString((window as any).__AGLIT_REMOTE_USER_EMAIL__)?.toLowerCase()
+              : null;
           const authenticatedEmail =
             bootstrap.authenticatedEmail ??
             (typeof payload?.authenticatedEmail === 'string'
               ? payload.authenticatedEmail.trim().toLowerCase()
-              : null);
-          void (async () => {
-            try {
-              const signingKeyPair = signingReady
-                ? null
-                : await generateKeyPair().catch(error => {
-                    console.warn(
-                      '[RemoteSurface] Failed to generate background signing keypair:',
-                      error
-                    );
-                    return null;
-                  });
-              const encryptionKeyPair = encryptionReady
-                ? null
-                : await generateEncryptionKeyPair().catch(error => {
-                    console.warn(
-                      '[RemoteSurface] Failed to generate background encryption keypair:',
-                      error
-                    );
-                    return null;
-                  });
-
-              if (signingKeyPair && authenticatedEmail) {
-                await storeKeyPair(
-                  authenticatedEmail,
-                  signingKeyPair.privateKey,
-                  signingKeyPair.publicKeyBase64,
-                  signingKeyPair.algorithm
-                ).catch(error =>
-                  console.warn('[RemoteSurface] Failed to store background signing keypair:', error)
-                );
-              }
-
-              if (encryptionKeyPair && authenticatedEmail && bootstrap.serverEncryptionPublicKey) {
-                await storeEncryptionKeyPair(
-                  authenticatedEmail,
-                  encryptionKeyPair.privateKey,
-                  encryptionKeyPair.publicKeyBase64,
-                  {
-                    serverPublicKeyBase64: bootstrap.serverEncryptionPublicKey,
-                  }
-                ).catch(error =>
+              : null) ??
+            injectedRemoteUserEmail;
+          try {
+            const signingKeyPair = signingReady
+              ? null
+              : await generateKeyPair().catch(error => {
                   console.warn(
-                    '[RemoteSurface] Failed to store background encryption keypair:',
+                    '[RemoteSurface] Failed to generate signing key repair pair:',
                     error
-                  )
-                );
-              }
-            } catch (backgroundError) {
-              console.warn('[RemoteSurface] Background key repair failed:', backgroundError);
+                  );
+                  return null;
+                });
+            const encryptionKeyPair = encryptionReady
+              ? null
+              : await generateEncryptionKeyPair().catch(error => {
+                  console.warn(
+                    '[RemoteSurface] Failed to generate encryption key repair pair:',
+                    error
+                  );
+                  return null;
+                });
+
+            if (signingKeyPair && authenticatedEmail) {
+              await storeKeyPair(
+                authenticatedEmail,
+                signingKeyPair.privateKey,
+                signingKeyPair.publicKeyBase64,
+                signingKeyPair.algorithm
+              ).catch(error =>
+                console.warn('[RemoteSurface] Failed to store repaired signing keypair:', error)
+              );
             }
-          })();
+
+            if (encryptionKeyPair && authenticatedEmail && bootstrap.serverEncryptionPublicKey) {
+              await storeEncryptionKeyPair(
+                authenticatedEmail,
+                encryptionKeyPair.privateKey,
+                encryptionKeyPair.publicKeyBase64,
+                {
+                  serverPublicKeyBase64: bootstrap.serverEncryptionPublicKey,
+                }
+              ).catch(error =>
+                console.warn('[RemoteSurface] Failed to store repaired encryption keypair:', error)
+              );
+            }
+          } catch (repairError) {
+            console.warn('[RemoteSurface] Key repair failed:', repairError);
+          }
         }
 
         const finalRemoteSessionId = bootstrap.sessionId ?? getRemoteSessionId();

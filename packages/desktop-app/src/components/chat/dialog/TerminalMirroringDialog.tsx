@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
+import { X } from 'lucide-react';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { AnchoredDialog } from '../../AnchoredDialog';
@@ -189,6 +190,19 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             useUniversalWindowedSizing && !isPublicLayout ? 'rounded-none border-0 shadow-none' : ''
           }`}
         >
+          <button
+            type="button"
+            onClick={event => {
+              event.stopPropagation();
+              handleClose();
+            }}
+            onMouseDown={event => event.stopPropagation()}
+            onPointerDown={event => event.stopPropagation()}
+            className="absolute right-3 top-3 z-50 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-slate-950/72 text-slate-200 shadow-lg backdrop-blur transition hover:border-white/25 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
+            aria-label={t('dialogs.closeDialog')}
+          >
+            <X className="h-4 w-4" />
+          </button>
           <div className="h-full min-h-0">
             <InteractiveTerminal
               key={`remote-terminal-${terminalLaunchKey}`}

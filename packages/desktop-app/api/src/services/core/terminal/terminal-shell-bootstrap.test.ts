@@ -34,6 +34,9 @@ describe('terminal-shell-bootstrap', () => {
     expect(zshrc?.content).toContain('_aglit_accept_autosuggest');
     expect(zshrc?.content).toContain('bindkey "^I" _aglit_expand_or_complete');
     expect(zshrc?.content).toContain('zsh-autosuggestions');
+    expect(zshrc?.content).toContain('POSTDISPLAY="${AGLIT_AUTOSUGGEST_SUFFIX}"');
+    expect(zshrc?.content).not.toContain('%F{8}');
+    expect(zshrc?.content).not.toContain('%f');
   });
 
   it('builds bash bootstrap rc with ble.sh sourcing and readline tuning', () => {
@@ -42,7 +45,7 @@ describe('terminal-shell-bootstrap', () => {
     expect(files[0]?.relativePath).toBe('bashrc');
     expect(files[0]?.content).toContain('source ~/.bashrc');
     expect(files[0]?.content).toContain('ble.sh');
-    expect(files[0]?.content).toContain("completion-ignore-case");
+    expect(files[0]?.content).toContain('completion-ignore-case');
   });
 
   it('builds fish config that enables autosuggestions', () => {

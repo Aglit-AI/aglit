@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { WELL_KNOWN_APP_IDS, deriveStreamTitle, type ToolAnnotation } from '@aglit-ai/types';
+import { type ToolAnnotation, WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
@@ -218,6 +218,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         : deriveStreamTitle(appName, windowName, tabName),
     [appName, streamType, tabName, transparentHeader, windowName]
   );
+  const normalizedStreamStatus = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  const isDeadStreamStatus =
+    normalizedStreamStatus === 'ended' ||
+    normalizedStreamStatus === 'stopped' ||
+    normalizedStreamStatus === 'completed' ||
+    normalizedStreamStatus === 'error';
   const shouldUseDedicatedWebRtc = shouldUseDedicatedWebRtcVisualStream({
     appId,
     variant,
@@ -228,6 +234,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     windowId,
     latestActivityTimestamp: currentFrame?.timestamp ?? event.updatedAt ?? event.timestamp ?? null,
   });
+  const shouldAttachDedicatedWebRtc = shouldUseDedicatedWebRtc && !isDeadStreamStatus;
   const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
     () =>
       resolveBrowserStreamTarget({
@@ -260,12 +267,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
   );
 
-  const canToggleFramesVisible =
-    !isPreview && typeof onChangeStartFrame === 'function';
+  const canToggleFramesVisible = !isPreview && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
   const allowScopedRemoteDesktopFrameFallback =
     isScopedRemoteChat() &&
-    shouldUseDedicatedWebRtc &&
+    shouldAttachDedicatedWebRtc &&
     streamType === 'desktop' &&
     Boolean(sessionId) &&
     Boolean(streamId);
@@ -285,16 +291,20 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       streamType,
       status,
       shouldUseDedicatedWebRtc,
+      shouldAttachDedicatedWebRtc,
+      isDeadStreamStatus,
       allowScopedRemoteDesktopFrameFallback,
       allowFrameFallback,
       visualFrameCount: visualFrames.length,
       auditFrameCount: auditFrames.length,
       actionAnnotationCount: frameToActionMap.size,
     };
-    (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+    const nextDebugState = {
       ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
       window: debugState,
     };
+    (window as any).__aglitRemoteDesktopWebRtcDebugState = nextDebugState;
+    (window as any).__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ = nextDebugState;
     const nodeId = 'aglit-remote-desktop-viewer-debug';
     let node = document.getElementById(nodeId) as HTMLScriptElement | null;
     if (!node) {
@@ -309,7 +319,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     allowFrameFallback,
     allowScopedRemoteDesktopFrameFallback,
     appId,
+    isDeadStreamStatus,
     sessionId,
+    shouldAttachDedicatedWebRtc,
     shouldUseDedicatedWebRtc,
     status,
     streamId,
@@ -328,6 +340,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     webRtcBootstrapping,
+    webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnected,
     webRtcConnectedRef,
@@ -437,10 +450,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcConnected,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
-    shouldUseDedicatedWebRtc,
+    shouldUseDedicatedWebRtc: shouldAttachDedicatedWebRtc,
     streamId,
     streamType,
     webRtcConnectTimeoutRef,
+    webRtcClientActive,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,

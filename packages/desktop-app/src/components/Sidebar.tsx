@@ -44,14 +44,10 @@ import { typedApi } from '../api/desktop-api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
-import { useWorkspace } from '../hooks/useWorkspace';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
-import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -109,24 +105,7 @@ export const Sidebar = memo(function Sidebar({
   });
 
   const { agents } = useAgentStore();
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
-  const remoteRouteSessionAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
-  const remoteResolvedAgentId = useRemoteResolvedContextStore(
-    state => state.activeContext?.resolvedAgentId ?? null
-  );
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
-  const sidebarForcedReferenceId = remoteScoped
-    ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
-    : null;
-  const { selectedWorkspace: sidebarWorkspace } = useWorkspace({
-    forcedReferenceId: sidebarForcedReferenceId,
-  });
-  const sidebarRecentAgentId = remoteScoped
-    ? remoteResolvedAgentId?.trim() ||
-      remoteRouteSessionAgentId?.trim() ||
-      sidebarWorkspace.primaryAssistantAgentId?.trim() ||
-      null
-    : null;
+  const sidebarRecentAgentId = null;
   const {
     user,
     isSigningIn,

@@ -277,6 +277,47 @@ const getLastMessageActivityMs = (
 const HIGHLIGHT_START = '__AGLIT_HIGHLIGHT_START__';
 const HIGHLIGHT_END = '__AGLIT_HIGHLIGHT_END__';
 
+const resolveSelectedConversationIdFromPath = (pathname: string): string | null => {
+  const match = pathname.match(/(?:^|\/)chats\/([^/?#]+)/);
+  const rawSessionId = match?.[1]?.trim();
+  if (!rawSessionId) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(rawSessionId);
+  } catch {
+    return rawSessionId;
+  }
+};
+
+const getCurrentPathname = (): string => {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  return window.location.pathname;
+};
+
+const useCurrentPathname = (): string => {
+  const [pathname, setPathname] = React.useState(getCurrentPathname);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updatePathname = () => {
+      setPathname(getCurrentPathname());
+    };
+    window.addEventListener('popstate', updatePathname);
+    window.addEventListener('aglit:remote-route-change', updatePathname as EventListener);
+    return () => {
+      window.removeEventListener('popstate', updatePathname);
+      window.removeEventListener('aglit:remote-route-change', updatePathname as EventListener);
+    };
+  }, []);
+
+  return pathname;
+};
+
 const buildSearchSnippetSegments = (
   snippet?: string | null
 ): Array<{ text: string; highlighted: boolean }> => {
@@ -755,6 +796,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   compact = false,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
+  const pathname = useCurrentPathname();
   const resolvedTitle = title ?? t('chat.chats');
   const resolvedEmptyStateMessage = emptyStateMessage ?? t('chat.noRecentSessions');
   const { connectionState } = useActiveSessionsConnectionState();
@@ -768,6 +810,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, []);
   const isSharedRemoteWorkspaceContext = useRemoteScopeStore(state => Boolean(state.workspaceId));
   const remoteWorkspaceAuthReady = !isSharedRemoteWorkspaceContext || isRemoteAccessAuthReady();
+  const selectedConversationId = React.useMemo(
+    () => resolveSelectedConversationIdFromPath(pathname),
+    [pathname]
+  );
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
   const remoteAuthApiKeyFilter = React.useMemo(() => {
@@ -938,7 +984,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       return;
     }
-    if (summaries.length > 0) {
+    if (!isRemoteWorkspaceContext && summaries.length > 0) {
       console.log('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
         summariesCount: summaries.length,
         requestedLimit,
@@ -949,6 +995,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     fetchSummaries,
     includeRecentHistory,
+    isRemoteWorkspaceContext,
     isSharedRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
     requestedLimit,
@@ -1726,6 +1773,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
                 const assistantPreviewText =
                   previewParts.latestMessage ?? previewParts.fallbackText;
+                const isSelectedConversation = selectedConversationId === summary.id;
                 const tooltipParts = [displayTitle];
                 if (assistantPreviewText) {
                   tooltipParts.push(stripPastedTags(assistantPreviewText));
@@ -1737,13 +1785,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     key={summary.id}
                     onClick={() => handleConversationClick(summary, context)}
                     className={`group flex w-full justify-center rounded-xl p-0.5 transition-all hover:bg-slate-900/50 ${
-                      disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''
-                    }`}
+                      isSelectedConversation
+                        ? 'bg-cyan-400/10 shadow-[0_0_18px_rgba(34,211,238,0.18)] ring-1 ring-cyan-300/25'
+                        : ''
+                    } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`}
                     disabled={disabled}
                     title={tooltip}
                     aria-label={displayTitle}
                   >
-                    <div className="relative h-9 w-9 overflow-hidden rounded-xl border border-white/10 bg-slate-900/70 shadow-[0_4px_14px_rgba(15,23,42,0.3)]">
+                    <div
+                      className={`relative h-9 w-9 overflow-hidden rounded-xl border bg-slate-900/70 shadow-[0_4px_14px_rgba(15,23,42,0.3)] ${
+                        isSelectedConversation
+                          ? 'border-cyan-300/45 shadow-[0_0_16px_rgba(34,211,238,0.24)]'
+                          : 'border-white/10'
+                      }`}
+                    >
                       {previewFrameSrc ? (
                         <SecureImage
                           src={previewFrameSrc}
@@ -1997,6 +2053,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const assistantPreviewText =
                   previewParts.latestMessage ?? previewParts.fallbackText;
                 const hasPreviewText = Boolean(assistantPreviewText);
+                const isSelectedConversation = selectedConversationId === summary.id;
                 const sessionRemoteAuth = (
                   summary.sessionContext as
                     | { remoteAuth?: SessionContext['remoteAuth'] }
@@ -2016,7 +2073,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   <button
                     key={summary.id}
                     onClick={() => handleConversationClick(summary, context)}
-                    className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
+                    className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${
+                      isSelectedConversation
+                        ? 'bg-cyan-400/10 shadow-[0_0_22px_rgba(34,211,238,0.16)] ring-1 ring-cyan-300/20'
+                        : ''
+                    } ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
                     disabled={disabled}
                   >
                     <div className="flex items-start gap-2">

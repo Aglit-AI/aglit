@@ -81,7 +81,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-import { runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
+import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
@@ -744,10 +744,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
           messageLength: trimmedMessage.length,
           attachmentCount: attachments?.length ?? 0,
         });
-        const result = await runtimeAPI.sendMessage(trimmedMessage, input.agentId, input.sessionId, {
-          workspaceId: input.workspaceId,
-          attachments,
-        });
+        const result = await runtimeAPI.sendMessage(
+          trimmedMessage,
+          input.agentId,
+          input.sessionId,
+          {
+            workspaceId: input.workspaceId,
+            attachments,
+          }
+        );
         console.log('[NewChatPage] initial remote message sent', {
           sessionId: input.sessionId,
           agentId: input.agentId,
@@ -3526,6 +3531,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 attachmentSessionId={draftSessionId ?? undefined}
                 variant="full"
                 onClose={() => setActiveLiveStreamId(null)}
+                workspaceId={forcedReferenceId}
                 className="h-full rounded-none border-0 bg-transparent shadow-none"
               />
             </AnchoredDialog>

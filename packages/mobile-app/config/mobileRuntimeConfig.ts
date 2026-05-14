@@ -158,18 +158,54 @@ const resolveRemoteAccessApiUrl = (
   return `${resolvePublicApiOrigin(apiBaseUrl, appHostUrl)}/remote-access/api`;
 };
 
+const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: string): string => {
+  const override = resolvePlatformEnv('REMOTE_SURFACE_HOST_URL');
+  if (override && override.trim().length > 0) {
+    return stripTrailingSlashes(
+      normalizeDevLoopbackHost(normalizeLocalhostForAndroid(override.trim()))
+    );
+  }
+
+  let origin = appHostUrl.replace(/\/+$/, '');
+  try {
+    origin = new URL(remoteAccessApiUrl).origin.replace(/\/+$/, '');
+  } catch {
+    // Use the app host fallback.
+  }
+
+  if (__DEV__) {
+    try {
+      const parsed = new URL(origin);
+      const isLocalHost =
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === '10.0.2.2' ||
+        parsed.hostname === '::1' ||
+        parsed.hostname.endsWith('.localhost');
+      if (isLocalHost && (!parsed.port || parsed.port === '8787')) {
+        parsed.port =
+          process.env.EXPO_PUBLIC_REMOTE_SURFACE_PORT ||
+          process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT ||
+          '8788';
+        origin = parsed.toString();
+      }
+    } catch {
+      // Keep the derived origin.
+    }
+  }
+
+  return stripTrailingSlashes(normalizeDevLoopbackHost(normalizeLocalhostForAndroid(origin)));
+};
+
 export const REMOTE_ACCESS_API_URL = resolveRemoteAccessApiUrl(
   RAW_REMOTE_ACCESS_API_URL,
   API_BASE_URL,
   APP_HOST_URL
 );
-export const REMOTE_SURFACE_HOST_URL = (() => {
-  try {
-    return new URL(REMOTE_ACCESS_API_URL).origin.replace(/\/+$/, '');
-  } catch {
-    return APP_HOST_URL;
-  }
-})();
+export const REMOTE_SURFACE_HOST_URL = resolveRemoteSurfaceHostUrl(
+  REMOTE_ACCESS_API_URL,
+  APP_HOST_URL
+);
 
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||

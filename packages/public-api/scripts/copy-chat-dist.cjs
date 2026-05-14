@@ -91,13 +91,18 @@ const shouldBuildDesktopBundle =
   (shouldForceBuild || shouldAlwaysBuildDesktopBundle || !hasUsableDesktopBundle());
 
 if (shouldBuildDesktopBundle) {
-  console.log('[copy-chat-dist] Building desktop chat bundle...');
-  const buildResult = spawnSync('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'build:ui'], {
-    cwd: repoRoot,
-    stdio: 'inherit',
-    env: process.env,
-    shell: process.platform === 'win32',
-  });
+  const buildScript = args.has('--dev') ? 'build:ui:dev' : 'build:ui';
+  console.log(`[copy-chat-dist] Building desktop chat bundle (${buildScript})...`);
+  const buildResult = spawnSync(
+    'pnpm',
+    ['--filter', '@aglit-ai/desktop-app', 'run', buildScript],
+    {
+      cwd: repoRoot,
+      stdio: 'inherit',
+      env: process.env,
+      shell: process.platform === 'win32',
+    }
+  );
 
   if (buildResult.error) {
     console.error('[copy-chat-dist] Failed to start desktop chat build:', buildResult.error.message);

@@ -1447,8 +1447,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       focus,
       autoApproveTools,
       remoteAuth,
-    } =
-      req.body ?? {};
+    } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const result = await initializeAgentSession(
       {
@@ -1942,10 +1941,20 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       const requestAgentId =
-        typeof (req as { agentId?: unknown }).agentId === 'string' &&
-        (req as { agentId?: string }).agentId!.trim().length > 0
-          ? (req as { agentId?: string }).agentId!.trim()
-          : null;
+        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
+          ? req.body.agentId.trim()
+          : typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : typeof (req as { agentId?: unknown }).agentId === 'string' &&
+                (req as { agentId?: string }).agentId!.trim().length > 0
+              ? (req as { agentId?: string }).agentId!.trim()
+              : null;
+      if (!requestAgentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
       const session = remoteDesktopWebRtcService.createSession(
         requestAgentId,
         sessionId,

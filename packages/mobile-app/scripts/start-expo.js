@@ -934,6 +934,11 @@ const ENV_VAR_MAPPINGS = {
   REMOTE_ACCESS_API_URL_ANDROID: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID',
   REMOTE_ACCESS_API_URL_MACOS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS',
   REMOTE_ACCESS_API_URL_WINDOWS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS',
+  REMOTE_SURFACE_HOST_URL: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL',
+  REMOTE_SURFACE_HOST_URL_IOS: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS',
+  REMOTE_SURFACE_HOST_URL_ANDROID: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID',
+  REMOTE_SURFACE_HOST_URL_MACOS: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS',
+  REMOTE_SURFACE_HOST_URL_WINDOWS: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS',
   DESKTOP_API_URL: 'EXPO_PUBLIC_DESKTOP_API_URL', // Direct desktop API for push notifications
   DESKTOP_API_URL_IOS: 'EXPO_PUBLIC_DESKTOP_API_URL_IOS',
   DESKTOP_API_URL_ANDROID: 'EXPO_PUBLIC_DESKTOP_API_URL_ANDROID',
@@ -1513,7 +1518,9 @@ prepareDevClient()
       return null;
     }
     if (metroStartedEarly) {
-      console.log('[mobile-app] Metro already started during native prep; skipping duplicate startup.');
+      console.log(
+        '[mobile-app] Metro already started during native prep; skipping duplicate startup.'
+      );
       return new Promise(() => {});
     }
     return startExpo();

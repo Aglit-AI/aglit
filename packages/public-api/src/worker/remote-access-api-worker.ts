@@ -67,7 +67,6 @@ const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
 const REMOTE_ACCESS_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
 const LEGACY_REMOTE_ACCESS_AUTH_PATHS = new Set(['/remote-access/workspaces/api/chats/auth']);
-const DEFAULT_REMOTE_AGENT_ID = 'root-agent';
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
@@ -2493,6 +2492,17 @@ const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
 const hasDevOrigins = (allowedOrigins: string[]): boolean =>
   allowedOrigins.some(o => o.includes('localhost') || o.includes('127.0.0.1'));
 
+const isLocalDevHostname = (hostname: string): boolean => {
+  const normalizedHostname = hostname.trim().toLowerCase();
+  return (
+    normalizedHostname === 'localhost' ||
+    normalizedHostname.endsWith('.localhost') ||
+    normalizedHostname === '127.0.0.1' ||
+    normalizedHostname === '::1' ||
+    normalizedHostname === '[::1]'
+  );
+};
+
 /**
  * Get the app base URL for error action buttons.
  * In dev mode, redirect to the web-app dev server (port 6173).
@@ -3006,7 +3016,6 @@ const normalizeTunnelOrigin = (
 };
 
 let cachedStaticBaseChatHtml: string | null = null;
-let cachedViteBaseChatHtml: string | null = null;
 let staticAssetManifest: Record<string, string> | null = null;
 let loggedTemplateSource = false;
 
@@ -3040,12 +3049,13 @@ const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | nu
   }
 };
 
+const VITE_DEV_PATH_PATTERN = /^\/(?:src\/|@vite|@react-refresh|@fs\/|node_modules\/\.vite\/)/;
+
 /**
- * Keep Vite dev entry URLs on the current origin so the remote-access worker remains
- * the single host for HTML, HMR, and module requests in local dev.
- *
- * When the fetched HTML already contains absolute Vite URLs, rewrite them back to
- * root-relative paths that the worker proxies to the Vite dev server.
+ * Keep Vite dev entry URLs on the current origin when a caller needs the worker
+ * to proxy the module graph. For local desktop web, prefer absolute Vite URLs
+ * so the browser talks to Vite directly instead of routing hundreds of module
+ * requests through workerd.
  */
 const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
   const normalizedViteOrigin = viteServerUrl.replace(/\/$/, '');
@@ -3055,6 +3065,19 @@ const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
     'g'
   );
   return html.replace(absoluteVitePathPattern, '$1$2');
+};
+
+const absolutizeViteDevUrls = (html: string, viteServerUrl: string): string => {
+  const normalizedViteOrigin = viteServerUrl.replace(/\/$/, '');
+  return html.replace(
+    /\b(src|href)=("|')([^"']+)("|')/g,
+    (match, attr: string, quote: string, rawUrl: string, closingQuote: string) => {
+      if (!VITE_DEV_PATH_PATTERN.test(rawUrl)) {
+        return match;
+      }
+      return `${attr}=${quote}${normalizedViteOrigin}${rawUrl}${closingQuote}`;
+    }
+  );
 };
 
 const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
@@ -3081,17 +3104,17 @@ const getRemoteAssetCacheControl = (assetKey: string): string =>
 
 const loadStaticChatTemplate = async (
   env: RemoteChatEnv,
-  options: { allowViteDev?: boolean; preserveRelativeViteDevUrls?: boolean } = {}
+  options: {
+    allowViteDev?: boolean;
+    preserveRelativeViteDevUrls?: boolean;
+    useAbsoluteViteDevUrls?: boolean;
+  } = {}
 ): Promise<string> => {
   const htmlEntryCandidates = ['index.html'];
   // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR).
   // For non-local clients (e.g., Android emulator via 10.0.2.2), prefer the proxied/static assets.
   const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
   if (viteServerUrl && options.allowViteDev !== false) {
-    if (cachedViteBaseChatHtml) {
-      logTemplateSource('Using cached Vite dev chat template', { viteServerUrl });
-      return cachedViteBaseChatHtml;
-    }
     try {
       const response = await fetch(`${viteServerUrl}/index.html`);
       if (response.ok) {
@@ -3110,13 +3133,11 @@ const loadStaticChatTemplate = async (
           /(<script\b[^>]*type="module"[^>]*src=")([^"]*\/src\/main\.tsx(?:\?[^"]*)?)("[^>]*><\/script>)/i,
           `$1/src/main.tsx?aglitRemoteDevBust=${viteDevCacheBust}$3`
         );
-        // Local app-hosted dev should keep same-origin asset URLs so the subdomain
-        // proxy continues to emulate production routing instead of leaking raw loopback
-        // asset hosts like 127.0.0.1:5174 into the page.
-        if (!options.preserveRelativeViteDevUrls) {
+        if (options.useAbsoluteViteDevUrls) {
+          html = absolutizeViteDevUrls(html, viteServerUrl);
+        } else if (!options.preserveRelativeViteDevUrls) {
           html = rewriteViteDevUrls(html, viteServerUrl);
         }
-        cachedViteBaseChatHtml = html;
         logTemplateSource('Using Vite dev HTML', { viteServerUrl });
         infoLog('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
         return html;
@@ -3781,7 +3802,8 @@ const getWorkspaceTunnelUnreachableHint = (requestedDeviceId: string | null | un
 
 const buildErrorHtml = (
   content: ErrorPageContent,
-  appBaseUrl: string = 'https://app.aglit.ai'
+  appBaseUrl: string = 'https://app.aglit.ai',
+  options: { hideBackLink?: boolean } = {}
 ): string => {
   const actions = (content.actions ?? [])
     .map(action => {
@@ -4036,10 +4058,14 @@ const buildErrorHtml = (
     </style>
   </head>
   <body>
-    <a class="back-link" href="${escapeHtml(appBaseUrl)}/" rel="noopener">
+    ${
+      options.hideBackLink
+        ? ''
+        : `<a class="back-link" href="${escapeHtml(appBaseUrl)}/" rel="noopener">
       <span class="back-link-icon">←</span>
       Back to app
-    </a>
+    </a>`
+    }
     <div class="error-card">
       <h1 class="error-title">${escapeHtml(content.title)}</h1>
       <p class="error-message">${escapeHtml(content.message)}</p>
@@ -4066,12 +4092,22 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   const env = getRemoteEnv(c);
   const allowedOrigins = parseAllowedOrigins(env);
   const appBaseUrl = getAppBaseUrl(env);
+  const isNativeMobileEmbed =
+    url.searchParams.get('client') === 'mobile' || url.searchParams.get('embed') === 'mobile';
+  const isDesktopStreamPage = url.pathname
+    .split('/')
+    .some(segment => segment === 'computer' || segment === 'desktop');
   if (wantsJson) {
     const response = c.json(payload, status);
     applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
     return response;
   }
-  const html = addNonceToInlineScripts(buildErrorHtml(content, appBaseUrl), effectiveNonce);
+  const html = addNonceToInlineScripts(
+    buildErrorHtml(content, appBaseUrl, {
+      hideBackLink: isNativeMobileEmbed && !isDesktopStreamPage,
+    }),
+    effectiveNonce
+  );
   const response = c.html(html, status);
   applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
   return response;
@@ -5954,24 +5990,26 @@ const serveRemoteAccessPageEntry = async (
   } = options;
   const env = getRemoteEnv(c);
   const clientHint = url.searchParams.get('client')?.trim().toLowerCase() || null;
-  const prefersBundledMobileShell = clientHint === 'mobile';
+  const isMobileClientHint = clientHint === 'mobile';
 
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
-  // Remote-access pages should use the same bundled shell on web and mobile in local dev.
-  // Mixing Vite HTML with worker-rendered remote routes produces divergent asset paths.
-  const allowViteDev = false;
+  const isLocalDevRequest = isLocalDevRemoteSurfaceRequest(c.req.raw, env);
+  // Local remote surfaces should use Vite so scoped /devices/... pages HMR like
+  // the rest of the desktop UI. Mobile keeps same-origin proxied module URLs so
+  // the WebView does not need to reach the raw Vite loopback host directly.
+  const allowViteDev = isDev && (isLocalDevHostname(url.hostname) || isLocalDevRequest);
   infoLog('[RemoteChatProxy] Rendering remote page shell', {
     pathname: url.pathname,
     hostname: url.hostname,
     clientHint,
-    prefersBundledMobileShell,
+    isMobileClientHint,
     isDev,
     allowViteDev,
   });
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
-    preserveRelativeViteDevUrls: false,
+    useAbsoluteViteDevUrls: allowViteDev && !isMobileClientHint,
   });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
   const apiPath = REMOTE_API_PREFIX;
@@ -6525,7 +6563,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const url = new URL(c.req.url);
   const env = getRemoteEnv(c);
   const requestHostname = url.hostname.trim().toLowerCase();
-  const isLocalDevRequestHost = isLoopbackHostname(requestHostname);
+  const isLocalDevRequestHost = isLocalDevRemoteSurfaceRequest(c.req.raw, env);
   const resolvedVanitySubdomain =
     readInternalResolutionHeader(c, 'x-aglit-vanity-subdomain') ||
     (requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
@@ -6604,8 +6642,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   url.pathname = canonicalPathname;
 
-  const allowViteDev =
-    url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
+  const allowViteDev = isLocalDevHostname(url.hostname);
 
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
@@ -6881,6 +6918,34 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       },
       nonce
     );
+  }
+
+  if (isPageEntryRequest) {
+    try {
+      return await serveRemoteAccessPageEntry(c, {
+        isScopedAccessRoute: hasScopedAccessContext,
+        agentId,
+        deviceId: requestedDeviceId,
+        workspaceId: requestedWorkspaceId,
+        authenticatedUser,
+        nonce,
+        url,
+      });
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to serve remote-access page entry:', error);
+      return respondWithError(
+        c,
+        {
+          status: 502,
+          code: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.code,
+          title: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.title,
+          message: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.message,
+          hint: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.hint,
+          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+        },
+        nonce
+      );
+    }
   }
 
   const proxiedAuthenticatedUser: AuthenticatedUser | null = authenticatedUser;
@@ -7177,16 +7242,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     return null;
   };
-
-  if (!url.searchParams.has('agentId') && hasScopedAccessContext) {
-    const publishedWorkspaceAccess = asRecord(await loadPublishedWorkspaceAccessPayload());
-    const fallbackWorkspaceAgentId =
-      trimOptionalString(publishedWorkspaceAccess?.primaryAssistantAgentId) ||
-      DEFAULT_REMOTE_AGENT_ID;
-    if (fallbackWorkspaceAgentId) {
-      url.searchParams.set('agentId', fallbackWorkspaceAgentId);
-    }
-  }
 
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
   const forwardedSearchSuffix = forwardedSearchParams.toString();
@@ -8282,34 +8337,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     requestedDeviceId,
     routeKind: hasScopedAccessContext ? 'workspace' : 'user',
   });
-
-  if (isPageEntryRequest) {
-    try {
-      return await serveRemoteAccessPageEntry(c, {
-        isScopedAccessRoute: hasScopedAccessContext,
-        agentId,
-        deviceId: requestedDeviceId,
-        workspaceId: requestedWorkspaceId,
-        authenticatedUser,
-        nonce,
-        url,
-      });
-    } catch (error) {
-      console.error('[RemoteChatProxy] Failed to serve remote-access page entry:', error);
-      return respondWithError(
-        c,
-        {
-          status: 502,
-          code: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.code,
-          title: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.title,
-          message: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.message,
-          hint: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.hint,
-          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-        },
-        nonce
-      );
-    }
-  }
 
   const localDevRemoteProxyBaseUrl =
     isLocalDevRequestHost && isRemoteRuntimeApiPath(url.pathname)

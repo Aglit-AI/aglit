@@ -43,7 +43,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     }
     if (typeof window !== 'undefined') {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (typeof mobileState === 'string' && mobileState !== 'active') {
+      if (typeof mobileState === 'string' && mobileState === 'background') {
         return false;
       }
     }
@@ -109,7 +109,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     const computeIsActive = (): boolean => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       if (typeof mobileState === 'string') {
-        return mobileState === 'active';
+        return mobileState !== 'background' && document.visibilityState !== 'hidden';
       }
       if (!shouldSuspendForBackground) {
         return true;
@@ -220,6 +220,12 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       component: 'useWebRtcViewerState',
       sessionId: sessionId ?? null,
       streamId: streamId ?? null,
+      mobileAppState:
+        typeof (window as any).__AGLIT_MOBILE_APP_STATE__ === 'string'
+          ? (window as any).__AGLIT_MOBILE_APP_STATE__
+          : null,
+      documentVisibility: typeof document !== 'undefined' ? document.visibilityState : null,
+      webRtcClientActive,
       fallbackToFrames,
       webRtcConnected,
       webRtcBootstrapping,
@@ -228,16 +234,19 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       webRtcRemoteCryptoReady,
       webRtcStateKey,
     };
-    (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+    const nextDebugState = {
       ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
       viewerState: debugState,
     };
+    (window as any).__aglitRemoteDesktopWebRtcDebugState = nextDebugState;
+    (window as any).__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ = nextDebugState;
     console.log('[WebRTCLiveStreamWindow] Viewer state', debugState);
   }, [
     fallbackToFrames,
     sessionId,
     streamId,
     webRtcBootstrapping,
+    webRtcClientActive,
     webRtcConnected,
     webRtcRemoteCryptoReady,
     webRtcRemoteStream,

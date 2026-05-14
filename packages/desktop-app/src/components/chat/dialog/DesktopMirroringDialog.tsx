@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { X } from 'lucide-react';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
@@ -185,6 +186,20 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       onClick={onClose}
       onMouseDown={onClose}
     >
+      <button
+        type="button"
+        onClick={event => {
+          event.stopPropagation();
+          onClose();
+        }}
+        onMouseDown={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+        className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+        style={{ zIndex: 999 }}
+        aria-label={t('dialogs.closeDialog')}
+      >
+        <X className="h-4 w-4" />
+      </button>
       <div
         className={`relative w-full ${
           useUniversalWindowedSizing
@@ -219,6 +234,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               variant="full"
               onClose={onClose}
               showControls={false}
+              workspaceId={workspaceId}
               className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
               onOpenStream={onOpenStream}
               availableVisualStreams={visualStreams}

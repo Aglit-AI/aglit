@@ -29,38 +29,15 @@ import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceSc
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
-const MOBILE_DESKTOP_LANDSCAPE_CSS = `
-@media (orientation: portrait) {
-  .aglit-mobile-desktop-landscape-shell {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
-    background: #020617;
-  }
-
-  .aglit-mobile-desktop-landscape-content {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100vh;
-    height: 100vw;
-    overflow: hidden;
-    transform: rotate(90deg) translateY(-100%);
-    transform-origin: top left;
-    background: #020617;
-  }
-}
-
-@media (orientation: landscape) {
-  .aglit-mobile-desktop-landscape-content {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-  }
+const MOBILE_DESKTOP_FULLSCREEN_CSS = `
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  background: #020617;
 }
 `;
 
@@ -950,7 +927,9 @@ export function RemoteDesktopPage() {
           forceWindowChrome={isMobileEmbed ? false : undefined}
           transparentHeader={isMobileEmbed}
           showFooter={false}
+          workspaceId={effectiveWorkspaceId}
           allowFrameFallback={activeStreamHasFrames}
+          borderless={isMobileEmbed}
           className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
         />
       );
@@ -987,9 +966,9 @@ export function RemoteDesktopPage() {
 
   if (isMobileEmbed) {
     return (
-      <div className="aglit-mobile-desktop-landscape-shell fixed inset-0 z-[9999] h-[100dvh] w-screen overflow-hidden bg-slate-950">
-        <style>{MOBILE_DESKTOP_LANDSCAPE_CSS}</style>
-        <div className="aglit-mobile-desktop-landscape-content">{body}</div>
+      <div className="fixed inset-0 z-[9999] h-[100dvh] w-screen overflow-hidden bg-slate-950">
+        <style>{MOBILE_DESKTOP_FULLSCREEN_CSS}</style>
+        <div className="h-full w-full overflow-hidden">{body}</div>
       </div>
     );
   }

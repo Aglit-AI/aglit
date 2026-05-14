@@ -533,8 +533,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
               mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
+              remoteTerminalDebug: window.__AGLIT_REMOTE_TERMINAL_DEBUG__ || null,
               remoteComputerDebug: window.__AGLIT_REMOTE_COMPUTER_DEBUG__ || null,
-              remoteDesktopWebRtcDebug: window.__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ || null,
+              remoteDesktopWebRtcDebug:
+                window.__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ ||
+                window.__aglitRemoteDesktopWebRtcDebugState ||
+                null,
             })
           );
         } catch (postStateError) {

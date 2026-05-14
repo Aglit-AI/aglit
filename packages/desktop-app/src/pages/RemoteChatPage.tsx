@@ -1280,12 +1280,9 @@ export function RemoteChatPage() {
             clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
             status: 'sent',
           });
-          await runtimeApi.sendMessage(
-            launchMessage,
-            launchAgentId,
-            sessionId,
-            { workspaceId: effectiveWorkspaceId }
-          );
+          await runtimeApi.sendMessage(launchMessage, launchAgentId, sessionId, {
+            workspaceId: effectiveWorkspaceId,
+          });
         }
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to append scenario launch user message:', {
@@ -5683,7 +5680,7 @@ export function RemoteChatPage() {
             allowAgentNavigation={false}
             headerVariant="publicChat"
             suppressHeaderBorder={isMobileEmbed}
-            onBack={isMobileEmbed ? handleMobileBack : undefined}
+            onBack={undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}
