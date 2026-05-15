@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import * as SecureStore from 'expo-secure-store';
 import type {
   PublicApiDeviceListResponse,
   RemoteDesktopDevice as PublicApiRemoteDesktopDevice,
@@ -14,7 +13,6 @@ import {
 } from '../remote-access/deviceSessionSelection';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
-const LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY = 'aglit_last_known_remote_devices';
 const LIST_REMOTE_DEVICES_ROUTE = '/users/me/devices' satisfies PublicApiRoutePath;
 
 const normalizeDeviceName = (deviceName: string | null | undefined, deviceId: string): string => {
@@ -44,6 +42,28 @@ const normalizeRemoteDesktopDevice = (
     platform,
     enabled: device?.enabled !== false,
     shared: device?.shared === true,
+    registrationType:
+      device?.registrationType === 'personal' ||
+      device?.registrationType === 'shared' ||
+      device?.registrationType === 'managed'
+        ? device.registrationType
+        : device?.shared === true
+          ? 'shared'
+          : 'personal',
+    scopeType:
+      device?.scopeType === 'company' ||
+      device?.scopeType === 'organization' ||
+      device?.scopeType === 'team'
+        ? device.scopeType
+        : undefined,
+    scopeId: typeof device?.scopeId === 'string' ? device.scopeId : undefined,
+    companyId: typeof device?.companyId === 'string' ? device.companyId : undefined,
+    organizationId:
+      typeof device?.organizationId === 'string' ? device.organizationId : undefined,
+    teamId: typeof device?.teamId === 'string' ? device.teamId : undefined,
+    tags: Array.isArray(device?.tags)
+      ? device.tags.filter((tag): tag is string => typeof tag === 'string')
+      : undefined,
     registeredAt: typeof device?.registeredAt === 'string' ? device.registeredAt : undefined,
     lastSeen: typeof device?.lastSeen === 'string' ? device.lastSeen : undefined,
     lastUpdated: typeof device?.lastUpdated === 'string' ? device.lastUpdated : undefined,
@@ -88,23 +108,6 @@ export function useMobileRemoteDevices(props: any) {
       }),
     [apiBaseUrl, buildAuthHeaders]
   );
-  const loadStoredRemoteDevices = useCallback(async (): Promise<RemoteDesktopDevice[]> => {
-    try {
-      const stored = await SecureStore.getItemAsync(LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY);
-      if (!stored) {
-        return [];
-      }
-      const parsed = JSON.parse(stored);
-      return Array.isArray(parsed)
-        ? normalizeRemoteDesktopDevices(
-            parsed as Array<PublicApiRemoteDesktopDevice | RemoteDesktopDevice>
-          )
-        : [];
-    } catch {
-      return [];
-    }
-  }, []);
-
   const loadRemoteDevices = useCallback(async () => {
     if (!hasSession) {
       setRemoteDevices([]);
@@ -138,14 +141,6 @@ export function useMobileRemoteDevices(props: any) {
       const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       setRemoteDevices(devices);
-      if (fetchedDevices.length > 0) {
-        void SecureStore.setItemAsync(
-          LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY,
-          JSON.stringify(fetchedDevices)
-        ).catch(() => {});
-      } else {
-        void SecureStore.deleteItemAsync(LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY).catch(() => {});
-      }
 
       const prunedSessionMap: Record<string, RemoteSessionRecord> = Object.fromEntries(
         Object.entries(remoteSessionByDeviceRef.current).filter(([deviceId]) =>
@@ -238,15 +233,7 @@ export function useMobileRemoteDevices(props: any) {
     } catch (error) {
       console.warn('[remote-access] Failed to load devices:', error);
       setRemoteDevicesError('Failed to load devices');
-      if (__DEV__) {
-        // In local dev, do not resurrect stale prod devices from SecureStore when the
-        // live device fetch fails. That makes the app look like it is targeting prod
-        // even though the current API target is local.
-        setRemoteDevices(current => current);
-        return;
-      }
-      const storedDevices = await loadStoredRemoteDevices();
-      setRemoteDevices(current => (current.length > 0 ? current : storedDevices));
+      setRemoteDevices([]);
     } finally {
       setRemoteDevicesLoading(false);
     }
@@ -255,7 +242,6 @@ export function useMobileRemoteDevices(props: any) {
     applyRemoteSessionForDevice,
     encryptionKeysRef,
     hasSession,
-    loadStoredRemoteDevices,
     persistRemoteSessionMap,
     pinnedRemoteDeviceIdRef,
     publicApiClient,

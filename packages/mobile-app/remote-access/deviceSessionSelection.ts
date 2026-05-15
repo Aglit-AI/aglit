@@ -4,6 +4,13 @@ export type RemoteDesktopDevice = {
   platform?: 'mac' | 'win' | 'linux';
   enabled?: boolean;
   shared?: boolean;
+  registrationType?: 'personal' | 'shared' | 'managed';
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  tags?: string[];
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;

@@ -212,8 +212,7 @@ export const useWebRtcLiveStreamInteractions = ({
       await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
         input: {
           sessionId,
-          ...(agentId?.trim() ? { agentId: agentId.trim() } : {}),
-          body: payload,
+          body: agentId?.trim() ? { ...payload, agentId: agentId.trim() } : payload,
         },
       });
     },

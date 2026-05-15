@@ -131,7 +131,7 @@ const resolveCanonicalPublicAppOrigin = (): string => {
     return window.location.origin;
   }
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    return getLocalPublicApiOrigin('localhost');
+    return getLocalPublicApiOrigin(hostname);
   }
   if (hostname.endsWith('.localhost') || hostname.endsWith('.aglit.ai')) {
     return window.location.origin;

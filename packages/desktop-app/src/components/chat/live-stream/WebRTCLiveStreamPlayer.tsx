@@ -1,6 +1,5 @@
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '@/config/api';
-import { getRemoteRuntime } from '@/config/remote-runtime';
+import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -20,7 +19,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Loader2, Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
+import { GripVertical, Loader2, Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
 
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -165,7 +164,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
-  const [desktopDockCollapsed, setDesktopDockCollapsed] = useState(false);
+  const [desktopDockExpanded, setDesktopDockExpanded] = useState(true);
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
@@ -175,13 +174,21 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     height: number;
   } | null>(null);
   const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
+  const [desktopDockPosition, setDesktopDockPosition] = useState(getInitialDesktopDockPosition);
   const webRtcBackgroundVideoRef = useRef<HTMLVideoElement | null>(null);
+  const desktopDockDragRef = useRef<{
+    pointerId: number;
+    startPointerX: number;
+    startPointerY: number;
+    startDockX: number;
+    startDockY: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!hideWindowChrome) {
       return;
     }
-    setDesktopDockCollapsed(false);
+    setDesktopDockExpanded(true);
   }, [hideWindowChrome, stream.sessionId, stream.streamId]);
 
   useEffect(() => {
@@ -343,14 +350,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const hasLiveRemoteVideoTrack = Boolean(
     webRtcRemoteStream?.getVideoTracks().some(track => track.readyState === 'live')
   );
-  const prefersConnectedVideoSurface =
-    webRtcConnected && Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack && hasRenderableVideo;
-  const normalizedStreamStatus = typeof status === 'string' ? status.trim().toLowerCase() : '';
-  const isDeadStreamStatus =
-    normalizedStreamStatus === 'ended' ||
-    normalizedStreamStatus === 'stopped' ||
-    normalizedStreamStatus === 'completed' ||
-    normalizedStreamStatus === 'error';
+  const hasConnectedRemoteVideoTrack =
+    webRtcConnected && Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
+  const prefersConnectedVideoSurface = hasConnectedRemoteVideoTrack;
+  const waitingForDecodedVideo = hasConnectedRemoteVideoTrack && !hasRenderableVideo;
   const shouldRefreshFallbackFrame = false;
 
   useEffect(() => {
@@ -390,60 +393,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   );
 
   const buildScopedLatestFrameSrc = (): string | undefined => {
-    if (!shouldUseImageFallback) {
-      return undefined;
-    }
-    if (!stream.sessionId || !stream.streamId) {
-      return undefined;
-    }
-    const prefix = getRemoteRuntime().apiBasePath;
-    if (!prefix) {
-      return undefined;
-    }
-    const url =
-      typeof window !== 'undefined'
-        ? new URL(
-            `${prefix}/session-assets/${encodeURIComponent(stream.sessionId)}/live-streams/frame/${encodeURIComponent(stream.streamId)}`,
-            window.location.origin
-          )
-        : null;
-    if (!url) {
-      return undefined;
-    }
-    if (typeof window !== 'undefined') {
-      const locationParams = new URLSearchParams(window.location.search);
-      const workspaceId = getRemoteWorkspaceIdFromLocation();
-      const deviceId = getRemoteDeviceId();
-      const agentId =
-        typeof stream.agentId === 'string' && stream.agentId.trim().length > 0
-          ? stream.agentId.trim()
-          : null;
-
-      if (workspaceId && !url.searchParams.has('workspaceId')) {
-        url.searchParams.set('workspaceId', workspaceId);
-      }
-      if (deviceId && !url.searchParams.has('deviceId')) {
-        url.searchParams.set('deviceId', deviceId);
-      }
-      if (agentId && !url.searchParams.has('agentId')) {
-        url.searchParams.set('agentId', agentId);
-      }
-      if (stream.sessionId && !url.searchParams.has('sessionId')) {
-        url.searchParams.set('sessionId', stream.sessionId);
-      }
-      const surface = locationParams.get('surface')?.trim();
-      const mode = locationParams.get('mode')?.trim();
-      if (surface && !url.searchParams.has('surface')) {
-        url.searchParams.set('surface', surface);
-      }
-      if (mode && !url.searchParams.has('mode')) {
-        url.searchParams.set('mode', mode);
-      }
-      if (shouldRefreshFallbackFrame) {
-        url.searchParams.set('frameTs', String(fallbackFrameRefreshTick));
-      }
-    }
-    return url.toString();
+    return undefined;
   };
   const scopedLatestFrameSrc = buildScopedLatestFrameSrc();
   const resolvedDisplayFallbackFrameSrc = displayFallbackFramePath
@@ -469,21 +419,22 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       />
     );
   };
-  const showFallbackFrame =
-    Boolean(lastVisibleFrameSrc) && isDeadStreamStatus && !prefersConnectedVideoSurface;
+  const showFallbackFrame = Boolean(lastVisibleFrameSrc) && !prefersConnectedVideoSurface;
   const showStatusOverlay =
     !isPreview &&
     !showFallbackFrame &&
-    (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface);
+    (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface || waitingForDecodedVideo);
   const statusOverlay = showStatusOverlay ? (
     <div
       className={`relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300 ${
         showFallbackFrame ? 'bg-slate-950/78 shadow-lg backdrop-blur' : ''
       }`}
     >
-      {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
+      {webRtcBootstrapping || waitingForDecodedVideo ? (
+        <Loader2 className="h-8 w-8 animate-spin" />
+      ) : null}
       <span className="text-xs">
-        {webRtcBootstrapping
+        {webRtcBootstrapping || waitingForDecodedVideo
           ? t('liveStream.visualWindow.connectingLiveStream')
           : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
       </span>
@@ -494,63 +445,129 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!hideWindowChrome || !showControls) {
       return null;
     }
-    const dockPosition = getInitialDesktopDockPosition();
-    const dockStyle = { left: `${dockPosition.x}px`, top: `${dockPosition.y}px` };
+    const dockStyle = { left: `${desktopDockPosition.x}px`, top: `${desktopDockPosition.y}px` };
     return (
       <div className="absolute z-40 pointer-events-auto" style={dockStyle}>
-        <div className="flex flex-col items-start gap-2 rounded-[1.4rem] border border-white/12 bg-slate-950/72 px-2 py-2 text-white shadow-2xl backdrop-blur-xl">
-          <div className="flex items-center gap-1">
-            {onBack ? (
+        <div className="flex items-stretch gap-2 rounded-[1.4rem] border border-white/12 bg-slate-950/72 px-2 py-2 text-white shadow-2xl backdrop-blur-xl">
+          <button
+            type="button"
+            className="flex cursor-grab touch-none items-center justify-center rounded-xl px-1.5 text-white/45 transition hover:bg-white/10 hover:text-white/75 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+            aria-label="Move stream controls"
+            onPointerDown={event => {
+              event.preventDefault();
+              event.stopPropagation();
+              desktopDockDragRef.current = {
+                pointerId: event.pointerId,
+                startPointerX: event.clientX,
+                startPointerY: event.clientY,
+                startDockX: desktopDockPosition.x,
+                startDockY: desktopDockPosition.y,
+              };
+              try {
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } catch {
+                // Pointer capture can fail if the handle unmounts mid-drag.
+              }
+            }}
+          >
+            <GripVertical className="h-5 w-3.5" strokeWidth={2} />
+          </button>
+          <div className="flex flex-col items-start gap-2">
+            <div className="flex items-center gap-1">
+              {onBack ? (
+                <button
+                  type="button"
+                  data-dock-action="true"
+                  onClick={onBack}
+                  className="inline-flex min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-white/95 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
+                  aria-label={t('chatHeader.goBack')}
+                >
+                  <span className="text-[10px] font-semibold leading-none tracking-normal text-white/70">
+                    Back
+                  </span>
+                  <span className="text-2xl leading-none">‹</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 data-dock-action="true"
-                onClick={onBack}
-                className="inline-flex min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-white/95 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
-                aria-label={t('chatHeader.goBack')}
+                onClick={() => setDesktopDockExpanded(current => !current)}
+                className="inline-flex min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1 text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
+                aria-expanded={desktopDockExpanded}
+                aria-label={desktopDockExpanded ? 'Collapse controls menu' : 'Open controls menu'}
               >
                 <span className="text-[10px] font-semibold leading-none tracking-normal text-white/70">
-                  Back
+                  {desktopDockExpanded ? 'Collapse' : 'Expand'}
                 </span>
-                <span className="text-2xl leading-none">‹</span>
+                {desktopDockExpanded ? (
+                  <Minimize2 className="h-4 w-4" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" />
+                )}
               </button>
-            ) : null}
-            <button
-              type="button"
-              data-dock-action="true"
-              onClick={() => setDesktopDockCollapsed(current => !current)}
-              className="inline-flex min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1 text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
-              aria-expanded={!desktopDockCollapsed}
-              aria-label={desktopDockCollapsed ? 'Open controls menu' : 'Collapse controls menu'}
-            >
-              <span className="text-[10px] font-semibold leading-none tracking-normal text-white/70">
-                {desktopDockCollapsed ? 'Expand' : 'Collapse'}
-              </span>
-              {desktopDockCollapsed ? (
-                <Maximize2 className="h-4 w-4" />
-              ) : (
-                <Minimize2 className="h-4 w-4" />
-              )}
-            </button>
-          </div>
-          {!desktopDockCollapsed ? (
-            <div
-              data-dock-action="true"
-              className="flex w-full flex-col items-stretch gap-1 border-t border-white/10 pt-2"
-            >
-              {rightContent}
             </div>
-          ) : null}
+            {desktopDockExpanded ? (
+              <div
+                data-dock-action="true"
+                className="flex w-full flex-col items-stretch gap-1 border-t border-white/10 pt-2"
+              >
+                {rightContent}
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
     );
   }, [
-    desktopDockCollapsed,
+    desktopDockPosition.x,
+    desktopDockPosition.y,
+    desktopDockExpanded,
     hideWindowChrome,
     onBack,
     rightContent,
     showControls,
     t,
   ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handlePointerMove = (event: globalThis.PointerEvent) => {
+      const dragState = desktopDockDragRef.current;
+      if (!dragState || event.pointerId !== dragState.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      const nextX = dragState.startDockX + event.clientX - dragState.startPointerX;
+      const nextY = dragState.startDockY + event.clientY - dragState.startPointerY;
+      const maxX = Math.max(8, window.innerWidth - 88);
+      const maxY = Math.max(8, window.innerHeight - 88);
+      setDesktopDockPosition({
+        x: Math.min(Math.max(8, nextX), maxX),
+        y: Math.min(Math.max(8, nextY), maxY),
+      });
+    };
+
+    const handlePointerUp = (event: globalThis.PointerEvent) => {
+      const dragState = desktopDockDragRef.current;
+      if (!dragState || event.pointerId !== dragState.pointerId) {
+        return;
+      }
+      desktopDockDragRef.current = null;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: false });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -567,6 +584,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       hasRenderableVideo,
       hasRemoteStream: Boolean(webRtcRemoteStream),
       hasLiveRemoteVideoTrack,
+      hasConnectedRemoteVideoTrack,
+      waitingForDecodedVideo,
       prefersConnectedVideoSurface,
       shouldUseImageFallback,
       scopedLatestFrameSrc: scopedLatestFrameSrc ?? null,
@@ -594,6 +613,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     fallbackFrameRefreshTick,
     hasRenderableVideo,
     hasLiveRemoteVideoTrack,
+    hasConnectedRemoteVideoTrack,
     lastVisibleFrameSrc,
     prefersConnectedVideoSurface,
     scopedLatestFrameSrc,
@@ -608,6 +628,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     webRtcConnected,
     webRtcRemoteStream,
     webRtcUnavailableMessage,
+    waitingForDecodedVideo,
   ]);
 
   return (

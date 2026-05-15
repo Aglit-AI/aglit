@@ -24,7 +24,9 @@ import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '../crypto';
 import { parseDeepLink, type DeepLinkTarget } from '../links/mobileDeepLinks';
 import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import type { ActiveChatTarget } from '../types/mobileApp';
 
 const NOTIFICATION_RESPONSE_MAX_AGE_MS = 60_000;
@@ -170,7 +172,12 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     openRemoteOverlaySurface,
   } = props;
   const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
+  const setSelectedMainSection = useMobileMainSectionStore(state => state.setSelectedMainSection);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
+  const setSelectedDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
+  const setSelectedWorkspaceId = useMobileRemoteSelectionStore(
+    state => state.setSelectedWorkspaceId
+  );
   const remoteAccessRootUrl = String(remoteAccessApiUrl || '').replace(
     /\/remote-access\/api\/?$/,
     ''
@@ -206,10 +213,31 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         void openRemoteOverlaySurface(target.surface, target.deviceId);
         return;
       }
+      if (target.type === 'dashboard') {
+        logAppEvent('deep_link_opened', {
+          target_type: 'dashboard',
+          has_device_id: Boolean(target.deviceId),
+          has_workspace_id: Boolean(target.workspaceId),
+        });
+        if (target.deviceId) {
+          setSelectedDeviceId(target.deviceId);
+        }
+        if (target.workspaceId) {
+          setSelectedWorkspaceId(target.workspaceId);
+        }
+        setSelectedMainSection('dashboard');
+        return;
+      }
       if (target.type === 'session') {
-        const resolvedDeviceId = activeRemoteDeviceIdRef.current;
+        const resolvedDeviceId = target.deviceId || activeRemoteDeviceIdRef.current;
         if (!resolvedDeviceId) {
           return;
+        }
+        if (target.deviceId) {
+          setSelectedDeviceId(target.deviceId);
+        }
+        if (target.workspaceId) {
+          setSelectedWorkspaceId(target.workspaceId);
         }
         logAppEvent('deep_link_opened', { target_type: 'session' });
         queueActiveChat({
@@ -218,6 +246,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           sessionId: target.sessionId,
           mode: target.mode ?? undefined,
           deviceId: resolvedDeviceId,
+          workspaceId: target.workspaceId ?? undefined,
         });
         return;
       }
@@ -254,6 +283,9 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       resolveAgentTitle,
       rootAgentId,
       setShowAccountDrawer,
+      setSelectedDeviceId,
+      setSelectedMainSection,
+      setSelectedWorkspaceId,
       setShowNavDrawer,
       openRemoteOverlaySurface,
     ]

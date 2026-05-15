@@ -158,7 +158,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
     return eligibleForDedicatedWebRtcViewer;
   }, [eligibleForDedicatedWebRtcViewer]);
-  const [webRtcRequested, setWebRtcRequested] = useState(() => shouldAutoRequestWebRtc());
 
   useEffect(() => {
     setSelectedStartFrame(defaultStartFrame);
@@ -177,7 +176,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       }
       setSelectedStartFrame(null);
     }
-    setWebRtcRequested(shouldAutoRequest);
   }, [effectiveLiveEvent.streamId, shouldAutoRequestWebRtc, webRtcStreamKey]);
 
   const handleChangeStartFrame = useCallback(
@@ -186,9 +184,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
         if (isWebRtcDisabledForStream(webRtcStreamKey)) {
           requestWebRtcRetryForStream(webRtcStreamKey);
         }
-        setWebRtcRequested(true);
-      } else if (nextStartFrame != null) {
-        setWebRtcRequested(false);
       }
       setSelectedStartFrame(nextStartFrame);
       onChangeStartFrame?.(nextStartFrame);
@@ -197,7 +192,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   );
 
   const shouldRenderDedicatedWebRtcViewer =
-    eligibleForDedicatedWebRtcViewer && webRtcRequested && selectedStartFrame == null;
+    eligibleForDedicatedWebRtcViewer && selectedStartFrame == null;
 
   // Discriminate by appId
   switch (appId) {

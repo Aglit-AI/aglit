@@ -114,10 +114,17 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
 
   const handleDevicePickerDelete = useCallback(
     (deviceId: string) => {
+      const device = devices.find((candidate: any) => candidate?.deviceId === deviceId);
+      const isPersonalDevice =
+        device?.registrationType === 'personal' ||
+        (!device?.registrationType && device?.shared !== true);
+      if (!isPersonalDevice) {
+        return;
+      }
       logAppEvent('remote_device_delete_tapped', { has_device_id: Boolean(deviceId) });
       void deleteRemoteDevice(deviceId);
     },
-    [deleteRemoteDevice, logAppEvent]
+    [deleteRemoteDevice, devices, logAppEvent]
   );
 
   useEffect(() => {

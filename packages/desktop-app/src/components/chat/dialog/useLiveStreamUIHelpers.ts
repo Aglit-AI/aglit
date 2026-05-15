@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 import { getVisualFrames, isDesktopStream, isStreamRunning } from '../../../stores/liveStreamStore';
+import {
+  canRenderInLiveStreamSurface,
+  isRunningDesktopLiveStream,
+} from '../live-stream/liveStreamSurfaceEligibility';
 
 const LAST_ACTIVE_STREAM_STORAGE_PREFIX = 'aglit:last-live-stream:';
 export const WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX = 1024;
@@ -193,15 +197,11 @@ export function usePreferredPublicVisualStream({
       return getMostRecentStream(nonDesktopRunningCandidates);
     }
 
-    if (
-      desktopStream &&
-      getVisualFrames(desktopStream).length > 0 &&
-      isFreshPublicVisualStream(desktopStream)
-    ) {
+    if (isRunningDesktopLiveStream(desktopStream) && isFreshPublicVisualStream(desktopStream)) {
       return desktopStream;
     }
 
-    return freshScopedVisualCandidates[0] ?? null;
+    return freshScopedVisualCandidates.find(canRenderInLiveStreamSurface) ?? null;
   }, [
     desktopStream,
     publicToolHoldState.holdUntil,

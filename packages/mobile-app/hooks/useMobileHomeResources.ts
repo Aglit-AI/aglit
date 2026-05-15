@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import * as SecureStore from 'expo-secure-store';
-import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import {
+  buildWorkspaceReferenceIconPath,
+  createRuntimeApiClient,
+  RuntimeApiEndpoint,
+} from '@aglit-ai/types';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
-
-const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
 
 type RemotePackageReferencesResponse = {
   success?: boolean;
@@ -38,6 +39,81 @@ const toTrimmedString = (value: unknown): string | undefined => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+
+const readTaskPreviewMediaUrl = (task: Record<string, unknown>): string | undefined => {
+  const topLevelPreview = asRecord(task.preview);
+  const sequence = asRecord(task.sequence);
+  const tool = asRecord(sequence?.tool);
+  const config = asRecord(tool?.config);
+  const metadata = asRecord(config?.metadata);
+  const metadataPreview = asRecord(metadata?.uiPreview);
+  const preview = topLevelPreview ?? metadataPreview;
+  return (
+    toTrimmedString(task.imageUrl) ||
+    toTrimmedString(task.iconUrl) ||
+    toTrimmedString(preview?.imageUrl) ||
+    toTrimmedString(preview?.iconUrl)
+  );
+};
+
+const extractTaskWorkspaceId = (task: Record<string, unknown>): string | null => {
+  const managedSource = asRecord(task.managedSource);
+  const directWorkspaceId = toTrimmedString(managedSource?.workspaceId);
+  if (directWorkspaceId) {
+    return directWorkspaceId;
+  }
+
+  const sourceUrl =
+    toTrimmedString(task.managedSourceUrl) || toTrimmedString(managedSource?.sourceUrl);
+  if (!sourceUrl) {
+    return null;
+  }
+
+  try {
+    const url = new URL(sourceUrl);
+    return toTrimmedString(url.searchParams.get('workspaceId')) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveMobileTaskImageUrl = (
+  task: Record<string, unknown>,
+  remoteRuntimeBaseUrl: string,
+  selectedWorkspaceId: string | null,
+  activeDeviceId: string | null,
+  rootAgentId: string | null | undefined
+): string | undefined => {
+  const previewUrl = readTaskPreviewMediaUrl(task);
+  const workspaceId = extractTaskWorkspaceId(task) ?? selectedWorkspaceId;
+  const normalizedRootAgentId = rootAgentId?.trim() || '';
+  const rawUrl =
+    previewUrl ||
+    (workspaceId
+      ? buildWorkspaceReferenceIconPath(workspaceId, {
+          ...(normalizedRootAgentId ? { agentId: normalizedRootAgentId } : {}),
+        })
+      : '');
+  const trimmedUrl = rawUrl.trim();
+  if (!trimmedUrl) {
+    return undefined;
+  }
+  if (/^(data|file):/i.test(trimmedUrl)) {
+    return trimmedUrl;
+  }
+  try {
+    const url = new URL(trimmedUrl, remoteRuntimeBaseUrl);
+    if (activeDeviceId && url.origin === new URL(remoteRuntimeBaseUrl).origin) {
+      url.searchParams.set('deviceId', activeDeviceId);
+    }
+    return url.toString();
+  } catch {
+    return undefined;
+  }
 };
 
 const normalizeExamplePhrasePrompt = (value: string): string => {
@@ -331,7 +407,19 @@ export function useMobileHomeResources(props: any) {
               return taskId.length > 0 && workspaceTaskIds?.has(taskId);
             })
           : fetchedTasks;
-      setTasks(nextTasks);
+      const activeDeviceId = activeRemoteDeviceIdRef.current?.trim() || null;
+      setTasks(
+        nextTasks.map((task: Record<string, unknown>) => {
+          const imageUrl = resolveMobileTaskImageUrl(
+            task,
+            remoteRuntimeBaseUrl,
+            resolvedWorkspaceId,
+            activeDeviceId,
+            rootAgentId
+          );
+          return imageUrl ? { ...task, imageUrl } : task;
+        })
+      );
     } catch (error) {
       console.warn('Failed to load tasks', error);
       const reason = getRemoteSessionErrorReason(error);
@@ -349,6 +437,7 @@ export function useMobileHomeResources(props: any) {
       setTasksLoading(false);
     }
   }, [
+    activeRemoteDeviceIdRef,
     executeTaskTool,
     getRemoteSessionErrorReason,
     hasSession,
@@ -360,7 +449,9 @@ export function useMobileHomeResources(props: any) {
     resetRemoteAccessCredentials,
     parseRemoteJsonResponse,
     remoteRequester,
+    remoteRuntimeBaseUrl,
     remoteRuntimeClient,
+    rootAgentId,
     setTasks,
     setTasksLoading,
     showAnywhereAccessDialog,
@@ -408,7 +499,7 @@ export function useMobileHomeResources(props: any) {
         },
       });
       if (response.status === 304) {
-        console.log('[home-references] Preserving cached references after 304', {
+        console.log('[home-references] References unchanged after 304', {
           deviceId: activeRemoteDeviceIdRef.current || null,
           rootAgentId,
         });
@@ -426,17 +517,7 @@ export function useMobileHomeResources(props: any) {
           deviceId: activeRemoteDeviceIdRef.current || null,
           rootAgentId,
         });
-        try {
-          const stored = await SecureStore.getItemAsync(LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY);
-          if (stored) {
-            const parsed = JSON.parse(stored);
-            if (Array.isArray(parsed)) {
-              setAvailableHomeReferences(parsed);
-            }
-          }
-        } catch {
-          // Ignore stale cache parse errors and leave current references intact.
-        }
+        setAvailableHomeReferences([]);
         return;
       }
       const resolvedReferences = Array.isArray(data?.effectiveReferences)
@@ -578,18 +659,6 @@ export function useMobileHomeResources(props: any) {
         })),
       });
       setAvailableHomeReferences(deduped);
-      const serializedReferences = JSON.stringify(deduped);
-      if (serializedReferences.length <= 2048) {
-        void SecureStore.setItemAsync(
-          LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY,
-          serializedReferences
-        ).catch(() => {});
-      } else {
-        console.log('[home-references] Skipping SecureStore cache for large reference list', {
-          byteLength: serializedReferences.length,
-          count: deduped.length,
-        });
-      }
     } catch (error) {
       console.warn('Failed to load home references', error);
       const reason = getRemoteSessionErrorReason(error);
@@ -602,17 +671,7 @@ export function useMobileHomeResources(props: any) {
           resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
         }
       }
-      try {
-        const stored = await SecureStore.getItemAsync(LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed)) {
-            setAvailableHomeReferences(parsed);
-          }
-        }
-      } catch {
-        // Ignore stale cache parse errors and leave current references intact.
-      }
+      setAvailableHomeReferences([]);
     }
   }, [
     activeRemoteDeviceIdRef,
@@ -631,6 +690,7 @@ export function useMobileHomeResources(props: any) {
     setAvailableHomeReferences,
     showAnywhereAccessDialog,
     rootAgentId,
+    remoteRuntimeBaseUrl,
   ]);
 
   const refreshChatLandingAglits = useCallback(async () => {

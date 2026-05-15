@@ -2026,6 +2026,12 @@ export const mobileAppStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(125,211,252,0.38)',
     backgroundColor: 'rgba(34,211,238,0.12)',
+    overflow: 'hidden',
+  },
+  homeTaskRunButtonLogo: {
+    width: 24,
+    height: 24,
+    borderRadius: 9,
   },
   homeTaskRunButtonDisabled: {
     opacity: 0.6,
@@ -3104,8 +3110,18 @@ export const mobileAppStyles = StyleSheet.create({
     maxHeight: 320,
   },
   devicePickerListContent: {
-    gap: 10,
     paddingBottom: 4,
+  },
+  devicePickerSection: {
+    gap: 10,
+    marginBottom: 14,
+  },
+  devicePickerSectionTitle: {
+    color: '#64748b',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
   },
   deviceSwipeRow: {
     position: 'relative',

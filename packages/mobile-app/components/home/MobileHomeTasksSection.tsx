@@ -1,4 +1,4 @@
-import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 
 import { CalendarClock, ClipboardCheck } from 'lucide-react-native';
 
@@ -13,6 +13,18 @@ type MobileHomeTasksSectionProps = {
   sectionMaxWidth: number;
   homeTasks: TaskSummary[];
   taskCardWidth: number | `${number}%`;
+};
+
+const resolveTaskLogoUri = (task: TaskSummary): string | null => {
+  const record = task as Record<string, any>;
+  const preview = record.preview && typeof record.preview === 'object' ? record.preview : null;
+  const candidates = [record.imageUrl, record.iconUrl, preview?.imageUrl, preview?.iconUrl];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
 };
 
 export function MobileHomeTasksSection({
@@ -54,6 +66,7 @@ export function MobileHomeTasksSection({
             const isRunning = runningTaskId === task.id;
             const disableLaunch =
               isRestoringSession || tasksLoading || Boolean(runningTaskId) || !runTask;
+            const taskLogoUri = resolveTaskLogoUri(task);
             return (
               <View key={task.id} style={[styles.homeTaskCard, { width: taskCardWidth }]}>
                 <Text style={styles.homeTaskTitle} numberOfLines={1} ellipsizeMode="tail">
@@ -78,6 +91,8 @@ export function MobileHomeTasksSection({
                 >
                   {isRunning ? (
                     <ActivityIndicator size="small" color="#bae6fd" />
+                  ) : taskLogoUri ? (
+                    <Image source={{ uri: taskLogoUri }} style={styles.homeTaskRunButtonLogo} />
                   ) : (
                     <ClipboardCheck size={14} color="#bae6fd" strokeWidth={2.3} />
                   )}

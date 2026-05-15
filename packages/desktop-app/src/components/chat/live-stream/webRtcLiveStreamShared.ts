@@ -316,6 +316,11 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     message.includes('load failed') ||
     message.includes('failed to fetch') ||
     message.includes('network request failed') ||
+    message.includes('timed out') ||
+    message.includes('peer connection disconnected') ||
+    message.includes('peer connection failed') ||
+    message.includes('ice connection failed') ||
+    message.includes('ice connection closed') ||
     message.includes('invalid state') ||
     message.includes('aborted')
   );

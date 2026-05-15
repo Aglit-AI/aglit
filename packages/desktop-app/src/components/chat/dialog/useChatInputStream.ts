@@ -137,7 +137,6 @@ export const useChatInputStream = (
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
             toolReason: 'UI: Queue message for awaiting prewarm session',
-            toast: 'Message queued for the prewarmed session.',
           });
           return;
         }

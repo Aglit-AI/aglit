@@ -79,21 +79,37 @@ type HostWebRtcErrorPayload = {
   permission?: 'screen-recording';
 };
 
+type ActiveWebRtcHostConnection = {
+  request: RemoteDesktopWebRtcRequest;
+  peer: RTCPeerConnection;
+  mediaStream: MediaStream;
+  mediaCleanup: (() => void) | null;
+  pollTimer: number | null;
+  since: number;
+  token: number;
+  agentId: string;
+  lastHostEventAt: number;
+  pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string } | null;
+  moveDispatchTimer: number | null;
+  reliableInputQueue: Promise<void>;
+};
+
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 100;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 200;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 300;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 1000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
-const DESKTOP_WEBRTC_TARGET_FPS = 30;
-const DESKTOP_WEBRTC_MAX_FPS = 60;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 5120;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 3200;
-const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 2560;
-const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 1600;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 35_000_000;
+const DESKTOP_WEBRTC_TARGET_FPS = 24;
+const DESKTOP_WEBRTC_MAX_FPS = 30;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 3840;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 2400;
+const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1920;
+const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 1200;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 18_000_000;
 
 const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
@@ -195,10 +211,10 @@ const dispatchWebRtcInputMessage = async (
   await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
     input: {
       sessionId,
-      ...(typeof agentId === 'string' && agentId.trim().length > 0
-        ? { agentId: agentId.trim() }
-        : {}),
-      body: message,
+      body:
+        typeof agentId === 'string' && agentId.trim().length > 0
+          ? { ...message, agentId: agentId.trim() }
+          : message,
     },
   });
 };
@@ -417,27 +433,13 @@ export function RemoteDesktopWebRtcHostProvider({
   children?: React.ReactNode;
 }) {
   const sessionIdRef = useRef<string | null>(sessionId);
-  const peerRef = useRef<RTCPeerConnection | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const mediaCleanupRef = useRef<(() => void) | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
-  const sinceRef = useRef(0);
+  const activeHostsRef = useRef<Map<string, ActiveWebRtcHostConnection>>(new Map());
+  const hostTokenRef = useRef(0);
   const discoverySinceRef = useRef(0);
-  const lastHandledRequestRef = useRef<string | null>(null);
-  const activeRequestRef = useRef<RemoteDesktopWebRtcRequest | null>(null);
-  const activeHostTokenRef = useRef(0);
-  const lastHostEventAtRef = useRef(0);
-  const lastHostEventSessionIdRef = useRef<string | null>(null);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
   const pendingSessionPollInFlightRef = useRef(false);
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
   const emptyDiscoveryPollCountRef = useRef(0);
-  const reliableInputQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const activeAgentIdRef = useRef<string | null>(null);
-  const pendingMoveMessageRef = useRef<{ message: WebRtcInputMessage; sessionId: string } | null>(
-    null
-  );
-  const moveDispatchTimerRef = useRef<number | null>(null);
 
   const buildNoCacheHeaders = useCallback(
     (headers?: Record<string, string>): Record<string, string> => ({
@@ -452,78 +454,88 @@ export function RemoteDesktopWebRtcHostProvider({
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  const cleanupPeer = useCallback(() => {
-    if (pollTimerRef.current != null) {
-      window.clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
+  const cleanupHostConnection = useCallback((webrtcSessionId: string) => {
+    const connection = activeHostsRef.current.get(webrtcSessionId);
+    if (!connection) {
+      return;
+    }
+    activeHostsRef.current.delete(webrtcSessionId);
+    if (connection.pollTimer != null) {
+      window.clearTimeout(connection.pollTimer);
+      connection.pollTimer = null;
+    }
+    if (connection.moveDispatchTimer != null) {
+      window.clearTimeout(connection.moveDispatchTimer);
+      connection.moveDispatchTimer = null;
     }
     try {
-      mediaCleanupRef.current?.();
+      connection.mediaCleanup?.();
     } catch {
-      // ignore
+      // ignore cleanup races
     }
-    mediaCleanupRef.current = null;
     try {
-      peerRef.current?.close();
+      connection.peer.close();
     } catch {
-      // ignore
+      // ignore cleanup races
     }
-    peerRef.current = null;
-    if (mediaStreamRef.current) {
-      for (const track of mediaStreamRef.current.getTracks()) {
+    for (const track of connection.mediaStream.getTracks()) {
+      try {
         track.stop();
+      } catch {
+        // ignore cleanup races
       }
-      mediaStreamRef.current = null;
-    }
-    sinceRef.current = 0;
-    activeRequestRef.current = null;
-    activeAgentIdRef.current = null;
-    lastHostEventAtRef.current = 0;
-    lastHostEventSessionIdRef.current = null;
-    pendingMoveMessageRef.current = null;
-    if (moveDispatchTimerRef.current != null) {
-      window.clearTimeout(moveDispatchTimerRef.current);
-      moveDispatchTimerRef.current = null;
     }
   }, []);
 
+  const cleanupPeer = useCallback(() => {
+    for (const webrtcSessionId of Array.from(activeHostsRef.current.keys())) {
+      cleanupHostConnection(webrtcSessionId);
+    }
+  }, [cleanupHostConnection]);
+
   const enqueueReliableInput = useCallback(
-    (message: WebRtcInputMessage, currentSessionId: string) => {
-      reliableInputQueueRef.current = reliableInputQueueRef.current
+    (
+      connection: ActiveWebRtcHostConnection,
+      message: WebRtcInputMessage,
+      currentSessionId: string
+    ) => {
+      connection.reliableInputQueue = connection.reliableInputQueue
         .catch(() => {
           // Keep the queue alive after a prior failure.
         })
         .then(async () => {
-          await dispatchWebRtcInputMessage(message, currentSessionId, activeAgentIdRef.current);
+          await dispatchWebRtcInputMessage(message, currentSessionId, connection.agentId);
         });
-      return reliableInputQueueRef.current;
+      return connection.reliableInputQueue;
     },
     []
   );
 
-  const scheduleMoveDispatch = useCallback(() => {
-    if (moveDispatchTimerRef.current != null) {
+  const scheduleMoveDispatch = useCallback((connection: ActiveWebRtcHostConnection) => {
+    if (connection.moveDispatchTimer != null) {
       return;
     }
-    moveDispatchTimerRef.current = window.setTimeout(() => {
-      moveDispatchTimerRef.current = null;
-      const pending = pendingMoveMessageRef.current;
-      pendingMoveMessageRef.current = null;
+    connection.moveDispatchTimer = window.setTimeout(() => {
+      connection.moveDispatchTimer = null;
+      const pending = connection.pendingMoveMessage;
+      connection.pendingMoveMessage = null;
       if (!pending) {
         return;
       }
-      void dispatchWebRtcInputMessage(pending.message, pending.sessionId, activeAgentIdRef.current)
+      void dispatchWebRtcInputMessage(pending.message, pending.sessionId, connection.agentId)
         .then(() => {
           console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
             type: pending.message.type,
             target: pending.message.target,
             sessionId: pending.sessionId,
+            webrtcSessionId: connection.request.webrtcSessionId,
           });
         })
         .catch(error => {
           console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch coalesced move input', {
             type: pending.message.type,
             target: pending.message.target,
+            webrtcSessionId: connection.request.webrtcSessionId,
             error,
           });
         });
@@ -541,8 +553,8 @@ export function RemoteDesktopWebRtcHostProvider({
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
       return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN;
     }
-    if (activeRequestRef.current) {
-      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS;
+    if (activeHostsRef.current.size > 0) {
+      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE;
     }
     if (emptyDiscoveryPollCountRef.current >= 12) {
       return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE;
@@ -552,6 +564,19 @@ export function RemoteDesktopWebRtcHostProvider({
     }
     return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS;
   }, []);
+
+  function isHostConnectionActive(connection: ActiveWebRtcHostConnection): boolean {
+    const peerTransportConnected =
+      ['connected', 'completed'].includes(connection.peer.iceConnectionState) &&
+      ['connected'].includes(connection.peer.connectionState);
+    const hasRecentHostActivity =
+      connection.lastHostEventAt > 0 && Date.now() - connection.lastHostEventAt < 2500;
+    return (
+      !['failed', 'closed', 'disconnected'].includes(connection.peer.connectionState) &&
+      !['failed', 'closed', 'disconnected'].includes(connection.peer.iceConnectionState) &&
+      (peerTransportConnected || hasRecentHostActivity)
+    );
+  }
 
   const startHostForRequest = useCallback(
     async (request: RemoteDesktopWebRtcRequest): Promise<boolean> => {
@@ -588,106 +613,19 @@ export function RemoteDesktopWebRtcHostProvider({
       if (!request?.webrtcSessionId || !request.streamId) {
         return false;
       }
-      const activeRequest = activeRequestRef.current;
-      const activePeer = peerRef.current;
-      const sameRequestHasRecentActivity =
-        lastHostEventSessionIdRef.current === request.webrtcSessionId &&
-        lastHostEventAtRef.current > 0 &&
-        Date.now() - lastHostEventAtRef.current < 2500;
-      const sameRequestTransportConnected =
-        activePeer &&
-        ['connected', 'completed'].includes(activePeer.iceConnectionState) &&
-        ['connected'].includes(activePeer.connectionState);
-      const sameRequestStillActive =
-        lastHandledRequestRef.current === request.webrtcSessionId &&
-        activeRequest?.webrtcSessionId === request.webrtcSessionId &&
-        activePeer != null &&
-        !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
-        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState) &&
-        (sameRequestTransportConnected || sameRequestHasRecentActivity);
-      if (sameRequestStillActive) {
+      const existingConnection = activeHostsRef.current.get(request.webrtcSessionId);
+      if (existingConnection && isHostConnectionActive(existingConnection)) {
         return true;
       }
-      if (lastHandledRequestRef.current === request.webrtcSessionId) {
-        console.warn('[RemoteDesktopWebRtcHost] Clearing stale handled request marker', {
+      if (existingConnection) {
+        console.warn('[RemoteDesktopWebRtcHost] Clearing stale host connection', {
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
-          hasActiveRequest: Boolean(activeRequest),
-          hasActivePeer: Boolean(activePeer),
-          connectionState: activePeer?.connectionState ?? null,
-          iceConnectionState: activePeer?.iceConnectionState ?? null,
+          connectionState: existingConnection.peer.connectionState,
+          iceConnectionState: existingConnection.peer.iceConnectionState,
         });
-        lastHandledRequestRef.current = null;
-        if (activeRequest?.webrtcSessionId === request.webrtcSessionId) {
-          activeRequestRef.current = null;
-        }
-      }
-      const activeRequestCreatedAt =
-        typeof activeRequest?.createdAt === 'number' ? activeRequest.createdAt : 0;
-      const incomingRequestCreatedAt =
-        typeof request.createdAt === 'number' && request.createdAt > 0
-          ? request.createdAt
-          : Date.now();
-      const isNewerEquivalentRequest =
-        activeRequestCreatedAt > 0 &&
-        incomingRequestCreatedAt > activeRequestCreatedAt &&
-        activeRequest &&
-        activeRequest.chatSessionId === currentSessionId &&
-        activeRequest.streamId === request.streamId &&
-        (activeRequest.streamType ?? 'desktop') === (request.streamType ?? 'desktop') &&
-        (activeRequest.appId ?? '') === (request.appId ?? '') &&
-        (activeRequest.windowId ?? '') === (request.windowId ?? '') &&
-        (activeRequest.displayId ?? null) === (request.displayId ?? null);
-      const hasRecentHostActivity =
-        lastHostEventSessionIdRef.current === activeRequest?.webrtcSessionId &&
-        lastHostEventAtRef.current > 0 &&
-        Date.now() - lastHostEventAtRef.current < 2500;
-      const peerTransportConnected =
-        activePeer &&
-        ['connected', 'completed'].includes(activePeer.iceConnectionState) &&
-        ['connected'].includes(activePeer.connectionState);
-      const activeSessionHealthy =
-        activePeer &&
-        activeRequest &&
-        lastHandledRequestRef.current &&
-        lastHandledRequestRef.current !== request.webrtcSessionId &&
-        activeRequest.chatSessionId === currentSessionId &&
-        activeRequest.streamId === request.streamId &&
-        (activeRequest.streamType ?? 'desktop') === (request.streamType ?? 'desktop') &&
-        (activeRequest.appId ?? '') === (request.appId ?? '') &&
-        (activeRequest.windowId ?? '') === (request.windowId ?? '') &&
-        (activeRequest.displayId ?? null) === (request.displayId ?? null) &&
-        !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
-        !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState) &&
-        (peerTransportConnected || hasRecentHostActivity);
-      if (activeSessionHealthy && !isNewerEquivalentRequest) {
-        console.log(
-          '[RemoteDesktopWebRtcHost] Deferring replacement WebRTC request while active host is healthy',
-          {
-            currentWebRtcSessionId: lastHandledRequestRef.current,
-            replacementWebRtcSessionId: request.webrtcSessionId,
-            chatSessionId: currentSessionId,
-            streamId: request.streamId,
-            connectionState: activePeer.connectionState,
-            iceConnectionState: activePeer.iceConnectionState,
-          }
-        );
-        return false;
-      }
-      if (activeSessionHealthy && isNewerEquivalentRequest) {
-        console.log(
-          '[RemoteDesktopWebRtcHost] Ignoring newer equivalent WebRTC request while active host is healthy',
-          {
-            currentWebRtcSessionId: lastHandledRequestRef.current,
-            replacementWebRtcSessionId: request.webrtcSessionId,
-            chatSessionId: currentSessionId,
-            streamId: request.streamId,
-            connectionState: activePeer.connectionState,
-            iceConnectionState: activePeer.iceConnectionState,
-          }
-        );
-        return false;
+        cleanupHostConnection(request.webrtcSessionId);
       }
       if (!canUseLocalMediaCapture() && !canUseFrameBackedWebRtcCapture()) {
         console.warn(
@@ -700,21 +638,29 @@ export function RemoteDesktopWebRtcHostProvider({
         );
         return false;
       }
-      const hostToken = activeHostTokenRef.current + 1;
-      activeHostTokenRef.current = hostToken;
-      cleanupPeer();
-      lastHandledRequestRef.current = request.webrtcSessionId;
-      lastHostEventAtRef.current = 0;
-      lastHostEventSessionIdRef.current = null;
-      activeRequestRef.current = {
+      const incomingRequestCreatedAt =
+        typeof request.createdAt === 'number' && request.createdAt > 0
+          ? request.createdAt
+          : Date.now();
+      const activeAgentId =
+        typeof request.agentId === 'string' && request.agentId.trim().length > 0
+          ? request.agentId.trim()
+          : null;
+      if (!activeAgentId) {
+        console.warn('[RemoteDesktopWebRtcHost] Ignoring WebRTC request without agentId', {
+          sessionId: currentSessionId,
+          webrtcSessionId: request.webrtcSessionId,
+          streamId: request.streamId,
+        });
+        return false;
+      }
+      const hostToken = hostTokenRef.current + 1;
+      hostTokenRef.current = hostToken;
+      const normalizedRequest: RemoteDesktopWebRtcRequest = {
         ...request,
         createdAt: incomingRequestCreatedAt,
         chatSessionId: currentSessionId,
       };
-      activeAgentIdRef.current =
-        typeof request.agentId === 'string' && request.agentId.trim().length > 0
-          ? request.agentId.trim()
-          : null;
       const hostStartRequestedAt = Date.now();
 
       try {
@@ -780,6 +726,7 @@ export function RemoteDesktopWebRtcHostProvider({
         });
 
         let displayStream: MediaStream | null = null;
+        let mediaCleanup: (() => void) | null = null;
         let abortHostFromCapture: (() => void) | null = null;
 
         if (canUseLocalMediaCapture()) {
@@ -994,7 +941,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
           displayStream = captureCanvas.captureStream(DESKTOP_WEBRTC_TARGET_FPS);
           captureTrack = displayStream.getVideoTracks()[0] ?? null;
-          mediaCleanupRef.current = stopCapturePump;
+          mediaCleanup = stopCapturePump;
           if (!captureTrack) {
             throw new Error('Canvas capture stream did not expose a video track');
           }
@@ -1010,39 +957,46 @@ export function RemoteDesktopWebRtcHostProvider({
           scheduleNextCapture(0);
         }
 
-        mediaStreamRef.current = displayStream;
+        const peer = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        });
+        const connection: ActiveWebRtcHostConnection = {
+          request: normalizedRequest,
+          peer,
+          mediaStream: displayStream,
+          mediaCleanup,
+          pollTimer: null,
+          since: 0,
+          token: hostToken,
+          agentId: activeAgentId,
+          lastHostEventAt: 0,
+          pendingMoveMessage: null,
+          moveDispatchTimer: null,
+          reliableInputQueue: Promise.resolve(),
+        };
+        activeHostsRef.current.set(request.webrtcSessionId, connection);
+
         for (const track of displayStream.getVideoTracks()) {
           track.contentHint = 'text';
           track.addEventListener(
             'ended',
             () => {
-              try {
-                mediaCleanupRef.current?.();
-              } catch {
-                // ignore cleanup races
-              }
               console.warn('[RemoteDesktopWebRtcHost] Capture track ended', {
                 streamId: request.streamId,
                 webrtcSessionId: request.webrtcSessionId,
               });
-              lastHandledRequestRef.current = null;
-              cleanupPeer();
+              cleanupHostConnection(request.webrtcSessionId);
             },
             { once: true }
           );
         }
 
-        const peer = new RTCPeerConnection({
-          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-        });
-        peerRef.current = peer;
         let disconnectedCleanupTimer: number | null = null;
         let hostCandidateCount = 0;
         const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
         const isCurrentHost = () =>
-          activeHostTokenRef.current === hostToken &&
-          lastHandledRequestRef.current === request.webrtcSessionId &&
-          peerRef.current === peer;
+          activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken &&
+          activeHostsRef.current.get(request.webrtcSessionId)?.peer === peer;
         const stopHostForCurrentRequest = () => {
           if (disconnectedCleanupTimer != null) {
             window.clearTimeout(disconnectedCleanupTimer);
@@ -1051,10 +1005,7 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!isCurrentHost()) {
             return;
           }
-          activeHostTokenRef.current += 1;
-          lastHandledRequestRef.current = null;
-          activeRequestRef.current = null;
-          cleanupPeer();
+          cleanupHostConnection(request.webrtcSessionId);
         };
         abortHostFromCapture = stopHostForCurrentRequest;
         const flushPendingViewerIceCandidates = async (): Promise<void> => {
@@ -1166,11 +1117,11 @@ export function RemoteDesktopWebRtcHostProvider({
               webrtcSessionId: request.webrtcSessionId,
             });
             if (parsed.type === 'move') {
-              pendingMoveMessageRef.current = { message: parsed, sessionId: currentSessionId };
-              scheduleMoveDispatch();
+              connection.pendingMoveMessage = { message: parsed, sessionId: currentSessionId };
+              scheduleMoveDispatch(connection);
               return;
             }
-            void enqueueReliableInput(parsed, currentSessionId)
+            void enqueueReliableInput(connection, parsed, currentSessionId)
               .then(() => {
                 console.log('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
                   label: channel.label,
@@ -1236,8 +1187,12 @@ export function RemoteDesktopWebRtcHostProvider({
               input: {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
+                agentId: activeAgentId,
                 from: 'host',
                 candidate: event.candidate.toJSON(),
+              },
+              query: {
+                agentId: activeAgentId,
               },
             })
             .catch(error => {
@@ -1245,7 +1200,6 @@ export function RemoteDesktopWebRtcHostProvider({
             });
         };
 
-        sinceRef.current = 0;
         let consecutiveSessionNotFoundPolls = 0;
         const pollEvents = async () => {
           if (!isCurrentHost()) {
@@ -1261,7 +1215,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   }
                   return electronInvoke('remote-desktop:webrtc-get-host-events', {
                     sessionId: request.webrtcSessionId,
-                    since: sinceRef.current,
+                    since: connection.since,
                   });
                 })()) as LocalWebRtcEventsResult)
               : await getRuntimeAPI().requestEndpoint(
@@ -1270,8 +1224,12 @@ export function RemoteDesktopWebRtcHostProvider({
                     input: {
                       sessionId: currentSessionId,
                       webrtcSessionId: request.webrtcSessionId,
+                      agentId: activeAgentId,
                       role: 'host',
-                      since: sinceRef.current,
+                      since: connection.since,
+                    },
+                    query: {
+                      agentId: activeAgentId,
                     },
                     headers: buildNoCacheHeaders(),
                     cache: 'no-store',
@@ -1291,10 +1249,10 @@ export function RemoteDesktopWebRtcHostProvider({
               if (!isCurrentHost()) {
                 return;
               }
-              lastHostEventAtRef.current = Date.now();
-              lastHostEventSessionIdRef.current = request.webrtcSessionId;
-              const ts = typeof event?.timestamp === 'number' ? event.timestamp : sinceRef.current;
-              sinceRef.current = Math.max(sinceRef.current, ts);
+              connection.lastHostEventAt = Date.now();
+              const ts =
+                typeof event?.timestamp === 'number' ? event.timestamp : connection.since;
+              connection.since = Math.max(connection.since, ts);
               if (
                 event?.type === 'offer' &&
                 event?.payload?.sdp &&
@@ -1329,8 +1287,12 @@ export function RemoteDesktopWebRtcHostProvider({
                       input: {
                         sessionId: currentSessionId,
                         webrtcSessionId: request.webrtcSessionId,
+                        agentId: activeAgentId,
                         from: 'host',
                         sdp: answerSdp,
+                      },
+                      query: {
+                        agentId: activeAgentId,
                       },
                     }
                   );
@@ -1387,7 +1349,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           } finally {
             if (isCurrentHost()) {
-              pollTimerRef.current = window.setTimeout(() => {
+              connection.pollTimer = window.setTimeout(() => {
                 void pollEvents();
               }, nextPollDelayMs);
             }
@@ -1396,15 +1358,8 @@ export function RemoteDesktopWebRtcHostProvider({
         void pollEvents();
         return true;
       } catch (error) {
-        if (activeHostTokenRef.current === hostToken) {
-          activeHostTokenRef.current += 1;
-          if (lastHandledRequestRef.current === request.webrtcSessionId) {
-            lastHandledRequestRef.current = null;
-          }
-          if (activeRequestRef.current?.webrtcSessionId === request.webrtcSessionId) {
-            activeRequestRef.current = null;
-          }
-          cleanupPeer();
+        if (activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken) {
+          cleanupHostConnection(request.webrtcSessionId);
         }
         console.error('[RemoteDesktopWebRtcHost] Failed to start host for request:', {
           sessionId: currentSessionId,
@@ -1415,7 +1370,7 @@ export function RemoteDesktopWebRtcHostProvider({
         return false;
       }
     },
-    [cleanupPeer]
+    [cleanupHostConnection, enqueueReliableInput, scheduleMoveDispatch]
   );
 
   const pollPendingSessions = useCallback(async () => {
@@ -1580,28 +1535,8 @@ export function RemoteDesktopWebRtcHostProvider({
   }, [pollPendingSessions]);
 
   function isSessionActivelyHandled(webrtcSessionId: string): boolean {
-    if (lastHandledRequestRef.current !== webrtcSessionId) {
-      return false;
-    }
-    if (activeRequestRef.current?.webrtcSessionId !== webrtcSessionId) {
-      return false;
-    }
-    const activePeer = peerRef.current;
-    if (!activePeer) {
-      return false;
-    }
-    const peerTransportConnected =
-      ['connected', 'completed'].includes(activePeer.iceConnectionState) &&
-      ['connected'].includes(activePeer.connectionState);
-    const hasRecentHostActivity =
-      lastHostEventSessionIdRef.current === webrtcSessionId &&
-      lastHostEventAtRef.current > 0 &&
-      Date.now() - lastHostEventAtRef.current < 2500;
-    return (
-      !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
-      !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState) &&
-      (peerTransportConnected || hasRecentHostActivity)
-    );
+    const connection = activeHostsRef.current.get(webrtcSessionId);
+    return connection ? isHostConnectionActive(connection) : false;
   }
 
   useEffect(() => {
@@ -1707,7 +1642,15 @@ export function RemoteDesktopWebRtcHostProvider({
       node.textContent = JSON.stringify({
         hostEligible: canRunLocalWebRtcHost(),
         sessionId: sessionIdRef.current,
-        activeRequest: activeRequestRef.current,
+        activeRequests: Array.from(activeHostsRef.current.values()).map(connection => ({
+          webrtcSessionId: connection.request.webrtcSessionId,
+          chatSessionId: connection.request.chatSessionId,
+          streamId: connection.request.streamId,
+          streamType: connection.request.streamType,
+          connectionState: connection.peer.connectionState,
+          iceConnectionState: connection.peer.iceConnectionState,
+          lastHostEventAt: connection.lastHostEventAt,
+        })),
         seenPendingSessionIds: Array.from(seenPendingSessionIdsRef.current),
         discoverySince: discoverySinceRef.current,
         pendingPollScheduled: pendingSessionPollTimerRef.current != null,

@@ -77,12 +77,6 @@ export const snapshotToLiveStreamEvent = (
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
   let status: LiveStream['status'] =
     rawStatus === 'running' ? 'running' : rawStatus === 'error' ? 'error' : 'ended';
-  const hasFrames = Array.isArray(snapshot.frames) && snapshot.frames.length > 0;
-  const isVisualApp =
-    snapshot.appId === 'desktop' || snapshot.appId === 'app' || snapshot.appId === 'browser';
-  if (!options?.assumeFinalized && status === 'ended' && isVisualApp && hasFrames) {
-    status = 'running';
-  }
   if (options?.assumeFinalized && status === 'running') {
     status = 'ended';
   }

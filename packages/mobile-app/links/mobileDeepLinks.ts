@@ -23,6 +23,13 @@ export type DeepLinkTarget =
       agentId: string;
       sessionId: string;
       mode: ChatModeParam | null;
+      deviceId?: string | null;
+      workspaceId?: string | null;
+    }
+  | {
+      type: 'dashboard';
+      deviceId?: string | null;
+      workspaceId?: string | null;
     }
   | {
       type: 'remote-surface';
@@ -57,6 +64,8 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     const queryParams = parsed.queryParams ?? {};
     const modeParam = readQueryParam(queryParams.mode);
     const mode = isValidChatModeParam(modeParam) ? modeParam : null;
+    const deviceId = readQueryParam(queryParams.deviceId) ?? null;
+    const workspaceId = readQueryParam(queryParams.workspaceId) ?? null;
 
     if (host === 'voice') {
       const agentIdFromPath = pathParts[0];
@@ -75,6 +84,14 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         type: 'start',
         agentId: agentIdFromPath || agentIdFromQuery || null,
         mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
+      };
+    }
+
+    if (host === 'dashboard' || host === 'home') {
+      return {
+        type: 'dashboard',
+        deviceId,
+        workspaceId,
       };
     }
 
@@ -99,7 +116,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
 
     const agentId = pathParts[0];
     const sessionId = pathParts[1];
-    return { type: 'session', agentId, sessionId, mode };
+    return { type: 'session', agentId, sessionId, mode, deviceId, workspaceId };
   } catch {
     return null;
   }

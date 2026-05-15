@@ -51,6 +51,16 @@ const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const IOS_PROJECT_PATH = path.join(__dirname, '..', 'ios');
 const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitAI', 'Info.plist');
 const PBXPROJ_PATH = path.join(__dirname, '..', 'ios', 'AglitAI.xcodeproj', 'project.pbxproj');
+const IOS_ICON_SOURCE_PATH = path.join(__dirname, '..', 'assets', 'icon-ios.png');
+const IOS_APP_ICON_PATH = path.join(
+  __dirname,
+  '..',
+  'ios',
+  'AglitAI',
+  'Images.xcassets',
+  'AppIcon.appiconset',
+  'App-Icon-1024x1024@1x.png'
+);
 const WORKSPACE = 'AglitAI.xcworkspace';
 const SCHEME = 'AglitAI';
 
@@ -349,6 +359,42 @@ function updateXcodeMarketingVersion(version) {
 
   fs.writeFileSync(INFO_PLIST_PATH, updatedInfoPlist);
   success(`CFBundleShortVersionString updated to ${version}`);
+}
+
+function getImageAlphaState(imagePath) {
+  const output = run(`sips -g hasAlpha "${imagePath}"`, { silent: true });
+  const match = output.match(/hasAlpha:\s*(yes|no)/i);
+  if (!match) {
+    throw new Error(`Could not determine alpha channel state for ${imagePath}`);
+  }
+  return match[1].toLowerCase();
+}
+
+function syncIosAppIcon() {
+  log('Syncing dedicated iOS app icon into native asset catalog...');
+
+  if (!fs.existsSync(IOS_ICON_SOURCE_PATH)) {
+    error(`Missing iOS icon source at ${IOS_ICON_SOURCE_PATH}`);
+    process.exit(1);
+  }
+
+  const sourceAlphaState = getImageAlphaState(IOS_ICON_SOURCE_PATH);
+  if (sourceAlphaState !== 'no') {
+    error(
+      `iOS icon source still has an alpha channel: ${IOS_ICON_SOURCE_PATH}. Regenerate it as an opaque 1024x1024 PNG before deploying.`
+    );
+    process.exit(1);
+  }
+
+  fs.copyFileSync(IOS_ICON_SOURCE_PATH, IOS_APP_ICON_PATH);
+
+  const destinationAlphaState = getImageAlphaState(IOS_APP_ICON_PATH);
+  if (destinationAlphaState !== 'no') {
+    error(`Native iOS app icon still has an alpha channel after sync: ${IOS_APP_ICON_PATH}`);
+    process.exit(1);
+  }
+
+  success('Native iOS app icon synchronized');
 }
 
 function cleanBuild() {
@@ -834,6 +880,7 @@ async function main() {
         fs.mkdirSync(exportPath, { recursive: true });
       }
 
+      syncIosAppIcon();
       cleanBuild();
       const archivePath = buildArchive(exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);

@@ -534,7 +534,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     }
     return {
       buildInitSessionPath: (targetAgentId: string | null | undefined) =>
-        targetAgentId ? `/chats/init?agentId=${encodeURIComponent(targetAgentId)}` : null,
+        targetAgentId ? '/chats/init' : null,
       buildStopChatPath: (sessionId: string, _agentId: string) =>
         `/chats/${encodeURIComponent(sessionId)}/stop`,
     };

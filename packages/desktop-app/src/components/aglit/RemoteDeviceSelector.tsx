@@ -2,12 +2,20 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Check, ChevronDown, MonitorSmartphone } from 'lucide-react';
+import { ChevronDown, MonitorSmartphone } from 'lucide-react';
 
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
   deviceName: string;
   platform?: 'mac' | 'win' | 'linux';
+  registrationType?: 'personal' | 'shared' | 'managed';
+  shared?: boolean;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  tags?: string[];
   specs?: {
     architecture?: string;
     osVersion?: string;
@@ -150,7 +158,6 @@ export function RemoteDeviceSelector({
                         {toDeviceLabel(device)}
                       </span>
                     </span>
-                    {isSelected ? <Check size={16} className="shrink-0 text-sky-200" /> : null}
                   </button>
                 );
               })}

@@ -27,6 +27,9 @@ const BlogTopicPage = lazy(() =>
 const PrivacyPolicyPage = lazy(() =>
   import('./pages/PrivacyPolicyPage').then(module => ({ default: module.PrivacyPolicyPage }))
 );
+const MobileOpenPage = lazy(() =>
+  import('./pages/MobileOpenPage').then(module => ({ default: module.MobileOpenPage }))
+);
 const SecurityOverviewPage = lazy(() =>
   import('./pages/SecurityOverviewPage').then(module => ({
     default: module.SecurityOverviewPage,
@@ -481,6 +484,7 @@ function App() {
             <Route path="/blog/:slug" element={<BlogPostPage />} />
             <Route path="/oauth/callback/*" element={<HomePage />} />
             <Route path="/auth/apple/callback" element={<HomePage />} />
+            <Route path="/mobile/open" element={<MobileOpenPage />} />
             <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
             <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
             {/* /agents/* and /remote-access/* routes are proxied to worker in dev, served by worker in prod */}

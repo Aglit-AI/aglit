@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
-import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'aglit_home_resource_scope';
 const CHAT_LANDING_WORKSPACE_STORAGE_KEY = 'aglit_chat_landing_workspace_id';
@@ -11,10 +10,7 @@ type UseHomePreferencesProps = {
   selectedHomeScopeValue: string;
   setSelectedHomeScopeValue: (value: string) => void;
   hasLoadedHomeScopePreferenceRef: MutableRefObject<boolean>;
-  selectedWorkspaceId: string;
-  setSelectedWorkspaceId: (value: string) => void;
   hasLoadedChatLandingWorkspacePreferenceRef: MutableRefObject<boolean>;
-  hasUserSelectedWorkspaceRef: MutableRefObject<boolean>;
 };
 
 export function useHomePreferences(props: UseHomePreferencesProps): void {
@@ -22,10 +18,7 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
     selectedHomeScopeValue,
     setSelectedHomeScopeValue,
     hasLoadedHomeScopePreferenceRef,
-    selectedWorkspaceId,
-    setSelectedWorkspaceId,
     hasLoadedChatLandingWorkspacePreferenceRef,
-    hasUserSelectedWorkspaceRef,
   } = props;
 
   useEffect(() => {
@@ -52,32 +45,17 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
 
   useEffect(() => {
     let cancelled = false;
-    const loadStoredWorkspace = async () => {
-      try {
-        const stored = await SecureStore.getItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY);
-        if (!cancelled && typeof stored === 'string' && stored.trim().length > 0) {
-          const normalizedStoredWorkspaceId = stored.trim();
-          setSelectedWorkspaceId(normalizedStoredWorkspaceId);
-          hasUserSelectedWorkspaceRef.current =
-            normalizedStoredWorkspaceId !== DEFAULT_CHAT_LANDING_AGLIT_ID;
-        }
-      } catch {
-        // Ignore preference read failures.
-      } finally {
-        if (!cancelled) {
-          hasLoadedChatLandingWorkspacePreferenceRef.current = true;
-        }
+    const clearStoredWorkspace = async () => {
+      await SecureStore.deleteItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY).catch(() => {});
+      if (!cancelled) {
+        hasLoadedChatLandingWorkspacePreferenceRef.current = true;
       }
     };
-    void loadStoredWorkspace();
+    void clearStoredWorkspace();
     return () => {
       cancelled = true;
     };
-  }, [
-    hasLoadedChatLandingWorkspacePreferenceRef,
-    hasUserSelectedWorkspaceRef,
-    setSelectedWorkspaceId,
-  ]);
+  }, [hasLoadedChatLandingWorkspacePreferenceRef]);
 
   useEffect(() => {
     if (!hasLoadedHomeScopePreferenceRef.current) {
@@ -89,15 +67,4 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
       }
     );
   }, [hasLoadedHomeScopePreferenceRef, selectedHomeScopeValue]);
-
-  useEffect(() => {
-    if (!hasLoadedChatLandingWorkspacePreferenceRef.current) {
-      return;
-    }
-    void SecureStore.setItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY, selectedWorkspaceId).catch(
-      () => {
-        // Ignore preference write failures.
-      }
-    );
-  }, [hasLoadedChatLandingWorkspacePreferenceRef, selectedWorkspaceId]);
 }

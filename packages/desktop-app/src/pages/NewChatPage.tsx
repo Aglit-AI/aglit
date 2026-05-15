@@ -24,6 +24,7 @@ import {
   getRemoteSessionId,
   getRemoteSessionToken,
   isRemoteAccessAuthReady,
+  resolveWorkspaceIconUrl,
   setRemoteUserEmail,
 } from '@/config/api';
 import { matchRemoteRoute } from '@/config/remote-route-paths';
@@ -71,11 +72,12 @@ import {
   normalizeSessionProvider,
 } from '@aglit-ai/types';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  Info,
   ListTodo,
   Loader2,
+  Mail,
   RefreshCw,
   Sparkles,
   Terminal,
@@ -102,6 +104,7 @@ import { useAgentStore } from '../stores/agentStore';
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
+import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -134,6 +137,62 @@ const readTaskPreviewString = (
 
 const NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-100 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12 disabled:cursor-not-allowed disabled:opacity-50';
+const NEW_CHAT_HEADER_HINT_ICON_CLASS_NAME =
+  'inline-flex h-5 w-5 shrink-0 items-center justify-center text-slate-400 transition hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12';
+const NEW_CHAT_HEADER_WARNING_ICON_CLASS_NAME =
+  'inline-flex h-5 w-5 shrink-0 items-center justify-center text-amber-300 transition hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/35';
+
+const toEmailLocalPart = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .replace(/\.+/g, '.');
+
+const getTaskSequenceAgentId = (task: UITask): string | null => {
+  const sequenceTool = task.sequence?.tool;
+  const args = sequenceTool?.config?.arguments;
+  return args && typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
+    ? args.agent_id.trim()
+    : null;
+};
+
+const collectEmailTriggerMailboxes = (
+  task: UITask,
+  selectedAgentId: string,
+  selectedAgentName: string
+): string[] => {
+  if (task.systemTaskKey === 'default-email-router') {
+    return [];
+  }
+  const taskAgentId = getTaskSequenceAgentId(task);
+  if (taskAgentId && taskAgentId !== selectedAgentId) {
+    return [];
+  }
+  const triggers = Array.isArray(task.trigger) ? task.trigger : [];
+  const agentLocalPart = toEmailLocalPart(selectedAgentName);
+  return triggers
+    .flatMap(trigger => {
+      if (!trigger || typeof trigger !== 'object' || trigger.type !== 'email') {
+        return [];
+      }
+      const mailbox =
+        typeof trigger.mailbox === 'string' && trigger.mailbox.trim().length > 0
+          ? trigger.mailbox.trim()
+          : null;
+      const fallbackTo =
+        typeof trigger.to === 'string' && trigger.to.trim().length > 0 ? trigger.to.trim() : null;
+      return mailbox ? [mailbox] : fallbackTo ? [fallbackTo] : [];
+    })
+    .filter(Boolean)
+    .sort((left, right) => {
+      const leftMatchesAgent = left.toLowerCase().startsWith(`${agentLocalPart}@`);
+      const rightMatchesAgent = right.toLowerCase().startsWith(`${agentLocalPart}@`);
+      return Number(rightMatchesAgent) - Number(leftMatchesAgent);
+    });
+};
 
 type WorkspaceAssistantOption = {
   id: string;
@@ -575,6 +634,9 @@ const isTaskRailImageUrl = (value: string | undefined): value is string => {
   if (/^data:image\//i.test(trimmed)) {
     return trimmed.length <= 32_000;
   }
+  if (/\/workspaces\/[^/?#]+(?:\/widgets\/[^/?#]+)?\/icon(?:[?#]|$)/i.test(trimmed)) {
+    return true;
+  }
   return /\.(?:png|jpe?g|webp|gif|svg)(?:[?#]|$)/i.test(trimmed);
 };
 
@@ -689,6 +751,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderDevice
   );
+  const onDeleteRemoteHeaderDevice = useRemoteBootstrapStore(
+    state => state.onDeleteRemoteHeaderDevice
+  );
   const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderWorkspace
   );
@@ -778,6 +843,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const isDemoComputer = useProviderSettingsStore(state => state.isDemoComputer);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -829,7 +895,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     setSelectedWorkspaceId(matchingWorkspace.id, { selectionMode: 'auto' });
   }, [routeWorkspaceId, selectedWorkspace.id, setSelectedWorkspaceId, workspaces]);
-  const showRemoteHeaderInfoTooltip = isRemoteScopedLocation();
   const resolvedRemoteWorkspaceId = forcedReferenceId || routeWorkspaceId || null;
   const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
   const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
@@ -907,7 +972,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           name:
             selectedWorkspace.primaryAssistantName?.trim() ||
             remotePrimaryAssistant.name?.trim() ||
-            'Lucas',
+            'Assistant',
           ...(description ? { shortDescription: description, description } : {}),
           ...((
             selectedWorkspace.primaryAssistantExamplePhrases?.length
@@ -1083,7 +1148,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
         stripTrailingWorkspaceSuffix(remotePrimaryAssistant?.name?.trim()) ||
         stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
-        'Lucas'
+        'Assistant'
       : selectedAssistant?.name?.trim() || selectedAgentRecordName) ||
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
@@ -1226,6 +1291,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+  const emailTriggerMailboxes = React.useMemo(
+    () =>
+      Array.from(
+        new Set(
+          scopedTasks
+            .flatMap(task => collectEmailTriggerMailboxes(task, agentId, agentDisplayName))
+            .map(value => value.trim())
+        )
+      ),
+    [agentDisplayName, agentId, scopedTasks]
+  );
+  const emailTriggerHint = emailTriggerMailboxes.length > 0;
+  const demoDeviceHint = isDemoComputer === true;
   const personalizationRefreshTask = React.useMemo(
     () => tasks.find(task => isPersonalizationRefreshTask(task)) ?? null,
     [tasks]
@@ -1459,18 +1537,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
               return (left.name || '').localeCompare(right.name || '');
             })
             .map(task => {
+              const workspaceIconUrl = resolveTaskRailImageUrl(
+                resolveWorkspaceIconUrl(selectedWorkspace.id, selectedWorkspace.companyLogoUrl) ??
+                  undefined
+              );
               return {
                 id: task.id,
                 runTaskId: task.id,
                 taskName: task.name?.trim() || 'Untitled Task',
                 taskSubtitle: task.description?.trim() || '',
                 previewImageUrl: undefined as string | undefined,
-                thumbImageUrl: resolveTaskRailImageUrl(task.icon),
+                thumbImageUrl: resolveTaskRailImageUrl(task.icon) ?? workspaceIconUrl,
                 isPersonalized: false,
               };
             })
         : homeTasks.map(task => {
             const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+            const managedSource = resolveManagedTaskSource(task);
+            const workspaceIconUrl = resolveTaskRailImageUrl(
+              resolveWorkspaceIconUrl(managedSource?.workspaceId, managedSource?.companyLogoUrl) ??
+                undefined
+            );
             const taskName = preview.title || task.name?.trim() || 'Untitled Task';
             const taskSubtitle = preview.subtitle || task.description?.trim() || '';
             const previewImageUrl = resolveTaskRailImageUrl(preview.imageUrl);
@@ -1480,7 +1567,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               taskName,
               taskSubtitle,
               previewImageUrl,
-              thumbImageUrl: undefined,
+              thumbImageUrl: workspaceIconUrl,
               isPersonalized: (task as Record<string, unknown>).source === 'personalization',
             };
           });
@@ -3280,6 +3367,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 onSelectDevice={deviceId => {
                   onSelectRemoteHeaderDevice?.(deviceId);
                 }}
+                onDeleteDevice={deviceId => {
+                  void onDeleteRemoteHeaderDevice?.(deviceId);
+                }}
                 workspaces={remoteHeaderWorkspaces}
                 selectedWorkspaceId={selectedRemoteHeaderWorkspaceId}
                 onSelectWorkspace={workspaceId => {
@@ -3307,34 +3397,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 onRefresh={refreshWorkspaces}
                 refreshing={refreshingWorkspaces}
               />
-            ) : null}
-            {showRemoteHeaderInfoTooltip ? (
-              <details className="relative shrink-0">
-                <summary
-                  aria-label="Show remote workspace details"
-                  className={
-                    NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME +
-                    ' list-none [&::-webkit-details-marker]:hidden'
-                  }
-                >
-                  <Info className="h-4 w-4" />
-                </summary>
-                <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-slate-800/90 bg-slate-900 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)]">
-                  <p>
-                    You are on a shared demo device. Do not enter sensitive info on the demo device.
-                  </p>
-                  <p className="mt-1.5">
-                    You can also share docs or email{' '}
-                    <a
-                      href="mailto:lucas@aglit.ai"
-                      className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                    >
-                      lucas@aglit.ai
-                    </a>{' '}
-                    if you have attachments or need to share resources.
-                  </p>
-                </div>
-              </details>
             ) : null}
           </div>
         ) : null}
@@ -3367,16 +3429,78 @@ export const NewChatPage = React.memo(function NewChatPage() {
               ) : null
             }
             titleTrailingContent={
-              canCycleAssistants ? (
+              canCycleAssistants || emailTriggerHint || demoDeviceHint ? (
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleSelectNextAssistant}
-                    className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
-                    aria-label="Select next assistant"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+                  {demoDeviceHint ? (
+                    <details className="group relative shrink-0">
+                      <summary
+                        aria-label="Show shared demo device disclaimer"
+                        className={
+                          NEW_CHAT_HEADER_WARNING_ICON_CLASS_NAME +
+                          ' list-none [&::-webkit-details-marker]:hidden'
+                        }
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                      </summary>
+                      <div className="pointer-events-none absolute left-1/2 top-[calc(100%+0.6rem)] z-[1000] hidden w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-slate-800/90 bg-slate-900 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] group-hover:block group-focus-within:block group-open:block sm:left-0 sm:translate-x-0">
+                        <p>
+                          This is a shared demo device for multiple companies. Do not enter
+                          passwords, secrets, or other sensitive information here because other
+                          companies may be able to see activity on this device.
+                        </p>
+                        <p className="mt-1.5">
+                          Contact{' '}
+                          <a
+                            href="mailto:allen@aglit.ai"
+                            className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                          >
+                            allen@aglit.ai
+                          </a>{' '}
+                          if you want to hire a dedicated AI employee that uses a dedicated
+                          company computer.
+                        </p>
+                      </div>
+                    </details>
+                  ) : null}
+                  {emailTriggerHint ? (
+                    <details className="group relative shrink-0">
+                      <summary
+                        aria-label={`Show email access hint for ${agentDisplayName}`}
+                        className={
+                          NEW_CHAT_HEADER_HINT_ICON_CLASS_NAME +
+                          ' list-none [&::-webkit-details-marker]:hidden'
+                        }
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                      </summary>
+                      <div className="pointer-events-none absolute left-1/2 top-[calc(100%+0.6rem)] z-[1000] hidden w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-slate-800/90 bg-slate-900 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] group-hover:block group-focus-within:block group-open:block sm:left-0 sm:translate-x-0">
+                        <p>
+                          You can email{' '}
+                          <a
+                            href={`mailto:${emailTriggerMailboxes[0]}`}
+                            className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                          >
+                            {emailTriggerMailboxes[0]}
+                          </a>{' '}
+                          from your corporate email to ask {agentDisplayName} to run email-triggered
+                          tasks.
+                          {emailTriggerMailboxes.length > 1
+                            ? ` This agent also has ${emailTriggerMailboxes.length - 1} other configured email address${emailTriggerMailboxes.length - 1 === 1 ? '' : 'es'}.`
+                            : ''}
+                        </p>
+                      </div>
+                    </details>
+                  ) : null}
+                  {canCycleAssistants ? (
+                    <button
+                      type="button"
+                      onClick={handleSelectNextAssistant}
+                      className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
+                      aria-label="Select next assistant"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
               ) : null
             }

@@ -22,6 +22,8 @@ export type RemoteDevicePickerEntry = {
   deviceId: string;
   deviceName: string;
   platform?: 'mac' | 'win' | 'linux';
+  registrationType?: 'personal' | 'shared' | 'managed';
+  shared?: boolean;
 };
 
 const renderDevicePlatformIcon = (platform: RemoteDevicePickerEntry['platform'], color: string) => {
@@ -49,7 +51,10 @@ const DeviceSwipeRow = ({
 }: DeviceSwipeRowProps): React.JSX.Element => {
   const translateX = useRef(new Animated.Value(0)).current;
   const [isOpen, setIsOpen] = useState(false);
-  const isSwipeEnabled = !!allowSwipe && !!onDelete;
+  const isPersonalDevice =
+    device.registrationType === 'personal' ||
+    (!device.registrationType && device.shared !== true);
+  const isSwipeEnabled = !!allowSwipe && !!onDelete && isPersonalDevice;
 
   const animateTo = useCallback(
     (value: number) => {
@@ -193,6 +198,24 @@ export function RemoteDevicePickerModal({
   landscapeOnly = false,
 }: RemoteDevicePickerModalProps): React.JSX.Element {
   const allowDelete = mode === 'switch';
+  const deviceSections = useMemo(() => {
+    const getSectionKey = (device: RemoteDevicePickerEntry) => {
+      if (device.registrationType === 'managed') return 'managed';
+      if (device.registrationType === 'shared' || device.shared === true) return 'shared';
+      return 'personal';
+    };
+    const sections = [
+      { key: 'personal', label: 'Personal Devices' },
+      { key: 'shared', label: 'Shared Devices' },
+      { key: 'managed', label: 'Managed Devices' },
+    ];
+    return sections
+      .map(section => ({
+        ...section,
+        devices: devices.filter(device => getSectionKey(device) === section.key),
+      }))
+      .filter(section => section.devices.length > 0);
+  }, [devices]);
 
   return (
     <MobileAppModal
@@ -235,27 +258,32 @@ export function RemoteDevicePickerModal({
                   contentContainerStyle={styles.devicePickerListContent}
                   showsVerticalScrollIndicator={false}
                 >
-                  {devices.map(device => {
-                    const isLinked = !!linkedDeviceIds[device.deviceId];
-                    return (
-                      <DeviceSwipeRow
-                        key={device.deviceId}
-                        device={device}
-                        isLinked={isLinked}
-                        allowSwipe={allowDelete}
-                        isDeleting={!!deletingRemoteDeviceIds[device.deviceId]}
-                        onPress={() => onPressDevice(device, isLinked)}
-                        onDelete={
-                          allowDelete
-                            ? () => {
-                                onDeleteDevice(device.deviceId);
-                              }
-                            : undefined
-                        }
-                        styles={styles}
-                      />
-                    );
-                  })}
+                  {deviceSections.map(section => (
+                    <View key={section.key} style={styles.devicePickerSection}>
+                      <Text style={styles.devicePickerSectionTitle}>{section.label}</Text>
+                      {section.devices.map(device => {
+                        const isLinked = !!linkedDeviceIds[device.deviceId];
+                        return (
+                          <DeviceSwipeRow
+                            key={device.deviceId}
+                            device={device}
+                            isLinked={isLinked}
+                            allowSwipe={allowDelete}
+                            isDeleting={!!deletingRemoteDeviceIds[device.deviceId]}
+                            onPress={() => onPressDevice(device, isLinked)}
+                            onDelete={
+                              allowDelete
+                                ? () => {
+                                    onDeleteDevice(device.deviceId);
+                                  }
+                                : undefined
+                            }
+                            styles={styles}
+                          />
+                        );
+                      })}
+                    </View>
+                  ))}
                 </ScrollView>
               )}
             </View>

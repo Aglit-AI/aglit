@@ -104,12 +104,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     }
     return linked;
   }, [remoteSessionByDevice]);
-  const fallbackLinkedDevices = useMemo(() => {
-    return Object.keys(remoteSessionByDevice).map(deviceId => ({
-      deviceId,
-      deviceName: 'Desktop',
-    }));
-  }, [activeRemoteDeviceId, remoteSessionByDevice]);
   const fallbackActiveDeviceName = useMemo(() => {
     return 'Desktop';
   }, []);
@@ -125,7 +119,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   }, [activeRemoteDeviceId, fallbackActiveDeviceName, remoteDevices]);
   const unifiedRemoteDevices = useMemo(() => {
     const byId = new Map<string, RemoteDesktopDevice>();
-    const hasLiveRemoteDevices = remoteDevices.length > 0;
 
     for (const device of remoteDevices) {
       if (device?.deviceId) {
@@ -136,22 +129,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       }
     }
 
-    if (!hasLiveRemoteDevices) {
-      for (const linkedDevice of fallbackLinkedDevices) {
-        if (!byId.has(linkedDevice.deviceId)) {
-          byId.set(linkedDevice.deviceId, linkedDevice);
-        }
-      }
-    }
-
     const activeId = activeRemoteDeviceId?.trim();
-    if (activeId && !hasLiveRemoteDevices && !byId.has(activeId)) {
-      byId.set(activeId, {
-        deviceId: activeId,
-        deviceName: activeRemoteDeviceName ?? 'Desktop',
-      });
-    }
-
     const orderedDevices = Array.from(byId.values());
     if (!activeId) {
       return orderedDevices;
@@ -162,7 +140,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       if (right.deviceId === activeId) return 1;
       return 0;
     });
-  }, [activeRemoteDeviceId, activeRemoteDeviceName, fallbackLinkedDevices, remoteDevices]);
+  }, [activeRemoteDeviceId, remoteDevices]);
   const unlinkedRemoteDevices = useMemo(
     () => unifiedRemoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
     [remoteSessionByDevice, unifiedRemoteDevices]

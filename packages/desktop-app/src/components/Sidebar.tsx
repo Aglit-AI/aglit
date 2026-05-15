@@ -807,7 +807,7 @@ export const Sidebar = memo(function Sidebar({
 
   const handleSettingsButtonClick = React.useCallback(() => {
     if (hasRemoteSidebarAccount) {
-      openSettings('menu');
+      openSettings('account');
       return;
     }
     if (!user) {

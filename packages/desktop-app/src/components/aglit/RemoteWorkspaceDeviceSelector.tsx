@@ -12,6 +12,7 @@ import {
   MemoryStick,
   MonitorSmartphone,
   RefreshCw,
+  X,
 } from 'lucide-react';
 
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
@@ -20,6 +21,7 @@ interface RemoteWorkspaceDeviceSelectorProps {
   devices: readonly RemoteHeaderDeviceOption[];
   selectedDeviceId: string;
   onSelectDevice: (deviceId: string) => void;
+  onDeleteDevice?: (deviceId: string) => void | Promise<void>;
   workspaces: readonly AglitWorkspace[];
   selectedWorkspaceId: string;
   onSelectWorkspace: (workspaceId: string) => void;
@@ -33,6 +35,14 @@ type WorkspaceSection = {
   key: WorkspaceSectionKey;
   label: string;
   options: readonly AglitWorkspace[];
+};
+
+type DeviceSectionKey = 'personal' | 'shared' | 'managed';
+
+type DeviceSection = {
+  key: DeviceSectionKey;
+  label: string;
+  options: readonly RemoteHeaderDeviceOption[];
 };
 
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
@@ -199,6 +209,19 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
+const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey => {
+  if (device.registrationType === 'managed') {
+    return 'managed';
+  }
+  if (device.registrationType === 'shared' || device.shared === true) {
+    return 'shared';
+  }
+  return 'personal';
+};
+
+const canDeleteDevice = (device: RemoteHeaderDeviceOption): boolean =>
+  device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
+
 const DevicePlatformIcon = ({
   platform,
   className,
@@ -255,6 +278,7 @@ export function RemoteWorkspaceDeviceSelector({
   devices,
   selectedDeviceId,
   onSelectDevice,
+  onDeleteDevice,
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
@@ -296,6 +320,20 @@ export function RemoteWorkspaceDeviceSelector({
       ),
     [devices]
   );
+
+  const deviceSections = useMemo<DeviceSection[]>(() => {
+    const definitions: Array<Pick<DeviceSection, 'key' | 'label'>> = [
+      { key: 'personal', label: 'Personal Devices' },
+      { key: 'shared', label: 'Shared Devices' },
+      { key: 'managed', label: 'Managed Devices' },
+    ];
+    return definitions
+      .map(definition => ({
+        ...definition,
+        options: normalizedDevices.filter(device => getDeviceSectionKey(device) === definition.key),
+      }))
+      .filter(section => section.options.length > 0);
+  }, [normalizedDevices]);
 
   const sections = useMemo<WorkspaceSection[]>(() => {
     const definitions: Array<Pick<WorkspaceSection, 'key' | 'label'>> = [
@@ -440,80 +478,106 @@ export function RemoteWorkspaceDeviceSelector({
           <div className="relative max-h-[26rem] overflow-y-auto pr-1">
             {activePanel === 'device' && normalizedDevices.length > 0 ? (
               <section className="pb-2">
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
-                  Devices
-                </div>
-                <div className="space-y-1">
-                  {normalizedDevices.map(device => {
-                    const isSelected = device.deviceId === selectedDevice?.deviceId;
-                    const healthClasses = getDeviceHealthClasses(device.isHealthy);
-                    return (
-                      <button
-                        key={device.deviceId}
-                        type="button"
-                        onClick={() => {
-                          onSelectDevice(device.deviceId);
-                          setDeviceStepCompleted(true);
-                          if (workspaces.length > 0) {
-                            setActivePanel('workspace');
-                            return;
-                          }
-                          setIsOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-3 rounded-[18px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition ${
-                          isSelected
-                            ? 'border-white/14 bg-[linear-gradient(135deg,rgba(255,255,255,0.14),rgba(125,211,252,0.12),rgba(15,23,42,0.26))] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(255,255,255,0.16),inset_0_0_0_1px_rgba(255,255,255,0.05)] backdrop-blur-[18px]'
-                            : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-grid h-10 w-10 shrink-0 place-items-center rounded-full ${healthClasses.badge} ring-1 ${healthClasses.ring}`}
-                        >
-                          <DevicePlatformIcon
-                            platform={device.platform}
-                            className="h-[18px] w-[18px] text-slate-100"
-                          />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[13px] font-semibold text-slate-50">
-                              {toDeviceLabel(device)}
-                            </span>
-                            <span
-                              aria-hidden="true"
-                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${healthClasses.icon.replace('text-', 'bg-')}`}
-                            />
-                          </span>
-                          {formatDeviceSpecsLine(device) ? (
-                            <span className="mt-0.5 block truncate text-[11px] text-slate-200/80">
-                              {formatDeviceSpecsLine(device)}
-                            </span>
-                          ) : null}
-                          {formatDeviceHardwareLine(device) ? (
-                            <span className="mt-0.5 flex items-center gap-3 text-[11px] text-slate-300/72">
-                              {typeof device.specs?.memoryGb === 'number' ? (
-                                <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                  <MemoryStick size={12} className="shrink-0 text-sky-300/80" />
-                                  <span className="truncate">{device.specs.memoryGb} GB</span>
+                {deviceSections.map(section => (
+                  <div key={section.key} className="pb-2 last:pb-0">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
+                      {section.label}
+                    </div>
+                    <div className="space-y-1">
+                      {section.options.map(device => {
+                        const isSelected = device.deviceId === selectedDevice?.deviceId;
+                        const healthClasses = getDeviceHealthClasses(device.isHealthy);
+                        const isDeletable = canDeleteDevice(device);
+                        return (
+                          <div key={device.deviceId} className="relative">
+                            {onDeleteDevice && isDeletable ? (
+                              <button
+                                type="button"
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  void onDeleteDevice(device.deviceId);
+                                }}
+                                className="absolute left-1.5 top-1.5 z-10 inline-grid h-5 w-5 place-items-center rounded-full border border-white/12 bg-slate-950/80 text-slate-300 shadow-sm transition hover:border-rose-300/50 hover:bg-rose-400/18 hover:text-rose-100"
+                                aria-label={`Delete ${toDeviceLabel(device)}`}
+                              >
+                                <X size={12} />
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectDevice(device.deviceId);
+                                setDeviceStepCompleted(true);
+                                if (workspaces.length > 0) {
+                                  setActivePanel('workspace');
+                                  return;
+                                }
+                                setIsOpen(false);
+                              }}
+                              className={`flex w-full items-center gap-3 rounded-[18px] border py-2.5 pr-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition ${
+                                isSelected
+                                  ? 'border-white/14 bg-[linear-gradient(135deg,rgba(255,255,255,0.14),rgba(125,211,252,0.12),rgba(15,23,42,0.26))] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(255,255,255,0.16),inset_0_0_0_1px_rgba(255,255,255,0.05)] backdrop-blur-[18px]'
+                                  : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
+                              } ${onDeleteDevice && isDeletable ? 'pl-8' : 'pl-3'}`}
+                            >
+                              <span
+                                className={`inline-grid h-10 w-10 shrink-0 place-items-center rounded-full ${healthClasses.badge} ring-1 ${healthClasses.ring}`}
+                              >
+                                <DevicePlatformIcon
+                                  platform={device.platform}
+                                  className="h-[18px] w-[18px] text-slate-100"
+                                />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-[13px] font-semibold text-slate-50">
+                                    {toDeviceLabel(device)}
+                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${healthClasses.icon.replace('text-', 'bg-')}`}
+                                  />
                                 </span>
-                              ) : null}
-                              {typeof device.specs?.storageGb === 'number' ? (
-                                <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                  <HardDrive size={12} className="shrink-0 text-sky-300/80" />
-                                  <span className="truncate">{device.specs.storageGb} GB</span>
+                                {formatDeviceSpecsLine(device) ? (
+                                  <span className="mt-0.5 block truncate text-[11px] text-slate-200/80">
+                                    {formatDeviceSpecsLine(device)}
+                                  </span>
+                                ) : null}
+                                {formatDeviceHardwareLine(device) ? (
+                                  <span className="mt-0.5 flex items-center gap-3 text-[11px] text-slate-300/72">
+                                    {typeof device.specs?.memoryGb === 'number' ? (
+                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                        <MemoryStick
+                                          size={12}
+                                          className="shrink-0 text-sky-300/80"
+                                        />
+                                        <span className="truncate">{device.specs.memoryGb} GB</span>
+                                      </span>
+                                    ) : null}
+                                    {typeof device.specs?.storageGb === 'number' ? (
+                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                        <HardDrive
+                                          size={12}
+                                          className="shrink-0 text-sky-300/80"
+                                        />
+                                        <span className="truncate">
+                                          {device.specs.storageGb} GB
+                                        </span>
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : null}
+                                <span className="block truncate text-[11px] text-slate-300/72">
+                                  {toDeviceMetaLine(device)}
                                 </span>
-                              ) : null}
-                            </span>
-                          ) : null}
-                          <span className="block truncate text-[11px] text-slate-300/72">
-                            {toDeviceMetaLine(device)}
-                          </span>
-                        </span>
-                        {isSelected ? <Check size={16} className="shrink-0 text-sky-200" /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </section>
             ) : null}
             {activePanel === 'workspace'

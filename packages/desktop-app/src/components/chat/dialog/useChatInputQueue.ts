@@ -9,6 +9,7 @@ import { p1_chatTools } from '../../../generated/tool-client';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import { ensureClientMessageId } from './chatDialogStateHistory';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const DEFAULT_QUEUED_MESSAGE_PHRASES = [
@@ -168,7 +169,8 @@ export const useChatInputQueue = (runtime: any) => {
         },
         status: 'queued',
       };
-      const clientMessageId = appendMessageToSessionEvents(activeSessionId, queuedMessage);
+      const clientMessageId = ensureClientMessageId(queuedMessage);
+      appendMessageToSessionEvents(activeSessionId, queuedMessage);
       if (currentSession?.id === activeSessionId) {
         const storeMsgCount = storeConversation?.messages?.length ?? 0;
         const storeToolCount = storeConversation?.toolExecutions?.length ?? 0;
@@ -371,7 +373,8 @@ export const useChatInputQueue = (runtime: any) => {
         },
         status: 'queued',
       };
-      const clientMessageId = appendMessageToSessionEvents(targetSessionId, queuedMessage);
+      const clientMessageId = ensureClientMessageId(queuedMessage);
+      appendMessageToSessionEvents(targetSessionId, queuedMessage);
       storeState.appendMessage(targetSessionId, queuedMessage);
       pendingClientMessagesRef.current[targetSessionId] = [
         ...(pendingClientMessagesRef.current[targetSessionId] ?? []),

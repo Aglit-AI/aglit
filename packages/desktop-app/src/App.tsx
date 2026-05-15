@@ -343,12 +343,14 @@ function RemoteScopedApp() {
             />
           </div>
         ) : null}
-        <div className="flex flex-1 items-center justify-center">
-          <div className="flex flex-col items-center gap-3 text-slate-300">
-            <Loader2 className="h-7 w-7 animate-spin text-blue-400" />
-            <p className="text-sm">Loading...</p>
+        {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
+          <div className="flex flex-1 items-center justify-center">
+            <div className="flex flex-col items-center gap-3 text-slate-300">
+              <Loader2 className="h-7 w-7 animate-spin text-blue-400" />
+              <p className="text-sm">Loading...</p>
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
     );
   }

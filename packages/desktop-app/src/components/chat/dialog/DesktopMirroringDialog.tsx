@@ -8,6 +8,7 @@ import { X } from 'lucide-react';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { canRenderDesktopFramePreview } from '../live-stream/liveStreamSurfaceEligibility';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
@@ -62,6 +63,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       );
 
     const candidates = visualStreams.filter(stream => {
+      if (!canRenderDesktopFramePreview(stream)) {
+        return false;
+      }
       if (!hasVisualFrame(stream)) {
         return false;
       }
@@ -123,6 +127,14 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       }
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
+    const targetAgentId = agentId?.trim();
+    if (!targetAgentId) {
+      const message = 'Agent ID is required to start desktop streaming.';
+      setDesktopStartStatus(message);
+      showInfo(message);
+      setStartingDesktop(false);
+      return;
+    }
     try {
       const result = await getRuntimeAPI().requestEndpoint(
         RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
@@ -132,7 +144,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             displayId: 1,
             streamTransport: 'webrtc',
             reason: 'UI: Start desktop stream (dialog)',
-            ...(agentId?.trim() ? { agentId: agentId.trim() } : {}),
+            agentId: targetAgentId,
           },
           query: workspaceId ? { workspaceId } : undefined,
         }

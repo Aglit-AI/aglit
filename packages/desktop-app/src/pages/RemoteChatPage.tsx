@@ -56,7 +56,6 @@ import {
   isRemoteChatPagePath,
   setPublicRuntimeApiKey,
   setRemoteSessionId,
-  setStoredRemoteWorkspaceDeviceId,
 } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import {
@@ -1759,11 +1758,8 @@ export function RemoteChatPage() {
 
   const sessionApiConfig = useMemo(() => {
     return {
-      // Remote chat uses /chats/init?agentId=... which the server transforms to
-      // /agents/:agentId/sessions/init. This is required because the remote-access
-      // server only exposes /chats/* endpoints and proxies them to the main server.
       buildInitSessionPath: (targetAgentId: string | null | undefined, _provider: Provider) =>
-        targetAgentId ? `/chats/init?agentId=${encodeURIComponent(targetAgentId)}` : null,
+        targetAgentId ? '/chats/init' : null,
       buildCancelSessionPath: (sessionIdParam: string) =>
         `/chats/${encodeURIComponent(sessionIdParam)}/stop`,
     };
@@ -1994,7 +1990,6 @@ export function RemoteChatPage() {
         return;
       }
 
-      setStoredRemoteWorkspaceDeviceId(recoveredDeviceId);
       const params = new URLSearchParams(window.location.search);
       const currentDeviceId = params.get('deviceId')?.trim() || null;
       if (!currentDeviceId) {

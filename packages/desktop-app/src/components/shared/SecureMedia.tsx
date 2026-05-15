@@ -229,20 +229,6 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     decodedSourceAgentId = sourceAgentId;
   }
 
-  if (getRemoteMediaRouting().isWorkspace) {
-    const looksLikeAgentId =
-      decodedSourceAgentId === 'root-agent' ||
-      decodedSourceAgentId.includes('agent') ||
-      decodedSourceAgentId.includes('@') ||
-      decodedSourceAgentId.includes(':');
-    if (!looksLikeAgentId) {
-      return value;
-    }
-    const scopedValue = `${prefix}/session-assets/${sessionId}${suffix}`;
-    const joiner = scopedValue.includes('?') ? '&' : '?';
-    return `${scopedValue}${joiner}agentId=${encodeURIComponent(decodedSourceAgentId)}`;
-  }
-
   const currentAgentId = getCurrentRemoteAssetAgentId();
   if (!currentAgentId) {
     return value;

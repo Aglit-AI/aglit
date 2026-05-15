@@ -234,7 +234,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     windowId,
     latestActivityTimestamp: currentFrame?.timestamp ?? event.updatedAt ?? event.timestamp ?? null,
   });
-  const shouldAttachDedicatedWebRtc = shouldUseDedicatedWebRtc && !isDeadStreamStatus;
+  const shouldReconnectScopedRemoteDesktop =
+    isScopedRemoteChat() &&
+    streamType === 'desktop' &&
+    Boolean(sessionId) &&
+    Boolean(streamId);
+  const shouldAttachDedicatedWebRtc =
+    shouldUseDedicatedWebRtc && (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
   const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
     () =>
       resolveBrowserStreamTarget({
@@ -293,6 +299,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       shouldUseDedicatedWebRtc,
       shouldAttachDedicatedWebRtc,
       isDeadStreamStatus,
+      shouldReconnectScopedRemoteDesktop,
       allowScopedRemoteDesktopFrameFallback,
       allowFrameFallback,
       visualFrameCount: visualFrames.length,
@@ -320,6 +327,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     allowScopedRemoteDesktopFrameFallback,
     appId,
     isDeadStreamStatus,
+    shouldReconnectScopedRemoteDesktop,
     sessionId,
     shouldAttachDedicatedWebRtc,
     shouldUseDedicatedWebRtc,
@@ -685,7 +693,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
-  if (!shouldUseDedicatedWebRtc) {
+  if (!shouldAttachDedicatedWebRtc) {
     return <VisualLiveStreamWindow {...props} />;
   }
 

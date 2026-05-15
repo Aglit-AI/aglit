@@ -15,6 +15,7 @@ import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { LiveStreamWindow } from './LiveStreamWindow';
 import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
+import { canRenderDesktopFramePreview, isDesktopLiveStream } from './liveStreamSurfaceEligibility';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -61,12 +62,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     liveEntry.appId !== WELL_KNOWN_APP_IDS.FILE &&
     liveEntry.appId !== WELL_KNOWN_APP_IDS.MUSIC &&
     liveEntry.appId !== SKETCH_APP_ID;
+  const isEndedDesktopPreview =
+    isDesktopLiveStream(liveEntry) && !canRenderDesktopFramePreview(liveEntry);
   const hasPreviewFrame =
     previewEntry != null &&
     getRenderableVisualFrames(previewEntry).some(
       frame => typeof frame.path === 'string' && frame.path.trim().length > 0
     );
-  const showPreviewFrame = !isVisualPreviewStream || hasPreviewFrame;
+  const showPreviewFrame = !isEndedDesktopPreview && (!isVisualPreviewStream || hasPreviewFrame);
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
