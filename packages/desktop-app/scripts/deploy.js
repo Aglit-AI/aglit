@@ -4167,7 +4167,6 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
   return [
     {
       hostId: dns,
-      hostAliases: [`managed-host:${dns.split('.')[0]}`],
       deviceName,
       tags: normalizeTags(entry.tags),
       platform,
@@ -4248,10 +4247,7 @@ function resolveManagedRolloutHosts({
 
   if (managedHostId) {
     const host = rolloutHosts.find(
-      entry =>
-        entry.hostId === managedHostId ||
-        entry.endpoint === managedHostId ||
-        (Array.isArray(entry.hostAliases) && entry.hostAliases.includes(managedHostId))
+      entry => entry.hostId === managedHostId || entry.endpoint === managedHostId
     );
     if (!host) {
       throw new Error(`Managed rollout host not found: ${managedHostId}`);
@@ -5419,8 +5415,8 @@ Version Types:
 		  --required      - Mark this release as a required update (blocks app until installed)
 		  --managed-rollout
 		                  - Fast mac-only managed rollout. Legacy GitHub release flow is skipped.
-		  --managed-host <hostId>
-		                  - Restrict managed rollout to one host; upload once and fan out to enabled guest VMs
+		  --managed-host <magicDnsName>
+		                  - Restrict managed rollout to one Tailscale MagicDNS host; upload once and fan out to enabled guest VMs
 		  --managed-device <deviceId>
 		                  - Resolve the owning host for one managed device, then fan out to enabled guest VMs
 		  --tags <tag[,tag...]>

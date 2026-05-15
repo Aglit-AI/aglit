@@ -30,6 +30,10 @@ export type ManagedRegistryDeviceIdentity = {
   publicKeyFingerprint?: string;
 };
 
+export type ManagedRegistryEmailTaskTriggers = {
+  enabled?: boolean;
+};
+
 export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
@@ -38,6 +42,7 @@ export type ManagedDeviceRegistryEntry = {
   platform: ManagedRegistryPlatform;
   remoteAccess?: ManagedRegistryRemoteAccess;
   rolloutEnabled?: boolean;
+  emailTaskTriggers?: ManagedRegistryEmailTaskTriggers;
   vmName?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   workspaces?: ManagedRegistryWorkspace[];
@@ -75,6 +80,9 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
       ? { remoteAccess: record.remoteAccess as ManagedRegistryRemoteAccess }
       : {}),
     rolloutEnabled: record.rolloutEnabled === true,
+    ...(record.emailTaskTriggers && typeof record.emailTaskTriggers === 'object'
+      ? { emailTaskTriggers: record.emailTaskTriggers as ManagedRegistryEmailTaskTriggers }
+      : {}),
     ...(normalizeOptionalString(record.vmName)
       ? { vmName: normalizeOptionalString(record.vmName) }
       : {}),

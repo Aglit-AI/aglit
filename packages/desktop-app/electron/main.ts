@@ -2476,6 +2476,22 @@ if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
 
+const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
+
+const shouldStartHiddenForManagedRuntime = (): boolean => {
+  const managedRuntime =
+    parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) ||
+    readBooleanSystemSetting('runInVirtualMachine') === true;
+  if (!managedRuntime) {
+    return false;
+  }
+  return (
+    parseBoolEnv(process.env.AGLIT_MANAGED_START_HIDDEN, false) ||
+    hasProcessFlag('--aglit-managed-start-hidden') ||
+    readBooleanSystemSetting('managedStartHidden') === true
+  );
+};
+
 if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
@@ -2484,16 +2500,21 @@ if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
 
-if (app?.commandLine && parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false)) {
+if (
+  app?.commandLine &&
+  (parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
+    shouldStartHiddenForManagedRuntime())
+) {
   // Keep Chromium from backgrounding/occluding the renderer when the explicit
-  // "disable background throttling" escape hatch is enabled.
+  // escape hatch is enabled. Managed hidden startup also needs this so the
+  // renderer can keep hosting remote streams while the desktop window is hidden.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   if (process.platform === 'win32') {
     app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   }
   console.log(
-    '[Performance] Disabled Chromium renderer backgrounding due to AGLIT_DISABLE_BACKGROUND_THROTTLING=1'
+    '[Performance] Disabled Chromium renderer backgrounding for hidden/remote runtime'
   );
 }
 
@@ -3242,6 +3263,17 @@ function focusMainApplicationWindow(options?: { forceReveal?: boolean }): void {
     app.dock &&
     typeof app.dock.show === 'function'
   ) {
+    if (
+      shouldStartHiddenForManagedRuntime() &&
+      typeof (app as { setActivationPolicy?: (policy: string) => void }).setActivationPolicy ===
+        'function'
+    ) {
+      try {
+        (app as { setActivationPolicy: (policy: string) => void }).setActivationPolicy('regular');
+      } catch (error) {
+        console.warn('⚠️ [Tray] Failed to restore managed app activation policy:', error);
+      }
+    }
     app.dock.show();
   }
   logMacDockState('focusMainApplicationWindow:before');
@@ -3534,6 +3566,29 @@ const registerEscapeSequencePress = (): boolean => {
 const isMacDemoModeSupported = (): boolean => process.platform === 'darwin';
 
 const isMacDemoModeHidden = (): boolean => isMacDemoModeSupported() && macDemoModeActive;
+
+const isAppShellHiddenForStartup = (): boolean =>
+  isMacDemoModeHidden() || shouldStartHiddenForManagedRuntime();
+
+const applyManagedHiddenAppShellForStartup = (reason: string): void => {
+  if (process.platform !== 'darwin' || !shouldStartHiddenForManagedRuntime()) {
+    return;
+  }
+  try {
+    if (typeof app.hide === 'function') {
+      app.hide();
+    }
+    if (typeof (app as any).setActivationPolicy === 'function') {
+      (app as any).setActivationPolicy('accessory');
+    }
+    if (app.dock && typeof app.dock.hide === 'function') {
+      app.dock.hide();
+    }
+  } catch (error) {
+    console.warn('⚠️ [ManagedRuntime] Failed to hide managed app shell:', error);
+  }
+  logMacDockState(`managed-start-hidden:${reason}`);
+};
 
 const applyDemoModeWindowHiddenState = (window: any): void => {
   if (!window || window.isDestroyed?.()) {
@@ -5567,7 +5622,10 @@ function registerSessionAssetProtocol(storageManager: FileStorageManager): void 
   }
 }
 
-const shouldResetMacPermissionsOnDevStart = (): boolean => process.platform === 'darwin' && isDev;
+const shouldResetMacPermissionsOnDevStart = (): boolean =>
+  process.platform === 'darwin' &&
+  isDev &&
+  process.env.AGLIT_RESET_MAC_PERMISSIONS_ON_DEV_START === '1';
 
 const resetMacPermissionsOnDevStart = async (): Promise<void> => {
   if (!shouldResetMacPermissionsOnDevStart()) {
@@ -6153,7 +6211,7 @@ async function initializeServices() {
       // IMPORTANT: Keep in sync with index.html meta CSP - browsers enforce the intersection of both
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
 
         // DEBUG: Log CSP for HTML requests to help diagnose VRM loading issues
@@ -8240,10 +8298,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const disableBackgroundThrottling = parseBoolEnv(
     process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING,
     false
-  );
+  ) || shouldStartHiddenForManagedRuntime();
+  const startHidden = isAppShellHiddenForStartup();
   if (
     process.platform === 'darwin' &&
-    !isMacDemoModeHidden() &&
+    !startHidden &&
     app.dock &&
     typeof app.dock.show === 'function'
   ) {
@@ -8258,7 +8317,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   mainWindow = new BrowserWindow({
-    show: !isMacDemoModeHidden(),
+    show: !startHidden,
     width: 900,
     height: 700,
     // Use dark background to match app theme
@@ -8309,7 +8368,13 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   appendStartupProfile('browserWindow_created', {
     mode,
     bounds: mainWindow.getBounds(),
+    hiddenForManagedRuntime: shouldStartHiddenForManagedRuntime(),
   });
+
+  if (startHidden) {
+    applyDemoModeWindowHiddenState(mainWindow);
+    applyManagedHiddenAppShellForStartup('createWindow');
+  }
 
   const setMainWindowBackgroundThrottling = (throttle: boolean, reason: string) => {
     if (!mainWindow || mainWindow.isDestroyed()) {

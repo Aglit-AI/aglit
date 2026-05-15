@@ -69,8 +69,32 @@ if (!shouldBundleRobotjs) {
   externalModules.push('@hurdlegroup/robotjs');
 }
 
+function ensureWorkspaceDependency(packageName, buildScript) {
+  try {
+    require.resolve(packageName, { paths: [packageDir] });
+    return;
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : null;
+    if (code !== 'MODULE_NOT_FOUND') {
+      throw error;
+    }
+  }
+
+  console.log(`[build-electron-main] Building missing workspace dependency: ${packageName}`);
+  execSync(`pnpm --filter ${packageName} run ${buildScript}`, {
+    cwd: path.resolve(packageDir, '..', '..'),
+    stdio: 'inherit',
+    env: process.env,
+  });
+}
+
 async function build() {
   try {
+    ensureWorkspaceDependency(
+      '@aglit-ai/default-workspace',
+      isProd ? 'build' : 'build:dev'
+    );
+
     // Type-check first to catch TypeScript errors before bundling
     // esbuild only transpiles and doesn't perform type checking
     const skipTypeCheck = process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';

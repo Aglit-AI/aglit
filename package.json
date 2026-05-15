@@ -65,8 +65,6 @@
     "deploy:android": "pnpm --filter @aglit-ai/mobile-app run deploy:android",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:desktop:managed:fast": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast",
-    "deploy:desktop:managed:fast:mac": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast:mac",
-    "deploy:desktop:managed:fast:win": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast:win",
     "deploy:desktop:managed:fast:canary": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast:canary",
     "deploy:local": "pnpm --filter @aglit-ai/desktop-app run deploy:local",
     "deploy:local:reuse": "pnpm --filter @aglit-ai/desktop-app run deploy:local:reuse",

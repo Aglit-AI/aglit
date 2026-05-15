@@ -27,6 +27,9 @@ type ManagedRegistryDevice = {
   tags?: string[];
   platform: Platform;
   rolloutEnabled?: boolean;
+  emailTaskTriggers?: {
+    enabled?: boolean;
+  };
   vmName?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   workspaces?: ManagedRegistryWorkspace[];
@@ -67,6 +70,12 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
     tags: Array.isArray(record.tags) ? record.tags.map(normalizeString).filter(Boolean) : [],
     platform,
     rolloutEnabled,
+    emailTaskTriggers:
+      record.emailTaskTriggers && typeof record.emailTaskTriggers === 'object'
+        ? {
+            enabled: (record.emailTaskTriggers as Record<string, unknown>).enabled === true,
+          }
+        : undefined,
     vmName: vmName || undefined,
     remoteAccessAllowedEmailPatterns: normalizeStringArray(record.remoteAccessAllowedEmailPatterns),
     workspaces: Array.isArray(record.workspaces)
@@ -245,6 +254,7 @@ if (command === 'resolve-windows') {
         deviceName: device.deviceName || device.deviceId || device.vmName,
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,
+        emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
         deviceIdentity: identity,
       };
     });

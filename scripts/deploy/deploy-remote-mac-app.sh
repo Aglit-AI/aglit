@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/deploy/deploy-remote-mac-app.sh (--host-id <host-id> | --device-id <vm-device-id>) [options]
+  scripts/deploy/deploy-remote-mac-app.sh (--host-id <magic-dns-name> | --device-id <vm-device-id>) [options]
 
 Deploy a packaged macOS Aglit AI app to a managed Tailscale Mac host, which then
 fans the payload out to all rollout-enabled managed mac guests under that host.
@@ -13,7 +13,7 @@ The host is only the transport/orchestration layer; install, sign, launch, smoke
 verification, and rollback all happen inside the guest VMs.
 
 Options:
-  --host-id <host-id>             Managed host ID resolved via the shared registry
+  --host-id <magic-dns-name>      Tailscale MagicDNS host name resolved via the shared registry
   --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
   --source-app <path>             Local packaged app bundle
                                   Default: release/mac-arm64/Aglit AI.app
@@ -33,10 +33,10 @@ Options:
 
 Examples:
   scripts/deploy/deploy-remote-mac-app.sh \
-    --host-id managed-host:demo-mac
+    --host-id lucas.tailnet.ts.net
 
   scripts/deploy/deploy-remote-mac-app.sh \
-    --device-id vm-device:aglit.ai:demo_mac
+    --device-id 6ff440cb793a8849
 EOF
 }
 
@@ -205,6 +205,17 @@ if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
   echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
   exit 1
 fi
+if [[ -f "$ROOT_DIR/packages/aglit-workspace/scripts/export-defaults.ts" ]]; then
+  (
+    cd "$ROOT_DIR"
+    pnpm --filter @aglit-ai/aglit-workspace run export:defaults >/dev/null
+  )
+fi
+if [[ -d "$ROOT_DIR/packages/aglit-workspace/dist/defaults" ]]; then
+  mkdir -p "$SOURCE_APP/Contents/Resources/workspaces"
+  rm -rf "$SOURCE_APP/Contents/Resources/workspaces/aglit-workspace"
+  cp -R "$ROOT_DIR/packages/aglit-workspace/dist/defaults" "$SOURCE_APP/Contents/Resources/workspaces/aglit-workspace"
+fi
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -289,10 +300,17 @@ else
     if [[ -d "$source_runtime_root/dist" ]]; then
       runtime_delta_entries+=(dist)
     fi
+    bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
+    if [[ -d "$bundled_workspace_resources" ]]; then
+      runtime_delta_entries+=(__aglit_bundled_workspaces)
+      rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
+      cp -R "$bundled_workspace_resources" "$source_runtime_root/__aglit_bundled_workspaces"
+    fi
     tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | \
       ssh "$TAILSCALE_HOST" "
         set -e
         target_parent=$(printf '%q' "$host_payload_app/Contents/Resources/app.asar.unpacked")
+        target_resources=$(printf '%q' "$host_payload_app/Contents/Resources")
         incoming_dir=\"\$target_parent/.dist-electron.incoming-$deploy_id\"
         rm -rf \"\$incoming_dir\"
         mkdir -p \"\$incoming_dir\"
@@ -303,8 +321,13 @@ else
           rm -rf \"\$target_parent/dist\"
           mv \"\$incoming_dir/dist\" \"\$target_parent/dist\"
         fi
+        if [ -d \"\$incoming_dir/__aglit_bundled_workspaces\" ]; then
+          rm -rf \"\$target_resources/workspaces\"
+          mv \"\$incoming_dir/__aglit_bundled_workspaces\" \"\$target_resources/workspaces\"
+        fi
         rmdir \"\$incoming_dir\" || true
       "
+    rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
     while IFS= read -r framework_lib; do
       [[ -n "$framework_lib" ]] || continue
       rsync -a --inplace --itemize-changes \
@@ -496,6 +519,7 @@ if not isinstance(settings, dict):
 settings.pop('remoteAccessDeviceId', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['runInVirtualMachine'] = True
+settings['managedStartHidden'] = True
 payload['settings'] = settings
 
 with open(settings_path, 'w', encoding='utf-8') as handle:
@@ -603,27 +627,52 @@ with open(key_path, 'w', encoding='utf-8') as handle:
 os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
 '''.encode('utf-8')
 
-device_identity_seed_script = r'''
-import base64
+managed_launch_agent_seed_script = r'''
 import os
-import stat
+import plistlib
 import sys
 
-app_support_name = sys.argv[1]
-private_key_b64 = sys.argv[2]
+app_path = sys.argv[1]
+device_name = sys.argv[2]
 
-if not private_key_b64:
-    raise SystemExit(0)
+label = 'ai.aglit.desktop.managed'
+home = os.path.expanduser('~')
+launch_agents_dir = os.path.join(home, 'Library', 'LaunchAgents')
+log_dir = os.path.join(home, 'Library', 'Logs', 'Aglit AI')
+os.makedirs(launch_agents_dir, exist_ok=True)
+os.makedirs(log_dir, exist_ok=True)
 
-private_key_pem = base64.b64decode(private_key_b64.encode('utf-8')).decode('utf-8')
-app_support_dir = os.path.expanduser(
-    os.path.join('~/Library/Application Support', app_support_name)
-)
-os.makedirs(app_support_dir, exist_ok=True)
-key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
-with open(key_path, 'w', encoding='utf-8') as handle:
-    handle.write(private_key_pem)
-os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+plist_path = os.path.join(launch_agents_dir, f'{label}.plist')
+payload = {
+    'Label': label,
+    'ProgramArguments': [
+        executable_path,
+        '--enable-logging',
+        '--v=1',
+        '--aglit-managed-start-hidden',
+    ],
+    'WorkingDirectory': os.path.dirname(executable_path),
+    'RunAtLoad': True,
+    'KeepAlive': True,
+    'EnvironmentVariables': {
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+    },
+    'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+    'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+}
+
+with open(plist_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+
+print(plist_path)
 '''.encode('utf-8')
 
 def find_tart_binary():
@@ -704,6 +753,19 @@ def build_http_payload():
     runtime_entries = ['dist-electron']
     if os.path.isdir(os.path.join(host_runtime_root, 'dist')):
         runtime_entries.append('dist')
+    bundled_workspaces = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+        'workspaces',
+    )
+    temp_workspace_entry = os.path.join(host_runtime_root, '__aglit_bundled_workspaces')
+    if os.path.isdir(bundled_workspaces):
+        if os.path.exists(temp_workspace_entry):
+            shutil.rmtree(temp_workspace_entry)
+        shutil.copytree(bundled_workspaces, temp_workspace_entry)
+        runtime_entries.append('__aglit_bundled_workspaces')
     run(
         [
             'tar',
@@ -715,6 +777,8 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    if os.path.isdir(temp_workspace_entry):
+        shutil.rmtree(temp_workspace_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -879,12 +943,9 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
     target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
     backup_asar = f'{target_asar}.bak-{deploy_id}'
+    target_unpacked_parent = os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
+    target_resources_dir = os.path.join(target_app, 'Contents', 'Resources')
     plain_runtime_parent = os.path.join(target_app, 'Contents', 'Resources', 'app')
-    target_unpacked_parent = (
-        plain_runtime_parent
-        if delta_unpacked_runtime_only and guest_path_exists(vm_name, plain_runtime_parent)
-        else os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
-    )
     target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
     temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
     backup_unpack_dir = f'{target_unpacked_subtree}.bak-{deploy_id}'
@@ -901,7 +962,9 @@ target_asar={q(target_asar)}
 temp_asar={q(temp_asar)}
 backup_asar={q(backup_asar)}
 target_unpacked_parent={q(target_unpacked_parent)}
+target_resources_dir={q(target_resources_dir)}
 target_unpacked_subtree={q(target_unpacked_subtree)}
+plain_runtime_parent={q(plain_runtime_parent)}
 temp_unpack_root={q(temp_unpack_root)}
 backup_unpack_dir={q(backup_unpack_dir)}
 temp_unpack_tar={q(temp_unpack_tar)}
@@ -956,6 +1019,18 @@ mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
 if [ -d "$temp_unpack_root/dist" ]; then
   rm -rf "$target_unpacked_parent/dist"
   mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
+fi
+if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
+  rm -rf "$target_resources_dir/workspaces"
+  mv "$temp_unpack_root/__aglit_bundled_workspaces" "$target_resources_dir/workspaces"
+fi
+if [ -d "$plain_runtime_parent" ]; then
+  rm -rf "$plain_runtime_parent/dist-electron"
+  cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
+  if [ -d "$target_unpacked_parent/dist" ]; then
+    rm -rf "$plain_runtime_parent/dist"
+    cp -R "$target_unpacked_parent/dist" "$plain_runtime_parent/dist"
+  fi
 fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
@@ -1078,6 +1153,63 @@ def seed_guest_device_identity(vm_name, guest):
         timeout=15,
     )
 
+def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
+    label = 'ai.aglit.desktop.managed'
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+uid="$(id -u)"
+label={q(label)}
+plist_path="$HOME/Library/LaunchAgents/$label.plist"
+log_dir="$HOME/Library/Logs/Aglit AI"
+mkdir -p "$(dirname "$plist_path")" "$log_dir"
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+import os
+import plistlib
+
+app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
+email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
+plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
+executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+payload = {{
+    'Label': 'ai.aglit.desktop.managed',
+    'ProgramArguments': [
+        executable_path,
+        '--enable-logging',
+        '--v=1',
+        '--aglit-managed-start-hidden',
+    ],
+    'WorkingDirectory': os.path.dirname(executable_path),
+    'RunAtLoad': True,
+    'KeepAlive': True,
+    'EnvironmentVariables': {{
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+        'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+    }},
+    'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+    'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+}}
+with open(plist_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+AGLIT_MANAGED_PLIST_PY
+test -f "$plist_path"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
+launchctl kickstart -k "gui/$uid/$label" || true
+''',
+        timeout=20,
+    )
+
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
     if path_hint:
@@ -1095,7 +1227,10 @@ def open_guest_app(vm_name, app_path):
         f'''
 set -e
 launchctl setenv AGLIT_SDK_XPC_ONLY 0
-open -n -a {q(app_path)}
+launchctl setenv AGLIT_MANAGED_DEVICE 1
+launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
+launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+open -n -a {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
     )
@@ -1111,7 +1246,10 @@ if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
-  open -na {q(target_app)} || true
+  launchctl setenv AGLIT_MANAGED_DEVICE 1
+  launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
+  launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+  open -na {q(target_app)} --args --aglit-managed-start-hidden || true
 fi
 '''
     try:
@@ -1128,6 +1266,7 @@ try:
         vm_name = guest['vmName']
         device_id = guest['deviceId']
         device_name = guest['deviceName']
+        email_task_triggers_enabled = bool(guest.get('emailTaskTriggersEnabled'))
         remote_port = int(guest['remotePort'])
         slug = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name or device_id or 'guest')
         stage_dir = os.path.join(deploy_root, f'{deploy_id}-{slug}.stage')
@@ -1154,7 +1293,12 @@ try:
                     print(f'{reason}; using in-place app.asar/runtime patch path')
                 stop_guest_processes(vm_name)
                 asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
-                open_guest_app(vm_name, target_app)
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    target_app,
+                    device_name,
+                    email_task_triggers_enabled,
+                )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
             else:
@@ -1191,10 +1335,14 @@ if [ -d {q(target_app)} ]; then
 fi
 mv {q(stage_app)} {q(target_app)}
 rmdir {q(stage_dir)} || true
-launchctl setenv AGLIT_SDK_XPC_ONLY 0
-open -na {q(target_app)}
 ''',
                     timeout=30,
+                )
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    target_app,
+                    device_name,
+                    email_task_triggers_enabled,
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 tart_shell(
@@ -1370,6 +1518,7 @@ if not isinstance(settings, dict):
 settings.pop('remoteAccessDeviceId', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['runInVirtualMachine'] = True
+settings['managedStartHidden'] = True
 payload['settings'] = settings
 
 with open(settings_path, 'w', encoding='utf-8') as handle:
@@ -1477,6 +1626,54 @@ with open(key_path, 'w', encoding='utf-8') as handle:
 os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
 '''.encode('utf-8')
 
+managed_launch_agent_seed_script = r'''
+import os
+import plistlib
+import sys
+
+app_path = sys.argv[1]
+device_name = sys.argv[2]
+
+label = 'ai.aglit.desktop.managed'
+home = os.path.expanduser('~')
+launch_agents_dir = os.path.join(home, 'Library', 'LaunchAgents')
+log_dir = os.path.join(home, 'Library', 'Logs', 'Aglit AI')
+os.makedirs(launch_agents_dir, exist_ok=True)
+os.makedirs(log_dir, exist_ok=True)
+
+executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+plist_path = os.path.join(launch_agents_dir, f'{label}.plist')
+payload = {
+    'Label': label,
+    'ProgramArguments': [
+        executable_path,
+        '--enable-logging',
+        '--v=1',
+        '--aglit-managed-start-hidden',
+    ],
+    'WorkingDirectory': os.path.dirname(executable_path),
+    'RunAtLoad': True,
+    'KeepAlive': True,
+    'EnvironmentVariables': {
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+    },
+    'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+    'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+}
+
+with open(plist_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+
+print(plist_path)
+'''.encode('utf-8')
+
 def find_tart_binary():
     candidates = [
         shutil.which('tart'),
@@ -1555,6 +1752,19 @@ def build_http_payload():
     runtime_entries = ['dist-electron']
     if os.path.isdir(os.path.join(host_runtime_root, 'dist')):
         runtime_entries.append('dist')
+    bundled_workspaces = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+        'workspaces',
+    )
+    temp_workspace_entry = os.path.join(host_runtime_root, '__aglit_bundled_workspaces')
+    if os.path.isdir(bundled_workspaces):
+        if os.path.exists(temp_workspace_entry):
+            shutil.rmtree(temp_workspace_entry)
+        shutil.copytree(bundled_workspaces, temp_workspace_entry)
+        runtime_entries.append('__aglit_bundled_workspaces')
     run(
         [
             'tar',
@@ -1566,6 +1776,8 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    if os.path.isdir(temp_workspace_entry):
+        shutil.rmtree(temp_workspace_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -1730,12 +1942,9 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
     target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
     backup_asar = f'{target_asar}.bak-{deploy_id}'
+    target_unpacked_parent = os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
+    target_resources_dir = os.path.join(target_app, 'Contents', 'Resources')
     plain_runtime_parent = os.path.join(target_app, 'Contents', 'Resources', 'app')
-    target_unpacked_parent = (
-        plain_runtime_parent
-        if delta_unpacked_runtime_only and guest_path_exists(vm_name, plain_runtime_parent)
-        else os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
-    )
     target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
     temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
     backup_unpack_dir = f'{target_unpacked_subtree}.bak-{deploy_id}'
@@ -1752,7 +1961,9 @@ target_asar={q(target_asar)}
 temp_asar={q(temp_asar)}
 backup_asar={q(backup_asar)}
 target_unpacked_parent={q(target_unpacked_parent)}
+target_resources_dir={q(target_resources_dir)}
 target_unpacked_subtree={q(target_unpacked_subtree)}
+plain_runtime_parent={q(plain_runtime_parent)}
 temp_unpack_root={q(temp_unpack_root)}
 backup_unpack_dir={q(backup_unpack_dir)}
 temp_unpack_tar={q(temp_unpack_tar)}
@@ -1807,6 +2018,18 @@ mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
 if [ -d "$temp_unpack_root/dist" ]; then
   rm -rf "$target_unpacked_parent/dist"
   mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
+fi
+if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
+  rm -rf "$target_resources_dir/workspaces"
+  mv "$temp_unpack_root/__aglit_bundled_workspaces" "$target_resources_dir/workspaces"
+fi
+if [ -d "$plain_runtime_parent" ]; then
+  rm -rf "$plain_runtime_parent/dist-electron"
+  cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
+  if [ -d "$target_unpacked_parent/dist" ]; then
+    rm -rf "$plain_runtime_parent/dist"
+    cp -R "$target_unpacked_parent/dist" "$plain_runtime_parent/dist"
+  fi
 fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
@@ -1916,6 +2139,63 @@ def seed_guest_device_identity(vm_name, guest):
         timeout=15,
     )
 
+def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
+    label = 'ai.aglit.desktop.managed'
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+uid="$(id -u)"
+label={q(label)}
+plist_path="$HOME/Library/LaunchAgents/$label.plist"
+log_dir="$HOME/Library/Logs/Aglit AI"
+mkdir -p "$(dirname "$plist_path")" "$log_dir"
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+import os
+import plistlib
+
+app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
+email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
+plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
+executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+payload = {{
+    'Label': 'ai.aglit.desktop.managed',
+    'ProgramArguments': [
+        executable_path,
+        '--enable-logging',
+        '--v=1',
+        '--aglit-managed-start-hidden',
+    ],
+    'WorkingDirectory': os.path.dirname(executable_path),
+    'RunAtLoad': True,
+    'KeepAlive': True,
+    'EnvironmentVariables': {{
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+        'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+    }},
+    'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+    'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+}}
+with open(plist_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+AGLIT_MANAGED_PLIST_PY
+test -f "$plist_path"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
+launchctl kickstart -k "gui/$uid/$label" || true
+''',
+        timeout=20,
+    )
+
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
     if path_hint:
@@ -1933,7 +2213,10 @@ def open_guest_app(vm_name, app_path):
         f'''
 set -e
 launchctl setenv AGLIT_SDK_XPC_ONLY 0
-open -n -a {q(app_path)}
+launchctl setenv AGLIT_MANAGED_DEVICE 1
+launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
+launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+open -n -a {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
     )
@@ -1949,7 +2232,10 @@ if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
-  open -na {q(target_app)} || true
+  launchctl setenv AGLIT_MANAGED_DEVICE 1
+  launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
+  launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+  open -na {q(target_app)} --args --aglit-managed-start-hidden || true
 fi
 '''
     try:
@@ -1966,6 +2252,7 @@ try:
         vm_name = guest['vmName']
         device_id = guest['deviceId']
         device_name = guest['deviceName']
+        email_task_triggers_enabled = bool(guest.get('emailTaskTriggersEnabled'))
         remote_port = int(guest['remotePort'])
         slug = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name or device_id or 'guest')
         stage_dir = os.path.join(deploy_root, f'{deploy_id}-{slug}.stage')
@@ -1992,7 +2279,12 @@ try:
                     print(f'{reason}; using in-place app.asar/runtime patch path')
                 stop_guest_processes(vm_name)
                 asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
-                open_guest_app(vm_name, target_app)
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    target_app,
+                    device_name,
+                    email_task_triggers_enabled,
+                )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
             else:
@@ -2029,10 +2321,14 @@ if [ -d {q(target_app)} ]; then
 fi
 mv {q(stage_app)} {q(target_app)}
 rmdir {q(stage_dir)} || true
-launchctl setenv AGLIT_SDK_XPC_ONLY 0
-open -na {q(target_app)}
 ''',
                     timeout=30,
+                )
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    target_app,
+                    device_name,
+                    email_task_triggers_enabled,
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 tart_shell(

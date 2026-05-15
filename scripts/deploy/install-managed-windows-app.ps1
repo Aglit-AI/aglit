@@ -791,38 +791,58 @@ try {
       Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     }
   }
-  $managedDeviceIdCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
-    "set `"AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId`" && "
-  } else {
-    ''
+  $mutex = New-Object System.Threading.Mutex($false, 'Global\AglitAIProdManagedStartup')
+  if (-not $mutex.WaitOne(0)) {
+    Add-Content -Path $log -Value "watchdog=already-running"
+    exit 0
   }
-  $managedDeviceNameCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
-    "set `"AGLIT_REMOTE_ACCESS_DEVICE_NAME=$managedDeviceName`" && "
-  } else {
-    ''
-  }
-  $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 1>`"$stdout`" 2>`"$stderr`""
-  $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
-  Add-Content -Path $log -Value ("pid=" + $p.Id)
-  Start-Sleep -Seconds 15
-  $p.Refresh()
-  Add-Content -Path $log -Value ("hasExited=" + $p.HasExited)
-  if ($p.HasExited) {
-    Add-Content -Path $log -Value ("exitCode=" + $p.ExitCode)
+  try {
+    while ($true) {
+      $existing = Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $exe } |
+        Select-Object -First 1
+      if ($null -ne $existing) {
+        Add-Content -Path $log -Value ("watching-existing-pid=" + $existing.Id)
+        Wait-Process -Id $existing.Id -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 5
+        continue
+      }
+      $managedDeviceIdCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+        "set `"AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId`" && "
+      } else {
+        ''
+      }
+      $managedDeviceNameCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+        "set `"AGLIT_REMOTE_ACCESS_DEVICE_NAME=$managedDeviceName`" && "
+      } else {
+        ''
+      }
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
+      $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
+      Add-Content -Path $log -Value ("pid=" + $p.Id)
+      Start-Sleep -Seconds 15
+      $p.Refresh()
+      Add-Content -Path $log -Value ("hasExited=" + $p.HasExited)
+      if ($p.HasExited) {
+        Add-Content -Path $log -Value ("exitCode=" + $p.ExitCode)
+        Start-Sleep -Seconds 5
+        continue
+      }
+      try {
+        Get-NetTCPConnection -LocalPort 49117,49118,49120 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+          Add-Content -Path $log -Value ("listen=" + $_.LocalPort + ":" + $_.OwningProcess)
+        }
+      } catch {}
+      Wait-Process -Id $p.Id -ErrorAction SilentlyContinue
+      Start-Sleep -Seconds 5
+    }
+  } finally {
+    $mutex.ReleaseMutex() | Out-Null
+    $mutex.Dispose()
   }
 } catch {
   Add-Content -Path $log -Value ("start-error=" + $_.Exception.Message)
 }
-try {
-  Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue | ForEach-Object {
-    Add-Content -Path $log -Value ("proc=" + $_.Id)
-  }
-} catch {}
-try {
-  Get-NetTCPConnection -LocalPort 49117,49118,49120 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
-    Add-Content -Path $log -Value ("listen=" + $_.LocalPort + ":" + $_.OwningProcess)
-  }
-} catch {}
 '@
   $startupPowerShell = $startupPowerShell.Replace('__LOG__', $startupLogPath.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__EXE__', $exePath.Replace("'", "''"))
@@ -845,7 +865,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $scheduledTaskName = 'Aglit AI Prod Startup'
   $scheduledTaskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
   $scheduledTaskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $runtimeUserName
-  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger $scheduledTaskTrigger -User $runtimeUserName -Force | Out-Null
+  $scheduledTaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger $scheduledTaskTrigger -Settings $scheduledTaskSettings -User $runtimeUserName -Force | Out-Null
   $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'
   if (Test-Path -LiteralPath $bridgePath) {
     Remove-Item -LiteralPath $bridgePath -Force
@@ -876,7 +897,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     }
   }
-  $launchCmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exePath`" --enable-logging --v=1 1>`"$launchStdoutPath`" 2>`"$launchStderrPath`""
+  $launchCmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exePath`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$launchStdoutPath`" 2>`"$launchStderrPath`""
   $launchProcess = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $launchCmdLine -WorkingDirectory $appRoot -PassThru
   Start-Sleep -Seconds $launchWaitSeconds
   $launchProcess.Refresh()
