@@ -1,5 +1,10 @@
 import type { AglitRepoPackageManifest } from '@aglit-ai/template-workspace';
-import { AGLIT_AGLE_AGENT, AGLIT_LUCAS_AGENT } from './agents/index';
+import {
+  AGLIT_AGLE_AGENT,
+  AGLIT_DWIGHT_AGENT,
+  AGLIT_GILFOYLE_AGENT,
+  AGLIT_LUCAS_AGENT,
+} from './agents/index';
 import { AGLIT_AGLIT_CONVENTIONS } from './conventions/index';
 import {
   AGLIT_BROWSER_PROFILES,
@@ -25,7 +30,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   conventions: AGLIT_AGLIT_CONVENTIONS,
   resources: {
-    agents: [AGLIT_LUCAS_AGENT, AGLIT_AGLE_AGENT],
+    agents: [AGLIT_LUCAS_AGENT, AGLIT_AGLE_AGENT, AGLIT_DWIGHT_AGENT, AGLIT_GILFOYLE_AGENT],
     tasks: AGLIT_TASKS,
     customTools: AGLIT_CUSTOM_TOOLS,
     agentOverrides: AGLIT_AGENT_OVERRIDES,

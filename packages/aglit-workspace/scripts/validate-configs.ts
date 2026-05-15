@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict';
-import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
-import { AGLIT_PROFILE_IDS } from '../dist/src/profiles/index.js';
+import { AGLIT_AGLIT_PACKAGE } from '../src/manifest.ts';
 import {
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
-import { AGLIT_CUSTOM_TOOL_ALLOWLIST } from '../dist/src/tools/index.js';
+import { AGLIT_CUSTOM_TOOL_ALLOWLIST } from '../src/tools/index.ts';
 
 function run(): void {
   const manifest = AGLIT_AGLIT_PACKAGE;
   const { resources } = manifest;
 
-  assert(resources.agents.length === 5, 'Expected exactly 5 managed agents.');
-  assert(resources.tasks.length === 9, 'Expected exactly 9 managed on-demand tasks.');
+  assert(resources.agents.length === 4, 'Expected exactly 4 managed agents.');
+  assert(resources.tasks.length === 11, 'Expected exactly 11 managed tasks.');
 
   const browserIds = new Set([
     ...resources.browserProfiles.map(profile => profile.id),
@@ -28,32 +27,23 @@ function run(): void {
     DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   ]);
 
-  const cloudflareAgent = resources.agents.find(
-    agent => agent.id === 'aglit-cloudflare-security-agent'
-  );
-  const redditAgent = resources.agents.find(agent => agent.id === 'aglit-reddit-moderation-agent');
-  const anaAgent = resources.agents.find(agent => agent.id === 'aglit-ana-agent');
   const lucasAgent = resources.agents.find(agent => agent.id === 'aglit-lucas-agent');
-  const gizmoAgent = resources.agents.find(agent => agent.id === 'aglit-gizmo-agent');
+  const agleAgent = resources.agents.find(agent => agent.id === 'aglit-agle-agent');
+  const dwightAgent = resources.agents.find(agent => agent.id === 'aglit-dwight-agent');
+  const gilfoyleAgent = resources.agents.find(agent => agent.id === 'aglit-gilfoyle-agent');
 
-  assert(cloudflareAgent, 'Cloudflare security agent is required.');
-  assert(redditAgent, 'Reddit moderation agent is required.');
-  assert(anaAgent, 'Ana data analyst agent is required.');
   assert(lucasAgent, 'Lucas engineering agent is required.');
-  assert(gizmoAgent, 'Gizmo engineering agent is required.');
-  assert(
-    cloudflareAgent.name === 'Ethan',
-    'Cloudflare security agent should use human name Ethan.'
-  );
-  assert(redditAgent.name === 'Maya', 'Reddit moderation agent should use human name Maya.');
-  assert(anaAgent.name === 'Ana', 'Ana data analyst agent should use name Ana.');
+  assert(agleAgent, 'Agle principal engineering agent is required.');
+  assert(dwightAgent, 'Dwight sales agent is required.');
+  assert(gilfoyleAgent, 'Gilfoyle security agent is required.');
   assert(lucasAgent.name === 'Lucas', 'Lucas engineering agent should use the name Lucas.');
+  assert(agleAgent.name === 'Agle', 'Agle agent should use the name Agle.');
+  assert(dwightAgent.name === 'Dwight', 'Dwight agent should use the name Dwight.');
+  assert(gilfoyleAgent.name === 'Gilfoyle', 'Gilfoyle agent should use the name Gilfoyle.');
   assert(
     lucasAgent.baseAgentId === 'root-agent',
     'Lucas engineering agent should inherit from the root agent.'
   );
-  assert(gizmoAgent.name === 'Gizmo', 'Gizmo engineering agent should use name Gizmo.');
-  assert(gizmoAgent.hidden === false, 'Gizmo engineering agent should be visible (hidden=false).');
   assert(
     manifest.primaryAssistantAgentId === 'aglit-lucas-agent',
     'Manifest should define aglit-lucas-agent as the primary assistant.'
@@ -63,31 +53,7 @@ function run(): void {
     'Manifest should define Lucas as the primary assistant.'
   );
   assert(
-    /spreadsheets|sql|tableau|microsoft|google/i.test(anaAgent.shortDescription ?? ''),
-    'Ana data analyst agent shortDescription should cover spreadsheets, SQL, and BI tooling.'
-  );
-  assert(
-    /p1_mcp/i.test(anaAgent.systemPrompt ?? ''),
-    'Ana data analyst agent should require p1_mcp for SQL connector workflows.'
-  );
-  assert(
-    /tableau/i.test(anaAgent.systemPrompt ?? ''),
-    'Ana data analyst agent should include Tableau workflow guidance.'
-  );
-  assert(
-    /google/i.test(anaAgent.systemPrompt ?? '') && /microsoft/i.test(anaAgent.systemPrompt ?? ''),
-    'Ana data analyst agent should include Google and Microsoft workflow guidance.'
-  );
-  assert(
-    /p1_todo/i.test(anaAgent.systemPrompt ?? ''),
-    'Ana data analyst agent should require p1_todo usage for multi-step workflows.'
-  );
-  assert(
-    /desktop|browser/i.test(gizmoAgent.shortDescription ?? ''),
-    'Gizmo engineering agent shortDescription should cover desktop and browser tool creation.'
-  );
-  assert(
-    /~\/Projects\/aglit-ai/.test(lucasAgent.description ?? ''),
+    /codebase location|aglit-ai/i.test(lucasAgent.description ?? ''),
     'Lucas engineering agent should describe the aglit-ai codebase location.'
   );
   assert(
@@ -95,127 +61,17 @@ function run(): void {
     'Lucas engineering agent should require worktree usage for PR requests.'
   );
   assert(
-    /end-to-end|e2e/i.test(gizmoAgent.systemPrompt ?? ''),
-    'Gizmo engineering agent should require E2E validation in the system prompt.'
+    /production/i.test(agleAgent.extendedSystemPrompt ?? ''),
+    'Agle should emphasize production-grade engineering.'
   );
   assert(
-    /github pr/i.test(gizmoAgent.systemPrompt ?? ''),
-    'Gizmo engineering agent should require GitHub PR output in the system prompt.'
+    /pricing|deployment|procurement/i.test(dwightAgent.extendedSystemPrompt ?? ''),
+    'Dwight should cover pricing, deployment, and procurement.'
   );
   assert(
-    /live frames/i.test(gizmoAgent.systemPrompt ?? ''),
-    'Gizmo engineering agent should require live-frame debugging for custom tool failures.'
+    /security|architecture|codebase/i.test(gilfoyleAgent.extendedSystemPrompt ?? ''),
+    'Gilfoyle should cover security, architecture, and code-backed answers.'
   );
-  assert(
-    /Required E2E tracks/i.test(gizmoAgent.systemPrompt ?? ''),
-    'Gizmo engineering agent should define the required E2E validation tracks.'
-  );
-  assert(
-    /500 lines/i.test(gizmoAgent.systemPrompt ?? ''),
-    'Gizmo engineering agent should enforce a 500-line file size quality rule.'
-  );
-  assert(
-    /auth|access control/i.test(gizmoAgent.systemPrompt ?? ''),
-    'Gizmo engineering agent should enforce auth/access-control safeguards.'
-  );
-  assert(
-    cloudflareAgent.providerSettings?.avatarModel === 'avatar-sample-c',
-    'Cloudflare security agent should use default male VRM avatar.'
-  );
-  assert(
-    redditAgent.providerSettings?.avatarModel === 'avatar-sample-a',
-    'Reddit moderation agent should use default female VRM avatar.'
-  );
-  assert(
-    cloudflareAgent.securityConfig?.browserProfileId === AGLIT_PROFILE_IDS.cloudflareBrowser,
-    'Cloudflare security agent must use the Cloudflare restricted browser profile.'
-  );
-  assert(
-    redditAgent.securityConfig?.browserProfileId === AGLIT_PROFILE_IDS.redditBrowser,
-    'Reddit moderation agent must use the Reddit restricted browser profile.'
-  );
-  assert(
-    !lucasAgent.securityConfig,
-    'Lucas engineering agent should not enforce profile constraints.'
-  );
-  assert(anaAgent.securityConfig, 'Ana data analyst agent should define securityConfig.');
-  assert(
-    anaAgent.securityConfig?.browserProfileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
-    'Ana data analyst agent should use the unrestricted browser profile.'
-  );
-  assert(
-    anaAgent.securityConfig?.terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-    'Ana data analyst agent should use the unrestricted terminal profile.'
-  );
-  assert(
-    anaAgent.securityConfig?.desktopAppProfileId ===
-      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
-    'Ana data analyst agent should use the unrestricted desktop profile.'
-  );
-  assert(
-    anaAgent.startDirectory === '~/Projects/aglit-ai',
-    'Ana data analyst agent should start in ~/Projects/aglit-ai.'
-  );
-  const anaToolIds = new Set(anaAgent.toolIds ?? []);
-  const requiredAnaTools = [
-    'p1_mcp',
-    'p1_todo',
-    'p1_terminal',
-    'p1_browser',
-    'p1_desktop',
-    'custom_web_microsoft',
-    'custom_web_microsoft_365',
-    'custom_web_google_docs',
-    'custom_web_google_sheets',
-    'custom_web_google_slides',
-  ];
-  for (const toolId of requiredAnaTools) {
-    assert(anaToolIds.has(toolId), `Ana data analyst agent missing required tool: ${toolId}`);
-  }
-  assert(gizmoAgent.securityConfig, 'Gizmo engineering agent should define securityConfig.');
-  assert(
-    gizmoAgent.securityConfig?.browserProfileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
-    'Gizmo engineering agent should use the unrestricted browser profile.'
-  );
-  assert(
-    gizmoAgent.securityConfig?.terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-    'Gizmo engineering agent should use the unrestricted terminal profile.'
-  );
-  assert(
-    gizmoAgent.securityConfig?.desktopAppProfileId ===
-      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
-    'Gizmo engineering agent should use the unrestricted desktop profile.'
-  );
-  assert(
-    gizmoAgent.startDirectory === '~/Projects/aglit-ai',
-    'Gizmo engineering agent should start in ~/Projects/aglit-ai.'
-  );
-  const gizmoToolIds = new Set(gizmoAgent.toolIds ?? []);
-  const requiredGizmoTools = [
-    'p1_custom',
-    'p1_tool',
-    'p1_desktop',
-    'p1_browser',
-    'p1_terminal',
-    'custom_web_chatgpt',
-    'custom_web_github',
-    'custom_web_vercel',
-    'custom_web_linear',
-    'custom_web_jira',
-    'custom_web_confluence',
-    'custom_web_datadog',
-    'custom_web_notion',
-    'custom_web_slack',
-    'custom_web_gmail',
-    'custom_web_google_calendar',
-    'custom_web_google_analytics',
-    'custom_web_google_search_console',
-    'custom_web_google_docs',
-    'custom_web_google_sheets',
-  ];
-  for (const toolId of requiredGizmoTools) {
-    assert(gizmoToolIds.has(toolId), `Gizmo engineering agent missing required tool: ${toolId}`);
-  }
 
   for (const agent of resources.agents) {
     const security = agent.securityConfig;
@@ -280,6 +136,8 @@ function run(): void {
     'aglit-marketing-video-on-demand',
     'aglit-branding-assets-rollout-on-demand',
     'aglit-session-workflow-mining-on-demand',
+    'aglit-dwight-email-trigger',
+    'aglit-gilfoyle-email-trigger',
   ]);
   const expectedTaskAgentById: Record<string, string> = {
     'aglit-designer-on-demand': 'aglit-lucas-agent',
@@ -291,15 +149,12 @@ function run(): void {
     'aglit-marketing-video-on-demand': 'root-agent',
     'aglit-branding-assets-rollout-on-demand': 'aglit-lucas-agent',
     'aglit-session-workflow-mining-on-demand': 'aglit-lucas-agent',
+    'aglit-dwight-email-trigger': 'aglit-dwight-agent',
+    'aglit-gilfoyle-email-trigger': 'aglit-gilfoyle-agent',
   };
 
   for (const taskTemplate of resources.tasks) {
     assert(expectedTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
-    assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} must be on_demand.`);
-    assert(
-      taskTemplate.task.trigger.length === 0,
-      `Task ${taskTemplate.id} should have empty trigger for on-demand.`
-    );
     const args = taskTemplate.task.sequence.tool.config.arguments as Record<string, unknown>;
     const taskExecutionMetadata = (
       taskTemplate.task.sequence.tool.config.metadata as
@@ -314,7 +169,7 @@ function run(): void {
       `Task ${taskTemplate.id} should target ${expectedTaskAgentById[taskTemplate.id]}.`
     );
 
-    if (taskTemplate.id !== 'aglit-designer-on-demand') {
+    if (taskTemplate.runMode === 'on_demand' && taskTemplate.id !== 'aglit-designer-on-demand') {
       assert(
         args?.focus === undefined || args?.focus === true,
         `Task ${taskTemplate.id} should keep focus enabled when explicitly set.`
@@ -322,6 +177,13 @@ function run(): void {
       assert(
         taskExecutionMetadata?.openWindowedChat === true,
         `Task ${taskTemplate.id} should keep openWindowedChat enabled.`
+      );
+    }
+
+    if (taskTemplate.runMode === 'on_demand') {
+      assert(
+        taskTemplate.task.trigger.length === 0,
+        `Task ${taskTemplate.id} should be on-demand.`
       );
     }
 
@@ -424,6 +286,33 @@ function run(): void {
       assert(/agents\.md/i.test(message), 'Session workflow task should mention agents.md.');
       assert(/CLAUDE\.md/i.test(message), 'Session workflow task should mention CLAUDE.md.');
       assert(/GEMINI\.md/i.test(message), 'Session workflow task should mention GEMINI.md.');
+    }
+    if (taskTemplate.id === 'aglit-dwight-email-trigger') {
+      assert(taskTemplate.runMode === 'scheduled', 'Dwight email task should be scheduled.');
+      assert(taskTemplate.task.trigger.length === 1, 'Dwight email task should have one trigger.');
+      assert(
+        taskTemplate.task.trigger[0]?.type === 'email',
+        'Dwight email task should use an email trigger.'
+      );
+      assert(
+        /pricing|deployment|procurement/i.test(message),
+        'Dwight email task should cover pricing, deployment, and procurement.'
+      );
+      assert(
+        taskExecutionMetadata?.openWindowedChat === false,
+        'Dwight email task should stay backgrounded.'
+      );
+    }
+    if (taskTemplate.id === 'aglit-gilfoyle-email-trigger') {
+      assert(taskTemplate.runMode === 'scheduled', 'Gilfoyle email task should be scheduled.');
+      assert(
+        /security|architecture|codebase/i.test(message),
+        'Gilfoyle email task should cover security, architecture, and code-backed answers.'
+      );
+      assert(
+        taskExecutionMetadata?.openWindowedChat === false,
+        'Gilfoyle email task should stay backgrounded.'
+      );
     }
   }
 

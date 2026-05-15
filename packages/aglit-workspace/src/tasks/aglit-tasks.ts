@@ -42,6 +42,68 @@ const FINAL_COMPLETION_INSTRUCTIONS = `Completion policy:
 2. The message must list each target widget originalId and the final status written (ok/stale/error).
 3. Do not end silently without this completion confirmation.`;
 
+const DEMO_MAILBOX = 'allen@aglit.ai';
+
+function createRegisteredCompanyEmailTask(input: {
+  id: string;
+  name: string;
+  description: string;
+  agentId: string;
+  mailbox: string;
+  categories: string[];
+  message: string;
+}): AglitTaskTemplate {
+  return {
+    id: input.id,
+    runMode: 'scheduled',
+    task: {
+      name: input.name,
+      description: input.description,
+      status: 'active',
+      categories: input.categories,
+      trigger: [
+        {
+          type: 'email',
+          provider: 'gmail',
+          mailbox: input.mailbox,
+          allowedToEmailPatterns: [DEMO_MAILBOX],
+          allowPolicy: 'registered_company',
+          onDenied: {
+            action: 'reply_and_stop',
+            templateId: 'request_access_v3',
+          },
+          consumeMessage: true,
+        },
+      ],
+      sequence: {
+        tool: {
+          id: `task-node-${input.id}`,
+          type: 'call-tool',
+          label: 'Create chat',
+          description: `Launch an email-triggered chat for ${input.name}.`,
+          config: {
+            toolId: 'p1_chat',
+            arguments: {
+              action: 'send_message',
+              agent_id: input.agentId,
+              enable_autopilot: false,
+              await_final_message: true,
+              focus: false,
+              message: input.message,
+            },
+            metadata: {
+              taskExecution: {
+                openWindowedChat: false,
+                autoApproveTools: false,
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
 export const AGLIT_TASKS: AglitTaskTemplate[] = [
   createOnDemandCreateChatTask({
     id: 'aglit-designer-on-demand',
@@ -449,5 +511,41 @@ Return:
 2. Which skills were created or updated.
 3. Exactly what changed in agents.md, CLAUDE.md, and GEMINI.md.
 4. Any session clusters that looked useful but were too noisy to codify safely.`,
+  }),
+  createRegisteredCompanyEmailTask({
+    id: 'aglit-dwight-email-trigger',
+    name: 'Dwight Email Trigger',
+    description:
+      'Handle registered-company inbound sales email for Dwight using the demoaglit monitored mailbox.',
+    agentId: 'aglit-dwight-agent',
+    mailbox: 'dwight@aglit.ai',
+    categories: ['aglit', 'sales', 'email', 'customer'],
+    message: `Handle this inbound sales email end-to-end.
+
+Requirements:
+1. Answer the request clearly and in a customer-facing tone.
+2. Qualify the buyer's use case, deployment model, and procurement path when relevant.
+3. State pricing and commercial terms directly when the customer is asking for them.
+4. When security posture or managed-device isolation comes up, explain that managed deployments can run the app inside a guest VM so compromise of the guest still leaves additional work before an attacker reaches the host.
+5. Describe the VM as an extra isolation layer, not as a perfect security boundary.
+6. If the thread needs a longer artifact, generate a polished Google Doc, Sheet, or Slide and share it before replying.
+7. Send the final response back on the same email thread via respond_to_user exactly once.`,
+  }),
+  createRegisteredCompanyEmailTask({
+    id: 'aglit-gilfoyle-email-trigger',
+    name: 'Gilfoyle Email Trigger',
+    description:
+      'Handle registered-company inbound security and architecture email for Gilfoyle using the demoaglit monitored mailbox.',
+    agentId: 'aglit-gilfoyle-agent',
+    mailbox: 'gilfoyle@aglit.ai',
+    categories: ['aglit', 'security', 'architecture', 'email', 'customer'],
+    message: `Handle this inbound security or architecture email end-to-end.
+
+Requirements:
+1. Answer using exact technical detail when the implementation is known.
+2. Distinguish between current implementation, operational controls, and future recommendations.
+3. If the request needs repo verification, inspect the Aglit codebase before replying.
+4. If a longer artifact helps, generate a polished Google Doc or Sheet and share it before replying.
+5. Send the final response back on the same email thread via respond_to_user exactly once.`,
   }),
 ];
