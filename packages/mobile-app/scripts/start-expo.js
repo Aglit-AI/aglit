@@ -553,6 +553,43 @@ async function pickExpoPort(preferredPort = 8081, fallbackPorts = [8082, 8083, 8
   return preferredPort;
 }
 
+const hasArgValue = (args, flag) => args.some(arg => arg === flag || arg.startsWith(`${flag}=`));
+
+async function configureMetroEndpoint(env, expoArgs, filteredArgs) {
+  if (hasArgValue(filteredArgs, '--port')) {
+    return;
+  }
+
+  const desiredPort = Number.parseInt(env.EXPO_DEV_SERVER_PORT || env.RCT_METRO_PORT || '8081', 10);
+  const preferredPort = Number.isFinite(desiredPort) ? desiredPort : 8081;
+  const port =
+    process.platform === 'win32'
+      ? preferredPort
+      : await pickExpoPort(preferredPort, [8082, 8083, 8084, 8085, 8086]);
+
+  if (process.platform === 'win32') {
+    cleanupMetroPortsOnWindows([port]);
+    const available = await isPortAvailable(port);
+    if (!available) {
+      console.error(
+        `[mobile-app] Metro port ${port} is still in use. Close other Metro instances and retry.`
+      );
+      process.exit(1);
+    }
+  }
+
+  env.EXPO_DEV_SERVER_PORT = String(port);
+  env.RCT_METRO_PORT = String(port);
+  expoArgs.push('--port', String(port));
+
+  if (!hasArgValue(filteredArgs, '--host')) {
+    expoArgs.push('--host', 'localhost');
+  }
+  env.EXPO_DEV_SERVER_HOST = env.EXPO_DEV_SERVER_HOST || 'localhost';
+  env.EXPO_DEV_SERVER_URL = env.EXPO_DEV_SERVER_URL || `http://localhost:${port}`;
+  env.REACT_NATIVE_PACKAGER_HOSTNAME = env.REACT_NATIVE_PACKAGER_HOSTNAME || 'localhost';
+}
+
 /**
  * Get the first running Android emulator device ID via adb.
  * Returns { id, name } or null.
@@ -1453,32 +1490,10 @@ async function startExpo() {
     delete env.EXPO_IOS_DEVICE;
   }
 
-  // Avoid interactive port prompts on Windows by forcing Metro to 8081.
+  // Avoid interactive port prompts and Expo free-port scans in local dev.
+  await configureMetroEndpoint(env, expoArgs, filteredArgs);
+
   if (process.platform === 'win32') {
-    const desiredPort = Number.parseInt(
-      env.EXPO_DEV_SERVER_PORT || env.RCT_METRO_PORT || '8081',
-      10
-    );
-    const port = Number.isFinite(desiredPort) ? desiredPort : 8081;
-    cleanupMetroPortsOnWindows([port]);
-    const available = await isPortAvailable(port);
-    if (!available) {
-      console.error(
-        `[mobile-app] Metro port ${port} is still in use. Close other Metro instances and retry.`
-      );
-      process.exit(1);
-    }
-    env.EXPO_DEV_SERVER_PORT = String(port);
-    env.RCT_METRO_PORT = String(port);
-    if (!filteredArgs.includes('--port')) {
-      expoArgs.push('--port', String(port));
-    }
-    if (!filteredArgs.includes('--host')) {
-      expoArgs.push('--host', 'localhost');
-    }
-    env.EXPO_DEV_SERVER_HOST = env.EXPO_DEV_SERVER_HOST || 'localhost';
-    env.EXPO_DEV_SERVER_URL = env.EXPO_DEV_SERVER_URL || `http://localhost:${port}`;
-    env.REACT_NATIVE_PACKAGER_HOSTNAME = env.REACT_NATIVE_PACKAGER_HOSTNAME || 'localhost';
     if (!process.env.AGLIT_EXPO_KEEP_CI) {
       delete env.CI;
     } else if (!env.CI) {

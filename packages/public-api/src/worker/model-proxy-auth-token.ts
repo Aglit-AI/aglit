@@ -1,0 +1,128 @@
+const MODEL_PROXY_TOKEN_PREFIX = 'aglit_model_proxy_v1';
+const DEFAULT_TTL_SECONDS = 10 * 60;
+
+type ModelProxyTokenPayload = {
+  scope: 'model-proxy';
+  email?: string;
+  userId?: string;
+  deviceId?: string;
+  exp: number;
+  nonce: string;
+};
+
+const encoder = new TextEncoder();
+
+const base64UrlEncode = (input: string | ArrayBuffer): string => {
+  const bytes = typeof input === 'string' ? encoder.encode(input) : new Uint8Array(input);
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+};
+
+const base64UrlDecode = (input: string): Uint8Array => {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+};
+
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
+
+const importHmacKey = async (secret: string): Promise<CryptoKey> =>
+  crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+    'verify',
+  ]);
+
+const getSigningSecret = (secretMaterial?: string | null): string | null => {
+  const trimmed = secretMaterial?.trim();
+  return trimmed && trimmed.length >= 32 ? trimmed : null;
+};
+
+export const createModelProxyAuthToken = async (params: {
+  secretMaterial?: string | null;
+  email?: string | null;
+  userId?: string | null;
+  deviceId?: string | null;
+  ttlSeconds?: number;
+}): Promise<string | null> => {
+  const secret = getSigningSecret(params.secretMaterial);
+  const email = params.email?.trim().toLowerCase() || null;
+  const deviceId = params.deviceId?.trim() || null;
+  if (!secret || (!email && !deviceId)) {
+    return null;
+  }
+
+  const payload: ModelProxyTokenPayload = {
+    scope: 'model-proxy',
+    ...(email ? { email } : {}),
+    ...(params.userId?.trim() ? { userId: params.userId.trim() } : {}),
+    ...(deviceId ? { deviceId } : {}),
+    exp: Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? DEFAULT_TTL_SECONDS),
+    nonce: crypto.randomUUID(),
+  };
+  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const key = await importHmacKey(secret);
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(encodedPayload));
+  return `${MODEL_PROXY_TOKEN_PREFIX}.${encodedPayload}.${base64UrlEncode(signature)}`;
+};
+
+export const verifyModelProxyAuthToken = async (
+  token: string | null | undefined,
+  secretMaterial?: string | null
+): Promise<{ email?: string; userId?: string; deviceId?: string } | null> => {
+  const secret = getSigningSecret(secretMaterial);
+  const trimmed = token?.trim();
+  if (!secret || !trimmed?.startsWith(`${MODEL_PROXY_TOKEN_PREFIX}.`)) {
+    return null;
+  }
+
+  const parts = trimmed.split('.');
+  if (parts.length !== 3) {
+    return null;
+  }
+
+  const [, encodedPayload, encodedSignature] = parts;
+  if (!encodedPayload || !encodedSignature) {
+    return null;
+  }
+
+  const key = await importHmacKey(secret);
+  const valid = await crypto.subtle.verify(
+    'HMAC',
+    key,
+    toArrayBuffer(base64UrlDecode(encodedSignature)),
+    encoder.encode(encodedPayload)
+  );
+  if (!valid) {
+    return null;
+  }
+
+  let payload: ModelProxyTokenPayload;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(encodedPayload)));
+  } catch {
+    return null;
+  }
+
+  if (
+    payload.scope !== 'model-proxy' ||
+    (!payload.email && !payload.deviceId) ||
+    !payload.exp ||
+    payload.exp < Math.floor(Date.now() / 1000)
+  ) {
+    return null;
+  }
+
+  return {
+    ...(payload.email ? { email: payload.email.trim().toLowerCase() } : {}),
+    ...(payload.userId ? { userId: payload.userId } : {}),
+    ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
+  };
+};

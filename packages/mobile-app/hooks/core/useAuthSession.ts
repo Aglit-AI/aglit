@@ -16,6 +16,7 @@ import {
   FACEBOOK_OAUTH_REDIRECT_URI,
   GOOGLE_LOGIN_ANDROID_CLIENT_ID,
   GOOGLE_LOGIN_IOS_CLIENT_ID,
+  GOOGLE_LOGIN_WEB_CLIENT_ID,
   GOOGLE_OAUTH_REDIRECT_URI,
   X_OAUTH_REDIRECT_URI,
 } from '../../config/mobileRuntimeConfig';
@@ -530,6 +531,7 @@ export function useAuthSession(props: any) {
   useEffect(() => {
     try {
       const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
+        webClientId: GOOGLE_LOGIN_WEB_CLIENT_ID,
         iosClientId: GOOGLE_LOGIN_IOS_CLIENT_ID,
         ...(Platform.OS === 'android' ? { androidClientId: GOOGLE_LOGIN_ANDROID_CLIENT_ID } : {}),
         offlineAccess: false,

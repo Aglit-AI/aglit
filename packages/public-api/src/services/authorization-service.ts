@@ -55,6 +55,17 @@ interface GoogleOAuthTokenResponse {
   scope?: string;
 }
 
+interface GoogleIdTokenInfoResponse {
+  aud?: string;
+  sub?: string;
+  email?: string;
+  email_verified?: boolean | string;
+  given_name?: string;
+  family_name?: string;
+  picture?: string;
+  exp?: string | number;
+}
+
 interface MicrosoftOAuthTokenResponse {
   access_token?: string;
   refresh_token?: string;
@@ -346,7 +357,7 @@ export class AuthorizationService {
 
       if (!userInfo) {
         // Fallback: Get user info using the access token
-        userInfo = await this.verifyGoogleToken(accessToken);
+        userInfo = await this.verifyGoogleApiAccessToken(accessToken);
         if (!userInfo) {
           console.error('Failed to get user info with access token or ID token');
           return null;
@@ -1054,9 +1065,12 @@ export class AuthorizationService {
   /**
    * Verify Google OAuth access token and get user info
    */
-  async verifyGoogleToken(accessToken: string): Promise<GoogleUserInfo | null> {
+  async verifyGoogleApiAccessToken(accessToken: string): Promise<GoogleUserInfo | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
       const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        signal: controller.signal,
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
@@ -1079,6 +1093,69 @@ export class AuthorizationService {
     } catch (error) {
       console.error('Error verifying Google token:', error);
       return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * Verify a Google ID token and get user identity without requesting Google API scopes.
+   */
+  async verifyGoogleLoginIdentityToken(
+    idToken: string,
+    expectedClientIds: string[] = []
+  ): Promise<GoogleUserInfo | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+        { signal: controller.signal }
+      );
+
+      if (!response.ok) {
+        console.error('Google ID token verification failed:', response.status, response.statusText);
+        return null;
+      }
+
+      const payload = (await response.json()) as GoogleIdTokenInfoResponse;
+      const emailVerified =
+        payload.email_verified === true || String(payload.email_verified).toLowerCase() === 'true';
+      if (!payload.sub || !payload.email || !emailVerified) {
+        console.error('Google ID token missing required identity fields or verified email');
+        return null;
+      }
+
+      const expectedAudienceSet = new Set(
+        expectedClientIds.map(clientId => clientId.trim()).filter(Boolean)
+      );
+      if (expectedAudienceSet.size > 0 && (!payload.aud || !expectedAudienceSet.has(payload.aud))) {
+        console.warn('⚠️ [AuthService] Google ID token audience mismatch', {
+          received: payload.aud,
+          expectedCount: expectedAudienceSet.size,
+        });
+        return null;
+      }
+
+      const expiresAt = Number(payload.exp) * 1000;
+      if (Number.isFinite(expiresAt) && Date.now() >= expiresAt) {
+        console.warn('⚠️ [AuthService] Google ID token expired', { expiresAt });
+        return null;
+      }
+
+      return {
+        id: payload.sub,
+        email: payload.email,
+        verified_email: true,
+        given_name: payload.given_name ?? '',
+        family_name: payload.family_name ?? '',
+        picture: payload.picture ?? '',
+      };
+    } catch (error) {
+      console.error('Error verifying Google ID token:', error);
+      return null;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 

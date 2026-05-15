@@ -59,6 +59,7 @@ import {
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
+import { verifyModelProxyAuthToken } from './model-proxy-auth-token';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
@@ -92,7 +93,7 @@ type AuthContext = {
   actor: AuthenticatedContextUser;
   subject: AuthenticatedContextUser;
   isImpersonating: boolean;
-  source: 'session' | 'oauth-token' | 'spoof-token';
+  source: 'session' | 'oauth-token' | 'spoof-token' | 'model-proxy-token';
 };
 
 type Variables = {
@@ -121,8 +122,12 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   ENVIRONMENT: string;
   GOOGLE_LOGIN_CLIENT_ID?: string;
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
+  GOOGLE_LOGIN_IOS_CLIENT_ID?: string;
+  GOOGLE_LOGIN_ANDROID_CLIENT_ID?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  GOOGLE_IOS_CLIENT_ID?: string;
+  GOOGLE_ANDROID_CLIENT_ID?: string;
   GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
   GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
   // Preferred credentials for Facebook Login (user sign-in via /create-with-oauth).
@@ -3475,6 +3480,48 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
     return;
   }
 
+  if (bearerToken?.startsWith('aglit_model_proxy_v1.')) {
+    const modelProxyIdentity = await verifyModelProxyAuthToken(
+      bearerToken,
+      c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY
+    );
+    if (!modelProxyIdentity?.email && !modelProxyIdentity?.deviceId) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired model proxy token',
+        },
+        401
+      );
+    }
+
+    const modelProxySubject =
+      modelProxyIdentity.email ?? `device-${modelProxyIdentity.deviceId}@devices.aglit.ai`;
+    const authenticatedUser = {
+      id:
+        modelProxyIdentity.userId ||
+        (modelProxyIdentity.deviceId
+          ? `model_proxy_device_${modelProxyIdentity.deviceId}`
+          : `model_proxy_${modelProxySubject}`),
+      userId:
+        modelProxyIdentity.userId ||
+        (modelProxyIdentity.deviceId
+          ? `model_proxy_device_${modelProxyIdentity.deviceId}`
+          : `model_proxy_${modelProxySubject}`),
+      email: modelProxySubject,
+      firstName: '',
+      lastName: '',
+    } satisfies AuthenticatedContextUser;
+    setAuthenticatedContext(c, {
+      actor: authenticatedUser,
+      subject: authenticatedUser,
+      isImpersonating: false,
+      source: 'model-proxy-token',
+    });
+    await next();
+    return;
+  }
+
   // Prefer session cookie authentication (unless Bearer token is present)
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
   const spoofTokenFromCookie = parseCookieValue(cookieHeader, SPOOF_TOKEN_COOKIE_NAME)?.trim();
@@ -3614,7 +3661,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   }
 
   const accessToken = bearerToken;
-  const googleUserInfo = await authService.verifyGoogleToken(accessToken);
+  const googleUserInfo = await authService.verifyGoogleApiAccessToken(accessToken);
 
   if (!googleUserInfo) {
     return c.json(
@@ -3832,6 +3879,22 @@ const resolveGoogleLoginOauthCredentials = (
 
   return null;
 };
+
+const resolveGoogleLoginIdentityTokenAudiences = (env: Env): string[] =>
+  Array.from(
+    new Set(
+      [
+        env.GOOGLE_LOGIN_CLIENT_ID,
+        env.GOOGLE_LOGIN_IOS_CLIENT_ID,
+        env.GOOGLE_LOGIN_ANDROID_CLIENT_ID,
+        env.GOOGLE_CLIENT_ID,
+        env.GOOGLE_IOS_CLIENT_ID,
+        env.GOOGLE_ANDROID_CLIENT_ID,
+      ]
+        .map(value => value?.trim())
+        .filter((value): value is string => Boolean(value))
+    )
+  );
 
 const resolveMicrosoftLoginOauthCredentials = (
   env: Env
@@ -5035,9 +5098,15 @@ app.post('/create-with-oauth', async c => {
     } else if (requestBody.provider === 'google') {
       // ==================== Google Sign In Flow ====================
       provider = 'google';
-      const { authorizationCode, accessToken: googleAccessToken, redirectUri } = requestBody;
+      const {
+        authorizationCode,
+        accessToken: googleApiAccessToken,
+        loginIdentityToken: googleLoginIdentityToken,
+        redirectUri,
+      } = requestBody;
       const normalizedRedirectUri = redirectUri?.trim() || null;
-      const normalizedGoogleAccessToken = googleAccessToken?.trim() || null;
+      const normalizedGoogleApiAccessToken = googleApiAccessToken?.trim() || null;
+      const normalizedGoogleLoginIdentityToken = googleLoginIdentityToken?.trim() || null;
 
       if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri)) {
         console.warn(
@@ -5053,18 +5122,48 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!authorizationCode && !normalizedGoogleAccessToken) {
+      if (
+        !authorizationCode &&
+        !normalizedGoogleApiAccessToken &&
+        !normalizedGoogleLoginIdentityToken
+      ) {
         return c.json(
           {
             error: 'Bad Request',
-            message: 'authorizationCode or accessToken is required for Google Sign In',
+            message:
+              'authorizationCode, loginIdentityToken, or accessToken is required for Google Sign In',
           },
           400
         );
       }
 
-      if (normalizedGoogleAccessToken) {
-        const googleUserInfo = await authService.verifyGoogleToken(normalizedGoogleAccessToken);
+      if (normalizedGoogleLoginIdentityToken) {
+        const googleUserInfo = await authService.verifyGoogleLoginIdentityToken(
+          normalizedGoogleLoginIdentityToken,
+          resolveGoogleLoginIdentityTokenAudiences(c.env)
+        );
+        if (!googleUserInfo) {
+          return c.json(
+            {
+              error: 'Unauthorized',
+              message: 'Invalid or expired Google identity token',
+            },
+            401
+          );
+        }
+
+        userEmail = googleUserInfo.email;
+        userId = googleUserInfo.id;
+        firstName = googleUserInfo.given_name;
+        lastName = googleUserInfo.family_name;
+        accessToken = undefined;
+        refreshToken = undefined;
+        expiresIn = undefined;
+        scopes = ['openid', 'email', 'profile'];
+      } else if (normalizedGoogleApiAccessToken) {
+        const googleUserInfo = await authService.verifyGoogleApiAccessToken(
+          normalizedGoogleApiAccessToken
+        );
         if (!googleUserInfo) {
           return c.json(
             {
@@ -5079,7 +5178,7 @@ app.post('/create-with-oauth', async c => {
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
-        accessToken = normalizedGoogleAccessToken;
+        accessToken = normalizedGoogleApiAccessToken;
         refreshToken = undefined;
         expiresIn = undefined;
         scopes = ['openid', 'email', 'profile'];
@@ -5139,7 +5238,8 @@ app.post('/create-with-oauth', async c => {
       }
 
       infoLog('✅ [Hono] Google Sign In verified', {
-        usedNativeAccessToken: !!normalizedGoogleAccessToken,
+        usedNativeLoginIdentityToken: !!normalizedGoogleLoginIdentityToken,
+        usedNativeApiAccessToken: !!normalizedGoogleApiAccessToken,
         hasAccessToken: !!accessToken,
         hasRefreshToken: !!refreshToken,
         expiresIn,

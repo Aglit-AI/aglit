@@ -157,6 +157,8 @@ export type CreateUserWithOAuthRequest =
       authorizationCode?: string;
       /** Native Google access token for mobile sign-in flows that skip server-side code exchange */
       accessToken?: string;
+      /** Native Google ID token for mobile sign-in flows that only need login identity */
+      loginIdentityToken?: string;
       /** Redirect URI that was used in the OAuth flow (required for web flow, optional for native Google Sign-In) */
       redirectUri?: string;
     }

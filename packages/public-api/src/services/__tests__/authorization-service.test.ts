@@ -211,6 +211,52 @@ describe('AuthorizationService', () => {
     expect(stored).toBeNull();
   });
 
+  it('verifies Google ID tokens without requesting Google API access scopes', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        aud: 'login-client-id',
+        sub: 'google-user-1',
+        email: 'user@example.com',
+        email_verified: 'true',
+        given_name: 'Test',
+        family_name: 'User',
+        picture: 'https://example.com/user.png',
+        exp: Math.floor(Date.now() / 1000) + 60,
+      })
+    );
+
+    const userInfo = await service.verifyGoogleLoginIdentityToken('id-token', ['login-client-id']);
+
+    expect(userInfo).toEqual({
+      id: 'google-user-1',
+      email: 'user@example.com',
+      verified_email: true,
+      given_name: 'Test',
+      family_name: 'User',
+      picture: 'https://example.com/user.png',
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://oauth2.googleapis.com/tokeninfo?id_token=id-token',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+  });
+
+  it('rejects Google ID tokens for unexpected login clients', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        aud: 'other-client-id',
+        sub: 'google-user-1',
+        email: 'user@example.com',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 60,
+      })
+    );
+
+    await expect(
+      service.verifyGoogleLoginIdentityToken('id-token', ['login-client-id'])
+    ).resolves.toBeNull();
+  });
+
   it('creates an X OAuth 1.0a request token and auth URL', async () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('oauth_token=req-token&oauth_token_secret=req-secret', {

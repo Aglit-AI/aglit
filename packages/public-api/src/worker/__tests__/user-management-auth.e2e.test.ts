@@ -177,7 +177,8 @@ const mockAuthService = {
     (expected: string | null | undefined, provided: string | null | undefined) =>
       Boolean(expected) && expected === provided
   ),
-  verifyGoogleToken: jest.fn(async () => authState.bearerUser),
+  verifyGoogleApiAccessToken: jest.fn(async () => authState.bearerUser),
+  verifyGoogleLoginIdentityToken: jest.fn(async () => authState.bearerUser),
   invalidateSession: jest.fn(async () => true),
   createSession: jest.fn(async () => {
     if (authState.session) {
@@ -1023,6 +1024,51 @@ describe('User management auth routes', () => {
     expect(response.status).toBe(401);
     const payload = (await response.json()) as { message?: string };
     expect(payload.message).toBe('Invalid redirect origin');
+  });
+
+  it('creates a Google login session from a native identity token without Google API scopes', async () => {
+    authState.bearerUser = {
+      id: 'google-native-123',
+      email: 'native-login@example.com',
+      given_name: 'Native',
+      family_name: 'Login',
+      picture: 'https://example.com/avatar.png',
+    };
+    authState.session = {
+      sessionId: 'session-google-native',
+      userId: 'google_google-native-123',
+      email: 'native-login@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const response = await app.request(
+      '/create-with-oauth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          loginIdentityToken: 'native-id-token',
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(201);
+    expect(mockAuthService.verifyGoogleLoginIdentityToken).toHaveBeenCalledWith('native-id-token', [
+      'client',
+    ]);
+    expect(mockAuthService.verifyGoogleApiAccessToken).not.toHaveBeenCalled();
+    const payload = (await response.json()) as {
+      user?: { email?: string; provider?: string };
+      scopes?: string[];
+    };
+    expect(payload.user?.email).toBe('native-login@example.com');
+    expect(payload.user?.provider).toBe('google');
+    expect(payload.scopes).toEqual(['openid', 'email', 'profile']);
   });
 
   it('exchanges meta oauth code for graph token via public route', async () => {
