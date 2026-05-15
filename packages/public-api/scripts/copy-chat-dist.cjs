@@ -145,6 +145,7 @@ if (!reuseExistingChatDist && !existsSync(desktopDist)) {
 if (!reuseExistingChatDist) {
   rmSync(stagingDir, { recursive: true, force: true });
   rmSync(backupDir, { recursive: true, force: true });
+  mkdirSync(stagingDir, { recursive: true });
   cpSync(desktopDist, stagingDir, { recursive: true });
   const currentDesktopDistIndex = getDesktopDistIndex();
   if (currentDesktopDistIndex && path.basename(currentDesktopDistIndex) !== 'index.html') {
