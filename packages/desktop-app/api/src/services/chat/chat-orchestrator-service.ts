@@ -2648,7 +2648,7 @@ export async function invokeSessionHidden(
 
   try {
     const response = await fetch(
-      `${getInternalServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
+      `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
       {
         method: 'POST',
         headers: {
@@ -2656,6 +2656,7 @@ export async function invokeSessionHidden(
           Accept: 'text/event-stream',
         },
         body: JSON.stringify({
+          agentId,
           query,
           sessionId,
           model,
@@ -2873,7 +2874,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       });
     }
     const response = await fetch(
-      `${getInternalServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
+      `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
       {
         method: 'POST',
         headers: {
@@ -2886,6 +2887,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
         },
         dispatcher: INTERNAL_FETCH_DISPATCHER,
         body: JSON.stringify({
+          agentId,
           query,
           sessionId,
           streamId,
@@ -4867,11 +4869,6 @@ export class ChatOrchestratorService {
       PYTHONUNBUFFERED: '1',
       NODE_NO_READLINE: '1',
     };
-    if (additionalEnv?.AGLIT_USE_PUBLIC_MODEL_PROXY !== '1') {
-      delete base.AGLIT_USE_PUBLIC_MODEL_PROXY;
-      delete base.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
-      delete base.AGLIT_PUBLIC_API_ACCESS_TOKEN;
-    }
     const logDir = PathManager.getDesktopLogDirectory();
     if (logDir) {
       base.AGLIT_DESKTOP_LOG_DIR = logDir;
@@ -4890,6 +4887,14 @@ export class ChatOrchestratorService {
           base[key] = value;
         }
       }
+    }
+
+    const publicModelProxyRequested = base.AGLIT_USE_PUBLIC_MODEL_PROXY === '1';
+    const publicModelProxyToken = base.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+    if (!publicModelProxyRequested || !publicModelProxyToken) {
+      delete base.AGLIT_USE_PUBLIC_MODEL_PROXY;
+      delete base.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
+      delete base.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     }
 
     return base;

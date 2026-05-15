@@ -1,10 +1,11 @@
 import { ApiKeyService } from '../auth/api-key-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { getManagedResourcesSnapshot } from './managed-aglit-pointer-service';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
+const AGLIT_REFERENCE_ID_PREFIX = 'aglref_';
 const STORAGE_TIMEOUT_MS = 1500;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -166,6 +167,30 @@ const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefi
 const buildReferenceApiKeyScopeId = (workspaceId: string): string =>
   `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${workspaceId}`;
 
+const getWorkspaceReferenceIdAliases = (value: string | undefined | null): string[] => {
+  const trimmed = trimOptionalString(value);
+  if (!trimmed) {
+    return [];
+  }
+  const aliases = new Set<string>([trimmed]);
+  if (trimmed.startsWith(AGLIT_REFERENCE_ID_PREFIX)) {
+    const unprefixed = trimmed.slice(AGLIT_REFERENCE_ID_PREFIX.length).trim();
+    if (unprefixed) {
+      aliases.add(unprefixed);
+    }
+  } else {
+    aliases.add(`${AGLIT_REFERENCE_ID_PREFIX}${trimmed}`);
+  }
+  return Array.from(aliases);
+};
+
+const referenceIdMatches = (requestedAliases: Set<string>, value: unknown): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return getWorkspaceReferenceIdAliases(value).some(alias => requestedAliases.has(alias));
+};
+
 const withTimeout = async <T>(promise: Promise<T>, fallback: T): Promise<T> => {
   let timeoutHandle: NodeJS.Timeout | null = null;
   try {
@@ -257,11 +282,18 @@ const listEnabledAglitReferences = async (
   expectedReferenceId?: string
 ): Promise<PackageReferenceRecord[]> => {
   if (expectedReferenceId) {
-    const key = `${PACKAGE_REFERENCE_KEY_PREFIX}${expectedReferenceId}`;
-    const single = await withTimeout(
-      storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key),
-      null
-    );
+    const expectedAliases = new Set(getWorkspaceReferenceIdAliases(expectedReferenceId));
+    let single: PackageReferenceRecord | null = null;
+    for (const candidateReferenceId of expectedAliases) {
+      const key = `${PACKAGE_REFERENCE_KEY_PREFIX}${candidateReferenceId}`;
+      single = await withTimeout(
+        storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key),
+        null
+      );
+      if (single) {
+        break;
+      }
+    }
     try {
       const snapshot = await withTimeout<Awaited<ReturnType<typeof getManagedResourcesSnapshot>>>(
         getManagedResourcesSnapshot(storageManager, { bustCache: true }),
@@ -277,10 +309,7 @@ const listEnabledAglitReferences = async (
         }
       );
       const matched = snapshot.references.find(
-        entry =>
-          typeof entry.id === 'string' &&
-          entry.id.trim() === expectedReferenceId &&
-          entry.enabled !== false
+        entry => referenceIdMatches(expectedAliases, entry.id) && entry.enabled !== false
       );
       if (matched) {
         return [matched as PackageReferenceRecord];
@@ -289,11 +318,7 @@ const listEnabledAglitReferences = async (
       // Fall back to the stored reference when snapshot refresh is unavailable.
     }
 
-    if (
-      !single ||
-      single.enabled === false ||
-      trimOptionalString(single.id) !== expectedReferenceId
-    ) {
+    if (!single || single.enabled === false || !referenceIdMatches(expectedAliases, single.id)) {
       return [];
     }
     return [single];
@@ -339,13 +364,23 @@ export async function resolveAglitReferenceAccessByApiKey(
 
   const expectedReferenceId = trimOptionalString(options.expectedReferenceId);
   if (expectedReferenceId) {
-    const scopeId = buildReferenceApiKeyScopeId(expectedReferenceId);
-    const isValid = await withTimeout(apiKeyService.validateApiKey(scopeId, trimmedApiKey), false);
-    if (!isValid) {
+    let validScopeId: string | null = null;
+    for (const candidateReferenceId of getWorkspaceReferenceIdAliases(expectedReferenceId)) {
+      const scopeId = buildReferenceApiKeyScopeId(candidateReferenceId);
+      const isValid = await withTimeout(
+        apiKeyService.validateApiKey(scopeId, trimmedApiKey),
+        false
+      );
+      if (isValid) {
+        validScopeId = scopeId;
+        break;
+      }
+    }
+    if (!validScopeId) {
       return null;
     }
 
-    const keys = await withTimeout(apiKeyService.getApiKeys(scopeId), []);
+    const keys = await withTimeout(apiKeyService.getApiKeys(validScopeId), []);
     const matched = keys.find(entry => entry.key === trimmedApiKey);
     const exactReference = await resolveAglitReferenceAccessByReferenceId(
       expectedReferenceId,

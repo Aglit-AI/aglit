@@ -12,7 +12,7 @@ import { container } from 'tsyringe';
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
-import * as ManagedAglitPointerService from '../package/managed-aglit-pointer-service';
+import * as WorkspaceService from '../workspace/workspace-service';
 import { PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } from '../remote/remote-access-service';
 import { TaskEmailRelayService, matchesInboundEmailTrigger } from './task-email-relay-service';
 
@@ -251,6 +251,11 @@ describe('TaskEmailRelayService', () => {
     );
     expect(rawMime).toContain('View Workspace');
     expect(rawMime).toContain('https://openai.aglit.ai/remote-access?workspaceId=openai');
+    expect(rawMime).toContain('Open in Mobile App');
+    expect(rawMime).toContain('https://app.aglit.ai/mobile/open?target=');
+    expect(rawMime).toContain(
+      'target=aglit-ai%3A%2F%2Fsession%2Faglit-agle-agent%2Fsession-1%3FworkspaceId%3Dopenai'
+    );
     expect(rawMime).toContain(
       'mailto:ops@example.com?subject=Need+approval&body=Pull+the+latest+dashboard+numbers'
     );
@@ -274,8 +279,8 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('https://aglit.ai/#upgrade-plan');
     expect(rawMime).not.toContain('Agle replied below.');
     expect(rawMime).not.toContain('Agle responded:');
-    expect(rawMime).toContain('Lucas responded:');
-    expect(rawMime).toContain('Reply-To: "Lucas" <ops@example.com>');
+    expect(rawMime).toContain('Assistant responded:');
+    expect(rawMime).toContain('Reply-To: "Assistant" <ops@example.com>');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime).toContain('class="email-card-inner"');
     expect(rawMime.indexOf('https://app.aglit.ai/logo-icon.png')).toBeLessThan(
@@ -390,7 +395,7 @@ describe('TaskEmailRelayService', () => {
     ];
     const body = JSON.parse(String(init?.body ?? '{}'));
     const rawMime = decodeBase64Url(body.raw);
-    expect(rawMime).toContain('From: "Lucas" <allen@aglit.ai>');
+    expect(rawMime).toContain('From: "Assistant" <allen@aglit.ai>');
   });
 
   it('adds a reply-to header when the inbound mailbox alias is known', async () => {
@@ -720,7 +725,7 @@ describe('TaskEmailRelayService', () => {
     expect(body.threadId).toBeUndefined();
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('To: allen@aglit.ai');
-    expect(rawMime).toContain('Subject: Re: Update from Lucas: Remote email relay test');
+    expect(rawMime).toContain('Subject: Re: Update from Aglit AI: Remote email relay test');
   });
 
   it('lists inbound Gmail messages with a token that satisfies the poll scope', async () => {
@@ -1187,7 +1192,7 @@ describe('TaskEmailRelayService', () => {
 
   it('resolves the preferred enterprise Lucas agent from allowed sender patterns', async () => {
     const service = new TaskEmailRelayService({} as any);
-    jest.spyOn(ManagedAglitPointerService, 'getManagedResourcesSnapshot').mockResolvedValue({
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
       generatedAt: '2026-04-22T18:00:00.000Z',
       references: [
         {
@@ -1225,7 +1230,7 @@ describe('TaskEmailRelayService', () => {
 
   it('falls back to company-domain matching when explicit sender patterns are absent', async () => {
     const service = new TaskEmailRelayService({} as any);
-    jest.spyOn(ManagedAglitPointerService, 'getManagedResourcesSnapshot').mockResolvedValue({
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
       generatedAt: '2026-04-22T18:05:00.000Z',
       references: [
         {
@@ -1256,7 +1261,7 @@ describe('TaskEmailRelayService', () => {
 
   it('returns the fallback agent when no enterprise workspace matches the inbound sender', async () => {
     const service = new TaskEmailRelayService({} as any);
-    jest.spyOn(ManagedAglitPointerService, 'getManagedResourcesSnapshot').mockResolvedValue({
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
       generatedAt: '2026-04-22T18:10:00.000Z',
       references: [
         {
@@ -1481,6 +1486,8 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Content-Disposition: attachment; filename="report.txt"');
     expect(rawMime).toContain('Audit');
     expect(rawMime).toContain('href="https://example.com/chats?sessionId=session-audit-1"');
+    expect(rawMime).toContain('Open in Mobile App');
+    expect(rawMime).toContain('target=aglit-ai%3A%2F%2Fsession%2Fagent-audit-1%2Fsession-audit-1');
     expect(rawMime).not.toContain('Attached files');
     expect(rawMime).not.toContain('report.txt</li>');
     expect(rawMime).toContain('Demo account notice');
@@ -1493,7 +1500,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('&quot;Show me the same data as a Google Sheet&quot;');
     expect(rawMime).toContain('mailto:ops@example.com?subject=Attachment+test');
     expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
-    expect(rawMime).toContain('alt="Lucas"');
+    expect(rawMime).toContain('alt="Assistant"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('Audit'));
   });
@@ -1622,7 +1629,7 @@ describe('TaskEmailRelayService', () => {
       'session-audit-workspace-1'
     );
 
-    jest.spyOn(ManagedAglitPointerService, 'getManagedResourcesSnapshot').mockResolvedValue({
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
       agents: [
         {
           id: 'agent-audit-workspace',
@@ -1658,9 +1665,9 @@ describe('TaskEmailRelayService', () => {
       'session-audit-workspace-1'
     );
     expect(auditLink).not.toBeNull();
-    expect(auditLink?.url).toContain(
-      'https://cartesia.aglit.ai/remote-access?workspaceId=workspace_cartesia'
-    );
+    expect(auditLink?.url).toContain('https://cartesia.aglit.ai/devices/');
+    expect(auditLink?.url).toContain('workspaceId=workspace_cartesia');
+    expect(auditLink?.url).toContain('deviceId=');
     expect(auditLink?.url).toContain('sessionId=session-audit-workspace-1');
     expect(auditLink?.url).toContain('audit=1');
     expect(auditLink?.url).toContain('loginToken=login-token-workspace');
@@ -1686,7 +1693,7 @@ describe('TaskEmailRelayService', () => {
       'session-audit-aglit-1'
     );
 
-    jest.spyOn(ManagedAglitPointerService, 'getManagedResourcesSnapshot').mockResolvedValue({
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
       agents: [
         {
           id: 'aglit-agle-agent',
@@ -1719,9 +1726,9 @@ describe('TaskEmailRelayService', () => {
 
     const auditLink = await service.createAuditLink('aglit-agle-agent', 'session-audit-aglit-1');
     expect(auditLink).not.toBeNull();
-    expect(auditLink?.url).toContain(
-      'https://aglit.aglit.ai/remote-access?workspaceId=workspace_aglit'
-    );
+    expect(auditLink?.url).toContain('https://aglit.aglit.ai/devices/');
+    expect(auditLink?.url).toContain('workspaceId=workspace_aglit');
+    expect(auditLink?.url).toContain('deviceId=');
     expect(auditLink?.url).toContain('sessionId=session-audit-aglit-1');
     expect(auditLink?.url).toContain('audit=1');
     expect(auditLink?.url).toContain('loginToken=login-token-aglit');

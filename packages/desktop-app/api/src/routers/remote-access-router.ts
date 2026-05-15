@@ -36,7 +36,7 @@ import {
 import {
   getManagedResourcesSnapshot,
   resolveManagedWorkspacePrimaryAgentId,
-} from '../services/package/managed-aglit-pointer-service';
+} from '../services/workspace/workspace-service';
 import {
   handleCreatePublicRouteAuthSession,
   handleGetPublicRouteAuthState,
@@ -774,6 +774,7 @@ const lazyMount = (factory: () => Router) => {
 
 const createSurfaceApiRouter = (): Router => {
   const router = Router();
+  const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
 
   router.use(remoteAccessSecurity);
   router.use((req, _res, next) => {
@@ -993,7 +994,7 @@ const createSurfaceApiRouter = (): Router => {
   router.post('/chats/:sessionId/live-streams/desktop/start', handleStartDesktopLiveStream);
   router.post('/chats/:sessionId/live-streams/desktop/stop', handleStopDesktopLiveStream);
   addRemoteDesktopWebRtcRoutes(router, {
-    securityMiddleware: remoteAccessSecurity,
+    securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
   });
   router.use(
@@ -1049,17 +1050,17 @@ const createSurfaceApiRouter = (): Router => {
     })
   );
   addRemoteCameraRoutes(router, {
-    securityMiddleware: remoteAccessSecurity,
+    securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
     getAgentId: req => req.agentId,
   });
   addVoiceRoutes(router, {
-    securityMiddleware: remoteAccessSecurity,
+    securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
     getAgentId: req => req.agentId,
   });
   addMimicRoutes(router, {
-    securityMiddleware: remoteAccessSecurity,
+    securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
     getAgentId: req => req.agentId,
   });
@@ -1154,11 +1155,12 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
   staticRouter.get(
     [
       '/:deviceId',
-      '/:deviceId/computer',
+      '/:deviceId/desktop',
       '/:deviceId/terminal',
       '/:deviceId/chats',
       '/:deviceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId',
+      '/:deviceId/workspaces/:workspaceId/desktop',
       '/:deviceId/workspaces/:workspaceId/chats',
       '/:deviceId/workspaces/:workspaceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId/dashboard',

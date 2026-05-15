@@ -578,7 +578,11 @@ export async function hasEncryptionKey(): Promise<boolean> {
       return true;
     }
     const entry = await getDeviceEntry();
-    return entry !== null && entry.serverPublicKeyBase64 !== null;
+    return (
+      !!entry?.privateKey &&
+      typeof entry.serverPublicKeyBase64 === 'string' &&
+      entry.serverPublicKeyBase64.trim().length > 0
+    );
   } catch {
     return false;
   }
@@ -607,7 +611,9 @@ export async function getEncryptionKeyInfo(): Promise<{
   return {
     publicKeyBase64: entry.publicKeyBase64,
     createdAt: entry.createdAt,
-    hasServerKey: entry.serverPublicKeyBase64 !== null,
+    hasServerKey:
+      typeof entry.serverPublicKeyBase64 === 'string' &&
+      entry.serverPublicKeyBase64.trim().length > 0,
   };
 }
 

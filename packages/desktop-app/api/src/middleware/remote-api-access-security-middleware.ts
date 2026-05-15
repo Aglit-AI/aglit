@@ -23,7 +23,10 @@ import {
 } from '../services/remote/remote-access-service';
 import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service';
 import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service';
-import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service';
+import {
+  getManagedResourcesSnapshot,
+  resolveManagedWorkspacePrimaryAgentId,
+} from '../services/workspace/workspace-service';
 import {
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
   HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
@@ -221,6 +224,14 @@ const extractAgentIdFromCanonicalRemotePath = (
 ): string | null => {
   const matchedRoute = matchRoute(method, requestPath, 'remote');
   return sanitizeAgentIdCandidate(matchedRoute?.params.agentId);
+};
+
+const extractExplicitBodyAgentId = (req: RemoteAccessRequest): string | null => {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return null;
+  }
+  return sanitizeAgentIdCandidate((body as { agentId?: unknown }).agentId);
 };
 
 function isHomePersonalizationScopeId(agentId: string): boolean {
@@ -422,6 +433,10 @@ function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
       if (fromReferer) {
         return fromReferer;
       }
+      const fromScopedRemoteRoute = extractScopedRemoteBrowserRouteIds(refererUrl.pathname);
+      if (fromScopedRemoteRoute.workspaceId) {
+        return fromScopedRemoteRoute.workspaceId;
+      }
       const fromRefererPath = refererUrl.pathname.match(/^\/workspaces\/([^/?#]+)/);
       if (fromRefererPath?.[1]) {
         try {
@@ -442,6 +457,10 @@ function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
         ? req.url
         : '';
   if (originalUrl) {
+    const remoteRoute = extractScopedRemoteBrowserRouteIds(originalUrl);
+    if (remoteRoute.workspaceId) {
+      return remoteRoute.workspaceId;
+    }
     const match = originalUrl.match(/^\/workspaces\/([^/?#]+)/);
     if (match?.[1]) {
       try {
@@ -490,12 +509,89 @@ function extractRequestedDeviceId(req: RemoteAccessRequest): string | null {
       if (fromReferer) {
         return fromReferer;
       }
+      const fromScopedRemoteRoute = extractScopedRemoteBrowserRouteIds(refererUrl.pathname);
+      if (fromScopedRemoteRoute.deviceId) {
+        return fromScopedRemoteRoute.deviceId;
+      }
     } catch {
       // Ignore malformed referer.
     }
   }
 
+  const originalUrl =
+    typeof req.originalUrl === 'string'
+      ? req.originalUrl
+      : typeof req.url === 'string'
+        ? req.url
+        : '';
+  if (originalUrl) {
+    const remoteRoute = extractScopedRemoteBrowserRouteIds(originalUrl);
+    if (remoteRoute.deviceId) {
+      return remoteRoute.deviceId;
+    }
+  }
+
   return null;
+}
+
+function extractScopedRemoteBrowserRouteIds(value: string): {
+  deviceId: string | null;
+  workspaceId: string | null;
+} {
+  const [withoutQuery] = value.split('?');
+  const [pathname] = (withoutQuery ?? value).split('#');
+  const match = pathname.match(/^\/devices\/([^/?#]+)(?:\/workspaces\/([^/?#]+))?(?:\/|$)/);
+  if (!match?.[1]) {
+    return { deviceId: null, workspaceId: null };
+  }
+
+  const decodePathSegment = (segment: string | undefined): string | null => {
+    if (typeof segment !== 'string') {
+      return null;
+    }
+    try {
+      return decodeURIComponent(segment).trim() || null;
+    } catch {
+      return segment.trim() || null;
+    }
+  };
+
+  const normalizeWorkspaceId = (workspaceId: string | null): string | null => {
+    if (!workspaceId) {
+      return null;
+    }
+    const localReferenceMatch = /^aglref_(.+)$/i.exec(workspaceId);
+    return localReferenceMatch?.[1]?.trim() || workspaceId;
+  };
+
+  return {
+    deviceId: decodePathSegment(match[1]),
+    workspaceId: normalizeWorkspaceId(decodePathSegment(match[2])),
+  };
+}
+
+function getWorkspaceReferenceIdAliases(value: string | null | undefined): Set<string> {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return new Set();
+  }
+  const aliases = new Set<string>([trimmed]);
+  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
+  if (localReferenceMatch?.[1]?.trim()) {
+    aliases.add(localReferenceMatch[1].trim());
+  } else {
+    aliases.add(`aglref_${trimmed}`);
+  }
+  return aliases;
+}
+
+function workspaceReferenceIdMatches(requestedAliases: Set<string>, value: unknown): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return Array.from(getWorkspaceReferenceIdAliases(value)).some(alias =>
+    requestedAliases.has(alias)
+  );
 }
 
 async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<string | null> {
@@ -521,6 +617,42 @@ async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<st
   }
 
   return null;
+}
+
+async function resolveManagedWorkspaceAgentConfig(
+  agentId: string,
+  workspaceId: string
+): Promise<any | null> {
+  const trimmedAgentId = agentId.trim();
+  const trimmedWorkspaceId = workspaceId.trim();
+  if (!trimmedAgentId || !trimmedWorkspaceId) {
+    return null;
+  }
+
+  try {
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const snapshot = await getManagedResourcesSnapshot(storageManager);
+    const requestedWorkspaceAliases = getWorkspaceReferenceIdAliases(trimmedWorkspaceId);
+    const entry = snapshot.agents.find(candidate => {
+      if (!workspaceReferenceIdMatches(requestedWorkspaceAliases, candidate.source.workspaceId)) {
+        return false;
+      }
+      const candidateId =
+        typeof candidate.id === 'string' && candidate.id.trim().length > 0
+          ? candidate.id.trim()
+          : typeof candidate.agent?.id === 'string'
+            ? candidate.agent.id.trim()
+            : '';
+      return candidateId === trimmedAgentId || candidate.agent?.id === trimmedAgentId;
+    });
+    return entry?.agent ?? null;
+  } catch (error) {
+    console.warn(
+      `⚠️ [RemoteAccessSec] Failed to resolve managed workspace agent ${trimmedAgentId} for workspace ${trimmedWorkspaceId}:`,
+      error
+    );
+    return null;
+  }
 }
 
 async function resolveInstalledAgentId(agentId: string): Promise<string | null> {
@@ -839,8 +971,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const normalizedSecurityPath = normalizedUserChatPath.trim() || '/';
     const isRemoteDeviceShellRequest =
       mode === 'remote' &&
-      (/^\/(?:devices\/)?[^/]+\/(?:computer|terminal)(?:\/.*)?$/.test(normalizedSecurityPath) ||
-        /^\/devices\/[^/]+\/(?:computer|terminal)(?:\/.*)?$/.test(
+      (/^\/(?:devices\/)?[^/]+\/(?:desktop|terminal)(?:\/.*)?$/.test(normalizedSecurityPath) ||
+        /^\/devices\/[^/]+\/(?:desktop|terminal)(?:\/.*)?$/.test(
           typeof req.originalUrl === 'string' ? (req.originalUrl.split('?')[0]?.trim() ?? '') : ''
         ));
     const isRemoteAccessApiScope =
@@ -871,12 +1003,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const allowRemoteWithoutAgent =
       mode === 'remote' &&
       (isRemoteAccessAgentOptionalPath(normalizedUserChatPath) ||
-        /^\/[^/]+\/(computer|terminal)(?:\/|$)/.test(normalizedUserChatPath));
+        /^\/[^/]+\/(desktop|terminal)(?:\/|$)/.test(normalizedUserChatPath));
 
     try {
-      // Step 1: Resolve agent ID
-      // For user-chat (Anywhere Access), accept agentId from query param (set by Cloudflare worker)
-      // For MCP and public-chat, require subdomain resolution
+      // Step 1: Resolve agent ID. Scoped remote surfaces must carry the selected
+      // agent in the request body or path; middleware stores the result on the
+      // request object and never rewrites URL query params.
       let agentId: string | null = null;
       const usedDemoAgentFallback = false;
 
@@ -915,6 +1047,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       const queryAgentIdRaw = req.query?.agentId;
       const rawQueryAgentId = Array.isArray(queryAgentIdRaw) ? queryAgentIdRaw[0] : queryAgentIdRaw;
       const explicitQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
+      const explicitBodyAgentId = extractExplicitBodyAgentId(req);
       const explicitParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
       const explicitPathAgentId =
         mode === 'remote'
@@ -923,6 +1056,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       if (
         mode === 'remote' &&
         requestedWorkspaceId &&
+        !explicitBodyAgentId &&
         !explicitQueryAgentId &&
         !explicitParamAgentId
       ) {
@@ -930,19 +1064,23 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       if (mode === 'remote') {
-        // Remote: first try query param or route param, then workspace, then subdomain.
+        // Remote: first try explicit request body, query, or route params, then workspace, then subdomain.
         // Note: agentId can be an array if it appears multiple times in the URL (e.g., from worker adding it)
         const userQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
+        const userBodyAgentId = explicitBodyAgentId;
         const userParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
-        if (userQueryAgentId) {
-          agentId = userQueryAgentId;
+        if (userBodyAgentId) {
+          agentId = userBodyAgentId;
           if (
-            (req.query as Record<string, unknown> | undefined) &&
-            typeof rawQueryAgentId === 'string' &&
-            agentId !== rawQueryAgentId.trim()
+            req.body &&
+            typeof req.body === 'object' &&
+            !Array.isArray(req.body) &&
+            (req.body as { agentId?: unknown }).agentId !== agentId
           ) {
-            (req.query as Record<string, unknown>).agentId = agentId;
+            (req.body as { agentId?: string }).agentId = agentId;
           }
+        } else if (userQueryAgentId) {
+          agentId = userQueryAgentId;
         } else if (userParamAgentId) {
           agentId = userParamAgentId;
           if (
@@ -954,9 +1092,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
         } else if (explicitPathAgentId) {
           agentId = explicitPathAgentId;
-          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-            (req.query as Record<string, unknown>).agentId = explicitPathAgentId;
-          }
+        } else if (isRemoteAuthBootstrapRoute) {
+          agentId = null;
         } else if (requestedWorkspaceId) {
           const workspaceAgentId =
             resolvedWorkspaceAgentId ??
@@ -964,27 +1101,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           resolvedWorkspaceAgentId = workspaceAgentId;
           if (workspaceAgentId) {
             agentId = workspaceAgentId;
-            if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-              (req.query as Record<string, unknown>).agentId = workspaceAgentId;
-            }
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId for remote route: ${workspaceAgentId}`
             );
           } else {
             return res.status(400).json({
               error: 'Bad Request',
-              message: 'Could not determine agent. Ensure agentId query parameter is provided.',
+              message: 'Could not determine agent. Ensure agentId is provided.',
               code: 'AGENT_RESOLUTION_FAILED',
             });
           }
-        } else if (requestedDeviceId) {
-          agentId = DEFAULT_REMOTE_AGENT_ID;
-          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-            (req.query as Record<string, unknown>).agentId = agentId;
-          }
-          console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Using device-scoped fallback agentId for remote route: ${agentId} (${req.method} ${req.originalUrl || req.path})`
-          );
         } else if (allowRemoteWithoutAgent) {
           agentId = null;
         } else {
@@ -1004,7 +1130,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             );
             return res.status(400).json({
               error: 'Bad Request',
-              message: 'Could not determine agent. Ensure agentId query parameter is provided.',
+              message: 'Could not determine agent. Ensure agentId is provided.',
               code: 'AGENT_RESOLUTION_FAILED',
             });
           }
@@ -1015,13 +1141,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const mcpParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
         if (mcpQueryAgentId) {
           agentId = mcpQueryAgentId;
-          if (
-            (req.query as Record<string, unknown> | undefined) &&
-            typeof rawQueryAgentId === 'string' &&
-            agentId !== rawQueryAgentId.trim()
-          ) {
-            (req.query as Record<string, unknown>).agentId = agentId;
-          }
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`
           );
@@ -1052,9 +1171,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
                 (req.query as Record<string, unknown>).workspaceId = resolvedFromApiKey.workspaceId;
               }
-              if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-                (req.query as Record<string, unknown>).agentId = resolvedFromApiKey.agentId;
-              }
               console.log(
                 `✅ [RemoteAccessSec] [${requestId}] Resolved agent from API key scope: ${resolvedFromApiKey.agentId}`
               );
@@ -1080,9 +1196,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               resolvedWorkspaceAgentId = workspaceAgentId;
               if (workspaceAgentId) {
                 agentId = workspaceAgentId;
-                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-                  (req.query as Record<string, unknown>).agentId = workspaceAgentId;
-                }
                 console.log(
                   `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
                 );
@@ -1107,6 +1220,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       if (
         mode === 'remote' &&
         requestedWorkspaceId &&
+        !explicitBodyAgentId &&
         !explicitQueryAgentId &&
         !explicitParamAgentId
       ) {
@@ -1116,9 +1230,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         resolvedWorkspaceAgentId = workspaceAgentId;
         if (workspaceAgentId && agentId !== workspaceAgentId) {
           agentId = workspaceAgentId;
-          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-            (req.query as Record<string, unknown>).agentId = workspaceAgentId;
-          }
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
           );
@@ -1131,6 +1242,33 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // Step 2: Get agent config (with caching)
       let agent =
         agentId && !isHomePersonalizationAssetScope ? await getCachedAgentConfig(agentId) : null;
+
+      if (
+        agentId &&
+        !agent &&
+        !isHomePersonalizationAssetScope &&
+        mode === 'remote' &&
+        requestedWorkspaceId
+      ) {
+        try {
+          const managedWorkspaceAgent = await resolveManagedWorkspaceAgentConfig(
+            agentId,
+            requestedWorkspaceId
+          );
+          if (managedWorkspaceAgent) {
+            agent = managedWorkspaceAgent;
+            agentConfigCache.set(agentId, { agent, timestamp: Date.now() });
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Using managed workspace agent config for ${agentId}`
+            );
+          }
+        } catch (managedWorkspaceAgentError) {
+          console.warn(
+            `⚠️ [RemoteAccessSec] [${requestId}] Failed managed workspace agent lookup for ${agentId}:`,
+            managedWorkspaceAgentError
+          );
+        }
+      }
 
       if (
         agentId &&
@@ -1154,24 +1292,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             workspaceAgentError
           );
         }
-      }
-
-      if (
-        agentId &&
-        !agent &&
-        !isHomePersonalizationAssetScope &&
-        mode === 'remote' &&
-        requestedWorkspaceId
-      ) {
-        agent = {
-          id: agentId,
-          name: agentId,
-          remotePublicChatEnabled: true,
-          remoteMcpEnabled: false,
-        };
-        console.log(
-          `✅ [RemoteAccessSec] [${requestId}] Using synthetic workspace agent gate for ${agentId}`
-        );
       }
 
       if (agentId && !agent && !isHomePersonalizationAssetScope) {
@@ -1851,6 +1971,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 export const mcpSecurity = createRemoteAccessSecurityMiddleware('mcp');
 
 export const __testOnly__ = {
+  extractExplicitBodyAgentId,
+  extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,
 };
 

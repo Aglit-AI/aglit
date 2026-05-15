@@ -23,7 +23,9 @@ const mockStripeConstructEventAsync = jest.fn<(...args: unknown[]) => Promise<an
 jest.mock('../../services/authorization-service', () => {
   return {
     AuthorizationService: jest.fn().mockImplementation(() => ({
-      verifyGoogleToken: jest.fn(async (token: string) => (token ? authState.bearerUser : null)),
+      verifyGoogleApiAccessToken: jest.fn(async (token: string) =>
+        token ? authState.bearerUser : null
+      ),
     })),
   };
 });

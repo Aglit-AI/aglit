@@ -20,7 +20,7 @@ import {
   getManagedResourcesSnapshot,
   isManagedCustomToolId,
   type ManagedCustomToolResource,
-} from '../package/managed-aglit-pointer-service';
+} from '../workspace/workspace-service';
 import { OAuthManager } from './auth/oauth-manager';
 import {
   normalizeSampleUtterances,
@@ -2138,8 +2138,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
     const sourceFallbackSetting =
       process.env.AGLIT_ALLOW_SOURCE_ACTION_TOOL_ROOTS?.trim().toLowerCase();
-    const allowSourceFallback =
-      sourceFallbackSetting === '1' || sourceFallbackSetting === 'true';
+    const allowSourceFallback = sourceFallbackSetting === '1' || sourceFallbackSetting === 'true';
 
     const possiblePaths = buildActionToolSearchPaths({
       sourcePaths,

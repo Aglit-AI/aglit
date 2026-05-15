@@ -23,6 +23,7 @@ type RemoteBootstrapStoreState = {
   remoteHeaderDevices: RemoteHeaderDeviceOption[];
   remoteHeaderSelectedDeviceId: string | null;
   onSelectRemoteHeaderDevice: ((deviceId: string) => void) | null;
+  onDeleteRemoteHeaderDevice: ((deviceId: string) => void | Promise<void>) | null;
   onSelectRemoteHeaderWorkspace: ((workspaceId: string) => void) | null;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: ((platform: 'ios' | 'android') => void) | null;
@@ -51,6 +52,7 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   remoteHeaderDevices: [],
   remoteHeaderSelectedDeviceId: null,
   onSelectRemoteHeaderDevice: null,
+  onDeleteRemoteHeaderDevice: null,
   onSelectRemoteHeaderWorkspace: null,
   shouldShowMobileAppHint: false,
   onDownloadClick: null,

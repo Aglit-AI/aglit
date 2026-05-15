@@ -57,7 +57,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
-import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { TaskService } from '../services/task/task-service';
 import {
@@ -614,8 +614,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const remoteReq = req as RemoteAccessRequest;
       applyRemoteSseHeaders(remoteReq, res);
 
-      // Get agent ID from query param for remote chat mode filtering
-      const filterAgentId = req.query?.agentId as string | undefined;
+      const routeAgentId =
+        typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
+          ? req.params.agentId.trim()
+          : null;
+      const middlewareAgentId =
+        typeof remoteReq.agentId === 'string' && remoteReq.agentId.trim().length > 0
+          ? remoteReq.agentId.trim()
+          : null;
+      const filterAgentId = routeAgentId ?? middlewareAgentId ?? undefined;
 
       // Send initial list of active sessions (filtered by agent if provided)
       let initialSessions = getActiveProviderInvocations();
@@ -1177,7 +1184,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   // Update voice mode for a session
   const updateVoiceModeHandler = async (req: Request, res: Response) => {
-    const { agentId, sessionId } = req.params;
+    const sessionId = toTrimmedString(req.params.sessionId);
+    const explicitAgentId =
+      toTrimmedString(req.body?.agentId) ??
+      toTrimmedString(req.params.agentId) ??
+      toTrimmedString(req.query?.agentId);
+    const agentId =
+      explicitAgentId ??
+      (sessionId ? resolveAgentIdForSession(sessionId, undefined, storageManager) : null);
     const { voiceMode } = req.body ?? {};
 
     if (!agentId || !sessionId) {
@@ -1234,11 +1248,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const providerStreamAliasHandler = async (req: Request, res: Response) => {
     const remoteReq = req as RemoteAccessRequest;
+    if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+      return;
+    }
+
     const agentIdQuery = req.query?.agentId;
-    const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
+    const queryAgentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
+    const bodyAgentId =
+      req.body && typeof req.body.agentId === 'string' && req.body.agentId.trim().length > 0
+        ? req.body.agentId
+        : null;
+    const middlewareAgentId =
+      typeof remoteReq.agentId === 'string' && remoteReq.agentId.trim().length > 0
+        ? remoteReq.agentId
+        : null;
+    const agentId = bodyAgentId ?? middlewareAgentId ?? queryAgentId;
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
       res.status(400).json({ error: 'agentId is required' });
       return;
+    }
+    const normalizedAgentId = agentId.trim();
+    if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+      req.body.agentId = normalizedAgentId;
     }
 
     const acceptHeaderRaw = req.headers.accept;
@@ -1250,9 +1281,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         : null;
 
     if (!wantsSse && sessionIdFromBody) {
-      const targetUrl = `${getLocalMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(
-        agentId.trim()
-      )}`;
+      const targetUrl = `${getLocalMainServerUrl()}/chats/${encodeURIComponent(
+        normalizedAgentId
+      )}/stream`;
 
       void (async () => {
         try {
@@ -1303,7 +1334,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
     applyRemoteSseHeaders(remoteReq, res);
     wrapRemoteSseWrite(remoteReq, res);
-    req.params.agentId = agentId.trim();
+    req.params.agentId = normalizedAgentId;
     await executeInvocationHandler(req as any, res as any);
   };
 
@@ -1421,9 +1452,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const initSessionHandler = async (req: Request, res: Response) => {
     const agentIdQuery = req.query?.agentId;
-    const explicitAgentId = toTrimmedString(
+    const bodyAgentId = toTrimmedString(req.body?.agentId);
+    const queryAgentId = toTrimmedString(
       Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
     );
+    const explicitAgentId = bodyAgentId ?? queryAgentId;
     const workspaceId = extractWorkspaceIdFromRequest(req);
     const normalizedAgentId = await resolveInitSessionAgentId(explicitAgentId, workspaceId);
     console.log('[ChatsRouter] initSession', {
@@ -1636,6 +1669,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/stop',
       method: 'POST',
       handler: stopSessionHandler,
+    },
+    {
+      path: '/:sessionId/voice-mode',
+      method: 'POST',
+      handler: updateVoiceModeHandler,
     },
     // Update voice mode preference for a session
     {
@@ -1943,12 +1981,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const requestAgentId =
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
           ? req.body.agentId.trim()
-          : typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-            ? req.query.agentId.trim()
-            : typeof (req as { agentId?: unknown }).agentId === 'string' &&
-                (req as { agentId?: string }).agentId!.trim().length > 0
-              ? (req as { agentId?: string }).agentId!.trim()
-              : null;
+          : null;
       if (!requestAgentId) {
         return res.status(400).json({
           success: false,
@@ -2033,16 +2066,25 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return;
     }
     const { sessionId, webrtcSessionId } = req.params;
+    const requestAgentId = toTrimmedString(req.body?.agentId);
     const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
     const from = req.body?.from === 'host' ? 'host' : 'viewer';
-    if (!sessionId || !webrtcSessionId || !sdp) {
-      return res
-        .status(400)
-        .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+    if (!sessionId || !webrtcSessionId || !requestAgentId || !sdp) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId, webrtcSessionId, agentId, and sdp are required',
+      });
     }
 
+    const existingSession = remoteDesktopWebRtcService.getSession(webrtcSessionId);
+    if (!existingSession || existingSession.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    if (existingSession.agentId !== requestAgentId) {
+      return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+    }
     const session = remoteDesktopWebRtcService.setOffer(webrtcSessionId, from, sdp);
-    if (!session || session.chatSessionId !== sessionId) {
+    if (!session) {
       return res.status(404).json({ success: false, error: 'WebRTC session not found' });
     }
     return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
@@ -2053,6 +2095,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return;
     }
     const { sessionId, webrtcSessionId } = req.params;
+    const requestAgentId = toTrimmedString(req.body?.agentId);
     const rawBody = (req as Request & { rawBody?: Buffer | string }).rawBody;
     const sdp =
       typeof req.body === 'string'
@@ -2068,14 +2111,22 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       req.body?.from === 'viewer' || req.get('X-Aglit-WebRTC-From') === 'viewer'
         ? 'viewer'
         : 'host';
-    if (!sessionId || !webrtcSessionId || !sdp) {
-      return res
-        .status(400)
-        .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+    if (!sessionId || !webrtcSessionId || !requestAgentId || !sdp) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId, webrtcSessionId, agentId, and sdp are required',
+      });
     }
 
+    const existingSession = remoteDesktopWebRtcService.getSession(webrtcSessionId);
+    if (!existingSession || existingSession.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    if (existingSession.agentId !== requestAgentId) {
+      return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+    }
     const session = remoteDesktopWebRtcService.setAnswer(webrtcSessionId, from, sdp);
-    if (!session || session.chatSessionId !== sessionId) {
+    if (!session) {
       return res.status(404).json({ success: false, error: 'WebRTC session not found' });
     }
     return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
@@ -2086,12 +2137,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return;
     }
     const { sessionId, webrtcSessionId } = req.params;
+    const requestAgentId = toTrimmedString(req.body?.agentId);
     const from = req.body?.from === 'host' ? 'host' : 'viewer';
     const candidate = req.body?.candidate;
-    if (!sessionId || !webrtcSessionId) {
+    if (!sessionId || !webrtcSessionId || !requestAgentId) {
       return res.status(400).json({
         success: false,
-        error: 'sessionId and webrtcSessionId are required',
+        error: 'sessionId, webrtcSessionId, and agentId are required',
       });
     }
     if (candidate === undefined) {
@@ -2106,8 +2158,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
     }
 
+    const existingSession = remoteDesktopWebRtcService.getSession(webrtcSessionId);
+    if (!existingSession || existingSession.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    if (existingSession.agentId !== requestAgentId) {
+      return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+    }
     const session = remoteDesktopWebRtcService.addIceCandidate(webrtcSessionId, from, candidate);
-    if (!session || session.chatSessionId !== sessionId) {
+    if (!session) {
       return res.status(404).json({ success: false, error: 'WebRTC session not found' });
     }
     return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
@@ -2119,13 +2178,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
       const { sessionId } = req.params;
-      const requestAgentId =
-        typeof (req as { agentId?: unknown }).agentId === 'string' &&
-        (req as { agentId?: string }).agentId!.trim().length > 0
-          ? (req as { agentId?: string }).agentId!.trim()
-          : null;
+      const requestAgentId = toTrimmedString(req.body?.agentId);
       if (!sessionId) {
         return res.status(400).json({ success: false, error: 'sessionId is required' });
+      }
+      if (!requestAgentId) {
+        return res.status(400).json({ success: false, error: 'agentId is required' });
       }
       const inputMessage = parseWebRtcInputMessage(req.body);
       if (!inputMessage) {

@@ -427,6 +427,15 @@ function getEmailTriggers(
   >;
 }
 
+function shouldProcessEmailTaskTriggers(): boolean {
+  const configured = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED?.trim().toLowerCase();
+  if (configured) {
+    return ['1', 'true', 'yes', 'on'].includes(configured);
+  }
+
+  return process.env.AGLIT_MANAGED_DEVICE !== '1';
+}
+
 function getEmailTriggerDeniedAction(
   trigger: Extract<TaskTrigger, { type: 'email' }>
 ): 'ignore' | 'reply_and_stop' {
@@ -1066,8 +1075,15 @@ export class TaskSchedulerService {
   }
 
   private async processEmailTriggers(tasks: Task[]): Promise<void> {
+    if (!shouldProcessEmailTaskTriggers()) {
+      return;
+    }
+
     const eligibleTasks = tasks.filter(
-      task => task.status === 'active' && getEmailTriggers(task.trigger).length > 0
+      task =>
+        task.status === 'active' &&
+        task.systemTaskKey !== 'default-email-router' &&
+        getEmailTriggers(task.trigger).length > 0
     );
 
     for (const task of eligibleTasks) {

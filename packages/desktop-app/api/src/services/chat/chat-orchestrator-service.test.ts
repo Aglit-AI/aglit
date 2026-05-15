@@ -266,7 +266,7 @@ describe('chat-orchestrator invokeSession', () => {
     ).resolves.toBe(true);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:49117/chats/stream?agentId=root-agent',
+      'http://127.0.0.1:49117/chats/root-agent/stream',
       expect.objectContaining({
         method: 'POST',
       })
@@ -314,7 +314,7 @@ describe('chat-orchestrator invokeSession', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:49222/chats/stream?agentId=root-agent',
+      'http://127.0.0.1:49222/chats/root-agent/stream',
       expect.objectContaining({
         method: 'POST',
       })

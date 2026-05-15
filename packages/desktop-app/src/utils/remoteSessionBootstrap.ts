@@ -6,6 +6,7 @@ import {
   setRemoteUserEmail,
 } from '../config/api';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
+import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import { setServerEncryptionPublicKey } from './requestEncryption';
 
 type RemoteSessionBootstrapPayload = {
@@ -28,6 +29,7 @@ type RemoteSessionBootstrapPayload = {
 type ApplyRemoteSessionBootstrapOptions = {
   logPrefix: string;
   persistChatAuthSession?: boolean;
+  persistServerEncryptionKey?: boolean;
 };
 
 const readTrimmedString = (value: unknown): string | null =>
@@ -46,8 +48,7 @@ export const applyRemoteSessionBootstrapPayload = async (
   const sessionToken = readTrimmedString(payload?.sessionToken);
   const sessionId =
     readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
-  const sessionOwnerSessionId =
-    readTrimmedString(payload?.sessionOwnerSessionId) ?? sessionId;
+  const sessionOwnerSessionId = readTrimmedString(payload?.sessionOwnerSessionId) ?? sessionId;
   const sessionOwnerToken = readTrimmedString(payload?.sessionOwnerToken);
   const authenticatedEmail = readTrimmedString(payload?.authenticatedEmail)?.toLowerCase() ?? null;
   const serverEncryptionPublicKey = readTrimmedString(payload?.serverEncryptionPublicKey);
@@ -68,9 +69,12 @@ export const applyRemoteSessionBootstrapPayload = async (
   }
   if (payload && typeof payload === 'object') {
     applyRemoteResolvedContextPayload(payload);
+    if (payload.aglitAccess) {
+      applyWorkspaceAccessPayload(payload.aglitAccess);
+    }
   }
 
-  if (serverEncryptionPublicKey) {
+  if (serverEncryptionPublicKey && options.persistServerEncryptionKey !== false) {
     try {
       await setServerEncryptionPublicKey(serverEncryptionPublicKey);
     } catch (error) {

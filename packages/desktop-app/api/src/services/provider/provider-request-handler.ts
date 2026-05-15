@@ -397,12 +397,20 @@ const normalizeRequestScopedAccessToken = (value: string | null | undefined): st
 
 const resolveAglitPublicModelProxyAccessToken = async (
   storageManager: FileStorageManager,
-  requestScopedAccessToken?: string | null
+  requestScopedAccessToken?: string | null,
+  options?: {
+    allowDesktopTokenFallback?: boolean;
+  }
 ): Promise<string | null> => {
   const requestToken = normalizeRequestScopedAccessToken(requestScopedAccessToken);
   if (requestToken) {
     return requestToken;
   }
+
+  if (options?.allowDesktopTokenFallback === false) {
+    return null;
+  }
+
   const envToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
   if (envToken) {
     return envToken.replace(/^Bearer\s+/i, '');
@@ -1333,7 +1341,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       const queueResponse = await fetchImpl(
-        `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
+        `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
         {
           method: 'POST',
           headers: {
@@ -1341,6 +1349,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             Accept: 'text/event-stream',
           },
           body: JSON.stringify({
+            agentId,
             provider: providerFromConfig,
             query: claimed.content,
             sessionId,
@@ -1517,16 +1526,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         typeof (req as any).remoteUserAccessToken === 'string'
           ? ((req as any).remoteUserAccessToken as string)
           : null;
-      const requestScopedPublicApiToken =
-        normalizeRequestScopedAccessToken(
-          typeof req.headers['x-aglit-user-token'] === 'string'
-            ? req.headers['x-aglit-user-token']
-            : typeof remoteUserAccessToken === 'string'
-              ? remoteUserAccessToken
-              : typeof req.headers.authorization === 'string'
-                ? req.headers.authorization
-                : null
-        ) ?? null;
+      const requestScopedModelProxyToken = normalizeRequestScopedAccessToken(
+        typeof req.headers['x-aglit-model-proxy-token'] === 'string'
+          ? req.headers['x-aglit-model-proxy-token']
+          : null
+      );
+      const isRemoteAccessProviderRequest =
+        Boolean(requestScopedModelProxyToken) ||
+        Boolean((req as any).remoteSession) ||
+        Boolean((req as any).remoteUser?.email) ||
+        (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
+      const requestScopedPublicApiToken = isRemoteAccessProviderRequest
+        ? (requestScopedModelProxyToken ?? null)
+        : (normalizeRequestScopedAccessToken(
+            typeof req.headers['x-aglit-user-token'] === 'string'
+              ? req.headers['x-aglit-user-token']
+              : typeof remoteUserAccessToken === 'string'
+                ? remoteUserAccessToken
+                : typeof req.headers.authorization === 'string'
+                  ? req.headers.authorization
+                  : null
+          ) ?? null);
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
@@ -2780,13 +2800,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Check for pending user messages that weren't consumed by a tool execution
         // (e.g., if session ended without any tool calls after queue_message was called)
         if (status === 'completed') {
-          let pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
-          while (pendingFollowUp) {
+          let pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
+          while (pendingFollowUpEntry) {
+            const pendingFollowUp = pendingFollowUpEntry.message;
+            const visiblePendingFollowUp =
+              pendingFollowUpEntry.displayMessage?.trim() || pendingFollowUp;
             if (containsRecoveryScaffold(pendingFollowUp)) {
               verboseLog(
                 `🛑 [ChatQueue] Discarding recovery scaffold pending message for session ${actualSessionId}`
               );
-              pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
+              pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
               continue;
             }
             verboseLog(
@@ -2794,7 +2817,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             );
             // Add to session todo service so it gets processed as a follow-up
             try {
-              await sessionTodoService.enqueue(agentId, actualSessionId, pendingFollowUp);
+              await sessionTodoService.enqueue(agentId, actualSessionId, visiblePendingFollowUp);
               verboseLog(
                 `ðŸ”„ [ChatQueue] Added pending message to session todo for follow-up processing`
               );
@@ -2804,7 +2827,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 error
               );
             }
-            pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
+            pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
           }
         }
 
@@ -3120,7 +3143,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
         const aglitPublicModelProxyToken = await resolveAglitPublicModelProxyAccessToken(
           storageManager,
-          requestScopedPublicApiToken
+          requestScopedPublicApiToken,
+          {
+            allowDesktopTokenFallback: !isRemoteAccessProviderRequest,
+          }
         );
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
@@ -4821,7 +4847,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                           aglitRouteCandidates
                             .slice(0, aglitRouteCandidateIndex + 1)
                             .map(candidate => candidate.provider)
-                            .filter((provider): provider is Provider => Boolean(provider))
+                            .filter((provider): provider is AglitRouteTarget => provider != null)
                         )
                       )
                     : [];

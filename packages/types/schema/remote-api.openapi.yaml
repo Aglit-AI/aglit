@@ -53,10 +53,10 @@ x-aglit-browser-routes:
     path: /devices/{deviceId}/workspaces/{workspaceId}
     page: home
   deviceComputer:
-    path: /devices/{deviceId}/computer
+    path: /devices/{deviceId}/desktop
     page: computer
   deviceWorkspaceComputer:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/computer
+    path: /devices/{deviceId}/workspaces/{workspaceId}/desktop
     page: computer
   deviceTerminal:
     path: /devices/{deviceId}/terminal
@@ -496,20 +496,17 @@ paths:
       summary: Initialize a new chat session
       tags:
         - Session
-      parameters:
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            type: string
-            description: Agent identifier
-            example: root-agent
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
               properties:
+                agentId:
+                  type: string
+                  description: Agent identifier
+                  example: root-agent
                 provider:
                   type: string
                   description: LLM provider (claude, openai, etc.)
@@ -529,6 +526,8 @@ paths:
                   type: boolean
                   description: If true, open/focus the created session in the desktop app via deep
                     link
+              required:
+                - agentId
       responses:
         "200":
           description: Session initialized
@@ -1196,8 +1195,8 @@ paths:
       description: >
         Server-Sent Events stream for LLM provider responses.
 
-        The target agent is determined by the API key, not specified in the
-        request.
+        The target agent is supplied explicitly by the caller in the request
+        body.
 
         Uses POST to include session context in the request body.
       tags:
@@ -1208,7 +1207,12 @@ paths:
           application/json:
             schema:
               type: object
+              required:
+                - agentId
               properties:
+                agentId:
+                  type: string
+                  description: Target agent identifier for the provider stream
                 query:
                   type: string
                   description: User message sent to the provider stream
@@ -1842,12 +1846,6 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            type: string
-            description: Agent that owns the stream
       requestBody:
         required: true
         content:
@@ -1867,6 +1865,11 @@ paths:
                 reason:
                   type: string
                   description: User-visible reason for starting capture
+                agentId:
+                  type: string
+                  description: Agent that owns the stream
+              required:
+                - agentId
       responses:
         "200":
           description: Desktop live stream started
@@ -1914,11 +1917,6 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -1944,8 +1942,11 @@ paths:
                   type: string
                 displayId:
                   type: integer
+                agentId:
+                  type: string
               required:
                 - streamId
+                - agentId
       responses:
         "200":
           description: WebRTC signaling session created
@@ -1992,11 +1993,6 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            type: string
       requestBody:
         required: true
         content:
@@ -2036,6 +2032,10 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  type: string
+                  description: Agent identifier
+                  example: root-agent
                 sdp:
                   type: string
                 from:
@@ -2044,6 +2044,7 @@ paths:
                     - viewer
                     - host
               required:
+                - agentId
                 - sdp
       responses:
         "200":
@@ -2078,6 +2079,10 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  type: string
+                  description: Agent identifier
+                  example: root-agent
                 sdp:
                   type: string
                 from:
@@ -2086,6 +2091,7 @@ paths:
                     - viewer
                     - host
               required:
+                - agentId
                 - sdp
       responses:
         "200":
@@ -2120,6 +2126,10 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  type: string
+                  description: Agent identifier
+                  example: root-agent
                 candidate:
                   description: ICE candidate object or null end-of-candidates marker
                   $ref: "#/components/schemas/RemoteDesktopWebRtcIceCandidate"
@@ -2129,6 +2139,7 @@ paths:
                     - viewer
                     - host
               required:
+                - agentId
                 - candidate
       responses:
         "200":
@@ -2169,6 +2180,13 @@ paths:
             enum:
               - viewer
               - host
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
       responses:
         "200":
           description: Signaling events
@@ -2195,6 +2213,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
       responses:
         "200":
           description: WebRTC signaling session
@@ -2220,6 +2245,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
       responses:
         "200":
           description: WebRTC signaling session deleted

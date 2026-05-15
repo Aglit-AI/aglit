@@ -2,7 +2,6 @@ import {
   getDesktopDirectUrl,
   getResolvedPublicAuthContext,
   readMetaContent,
-  setStoredRemoteWorkspaceDeviceId,
 } from './api-auth-storage';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
@@ -60,12 +59,37 @@ const hasRemoteRuntimeContext = (): boolean => {
     return false;
   }
 
+  if (hasInjectedRemoteRuntimeSurface()) {
+    return true;
+  }
+
   if (!isRemoteRuntimeSurfaceRoute()) {
     return false;
   }
 
   const remoteScope = useRemoteScopeStore.getState();
   return remoteScope.enabled && Boolean(remoteScope.workspaceId || remoteScope.apiBasePath);
+};
+
+const hasInjectedRemoteRuntimeSurface = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const runtime = (window as any).__REMOTE_RUNTIME__;
+  if (runtime && typeof runtime === 'object') {
+    const apiBasePath = typeof runtime.apiBasePath === 'string' ? runtime.apiBasePath.trim() : '';
+    if (runtime.enabled === true || apiBasePath.length > 0) {
+      return true;
+    }
+  }
+  const injectedApiBasePath =
+    typeof (window as any).__REMOTE_CHAT_API_BASE_PATH__ === 'string'
+      ? (window as any).__REMOTE_CHAT_API_BASE_PATH__.trim()
+      : '';
+  if (injectedApiBasePath.length > 0) {
+    return true;
+  }
+  return readMetaContent('aglit-app-surface') === 'remote';
 };
 
 const getInjectedBaseUrl = (): string | null => {
@@ -129,6 +153,16 @@ const normalizeLoopbackBaseUrl = (value: string): string => {
   return value;
 };
 
+const getCurrentLoopbackPublicApiOrigin = (): string => {
+  if (typeof window !== 'undefined') {
+    const hostname = window.location?.hostname?.trim() || '';
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return getLocalPublicApiOrigin(hostname);
+    }
+  }
+  return getLocalPublicApiOrigin('localhost');
+};
+
 export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string): string => {
   if (typeof window === 'undefined') {
     return remoteRuntimeApiBasePath;
@@ -140,7 +174,7 @@ export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string)
 
   const normalizedPath = remoteRuntimeApiBasePath.trim().replace(/\/$/, '');
   if (isRemoteDevHostLocation(window.location)) {
-    return `${getLocalPublicApiOrigin('localhost')}${normalizedPath}`;
+    return `${getCurrentLoopbackPublicApiOrigin()}${normalizedPath}`;
   }
   return `${window.location.origin}${normalizedPath}`;
 };
@@ -312,7 +346,22 @@ export const buildRemoteAccessViewPath = (
 };
 
 export const getRemoteWorkspaceIdFromLocation = (): string | null => {
-  return normalizeAgentId(useRemoteScopeStore.getState().workspaceId);
+  const storeWorkspaceId = normalizeAgentId(useRemoteScopeStore.getState().workspaceId);
+  if (storeWorkspaceId) {
+    return storeWorkspaceId;
+  }
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
+  const injectedWorkspaceId =
+    injectedRuntime && typeof injectedRuntime === 'object'
+      ? normalizeAgentId((injectedRuntime as { workspaceId?: unknown }).workspaceId)
+      : null;
+  if (injectedWorkspaceId) {
+    return injectedWorkspaceId;
+  }
+  return normalizeAgentId(matchRemoteRoute(window.location?.pathname || '').workspaceId);
 };
 
 const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
@@ -321,7 +370,11 @@ const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (!matchRemoteRoute(pathname).matched) {
+  if (
+    !matchRemoteRoute(pathname).matched &&
+    !isRemoteRuntimeSurfaceRoute() &&
+    !hasInjectedRemoteRuntimeSurface()
+  ) {
     return null;
   }
 
@@ -376,31 +429,11 @@ const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
   };
 };
 
-const shouldUseLocalDesktopApiForRemoteRuntimeSurface = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  return (
-    (window as Window & { __AGLIT_LOCAL_DESKTOP_DIRECT__?: boolean })
-      .__AGLIT_LOCAL_DESKTOP_DIRECT__ === true
-  );
-};
-
 const normalizeRelativePath = (path: string): string => {
   if (!path) {
     return '';
   }
   return path.startsWith('/') ? path : `/${path}`;
-};
-
-export const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
-  const normalized = normalizeRelativePath(path);
-  for (const prefix of [REMOTE_API_PREFIX]) {
-    if (normalized.startsWith(prefix)) {
-      return normalized.slice(prefix.length) || '/';
-    }
-  }
-  return normalized;
 };
 
 const normalizeAgentId = (value: unknown): string | null => {
@@ -434,8 +467,19 @@ const getRemoteAgentId = (): string | null => {
 export const getRemoteDeviceId = (): string | null => {
   const deviceId = normalizeDeviceId(useRemoteScopeStore.getState().deviceId);
   if (deviceId) {
-    setStoredRemoteWorkspaceDeviceId(deviceId);
     return getPublicRemoteDeviceId(deviceId);
+  }
+  if (typeof window !== 'undefined') {
+    const injectedDeviceId = normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__);
+    if (injectedDeviceId) {
+      return getPublicRemoteDeviceId(injectedDeviceId);
+    }
+    const routeDeviceId = normalizeDeviceId(
+      matchRemoteRoute(window.location?.pathname || '').deviceId
+    );
+    if (routeDeviceId) {
+      return getPublicRemoteDeviceId(routeDeviceId);
+    }
   }
   return null;
 };
@@ -448,9 +492,6 @@ const isRemoteApiPath = (pathname: string): boolean => pathname.startsWith(REMOT
 
 const isRemoteChatsCollectionPath = (pathname: string): boolean =>
   pathname === `${REMOTE_API_PREFIX}/chats`;
-
-const hasCanonicalAgentPathScope = (pathname: string): boolean =>
-  pathname.startsWith(`${REMOTE_API_PREFIX}/session-assets/`);
 
 const isScopedRemoteApiRequest = (
   pathname: string,
@@ -493,13 +534,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
     }
     const isScopedRemoteRequest = isScopedRemoteApiRequest(pathname, search, workspaceId);
     const shouldKeepRequestUserScoped = isRemoteChatsCollectionPath(pathname);
-    const shouldAppendAgentId =
-      !shouldKeepRequestUserScoped &&
-      !isScopedRemoteRequest &&
-      !hasCanonicalAgentPathScope(pathname);
     const shouldAppendWorkspaceId = !shouldKeepRequestUserScoped;
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
-    const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
     const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
     const hasReferenceParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'workspaceid'
@@ -513,9 +549,6 @@ const ensureRemoteAgentQuery = (value: string): string => {
     const hasAuditTokenParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'audittoken'
     );
-    if (shouldAppendAgentId && agentId && !hasAgentParam) {
-      params.append('agentId', agentId);
-    }
     if (deviceId && !hasDeviceParam) {
       params.append('deviceId', deviceId);
     }
@@ -543,13 +576,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
       }
       const isScopedRemoteRequest = isScopedRemoteApiRequest(url.pathname, url.search, workspaceId);
       const shouldKeepRequestUserScoped = isRemoteChatsCollectionPath(url.pathname);
-      const shouldAppendAgentId =
-        !shouldKeepRequestUserScoped &&
-        !isScopedRemoteRequest &&
-        !hasCanonicalAgentPathScope(url.pathname);
       const shouldAppendWorkspaceId = !shouldKeepRequestUserScoped;
       const params = url.searchParams;
-      const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
       const hasDeviceParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'deviceid'
       );
@@ -565,9 +593,6 @@ const ensureRemoteAgentQuery = (value: string): string => {
       const hasAuditTokenParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'audittoken'
       );
-      if (shouldAppendAgentId && agentId && !hasAgentParam) {
-        params.append('agentId', agentId);
-      }
       if (deviceId && !hasDeviceParam) {
         params.append('deviceId', deviceId);
       }
@@ -679,10 +704,7 @@ const getDesktopLocalApiBaseUrlInternal = (): string => {
       : rawRendererHost;
   const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
 
-  if (
-    shouldUseLocalDesktopApiForRemoteRuntimeSurface() ||
-    isRemoteDevHostLocation(window.location)
-  ) {
+  if (isRemoteDevHostLocation(window.location)) {
     const runtimeOrigin = getLocalDesktopRuntimeOrigin(rendererHost);
     try {
       const parsedRuntimeOrigin = new URL(runtimeOrigin);
@@ -750,16 +772,6 @@ export const getApiUrl = (path: string = '') => {
   }
 
   const normalizedPath = normalizeRelativePath(path);
-  if (
-    shouldUseLocalDesktopApiForRemoteRuntimeSurface() &&
-    normalizedPath !== '/api' &&
-    !normalizedPath.startsWith('/api/')
-  ) {
-    const strippedPath = stripRemoteApiPrefixForLocalDesktop(normalizedPath);
-    return ensureRemoteAgentQuery(
-      joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), strippedPath)
-    );
-  }
   const remoteBase = typeof window !== 'undefined' ? getRemoteRuntimeApiBase() : null;
 
   if (normalizedPath === '/api' || normalizedPath.startsWith('/api/')) {
@@ -842,7 +854,7 @@ export const resolveWorkspaceBrandingUrl = (
     if (typeof window !== 'undefined') {
       const currentHostname = window.location?.hostname?.trim().toLowerCase() || '';
       if (currentHostname.endsWith('.localhost')) {
-        return `${getLocalPublicApiOrigin('localhost')}${normalizedPath}`;
+        return `${getCurrentLoopbackPublicApiOrigin()}${normalizedPath}`;
       }
     }
     return normalizedPath;
@@ -910,9 +922,5 @@ export const resolveWorkspaceIconUrl = (
 
 export const getDesktopLocalPackageResourceUrl = (path: string): string => {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  if (typeof window !== 'undefined' && shouldUseLocalDesktopApiForRemoteRuntimeSurface()) {
-    const pathForLocalDesktop = stripRemoteApiPrefixForLocalDesktop(normalizedPath);
-    return joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), pathForLocalDesktop);
-  }
   return joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), normalizedPath);
 };

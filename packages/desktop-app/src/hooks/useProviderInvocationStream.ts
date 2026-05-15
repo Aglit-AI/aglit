@@ -22,6 +22,7 @@ interface ProviderInvocationStreamOptions {
   agentId: string;
   body: {
     query: string;
+    agentId?: string;
     attachments?: Array<{
       name: string;
       mimeType: string;
@@ -160,7 +161,7 @@ export async function streamProviderInvocation(
     // - 2FA session token (X-Aglit-Remote-Session)
     // - Public chat API key
     // - Request signing for mutations
-    let requestBody: any = { ...body, streamId };
+    let requestBody: any = { ...body, agentId, streamId };
     const hasRemoteAccessContext =
       Boolean(getRemoteRuntime().workspaceId) ||
       (typeof window !== 'undefined' && isRemoteAccessPagePath(window.location.pathname));
@@ -172,6 +173,9 @@ export async function streamProviderInvocation(
     if (isRemoteSessionContext) {
       try {
         requestBody = await encryptPayload(requestBody);
+        if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
+          requestBody.agentId = agentId;
+        }
       } catch (encryptError) {
         console.warn('⚠️ [ProviderInvocationStream] Failed to encrypt request:', encryptError);
         if (typeof window !== 'undefined') {
@@ -186,6 +190,9 @@ export async function streamProviderInvocation(
     } else if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
       try {
         requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
+        if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
+          requestBody.agentId = agentId;
+        }
       } catch (encryptError) {
         console.warn(
           '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',

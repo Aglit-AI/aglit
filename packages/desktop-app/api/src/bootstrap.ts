@@ -47,7 +47,7 @@ import { ConversationSearchService } from './services/chat/conversation-search-s
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { EvaluationStorageService } from './services/agent/evaluation-storage-service';
 import { PdfConversionService } from './services/asset/pdf-conversion-service';
-import { isManagedAgentId } from './services/package/managed-aglit-pointer-service';
+import { isManagedAgentId } from './services/workspace/workspace-service';
 
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';

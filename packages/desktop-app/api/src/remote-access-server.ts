@@ -52,7 +52,7 @@ import { ChatHistoryService } from './services/chat/chat-history-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
-import { resolveManagedWorkspacePrimaryAgentId } from './services/package/managed-aglit-pointer-service';
+import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -518,7 +518,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ? req.url
           : '';
     if (
-      /\/devices\/[^/]+\/(computer|terminal)(?:[/?]|$)/.test(requestPath) ||
+      /\/devices\/[^/]+\/(desktop|terminal)(?:[/?]|$)/.test(requestPath) ||
       requestPath.startsWith('/assets/') ||
       requestPath.startsWith('/devices/assets/') ||
       requestPath.startsWith('/remote-access/assets/') ||
@@ -1601,6 +1601,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     async (req, res) => {
       await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
         extraQuery: {
+          agentId:
+            typeof req.query?.agentId === 'string'
+              ? req.query.agentId
+              : Array.isArray(req.query?.agentId) && typeof req.query.agentId[0] === 'string'
+                ? req.query.agentId[0]
+                : undefined,
           role:
             typeof req.query?.role === 'string'
               ? req.query.role
@@ -1634,7 +1640,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
       await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
         method: 'POST',
-        body: { sdp },
+        body: {
+          sdp,
+          ...(typeof req.body?.agentId === 'string' ? { agentId: req.body.agentId } : {}),
+          from: 'host',
+        },
       });
     }
   );
@@ -1651,6 +1661,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
         method: 'POST',
         body: {
+          ...(typeof req.body?.agentId === 'string' ? { agentId: req.body.agentId } : {}),
           from: 'host',
           candidate,
         },
@@ -1691,6 +1702,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           : {}),
         ...(req.headers['x-aglit-user-token']
           ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+          : {}),
+        ...(req.headers['x-aglit-model-proxy-token']
+          ? { 'x-aglit-model-proxy-token': req.headers['x-aglit-model-proxy-token'] as string }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
@@ -2144,6 +2158,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           : {}),
         ...(req.headers['x-aglit-user-token']
           ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+          : {}),
+        ...(req.headers['x-aglit-model-proxy-token']
+          ? { 'x-aglit-model-proxy-token': req.headers['x-aglit-model-proxy-token'] as string }
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };

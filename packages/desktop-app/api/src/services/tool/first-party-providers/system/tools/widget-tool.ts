@@ -13,7 +13,7 @@ import type { FileStorageManager } from '../../../../core/file-storage-manager';
 import {
   ManagedWidgetResource,
   getManagedResourcesSnapshot,
-} from '../../../../package/managed-aglit-pointer-service';
+} from '../../../../workspace/workspace-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 

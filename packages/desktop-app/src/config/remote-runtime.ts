@@ -1,3 +1,5 @@
+import { isVanityWorkspaceHostname } from '@aglit-ai/types';
+
 import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
 import { isRemoteDevHostLocation } from './remote-route-paths';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -71,6 +73,53 @@ const readInjectedRemoteApiBasePath = (): string | null => {
   return normalizeText((window as any).__REMOTE_CHAT_API_BASE_PATH__);
 };
 
+const readInjectedRemoteRuntime = (): Record<string, unknown> | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const runtime = (window as any).__REMOTE_RUNTIME__;
+  return runtime && typeof runtime === 'object' ? (runtime as Record<string, unknown>) : null;
+};
+
+const readInjectedRemoteWorkspaceId = (): string | null => {
+  const runtimeWorkspaceId = normalizeText(readInjectedRemoteRuntime()?.workspaceId);
+  if (runtimeWorkspaceId) {
+    return runtimeWorkspaceId;
+  }
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const bootstrap = (window as any).__AGLIT_REMOTE_BOOTSTRAP__;
+  if (bootstrap && typeof bootstrap === 'object') {
+    return normalizeText((bootstrap as Record<string, unknown>).workspaceId);
+  }
+  return null;
+};
+
+const hasInjectedRemoteSurface = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (readInjectedRemoteApiBasePath()) {
+    return true;
+  }
+  const runtime = readInjectedRemoteRuntime();
+  if (runtime && runtime.enabled === true) {
+    return true;
+  }
+  if (
+    typeof document !== 'undefined' &&
+    document
+      .querySelector<HTMLMetaElement>('meta[name="aglit-app-surface"]')
+      ?.getAttribute('content')
+      ?.trim()
+      .toLowerCase() === 'remote'
+  ) {
+    return true;
+  }
+  return false;
+};
+
 const derivePageBasePath = (apiBasePath: string | null): string | null => {
   if (apiBasePath) {
     return apiBasePath.replace(/\/api$/, '');
@@ -88,10 +137,12 @@ const inferRemoteApiBasePathFromLocation = (): string | null => {
   const injectedApiBasePath = readInjectedRemoteApiBasePath();
 
   if (
+    hasInjectedRemoteSurface() ||
     isRemoteDevHostLocation(window.location) ||
     isRemoteAccessPagePath(pathname) ||
     pathname.startsWith('/devices/') ||
-    pathname.startsWith('/remote-access/')
+    pathname.startsWith('/remote-access/') ||
+    isVanityWorkspaceHostname(window.location.hostname || '')
   ) {
     if (injectedApiBasePath) {
       return injectedApiBasePath;
@@ -108,11 +159,13 @@ const isRemoteRuntimeRoute = (): boolean => {
 
   const pathname = window.location.pathname || '';
   return (
+    hasInjectedRemoteSurface() ||
     isRemoteDevHostLocation(window.location) ||
     isRemoteAccessPagePath(pathname) ||
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
-    pathname.startsWith('/devices/')
+    pathname.startsWith('/devices/') ||
+    isVanityWorkspaceHostname(window.location.hostname || '')
   );
 };
 
@@ -134,8 +187,11 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
   const remoteScopeState = useRemoteScopeStore.getState();
   const apiBasePath =
     normalizeText(remoteScopeState.apiBasePath) ?? inferRemoteApiBasePathFromLocation();
-  const enabled = remoteScopeState.enabled || Boolean(apiBasePath);
-  const workspaceId = normalizeText(remoteScopeState.workspaceId);
+  const injectedRuntime = readInjectedRemoteRuntime();
+  const injectedEnabled = injectedRuntime?.enabled === true;
+  const enabled = remoteScopeState.enabled || injectedEnabled || Boolean(apiBasePath);
+  const workspaceId =
+    normalizeText(remoteScopeState.workspaceId) ?? readInjectedRemoteWorkspaceId();
   const pageBasePath =
     normalizeText(remoteScopeState.pageBasePath) ?? derivePageBasePath(apiBasePath);
 
@@ -143,7 +199,10 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
     enabled,
     workspaceId,
     apiBasePath,
-    authReady: remoteScopeState.authReady || deriveAuthReady(),
+    authReady:
+      remoteScopeState.authReady ||
+      (typeof injectedRuntime?.authReady === 'boolean' ? injectedRuntime.authReady : false) ||
+      deriveAuthReady(),
     pageBasePath,
   };
 };

@@ -5,7 +5,7 @@ import {
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from '../services/package/aglit-reference-api-key-service';
-import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type {
   RemoteAccessChatConfig,

@@ -365,6 +365,7 @@ export function useRemoteSurfaceAuthGate(
                   {
                     logPrefix: '[useRemoteSurfaceAuthGate]',
                     persistChatAuthSession: true,
+                    persistServerEncryptionKey: false,
                   }
                 );
                 const authenticatedEmail =

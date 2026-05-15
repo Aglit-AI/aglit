@@ -10,7 +10,7 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-stor
 import { FileStorageManager } from '../core/file-storage-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
-import { getManagedResourcesSnapshot } from '../package/managed-aglit-pointer-service';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
@@ -42,6 +42,7 @@ const GMAIL_POLL_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.modif
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const APP_BASE_URL = 'https://app.aglit.ai';
+const MOBILE_OPEN_PATH = '/mobile/open';
 const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
 const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;
 const EMAIL_HEADER_ICON_URL = 'https://app.aglit.ai/logo-icon.png';
@@ -269,6 +270,32 @@ function buildEmailHeaderBrandImage(agentLabel: string): string {
   return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;"><img src="${EMAIL_HEADER_ICON_URL}" alt="${altText}" width="32" height="32" style="display:block;border-radius:8px;" /></span>`;
 }
 
+function resolveEmailAgentLabelFromAddress(value: unknown): string | null {
+  const normalizedEmail = normalizeEmailAddress(value);
+  if (!normalizedEmail) {
+    return null;
+  }
+  const [localPart] = normalizedEmail.split('@');
+  const normalizedLocalPart = localPart.trim().toLowerCase();
+  if (
+    !normalizedLocalPart ||
+    normalizedLocalPart === 'demoaglit' ||
+    normalizedLocalPart === 'ops' ||
+    normalizedLocalPart === 'support'
+  ) {
+    return null;
+  }
+
+  const words = normalizedLocalPart
+    .split(/[._+-]+/)
+    .map(word => word.trim())
+    .filter(Boolean);
+  if (words.length === 0) {
+    return null;
+  }
+  return words.map(word => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`).join(' ');
+}
+
 function normalizeEmailAgentLabel(value: unknown): string {
   const direct = toNonEmptyString(value);
   const normalizedDirect = direct?.trim().toLowerCase() ?? '';
@@ -278,7 +305,7 @@ function normalizeEmailAgentLabel(value: unknown): string {
     normalizedDirect === 'aglit' ||
     normalizedDirect === 'aglit ai'
   ) {
-    return 'Lucas';
+    return 'Assistant';
   }
 
   const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(direct);
@@ -545,6 +572,99 @@ function buildWorkspaceLink(
   return `${APP_BASE_URL}${targetPath}?${query}`;
 }
 
+function readUrlContext(value: string | null | undefined): {
+  deviceId: string | null;
+  workspaceId: string | null;
+} {
+  const trimmed = toNonEmptyString(value);
+  if (!trimmed) {
+    return { deviceId: null, workspaceId: null };
+  }
+  try {
+    const url = new URL(trimmed);
+    const pathParts = url.pathname.split('/').filter(Boolean);
+    const devicesIndex = pathParts.indexOf('devices');
+    const workspacesIndex = pathParts.indexOf('workspaces');
+    const deviceId =
+      toNonEmptyString(url.searchParams.get('deviceId')) ??
+      (devicesIndex >= 0 ? toNonEmptyString(pathParts[devicesIndex + 1]) : null);
+    const workspaceId =
+      toNonEmptyString(url.searchParams.get('workspaceId')) ??
+      (workspacesIndex >= 0 ? toNonEmptyString(pathParts[workspacesIndex + 1]) : null);
+    return { deviceId, workspaceId };
+  } catch {
+    return { deviceId: null, workspaceId: null };
+  }
+}
+
+function buildMobileNativeSessionDeepLink(
+  agentId: string,
+  sessionId: string,
+  context?: { deviceId?: string | null; workspaceId?: string | null }
+): string {
+  const params = new URLSearchParams();
+  const deviceId = toNonEmptyString(context?.deviceId);
+  const workspaceId = toNonEmptyString(context?.workspaceId);
+  if (deviceId) {
+    params.set('deviceId', deviceId);
+  }
+  if (workspaceId) {
+    params.set('workspaceId', workspaceId);
+  }
+  const query = params.toString();
+  return `aglit-ai://session/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+}
+
+function buildMobileNativeDashboardDeepLink(context?: {
+  deviceId?: string | null;
+  workspaceId?: string | null;
+}): string {
+  const params = new URLSearchParams();
+  const deviceId = toNonEmptyString(context?.deviceId);
+  const workspaceId = toNonEmptyString(context?.workspaceId);
+  if (deviceId) {
+    params.set('deviceId', deviceId);
+  }
+  if (workspaceId) {
+    params.set('workspaceId', workspaceId);
+  }
+  const query = params.toString();
+  return `aglit-ai://dashboard${query ? `?${query}` : ''}`;
+}
+
+function buildMobileOpenUrl(nativeTarget: string, fallbackUrl: string | null): string {
+  const url = new URL(MOBILE_OPEN_PATH, APP_BASE_URL);
+  url.searchParams.set('target', nativeTarget);
+  const fallback = toNonEmptyString(fallbackUrl);
+  if (fallback) {
+    url.searchParams.set('fallback', fallback);
+  }
+  return url.toString();
+}
+
+function buildMobileEmailCtaUrl(
+  options?: Pick<EmailPostOptions, 'auditLink' | 'workspaceLink'>
+): string | null {
+  const auditAgentId = toNonEmptyString(options?.auditLink?.agentId);
+  const auditSessionId = toNonEmptyString(options?.auditLink?.sessionId);
+  const auditUrl = toNonEmptyString(options?.auditLink?.url);
+  const workspaceUrl = toNonEmptyString(options?.workspaceLink);
+  const context = readUrlContext(workspaceUrl ?? auditUrl);
+
+  if (auditAgentId && auditSessionId) {
+    return buildMobileOpenUrl(
+      buildMobileNativeSessionDeepLink(auditAgentId, auditSessionId, context),
+      auditUrl ?? workspaceUrl
+    );
+  }
+
+  if (workspaceUrl) {
+    return buildMobileOpenUrl(buildMobileNativeDashboardDeepLink(context), workspaceUrl);
+  }
+
+  return null;
+}
+
 function replaceLocalMarkdownImages(markdown: string): string {
   return markdown.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, rawSrc: string) => {
     const src = rawSrc.trim();
@@ -732,6 +852,7 @@ function markdownToEmailHtml(
   const auditUrl = toNonEmptyString(options?.auditLink?.url);
   const auditLabel = toNonEmptyString(options?.auditLinkLabel) ?? 'Audit';
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
+  const mobileUrl = buildMobileEmailCtaUrl(options);
   const agentLabel = normalizeEmailAgentLabel(options?.agentName);
   const cardRailOpen = `<div class="email-card-rail" style="width:100%;max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;margin:0 auto;">`;
   const cardRailClose = '</div>';
@@ -747,7 +868,7 @@ function markdownToEmailHtml(
     '</div>',
   ].join('');
   const actionCtaHtml =
-    auditUrl || workspaceUrl
+    auditUrl || workspaceUrl || mobileUrl
       ? [
           '<tr>',
           '<td style="padding-top:24px;padding-bottom:8px;">',
@@ -760,7 +881,12 @@ function markdownToEmailHtml(
             : []),
           ...(workspaceUrl
             ? [
-                `<a href="${escapeHtml(workspaceUrl)}" style="display:inline-block;background:#ffffff;color:#0f172a;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 0 8px;">View Workspace</a>`,
+                `<a href="${escapeHtml(workspaceUrl)}" style="display:inline-block;background:#ffffff;color:#0f172a;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">View Workspace</a>`,
+              ]
+            : []),
+          ...(mobileUrl
+            ? [
+                `<a href="${escapeHtml(mobileUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #2563eb;margin:0 0 8px;">Open in Mobile App</a>`,
               ]
             : []),
           '</div>',
@@ -1029,6 +1155,7 @@ function appendOutboundEmailTextSections(
   const sections = [appendOutboundEmailSections(markdown, options)];
   const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
+  const mobileUrl = buildMobileEmailCtaUrl(options);
 
   if (options?.auditLink) {
     const expiryLabel = new Date(options.auditLink.expiresAt).toLocaleString('en-US', {
@@ -1048,6 +1175,10 @@ function appendOutboundEmailTextSections(
 
   if (workspaceUrl) {
     sections.push(['View Workspace', workspaceUrl].join('\n'));
+  }
+
+  if (mobileUrl) {
+    sections.push(['Open in Mobile App', mobileUrl].join('\n'));
   }
 
   if (examplePhrases.length > 0) {
@@ -1716,12 +1847,13 @@ export class TaskEmailRelayService {
 
   public buildDeniedAccessReplyMarkdown(
     templateId: DeniedTemplateId,
-    _inbound: Pick<EmailInboundMessage, 'fromEmail' | 'subject'>
+    inbound: Pick<EmailInboundMessage, 'fromEmail' | 'subject' | 'toEmails'>
   ): string {
+    const agentName = resolveEmailAgentLabelFromAddress(inbound.toEmails[0]) ?? 'Assistant';
     switch (normalizeDeniedTemplateId(templateId)) {
       case 'request_access_v2':
         return [
-          "Hi - Lucas is only available to approved organizations right now, so I can't complete this request from this email address.",
+          `Hi - ${agentName} is only available to approved organizations right now, so I can't complete this request from this email address.`,
           '',
           'If your team wants access, reply from your company email with:',
           '- your company name',
@@ -1731,7 +1863,7 @@ export class TaskEmailRelayService {
           'Do not send sensitive or confidential information to this demo account.',
           '',
           'Best,',
-          'Lucas',
+          agentName,
           'Aglit AI',
         ].join('\n');
       case 'request_access_v3':
@@ -1746,13 +1878,13 @@ export class TaskEmailRelayService {
           'This is a demo mailbox, so please avoid sending any sensitive information.',
           '',
           'Best,',
-          'Lucas',
+          agentName,
           'Aglit AI',
         ].join('\n');
       case 'request_access_v1':
       default:
         return [
-          'Hi - thanks for reaching out to Lucas.',
+          `Hi - thanks for reaching out to ${agentName}.`,
           '',
           "I can't respond to this request from this email address.",
           '',
@@ -1764,7 +1896,7 @@ export class TaskEmailRelayService {
           'Please do not send passwords, financial account details, regulated data, or other sensitive information to this demo mailbox.',
           '',
           'Best,',
-          'Lucas',
+          agentName,
           'Aglit AI',
         ].join('\n');
     }
@@ -1789,7 +1921,7 @@ export class TaskEmailRelayService {
       },
       markdown,
       {
-        agentName: 'Lucas',
+        agentName: resolveEmailAgentLabelFromAddress(inbound.toEmails[0]) ?? 'Assistant',
       }
     );
   }
@@ -2659,7 +2791,7 @@ export class TaskEmailRelayService {
       }
 
       const title = toNonEmptyString(parsed.title);
-      const subject = title ? `Update from Lucas: ${title}` : 'Update from Lucas';
+      const subject = title ? `Update from Aglit AI: ${title}` : 'Update from Aglit AI';
 
       return {
         threadId: `session:${sessionId}`,

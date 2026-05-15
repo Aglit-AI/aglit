@@ -34,6 +34,9 @@ const { PendingUserMessageService } = require('../../../chat/pending-user-messag
     consumeAll: (sessionId: string) => string[];
   };
 };
+const { TaskEmailRelayService } = require('../../../task/task-email-relay-service') as {
+  TaskEmailRelayService: new (...args: any[]) => unknown;
+};
 
 function createProviderWithStubs(options?: {
   agentService?: Partial<{
@@ -1246,6 +1249,76 @@ describe('SystemToolsProvider approval gating', () => {
     pendingService.consumeAll(sessionId);
   });
 
+  it('speaks a concise local acknowledgement for email-backed request_clarification', async () => {
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [
+        {
+          id: 'todo-email-clarify',
+          content: 'Wait for the user to confirm the branch base',
+          status: 'pending',
+          type: 'todo',
+        },
+      ],
+    });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { getSummary },
+    });
+    jest.spyOn(provider as any, 'postEmailRelayMessage').mockResolvedValue(undefined);
+    const speakSpy = jest
+      .spyOn((provider as any).avatarTool, 'execute')
+      .mockResolvedValue({ content: [], isError: false } as any);
+
+    const sessionId = `session-email-clarify-${Date.now()}`;
+    const realResolve = container.resolve.bind(container);
+    jest.spyOn(container, 'resolve').mockImplementation((token: any) => {
+      if (token === TaskEmailRelayService) {
+        return {
+          getSessionRelayTarget: (targetSessionId: string) =>
+            targetSessionId === sessionId
+              ? {
+                  threadId: 'thread-email-clarify',
+                  toEmail: 'user@example.com',
+                  subject: 'Need branch base',
+                  references: [],
+                }
+              : null,
+        } as any;
+      }
+      return realResolve(token);
+    });
+
+    const pendingService = container.resolve(PendingUserMessageService as any) as {
+      queue: (id: string, msg: string) => void;
+      consumeAll: (id: string) => string[];
+    };
+    pendingService.consumeAll(sessionId);
+    pendingService.queue(sessionId, 'Use main');
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        summary: 'Need one branch-base decision before creating the PR.',
+      },
+      {
+        id: 'exec-request-clarification-email',
+        sessionId,
+        agentId: 'agent-clarify-email',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(speakSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'speak',
+        text: 'Need one branch-base decision before creating the PR.',
+      }),
+      expect.objectContaining({
+        sessionId,
+      })
+    );
+  });
+
   it('persists a visible assistant clarification message before waiting for the user reply', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `request-clarification-${Date.now()}-`));
     const agentId = 'agent-clarify-visible';
@@ -1354,6 +1427,130 @@ describe('SystemToolsProvider approval gating', () => {
       'request_clarification is only allowed when there are unresolved todos'
     );
     expect(getSummary).toHaveBeenCalledWith('agent-clarify-none', 'session-clarify-none');
+  });
+
+  it('speaks email-backed respond_to_user once when the session is not already in voice mode', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-email-speak-${Date.now()}-`));
+    const agentId = 'agent-respond-email';
+    const sessionId = 'session-respond-email';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: false }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      jest.spyOn(provider as any, 'postEmailRelayMessage').mockResolvedValue(undefined);
+      const speakSpy = jest
+        .spyOn((provider as any).avatarTool, 'execute')
+        .mockResolvedValue({ content: [], isError: false } as any);
+      const realResolve = container.resolve.bind(container);
+      jest.spyOn(container, 'resolve').mockImplementation((token: any) => {
+        if (token === TaskEmailRelayService) {
+          return {
+            getSessionRelayTarget: (targetSessionId: string) =>
+              targetSessionId === sessionId
+                ? {
+                    threadId: 'thread-respond-email',
+                    toEmail: 'user@example.com',
+                    subject: 'Status update',
+                    references: [],
+                  }
+                : null,
+          } as any;
+        }
+        return realResolve(token);
+      });
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Validation complete.',
+        },
+        {
+          id: 'exec-respond-email-speak',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(speakSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'speak',
+          text: 'Validation complete.',
+        }),
+        expect.objectContaining({
+          sessionId,
+        })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('skips mirrored email speak when the session is already in voice mode', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-email-voice-${Date.now()}-`));
+    const agentId = 'agent-respond-voice';
+    const sessionId = 'session-respond-voice';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      jest.spyOn(provider as any, 'postEmailRelayMessage').mockResolvedValue(undefined);
+      const speakSpy = jest
+        .spyOn((provider as any).avatarTool, 'execute')
+        .mockResolvedValue({ content: [], isError: false } as any);
+      const realResolve = container.resolve.bind(container);
+      jest.spyOn(container, 'resolve').mockImplementation((token: any) => {
+        if (token === TaskEmailRelayService) {
+          return {
+            getSessionRelayTarget: (targetSessionId: string) =>
+              targetSessionId === sessionId
+                ? {
+                    threadId: 'thread-respond-voice',
+                    toEmail: 'user@example.com',
+                    subject: 'Voice session status',
+                    references: [],
+                  }
+                : null,
+          } as any;
+        }
+        return realResolve(token);
+      });
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'All set.',
+        },
+        {
+          id: 'exec-respond-email-voice',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(speakSpy).not.toHaveBeenCalled();
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('requires biometric approval for local tool approvals', async () => {

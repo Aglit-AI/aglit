@@ -112,17 +112,6 @@ function hasRemoteAccessContext(): boolean {
   return hasRemoteWorkspaceContext();
 }
 
-const shouldUseLocalDesktopApiForRemoteRuntime = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const runtime = getRemoteRuntime();
-  if (!runtime.enabled) {
-    return false;
-  }
-  return (window as any).__AGLIT_LOCAL_DESKTOP_DIRECT__ === true;
-};
-
 const getResolvedRemoteApiPrefix = (): string => {
   const runtime = getRemoteRuntime();
   const apiBasePath = runtime.apiBasePath?.trim();
@@ -142,19 +131,6 @@ const rewriteRemotePathForRuntime = (path: string): string => {
   return normalized;
 };
 
-const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
-  if (!path) {
-    return path;
-  }
-  const normalized = path.startsWith('/') ? path : `/${path}`;
-  for (const prefix of [REMOTE_API_PREFIX]) {
-    if (normalized.startsWith(prefix)) {
-      return normalized.slice(prefix.length) || '/';
-    }
-  }
-  return normalized;
-};
-
 const normalizeRuntimeAgentId = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   if (!trimmed) {
@@ -170,7 +146,6 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   REMOTE_API_PREFIX,
-  getDesktopLocalApiBaseUrl,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
@@ -222,9 +197,6 @@ export type InitSessionParams = InitSessionParamsBase & {
   agentId: string;
   workspaceId?: string;
 };
-
-const PUBLIC_REMOTE_AGENT_OVERRIDE_ID = 'root-agent';
-const PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS = new Set(['/chats/init', '/chats/stream']);
 
 export interface InitSessionResponse {
   success: boolean;
@@ -355,6 +327,7 @@ type RuntimeRequestOptions = {
   sessionId?: string;
   headers?: Record<string, string>;
   cache?: RequestCache;
+  signal?: AbortSignal;
 };
 
 const REMOTE_SESSION_SETUP_REASONS = new Set([
@@ -488,13 +461,6 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
     context === 'remote'
       ? withScopedRemoteWorkspaceContext(runtimeAdjustedPath)
       : runtimeAdjustedPath;
-
-  if (context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime()) {
-    const baseUrl = getDesktopLocalApiBaseUrl().replace(/\/+$/, '');
-    const strippedPath = stripRemoteApiPrefixForLocalDesktop(scopedPath);
-    const normalizedPath = strippedPath.startsWith('/') ? strippedPath : `/${strippedPath}`;
-    return `${baseUrl}${normalizedPath}`;
-  }
 
   // Get base URL
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');
@@ -699,40 +665,6 @@ const getPublicAuthCacheKey = (path: string): string => {
   }
 };
 
-const isScopedAgentOverrideTarget = (path?: string | null): boolean => {
-  const currentRemoteAccessScoped = hasRemoteAccessContext();
-  if (!path || typeof window === 'undefined') {
-    return currentRemoteAccessScoped;
-  }
-
-  try {
-    const parsed = new URL(path, window.location.origin);
-    return parsed.searchParams.has('workspaceId') || currentRemoteAccessScoped;
-  } catch {
-    return currentRemoteAccessScoped;
-  }
-};
-
-const isPublicAgentOverrideAllowedPath = (path?: string | null): boolean => {
-  if (!path) {
-    return false;
-  }
-
-  try {
-    const parsed = new URL(path, 'http://localhost');
-    return (
-      PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS.has(parsed.pathname) ||
-      Array.from(PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS).some(suffix =>
-        parsed.pathname.endsWith(suffix)
-      )
-    );
-  } catch {
-    return Array.from(PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS).some(
-      candidate => path === candidate || path.endsWith(candidate)
-    );
-  }
-};
-
 const extractSessionIdFromRequestBody = (body: unknown): string | null => {
   if (!body || typeof body !== 'object') {
     return null;
@@ -766,6 +698,13 @@ const extractSessionIdFromRequestBody = (body: unknown): string | null => {
     }
   }
   return null;
+};
+
+const extractAgentIdFromRequestBody = (body: unknown): string | null => {
+  if (!body || typeof body !== 'object') {
+    return null;
+  }
+  return normalizeRuntimeAgentId((body as { agentId?: string | null | undefined }).agentId);
 };
 
 const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<boolean> => {
@@ -808,15 +747,14 @@ const buildHeaders = async (
   let headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  const isLocalDesktopRemote = context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime();
-  const isRemoteSessionContext = context === 'remote' && !isLocalDesktopRemote;
+  const isRemoteSessionContext = context === 'remote';
 
   if (isRemoteSessionContext) {
     const remoteAuthHeaders = getRemoteUserAuthHeaders();
     Object.assign(headers, remoteAuthHeaders);
   }
 
-  if (context === 'remote' && !isLocalDesktopRemote) {
+  if (context === 'remote') {
     const clientInstanceId = getRemoteSessionClientId();
     if (clientInstanceId) {
       headers['X-Aglit-Client-Instance'] = clientInstanceId;
@@ -877,15 +815,9 @@ const makeRequest = async <T>(
     const electronAPI = (window as any).electronAPI;
     if (electronAPI?.invoke) {
       try {
-        const ipcPath =
-          shouldUseLocalDesktopApiForRemoteRuntime() &&
-          hasRemoteAccessContext() &&
-          path.startsWith(REMOTE_API_PREFIX)
-            ? stripRemoteApiPrefixForLocalDesktop(path)
-            : path;
         return await electronAPI.invoke('api', {
           method,
-          path: ipcPath,
+          path,
           body,
         });
       } catch (ipcError) {
@@ -895,8 +827,7 @@ const makeRequest = async <T>(
     }
   }
 
-  const isLocalDesktopRemote = context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime();
-  const isRemoteSessionContext = context === 'remote' && !isLocalDesktopRemote;
+  const isRemoteSessionContext = context === 'remote';
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
   const remoteDecryptRecoveryAttempted = retryState?.remoteDecryptRecoveryAttempted === true;
@@ -904,6 +835,7 @@ const makeRequest = async <T>(
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
+  const requestAgentId = extractAgentIdFromRequestBody(body);
   const shouldEncryptRemote = isRemoteSessionContext && !isPublicAuthPath(path);
 
   let payload: any = body;
@@ -916,11 +848,15 @@ const makeRequest = async <T>(
   if (shouldEncryptRemote && payload !== undefined) {
     try {
       payload = await encryptPayload(payload);
+      if (requestAgentId && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        (payload as { agentId?: string }).agentId = requestAgentId;
+      }
       console.log('[RuntimeAPI] remote request encrypted', {
         method,
         path,
         hasOriginalPayload: originalPayload !== undefined,
         encrypted: payload?._aglitEncrypted === true,
+        hasAgentIdMetadata: Boolean(requestAgentId),
         context,
         requestSessionId,
       });
@@ -972,6 +908,7 @@ const makeRequest = async <T>(
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
       credentials: 'include',
       ...(options?.cache ? { cache: options.cache } : {}),
+      ...(options?.signal ? { signal: options.signal } : {}),
     });
   } catch (fetchError) {
     const message = fetchError instanceof Error ? fetchError.message : String(fetchError);
@@ -1130,8 +1067,7 @@ const makeRawRequest = async (
   options?: RuntimeRequestOptions
 ): Promise<Response> => {
   let payload: any = body === null || body === undefined ? undefined : body;
-  const isLocalDesktopRemote = context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime();
-  const isRemoteSessionContext = context === 'remote' && !isLocalDesktopRemote;
+  const isRemoteSessionContext = context === 'remote';
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
@@ -1150,6 +1086,7 @@ const makeRawRequest = async (
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
     credentials: 'include',
     ...(options?.cache ? { cache: options.cache } : {}),
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
 
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
@@ -1266,7 +1203,7 @@ export class RuntimeAPI {
    * - Proper URL construction per context
    * - Session forking if forkSessionId is provided
    *
-   * CONSOLIDATED: All contexts now use `/chats/init` with agentId as query param.
+   * CONSOLIDATED: All contexts now use `/chats/init` with agentId in the request body.
    * The server handles routing to the appropriate agent handler.
    */
   async initSession(params: InitSessionParams): Promise<InitSessionResponse> {
@@ -1284,7 +1221,9 @@ export class RuntimeAPI {
     } = params;
 
     const normalizedAglitReferenceId =
-      typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
+      typeof workspaceId === 'string' && workspaceId.trim().length > 0
+        ? workspaceId.trim()
+        : getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = hasRemoteAccessContext();
     const normalizedAgentId = normalizeRuntimeAgentId(agentId);
 
@@ -1296,17 +1235,15 @@ export class RuntimeAPI {
     // Use consolidated route. Agent selection is explicit for every remote app surface.
     const basePath = this.getRoutePath(RuntimeApiEndpoint.INIT_SESSION);
 
-    const body: Record<string, any> = {};
+    const resolvedAgentId = normalizedAgentId;
+    const body: Record<string, any> = { agentId: resolvedAgentId };
     if (provider) body.provider = provider;
     if (model) body.model = model;
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
-    const resolvedAgentId = normalizedAgentId;
     const path = (() => {
       if (isScopedRemoteAccessRoute) {
-        const scopedBasePath = resolvedAgentId
-          ? this.appendAgentIdParam(basePath, resolvedAgentId)
-          : withScopedRemoteWorkspaceContext(basePath);
+        const scopedBasePath = withScopedRemoteWorkspaceContext(basePath);
         if (!normalizedAglitReferenceId) {
           return scopedBasePath;
         }
@@ -1318,11 +1255,9 @@ export class RuntimeAPI {
         if (!resolvedAgentId) {
           throw new Error('Agent ID is required for session initialization');
         }
-        return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+        return basePath;
       }
-      const scopedBasePath = resolvedAgentId
-        ? this.appendAgentIdParam(basePath, resolvedAgentId)
-        : withScopedRemoteWorkspaceContext(basePath);
+      const scopedBasePath = withScopedRemoteWorkspaceContext(basePath);
       if (!normalizedAglitReferenceId) {
         return scopedBasePath;
       }
@@ -1343,8 +1278,6 @@ export class RuntimeAPI {
       workspaceId: normalizedAglitReferenceId,
       isUserRemoteContext: this.isUserRemoteContext(),
       isSharedRemoteContext: this.isSharedRemoteContext(),
-      useLocalDesktopRemote:
-        this.context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime(),
     });
 
     const response = await makeRequest<InitSessionResponse>(this.context, 'POST', path, body);
@@ -1376,7 +1309,7 @@ export class RuntimeAPI {
    * Get chat/session details and history.
    *
    * @param sessionId - The session ID to fetch (uses stored sessionId if not provided)
-   * @param agentId - Optional agent ID for query param (uses stored agentId if not provided)
+   * @param agentId - Explicit request scope for scoped remote access.
    */
   async getChat(
     sessionId?: string,
@@ -1389,21 +1322,12 @@ export class RuntimeAPI {
       throw new Error('Session ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
-
     // Use consolidated route with endpoint enum
     const routePath = this.getRoutePath(RuntimeApiEndpoint.GET_CHAT, {
       sessionId: targetSessionId,
     });
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
     const queryParams = new URLSearchParams();
-
-    if (
-      targetAgentId &&
-      !(isScopedRemoteAccessRoute && targetAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID)
-    ) {
-      queryParams.set('agentId', targetAgentId);
-    }
 
     const appendBooleanParam = (key: string, value: boolean | undefined, defaultValue: boolean) => {
       if (typeof value !== 'boolean' || value === defaultValue) {
@@ -1426,25 +1350,29 @@ export class RuntimeAPI {
     appendNumberParam('messageOffset', options?.messageOffset);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
+    if (isScopedRemoteAccessRoute) {
+      const normalizedAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+      if (!normalizedAgentId) {
+        throw new Error('Agent ID is required for scoped remote chat history');
+      }
+      queryParams.set('agentId', normalizedAgentId);
+    }
 
     const queryString = queryParams.toString();
     const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;
-    const scopedPath = isScopedRemoteAccessRoute
-      ? path
-      : this.appendAgentIdParam(path, targetAgentId ?? null);
     if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
       console.log('[RuntimeAPI] getChat scoped request', {
         sessionId: targetSessionId,
-        agentId: targetAgentId,
+        agentId: normalizeRuntimeAgentId(agentId ?? this.agentId ?? null),
         workspaceId: workspaceId ?? null,
-        path: appendWorkspaceIdIfProvided(scopedPath, workspaceId),
+        path: appendWorkspaceIdIfProvided(path, workspaceId),
       });
     }
 
     return makeRequest<GetChatResponse>(
       this.context,
       'GET',
-      appendWorkspaceIdIfProvided(scopedPath, workspaceId),
+      appendWorkspaceIdIfProvided(path, workspaceId),
       undefined,
       {
         sessionId: targetSessionId,
@@ -1461,8 +1389,7 @@ export class RuntimeAPI {
       throw new Error('Agent ID is required');
     }
     const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
-    const path = this.appendAgentIdParam(basePath, targetAgentId);
-    return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
+    return makeRequest<{ chats: Chat[] }>(this.context, 'GET', basePath);
   }
 
   /**
@@ -1555,8 +1482,7 @@ export class RuntimeAPI {
     }
 
     const path = this.getRoutePath(RuntimeApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
-    const scopedPath = this.appendAgentIdParam(path);
-    return makeRequest<StopChatResponse>(this.context, 'POST', scopedPath, undefined, {
+    return makeRequest<StopChatResponse>(this.context, 'POST', path, undefined, {
       sessionId: targetSessionId,
     });
   }
@@ -1572,15 +1498,21 @@ export class RuntimeAPI {
       throw new Error('agentId and sessionId are required');
     }
 
-    const path = this.getRoutePath(RuntimeApiEndpoint.UPDATE_VOICE_MODE, {
-      agentId: targetAgentId,
-      sessionId: targetSessionId,
-    });
+    const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
+    const path = isScopedRemoteAccessRoute
+      ? `/chats/${encodeURIComponent(targetSessionId)}/voice-mode`
+      : this.getRoutePath(RuntimeApiEndpoint.UPDATE_VOICE_MODE, {
+          agentId: targetAgentId,
+          sessionId: targetSessionId,
+        });
     return makeRequest<UpdateVoiceModeResponse>(
       this.context,
       'POST',
-      path,
-      { voiceMode },
+      appendWorkspaceIdIfProvided(
+        path,
+        isScopedRemoteAccessRoute ? getScopedAglitReferenceId() : null
+      ),
+      { agentId: targetAgentId, voiceMode },
       { sessionId: targetSessionId }
     );
   }
@@ -1646,11 +1578,7 @@ export class RuntimeAPI {
     const queryString = queryParams.toString();
     const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;
 
-    // Use withScopedRemoteWorkspaceContext if applicable (matches listChats pattern)
-    const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
-    const scopedPath = isScopedRemoteAccessRoute ? path : this.appendAgentIdParam(path);
-
-    return makeRequest<ListAgentsOutput>(this.context, 'GET', scopedPath);
+    return makeRequest<ListAgentsOutput>(this.context, 'GET', path);
   }
 
   async getAgent(agentId: string): Promise<ApiAgent | null> {
@@ -1697,17 +1625,16 @@ export class RuntimeAPI {
   ): Promise<Record<string, any> | null> {
     let path: string;
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+    const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
     if (!targetAgentId) {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      path = this.appendAgentIdParam(
-        this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
-          sessionId,
-        }),
-        targetAgentId
-      );
+      path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
+        agentId: targetAgentId,
+        sessionId,
+      });
     } else {
       path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
         agentId: targetAgentId,
@@ -1720,14 +1647,14 @@ export class RuntimeAPI {
         console.log('[RuntimeAPI] getLiveStreamState scoped request', {
           sessionId,
           agentId: targetAgentId,
-          workspaceId: workspaceId ?? null,
-          path: appendWorkspaceIdIfProvided(path, workspaceId),
+          workspaceId: targetWorkspaceId ?? null,
+          path: appendWorkspaceIdIfProvided(path, targetWorkspaceId),
         });
       }
       return await makeRequest<Record<string, any>>(
         this.context,
         'GET',
-        appendWorkspaceIdIfProvided(path, workspaceId),
+        appendWorkspaceIdIfProvided(path, targetWorkspaceId),
         undefined,
         {
           sessionId,
@@ -1755,31 +1682,30 @@ export class RuntimeAPI {
     workspaceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+    const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
     if (!targetAgentId) {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const statePath = this.appendAgentIdParam(
-        this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
-          sessionId,
-        }),
-        targetAgentId
-      );
+      const statePath = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
+        agentId: targetAgentId,
+        sessionId,
+      });
 
       try {
         if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
           console.log('[RuntimeAPI] getLiveStreamSnapshots scoped request', {
             sessionId,
             agentId: targetAgentId,
-            workspaceId: workspaceId ?? null,
-            path: appendWorkspaceIdIfProvided(statePath, workspaceId),
+            workspaceId: targetWorkspaceId ?? null,
+            path: appendWorkspaceIdIfProvided(statePath, targetWorkspaceId),
           });
         }
         const state = await makeRequest<Record<string, any>>(
           this.context,
           'GET',
-          appendWorkspaceIdIfProvided(statePath, workspaceId),
+          appendWorkspaceIdIfProvided(statePath, targetWorkspaceId),
           undefined,
           {
             sessionId,
@@ -1841,7 +1767,7 @@ export class RuntimeAPI {
     const forceScopedRemoteAuth = typeof window !== 'undefined' && hasRemoteAccessContext();
     const effectiveContext: ChatContext = forceScopedRemoteAuth ? 'remote' : this.context;
     const routePath = this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
-    const path = forceScopedRemoteAuth ? routePath : this.appendAgentIdParam(routePath);
+    const path = routePath;
     const pathWithSession = (() => {
       if (typeof window === 'undefined') {
         return path;
@@ -1861,7 +1787,9 @@ export class RuntimeAPI {
       const authPath = shouldUseLightweightSharedAuth
         ? appendQueryParamIfMissing(pathWithSession, 'lightweight', '1')
         : pathWithSession;
-      const scopedAuthPath = appendWorkspaceIdIfProvided(authPath, workspaceId);
+      const targetWorkspaceId =
+        workspaceId ?? (forceScopedRemoteAuth ? getScopedAglitReferenceId() : null);
+      const scopedAuthPath = appendWorkspaceIdIfProvided(authPath, targetWorkspaceId);
       const authCacheKey = shouldUseLightweightSharedAuth
         ? getPublicAuthCacheKey(scopedAuthPath)
         : null;
@@ -1943,79 +1871,19 @@ export class RuntimeAPI {
   // ---------------------------------------------------------------------------
 
   /**
-   * Append agentId query parameter to path when needed.
-   *
-   * Public remote routes resolve agent from route/session context. Authenticated
-   * device routes may still carry workspaceId, but that is only a filter.
-   */
-  private appendAgentIdParam(path: string, explicitAgentId?: string | null): string {
-    const rawCandidate =
-      explicitAgentId ?? this.agentId ?? getExplicitAgentIdFromLocation() ?? null;
-    const candidate = typeof rawCandidate === 'string' ? rawCandidate.trim() : '';
-    if (!candidate) {
-      return path;
-    }
-
-    const shouldSuppressWorkspaceRootAgent =
-      this.context === 'remote' &&
-      candidate === 'root-agent' &&
-      (hasRemoteWorkspaceContext() ||
-        /(?:^|[?&])workspaceId=[^&]+/.test(path) ||
-        /\/remote-access\/api\/workspaces\//.test(path));
-    if (shouldSuppressWorkspaceRootAgent) {
-      return path;
-    }
-
-    if (this.isSharedRemoteContext()) {
-      const normalizedExplicitAgentId =
-        typeof explicitAgentId === 'string' && explicitAgentId.trim().length > 0
-          ? explicitAgentId.trim()
-          : null;
-      const overrideAgentId =
-        normalizedExplicitAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
-          ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID
-          : null;
-      if (
-        !overrideAgentId ||
-        !isScopedAgentOverrideTarget(path) ||
-        !isPublicAgentOverrideAllowedPath(path)
-      ) {
-        return path;
-      }
-
-      try {
-        const parsed = new URL(path, 'http://localhost');
-        if (parsed.searchParams.has('agentId')) {
-          return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-        }
-        parsed.searchParams.set('agentId', overrideAgentId);
-        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-      } catch {
-        const separator = path.includes('?') ? '&' : '?';
-        return `${path}${separator}agentId=${encodeURIComponent(overrideAgentId)}`;
-      }
-    }
-
-    try {
-      const parsed = new URL(path, 'http://localhost');
-      if (parsed.searchParams.has('agentId')) {
-        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-      }
-      parsed.searchParams.set('agentId', candidate);
-      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    } catch {
-      const separator = path.includes('?') ? '&' : '?';
-      return `${path}${separator}agentId=${encodeURIComponent(candidate)}`;
-    }
-  }
-
-  /**
    * Get the URL for the active sessions SSE stream.
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
   getActiveSessionsStreamUrl(agentId?: string | null): string {
+    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const basePath = this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM);
-    const path = this.appendAgentIdParam(basePath, agentId ?? null);
+    const scopedBasePath = targetAgentId
+      ? appendQueryParamIfMissing(basePath, 'agentId', targetAgentId)
+      : basePath;
+    const path =
+      this.context === 'remote' && hasRemoteAccessContext()
+        ? appendWorkspaceIdIfProvided(scopedBasePath, getScopedAglitReferenceId())
+        : scopedBasePath;
     return buildUrlForContext(this.context, path);
   }
 
@@ -2024,8 +1892,15 @@ export class RuntimeAPI {
    * Used by sessionEventsManager to subscribe to individual session events.
    */
   getSessionEventsStreamUrl(sessionId: string, agentId?: string | null): string {
+    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const basePath = this.getRoutePath(RuntimeApiEndpoint.SESSION_EVENTS_STREAM, { sessionId });
-    const path = this.appendAgentIdParam(basePath, agentId ?? null);
+    const scopedBasePath = targetAgentId
+      ? appendQueryParamIfMissing(basePath, 'agentId', targetAgentId)
+      : basePath;
+    const path =
+      this.context === 'remote' && hasRemoteAccessContext()
+        ? appendWorkspaceIdIfProvided(scopedBasePath, getScopedAglitReferenceId())
+        : scopedBasePath;
     return buildUrlForContext(this.context, path);
   }
 
@@ -2033,22 +1908,14 @@ export class RuntimeAPI {
    * Get the URL for provider invocation streaming.
    * Used by useProviderInvocationStream for chat responses.
    *
-   * @param agentId - The agent ID for desktop and remote chat requests
+   * @param agentId - Deprecated. Provider stream agent scope is sent in the request body.
    */
-  getProviderStreamUrl(agentId?: string | null): string {
+  getProviderStreamUrl(_agentId?: string | null): string {
     const endpoint = RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC;
-    const basePath = this.getRoutePath(endpoint);
-    let path = basePath;
-
-    const targetAgentId = agentId ?? this.agentId;
-    if (!this.isSharedRemoteContext()) {
-      if (targetAgentId) {
-        path = `${basePath}?agentId=${encodeURIComponent(targetAgentId)}`;
-      }
-    } else {
-      path = this.appendAgentIdParam(basePath, targetAgentId ?? null);
-    }
-
+    const path = appendWorkspaceIdIfProvided(
+      this.getRoutePath(endpoint),
+      getScopedAglitReferenceId()
+    );
     return buildUrlForContext(this.context, path);
   }
 
@@ -2094,8 +1961,9 @@ export class RuntimeAPI {
       headers['Content-Type'] = options.contentType;
     }
 
-    // Agent ID is passed via query parameter, not header
-    // This is for security - headers can be spoofed on published subdomains
+    // Agent identity for request bodies is carried in the typed payload. Encrypted
+    // remote payloads also expose it as top-level body metadata so middleware can
+    // resolve the agent before decrypting the protected payload.
 
     return headers;
   }
@@ -2119,13 +1987,14 @@ export class RuntimeAPI {
       workspaceId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string }> {
-    const targetAgentId = agentId ?? this.agentId;
+    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId);
     const targetSessionId = sessionId ?? this.sessionId;
-    if (!targetAgentId && !this.isSharedRemoteContext()) {
-      throw new Error('Agent ID is required for sending messages in non-public context');
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required for sending messages');
     }
 
     const requestBody: RuntimeSendMessageRequestBody = {
+      agentId: targetAgentId,
       query: message,
       message,
     };
@@ -2149,16 +2018,11 @@ export class RuntimeAPI {
     }
 
     if (this.isSharedRemoteContext()) {
-      if (targetAgentId && targetAgentId.trim().length > 0) {
-        this.agentId = targetAgentId.trim();
-      }
+      this.agentId = targetAgentId;
       // Desktop and scoped remote chat both use the provider stream route for sends.
       // The server decides between SSE mode and JSON ack mode based on Accept.
       const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC);
-      const path = appendWorkspaceIdIfProvided(
-        this.appendAgentIdParam(basePath, targetAgentId ?? null),
-        options?.workspaceId
-      );
+      const path = appendWorkspaceIdIfProvided(basePath, options?.workspaceId);
       const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
         this.context,
         'POST',
@@ -2182,10 +2046,7 @@ export class RuntimeAPI {
     }
 
     const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC);
-    const path = appendWorkspaceIdIfProvided(
-      this.appendAgentIdParam(basePath, targetAgentId ?? null),
-      options?.workspaceId
-    );
+    const path = appendWorkspaceIdIfProvided(basePath, options?.workspaceId);
     const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
       this.context,
       'POST',
@@ -2392,6 +2253,7 @@ export class RuntimeAPI {
       sessionId?: string;
       headers?: Record<string, string>;
       cache?: RequestCache;
+      signal?: AbortSignal;
     }
   ): Promise<RuntimeApiOutput<K>>;
   async requestEndpoint<T = any>(
@@ -2405,15 +2267,17 @@ export class RuntimeAPI {
       query?: Record<string, string | number | boolean | null | undefined>;
       headers?: Record<string, string>;
       cache?: RequestCache;
+      signal?: AbortSignal;
     } = {}
   ): Promise<T> {
     if ('input' in options) {
-      const { input, query, sessionId, headers, cache } = options as {
+      const { input, query, sessionId, headers, cache, signal } = options as {
         input: RuntimeApiInput<typeof endpoint>;
         query?: RuntimeApiQueryParams;
         sessionId?: string;
         headers?: Record<string, string>;
         cache?: RequestCache;
+        signal?: AbortSignal;
       };
       const client = createRuntimeApiClient({
         context: this.context === 'remote' ? 'remote' : undefined,
@@ -2435,11 +2299,12 @@ export class RuntimeAPI {
           sessionId: resolvedSessionId ?? undefined,
           headers,
           cache,
+          signal,
         }
       ) as Promise<T>;
     }
 
-    const { method, params, body, sessionId, query, headers, cache } = options;
+    const { method, params, body, sessionId, query, headers, cache, signal } = options;
     let path = this.getRoutePath(endpoint, params);
 
     if (query && Object.keys(query).length > 0) {
@@ -2459,6 +2324,7 @@ export class RuntimeAPI {
       sessionId: resolvedSessionId,
       headers,
       cache,
+      signal,
     });
   }
 

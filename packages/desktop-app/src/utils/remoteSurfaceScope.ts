@@ -1,5 +1,5 @@
 const CANONICAL_DEVICE_SURFACE_PATH_PATTERN =
-  /^\/devices\/[^/]+(?:\/workspaces\/[^/]+)?\/(computer|terminal)\/?$/;
+  /^\/devices\/[^/]+(?:\/workspaces\/[^/]+)?\/(desktop|terminal)\/?$/;
 
 export const isCanonicalRemoteDeviceSurfacePath = (
   pathname: string | null | undefined

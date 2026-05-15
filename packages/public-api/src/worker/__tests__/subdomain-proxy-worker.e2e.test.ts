@@ -68,6 +68,27 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('does not double-prefix vanity remote-access bundle assets in production', async () => {
+    const env = createEnv();
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
+      new Response('console.log("ok");', {
+        status: 200,
+        headers: { 'content-type': 'application/javascript; charset=utf-8' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://aglit.aglit.ai/remote-access/assets/app-hash.js',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/assets/app-hash.js');
+  });
+
   it('rewrites vanity preserved root assets through the remote-access asset surface in production', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
@@ -395,7 +416,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'http://app.localhost:8788/devices/device-1/workspaces/workspace-123/computer?forceComputer=1',
+      'http://app.localhost:8788/devices/device-1/workspaces/workspace-123/desktop?forceComputer=1',
       { method: 'GET' },
       env
     );
@@ -404,7 +425,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'http://localhost:8787/devices/device-1/workspaces/workspace-123/computer?forceComputer=1'
+      'http://localhost:8787/devices/device-1/workspaces/workspace-123/desktop?forceComputer=1'
     );
   });
 

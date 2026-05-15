@@ -78,7 +78,7 @@ components:
     AgentId:
       type: string
       description: Agent identifier
-      example: "root-agent"
+      example: 'root-agent'
 
     SessionId:
       type: string
@@ -112,6 +112,8 @@ components:
     InitSessionRequest:
       type: object
       properties:
+        agentId:
+          $ref: '#/components/schemas/AgentId'
         provider:
           type: string
           description: LLM provider (claude, openai, etc.)
@@ -130,6 +132,7 @@ components:
         focus:
           type: boolean
           description: If true, open/focus the created session in the desktop app via deep link
+      required: [agentId]
 
     InitSessionResponse:
       type: object
@@ -493,13 +496,8 @@ paths:
       operationId: initSession
       summary: Initialize a new chat session
       tags: [Session]
-      parameters:
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            $ref: '#/components/schemas/AgentId'
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -708,11 +706,6 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1140,11 +1133,6 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1203,11 +1191,6 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1402,11 +1385,6 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1429,7 +1407,9 @@ paths:
                   type: string
                 displayId:
                   type: integer
-              required: [streamId]
+                agentId:
+                  $ref: '#/components/schemas/AgentId'
+              required: [streamId, agentId]
       responses:
         '200':
           description: WebRTC signaling session created
@@ -1471,11 +1451,6 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
       requestBody:
         required: true
         content:
@@ -1513,12 +1488,14 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  $ref: '#/components/schemas/AgentId'
                 sdp:
                   type: string
                 from:
                   type: string
                   enum: [viewer, host]
-              required: [sdp]
+              required: [agentId, sdp]
       responses:
         '200':
           description: Offer accepted
@@ -1550,12 +1527,14 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  $ref: '#/components/schemas/AgentId'
                 sdp:
                   type: string
                 from:
                   type: string
                   enum: [viewer, host]
-              required: [sdp]
+              required: [agentId, sdp]
       responses:
         '200':
           description: Answer accepted
@@ -1587,13 +1566,15 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  $ref: '#/components/schemas/AgentId'
                 candidate:
                   description: ICE candidate object or null end-of-candidates marker
                   $ref: '#/components/schemas/RemoteDesktopWebRtcIceCandidate'
                 from:
                   type: string
                   enum: [viewer, host]
-              required: [candidate]
+              required: [agentId, candidate]
       responses:
         '200':
           description: ICE candidate accepted
@@ -1629,6 +1610,11 @@ paths:
           schema:
             type: string
             enum: [viewer, host]
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
       responses:
         '200':
           description: Signaling events
@@ -1653,6 +1639,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
       responses:
         '200':
           description: WebRTC signaling session
@@ -1675,6 +1666,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
       responses:
         '200':
           description: WebRTC signaling session deleted

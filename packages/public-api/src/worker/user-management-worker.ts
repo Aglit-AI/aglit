@@ -2465,6 +2465,13 @@ const listManagedRegistryDevicesForUser = (
   specs?: RegisteredDeviceSpecs;
   enabled: boolean;
   shared: boolean;
+  registrationType: 'personal' | 'shared' | 'managed';
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  tags?: string[];
   registeredAt?: string;
   lastUpdated?: string;
   lastSeen?: string;
@@ -2499,8 +2506,26 @@ const listManagedRegistryDevicesForUser = (
         deviceId,
         deviceName: device.deviceName,
         ...(device.platform ? { platform: device.platform } : {}),
+        ...(device.remoteAccess?.scopeType ? { scopeType: device.remoteAccess.scopeType } : {}),
+        ...(device.remoteAccess?.scopeId ? { scopeId: device.remoteAccess.scopeId } : {}),
+        ...(device.remoteAccess?.companyId ? { companyId: device.remoteAccess.companyId } : {}),
+        ...(device.remoteAccess?.organizationId
+          ? { organizationId: device.remoteAccess.organizationId }
+          : {}),
+        ...(device.remoteAccess?.teamId ? { teamId: device.remoteAccess.teamId } : {}),
+        tags: [
+          'device:managed',
+          ...(device.remoteAccess?.scopeType ? [`scope:${device.remoteAccess.scopeType}`] : []),
+          ...(device.remoteAccess?.scopeId ? [`scope-id:${device.remoteAccess.scopeId}`] : []),
+          ...(Array.isArray((device as { tags?: unknown }).tags)
+            ? ((device as { tags?: unknown[] }).tags ?? [])
+                .filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+                .map(tag => tag.trim())
+            : []),
+        ],
         enabled: true,
-        shared: false,
+        shared: device.remoteAccess?.scopeType ? true : false,
+        registrationType: 'managed',
       },
     ];
   });
@@ -7201,6 +7226,83 @@ app.post('/me/devices', requireAuth, async c => {
 });
 
 /**
+ * DELETE /me/devices/:deviceId
+ * Delete one authenticated user-owned remote access device.
+ */
+app.delete('/me/devices/:deviceId', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
+
+    const rawDeviceId = c.req.param('deviceId');
+    const deviceId = typeof rawDeviceId === 'string' ? rawDeviceId.trim() : '';
+    if (!deviceId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'deviceId is required',
+        },
+        400
+      );
+    }
+
+    const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
+      type: 'text',
+      cacheTtlBypass: true,
+    } as any);
+    const record: UserTunnelRecord | null = existingStr ? JSON.parse(existingStr) : null;
+    const existingDevices = record?.devices ?? [];
+    const nextDevices = existingDevices.filter(device => device.deviceId !== deviceId);
+
+    if (!record || nextDevices.length === existingDevices.length) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'Device not found',
+        },
+        404
+      );
+    }
+
+    const nextRecord: UserTunnelRecord = {
+      ...record,
+      devices: nextDevices,
+    };
+    await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(nextRecord));
+
+    await Promise.all([
+      deleteDemoSubdomainRegistrationByHash(c.env, deviceId),
+      deleteScopedRemoteDeviceForUser(c.env, authenticatedUser, deviceId),
+      c.env.SCOPED_REMOTE_DEVICES?.delete(globalRemoteDeviceKey(deviceId)) ?? Promise.resolve(),
+      syncDemoSubdomainRegistration(c.env, authenticatedUser, nextRecord),
+    ]);
+
+    return c.json({
+      success: true,
+      remainingDevices: nextDevices.length,
+    });
+  } catch (error) {
+    console.error('Delete device error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
  * GET /me/devices
  * List all registered devices for the user.
  */
@@ -7248,6 +7350,13 @@ app.get('/me/devices', requireAuth, async c => {
         specs?: RegisteredDeviceSpecs;
         enabled: boolean;
         shared: boolean;
+        registrationType: 'personal' | 'shared' | 'managed';
+        scopeType?: 'company' | 'organization' | 'team';
+        scopeId?: string;
+        companyId?: string;
+        organizationId?: string;
+        teamId?: string;
+        tags?: string[];
         registeredAt?: string;
         lastUpdated?: string;
         lastSeen?: string;
@@ -7263,6 +7372,8 @@ app.get('/me/devices', requireAuth, async c => {
         specs: device.specs,
         enabled: device.enabled,
         shared: false,
+        registrationType: 'personal',
+        tags: ['device:personal'],
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
         lastSeen: device.lastSeen,
@@ -7281,6 +7392,17 @@ app.get('/me/devices', requireAuth, async c => {
         specs: device.specs,
         enabled: device.enabled !== false,
         shared: true,
+        registrationType: 'shared',
+        ...(device.scopeType ? { scopeType: device.scopeType } : {}),
+        ...(device.scopeId ? { scopeId: device.scopeId } : {}),
+        ...(device.companyId ? { companyId: device.companyId } : {}),
+        ...(device.organizationId ? { organizationId: device.organizationId } : {}),
+        ...(device.teamId ? { teamId: device.teamId } : {}),
+        tags: [
+          'device:shared',
+          ...(device.scopeType ? [`scope:${device.scopeType}`] : []),
+          ...(device.scopeId ? [`scope-id:${device.scopeId}`] : []),
+        ],
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
         lastSeen: device.lastSeen,
@@ -7307,7 +7429,14 @@ app.get('/me/devices', requireAuth, async c => {
         platform: d.platform,
         specs: d.specs,
         enabled: d.enabled,
-        shared: false,
+        shared: d.shared,
+        registrationType: d.registrationType,
+        scopeType: d.scopeType,
+        scopeId: d.scopeId,
+        companyId: d.companyId,
+        organizationId: d.organizationId,
+        teamId: d.teamId,
+        tags: d.tags,
         registeredAt: d.registeredAt,
         lastUpdated: d.lastUpdated,
         lastSeen: d.lastSeen,

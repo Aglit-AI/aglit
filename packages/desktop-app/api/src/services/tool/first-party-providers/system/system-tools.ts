@@ -2792,6 +2792,11 @@ export class SystemToolsProvider {
           examplePhrases: targetAgent?.examplePhrases,
           followUpSuggestions,
         });
+        await this.maybeSpeakEmailRelayMessage(
+          context.sessionId,
+          resolvedFinalMessage.trim(),
+          context
+        );
 
         // Persist the response message to the session timeline so it appears in chat history
         // This ensures the final response is the respond_to_user message, not the last reasoning output
@@ -7317,6 +7322,107 @@ export class SystemToolsProvider {
     }
   }
 
+  private buildEmailRelaySpeakText(text: string): string | null {
+    if (typeof text !== 'string') {
+      return null;
+    }
+
+    let normalized = text.trim();
+    if (!normalized) {
+      return null;
+    }
+
+    normalized = normalized.replace(
+      /\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^"']+['"])?\}/g,
+      ''
+    );
+    normalized = normalized.replace(/```[\s\S]*?```/g, ' ');
+    normalized = normalized.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+    normalized = normalized.replace(/\*\*([^*]+)\*\*/g, '$1');
+    normalized = normalized.replace(/\*([^*]+)\*/g, '$1');
+    normalized = normalized.replace(/_([^_]+)_/g, '$1');
+    normalized = normalized.replace(/`([^`]+)`/g, '$1');
+    normalized = normalized.replace(/^\s*#{1,6}\s+/gm, '');
+    normalized = normalized.replace(/^\s*[-*]\s+/gm, '');
+    normalized = normalized.replace(/^\s*\d+\.\s+/gm, '');
+    normalized = normalized.replace(/\s+/g, ' ').trim();
+    if (!normalized) {
+      return null;
+    }
+
+    const firstSentenceMatch = normalized.match(/[^.!?]+[.!?]/);
+    const candidate = firstSentenceMatch?.[0]?.trim() || normalized;
+    if (candidate.length <= 220) {
+      return candidate;
+    }
+    return `${candidate.slice(0, 217).trimEnd()}...`;
+  }
+
+  private async maybeSpeakEmailRelayMessage(
+    sessionId: string | undefined,
+    speechText: string,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmedSessionId) {
+      return;
+    }
+
+    const speakText = this.buildEmailRelaySpeakText(speechText);
+    if (!speakText) {
+      return;
+    }
+
+    try {
+      const emailRelayService = container.resolve(TaskEmailRelayService);
+      if (!emailRelayService.getSessionRelayTarget(trimmedSessionId)) {
+        return;
+      }
+    } catch {
+      return;
+    }
+
+    if (context?.agentId && context?.sessionId) {
+      try {
+        const sessionPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          context.agentId,
+          'sessions',
+          context.sessionId
+        );
+        const sessionConfig = readSessionConfig(sessionPath);
+        if (sessionConfig?.voiceMode === true) {
+          return;
+        }
+      } catch (error) {
+        console.warn(
+          '[SystemTools] Failed to inspect session voice mode before email relay speak:',
+          error
+        );
+      }
+    }
+
+    try {
+      await this.avatarTool.execute(
+        {
+          action: 'speak',
+          text: speakText,
+        },
+        {
+          ...(context ?? {}),
+          id: `${context?.id ?? 'system'}:email_relay_speak`,
+          sessionId: trimmedSessionId,
+        }
+      );
+    } catch (error) {
+      console.warn(
+        `[SystemTools] Email relay speak failed for session ${trimmedSessionId}:`,
+        error
+      );
+    }
+  }
+
   private normalizeRespondToUserAttachments(
     attachmentsInput: unknown,
     context?: ToolExecutionContext
@@ -7575,6 +7681,7 @@ export class SystemToolsProvider {
       this.buildSlackClarificationMessage(summary, details),
       { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
     );
+    await this.maybeSpeakEmailRelayMessage(sessionId, summary, context);
 
     const cutoffSignal = detectCutoff
       ? this.detectRecentSpeechCutoff()

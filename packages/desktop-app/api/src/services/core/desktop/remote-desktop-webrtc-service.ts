@@ -54,6 +54,8 @@ interface RemoteDesktopWebRtcSession {
 // getEventsSince(), so truly abandoned sessions will still age out.
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
+const HOST_DISCOVERY_PENDING_WINDOW_MS = 2 * 60 * 1000;
+const SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 1000;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 
 const randomId = (): string =>
@@ -346,6 +348,7 @@ export class RemoteDesktopWebRtcService {
   }
 
   private findReusableSession(
+    agentId: string,
     chatSessionId: string,
     streamId: string,
     target: RemoteDesktopWebRtcSessionTarget | undefined,
@@ -353,7 +356,19 @@ export class RemoteDesktopWebRtcService {
   ): RemoteDesktopWebRtcSession | null {
     let newestMatch: RemoteDesktopWebRtcSession | null = null;
     for (const session of this.sessions.values()) {
-      if (session.chatSessionId !== chatSessionId || session.streamId !== streamId) {
+      if (
+        session.chatSessionId !== chatSessionId ||
+        session.streamId !== streamId ||
+        session.agentId !== agentId
+      ) {
+        continue;
+      }
+      if (
+        session.offerSdp ||
+        session.answerSdp ||
+        session.hostCandidates.length > 0 ||
+        session.viewerCandidates.length > 0
+      ) {
         continue;
       }
       if (!this.targetsMatch(session.target, target)) {
@@ -382,6 +397,19 @@ export class RemoteDesktopWebRtcService {
     }
   }
 
+  private shouldAdvertiseForHostDiscovery(
+    session: RemoteDesktopWebRtcSession,
+    now = Date.now()
+  ): boolean {
+    if (session.answerSdp) {
+      return false;
+    }
+    if (session.offerSdp) {
+      return true;
+    }
+    return now - session.createdAt <= HOST_DISCOVERY_PENDING_WINDOW_MS;
+  }
+
   createSession(
     agentId: string | null | undefined,
     chatSessionId: string,
@@ -390,7 +418,17 @@ export class RemoteDesktopWebRtcService {
   ): RemoteDesktopWebRtcSession {
     this.syncSessions();
     const now = Date.now();
-    const reusableSession = this.findReusableSession(chatSessionId, streamId, target, now);
+    const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+    if (!normalizedAgentId) {
+      throw new Error('agentId is required');
+    }
+    const reusableSession = this.findReusableSession(
+      normalizedAgentId,
+      chatSessionId,
+      streamId,
+      target,
+      now
+    );
     if (reusableSession) {
       reusableSession.updatedAt = now;
       reusableSession.discoveryUpdatedAt = now;
@@ -400,9 +438,7 @@ export class RemoteDesktopWebRtcService {
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       chatSessionId,
-      ...(typeof agentId === 'string' && agentId.trim().length > 0
-        ? { agentId: agentId.trim() }
-        : {}),
+      agentId: normalizedAgentId,
       streamId,
       target,
       createdAt: now,
@@ -431,7 +467,7 @@ export class RemoteDesktopWebRtcService {
 
   deleteSession(sessionId: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
-    const session = this.getSession(sessionId);
+    const session = this.sessions.get(sessionId) ?? null;
     if (!session) {
       return null;
     }
@@ -442,7 +478,7 @@ export class RemoteDesktopWebRtcService {
 
   setOffer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
-    const session = this.getSession(sessionId);
+    const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
     session.offerSdp = sdp;
     session.updatedAt = Date.now();
@@ -458,7 +494,7 @@ export class RemoteDesktopWebRtcService {
 
   setAnswer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
-    const session = this.getSession(sessionId);
+    const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
     if (from === 'host') {
       const nextUfrag = parseIceUfragFromSdp(sdp);
@@ -490,7 +526,7 @@ export class RemoteDesktopWebRtcService {
     candidate: unknown
   ): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
-    const session = this.getSession(sessionId);
+    const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
     if (from === 'host') {
       const candidateUfrag = parseIceUfragFromCandidate(candidate);
@@ -521,7 +557,7 @@ export class RemoteDesktopWebRtcService {
     payload: RemoteDesktopWebRtcErrorPayload
   ): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
-    const session = this.getSession(sessionId);
+    const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
     session.updatedAt = Date.now();
     session.events.push({
@@ -540,13 +576,16 @@ export class RemoteDesktopWebRtcService {
     forRole: WebRtcRole
   ): { events: RemoteDesktopWebRtcSignalEvent[]; session: RemoteDesktopWebRtcSession } | null {
     this.syncSessions();
-    const session = this.getSession(sessionId);
+    const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
 
-    // Polling from either side is an activity heartbeat for the session.
-    // If either host or viewer is still polling, the session is still active.
-    session.updatedAt = Date.now();
-    this.persistSessionsToDisk();
+    // Polling from either side is an activity heartbeat, but persisting every
+    // poll creates disk churn exactly while WebRTC is trying to attach.
+    const now = Date.now();
+    if (now - session.updatedAt >= SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS) {
+      session.updatedAt = now;
+      this.persistSessionsToDisk();
+    }
 
     const oppositeRole: WebRtcRole = forRole === 'host' ? 'viewer' : 'host';
     const events = session.events.filter(
@@ -570,13 +609,18 @@ export class RemoteDesktopWebRtcService {
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
+    const now = Date.now();
     return Array.from(this.sessions.values())
       .filter(session => {
         const discoveryUpdatedAt =
           typeof session.discoveryUpdatedAt === 'number'
             ? session.discoveryUpdatedAt
             : session.updatedAt;
-        return session.chatSessionId === chatSessionId && discoveryUpdatedAt > threshold;
+        return (
+          session.chatSessionId === chatSessionId &&
+          discoveryUpdatedAt > threshold &&
+          this.shouldAdvertiseForHostDiscovery(session, now)
+        );
       })
       .sort((a, b) => {
         const left = typeof a.discoveryUpdatedAt === 'number' ? a.discoveryUpdatedAt : a.updatedAt;
@@ -610,13 +654,14 @@ export class RemoteDesktopWebRtcService {
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
+    const now = Date.now();
     return Array.from(this.sessions.values())
       .filter(session => {
         const discoveryUpdatedAt =
           typeof session.discoveryUpdatedAt === 'number'
             ? session.discoveryUpdatedAt
             : session.updatedAt;
-        return discoveryUpdatedAt > threshold;
+        return discoveryUpdatedAt > threshold && this.shouldAdvertiseForHostDiscovery(session, now);
       })
       .sort((a, b) => {
         const left = typeof a.discoveryUpdatedAt === 'number' ? a.discoveryUpdatedAt : a.updatedAt;

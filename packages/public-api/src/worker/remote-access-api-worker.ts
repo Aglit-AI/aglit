@@ -30,6 +30,7 @@ import {
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
+import { createModelProxyAuthToken } from './model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 
 type HonoRequestContext = Context;
@@ -154,6 +155,26 @@ const buildPublicLoginHintPayload = (
     hint.remoteAccessAllowedEmailPatterns = allowedEmailPatterns;
   }
   return Object.keys(hint).length > 0 ? hint : null;
+};
+
+const buildVanityPublicLoginHintPayload = (
+  vanitySubdomain: string | null | undefined
+): Record<string, unknown> | null => {
+  const token = normalizeCompanyLookupToken(vanitySubdomain);
+  if (!token) {
+    return null;
+  }
+
+  const company = resolveBuiltinCompanyBySubdomain(token);
+  const companyDomain = normalizeCompanyDomain(company?.companyId) ?? `${token}.com`;
+  const companyLogoUrl = normalizeCompanyAssetLogoUrl(company?.companyLogoUrl);
+  const hint: Record<string, unknown> = {
+    remoteAccessAllowedEmailPatterns: [`*@${companyDomain}`],
+  };
+  if (companyLogoUrl) {
+    hint.companyLogoUrl = companyLogoUrl;
+  }
+  return hint;
 };
 
 const stripLoginDeviceMetadata = (payload: Record<string, unknown>): Record<string, unknown> => {
@@ -564,14 +585,6 @@ const GENERATED_ENTERPRISE_WORKSPACES =
     | GeneratedEnterpriseWorkspaceBootstrap[]
     | undefined) ?? [];
 
-const GENERATED_ENTERPRISE_WORKSPACE_ID_BY_VANITY_TOKEN = new Map<string, string>(
-  Object.entries(
-    (generatedEnterpriseWorkspaces.workspaceIdByVanityToken as
-      | Record<string, string>
-      | undefined) ?? {}
-  )
-);
-
 const normalizeCompanyDomain = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -729,16 +742,6 @@ const resolveBuiltinCompanyBySubdomain = (
     return null;
   }
   return BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN.get(token) ?? null;
-};
-
-const resolveBuiltinWorkspaceIdByVanitySubdomain = (
-  subdomain: string | null | undefined
-): string | null => {
-  const token = normalizeCompanyLookupToken(subdomain);
-  if (!token) {
-    return null;
-  }
-  return GENERATED_ENTERPRISE_WORKSPACE_ID_BY_VANITY_TOKEN.get(token) ?? null;
 };
 
 const getEmailDomain = (email: string | null | undefined): string | null => {
@@ -2043,12 +2046,20 @@ const buildRemoteWorkerEmailIdentityPayload = (input: {
 const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
   try {
     const parsed = new URL(targetUrl);
+    const normalizedPathname = normalizeScopedPrefix(parsed.pathname || '/');
     return (
-      parsed.pathname === REMOTE_API_PREFIX || parsed.pathname.startsWith(`${REMOTE_API_PREFIX}/`)
+      normalizedPathname === REMOTE_API_PREFIX ||
+      normalizedPathname.startsWith(`${REMOTE_API_PREFIX}/`) ||
+      matchRemoteBrowserRoute(normalizedPathname) !== null
     );
   } catch {
     return false;
   }
+};
+
+const buildDeviceWorkerIdentityEmail = (deviceId: string | null | undefined): string | null => {
+  const normalizedDeviceId = trimOptionalString(deviceId);
+  return normalizedDeviceId ? `device-${normalizedDeviceId}@devices.aglit.ai` : null;
 };
 
 const storeRemoteSessionDeviceMapping = async (
@@ -2552,7 +2563,7 @@ const buildSecurityHeaders = (
     'Content-Security-Policy': [
       "default-src 'self'",
       `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
+      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets
@@ -2636,6 +2647,45 @@ const canonicalizeRemoteAccessPath = (pathname: string): string => {
     return REMOTE_ACCESS_PAGE_PREFIX;
   }
   return normalizedPath;
+};
+
+const UUID_SEGMENT_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const normalizeScopedSessionAssetForwardPath = (
+  pathname: string,
+  agentId: string | null,
+  searchParams: URLSearchParams
+): string => {
+  const targetAgentId =
+    trimOptionalString(searchParams.get('agentId')) ?? trimOptionalString(agentId);
+  if (!targetAgentId) {
+    return pathname;
+  }
+
+  const prefix = `${REMOTE_API_PREFIX}/session-assets/`;
+  if (!pathname.startsWith(prefix)) {
+    return pathname;
+  }
+
+  const remainder = pathname.slice(prefix.length);
+  const slashIndex = remainder.indexOf('/');
+  if (slashIndex <= 0) {
+    return pathname;
+  }
+
+  const firstSegment = remainder.slice(0, slashIndex);
+  let decodedFirstSegment = firstSegment;
+  try {
+    decodedFirstSegment = decodeURIComponent(firstSegment);
+  } catch {
+    decodedFirstSegment = firstSegment;
+  }
+
+  if (decodedFirstSegment === targetAgentId || !UUID_SEGMENT_PATTERN.test(decodedFirstSegment)) {
+    return pathname;
+  }
+
+  return `${prefix}${encodeURIComponent(targetAgentId)}/${remainder}`;
 };
 
 const ensureCanonicalRemotePath = (rawPath: string, basePrefix: string): string => {
@@ -2773,10 +2823,12 @@ const addNonceToInlineScripts = (html: string, nonce: string): string => {
   if (!nonce) {
     return html;
   }
-  return html.replace(
-    /<script\b(?![^>]*\bnonce\b)([^>]*)>/gi,
-    (_match, attrs) => `<script${attrs} nonce="${nonce}">`
-  );
+  return html.replace(/<script\b([^>]*)>/gi, (_match, attrs: string) => {
+    const normalizedAttrs = /\snonce\s*=/i.test(attrs)
+      ? attrs.replace(/\snonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, '')
+      : attrs;
+    return `<script${normalizedAttrs} nonce="${nonce}">`;
+  });
 };
 
 const STATIC_CONTENT_ORIGIN = 'https://static-chat';
@@ -4094,9 +4146,7 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   const appBaseUrl = getAppBaseUrl(env);
   const isNativeMobileEmbed =
     url.searchParams.get('client') === 'mobile' || url.searchParams.get('embed') === 'mobile';
-  const isDesktopStreamPage = url.pathname
-    .split('/')
-    .some(segment => segment === 'computer' || segment === 'desktop');
+  const isDesktopStreamPage = url.pathname.split('/').some(segment => segment === 'desktop');
   if (wantsJson) {
     const response = c.json(payload, status);
     applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
@@ -4400,7 +4450,7 @@ const resolveAuthenticatedUser = async (
     source?: AuthenticatedUser['source'];
     actorEmail?: string;
   } | null> => {
-    const info = await authService.verifyGoogleToken(token);
+    const info = await authService.verifyGoogleApiAccessToken(token);
     if (!info?.email) {
       return null;
     }
@@ -5316,7 +5366,7 @@ const resolveWorkspaceTunnelBaseUrl = async (
   viewerEmail?: string | null
 ): Promise<string | Response> => {
   const env = getRemoteEnv(c);
-  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env)) {
+  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env) && !workspaceId && !requestedDeviceId) {
     return getLocalDevRemoteAccessOrigin(env);
   }
 
@@ -5567,7 +5617,7 @@ const resolveAgentBaseUrl = async (
   requestedDeviceId: string | null
 ): Promise<string | Response> => {
   const env = getRemoteEnv(c);
-  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env)) {
+  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env) && !requestedDeviceId && !agentId) {
     return getLocalDevRemoteAccessOrigin(env);
   }
 
@@ -5723,8 +5773,9 @@ const createProxiedRequest = async (
     remoteSessionOverride?: string | null;
     suppressUserAuthHeaders?: boolean;
     workerIdentity?: {
-      email: string;
+      email?: string | null;
       userId?: string | null;
+      deviceId?: string | null;
       authMode: 'oauth' | 'email';
     };
   }
@@ -5790,8 +5841,20 @@ const createProxiedRequest = async (
   const workerIdentityEmail =
     options?.workerIdentity?.email?.trim().toLowerCase() ||
     user?.email?.trim().toLowerCase() ||
-    null;
-  const workerIdentityUserToken = suppressUserAuthHeaders ? null : user?.accessToken?.trim() || null;
+    buildDeviceWorkerIdentityEmail(options?.workerIdentity?.deviceId);
+  const workerIdentityDeviceId = options?.workerIdentity?.deviceId?.trim() || null;
+  const workerIdentityUserToken = suppressUserAuthHeaders
+    ? null
+    : user?.accessToken?.trim() || null;
+  const scopedModelProxyToken =
+    suppressUserAuthHeaders && (workerIdentityEmail || workerIdentityDeviceId)
+      ? await createModelProxyAuthToken({
+          secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
+          email: workerIdentityEmail,
+          deviceId: workerIdentityDeviceId,
+          userId: options?.workerIdentity?.userId ?? user?.id ?? null,
+        })
+      : null;
   if (workerIdentityEmail) {
     headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   } else {
@@ -5801,6 +5864,11 @@ const createProxiedRequest = async (
     headers.set('x-aglit-user-token', workerIdentityUserToken);
   } else {
     headers.delete('x-aglit-user-token');
+  }
+  if (scopedModelProxyToken) {
+    headers.set('x-aglit-model-proxy-token', scopedModelProxyToken);
+  } else {
+    headers.delete('x-aglit-model-proxy-token');
   }
   if (forwardedCookies) {
     headers.set('Cookie', forwardedCookies);
@@ -5981,6 +6049,7 @@ const serveRemoteAccessPageEntry = async (
     agentId: string | null;
     deviceId: string | null;
     workspaceId?: string | null;
+    vanitySubdomain?: string | null;
     authenticatedUser: AuthenticatedUser | null;
     nonce: string;
     url: URL;
@@ -5991,6 +6060,7 @@ const serveRemoteAccessPageEntry = async (
     agentId,
     deviceId,
     workspaceId: routeWorkspaceId,
+    vanitySubdomain: resolvedVanitySubdomain,
     authenticatedUser,
     nonce,
     url,
@@ -6025,19 +6095,21 @@ const serveRemoteAccessPageEntry = async (
   // origin directly so signed worker identity/auth is preserved end-to-end.
   const normalizedRequestHostname = url.hostname.trim().toLowerCase();
   const isVanityWorkspaceHost =
-    isScopedAccessRoute &&
-    !isBrowserHostedAppHostname(normalizedRequestHostname) &&
-    (normalizedRequestHostname.endsWith('.aglit.ai') ||
-      normalizedRequestHostname.endsWith('.localhost'));
+    Boolean(trimOptionalString(resolvedVanitySubdomain)) ||
+    (!isBrowserHostedAppHostname(normalizedRequestHostname) &&
+      (normalizedRequestHostname.endsWith('.aglit.ai') ||
+        normalizedRequestHostname.endsWith('.localhost')));
+  const localPublicApiHostname = isLoopbackHostname(normalizedRequestHostname)
+    ? normalizedRequestHostname
+    : 'localhost';
   const apiBaseUrl = isDev
-    ? `${getLocalPublicApiOrigin('localhost')}${apiPath}`
+    ? `${getLocalPublicApiOrigin(localPublicApiHostname)}${apiPath}`
     : url.origin.replace(/\/$/, '') + apiPath;
   const vanitySubdomain =
-    isScopedAccessRoute && isVanityWorkspaceHost ? url.hostname.trim().split('.')[0] : null;
+    trimOptionalString(resolvedVanitySubdomain) ||
+    (isVanityWorkspaceHost ? url.hostname.trim().split('.')[0] : null);
   const workspaceId =
-    trimOptionalString(routeWorkspaceId) ||
-    url.searchParams.get('workspaceId') ||
-    (isScopedAccessRoute ? resolveBuiltinWorkspaceIdByVanitySubdomain(vanitySubdomain) : null);
+    trimOptionalString(routeWorkspaceId) || trimOptionalString(url.searchParams.get('workspaceId'));
   const builtinWorkspaceBootstrap =
     isScopedAccessRoute && workspaceId
       ? resolveBuiltinPublicWorkspaceBootstrap({
@@ -6111,7 +6183,7 @@ const serveRemoteAccessPageEntry = async (
   const exposeScopedIds = Boolean(authenticatedUser);
   const publicLoginHint =
     !exposeScopedIds && isVanityWorkspaceHost
-      ? buildPublicLoginHintPayload(publishedWorkspaceAccessPayload, [workspaceId, deviceId])
+      ? buildVanityPublicLoginHintPayload(vanitySubdomain)
       : null;
   const workspaceBrandLabel = exposeScopedIds
     ? trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
@@ -6413,11 +6485,6 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
     requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
       ? requestHostname.split('.')[0] || null
       : null;
-  const effectiveWorkspaceId =
-    workspaceId || resolveBuiltinWorkspaceIdByVanitySubdomain(vanitySubdomain);
-  if (!effectiveWorkspaceId) {
-    return c.json({ error: 'workspaceId is required' }, 400);
-  }
 
   const respondWithDefaultLogo = async (): Promise<Response> => {
     const fallbackResponse = await fetchStaticAsset(
@@ -6443,22 +6510,10 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
     return new Response(null, { status: 302, headers });
   };
 
-  const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
-    workspaceId: effectiveWorkspaceId,
-    vanitySubdomain,
-    requestOrigin: url.origin,
-  }).accessPatch;
-  const builtinCompany =
-    vanitySubdomain && vanitySubdomain !== 'app'
-      ? resolveBuiltinCompanyBySubdomain(vanitySubdomain)
-      : null;
-  const builtinLogoUrl =
-    trimOptionalString(builtinCompany?.companyLogoUrl) ??
-    trimOptionalString(builtinWorkspace?.companyLogoUrl);
-  if (builtinLogoUrl) {
+  const respondWithLogoUrl = async (logoUrl: string): Promise<Response> => {
     const logoFetchUrl = (() => {
       try {
-        const parsed = new URL(builtinLogoUrl);
+        const parsed = new URL(logoUrl);
         if (parsed.pathname === WORKSPACE_BRANDING_LOGO_PATH) {
           return null;
         }
@@ -6466,9 +6521,9 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
           return `${getAppBaseUrl(env).replace(/\/$/, '')}${parsed.pathname}${parsed.search}`;
         }
       } catch {
-        return `${getAppBaseUrl(env).replace(/\/$/, '')}/${builtinLogoUrl.replace(/^\/+/, '')}`;
+        return `${getAppBaseUrl(env).replace(/\/$/, '')}/${logoUrl.replace(/^\/+/, '')}`;
       }
-      return builtinLogoUrl;
+      return logoUrl;
     })();
     try {
       if (!logoFetchUrl) {
@@ -6497,11 +6552,36 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
     } catch (error) {
       console.warn('[RemoteChatProxy] Failed to fetch builtin workspace logo asset', {
         workspaceId,
-        builtinLogoUrl,
+        logoUrl,
         logoFetchUrl,
         error,
       });
     }
+    return respondWithDefaultLogo();
+  };
+
+  if (!workspaceId) {
+    const vanityCompany = resolveBuiltinCompanyBySubdomain(vanitySubdomain);
+    const vanityLogoUrl = normalizeCompanyAssetLogoUrl(vanityCompany?.companyLogoUrl);
+    return vanityLogoUrl ? respondWithLogoUrl(vanityLogoUrl) : respondWithDefaultLogo();
+  }
+
+  const effectiveWorkspaceId = workspaceId;
+
+  const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
+    workspaceId: effectiveWorkspaceId,
+    vanitySubdomain,
+    requestOrigin: url.origin,
+  }).accessPatch;
+  const builtinCompany =
+    vanitySubdomain && vanitySubdomain !== 'app'
+      ? resolveBuiltinCompanyBySubdomain(vanitySubdomain)
+      : null;
+  const builtinLogoUrl =
+    trimOptionalString(builtinCompany?.companyLogoUrl) ??
+    trimOptionalString(builtinWorkspace?.companyLogoUrl);
+  if (builtinLogoUrl) {
+    return respondWithLogoUrl(builtinLogoUrl);
   }
 
   const effectiveDeviceId =
@@ -6893,15 +6973,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     resolvedWorkspaceIdFromHeader ||
     trimOptionalString(url.searchParams.get('workspaceId')) ||
     requestedWorkspaceIdFromPageEntry ||
-    resolveBuiltinWorkspaceIdByVanitySubdomain(vanitySubdomain) ||
     null;
   const hasScopedAccessContext = Boolean(requestedWorkspaceId);
+  const hasVanityPublicLoginHint = Boolean(buildVanityPublicLoginHintPayload(vanitySubdomain));
   if (isLocalDevRequestHost && url.pathname === `${REMOTE_API_PREFIX}/system/remote-user-access`) {
     const targetUrl = `${getLocalDevMainApiOrigin(env)}/system/remote-user-access${url.search}`;
     return fetch(new Request(targetUrl, c.req.raw));
   }
   const authenticatedUser = await resolveAuthenticatedUser(c);
-  if (!authenticatedUser && !hasScopedAccessContext) {
+  if (
+    !authenticatedUser &&
+    !hasScopedAccessContext &&
+    !(isPageEntryRequest && hasVanityPublicLoginHint)
+  ) {
     console.warn('[RemoteChatProxy] Authentication failed for request', {
       reason: 'resolveAuthenticatedUser returned null',
       hasSessionCookie: Boolean(
@@ -6934,6 +7018,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         agentId,
         deviceId: requestedDeviceId,
         workspaceId: requestedWorkspaceId,
+        vanitySubdomain,
         authenticatedUser,
         nonce,
         url,
@@ -8068,6 +8153,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 workerIdentity: {
                   email: normalizedEmail,
                   userId: null,
+                  deviceId: device.deviceId,
                   authMode: 'email',
                 },
               }
@@ -8128,6 +8214,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             {
               stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
               remoteSessionOverride: remoteSessionHeaderOverride,
+              workerIdentity: {
+                email: proxiedAuthenticatedUser?.email ?? null,
+                userId: authenticatedUser?.id ?? null,
+                deviceId: device.deviceId,
+                authMode: 'email',
+              },
             }
           );
           const response = await fetch(proxyRequest);
@@ -8348,7 +8440,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   const localDevRemoteProxyBaseUrl =
-    isLocalDevRequestHost && isRemoteRuntimeApiPath(url.pathname)
+    isLocalDevRequestHost &&
+    isRemoteRuntimeApiPath(url.pathname) &&
+    !hasScopedAccessContext &&
+    !requestedDeviceId
       ? getLocalDevRemoteAccessOrigin(env)
       : null;
   let agentBaseOrResponse: string | Response;
@@ -8429,9 +8524,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   };
   const agentBaseUrl = normalizeLoopbackBaseUrl(agentBaseOrResponse);
 
-  const forwardedPath = pageEntryMatch
+  let forwardedPath = pageEntryMatch
     ? REMOTE_ACCESS_PAGE_PREFIX
     : canonicalizeRemoteAccessPath(url.pathname || '/');
+  forwardedPath = normalizeScopedSessionAssetForwardPath(
+    forwardedPath,
+    agentId,
+    forwardedSearchParams
+  );
   infoLog('[RemoteChatProxy] Prepared upstream route', {
     method: c.req.raw.method.toUpperCase(),
     path: url.pathname,
@@ -8453,6 +8553,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         agentId,
         deviceId: requestedDeviceId,
         workspaceId: requestedWorkspaceId,
+        vanitySubdomain,
         authenticatedUser,
         nonce,
         url,
@@ -8906,6 +9007,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           {
             stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
             remoteSessionOverride: remoteSessionHeaderOverride,
+            workerIdentity: {
+              email: proxiedAuthenticatedUser?.email ?? null,
+              userId: authenticatedUser?.id ?? null,
+              deviceId: requestedDeviceId,
+              authMode: 'email',
+            },
           }
         );
 
@@ -8923,6 +9030,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 {
                   stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
                   remoteSessionOverride: remoteSessionHeaderOverride,
+                  workerIdentity: {
+                    email: proxiedAuthenticatedUser?.email ?? null,
+                    userId: authenticatedUser?.id ?? null,
+                    deviceId: requestedDeviceId,
+                    authMode: 'email',
+                  },
                 }
               )
             : await buildRequest();

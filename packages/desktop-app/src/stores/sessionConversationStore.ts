@@ -316,7 +316,12 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       // Preserve queued messages and optimistic user messages not yet in server payload.
       const preservedMessages = existingMessages.filter(message => {
         if (message.status === 'queued') {
-          return true;
+          if (message.clientMessageId && existingClientIds.has(message.clientMessageId)) {
+            return false;
+          }
+          const content = extractMessageText(message).trim();
+          const signature = `${message.role}:${content}`;
+          return !existingSignatures.has(signature);
         }
         if (shouldPreserveVoiceAssistant(message)) {
           return true;

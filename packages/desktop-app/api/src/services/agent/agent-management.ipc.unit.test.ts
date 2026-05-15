@@ -62,8 +62,8 @@ const { InMemoryStorageManager } =
 const { createDesktopAppTestHarness } =
   require('../../testing/ipc-test-harness') as typeof import('../../testing/ipc-test-harness');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const managedPointerService =
-  require('../package/managed-aglit-pointer-service') as typeof import('../package/managed-aglit-pointer-service');
+const workspaceService =
+  require('../workspace/workspace-service') as typeof import('../workspace/workspace-service');
 jest.setTimeout(20000);
 
 describe('Desktop IPC Harness - Agent Management', () => {
@@ -241,7 +241,7 @@ describe('Desktop IPC Harness - Agent Management', () => {
     const toolId = harness.manifest.toolIds[0] as ToolId;
 
     const snapshotSpy = jest
-      .spyOn(managedPointerService, 'getManagedResourcesSnapshot')
+      .spyOn(workspaceService, 'getManagedResourcesSnapshot')
       .mockResolvedValue({
         generatedAt: new Date().toISOString(),
         references: [],

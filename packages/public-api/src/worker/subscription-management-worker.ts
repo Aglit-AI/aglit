@@ -272,7 +272,7 @@ const requireAuth = async (c: any, next: any) => {
 
   const accessToken = authHeader.substring(7); // Remove "Bearer "
   const authService = c.get('authService');
-  const googleUserInfo = await authService.verifyGoogleToken(accessToken);
+  const googleUserInfo = await authService.verifyGoogleApiAccessToken(accessToken);
 
   if (!googleUserInfo) {
     return c.json(
@@ -342,7 +342,7 @@ app.post('/checkout', async c => {
     let user: Awaited<ReturnType<typeof userService.getUserByEmail>> = null;
     if (googleAccessToken) {
       // Verify the access token and get user info
-      const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+      const googleUserInfo = await authService.verifyGoogleApiAccessToken(googleAccessToken);
       if (!googleUserInfo) {
         await sendSubscriptionMetric(c.env, 'checkout.unauthorized', checkoutTags);
         return c.json(
@@ -396,7 +396,9 @@ app.post('/checkout', async c => {
     }
 
     if (user) {
-      console.log(`✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`);
+      console.log(
+        `✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`
+      );
     } else {
       console.log(`✅ [Subscription] Anonymous checkout request for plan: ${plan}`);
     }
@@ -522,7 +524,7 @@ app.post('/upgrade', async c => {
     }
 
     const authService = c.get('authService');
-    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+    const googleUserInfo = await authService.verifyGoogleApiAccessToken(googleAccessToken);
     if (!googleUserInfo) {
       return c.json(
         {
@@ -578,7 +580,7 @@ app.post('/cancel', async c => {
     }
 
     const authService = c.get('authService');
-    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+    const googleUserInfo = await authService.verifyGoogleApiAccessToken(googleAccessToken);
     if (!googleUserInfo) {
       return c.json(
         {

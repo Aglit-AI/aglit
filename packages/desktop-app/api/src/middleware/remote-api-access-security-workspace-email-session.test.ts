@@ -9,6 +9,37 @@ import { ReadableStream } from 'node:stream/web';
 const { __testOnly__ } = require('./remote-api-access-security-middleware');
 
 describe('remote-api-access-security-middleware workspace email session identity', () => {
+  it('extracts an explicit agentId from the request body metadata', () => {
+    expect(
+      __testOnly__.extractExplicitBodyAgentId({
+        body: {
+          _aglitEncrypted: true,
+          agentId: ' aglit-lucas-agent ',
+          ciphertext: '...',
+        },
+      })
+    ).toBe('aglit-lucas-agent');
+  });
+
+  it('extracts device and workspace ids from scoped remote browser routes', () => {
+    expect(
+      __testOnly__.extractScopedRemoteBrowserRouteIds(
+        '/devices/device_123/workspaces/workspace_456/chats/session_789?agentId=ignored'
+      )
+    ).toEqual({
+      deviceId: 'device_123',
+      workspaceId: 'workspace_456',
+    });
+  });
+
+  it('normalizes local workspace reference prefixes in scoped remote browser routes', () => {
+    expect(
+      __testOnly__.extractScopedRemoteBrowserRouteIds(
+        '/devices/device_123/workspaces/aglref_workspace_456/chats'
+      ).workspaceId
+    ).toBe('workspace_456');
+  });
+
   it('trusts the workspace session email when workspace scope matches and no duplicate header is provided', () => {
     expect(
       __testOnly__.getTrustedWorkspaceEmailSessionIdentity({

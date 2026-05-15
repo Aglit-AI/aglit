@@ -6,13 +6,15 @@ import { pathToFileURL } from 'url';
 import type { AgentConfig, AglitWidgetDefinition, Task, TaskStatus } from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveRemoteZipPackageRoots } from './remote-workspace-package-cache';
+import { resolveRemoteZipPackageRoots } from '../package/remote-workspace-package-cache';
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
+const AGLIT_REFERENCE_ID_PREFIX = 'aglref_';
 const DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const BUNDLED_PACKAGE_RESOURCES_DIR = 'workspaces';
 const SNAPSHOT_CACHE_TTL_MS = 60_000;
+const PACKAGE_MANIFEST_LOAD_CACHE_TTL_MS = 30_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -381,11 +383,17 @@ type FailedReferenceCacheEntry = {
   expiresAt: number;
 };
 
+type PackageManifestLoadCacheEntry = {
+  expiresAt: number;
+  result: Promise<{ manifest: PackageResourceManifest; source: SourceMode }>;
+};
+
 const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
 const failedReferenceCache = new WeakMap<
   FileStorageManager,
   Map<string, FailedReferenceCacheEntry>
 >();
+const packageManifestLoadCache = new Map<string, PackageManifestLoadCacheEntry>();
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
   'tasks',
@@ -522,6 +530,109 @@ function toStringArray(value: unknown): string[] {
     return [];
   }
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+}
+
+function getWorkspaceReferenceIdAliases(value: string | undefined | null): string[] {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return [];
+  }
+  const aliases = new Set<string>([trimmed]);
+  if (trimmed.startsWith(AGLIT_REFERENCE_ID_PREFIX)) {
+    const unprefixed = trimmed.slice(AGLIT_REFERENCE_ID_PREFIX.length).trim();
+    if (unprefixed) {
+      aliases.add(unprefixed);
+    }
+  } else {
+    aliases.add(`${AGLIT_REFERENCE_ID_PREFIX}${trimmed}`);
+  }
+  return Array.from(aliases);
+}
+
+function referenceIdMatches(requestedAliases: Set<string>, value: unknown): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return getWorkspaceReferenceIdAliases(value).some(alias => requestedAliases.has(alias));
+}
+
+function referenceIdsOverlap(left: string | undefined, right: string | undefined): boolean {
+  const leftAliases = new Set(getWorkspaceReferenceIdAliases(left));
+  if (leftAliases.size === 0) {
+    return false;
+  }
+  return referenceIdMatches(leftAliases, right);
+}
+
+function normalizeReferenceIdentityPart(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function buildWorkspaceReferenceIdentityKey(reference: PackageReferenceRecord): string | null {
+  const slug = normalizeReferenceIdentityPart(reference.slug);
+  if (!slug) {
+    return null;
+  }
+
+  return [
+    slug,
+    normalizeReferenceIdentityPart(reference.companyId),
+    normalizeReferenceIdentityPart(reference.organizationId),
+    normalizeReferenceIdentityPart(reference.teamId),
+  ].join('|');
+}
+
+function isCodeWorkspaceReference(reference: PackageReferenceRecord): boolean {
+  return reference.sourceType === 'local_path' || reference.sourceType === 'package';
+}
+
+function parseReferenceRecency(reference: PackageReferenceRecord): number {
+  return (
+    Date.parse(reference.lastModifiedAt || '') ||
+    Date.parse(reference.lastSyncedAt || '') ||
+    Date.parse(reference.lastCheckedAt || '') ||
+    0
+  );
+}
+
+function mergeStoredWorkspaceMetadataIntoCodeReference(
+  codeReference: PackageReferenceRecord,
+  storedReference: PackageReferenceRecord
+): PackageReferenceRecord {
+  return {
+    ...codeReference,
+    enabled: storedReference.enabled !== false,
+    updatePreference: storedReference.updatePreference ?? codeReference.updatePreference,
+    lastCheckedAt: storedReference.lastCheckedAt || codeReference.lastCheckedAt,
+    lastSyncedAt: storedReference.lastSyncedAt || codeReference.lastSyncedAt,
+    lastModifiedAt: storedReference.lastModifiedAt || codeReference.lastModifiedAt,
+    remoteAccessAllowedEmailPatterns: firstDefinedValue(
+      storedReference.remoteAccessAllowedEmailPatterns,
+      codeReference.remoteAccessAllowedEmailPatterns
+    ),
+    resourceSelection: firstDefinedValue(
+      storedReference.resourceSelection,
+      codeReference.resourceSelection
+    ),
+    primaryAssistantAgentId: firstNonEmptyString(
+      codeReference.primaryAssistantAgentId,
+      storedReference.primaryAssistantAgentId
+    ),
+    primaryAssistantName: firstNonEmptyString(
+      codeReference.primaryAssistantName,
+      storedReference.primaryAssistantName
+    ),
+    primaryAssistantShortDescription: firstNonEmptyString(
+      codeReference.primaryAssistantShortDescription,
+      storedReference.primaryAssistantShortDescription
+    ),
+    primaryAssistantExamplePhrases:
+      Array.isArray(codeReference.primaryAssistantExamplePhrases) &&
+      codeReference.primaryAssistantExamplePhrases.length > 0
+        ? codeReference.primaryAssistantExamplePhrases
+        : storedReference.primaryAssistantExamplePhrases,
+    websiteBranding: codeReference.websiteBranding ?? storedReference.websiteBranding,
+  };
 }
 
 function normalizePathForComparison(value: string): string {
@@ -1113,7 +1224,7 @@ async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]>
           ...(manifest.websiteBranding ? { websiteBranding: manifest.websiteBranding } : {}),
         });
       } catch (error) {
-        console.warn('[ManagedAglitPointer] Failed to load bundled package resource', {
+        console.warn('[WorkspaceService] Failed to load bundled package resource', {
           defaultsRoot,
           error: error instanceof Error ? error.message : error,
         });
@@ -1125,6 +1236,28 @@ async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]>
 }
 
 async function loadPackageManifest(
+  packageRoot: string,
+  defaultsRoot: string
+): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
+  const cacheKey = `${packageRoot}\0${defaultsRoot}`;
+  const now = Date.now();
+  const cached = packageManifestLoadCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
+  }
+
+  const result = loadPackageManifestUncached(packageRoot, defaultsRoot).catch(error => {
+    packageManifestLoadCache.delete(cacheKey);
+    throw error;
+  });
+  packageManifestLoadCache.set(cacheKey, {
+    result,
+    expiresAt: now + PACKAGE_MANIFEST_LOAD_CACHE_TTL_MS,
+  });
+  return result;
+}
+
+async function loadPackageManifestUncached(
   packageRoot: string,
   defaultsRoot: string
 ): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
@@ -1369,7 +1502,7 @@ async function loadPackageContextFromReference(
         accessToken: session.accessToken,
       });
     } catch (error) {
-      console.warn('[ManagedAglitPointer] Failed to resolve remote zip package roots', {
+      console.warn('[WorkspaceService] Failed to resolve remote zip package roots', {
         workspaceId: reference.id,
         sourceType: reference.sourceType,
         sourceReference:
@@ -1762,43 +1895,62 @@ export async function listPackageReferences(
   );
 
   const storedRecords = records.filter((record): record is PackageReferenceRecord => !!record);
-  const disabledStoredIds = new Set(
-    storedRecords
-      .filter(record => record.enabled === false)
-      .map(record => record.id)
-      .filter(Boolean)
-  );
-  const enabledStoredById = new Map<string, PackageReferenceRecord>();
-  for (const record of storedRecords) {
-    if (record.enabled === false || !record.id) {
-      continue;
-    }
-    enabledStoredById.set(record.id, record);
-  }
-
   const bundledReferences = await listBundledPackageReferences();
+  const bundledByIdentity = new Map<string, PackageReferenceRecord>();
   for (const bundled of bundledReferences) {
-    if (!bundled.id || disabledStoredIds.has(bundled.id)) {
-      continue;
+    const identityKey = buildWorkspaceReferenceIdentityKey(bundled);
+    if (identityKey) {
+      bundledByIdentity.set(identityKey, bundled);
     }
-    const stored = enabledStoredById.get(bundled.id);
-    enabledStoredById.set(
-      bundled.id,
-      stored
-        ? {
-            ...bundled,
-            ...stored,
-            sourcePath: stored.sourcePath || bundled.sourcePath,
-            packageRoot: stored.packageRoot || bundled.packageRoot,
-            defaultsRoot: stored.defaultsRoot || bundled.defaultsRoot,
-          }
-        : bundled
-    );
   }
 
-  return Array.from(enabledStoredById.values()).sort(
-    (a, b) =>
-      Date.parse(b.lastCheckedAt || b.lastSyncedAt) - Date.parse(a.lastCheckedAt || a.lastSyncedAt)
+  const disabledStoredRecords = storedRecords.filter(record => record.enabled === false);
+  const isDisabledByStoredRecord = (reference: PackageReferenceRecord): boolean => {
+    const identityKey = buildWorkspaceReferenceIdentityKey(reference);
+    return disabledStoredRecords.some(disabled => {
+      if (referenceIdsOverlap(disabled.id, reference.id)) {
+        return true;
+      }
+      return Boolean(identityKey && identityKey === buildWorkspaceReferenceIdentityKey(disabled));
+    });
+  };
+
+  const mergedById = new Map<string, PackageReferenceRecord>();
+  const mergedCodeIds = new Set<string>();
+
+  for (const stored of storedRecords) {
+    if (stored.enabled === false || !stored.id) {
+      continue;
+    }
+
+    const identityKey = buildWorkspaceReferenceIdentityKey(stored);
+    const bundled =
+      bundledReferences.find(candidate => referenceIdsOverlap(stored.id, candidate.id)) ||
+      (identityKey ? bundledByIdentity.get(identityKey) : undefined);
+
+    if (bundled) {
+      if (isDisabledByStoredRecord(bundled)) {
+        continue;
+      }
+      const existing = mergedById.get(bundled.id);
+      const base = existing && isCodeWorkspaceReference(existing) ? existing : bundled;
+      mergedById.set(bundled.id, mergeStoredWorkspaceMetadataIntoCodeReference(base, stored));
+      mergedCodeIds.add(bundled.id);
+      continue;
+    }
+
+    mergedById.set(stored.id, stored);
+  }
+
+  for (const bundled of bundledReferences) {
+    if (!bundled.id || mergedCodeIds.has(bundled.id) || isDisabledByStoredRecord(bundled)) {
+      continue;
+    }
+    mergedById.set(bundled.id, bundled);
+  }
+
+  return Array.from(mergedById.values()).sort(
+    (a, b) => parseReferenceRecency(b) - parseReferenceRecency(a)
   );
 }
 
@@ -1813,6 +1965,7 @@ async function resolveEffectiveWorkspaceReference(
   if (!trimmedWorkspaceId) {
     return null;
   }
+  const requestedAliases = new Set(getWorkspaceReferenceIdAliases(trimmedWorkspaceId));
 
   const references = await listPackageReferences(storageManager);
   for (const reference of references) {
@@ -1821,7 +1974,10 @@ async function resolveEffectiveWorkspaceReference(
       continue;
     }
     const effectiveReference = buildEffectiveReference(reference, context);
-    if (effectiveReference.id !== trimmedWorkspaceId && reference.id !== trimmedWorkspaceId) {
+    if (
+      !referenceIdMatches(requestedAliases, effectiveReference.id) &&
+      !referenceIdMatches(requestedAliases, reference.id)
+    ) {
       continue;
     }
     return {
@@ -1841,13 +1997,23 @@ export async function resolveManagedWorkspacePrimaryAgentId(
   if (!trimmedWorkspaceId) {
     return null;
   }
+  const requestedAliases = getWorkspaceReferenceIdAliases(trimmedWorkspaceId);
 
-  const record = await storageManager.get<{
+  let record: {
     enabled?: unknown;
     primaryAssistantAgentId?: unknown;
     defaultsRoot?: unknown;
     sourcePath?: unknown;
-  }>(PACKAGE_TRACKING_DATABASE, `${REFERENCE_KEY_PREFIX}${trimmedWorkspaceId}`);
+  } | null = null;
+  for (const candidateId of requestedAliases) {
+    record = await storageManager.get<typeof record>(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${candidateId}`
+    );
+    if (record) {
+      break;
+    }
+  }
   if (record && record.enabled === false) {
     return null;
   }
@@ -1873,7 +2039,10 @@ export async function resolveManagedWorkspacePrimaryAgentId(
     const workspaceAgents = snapshot.agents.filter(
       entry => entry.source.workspaceId === effectiveWorkspaceId
     );
-    const snapshotReference = snapshot.references.find(entry => entry.id === effectiveWorkspaceId);
+    const workspaceAliases = new Set(getWorkspaceReferenceIdAliases(effectiveWorkspaceId));
+    const snapshotReference = snapshot.references.find(entry =>
+      referenceIdMatches(workspaceAliases, entry.id)
+    );
     const snapshotPrimaryAssistantAgentId =
       typeof snapshotReference?.primaryAssistantAgentId === 'string' &&
       snapshotReference.primaryAssistantAgentId.trim().length > 0
@@ -2220,6 +2389,7 @@ export async function getManagedResourcesSnapshot(
 
 export function invalidateManagedResourcesSnapshotCache(storageManager: FileStorageManager): void {
   snapshotCache.delete(storageManager);
+  packageManifestLoadCache.clear();
 }
 
 export async function isManagedAgentId(

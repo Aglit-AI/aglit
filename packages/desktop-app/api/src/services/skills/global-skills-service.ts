@@ -4,10 +4,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 
 import { PathManager } from '../../utils/path-manager';
-import {
-  getManagedResourcesSnapshot,
-  isManagedSkillId,
-} from '../package/managed-aglit-pointer-service';
+import { getManagedResourcesSnapshot, isManagedSkillId } from '../workspace/workspace-service';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { SEED_SKILL_PRESETS } from './seed-skill-presets';

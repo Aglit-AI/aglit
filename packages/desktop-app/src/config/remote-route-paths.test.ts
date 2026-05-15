@@ -14,12 +14,12 @@ describe('remote route paths', () => {
   });
 
   it('extracts device params from generated device routes only', () => {
-    expect(extractRemoteDeviceRouteParams('/devices/device_123/computer')).toEqual({
+    expect(extractRemoteDeviceRouteParams('/devices/device_123/desktop')).toEqual({
       deviceId: 'device_123',
       workspaceId: null,
     });
     expect(
-      extractRemoteDeviceRouteParams('/devices/device_123/workspaces/workspace_456/computer')
+      extractRemoteDeviceRouteParams('/devices/device_123/workspaces/workspace_456/desktop')
     ).toEqual({
       deviceId: 'device_123',
       workspaceId: 'workspace_456',
@@ -36,7 +36,7 @@ describe('remote route paths', () => {
       '/devices/device_123'
     );
     expect(buildRemoteBrowserRoutePath('deviceComputer', { deviceId: 'device_123' })).toBe(
-      '/devices/device_123/computer'
+      '/devices/device_123/desktop'
     );
     expect(buildRemoteBrowserRoutePath('deviceTerminal', { deviceId: 'device_123' })).toBe(
       '/devices/device_123/terminal'
@@ -46,7 +46,7 @@ describe('remote route paths', () => {
         deviceId: 'device_123',
         workspaceId: 'workspace_456',
       })
-    ).toBe('/devices/device_123/workspaces/workspace_456/computer');
+    ).toBe('/devices/device_123/workspaces/workspace_456/desktop');
     expect(buildRemoteBrowserRoutePath('deviceChat', { deviceId: 'device_123' })).toBe(
       '/devices/device_123/chats'
     );
@@ -60,8 +60,8 @@ describe('remote route paths', () => {
 
   it('treats generated browser routes as canonical remote routes', () => {
     expect(matchRemoteRoute('/devices/device_123').matched).toBe(true);
-    expect(matchRemoteRoute('/devices/device_123/computer').matched).toBe(true);
-    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/computer')).toMatchObject({
+    expect(matchRemoteRoute('/devices/device_123/desktop').matched).toBe(true);
+    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/desktop')).toMatchObject({
       matched: true,
       routeId: 'deviceWorkspaceComputer',
       page: 'computer',

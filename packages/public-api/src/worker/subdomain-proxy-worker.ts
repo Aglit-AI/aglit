@@ -503,7 +503,7 @@ const forwardVanityRequestToPublicApi = async (params: {
   const forwardedPathname =
     params.url.pathname === '/'
       ? '/remote-access'
-      : isVanityRootAssetRequest
+      : isVanityRootAssetRequest && !params.url.pathname.startsWith('/remote-access/')
         ? `/remote-access${params.url.pathname}`
         : params.url.pathname;
   if (params.env.ENVIRONMENT === 'production' && params.env.PUBLIC_API) {

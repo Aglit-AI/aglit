@@ -46,9 +46,18 @@ export type RemoteDesktopDevice = {
   deviceName: string;
   enabled?: boolean;
   shared?: boolean;
+  registrationType?: 'personal' | 'shared' | 'managed';
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  tags?: string[];
   registeredAt?: string;
   lastUpdated?: string;
   lastSeen?: string;
+  platform?: 'mac' | 'win' | 'linux';
+  specs?: Record<string, unknown>;
 };
 
 export type PublicApiCompanyRole = {

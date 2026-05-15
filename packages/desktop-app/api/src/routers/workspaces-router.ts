@@ -17,7 +17,7 @@ import {
 import {
   getManagedResourcesSnapshot,
   invalidateManagedResourcesSnapshotCache,
-} from '../services/package/managed-aglit-pointer-service';
+} from '../services/workspace/workspace-service';
 import {
   createRemotePackageArtifactZip,
   resolveRemoteZipPackageRoots,

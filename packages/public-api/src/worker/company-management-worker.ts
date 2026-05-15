@@ -268,7 +268,8 @@ const buildCompanyStructure = (memberships: MembershipRecord[]): CompanyStructur
     companyEntry.memberships.push(summary);
 
     const organizationId =
-      membership.organizationId || (membership.scopeType === 'organization' ? membership.scopeId : '');
+      membership.organizationId ||
+      (membership.scopeType === 'organization' ? membership.scopeId : '');
     const teamId = membership.teamId || (membership.scopeType === 'team' ? membership.scopeId : '');
 
     if (organizationId) {
@@ -359,7 +360,9 @@ const buildCompanyStructure = (memberships: MembershipRecord[]): CompanyStructur
           teamId: teamEntry.teamId,
           ...(teamEntry.organizationId ? { organizationId: teamEntry.organizationId } : {}),
           roles: Array.from(teamEntry.roles).sort((a, b) => a.localeCompare(b)),
-          memberships: [...teamEntry.memberships].sort((a, b) => a.scopeId.localeCompare(b.scopeId)),
+          memberships: [...teamEntry.memberships].sort((a, b) =>
+            a.scopeId.localeCompare(b.scopeId)
+          ),
         }))
         .sort((a, b) => a.teamId.localeCompare(b.teamId)),
     }))
@@ -720,7 +723,7 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
     return;
   }
 
-  const googleUserInfo = await authService.verifyGoogleToken(accessToken);
+  const googleUserInfo = await authService.verifyGoogleApiAccessToken(accessToken);
   if (!googleUserInfo?.email) {
     return c.json({ success: false, error: 'Invalid or expired access token' }, 401);
   }

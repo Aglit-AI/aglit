@@ -14,10 +14,7 @@ import {
   FirstPartyToolId,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
-import {
-  getManagedResourcesSnapshot,
-  isManagedTaskId,
-} from '../package/managed-aglit-pointer-service';
+import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 
 // Type-safe tool IDs to catch renames at compile time

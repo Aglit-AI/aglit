@@ -659,7 +659,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/PublicApiRemoteDesktopDeviceListResponse"
     post:
       operationId: post_api_users_me_devices
       summary: POST /api/users/me/devices
@@ -677,6 +677,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+  /api/users/me/devices/{deviceId}:
+    delete:
+      operationId: delete_api_users_me_devices_deviceId
+      summary: DELETE /api/users/me/devices/{deviceId}
+      description: Delete one authenticated user-owned remote access device.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - remainingDevices
+                properties:
+                  success:
+                    type: boolean
+                  remainingDevices:
+                    type: number
   /api/users/me/push/devices:
     get:
       operationId: get_api_users_me_push_devices
@@ -1166,6 +1192,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+  /me/devices/{deviceId}:
+    delete:
+      operationId: delete_me_devices_by_device_id
+      summary: DELETE /me/devices/{deviceId}
+      description: Delete one authenticated user's personal remote access device.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          description: Device not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
   /me/logout:
     post:
       operationId: post_me_logout
@@ -1354,6 +1404,74 @@ components:
     GenericObject:
       type: object
       additionalProperties: true
+    PublicApiRemoteDesktopDevice:
+      type: object
+      required:
+        - deviceId
+        - deviceName
+      properties:
+        deviceId:
+          type: string
+        deviceName:
+          type: string
+        enabled:
+          type: boolean
+        shared:
+          type: boolean
+        registrationType:
+          type: string
+          enum:
+            - personal
+            - shared
+            - managed
+        scopeType:
+          type: string
+          enum:
+            - company
+            - organization
+            - team
+        scopeId:
+          type: string
+        companyId:
+          type: string
+        organizationId:
+          type: string
+        teamId:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        registeredAt:
+          type: string
+        lastUpdated:
+          type: string
+        lastSeen:
+          type: string
+        platform:
+          type: string
+          enum:
+            - mac
+            - win
+            - linux
+        specs:
+          type: object
+          additionalProperties: true
+    PublicApiRemoteDesktopDeviceListResponse:
+      type: object
+      required:
+        - success
+        - devices
+        - totalDevices
+      properties:
+        success:
+          type: boolean
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicApiRemoteDesktopDevice"
+        totalDevices:
+          type: number
     PublicApiToolExecutionRequest:
       type: object
       required:

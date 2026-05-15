@@ -761,29 +761,8 @@ export class RemoteAccessService extends EventEmitter {
           .getSetting<string>('remoteAccessDeviceName')
           .catch(() => undefined)
       : undefined;
-    const hasManagedDeviceNameOverride = typeof managedOverrides.deviceName === 'string';
-    let remoteAccessDeviceName =
+    const remoteAccessDeviceName =
       managedOverrides.deviceName ?? storedRemoteAccessDeviceName ?? undefined;
-    if (
-      !hasManagedDeviceNameOverride &&
-      typeof remoteAccessDeviceName === 'string' &&
-      /^(demo mac|demo windows)$/i.test(remoteAccessDeviceName.trim())
-    ) {
-      remoteAccessDeviceName = getDeviceName();
-      if (systemSettingsService) {
-        try {
-          await systemSettingsService.updateSettings({
-            remoteAccessDeviceName,
-          });
-        } catch (error) {
-          this.log(
-            `⚠️ [RemoteAccess] Failed to persist remoteAccessDeviceName: ${
-              error instanceof Error ? error.message : error
-            }`
-          );
-        }
-      }
-    }
     if (systemSettingsService) {
       remoteAccessDeviceId =
         remoteAccessDeviceId ||

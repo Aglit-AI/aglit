@@ -24,6 +24,16 @@ type ModelDemoAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
   deviceIds?: string[];
 };
 
+type ModelDeviceAllowlistRecord = {
+  deviceId: string;
+  platform?: string;
+  tags?: string[];
+  companies?: ModelCompanyAllowlistRecord['company'][];
+  demoAccounts?: string[];
+  emailPatterns?: string[];
+  enabled?: boolean;
+};
+
 type ModelsWorkerEnv = {
   MODEL_COMPANY_ALLOWLIST?: KVNamespace;
   MODEL_WORKER_BASE_URL?: string;
@@ -219,6 +229,28 @@ const resolveAllowlistRecord = async (
   }
 
   const normalizedEmail = user.email.trim().toLowerCase();
+  const modelProxyDeviceMatch = normalizedEmail.match(/^device-(.+)@devices\.aglit\.ai$/);
+  const modelProxyDeviceId = modelProxyDeviceMatch?.[1]?.trim();
+  if (modelProxyDeviceId) {
+    const deviceRecord = await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDeviceAllowlistRecord>(
+      `device:${modelProxyDeviceId}`,
+      { type: 'json' }
+    );
+    const firstCompany = Array.isArray(deviceRecord?.companies)
+      ? deviceRecord.companies.find(company => company?.id)
+      : null;
+    if (deviceRecord?.enabled !== false && firstCompany?.id) {
+      return {
+        user,
+        record: {
+          company: firstCompany,
+          tier: 'demo',
+        },
+      };
+    }
+    return proxyError(403, 'device_not_allowed', 'Device is not enabled for Aglit model proxy.');
+  }
+
   const demoAccountRecord =
     await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
       `demo-account:${normalizedEmail}`,

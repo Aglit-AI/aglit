@@ -326,7 +326,10 @@ export class CodexAdapter implements ProviderAdapter {
       AGLIT_CODEX_SERVICE_TIER:
         params.env?.AGLIT_CODEX_SERVICE_TIER ?? process.env.AGLIT_CODEX_SERVICE_TIER,
     });
-    const usePublicModelProxy = params.env?.AGLIT_USE_PUBLIC_MODEL_PROXY === '1';
+    const usePublicModelProxy =
+      params.env?.AGLIT_USE_PUBLIC_MODEL_PROXY === '1' &&
+      typeof params.env.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string' &&
+      params.env.AGLIT_PUBLIC_API_ACCESS_TOKEN.trim().length > 0;
     const publicModelProxyBaseUrl = (
       params.env?.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
     )

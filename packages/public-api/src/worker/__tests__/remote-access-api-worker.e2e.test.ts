@@ -43,7 +43,7 @@ const mockAuthService = {
   validateSession: jest.fn(async () => authState.session),
   validateCsrfToken: jest.fn(() => authState.csrfValid),
   storeSessionTokens: jest.fn(async () => undefined),
-  verifyGoogleToken: jest.fn(async (token: string) =>
+  verifyGoogleApiAccessToken: jest.fn(async (token: string) =>
     token
       ? {
           id: '123',
@@ -1535,7 +1535,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('leaves workspace chat list requests scoped by workspaceId and deviceId when the client omits agentId', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
     await env.USER_TUNNELS.put(
       'google_owner_3',
@@ -1676,7 +1676,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('leaves workspace tool execution requests scoped by workspaceId and deviceId when the client omits agentId', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
     await env.USER_TUNNELS.put(
       'google_owner_3',
@@ -1703,15 +1703,10 @@ describe('Remote chat proxy session sync security', () => {
         expect(url).toContain('workspaceId=workspace123');
         expect(url).not.toContain('agentId=');
         expect(await request.json()).toEqual({
-          jsonrpc: '2.0',
-          id: expect.any(String),
-          params: {
-            name: 'p1_task',
-            arguments: {
-              action: 'run',
-              taskId: 'wor23-demo-task',
-              x_aglit_ai_tool_reason: 'UI: Run task now',
-            },
+          toolName: 'p1_task',
+          args: {
+            action: 'run',
+            taskId: 'wor23-demo-task',
           },
         });
         return new Response(JSON.stringify({ sessionId: 'task-session-1' }), {
@@ -2292,7 +2287,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('proxies xAI workspace WebRTC requests upstream instead of force-failing them', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
     await env.USER_TUNNELS.put(
       'google_owner_3',
@@ -2443,7 +2438,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('does not rewrite workspace live-stream state requests to the VM internal asset router', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -3228,7 +3223,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/computer?forceComputer=1',
+      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/desktop?forceComputer=1',
       {
         method: 'GET',
       },
@@ -3263,7 +3258,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     );
   });
 
-  it('bootstraps enterprise vanity workspace hosts without requiring workspaceId in the URL', async () => {
+  it('bootstraps enterprise vanity hosts with only public login hint metadata', async () => {
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -3290,10 +3285,13 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const body = await response.text();
     expect(body).toContain('workspace-page');
     expect(body).not.toContain('5f8c08585cbc4ba986391f82d2c78a07');
-    expect(body).toContain('Meridian AI');
+    expect(body).toContain('*@meridian.ai');
+    expect(body).toContain(
+      '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fmeridian\\u002fcompany-logo.png'
+    );
   });
 
-  it('bootstraps anthropic vanity workspace hosts without requiring workspaceId in the URL', async () => {
+  it('bootstraps anthropic vanity hosts with only public login hint metadata', async () => {
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -3320,10 +3318,13 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const body = await response.text();
     expect(body).toContain('workspace-page');
     expect(body).not.toContain('18df716c703c4945ae6ba96fd38dae86');
-    expect(body).toContain('Anthropic');
+    expect(body).toContain('*@anthropic.com');
+    expect(body).toContain(
+      '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fanthropic\\u002fcompany-logo.ico'
+    );
   });
 
-  it('bootstraps the aglit vanity workspace host without requiring workspaceId in the URL', async () => {
+  it('bootstraps the aglit vanity host without deriving workspace or listing devices', async () => {
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -3337,11 +3338,16 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         ),
       },
     };
+    const listSpy = jest.spyOn(env.SCOPED_REMOTE_DEVICES, 'list');
 
     const response = await app.request(
-      'https://aglit.aglit.ai/remote-access?mode=chat',
+      'https://app.aglit.ai/remote-access?mode=chat',
       {
         method: 'GET',
+        headers: {
+          'x-aglit-proxy-target-host': 'aglit.aglit.ai',
+          'x-aglit-vanity-subdomain': 'aglit',
+        },
       },
       env as any
     );
@@ -3350,7 +3356,11 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const body = await response.text();
     expect(body).toContain('workspace-page');
     expect(body).not.toContain('5c380cb04542b8c3a1d56ae108cd7c7d');
-    expect(body).toContain('Aglit AI');
+    expect(body).toContain('*@aglit.ai');
+    expect(body).toContain(
+      '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002faglit\\u002fcompany-logo.png'
+    );
+    expect(listSpy).not.toHaveBeenCalled();
   });
 
   it('rewrites enterprise package-local branding assets to public branding URLs in vanity bootstrap', async () => {

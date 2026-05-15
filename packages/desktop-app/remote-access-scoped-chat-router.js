@@ -27,7 +27,7 @@ const _voicesubrouter = require('./voice-subrouter.js');
 const _mimicsubrouter = require('./mimic-subrouter.js');
 const _appscheme = require('../config/app-scheme.js');
 const _aglitreferenceapikeyservice = require('../services/package/aglit-reference-api-key-service.js');
-const _managedaglitpointerservice = require('../services/package/managed-aglit-pointer-service.js');
+const _workspaceservice = require('../services/workspace/workspace-service.js');
 const _publicapiclient = require('../utils/public-api-client.js');
 const _recentconversationsummary = require('../services/chat/recent-conversation-summary.js');
 const _chatorchestratorservice = require('../services/chat/chat-orchestrator-service.js');
@@ -1274,7 +1274,7 @@ function createRemoteAccessScopedChatRouters(options = {}) {
       return next();
     }
     const workspaceAgentId = await (0,
-    _managedaglitpointerservice.resolveManagedWorkspacePrimaryAgentId)(
+    _workspaceservice.resolveManagedWorkspacePrimaryAgentId)(
       getStorageManager(),
       expectedReferenceId
     );
@@ -3362,11 +3362,18 @@ function createRemoteAccessScopedChatRouters(options = {}) {
       const acceptHeader = typeof acceptHeaderRaw === 'string' ? acceptHeaderRaw : '';
       const wantsSse = acceptHeader.toLowerCase().includes('text/event-stream');
       try {
+        const modelProxyTokenHeader =
+          typeof req.headers['x-aglit-model-proxy-token'] === 'string'
+            ? req.headers['x-aglit-model-proxy-token']
+            : null;
         const response = await fetch(targetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
+            ...(modelProxyTokenHeader
+              ? { 'x-aglit-model-proxy-token': modelProxyTokenHeader }
+              : {}),
           },
           body: JSON.stringify(req.body ?? {}),
         });

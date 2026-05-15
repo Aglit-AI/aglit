@@ -187,6 +187,10 @@ export class PendingUserMessageService {
    * Returns null if no message is pending.
    */
   consumePending(sessionId: string): string | null {
+    return this.consumePendingEntry(sessionId)?.message ?? null;
+  }
+
+  consumePendingEntry(sessionId: string): PendingUserMessageEntry | null {
     if (!sessionId) {
       return null;
     }
@@ -207,7 +211,7 @@ export class PendingUserMessageService {
             message: summarizeMessage(entry.message),
           });
         }
-        return entry.message;
+        return entry;
       }
     }
     return null;

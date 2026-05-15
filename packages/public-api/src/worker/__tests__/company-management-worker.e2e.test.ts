@@ -10,7 +10,7 @@ const authState: {
 };
 
 const mockAuthService = {
-  verifyGoogleToken: jest.fn(async () => authState.bearerUser),
+  verifyGoogleApiAccessToken: jest.fn(async () => authState.bearerUser),
 };
 
 jest.mock('../../services/authorization-service', () => {

@@ -163,7 +163,7 @@ jest.mock('../../services/authorization-service', () => {
       async invalidateSession() {
         return true;
       },
-      async verifyGoogleToken() {
+      async verifyGoogleApiAccessToken() {
         return null;
       },
       async exchangeCodeForToken() {

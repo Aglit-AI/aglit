@@ -214,7 +214,20 @@ describe('TaskSchedulerService polling interval', () => {
 });
 
 describe('TaskSchedulerService chat task session routing', () => {
+  const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
+  const originalEmailTaskTriggersEnabled = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+
   afterEach(() => {
+    if (originalManagedDevice === undefined) {
+      delete process.env.AGLIT_MANAGED_DEVICE;
+    } else {
+      process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
+    }
+    if (originalEmailTaskTriggersEnabled === undefined) {
+      delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+    } else {
+      process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED = originalEmailTaskTriggersEnabled;
+    }
     jest.restoreAllMocks();
   });
 
@@ -1145,7 +1158,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     await Promise.resolve();
   });
 
-  it('seeds a startup baseline for the default email router instead of replaying stale messages', async () => {
+  it('ignores the deprecated default email router system task', async () => {
     const service = createService();
     const staleReceivedAt = new Date(Date.now() - 5 * 60_000).toISOString();
     service.taskService.listTasks.mockResolvedValue([
@@ -1178,10 +1191,33 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     await (service as any).processEmailTriggers(await service.taskService.listTasks());
 
-    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
-      'task-email-router',
-      'message-stale-1'
-    );
+    expect(service.emailRelayService.listInboundMessages).not.toHaveBeenCalled();
+    expect(service.taskService.markEmailMessageProcessed).not.toHaveBeenCalled();
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+  });
+
+  it('disables email trigger polling on managed devices unless explicitly enabled', async () => {
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-merdy',
+        name: 'Email Merdy',
+        status: 'active',
+        trigger: [{ type: 'email', mailbox: 'merdy@aglit.ai' }],
+      } as any,
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-disabled',
+      sessionId: 'session-email-disabled',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect(service.emailRelayService.listInboundMessages).not.toHaveBeenCalled();
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 

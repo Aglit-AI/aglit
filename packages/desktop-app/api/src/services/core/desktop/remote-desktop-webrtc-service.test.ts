@@ -7,6 +7,7 @@ import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service';
 
 describe('RemoteDesktopWebRtcService.createSession', () => {
   let service: RemoteDesktopWebRtcService;
+  const agentId = 'agent-1';
 
   beforeEach(() => {
     jest.useRealTimers();
@@ -21,11 +22,11 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
   });
 
   it('reuses a just-created session for the same chat stream target', () => {
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
-    const second = service.createSession(null, 'chat-1', 'display-1', {
+    const second = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -34,14 +35,14 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
   });
 
   it('reuses a just-created session when only presentation labels change', () => {
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'browser',
       appId: 'com.google.Chrome',
       appName: 'Google Chrome',
       windowId: 'window-1',
       windowTitle: 'Docs',
     });
-    const second = service.createSession(null, 'chat-1', 'display-1', {
+    const second = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'browser',
       appId: 'com.google.Chrome',
       appName: 'Chrome',
@@ -53,11 +54,11 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
   });
 
   it('creates a distinct session when the target changes', () => {
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
-    const second = service.createSession(null, 'chat-1', 'display-1', {
+    const second = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 2,
     });
@@ -70,7 +71,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     const now = new Date('2026-04-24T12:00:00.000Z');
     jest.setSystemTime(now);
 
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -78,7 +79,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
 
     jest.advanceTimersByTime(1_000);
 
-    const reused = service.createSession(null, 'chat-1', 'display-1', {
+    const reused = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -98,7 +99,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     const now = new Date('2026-04-24T12:00:00.000Z');
     jest.setSystemTime(now);
 
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -118,7 +119,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     const now = new Date('2026-04-24T12:00:00.000Z');
     jest.setSystemTime(now);
 
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -134,7 +135,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     const now = new Date('2026-04-24T12:00:00.000Z');
     jest.setSystemTime(now);
 
-    const first = service.createSession(null, 'chat-1', 'display-1', {
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -146,7 +147,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
   });
 
   it('emits host error events to the viewer event stream', () => {
-    const session = service.createSession(null, 'chat-1', 'display-1', {
+    const session = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -178,7 +179,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
       storageFilePath,
       processStartedAt: 1_000,
     });
-    const persisted = firstRuntime.createSession(null, 'chat-1', 'display-1', {
+    const persisted = firstRuntime.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
@@ -190,7 +191,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
 
     expect(secondRuntime.getSession(persisted.sessionId)).toBeNull();
 
-    const recreated = secondRuntime.createSession(null, 'chat-1', 'display-1', {
+    const recreated = secondRuntime.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });

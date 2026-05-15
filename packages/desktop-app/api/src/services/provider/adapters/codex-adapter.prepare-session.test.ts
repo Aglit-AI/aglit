@@ -193,6 +193,7 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: {
         AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
+        AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
         AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
       },
     });
@@ -205,6 +206,25 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
     expect(config).toContain('requires_openai_auth = false');
     expect(config).not.toContain('Bearer ');
+  });
+
+  it('does not configure the public model proxy without a token', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+      },
+    });
+
+    expect(config).not.toContain('model_provider = "aglit"');
+    expect(config).not.toContain('[model_providers.aglit]');
+    expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
   });
 
   it('uses canonical codex config keys for disabling native built-ins', () => {

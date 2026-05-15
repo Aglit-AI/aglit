@@ -66,10 +66,7 @@ import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
-import {
-  getManagedResourcesSnapshot,
-  isManagedAgentId,
-} from '../package/managed-aglit-pointer-service';
+import { getManagedResourcesSnapshot, isManagedAgentId } from '../workspace/workspace-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
   PersistedStreamSnapshot,
@@ -6240,10 +6237,9 @@ try {
             typeof req.headers['x-aglit-user-token'] === 'string' &&
             req.headers['x-aglit-user-token'].trim().length > 0
               ? req.headers['x-aglit-user-token'].trim()
-              : typeof remoteUserAccessToken === 'string' &&
-                  remoteUserAccessToken.trim().length > 0
+              : typeof remoteUserAccessToken === 'string' && remoteUserAccessToken.trim().length > 0
                 ? remoteUserAccessToken.trim()
-              : undefined,
+                : undefined,
           provider: resolvedChatProvider,
           model: resolvedChatModel,
           visionProvider:
@@ -11377,6 +11373,7 @@ try {
     const http = await import('http');
 
     const requestBody = JSON.stringify({
+      agentId,
       provider,
       model,
       query: resumeMessage,
@@ -11389,7 +11386,7 @@ try {
         {
           hostname: 'localhost',
           port: parseInt(serverPort, 10),
-          path: `/chats/stream?agentId=${encodeURIComponent(agentId)}`,
+          path: `/chats/${encodeURIComponent(agentId)}/stream`,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

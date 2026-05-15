@@ -11,7 +11,6 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
-  getDesktopLocalApiBaseUrl,
   isRemoteAccessPagePath,
 } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
@@ -88,15 +87,6 @@ class ApiClient {
     credentials: 'include',
   });
   private hostSessionHydrationPromise: Promise<void> | null = null;
-  private shouldUseLocalDesktopApiForRemoteRuntime(): boolean {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    return (
-      (window as Window & { __AGLIT_LOCAL_DESKTOP_DIRECT__?: boolean })
-        .__AGLIT_LOCAL_DESKTOP_DIRECT__ === true
-    );
-  }
 
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
@@ -108,23 +98,6 @@ class ApiClient {
       return false;
     }
 
-    const extractAgentIdFromPath = (candidatePath?: string): string | null => {
-      if (!candidatePath || typeof candidatePath !== 'string') {
-        return null;
-      }
-      try {
-        const parsed = new URL(candidatePath, 'http://localhost');
-        const value = parsed.searchParams.get('agentId');
-        if (!value) {
-          return null;
-        }
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      } catch {
-        return null;
-      }
-    };
-    const scopedAgentId = extractAgentIdFromPath(requestPath);
     const extractWorkspaceContextFromPath = (
       candidatePath?: string
     ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {
@@ -167,9 +140,6 @@ class ApiClient {
       }
       if (workspaceContext.deviceId) {
         searchParams.set('deviceId', workspaceContext.deviceId);
-      }
-      if (scopedAgentId && !workspaceContext.isScopedRemote) {
-        searchParams.set('agentId', scopedAgentId);
       }
       const search = searchParams.toString();
       return `/auth?${search}`;
@@ -328,9 +298,6 @@ class ApiClient {
   }
 
   private shouldAttachRemoteApiKey(resolvedPath: string): boolean {
-    if (this.shouldUseLocalDesktopApiForRemoteRuntime()) {
-      return false;
-    }
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
     const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId);
@@ -411,26 +378,13 @@ class ApiClient {
   }
 
   private getApiUrl(path: string): string {
-    if (this.shouldUseLocalDesktopApiForRemoteRuntime()) {
-      const baseUrl = getDesktopLocalApiBaseUrl().replace(/\/+$/, '');
-      const normalizedPath = this.normalizePathForElectronIpc(path);
-      const finalPath = normalizedPath.startsWith('/') ? normalizedPath : `/${normalizedPath}`;
-      return `${baseUrl}${finalPath}`;
-    }
     // Use the centralized getApiUrl which handles context detection via window globals
     // This properly handles: desktop (Electron), local dev (Vite), and remote contexts
     return getApiUrl(path);
   }
 
   private normalizePathForElectronIpc(path: string): string {
-    if (!this.shouldUseLocalDesktopApiForRemoteRuntime()) {
-      return path;
-    }
-    const normalized = path.startsWith('/') ? path : `/${path}`;
-    if (normalized.startsWith(REMOTE_API_PREFIX)) {
-      return normalized.slice(REMOTE_API_PREFIX.length) || '/';
-    }
-    return normalized;
+    return path;
   }
 
   /**
@@ -593,12 +547,11 @@ class ApiClient {
         }
       }
 
-      const useLocalDesktopRemote = this.shouldUseLocalDesktopApiForRemoteRuntime();
       const isWorkspaceRemotePath =
         typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
-      const isRemoteSessionMode =
-        useLocalDesktopRemote ||
-        Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime));
+      const isRemoteSessionMode = Boolean(
+        remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)
+      );
 
       if (typeof window !== 'undefined' && isRemoteSessionMode) {
         const remoteSessionToken = getRemoteSessionToken();
@@ -610,12 +563,10 @@ class ApiClient {
         ? resolvedPath
         : `/${resolvedPath}`;
       const isDeviceRemoteMode =
-        !useLocalDesktopRemote &&
         typeof window !== 'undefined' &&
         ((remoteRuntime?.enabled && Boolean(remoteRuntime.workspaceId) && isWorkspaceRemotePath) ||
           isWorkspaceRemotePath);
       const isRemoteChatMode =
-        !useLocalDesktopRemote &&
         typeof window !== 'undefined' &&
         ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
           Boolean(remoteRuntime?.enabled && !remoteRuntime.workspaceId));

@@ -7,7 +7,7 @@ import type { FileStorageManager } from '../../../../core/file-storage-manager';
 import {
   listPackageReferences,
   type PackageReferenceRecord,
-} from '../../../../package/managed-aglit-pointer-service';
+} from '../../../../workspace/workspace-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_PACKAGE_SLUG = 'default-workspace';
@@ -56,8 +56,7 @@ const resolveDefaultWorkspaceIdFromReferences = (
   }
 
   const sorted = [...references].sort((left, right) => {
-    const scoreDelta =
-      scoreDefaultWorkspaceReference(right) - scoreDefaultWorkspaceReference(left);
+    const scoreDelta = scoreDefaultWorkspaceReference(right) - scoreDefaultWorkspaceReference(left);
     if (scoreDelta !== 0) {
       return scoreDelta;
     }
@@ -158,9 +157,7 @@ export const getTaskWorkspaceId = (
   return fallbackWorkspaceId;
 };
 
-export const getExplicitTaskWorkspaceId = (
-  task: Task | null | undefined
-): string | undefined => {
+export const getExplicitTaskWorkspaceId = (task: Task | null | undefined): string | undefined => {
   if (!task || typeof task !== 'object') {
     return undefined;
   }
@@ -246,7 +243,9 @@ export const getCustomToolWorkspaceId = (
   }
 
   const metadata =
-    toolRecord.metadata && typeof toolRecord.metadata === 'object' && !Array.isArray(toolRecord.metadata)
+    toolRecord.metadata &&
+    typeof toolRecord.metadata === 'object' &&
+    !Array.isArray(toolRecord.metadata)
       ? (toolRecord.metadata as Record<string, unknown>)
       : null;
   if (metadata) {

@@ -375,10 +375,7 @@ export function addRemoteDesktopWebRtcRoutes(
           return;
         }
         const chatSessionId = req.params?.sessionId;
-        const requestAgentId =
-          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-            ? req.query.agentId.trim()
-            : req.agentId;
+        const requestAgentId = toTrimmedString(req.body?.agentId);
         const streamId =
           deriveRequestedStreamId(req.body) ||
           (chatSessionId && requestAgentId
@@ -387,6 +384,9 @@ export function addRemoteDesktopWebRtcRoutes(
 
         if (!chatSessionId) {
           return res.status(400).json({ success: false, error: 'Session ID is required' });
+        }
+        if (!requestAgentId) {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
         }
         if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
           return;
@@ -472,10 +472,7 @@ export function addRemoteDesktopWebRtcRoutes(
           return;
         }
         const chatSessionId = req.params?.sessionId;
-        const requestAgentId =
-          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-            ? req.query.agentId.trim()
-            : req.agentId;
+        const requestAgentId = toTrimmedString(req.body?.agentId);
         if (!chatSessionId || !requestAgentId) {
           return res
             .status(400)
@@ -512,21 +509,30 @@ export function addRemoteDesktopWebRtcRoutes(
       }
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
+      const requestAgentId = toTrimmedString(req.body?.agentId);
       const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
       const from = req.body?.from === 'host' ? 'host' : 'viewer';
 
-      if (!chatSessionId || !webrtcSessionId || !sdp) {
-        return res
-          .status(400)
-          .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+      if (!chatSessionId || !webrtcSessionId || !requestAgentId || !sdp) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId, webrtcSessionId, agentId, and sdp are required',
+        });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
         return;
       }
 
       const webrtc = getRemoteDesktopWebRtcService();
+      const existingSession = webrtc.getSession(webrtcSessionId);
+      if (!existingSession || existingSession.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      if (existingSession.agentId !== requestAgentId) {
+        return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+      }
       const session = webrtc.setOffer(webrtcSessionId, from, sdp);
-      if (!session || session.chatSessionId !== chatSessionId) {
+      if (!session) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
       }
       return res.json({
@@ -546,21 +552,30 @@ export function addRemoteDesktopWebRtcRoutes(
       }
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
+      const requestAgentId = toTrimmedString(req.body?.agentId);
       const sdp = getSubmittedSdp(req).trim();
       const from = getSubmittedPeerRole(req, 'host');
 
-      if (!chatSessionId || !webrtcSessionId || !sdp) {
-        return res
-          .status(400)
-          .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+      if (!chatSessionId || !webrtcSessionId || !requestAgentId || !sdp) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId, webrtcSessionId, agentId, and sdp are required',
+        });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
         return;
       }
 
       const webrtc = getRemoteDesktopWebRtcService();
+      const existingSession = webrtc.getSession(webrtcSessionId);
+      if (!existingSession || existingSession.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      if (existingSession.agentId !== requestAgentId) {
+        return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+      }
       const session = webrtc.setAnswer(webrtcSessionId, from, sdp);
-      if (!session || session.chatSessionId !== chatSessionId) {
+      if (!session) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
       }
       return res.json({
@@ -580,13 +595,14 @@ export function addRemoteDesktopWebRtcRoutes(
       }
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
+      const requestAgentId = toTrimmedString(req.body?.agentId);
       const from = req.body?.from === 'host' ? 'host' : 'viewer';
       const candidate = req.body?.candidate;
 
-      if (!chatSessionId || !webrtcSessionId) {
+      if (!chatSessionId || !webrtcSessionId || !requestAgentId) {
         return res.status(400).json({
           success: false,
-          error: 'sessionId and webrtcSessionId are required',
+          error: 'sessionId, webrtcSessionId, and agentId are required',
         });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
@@ -605,8 +621,15 @@ export function addRemoteDesktopWebRtcRoutes(
       }
 
       const webrtc = getRemoteDesktopWebRtcService();
+      const existingSession = webrtc.getSession(webrtcSessionId);
+      if (!existingSession || existingSession.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      if (existingSession.agentId !== requestAgentId) {
+        return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+      }
       const session = webrtc.addIceCandidate(webrtcSessionId, from, candidate);
-      if (!session || session.chatSessionId !== chatSessionId) {
+      if (!session) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
       }
       return res.json({
@@ -623,11 +646,14 @@ export function addRemoteDesktopWebRtcRoutes(
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
+      const requestAgentId =
+        toTrimmedString(req.query?.agentId) ??
+        (typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '');
 
-      if (!chatSessionId || !webrtcSessionId) {
+      if (!chatSessionId || !webrtcSessionId || !requestAgentId) {
         return res
           .status(400)
-          .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+          .json({ success: false, error: 'sessionId, webrtcSessionId, and agentId are required' });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
         return;
@@ -637,6 +663,9 @@ export function addRemoteDesktopWebRtcRoutes(
       const session = webrtc.getSession(webrtcSessionId);
       if (!session || session.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      if (session.agentId !== requestAgentId) {
+        return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
       }
 
       return res.json({
@@ -659,13 +688,16 @@ export function addRemoteDesktopWebRtcRoutes(
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
+      const requestAgentId =
+        toTrimmedString(req.query?.agentId) ??
+        (typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '');
       const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
       const role = req.query?.role === 'host' ? 'host' : 'viewer';
 
-      if (!chatSessionId || !webrtcSessionId) {
+      if (!chatSessionId || !webrtcSessionId || !requestAgentId) {
         return res
           .status(400)
-          .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+          .json({ success: false, error: 'sessionId, webrtcSessionId, and agentId are required' });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
         return;
@@ -679,6 +711,9 @@ export function addRemoteDesktopWebRtcRoutes(
       );
       if (!result || result.session.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      if (result.session.agentId !== requestAgentId) {
+        return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
       }
       return res.json({
         success: true,
@@ -696,17 +731,27 @@ export function addRemoteDesktopWebRtcRoutes(
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
+      const requestAgentId =
+        toTrimmedString(req.query?.agentId) ??
+        (typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '');
 
-      if (!chatSessionId || !webrtcSessionId) {
+      if (!chatSessionId || !webrtcSessionId || !requestAgentId) {
         return res
           .status(400)
-          .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+          .json({ success: false, error: 'sessionId, webrtcSessionId, and agentId are required' });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
         return;
       }
 
       const webrtc = getRemoteDesktopWebRtcService();
+      const existingSession = webrtc.getSession(webrtcSessionId);
+      if (!existingSession || existingSession.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      if (existingSession.agentId !== requestAgentId) {
+        return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
+      }
       const session = webrtc.deleteSession(webrtcSessionId);
       if (!session || session.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });

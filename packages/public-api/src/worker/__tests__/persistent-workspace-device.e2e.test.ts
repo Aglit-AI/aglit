@@ -28,7 +28,7 @@ const mockAuthService = {
   extractSessionFromCookie: jest.fn(() => null),
   validateSession: jest.fn(async () => null),
   validateCsrfToken: jest.fn(() => true),
-  verifyGoogleToken: jest.fn(async () => authState.bearerUser),
+  verifyGoogleApiAccessToken: jest.fn(async () => authState.bearerUser),
   invalidateSession: jest.fn(async () => true),
 };
 
