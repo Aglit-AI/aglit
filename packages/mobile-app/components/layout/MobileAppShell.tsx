@@ -120,6 +120,8 @@ export function MobileAppShell(props: {
           ref={mainScrollViewRef}
           style={styles.mainScrollView}
           scrollEnabled={mainScrollEnabled}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={[
             styles.content,
             !hasSession ? styles.unauthenticatedContent : null,

@@ -28,6 +28,8 @@ import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceSc
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
+const MIN_DESKTOP_STREAM_VIEWPORT_WIDTH = 640;
+const MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT = 360;
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
 const MOBILE_DESKTOP_FULLSCREEN_CSS = `
 html,
@@ -126,6 +128,11 @@ export function RemoteDesktopPage() {
   const [hydratedStream, setHydratedStream] = useState<LiveStream | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_WIDTH : window.innerWidth,
+    height:
+      typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT : window.innerHeight,
+  }));
   const autoRecoveryAttemptedSessionRef = useRef<string | null>(null);
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
@@ -368,6 +375,29 @@ export function RemoteDesktopPage() {
   const usingPlaceholderStream = Boolean(!hasResolvedStreamState && optimisticStream);
   const activeStreamFrameCount = activeStream?.frames?.length ?? 0;
   const activeStreamHasFrames = activeStreamFrameCount > 0;
+  const desktopStreamViewportLargeEnough =
+    !isMobileEmbed ||
+    (viewportSize.width >= MIN_DESKTOP_STREAM_VIEWPORT_WIDTH &&
+      viewportSize.height >= MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updateViewportSize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    };
+    updateViewportSize();
+    window.addEventListener('resize', updateViewportSize);
+    window.addEventListener('orientationchange', updateViewportSize);
+    return () => {
+      window.removeEventListener('resize', updateViewportSize);
+      window.removeEventListener('orientationchange', updateViewportSize);
+    };
+  }, []);
 
   const hydrateDesktopStream = useCallback(
     async (targetSessionId: string, targetAgentId: string | null | undefined) => {
@@ -570,6 +600,9 @@ export function RemoteDesktopPage() {
     if (starting) {
       return;
     }
+    if (!desktopStreamViewportLargeEnough) {
+      return;
+    }
     const startKey =
       typeof window !== 'undefined' && window.location.pathname.trim().length > 0
         ? window.location.pathname.trim()
@@ -710,6 +743,7 @@ export function RemoteDesktopPage() {
     refreshAuthGate,
     hydrateDesktopStream,
     liveStreamStateAgentId,
+    desktopStreamViewportLargeEnough,
     mobileAuthReady,
     mobileBridgeReady,
     routeAgentId,
@@ -758,10 +792,11 @@ export function RemoteDesktopPage() {
     if (!effectiveAuthReady || effectiveRequiresTwoFactor) {
       return;
     }
-    if (!streamId && !starting && !error) {
+    if (desktopStreamViewportLargeEnough && !streamId && !starting && !error) {
       void startStream();
     }
   }, [
+    desktopStreamViewportLargeEnough,
     effectiveAuthReady,
     effectiveRequiresTwoFactor,
     error,
@@ -882,6 +917,17 @@ export function RemoteDesktopPage() {
       );
     }
 
+    if (!desktopStreamViewportLargeEnough) {
+      return (
+        <RemoteSurfaceStatusScreen
+          title="Desktop stream paused"
+          message="Expand the window or rotate your device before starting the desktop stream."
+          busy={false}
+          showBack={isMobileEmbed}
+        />
+      );
+    }
+
     if (!isMobileEmbed && effectiveRequiresTwoFactor) {
       return <RemoteTwoFactorPage onComplete={handleTwoFactorComplete} />;
     }
@@ -950,6 +996,7 @@ export function RemoteDesktopPage() {
   }, [
     activeStream,
     activeStreamHasFrames,
+    desktopStreamViewportLargeEnough,
     error,
     effectiveAuthError,
     effectiveAuthReady,

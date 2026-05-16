@@ -1,4 +1,4 @@
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
 export function MobileChatOverlay(props: any) {
@@ -38,32 +38,12 @@ export function MobileChatOverlay(props: any) {
     return null;
   }
 
-  const shouldMountChatWebView = appLifecycleState !== 'background';
+  void appLifecycleState;
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource;
   const overlayContentHeight = chatViewportHeight;
-  const nativeBackButton = isVisible ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Back to app"
-      hitSlop={12}
-      onPress={onCloseChatModal}
-      style={[
-        styles.remoteOverlayBackButton,
-        {
-          position: 'absolute',
-          top: Platform.OS === 'ios' ? 54 : 20,
-          left: 18,
-          zIndex: 50,
-        },
-      ]}
-    >
-      <Text style={{ color: '#f8fafc', fontSize: 28, fontWeight: '800' }}>‹</Text>
-    </Pressable>
-  ) : null;
-
   const overlay = (
     <View
       style={[
@@ -90,7 +70,7 @@ export function MobileChatOverlay(props: any) {
             : null,
         ]}
       >
-        {chatSource && shouldMountChatWebView ? (
+        {chatSource ? (
           <>
             <WebView
               key={`chat-webview-${webViewReloadKey}-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
@@ -206,7 +186,6 @@ export function MobileChatOverlay(props: any) {
         ) : shouldShowNativeChatLoading ? (
           renderChatLoadingScreen()
         ) : null}
-        {nativeBackButton}
       </View>
     </View>
   );

@@ -11,6 +11,7 @@ import {
   RECONNECT_BACKOFF_MS,
 } from '../config/mobileRuntimeConfig';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -91,6 +92,41 @@ export function useMobileChatWebViewBridge(props: any) {
     setChatsError,
     logAppEvent,
   } = runtime;
+
+  const markNativeChatSessionActive = (
+    sessionId: string | null,
+    agentId: string | null,
+    title?: string | null
+  ) => {
+    const normalizedSessionId =
+      typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
+    if (!normalizedSessionId) {
+      return;
+    }
+    const normalizedAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    const now = Date.now();
+    useMobileActiveSessionsStore.getState().setActiveSessions(previous => {
+      const next = new Map(previous);
+      const existing = next.get(normalizedSessionId);
+      next.set(normalizedSessionId, {
+        ...existing,
+        streamId: existing?.streamId ?? normalizedSessionId,
+        sessionId: normalizedSessionId,
+        agentId: normalizedAgentId ?? existing?.agentId ?? '',
+        startTime: existing?.startTime ?? now,
+        status: 'active',
+        lastActivity: now,
+        agentName: existing?.agentName ?? normalizedAgentId ?? 'Assistant',
+        title:
+          (typeof title === 'string' && title.trim().length > 0 ? title.trim() : null) ??
+          existing?.title ??
+          'Active chat',
+        hasPendingApproval: existing?.hasPendingApproval === true,
+      });
+      return next;
+    });
+  };
 
   const repairMountedWebViewBridge = useCallback(
     (reason: string): boolean => {
@@ -369,9 +405,36 @@ true;
         console.log('[chat] REMOTE_CHAT_READY received', {
           targetKey: renderedChatTargetKey,
           isRemoteSurface,
+          sessionId: parsed.sessionId ?? null,
+          agentId: parsed.agentId ?? null,
         });
         if (renderedChatTargetKey) {
           setLoadedChatTargetKey(renderedChatTargetKey);
+        }
+        if (!isRemoteSurface) {
+          const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+          const nextAgentId = normalizeAgentIdForMatch(
+            typeof parsed.agentId === 'string' ? parsed.agentId : null
+          );
+          if (nextSessionId) {
+            setActiveChat((previous: any) => {
+              if (!previous) {
+                return previous;
+              }
+              const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
+              if (nextAgentId && previousAgentId && nextAgentId !== previousAgentId) {
+                return previous;
+              }
+              if (previous.sessionId === nextSessionId) {
+                return previous;
+              }
+              return {
+                ...previous,
+                sessionId: nextSessionId,
+              };
+            });
+            markNativeChatSessionActive(nextSessionId, nextAgentId);
+          }
         }
         setChatReady(true);
         logAppEvent('chat_webview_ready');
@@ -436,6 +499,9 @@ true;
             sessionId: nextSessionId,
           };
         });
+        if (nextSessionId) {
+          markNativeChatSessionActive(nextSessionId, nextAgentId);
+        }
         return;
       }
 

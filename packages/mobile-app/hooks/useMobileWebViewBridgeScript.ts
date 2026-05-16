@@ -69,8 +69,18 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
+      var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
+      if (embeddedSnapshotAgentId) {
+        window.__AGLIT_EMBEDDED_AGENT_ID__ = embeddedSnapshotAgentId;
+        window.__AGLIT_EMBEDDED_CHAT_TARGET__ = {
+          agentId: embeddedSnapshotAgentId,
+          sessionId: embeddedSnapshotSessionId || null,
+          workspaceId: embeddedWorkspaceId || null,
+          mode: embeddedSnapshotChatMode,
+        };
+      }
       if (
         embeddedSnapshotAgentId &&
         embeddedSnapshotSessionId &&

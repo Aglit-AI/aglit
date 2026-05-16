@@ -609,6 +609,18 @@ const readInjectedAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  const embeddedTarget = (window as any).__AGLIT_EMBEDDED_CHAT_TARGET__;
+  const embeddedTargetAgentId =
+    embeddedTarget && typeof embeddedTarget === 'object' && !Array.isArray(embeddedTarget)
+      ? embeddedTarget.agentId
+      : null;
+  if (typeof embeddedTargetAgentId === 'string' && embeddedTargetAgentId.trim().length > 0) {
+    return embeddedTargetAgentId.trim();
+  }
+  const embeddedAgentId = (window as any).__AGLIT_EMBEDDED_AGENT_ID__;
+  if (typeof embeddedAgentId === 'string' && embeddedAgentId.trim().length > 0) {
+    return embeddedAgentId.trim();
+  }
   const metaElement =
     typeof document !== 'undefined'
       ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
@@ -1696,7 +1708,11 @@ export function RemoteChatPage() {
 
     if (!readyEventDispatchedRef.current && isReady) {
       readyEventDispatchedRef.current = true;
-      const payload = { type: 'REMOTE_CHAT_READY' };
+      const payload = {
+        type: 'REMOTE_CHAT_READY',
+        agentId,
+        sessionId: sessionIdParam ?? null,
+      };
       console.log('[RemoteChat] Dispatching REMOTE_CHAT_READY', {
         agentId,
         sessionId: sessionIdParam,
@@ -5038,7 +5054,7 @@ export function RemoteChatPage() {
         const effectiveId = (
           resolveRemoteConversationAgentId(
             window.location.pathname,
-            derivedPathId || remoteRouteAgentId || null,
+            derivedPathId || remoteRouteAgentId || agentId || readInjectedAgentId(),
             workspaceFallbackAgentId
           ) || ''
         ).trim();
@@ -5675,7 +5691,7 @@ export function RemoteChatPage() {
             allowAgentNavigation={false}
             headerVariant="publicChat"
             suppressHeaderBorder={isMobileEmbed}
-            onBack={undefined}
+            onBack={isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}
