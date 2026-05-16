@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -57,7 +57,6 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     webViewRetryTimeoutRef,
   } = props;
 
-  const shouldMountWebView = appLifecycleState !== 'background';
   const surfaceWebViewStyle = {
     flex: 1,
     width: '100%' as const,
@@ -85,6 +84,9 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
 
   const [cachedEntries, setCachedEntries] = useState<CachedRemoteSurfaceEntry[]>([]);
   const [readyByTargetKey, setReadyByTargetKey] = useState<Record<string, boolean>>({});
+  const [showLifecycleReconnectOverlay, setShowLifecycleReconnectOverlay] = useState(false);
+  const previousAppLifecycleStateRef = useRef(appLifecycleState);
+  const reconnectOverlayTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const getSourceFingerprint = (source: { uri: string; headers?: Record<string, string> }) => {
     const rawFingerprint = JSON.stringify({
@@ -127,9 +129,76 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     }
   }, [onSetRemoteSurfaceReady, readyByTargetKey, remoteSurfaceTargetKey]);
 
+  useEffect(() => {
+    const previousState = previousAppLifecycleStateRef.current;
+    previousAppLifecycleStateRef.current = appLifecycleState;
+
+    const returnedToActive =
+      appLifecycleState === 'active' && previousState && previousState !== 'active';
+    if (!activeRemoteSurface || !returnedToActive) {
+      return;
+    }
+
+    setShowLifecycleReconnectOverlay(true);
+    if (reconnectOverlayTimeoutRef.current) {
+      clearTimeout(reconnectOverlayTimeoutRef.current);
+    }
+    reconnectOverlayTimeoutRef.current = setTimeout(() => {
+      reconnectOverlayTimeoutRef.current = null;
+      setShowLifecycleReconnectOverlay(false);
+    }, 6000);
+  }, [activeRemoteSurface, appLifecycleState]);
+
+  useEffect(() => {
+    if (!activeRemoteSurface || !remoteSurfaceWebViewRef.current?.injectJavaScript) {
+      return;
+    }
+    const runtimeUpdateScript = `
+(function () {
+  try {
+    var mobileAppState = ${JSON.stringify(appLifecycleState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: 'remote-surface-app-state-change'
+          },
+        })
+      );
+    }
+  } catch (error) {
+    console.warn('aglit-mobile-remote-surface-app-state-sync-error', error);
+  }
+})();
+true;
+    `;
+    try {
+      remoteSurfaceWebViewRef.current.injectJavaScript(runtimeUpdateScript);
+    } catch {}
+  }, [activeRemoteSurface, appLifecycleState, remoteSurfaceWebViewRef]);
+
+  useEffect(() => {
+    return () => {
+      if (reconnectOverlayTimeoutRef.current) {
+        clearTimeout(reconnectOverlayTimeoutRef.current);
+        reconnectOverlayTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
   if (!activeRemoteSurface && cachedEntries.length === 0) {
     return null;
   }
+
+  const clearLifecycleReconnectOverlay = () => {
+    if (reconnectOverlayTimeoutRef.current) {
+      clearTimeout(reconnectOverlayTimeoutRef.current);
+      reconnectOverlayTimeoutRef.current = null;
+    }
+    setShowLifecycleReconnectOverlay(false);
+  };
 
   const markEntryReady = (targetKey: string | null) => {
     if (!targetKey) {
@@ -156,6 +225,9 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
       }
       if (parsed?.type === 'webViewDocumentState') {
         const text = typeof parsed.text === 'string' ? parsed.text : '';
+        if (isActiveEntry) {
+          clearLifecycleReconnectOverlay();
+        }
         if (entry.target.surface === 'terminal' && parsed.remoteTerminalDebug) {
           console.log('[remoteSurfaceTerminalDebug]', parsed.remoteTerminalDebug);
         }
@@ -230,6 +302,10 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
         height: isActiveComputerSurface ? windowHeight : chatViewportHeight,
       };
   const shouldShowNativeBackButton = shouldShowVisibleOverlay && !isActiveComputerSurface;
+  const shouldShowReconnectOverlay =
+    shouldShowVisibleOverlay &&
+    showLifecycleReconnectOverlay &&
+    (activeRemoteSurface?.surface === 'computer' || activeRemoteSurface?.surface === 'terminal');
   const overlayContainerStyle = shouldShowVisibleOverlay
     ? [
         styles.chatOverlay,
@@ -252,149 +328,147 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
   const overlay = (
     <View style={overlayContainerStyle} pointerEvents={shouldShowVisibleOverlay ? 'auto' : 'none'}>
       <View style={[styles.chatContent, remoteSurfaceContentStyle]}>
-        {shouldMountWebView
-          ? entriesToRender.map(entry => {
-              const isActiveEntry = entry.key === remoteSurfaceTargetKey;
-              const usesEmbeddedBackChrome = entry.target.surface === 'computer';
-              const isEntryReady =
-                Boolean(readyByTargetKey[entry.key]) || (isActiveEntry && remoteSurfaceReady);
-              return (
-                <WebView
-                  key={`remote-surface-webview-${webViewReloadKey}-${entry.key}-${entry.sourceFingerprint}`}
-                  ref={isActiveEntry ? remoteSurfaceWebViewRef : undefined}
-                  source={entry.source}
-                  startInLoadingState={false}
-                  containerStyle={{ backgroundColor: '#020617' }}
-                  style={[
-                    styles.chatWebView,
-                    surfaceWebViewStyle,
-                    {
-                      position: 'absolute',
-                      top: 0,
-                      right: 0,
-                      bottom: 0,
-                      left: 0,
-                      opacity: isActiveEntry && (isEntryReady || usesEmbeddedBackChrome) ? 1 : 0,
-                      zIndex: isActiveEntry ? 2 : 1,
-                    },
-                  ]}
-                  opaque={false}
-                  injectedJavaScriptBeforeContentLoaded={entry.bridgeScript}
-                  injectedJavaScript="true;"
-                  javaScriptEnabled
-                  domStorageEnabled
-                  allowsInlineMediaPlayback
-                  mediaPlaybackRequiresUserAction={false}
-                  mediaCapturePermissionGrantType="grant"
-                  sharedCookiesEnabled
-                  cacheEnabled
-                  scrollEnabled
-                  bounces={false}
-                  originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
-                  allowUniversalAccessFromFileURLs
-                  allowFileAccess
-                  allowFileAccessFromFileURLs
-                  mixedContentMode="always"
-                  setSupportMultipleWindows={false}
-                  overScrollMode="never"
-                  contentInsetAdjustmentBehavior="never"
-                  automaticallyAdjustContentInsets={false}
-                  showsHorizontalScrollIndicator={false}
-                  showsVerticalScrollIndicator={false}
-                  textZoom={100}
-                  pullToRefreshEnabled={false}
-                  allowsBackForwardNavigationGestures={false}
-                  onShouldStartLoadWithRequest={request => {
-                    const url = request?.url ?? '';
-                    if (!url) {
-                      return true;
-                    }
-                    const isTopFrame = request?.isTopFrame !== false;
-                    if (shouldInterceptWebBackNavigation(url)) {
-                      onCloseRemoteSurface();
-                      return false;
-                    }
-                    if (isTopFrame && /^https?:/i.test(url)) {
-                      const nextTarget = parseMobileRemoteSurfaceNavigationTarget(url);
-                      if (
-                        !nextTarget ||
-                        nextTarget.surface !== entry.target.surface ||
-                        nextTarget.deviceId !== entry.target.deviceId
-                      ) {
-                        console.warn(
-                          '[remote-surface] blocked top-frame navigation away from cached surface',
-                          {
-                            surface: entry.target.surface,
-                            deviceId: entry.target.deviceId,
-                            url,
-                          }
-                        );
-                        return false;
+        {entriesToRender.map(entry => {
+          const isActiveEntry = entry.key === remoteSurfaceTargetKey;
+          const usesEmbeddedBackChrome = entry.target.surface === 'computer';
+          const isEntryReady =
+            Boolean(readyByTargetKey[entry.key]) || (isActiveEntry && remoteSurfaceReady);
+          return (
+            <WebView
+              key={`remote-surface-webview-${webViewReloadKey}-${entry.key}-${entry.sourceFingerprint}`}
+              ref={isActiveEntry ? remoteSurfaceWebViewRef : undefined}
+              source={entry.source}
+              startInLoadingState={false}
+              containerStyle={{ backgroundColor: '#020617' }}
+              style={[
+                styles.chatWebView,
+                surfaceWebViewStyle,
+                {
+                  position: 'absolute',
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  left: 0,
+                  opacity: isActiveEntry && (isEntryReady || usesEmbeddedBackChrome) ? 1 : 0,
+                  zIndex: isActiveEntry ? 2 : 1,
+                },
+              ]}
+              opaque={false}
+              injectedJavaScriptBeforeContentLoaded={entry.bridgeScript}
+              injectedJavaScript="true;"
+              javaScriptEnabled
+              domStorageEnabled
+              allowsInlineMediaPlayback
+              mediaPlaybackRequiresUserAction={false}
+              mediaCapturePermissionGrantType="grant"
+              sharedCookiesEnabled
+              cacheEnabled
+              scrollEnabled
+              bounces={false}
+              originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
+              allowUniversalAccessFromFileURLs
+              allowFileAccess
+              allowFileAccessFromFileURLs
+              mixedContentMode="always"
+              setSupportMultipleWindows={false}
+              overScrollMode="never"
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+              textZoom={100}
+              pullToRefreshEnabled={false}
+              allowsBackForwardNavigationGestures={false}
+              onShouldStartLoadWithRequest={request => {
+                const url = request?.url ?? '';
+                if (!url) {
+                  return true;
+                }
+                const isTopFrame = request?.isTopFrame !== false;
+                if (shouldInterceptWebBackNavigation(url)) {
+                  onCloseRemoteSurface();
+                  return false;
+                }
+                if (isTopFrame && /^https?:/i.test(url)) {
+                  const nextTarget = parseMobileRemoteSurfaceNavigationTarget(url);
+                  if (
+                    !nextTarget ||
+                    nextTarget.surface !== entry.target.surface ||
+                    nextTarget.deviceId !== entry.target.deviceId
+                  ) {
+                    console.warn(
+                      '[remote-surface] blocked top-frame navigation away from cached surface',
+                      {
+                        surface: entry.target.surface,
+                        deviceId: entry.target.deviceId,
+                        url,
                       }
-                    }
-                    if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
-                      return false;
-                    }
-                    if (Platform.OS === 'android' && url.startsWith('intent://')) {
-                      return false;
-                    }
-                    return true;
-                  }}
-                  onMessage={event => handleRemoteSurfaceMessage(event, entry, isActiveEntry)}
-                  onError={syntheticEvent => {
-                    if (!isActiveEntry) {
-                      return;
-                    }
-                    const { nativeEvent } = syntheticEvent;
-                    console.error('Remote surface WebView error:', nativeEvent);
-                    onHandleTransientWebViewError(
-                      nativeEvent?.code ? Number(nativeEvent.code) : undefined
                     );
-                  }}
-                  onHttpError={syntheticEvent => {
-                    if (!isActiveEntry) {
-                      return;
-                    }
-                    const { nativeEvent } = syntheticEvent;
-                    console.error(
-                      'Remote surface WebView HTTP error:',
-                      nativeEvent.statusCode,
-                      nativeEvent.url
-                    );
-                    onHandleTransientWebViewError(nativeEvent.statusCode);
-                  }}
-                  onLoadProgress={syntheticEvent => {
-                    const { nativeEvent } = syntheticEvent;
-                    if (
-                      entry.target.surface !== 'computer' &&
-                      entry.target.surface !== 'terminal' &&
-                      nativeEvent.progress >= 0.85 &&
-                      nativeEvent.url &&
-                      !nativeEvent.url.startsWith('about:blank')
-                    ) {
-                      markEntryReady(entry.key);
-                    }
-                  }}
-                  onLoadEnd={syntheticEvent => {
-                    const { nativeEvent } = syntheticEvent;
-                    if (isActiveEntry && webViewRetryTimeoutRef.current) {
-                      clearTimeout(webViewRetryTimeoutRef.current);
-                      webViewRetryTimeoutRef.current = null;
-                    }
-                    if (
-                      entry.target.surface !== 'computer' &&
-                      entry.target.surface !== 'terminal' &&
-                      nativeEvent.loading === false &&
-                      typeof nativeEvent.url === 'string' &&
-                      nativeEvent.url.length > 0
-                    ) {
-                      markEntryReady(entry.key);
-                    }
-                  }}
-                />
-              );
-            })
-          : null}
+                    return false;
+                  }
+                }
+                if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
+                  return false;
+                }
+                if (Platform.OS === 'android' && url.startsWith('intent://')) {
+                  return false;
+                }
+                return true;
+              }}
+              onMessage={event => handleRemoteSurfaceMessage(event, entry, isActiveEntry)}
+              onError={syntheticEvent => {
+                if (!isActiveEntry) {
+                  return;
+                }
+                const { nativeEvent } = syntheticEvent;
+                console.error('Remote surface WebView error:', nativeEvent);
+                onHandleTransientWebViewError(
+                  nativeEvent?.code ? Number(nativeEvent.code) : undefined
+                );
+              }}
+              onHttpError={syntheticEvent => {
+                if (!isActiveEntry) {
+                  return;
+                }
+                const { nativeEvent } = syntheticEvent;
+                console.error(
+                  'Remote surface WebView HTTP error:',
+                  nativeEvent.statusCode,
+                  nativeEvent.url
+                );
+                onHandleTransientWebViewError(nativeEvent.statusCode);
+              }}
+              onLoadProgress={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                if (
+                  entry.target.surface !== 'computer' &&
+                  entry.target.surface !== 'terminal' &&
+                  nativeEvent.progress >= 0.85 &&
+                  nativeEvent.url &&
+                  !nativeEvent.url.startsWith('about:blank')
+                ) {
+                  markEntryReady(entry.key);
+                }
+              }}
+              onLoadEnd={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                if (isActiveEntry && webViewRetryTimeoutRef.current) {
+                  clearTimeout(webViewRetryTimeoutRef.current);
+                  webViewRetryTimeoutRef.current = null;
+                }
+                if (
+                  entry.target.surface !== 'computer' &&
+                  entry.target.surface !== 'terminal' &&
+                  nativeEvent.loading === false &&
+                  typeof nativeEvent.url === 'string' &&
+                  nativeEvent.url.length > 0
+                ) {
+                  markEntryReady(entry.key);
+                }
+              }}
+            />
+          );
+        })}
         {shouldShowVisibleOverlay &&
         !isActiveTargetReady &&
         activeRemoteSurface?.surface !== 'computer' ? (
@@ -410,6 +484,27 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
               backgroundColor: '#020617',
             }}
           />
+        ) : null}
+        {shouldShowReconnectOverlay ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: Platform.OS === 'ios' ? 18 : 14,
+              alignSelf: 'center',
+              zIndex: 45,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: 999,
+              backgroundColor: 'rgba(15, 23, 42, 0.82)',
+              borderWidth: 1,
+              borderColor: 'rgba(148, 163, 184, 0.28)',
+            }}
+          >
+            <Text style={{ color: '#f8fafc', fontSize: 13, fontWeight: '700' }}>
+              Reconnecting
+            </Text>
+          </View>
         ) : null}
         {shouldShowNativeBackButton ? (
           <Pressable
