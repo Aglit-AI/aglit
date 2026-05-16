@@ -17,6 +17,7 @@ import {
   createXPkceCodeVerifier,
 } from '../utils/xOauth';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { GOOGLE_LOGIN_WEB_CLIENT_ID } from '../config/mobileRuntimeConfig';
 
 const isLocalApiBaseUrl = (value: string): boolean => {
   try {
@@ -496,6 +497,7 @@ export function useMobileAuthSignIn(props: any) {
       const oauthRequest: Record<string, unknown> = {
         provider: 'google',
         authorizationCode,
+        oauthClientId: GOOGLE_LOGIN_WEB_CLIENT_ID,
       };
       const shouldIncludeRedirectUri = Platform.OS === 'web' || options?.includeWebRedirectUri;
       if (shouldIncludeRedirectUri) {

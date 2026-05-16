@@ -1991,6 +1991,7 @@ function AppContent(): React.JSX.Element {
     encryptionKeysRef,
     persistRemoteSessionMap,
     resolveAgentTarget,
+    tryReuseServerSessionForDevice,
     openTwoFactorDialogForDevice,
     queuePendingChatTargetAfterAuth: (target: ActiveChatTarget) => {
       pendingChatTargetRef.current = target;

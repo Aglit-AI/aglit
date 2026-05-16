@@ -439,6 +439,7 @@ export function useAuthSession(props: any) {
         refreshToken,
         provider: providerAtStart,
         userEmail: userEmailAtStart,
+        ...(providerAtStart === 'google' ? { oauthClientId: GOOGLE_LOGIN_WEB_CLIENT_ID } : {}),
       };
 
       const fetchPromise = mobilePublicApiClient.request('/users/refresh-token', refreshBody, {

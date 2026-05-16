@@ -67,6 +67,7 @@ export function useMobileChatOpeners(props: any) {
     encryptionKeysRef,
     persistRemoteSessionMap,
     resolveAgentTarget,
+    tryReuseServerSessionForDevice,
     openTwoFactorDialogForDevice,
     queuePendingChatTargetAfterAuth,
     logAppEvent,
@@ -87,6 +88,26 @@ export function useMobileChatOpeners(props: any) {
   const setShowApprovalDialog = useApprovalsDialogStateStore(state => state.setShowApprovalDialog);
   const setOpenApproval = useApprovalsDialogStateStore(state => state.setOpenApproval);
   const setDrawerInputState = useMobileChatHistoryStateStore(state => state.setDrawerInputState);
+
+  const shouldOpenTwoFactorForMissingSession = useCallback(
+    (result: { requiresTwoFactor?: boolean; reason?: string }) => {
+      return (
+        result.requiresTwoFactor === true ||
+        result.reason === 'unauthenticated' ||
+        result.reason === 'missing_session_fields' ||
+        result.reason === 'missing_remote_session'
+      );
+    },
+    []
+  );
+
+  const showRemoteSessionRecoveryError = useCallback(
+    (context: string, result: { reason?: string }) => {
+      console.warn(`[${context}] Unable to recover remote session before opening chat`, result);
+      Alert.alert('Unable to connect to desktop', t('mobileApp.errors.pleaseTryAgain'));
+    },
+    [t]
+  );
 
   const ensureRemoteSessionForDevice = useCallback(
     (deviceId: string | null) => {
@@ -140,17 +161,61 @@ export function useMobileChatOpeners(props: any) {
     ]
   );
 
+  const recoverRemoteSessionForDevice = useCallback(
+    async (deviceId: string | null) => {
+      if (ensureRemoteSessionForDevice(deviceId)) {
+        return { ok: true };
+      }
+
+      if (!deviceId || typeof tryReuseServerSessionForDevice !== 'function') {
+        return { ok: false, requiresTwoFactor: true, reason: 'missing_remote_session' };
+      }
+
+      const reuseResult = (await Promise.race([
+        tryReuseServerSessionForDevice(deviceId),
+        new Promise(resolve => {
+          setTimeout(
+            () =>
+              resolve({
+                ok: false,
+                requiresTwoFactor: false,
+                reason: 'reuse_timeout',
+              }),
+            2500
+          );
+        }),
+      ])) as { ok?: boolean; requiresTwoFactor?: boolean; reason?: string };
+
+      if (reuseResult?.ok || ensureRemoteSessionForDevice(deviceId)) {
+        return { ok: true };
+      }
+
+      return {
+        ok: false,
+        requiresTwoFactor: Boolean(reuseResult?.requiresTwoFactor),
+        reason: reuseResult?.reason ?? 'missing_remote_session',
+      };
+    },
+    [ensureRemoteSessionForDevice, tryReuseServerSessionForDevice]
+  );
+
   const openAgentChat = useCallback(
     async (agent: any, mode: any = 'chat') => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name);
       const resolvedAgent = resolveAgentTarget(agent.id, activeRemoteDeviceIdRef.current);
       const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
       const analyticsMode = mode === 'speak' || mode === 'voice' ? 'voice' : 'text';
-      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+      const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
+      if (!sessionReady.ok) {
         console.log(
-          '[openAgentChat] Missing session for device, requesting 2FA:',
-          resolvedAgent.deviceId
+          '[openAgentChat] Missing session for device after reuse probe:',
+          resolvedAgent.deviceId,
+          sessionReady.reason
         );
+        if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
+          showRemoteSessionRecoveryError('openAgentChat', sessionReady);
+          return;
+        }
         queuePendingChatTargetAfterAuth?.({
           agentId: resolvedAgent.agentId,
           title: agent.name,
@@ -160,7 +225,7 @@ export function useMobileChatOpeners(props: any) {
         logAppEvent('chat_create_blocked', {
           source: 'agent_card',
           chat_mode: analyticsMode,
-          reason: 'missing_remote_session',
+          reason: sessionReady.reason ?? 'missing_remote_session',
         });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
@@ -202,15 +267,17 @@ export function useMobileChatOpeners(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      ensureRemoteSessionForDevice,
       initializeChatSession,
       logAppEvent,
       openTwoFactorDialogForDevice,
       queuePendingChatTargetAfterAuth,
       queueActiveChat,
+      recoverRemoteSessionForDevice,
       resolveAgentTarget,
       resolveSelectedWorkspaceId,
       rootAgentId,
+      shouldOpenTwoFactorForMissingSession,
+      showRemoteSessionRecoveryError,
       t,
     ]
   );
@@ -227,11 +294,17 @@ export function useMobileChatOpeners(props: any) {
       );
       const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
       const analyticsMode = mode === 'voice' ? 'voice' : 'text';
-      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+      const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
+      if (!sessionReady.ok) {
         console.log(
-          '[openChatLandingAgent] Missing session for device, requesting 2FA:',
-          resolvedAgent.deviceId
+          '[openChatLandingAgent] Missing session for device after reuse probe:',
+          resolvedAgent.deviceId,
+          sessionReady.reason
         );
+        if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
+          showRemoteSessionRecoveryError('openChatLandingAgent', sessionReady);
+          return;
+        }
         queuePendingChatTargetAfterAuth?.({
           agentId: resolvedAgent.agentId,
           title: selectedChatLandingAgentName,
@@ -241,7 +314,7 @@ export function useMobileChatOpeners(props: any) {
         logAppEvent('chat_create_blocked', {
           source: 'chat_home',
           chat_mode: analyticsMode,
-          reason: 'missing_remote_session',
+          reason: sessionReady.reason ?? 'missing_remote_session',
         });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
@@ -285,18 +358,20 @@ export function useMobileChatOpeners(props: any) {
     [
       activeRemoteDeviceIdRef,
       chatLandingSubmitting,
-      ensureRemoteSessionForDevice,
       initializeChatSession,
       logAppEvent,
       openTwoFactorDialogForDevice,
       queuePendingChatTargetAfterAuth,
       queueActiveChat,
+      recoverRemoteSessionForDevice,
       resolveAgentTarget,
       resolveSelectedWorkspaceId,
       rootAgentId,
       selectedChatLandingAgentId,
       selectedChatLandingAgentName,
       setChatLandingSubmitting,
+      shouldOpenTwoFactorForMissingSession,
+      showRemoteSessionRecoveryError,
       t,
     ]
   );
@@ -325,11 +400,16 @@ export function useMobileChatOpeners(props: any) {
         activeRemoteDeviceIdRef.current
       );
       const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
-      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+      const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
+      if (!sessionReady.ok) {
+        if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
+          showRemoteSessionRecoveryError('handleSubmitChatLanding', sessionReady);
+          return;
+        }
         logAppEvent('chat_create_blocked', {
           source: 'chat_home',
           chat_mode: 'text',
-          reason: 'missing_remote_session',
+          reason: sessionReady.reason ?? 'missing_remote_session',
         });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
@@ -402,24 +482,26 @@ export function useMobileChatOpeners(props: any) {
       activeRemoteDeviceIdRef,
       chatLandingDraft,
       chatLandingSubmitting,
-      ensureRemoteSessionForDevice,
       executeChatTool,
       logAppEvent,
       openChatLandingAgent,
       openTwoFactorDialogForDevice,
       queueActiveChat,
+      recoverRemoteSessionForDevice,
       resolveAgentTarget,
       resolveSelectedWorkspaceId,
       selectedChatLandingAgentId,
       selectedChatLandingAgentName,
       setChatLandingDraft,
       setChatLandingSubmitting,
+      shouldOpenTwoFactorForMissingSession,
+      showRemoteSessionRecoveryError,
       t,
     ]
   );
 
   const openConversationChat = useCallback(
-    (conversation: any, source: 'chat_list' | 'search' | 'approval' = 'chat_list') => {
+    async (conversation: any, source: 'chat_list' | 'search' | 'approval' = 'chat_list') => {
       console.log('Opening conversation:', {
         agentId: conversation.agentId,
         sessionId: conversation.id,
@@ -429,7 +511,12 @@ export function useMobileChatOpeners(props: any) {
         conversation.agentId,
         activeRemoteDeviceIdRef.current
       );
-      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+      const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
+      if (!sessionReady.ok) {
+        if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
+          showRemoteSessionRecoveryError('openConversationChat', sessionReady);
+          return;
+        }
         queuePendingChatTargetAfterAuth?.({
           agentId: resolvedAgent.agentId,
           sessionId: conversation.id,
@@ -437,12 +524,13 @@ export function useMobileChatOpeners(props: any) {
           mode: 'chat',
         });
         console.log(
-          '[openConversationChat] Missing session for device, requesting 2FA:',
-          resolvedAgent.deviceId
+          '[openConversationChat] Missing session for device after reuse probe:',
+          resolvedAgent.deviceId,
+          sessionReady.reason
         );
         logAppEvent('chat_view_blocked', {
           source,
-          reason: 'missing_remote_session',
+          reason: sessionReady.reason ?? 'missing_remote_session',
         });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
@@ -461,12 +549,14 @@ export function useMobileChatOpeners(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      ensureRemoteSessionForDevice,
       logAppEvent,
       openTwoFactorDialogForDevice,
       queuePendingChatTargetAfterAuth,
       queueActiveChat,
+      recoverRemoteSessionForDevice,
       resolveAgentTarget,
+      shouldOpenTwoFactorForMissingSession,
+      showRemoteSessionRecoveryError,
     ]
   );
 
