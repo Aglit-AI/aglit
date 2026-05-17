@@ -45,6 +45,13 @@ SKIP_ARTIFACT_UPLOAD="${AGLIT_MANAGED_WINDOWS_SKIP_ARTIFACT_UPLOAD:-0}"
 RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 SSH_CONTROL_PATH="/tmp/aglit-iris-${RUN_ID}.sock"
 
+if ! [[ "$INSTALL_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]]; then
+  INSTALL_TIMEOUT_SECONDS=180
+fi
+if ! [[ "$POLL_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( POLL_INTERVAL_SECONDS < 1 )); then
+  POLL_INTERVAL_SECONDS=2
+fi
+
 to_scp_remote_path() {
   local windows_path="$1"
   if [[ "$windows_path" =~ ^([A-Za-z]):\\(.*)$ ]]; then
@@ -156,6 +163,75 @@ capture_ssh() {
   return "$status"
 }
 
+extract_remote_access_enabled() {
+  node -e '
+const fs = require("fs");
+const raw = fs.readFileSync(0, "utf8").trim();
+if (!raw) process.exit(0);
+const parse = value => {
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try { return JSON.parse(value); } catch {}
+  }
+  return value;
+};
+try {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end === -1 || end < start) process.exit(0);
+  const parsed = JSON.parse(raw.slice(start, end + 1));
+  const status = parse(parsed.remoteUserAccessStatus ?? parsed);
+  if (status?.status?.enabled === true || status?.enabled === true) process.stdout.write("1");
+} catch {}
+' 2>/dev/null
+}
+
+capture_guest_remote_user_access_status() {
+  local vm_name="$1"
+  local guest_user="$2"
+  local guest_password="$3"
+  local vm_q guest_user_q guest_password_q
+  vm_q="$(powershell_single_quote "$vm_name")"
+  guest_user_q="$(powershell_single_quote "$guest_user")"
+  guest_password_q="$(powershell_single_quote "$guest_password")"
+  capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { \$ProgressPreference = 'SilentlyContinue'; (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 10).Content }\""
+}
+
+sync_managed_guest_tunnel() {
+  local device_id="$1"
+  local device_name="$2"
+  local vm_name="$3"
+  local guest_user="$4"
+  local guest_password="$5"
+  local attempt=1
+  local max_attempts="${AGLIT_MANAGED_WINDOWS_TUNNEL_SYNC_ATTEMPTS:-12}"
+  local status_raw=""
+  local is_enabled=""
+
+  if ! [[ "$max_attempts" =~ ^[0-9]+$ ]] || (( max_attempts < 1 )); then
+    max_attempts=12
+  fi
+
+  while (( attempt <= max_attempts )); do
+    status_raw="$(capture_guest_remote_user_access_status "$vm_name" "$guest_user" "$guest_password" 2>/dev/null || true)"
+    is_enabled="$(printf '%s' "$status_raw" | extract_remote_access_enabled)"
+    if [[ "$is_enabled" == "1" ]]; then
+      break
+    fi
+    sleep 3
+    attempt=$((attempt + 1))
+  done
+
+  if [[ "$is_enabled" != "1" ]]; then
+    echo "Managed Windows guest did not report enabled Anywhere Access for ${device_id}" >&2
+    return 1
+  fi
+
+  echo "Refreshing managed device registration metadata for ${device_id}"
+  node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+    --device-id "$device_id" \
+    --device-name "$device_name"
+}
+
 windows_basename() {
   local windows_path="$1"
   local normalized="${windows_path//\\//}"
@@ -256,8 +332,11 @@ MANAGED_DEVICE_PRIVATE_KEY_BASE64="$(
 )"
 
 if [[ -z "$HOST_STAGING_PATH" ]]; then
+  source_app_leaf="$(basename "$SOURCE_APP")"
   if [[ "$UNPACKED_RUNTIME_ONLY" -eq 1 && -f "$SOURCE_APP" ]]; then
     HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-runtime-${RUN_ID}.tar"
+  elif [[ -f "$SOURCE_APP" && "$source_app_leaf" == *.tar* ]]; then
+    HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-resources-${RUN_ID}.tar.gz"
   elif [[ -d "$SOURCE_APP" ]]; then
     HOST_STAGING_PATH="__REMOTE_HOME__\\managed-fast-resources-${RUN_ID}"
   else
@@ -272,7 +351,20 @@ if [[ -z "$HOST_RUNNER_SCRIPT_PATH" ]]; then
   HOST_RUNNER_SCRIPT_PATH="__REMOTE_HOME__\\run-managed-windows-install-host.ps1"
 fi
 
-PASSWORD="${AGLIT_MANAGED_WINDOWS_PASSWORD:-${AGLIT_MANAGED_WINDOWS_HOST_PASSWORD:-${IRIS_PASSWORD:-$GUEST_PASSWORD}}}"
+PASSWORD_SOURCE="none"
+if [[ -n "${AGLIT_MANAGED_WINDOWS_PASSWORD:-}" ]]; then
+  PASSWORD="${AGLIT_MANAGED_WINDOWS_PASSWORD}"
+  PASSWORD_SOURCE="AGLIT_MANAGED_WINDOWS_PASSWORD"
+elif [[ -n "${AGLIT_MANAGED_WINDOWS_HOST_PASSWORD:-}" ]]; then
+  PASSWORD="${AGLIT_MANAGED_WINDOWS_HOST_PASSWORD}"
+  PASSWORD_SOURCE="AGLIT_MANAGED_WINDOWS_HOST_PASSWORD"
+elif [[ -n "${IRIS_PASSWORD:-}" ]]; then
+  PASSWORD="${IRIS_PASSWORD}"
+  PASSWORD_SOURCE="IRIS_PASSWORD"
+else
+  PASSWORD="$GUEST_PASSWORD"
+  PASSWORD_SOURCE="guest-password-fallback"
+fi
 SSH_ARGS=(
   -o StrictHostKeyChecking=no
   -o ConnectTimeout=8
@@ -292,9 +384,16 @@ if [[ -n "$PASSWORD" ]]; then
     echo "sshpass is required when AGLIT_MANAGED_WINDOWS_PASSWORD or IRIS_PASSWORD is set" >&2
     exit 1
   fi
+  echo "Windows deploy SSH target: ${SSH_HOST} (vm=${VM_NAME}, device=${MANAGED_DEVICE_ID:-unknown})"
+  echo "Windows deploy SSH auth: password via ${PASSWORD_SOURCE}"
+  if [[ "$PASSWORD_SOURCE" == "guest-password-fallback" ]]; then
+    echo "Windows deploy SSH note: using guest password fallback for host SSH; set AGLIT_MANAGED_WINDOWS_HOST_PASSWORD if the host password differs" >&2
+  fi
   SSH_CMD=(sshpass -p "$PASSWORD" ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}" "$SSH_HOST")
   SCP_CMD=(sshpass -p "$PASSWORD" scp -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}")
 else
+  echo "Windows deploy SSH target: ${SSH_HOST} (vm=${VM_NAME}, device=${MANAGED_DEVICE_ID:-unknown})"
+  echo "Windows deploy SSH auth: publickey"
   SSH_CMD=(ssh "${SSH_ARGS[@]}" "$SSH_HOST")
   SCP_CMD=(scp "${SSH_ARGS[@]}")
 fi
@@ -307,14 +406,21 @@ trap cleanup_ssh_control_socket EXIT
 REMOTE_HOME_WINDOWS="C:\\Users\\${HOST_USER}"
 REMOTE_HOME_WINDOWS="${REMOTE_HOME_WINDOWS//$'\r'/}"
 REMOTE_HOME_WINDOWS="${REMOTE_HOME_WINDOWS//$'\n'/}"
+remote_home_stderr="$(mktemp)"
 resolved_remote_home="$(
-  run_ssh "powershell -NoProfile -Command \"[Console]::Out.Write(\$env:USERPROFILE)\"" 2>/dev/null || true
+  run_ssh "powershell -NoProfile -Command \"[Console]::Out.Write(\$env:USERPROFILE)\"" 2>"$remote_home_stderr" || true
 )"
 resolved_remote_home="${resolved_remote_home//$'\r'/}"
 resolved_remote_home="${resolved_remote_home//$'\n'/}"
 if [[ -n "$resolved_remote_home" ]]; then
   REMOTE_HOME_WINDOWS="$resolved_remote_home"
+else
+  echo "Windows deploy SSH probe did not return USERPROFILE for ${SSH_HOST}" >&2
+  if [[ -s "$remote_home_stderr" ]]; then
+    sed 's/^/[ssh-probe] /' "$remote_home_stderr" >&2
+  fi
 fi
+rm -f "$remote_home_stderr"
 if [[ -z "$REMOTE_HOME_WINDOWS" ]]; then
   echo "Failed to resolve remote Windows home directory for ${SSH_HOST}" >&2
   exit 1
@@ -402,20 +508,18 @@ echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH
 run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
 
 echo "Starting managed Windows install in VM ${VM_NAME} via host ${SSH_HOST}"
-START_CMD="powershell -NoProfile -Command \"\$argList = @('-ExecutionPolicy','Bypass','-NoProfile','-File','${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}','-ConfigPath','${HOST_CONFIG_PATH//\\/\\\\}'); \$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList \$argList -WindowStyle Hidden -PassThru; Write-Output \$proc.Id\""
-if ! run_ssh "$START_CMD" >/dev/null; then
+RUN_CMD="powershell -NoProfile -Command \"\$argList = @('-ExecutionPolicy','Bypass','-NoProfile','-File','${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}','-ConfigPath','${HOST_CONFIG_PATH//\\/\\\\}'); \$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList \$argList -PassThru; while (-not \$proc.WaitForExit(10000)) { Write-Output ('[host-runner] still running pid=' + \$proc.Id) }; exit \$proc.ExitCode\""
+if ! "${SSH_CMD[@]}" "$RUN_CMD"; then
   echo "Managed Windows install failed on host ${SSH_HOST}" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
   exit 1
 fi
-INSTALL_EXIT_CODE="missing"
-while true; do
-  INSTALL_EXIT_CODE="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" | tr -d '\r\n[:space:]')"
-  if [[ "$INSTALL_EXIT_CODE" != "missing" ]]; then
-    break
-  fi
-  sleep "$POLL_INTERVAL_SECONDS"
-done
+INSTALL_EXIT_CODE="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" | tr -d '\r\n[:space:]')"
+if [[ "$INSTALL_EXIT_CODE" == "missing" ]]; then
+  echo "Managed Windows install finished without writing an exit marker" >&2
+  run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
+  exit 1
+fi
 if [[ "$INSTALL_EXIT_CODE" != "0" ]]; then
   echo "Managed Windows install failed with exit code ${INSTALL_EXIT_CODE:-unknown}" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
@@ -423,37 +527,12 @@ if [[ "$INSTALL_EXIT_CODE" != "0" ]]; then
 fi
 
 if [[ -n "$MANAGED_DEVICE_ID" ]]; then
-  INSTALL_STDOUT_RAW="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Raw }\"")"
-  TUNNEL_URL="$(
-    printf '%s' "$INSTALL_STDOUT_RAW" | node -e '
-const fs = require("fs");
-const raw = fs.readFileSync(0, "utf8");
-const start = raw.indexOf("{");
-const end = raw.lastIndexOf("}");
-if (start === -1 || end === -1 || end < start) {
-  process.exit(0);
-}
-try {
-  const parsed = JSON.parse(raw.slice(start, end + 1));
-  const statusRaw = parsed.remoteUserAccessStatus;
-  const status =
-    typeof statusRaw === "string" && statusRaw.trim().startsWith("{")
-      ? JSON.parse(statusRaw)
-      : statusRaw;
-  const tunnelUrl = status?.status?.tunnelUrl || status?.tunnelUrl || "";
-  if (typeof tunnelUrl === "string") {
-    process.stdout.write(tunnelUrl.trim());
-  }
-} catch {}
-' 2>/dev/null
-  )"
-  if [[ -n "$TUNNEL_URL" ]]; then
-    echo "Syncing managed device tunnel URL for ${MANAGED_DEVICE_ID}"
-    node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-      --device-id "$MANAGED_DEVICE_ID" \
-      --device-name "$MANAGED_DEVICE_NAME" \
-      --tunnel-url "$TUNNEL_URL"
-  fi
+  sync_managed_guest_tunnel \
+    "$MANAGED_DEVICE_ID" \
+    "$MANAGED_DEVICE_NAME" \
+    "$VM_NAME" \
+    "$GUEST_USER" \
+    "$GUEST_PASSWORD"
 fi
 
 echo "Managed Windows deploy finished via ${SSH_HOST}"

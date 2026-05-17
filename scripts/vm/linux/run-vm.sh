@@ -12,7 +12,15 @@ RAW_SSH_PORT="${SSH_PORT:-auto}"
 RAW_VNC_PORT="${VNC_PORT:-auto}"
 MEMORY_MB="${MEMORY_MB:-4096}"
 SMP="${SMP:-4}"
-QEMU_BIN="${QEMU_BIN:-qemu-system-x86_64}"
+QEMU_HIGHMEM="${QEMU_HIGHMEM:-off}"
+DEFAULT_QEMU_BIN="qemu-system-x86_64"
+if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+  DEFAULT_QEMU_BIN="qemu-system-aarch64"
+fi
+QEMU_BIN="${QEMU_BIN:-${DEFAULT_QEMU_BIN}}"
+LOCAL_DISPLAY="${LOCAL_DISPLAY:-0}"
+QEMU_NET_MODE="${QEMU_NET_MODE:-user}"
+QEMU_VMNET_INTERFACE="${QEMU_VMNET_INTERFACE:-}"
 
 ensure_binary() {
   local binary="$1"
@@ -30,6 +38,25 @@ ensure_binary() {
 }
 
 ensure_binary "${QEMU_BIN}" qemu
+
+find_aarch64_efi() {
+  local candidates=(
+    "${QEMU_EFI_PATH:-}"
+    "/opt/homebrew/share/qemu/edk2-aarch64-code.fd"
+    "/usr/local/share/qemu/edk2-aarch64-code.fd"
+  )
+  local brew_prefix=""
+  if command -v brew >/dev/null 2>&1; then
+    brew_prefix="$(brew --prefix qemu 2>/dev/null || true)"
+    candidates+=("${brew_prefix}/share/qemu/edk2-aarch64-code.fd")
+  fi
+  for candidate in "${candidates[@]}"; do
+    if [[ -n "${candidate}" && -f "${candidate}" ]]; then
+      printf '%s\n' "${candidate}"
+      return
+    fi
+  done
+}
 
 find_free_port() {
   python3 - "$1" <<'PY'
@@ -126,35 +153,75 @@ command -v "${QEMU_BIN}" >/dev/null 2>&1 || {
   exit 1
 }
 
-ACCEL_FLAGS=()
-if [[ "${QEMU_BIN}" == "qemu-system-x86_64" ]]; then
-  if [[ "$(uname -s)" == "Darwin" ]]; then
-    if [[ "$(uname -m)" == "x86_64" ]]; then
-      ACCEL_FLAGS=( -accel hvf )
-    else
-      ACCEL_FLAGS=( -accel tcg,thread=multi )
-    fi
+MACHINE_ARGS=()
+CPU_ARGS=()
+BIOS_ARGS=()
+if [[ "${QEMU_BIN}" == *"qemu-system-aarch64"* ]]; then
+  if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+    MACHINE_ARGS=( -machine "virt,accel=hvf,highmem=${QEMU_HIGHMEM}" )
+    CPU_ARGS=( -cpu host )
   else
-    ACCEL_FLAGS=( -accel kvm )
+    MACHINE_ARGS=( -machine virt )
+    CPU_ARGS=( -cpu max )
   fi
+  EFI_PATH="$(find_aarch64_efi || true)"
+  if [[ -z "${EFI_PATH}" ]]; then
+    echo "Could not find edk2-aarch64-code.fd. Set QEMU_EFI_PATH or install QEMU via Homebrew." >&2
+    exit 1
+  fi
+  BIOS_ARGS=( -bios "${EFI_PATH}" )
+elif [[ "${QEMU_BIN}" == *"qemu-system-x86_64"* ]]; then
+  if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "x86_64" ]]; then
+    MACHINE_ARGS=( -machine q35,accel=hvf )
+  elif [[ "$(uname -s)" == "Darwin" ]]; then
+    MACHINE_ARGS=( -machine q35,accel=tcg,thread=multi )
+  else
+    MACHINE_ARGS=( -machine q35,accel=kvm )
+  fi
+else
+  MACHINE_ARGS=( -machine q35 )
 fi
 
 echo "Starting VM using ${QEMU_BIN}..."
-NIC_ARGS=(-nic user)
-if [[ -n "${SSH_PORT}" ]]; then
-  NIC_ARGS=(-nic user,hostfwd=tcp:127.0.0.1:"${SSH_PORT}"-:22)
-fi
+case "${QEMU_NET_MODE}" in
+  user)
+    NIC_ARGS=(-nic user)
+    if [[ -n "${SSH_PORT}" ]]; then
+      NIC_ARGS=(-nic user,hostfwd=tcp:127.0.0.1:"${SSH_PORT}"-:22)
+    fi
+    ;;
+  vmnet-shared|vmnet-host)
+    NIC_ARGS=(-netdev "${QEMU_NET_MODE}",id=net0 -device virtio-net-device,netdev=net0)
+    ;;
+  vmnet-bridged)
+    if [[ -z "${QEMU_VMNET_INTERFACE}" ]]; then
+      echo "QEMU_NET_MODE=vmnet-bridged requires QEMU_VMNET_INTERFACE." >&2
+      exit 1
+    fi
+    NIC_ARGS=(
+      -netdev "vmnet-bridged,id=net0,ifname=${QEMU_VMNET_INTERFACE}"
+      -device virtio-net-device,netdev=net0
+    )
+    ;;
+  *)
+    echo "Unsupported QEMU_NET_MODE '${QEMU_NET_MODE}'. Use user, vmnet-shared, vmnet-host, or vmnet-bridged." >&2
+    exit 1
+    ;;
+esac
 
-DISPLAY_ARGS=(-display default)
+DISPLAY_ARGS=(-display none)
 VNC_ARGS=()
 if [[ -n "${VNC_PORT}" ]]; then
   VNC_ARGS=(-vnc :"$((VNC_PORT - 5900))")
-else
-  DISPLAY_ARGS=(-display none)
+fi
+if [[ "${LOCAL_DISPLAY}" == "1" ]]; then
+  DISPLAY_ARGS=(-display default)
 fi
 
 CMD=( "${QEMU_BIN}" )
-CMD+=( -machine q35 "${ACCEL_FLAGS[@]}" )
+CMD+=( "${MACHINE_ARGS[@]}" )
+CMD+=( "${CPU_ARGS[@]}" )
+CMD+=( "${BIOS_ARGS[@]}" )
 CMD+=( -m "${MEMORY_MB}" )
 CMD+=( -smp "${SMP}" )
 CMD+=( -drive if=virtio,file="${DISK_PATH}",format=qcow2 )

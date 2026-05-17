@@ -1,0 +1,360 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage:
+  scripts/deploy/deploy-remote-linux-app.sh (--host-id <host-id> | --device-id <vm-device-id>) [options]
+
+Deploy a packaged Linux Aglit AI AppImage to a managed QEMU guest under a managed host.
+
+Options:
+  --host-id <host-id>             Managed host ID resolved via the shared registry
+  --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
+  --source-app <path>             Local packaged Linux AppImage
+  --host-app-path <path>          Host-local AppImage path to install from
+                                  Default: <host-project-dir>/Apps/<source basename>
+  --host-project-dir <path>       Managed Linux project directory on the host
+                                  Default: ~/Projects/aglit-linux
+  --guest-app-path <path>         Canonical AppImage path inside the Linux guest
+                                  Default: /home/aglit/Apps/Aglit.AppImage
+  --ssh-port <port>               Host-local SSH forward into the guest
+                                  Default: 2222
+  --skip-artifact-upload          Reuse an already-uploaded host AppImage path
+  --help                          Show this help
+
+Environment:
+  AGLIT_MANAGED_LINUX_SOURCE_APP      Fallback source AppImage path
+  AGLIT_MANAGED_LINUX_HOST_APP_PATH   Fallback host-local AppImage path
+  AGLIT_MANAGED_LINUX_PROJECT_DIR     Fallback host project directory
+  AGLIT_MANAGED_LINUX_TUNNEL_URL      Optional stable externally managed tunnel URL to sync instead of guest quick tunnel
+EOF
+}
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
+HOST_ID=""
+TARGET_DEVICE_ID=""
+SOURCE_APP="${AGLIT_MANAGED_LINUX_SOURCE_APP:-}"
+HOST_APP_PATH_OVERRIDE="${AGLIT_MANAGED_LINUX_HOST_APP_PATH:-}"
+HOST_PROJECT_DIR="${AGLIT_MANAGED_LINUX_PROJECT_DIR:-~/Projects/aglit-linux}"
+GUEST_APP_PATH="${AGLIT_MANAGED_LINUX_GUEST_APP_PATH:-/home/aglit/Apps/Aglit.AppImage}"
+SSH_PORT="${AGLIT_MANAGED_LINUX_SSH_PORT:-2222}"
+INSTALL_RUNTIME_DEPS="${AGLIT_MANAGED_LINUX_INSTALL_RUNTIME_DEPS:-0}"
+SKIP_ARTIFACT_UPLOAD=0
+TUNNEL_SYNC_ATTEMPTS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_ATTEMPTS:-12}"
+TUNNEL_SYNC_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_SLEEP_SECONDS:-3}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --host-id)
+      HOST_ID="${2:-}"
+      shift 2
+      ;;
+    --device-id)
+      TARGET_DEVICE_ID="${2:-}"
+      shift 2
+      ;;
+    --source-app)
+      SOURCE_APP="${2:-}"
+      shift 2
+      ;;
+    --host-project-dir)
+      HOST_PROJECT_DIR="${2:-}"
+      shift 2
+      ;;
+    --host-app-path)
+      HOST_APP_PATH_OVERRIDE="${2:-}"
+      shift 2
+      ;;
+    --guest-app-path)
+      GUEST_APP_PATH="${2:-}"
+      shift 2
+      ;;
+    --ssh-port)
+      SSH_PORT="${2:-}"
+      shift 2
+      ;;
+    --skip-artifact-upload)
+      SKIP_ARTIFACT_UPLOAD=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
+  echo "Either --host-id or --device-id is required" >&2
+  usage >&2
+  exit 1
+fi
+
+if [[ -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; then
+  echo "Use either --host-id or --device-id, not both" >&2
+  usage >&2
+  exit 1
+fi
+
+if [[ -z "$SOURCE_APP" ]]; then
+  echo "Set --source-app or AGLIT_MANAGED_LINUX_SOURCE_APP to a packaged Linux AppImage." >&2
+  exit 1
+fi
+
+if [[ "$SKIP_ARTIFACT_UPLOAD" != "1" && ! -f "$SOURCE_APP" ]]; then
+  echo "Source AppImage not found: $SOURCE_APP" >&2
+  exit 1
+fi
+
+if ! [[ "$SSH_PORT" =~ ^[0-9]+$ ]]; then
+  echo "--ssh-port must be an integer" >&2
+  exit 1
+fi
+
+if ! [[ "$TUNNEL_SYNC_ATTEMPTS" =~ ^[0-9]+$ ]] || (( TUNNEL_SYNC_ATTEMPTS < 1 )); then
+  TUNNEL_SYNC_ATTEMPTS=12
+fi
+if ! [[ "$TUNNEL_SYNC_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || (( TUNNEL_SYNC_SLEEP_SECONDS < 1 )); then
+  TUNNEL_SYNC_SLEEP_SECONDS=3
+fi
+
+resolve_args=(resolve-linux --registry "$MANAGED_DEVICE_REGISTRY_PATH")
+if [[ -n "$HOST_ID" ]]; then
+  resolve_args+=(--host-id "$HOST_ID")
+fi
+if [[ -n "$TARGET_DEVICE_ID" ]]; then
+  resolve_args+=(--device-id "$TARGET_DEVICE_ID")
+fi
+resolved_host_json="$(
+  node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" "${resolve_args[@]}"
+)"
+
+SSH_HOST="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(data.sshHost || "");
+'
+)"
+MANAGED_DEVICE_ID="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(data.managedDeviceId || "");
+'
+)"
+MANAGED_DEVICE_NAME="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(data.managedDeviceName || "");
+'
+)"
+MANAGED_PRIVATE_KEY_B64="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(data.managedDevicePrivateKeyBase64 || "");
+'
+)"
+
+if [[ -z "$SSH_HOST" || -z "$MANAGED_DEVICE_ID" ]]; then
+  echo "Managed Linux registry resolution did not return sshHost and managedDeviceId." >&2
+  exit 1
+fi
+
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+run_host_shell() {
+  local command="$1"
+  ssh "$SSH_HOST" "$command"
+}
+
+resolve_remote_home_path() {
+  local raw_path="$1"
+  local remote_home="$2"
+  case "$raw_path" in
+    "~")
+      printf '%s' "$remote_home"
+      ;;
+    "~/"*)
+      printf '%s/%s' "$remote_home" "${raw_path#~/}"
+      ;;
+    *)
+      printf '%s' "$raw_path"
+      ;;
+  esac
+}
+
+extract_remote_access_enabled() {
+  node -e '
+const fs = require("fs");
+const raw = fs.readFileSync(0, "utf8").trim();
+if (!raw) process.exit(0);
+const parse = value => {
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try { return JSON.parse(value); } catch {}
+  }
+  return value;
+};
+try {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end === -1 || end < start) process.exit(0);
+  const parsed = JSON.parse(raw.slice(start, end + 1));
+  const status = parse(parsed.remoteUserAccessStatus ?? parsed);
+  if (status?.status?.enabled === true || status?.enabled === true) process.stdout.write("1");
+} catch {}
+' 2>/dev/null
+}
+
+REMOTE_HOME="$(run_host_shell 'printf %s "$HOME"')"
+HOST_PROJECT_DIR="$(resolve_remote_home_path "$HOST_PROJECT_DIR" "$REMOTE_HOME")"
+
+capture_guest_remote_user_access_status() {
+  local project_q ssh_port_q
+  project_q="$(shell_quote "$HOST_PROJECT_DIR")"
+  ssh_port_q="$(shell_quote "$SSH_PORT")"
+  run_host_shell "
+set -e
+cd $project_q
+guest_port=$ssh_port_q
+ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p \"\$guest_port\" aglit@127.0.0.1 \
+  'curl -fsS --max-time 10 http://127.0.0.1:49117/system/remote-user-access'
+" 2>/dev/null || true
+}
+
+wait_for_remote_access_enabled() {
+  local attempt=1
+  local status_raw=""
+  local is_enabled=""
+
+  while (( attempt <= TUNNEL_SYNC_ATTEMPTS )); do
+    status_raw="$(capture_guest_remote_user_access_status)"
+    is_enabled="$(printf '%s' "$status_raw" | extract_remote_access_enabled)"
+    if [[ "$is_enabled" == "1" ]]; then
+      return 0
+    fi
+    sleep "$TUNNEL_SYNC_SLEEP_SECONDS"
+    attempt=$((attempt + 1))
+  done
+
+  return 1
+}
+
+echo "Deploy host: $SSH_HOST"
+echo "Device: ${MANAGED_DEVICE_NAME} [${MANAGED_DEVICE_ID}]"
+echo "Host project dir: $HOST_PROJECT_DIR"
+echo "Guest app path: $GUEST_APP_PATH"
+
+host_project_q="$(shell_quote "$HOST_PROJECT_DIR")"
+default_host_app_dir="${HOST_PROJECT_DIR%/}/Apps"
+host_app_path="${HOST_APP_PATH_OVERRIDE:-$default_host_app_dir/$(basename "$SOURCE_APP")}"
+host_app_path="$(resolve_remote_home_path "$host_app_path" "$REMOTE_HOME")"
+host_app_dir="$(dirname "$host_app_path")"
+host_app_dir_q="$(shell_quote "$host_app_dir")"
+host_app_path_q="$(shell_quote "$host_app_path")"
+host_identity_dir="${HOST_PROJECT_DIR%/}/artifacts/managed-device-identity"
+host_identity_path="$host_identity_dir/app-rsa-key.pem"
+host_identity_dir_q="$(shell_quote "$host_identity_dir")"
+host_identity_path_q="$(shell_quote "$host_identity_path")"
+
+echo "Syncing Linux VM helper scripts to host..."
+COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - scripts/vm/linux | run_host_shell "
+set -e
+mkdir -p $host_project_q
+tar -C $host_project_q -xf -
+"
+
+if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
+  echo "Skipping Linux AppImage upload; reusing $host_app_path"
+  run_host_shell "test -f $host_app_path_q"
+else
+  echo "Uploading Linux AppImage to ${SSH_HOST}:${host_app_path}"
+  run_host_shell "mkdir -p $host_app_dir_q"
+  scp "$SOURCE_APP" "${SSH_HOST}:${host_app_path}"
+fi
+
+if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
+  echo "Installing managed device identity on host for guest launch..."
+  printf '%s' "$MANAGED_PRIVATE_KEY_B64" | run_host_shell "
+set -e
+umask 077
+mkdir -p $host_identity_dir_q
+python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > $host_identity_path_q
+chmod 600 $host_identity_path_q
+"
+fi
+
+echo "Ensuring Linux VM is running..."
+run_host_shell "
+set -e
+cd $host_project_q
+mkdir -p artifacts
+if [ ! -f artifacts/aglit-linux.qcow2 ] || [ ! -f artifacts/seed.iso ]; then
+  scripts/vm/linux/create-image.sh
+fi
+if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1; then
+  exit 0
+fi
+if ! pgrep -f \"\$(pwd)/artifacts/aglit-linux.qcow2\" >/dev/null 2>&1; then
+  if [ -x bin/run-vm ]; then
+    nohup bin/run-vm > artifacts/run-vm.log 2>&1 &
+  else
+    nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT:-5905}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
+  fi
+fi
+for _ in \$(seq 1 120); do
+  if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1; then
+    exit 0
+  fi
+  sleep 2
+done
+echo 'Linux VM SSH did not become ready.' >&2
+tail -80 artifacts/run-vm.log >&2 || true
+exit 1
+"
+
+echo "Installing and launching managed Linux app inside guest..."
+managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
+managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
+guest_app_path_q="$(shell_quote "$GUEST_APP_PATH")"
+install_runtime_deps_q="$(shell_quote "$INSTALL_RUNTIME_DEPS")"
+ssh_port_q="$(shell_quote "$SSH_PORT")"
+run_host_shell "
+set -e
+cd $host_project_q
+env \
+  AGLIT_LINUX_APP_PATH=$host_app_path_q \
+  REMOTE_APP_PATH=$guest_app_path_q \
+  AGLIT_MANAGED_DEVICE_ID=$managed_device_id_q \
+  AGLIT_MANAGED_DEVICE_NAME=$managed_device_name_q \
+  AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
+  AGLIT_LINUX_INSTALL_RUNTIME_DEPS=$install_runtime_deps_q \
+  AGLIT_LINUX_WAIT_FOR_HEALTH=1 \
+  SSH_PORT=$ssh_port_q \
+  scripts/vm/linux/install-managed-app.sh
+"
+
+echo "Waiting for managed Linux Anywhere Access to become enabled..."
+if ! wait_for_remote_access_enabled; then
+  echo "Managed Linux guest did not report enabled Anywhere Access for ${MANAGED_DEVICE_ID}" >&2
+  exit 1
+fi
+
+echo "Refreshing managed device registration metadata for ${MANAGED_DEVICE_ID}"
+node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+  --device-id "$MANAGED_DEVICE_ID" \
+  --device-name "$MANAGED_DEVICE_NAME"
+
+echo "Managed Linux deploy complete."

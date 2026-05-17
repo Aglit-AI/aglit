@@ -119,6 +119,157 @@ function Resolve-WorkingGuestCredential {
   throw "Unable to establish PowerShell Direct session with any guest credential candidate. $($errors -join ' | ')"
 }
 
+function Get-GuestFileInfo {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [string]$GuestPath
+  )
+
+  return Invoke-GuestCommandWithRetry -VmName $VmName -Credential $Credential -ScriptBlock {
+    param($Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+      return [pscustomobject]@{
+        Exists = $false
+        Length = 0
+      }
+    }
+    $item = Get-Item -LiteralPath $Path -Force
+    [pscustomobject]@{
+      Exists = $true
+      Length = [int64]$item.Length
+    }
+  } -ArgumentList @($GuestPath) -MaxAttempts 2
+}
+
+function Test-GuestFileMatchesHost {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [string]$HostSource,
+    [string]$GuestPath
+  )
+
+  $hostItem = Get-Item -LiteralPath $HostSource -Force
+  $guestInfo = Get-GuestFileInfo -VmName $VmName -Credential $Credential -GuestPath $GuestPath
+  return ($guestInfo.Exists -eq $true -and [int64]$guestInfo.Length -eq [int64]$hostItem.Length)
+}
+
+function Split-HostFileIntoChunks {
+  param(
+    [string]$SourcePath,
+    [string]$ChunkDir,
+    [int]$ChunkBytes = 67108864
+  )
+
+  if (Test-Path -LiteralPath $ChunkDir) {
+    Remove-Item -LiteralPath $ChunkDir -Recurse -Force
+  }
+  New-Item -ItemType Directory -Path $ChunkDir -Force | Out-Null
+
+  $chunkNames = New-Object System.Collections.Generic.List[string]
+  $buffer = New-Object byte[] $ChunkBytes
+  $inputStream = [System.IO.File]::Open($SourcePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+  try {
+    $index = 0
+    while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+      $chunkName = 'part-{0:D6}' -f $index
+      $chunkPath = Join-Path $ChunkDir $chunkName
+      $outputStream = [System.IO.File]::Open($chunkPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+      try {
+        $outputStream.Write($buffer, 0, $read)
+      } finally {
+        $outputStream.Dispose()
+      }
+      $chunkNames.Add($chunkName) | Out-Null
+      $index += 1
+    }
+  } finally {
+    $inputStream.Dispose()
+  }
+
+  return @($chunkNames)
+}
+
+function Copy-HostFileToGuestInChunks {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [string]$HostSource,
+    [string]$GuestPath
+  )
+
+  $hostItem = Get-Item -LiteralPath $HostSource -Force
+  $chunkId = [guid]::NewGuid().ToString('N')
+  $hostChunkDir = Join-Path ([System.IO.Path]::GetTempPath()) "aglit-managed-vmfile-chunks-$chunkId"
+  $guestChunkDir = "$GuestPath.chunks-$chunkId"
+  $chunkNames = @()
+
+  try {
+    $chunkNames = Split-HostFileIntoChunks -SourcePath $HostSource -ChunkDir $hostChunkDir
+    Invoke-GuestCommandWithRetry -VmName $VmName -Credential $Credential -ScriptBlock {
+      param($TargetPath, $ChunkDir)
+      if (Test-Path -LiteralPath $TargetPath) {
+        Remove-Item -LiteralPath $TargetPath -Force
+      }
+      if (Test-Path -LiteralPath $ChunkDir) {
+        Remove-Item -LiteralPath $ChunkDir -Recurse -Force
+      }
+      New-Item -ItemType Directory -Path $ChunkDir -Force | Out-Null
+    } -ArgumentList @($GuestPath, $guestChunkDir) | Out-Null
+
+    foreach ($chunkName in $chunkNames) {
+      $hostChunkPath = Join-Path $hostChunkDir $chunkName
+      $guestChunkPath = Join-Path $guestChunkDir $chunkName
+      Copy-VMFile `
+        -Name $VmName `
+        -SourcePath $hostChunkPath `
+        -DestinationPath $guestChunkPath `
+        -FileSource Host `
+        -CreateFullPath `
+        -Force `
+        -ErrorAction Stop
+    }
+
+    Invoke-GuestCommandWithRetry -VmName $VmName -Credential $Credential -ScriptBlock {
+      param($TargetPath, $ChunkDir, $ChunkNames, $ExpectedLength)
+      $targetDir = Split-Path -Parent $TargetPath
+      if (-not (Test-Path -LiteralPath $targetDir)) {
+        New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+      }
+      if (Test-Path -LiteralPath $TargetPath) {
+        Remove-Item -LiteralPath $TargetPath -Force
+      }
+      $outputStream = [System.IO.File]::Open($TargetPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+      try {
+        foreach ($chunkName in $ChunkNames) {
+          $chunkPath = Join-Path $ChunkDir $chunkName
+          if (-not (Test-Path -LiteralPath $chunkPath -PathType Leaf)) {
+            throw "Missing copied guest chunk: $chunkPath"
+          }
+          $inputStream = [System.IO.File]::Open($chunkPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+          try {
+            $inputStream.CopyTo($outputStream)
+          } finally {
+            $inputStream.Dispose()
+          }
+        }
+      } finally {
+        $outputStream.Dispose()
+      }
+      $item = Get-Item -LiteralPath $TargetPath -Force
+      if ([int64]$item.Length -ne [int64]$ExpectedLength) {
+        throw "Reassembled guest file size mismatch for $TargetPath. expected=$ExpectedLength actual=$($item.Length)"
+      }
+      Remove-Item -LiteralPath $ChunkDir -Recurse -Force -ErrorAction SilentlyContinue
+    } -ArgumentList @($GuestPath, $guestChunkDir, [string[]]$chunkNames, [int64]$hostItem.Length) | Out-Null
+  } finally {
+    if (Test-Path -LiteralPath $hostChunkDir) {
+      Remove-Item -LiteralPath $hostChunkDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function Copy-AppArtifactToGuest {
   param(
     [string]$VmName,
@@ -126,6 +277,35 @@ function Copy-AppArtifactToGuest {
     [string]$HostSource,
     [string]$GuestTempPath
   )
+
+  if (Test-Path -LiteralPath $HostSource -PathType Leaf) {
+    try {
+      Copy-VMFile `
+        -Name $VmName `
+        -SourcePath $HostSource `
+        -DestinationPath $GuestTempPath `
+        -FileSource Host `
+        -CreateFullPath `
+        -Force `
+        -ErrorAction Stop
+      if (Test-GuestFileMatchesHost -VmName $VmName -Credential $Credential -HostSource $HostSource -GuestPath $GuestTempPath) {
+        return 'hyper-v-copy-vmfile'
+      }
+      Write-Warning "Copy-VMFile completed but guest file did not match host file; retrying with chunked Copy-VMFile."
+    } catch {
+      Write-Warning "Copy-VMFile failed, falling back to PowerShell Direct Copy-Item: $($_.Exception.Message)"
+    }
+
+    try {
+      Copy-HostFileToGuestInChunks -VmName $VmName -Credential $Credential -HostSource $HostSource -GuestPath $GuestTempPath
+      if (Test-GuestFileMatchesHost -VmName $VmName -Credential $Credential -HostSource $HostSource -GuestPath $GuestTempPath) {
+        return 'hyper-v-copy-vmfile-chunked'
+      }
+      Write-Warning "Chunked Copy-VMFile completed but guest file did not match host file; falling back to PowerShell Direct Copy-Item."
+    } catch {
+      Write-Warning "Chunked Copy-VMFile failed, falling back to PowerShell Direct Copy-Item: $($_.Exception.Message)"
+    }
+  }
 
   $session = $null
   try {
@@ -147,6 +327,13 @@ function Copy-AppArtifactToGuest {
       $copyArgs.Recurse = $true
     }
     Copy-Item @copyArgs
+    if (Test-Path -LiteralPath $HostSource -PathType Leaf) {
+      if (-not (Test-GuestFileMatchesHost -VmName $VmName -Credential $Credential -HostSource $HostSource -GuestPath $GuestTempPath)) {
+        $hostLength = (Get-Item -LiteralPath $HostSource -Force).Length
+        $guestInfo = Get-GuestFileInfo -VmName $VmName -Credential $Credential -GuestPath $GuestTempPath
+        throw "Guest file copy verification failed for $GuestTempPath. expected=$hostLength actual=$($guestInfo.Length) exists=$($guestInfo.Exists)"
+      }
+    }
     return 'powershell-direct-copy-item'
   } finally {
     if ($session) {
@@ -218,6 +405,10 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
   $canonicalUnpackedDistElectron = Join-Path $canonicalAppRoot 'resources\app.asar.unpacked\dist-electron'
   $credentialStartupDir = Join-Path $credentialProfileRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
   $runtimeStartupDir = Join-Path $runtimeProfileRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+  $managedStagingDir = Join-Path $runtimeProfileRoot 'AppData\Local\Aglit AI\ManagedStaging'
+  if (-not (Test-Path -LiteralPath $managedStagingDir)) {
+    New-Item -ItemType Directory -Path $managedStagingDir -Force | Out-Null
+  }
 
   $tempLeaf = if ($using:hostSourceIsDirectory) {
     if ($using:UnpackedRuntimeOnly) {
@@ -229,17 +420,58 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     if ($using:UnpackedRuntimeOnly) {
       "managed-runtime-{0}.tar" -f [guid]::NewGuid().ToString('N')
     } else {
-      "app-{0}.asar.new" -f [guid]::NewGuid().ToString('N')
+      $hostSourceLeaf = Split-Path -Leaf $using:HostSource
+      if ($hostSourceLeaf -like '*.tar*') {
+        if ($hostSourceLeaf -like '*.gz') {
+          "managed-resources-{0}.tar.gz" -f [guid]::NewGuid().ToString('N')
+        } else {
+          "managed-resources-{0}.tar" -f [guid]::NewGuid().ToString('N')
+        }
+      } else {
+        "app-{0}.asar.new" -f [guid]::NewGuid().ToString('N')
+      }
     }
   }
-  $tempPath = Join-Path $env:TEMP $tempLeaf
+  $tempPath = Join-Path $managedStagingDir $tempLeaf
   $tempDir = Split-Path -Parent $tempPath
   if (-not (Test-Path $tempDir)) {
     New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
   }
 
-  Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue | Stop-Process -Force
-  Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force
+  $managedProcessMarkers = @(
+    $canonicalAppRoot,
+    $canonicalAppExe,
+    'Start Aglit AI Prod.cmd',
+    'Start Aglit AI Prod.ps1',
+    'AGLIT_MANAGED_DEVICE'
+  )
+  for ($attempt = 1; $attempt -le 12; $attempt++) {
+    $managedProcesses = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+      Where-Object {
+        $processInfo = $_
+        if ($processInfo.Name -in @('Aglit AI.exe', 'cloudflared.exe')) {
+          return $true
+        }
+        if ([string]::IsNullOrWhiteSpace($processInfo.CommandLine)) {
+          return $false
+        }
+        foreach ($marker in $managedProcessMarkers) {
+          if (-not [string]::IsNullOrWhiteSpace($marker) -and $processInfo.CommandLine -like "*$marker*") {
+            return $true
+          }
+        }
+        return $false
+      }
+    if (-not $managedProcesses) {
+      break
+    }
+    foreach ($managedProcess in $managedProcesses) {
+      try {
+        Stop-Process -Id $managedProcess.ProcessId -Force -ErrorAction Stop
+      } catch {}
+    }
+    Start-Sleep -Milliseconds 500
+  }
 
   [ordered]@{
     guestUser = $using:resolvedGuestUser
@@ -375,6 +607,193 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     }
   }
 
+  function Preserve-ExistingDistElectronRuntime {
+    $existingRuntime = Join-Path $destUnpackedDistElectron 'runtime'
+    if (-not (Test-Path -LiteralPath $existingRuntime)) {
+      return $null
+    }
+
+    $preserveRoot = Join-Path $runtimeProfileRoot ("AppData\Local\Aglit AI\ManagedStaging\preserved-runtime-{0}" -f [guid]::NewGuid().ToString('N'))
+    $preserveParent = Split-Path -Parent $preserveRoot
+    if (-not (Test-Path -LiteralPath $preserveParent)) {
+      New-Item -ItemType Directory -Path $preserveParent -Force | Out-Null
+    }
+    Move-Item -LiteralPath $existingRuntime -Destination $preserveRoot -Force
+    return $preserveRoot
+  }
+
+  function Restore-PreservedDistElectronRuntime {
+    param(
+      [string]$PreservedRuntime
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PreservedRuntime) -or -not (Test-Path -LiteralPath $PreservedRuntime)) {
+      return
+    }
+
+    $targetRuntime = Join-Path $destUnpackedDistElectron 'runtime'
+    if (-not (Test-Path -LiteralPath $targetRuntime)) {
+      $targetRuntimeParent = Split-Path -Parent $targetRuntime
+      if (-not (Test-Path -LiteralPath $targetRuntimeParent)) {
+        New-Item -ItemType Directory -Path $targetRuntimeParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $PreservedRuntime -Destination $targetRuntime -Force
+      return
+    }
+
+    function Move-MissingDirectoryChildren {
+      param(
+        [string]$Source,
+        [string]$Destination
+      )
+
+      if (-not (Test-Path -LiteralPath $Source)) {
+        return
+      }
+      if (-not (Test-Path -LiteralPath $Destination)) {
+        Move-Item -LiteralPath $Source -Destination $Destination -Force
+        return
+      }
+      foreach ($entry in Get-ChildItem -LiteralPath $Source -Force -ErrorAction SilentlyContinue) {
+        $targetEntry = Join-Path $Destination $entry.Name
+        if (-not (Test-Path -LiteralPath $targetEntry)) {
+          Move-Item -LiteralPath $entry.FullName -Destination $targetEntry -Force
+        } elseif ($entry.PSIsContainer -and (Get-Item -LiteralPath $targetEntry -Force).PSIsContainer) {
+          Move-MissingDirectoryChildren -Source $entry.FullName -Destination $targetEntry
+        }
+      }
+    }
+
+    foreach ($childName in @('node_modules', 'node.exe', 'node')) {
+      $preservedChild = Join-Path $PreservedRuntime $childName
+      $targetChild = Join-Path $targetRuntime $childName
+      if (-not (Test-Path -LiteralPath $preservedChild)) {
+        continue
+      }
+      if ($childName -eq 'node_modules') {
+        Move-MissingDirectoryChildren -Source $preservedChild -Destination $targetChild
+      } elseif (-not (Test-Path -LiteralPath $targetChild)) {
+        Move-Item -LiteralPath $preservedChild -Destination $targetChild -Force
+      }
+    }
+
+    Remove-Item -LiteralPath $PreservedRuntime -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  function Install-ManagedDistElectronPayload {
+    param(
+      [string]$IncomingDistElectron
+    )
+
+    if ([string]::IsNullOrWhiteSpace($IncomingDistElectron) -or -not (Test-Path -LiteralPath $IncomingDistElectron)) {
+      throw "Managed runtime-only payload is missing dist-electron at $IncomingDistElectron"
+    }
+
+    $preservedRuntime = Preserve-ExistingDistElectronRuntime
+    try {
+      Remove-DirectoryRobust -Path $destUnpackedDistElectron
+      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $IncomingDistElectron -Destination $destUnpackedDistElectron -Force
+    } finally {
+      Restore-PreservedDistElectronRuntime -PreservedRuntime $preservedRuntime
+    }
+  }
+
+  function Remove-ManagedPayloadTarget {
+    param(
+      [string]$Path
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+      return
+    }
+
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer) {
+      Remove-DirectoryRobust -Path $Path
+    } else {
+      & attrib.exe -R -S -H $Path 2>$null | Out-Null
+      & cmd.exe /d /c "del /f /q `"$Path`"" | Out-Null
+      if (Test-Path -LiteralPath $Path) {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+      }
+      if (Test-Path -LiteralPath $Path) {
+        throw "Failed to remove existing file: $Path"
+      }
+    }
+  }
+
+  function Install-ManagedNodeModulesPayload {
+    param(
+      [string]$IncomingNodeModules,
+      [string]$TargetNodeModules
+    )
+
+    if ([string]::IsNullOrWhiteSpace($IncomingNodeModules) -or -not (Test-Path -LiteralPath $IncomingNodeModules)) {
+      return
+    }
+    if (-not (Test-Path -LiteralPath $TargetNodeModules)) {
+      New-Item -ItemType Directory -Path $TargetNodeModules -Force | Out-Null
+    }
+
+    foreach ($entry in Get-ChildItem -LiteralPath $IncomingNodeModules -Force -ErrorAction SilentlyContinue) {
+      if ($entry.PSIsContainer -and $entry.Name.StartsWith('@')) {
+        $targetScope = Join-Path $TargetNodeModules $entry.Name
+        if (-not (Test-Path -LiteralPath $targetScope)) {
+          New-Item -ItemType Directory -Path $targetScope -Force | Out-Null
+        }
+        foreach ($scopedEntry in Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction SilentlyContinue) {
+          $targetScopedEntry = Join-Path $targetScope $scopedEntry.Name
+          Remove-ManagedPayloadTarget -Path $targetScopedEntry
+          Move-Item -LiteralPath $scopedEntry.FullName -Destination $targetScopedEntry -Force
+        }
+        Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        continue
+      }
+
+      $targetEntry = Join-Path $TargetNodeModules $entry.Name
+      Remove-ManagedPayloadTarget -Path $targetEntry
+      Move-Item -LiteralPath $entry.FullName -Destination $targetEntry -Force
+    }
+  }
+
+  function Install-ManagedRuntimeRootPayload {
+    param(
+      [string]$IncomingRuntimeRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($IncomingRuntimeRoot) -or -not (Test-Path -LiteralPath $IncomingRuntimeRoot)) {
+      throw "Managed runtime-only payload is missing app.asar.unpacked root at $IncomingRuntimeRoot"
+    }
+    if (-not (Test-Path -LiteralPath $appRuntimeRoot)) {
+      if (-not (Test-Path -LiteralPath $appResourcesDir)) {
+        New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
+      }
+      New-Item -ItemType Directory -Path $appRuntimeRoot -Force | Out-Null
+    }
+
+    foreach ($entry in Get-ChildItem -LiteralPath $IncomingRuntimeRoot -Force -ErrorAction SilentlyContinue) {
+      if ($entry.PSIsContainer -and $entry.Name -eq 'dist-electron') {
+        Install-ManagedDistElectronPayload -IncomingDistElectron $entry.FullName
+        continue
+      }
+
+      if ($entry.PSIsContainer -and $entry.Name -eq 'node_modules') {
+        Install-ManagedNodeModulesPayload `
+          -IncomingNodeModules $entry.FullName `
+          -TargetNodeModules (Join-Path $appRuntimeRoot 'node_modules')
+        continue
+      }
+
+      $targetEntry = Join-Path $appRuntimeRoot $entry.Name
+      Remove-ManagedPayloadTarget -Path $targetEntry
+      Move-Item -LiteralPath $entry.FullName -Destination $targetEntry -Force
+    }
+  }
+
   function Grant-RuntimeAppAccess {
     param(
       [string]$RootPath,
@@ -436,7 +855,8 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
 
   function Ensure-WindowsRuntimeNodeModules {
     param(
-      [string]$NodeModulesRoot
+      [string]$NodeModulesRoot,
+      [string]$Context = 'deployment payload'
     )
 
     if ([string]::IsNullOrWhiteSpace($NodeModulesRoot)) {
@@ -444,92 +864,192 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     }
 
     $requiredChecks = @(
-      '@aglit-ai\sdk\package.json',
-      '@aglit-ai\types\package.json',
-      '@modelcontextprotocol\sdk\package.json',
-      'cloudflared\package.json',
-      'sharp\package.json',
-      'ws\package.json',
-      'better-sqlite3\package.json',
-      'semver\package.json',
-      'detect-libc\package.json',
-      '@img\colour\package.json',
-      '@img\sharp-win32-x64\sharp.node',
-      '@img\sharp-libvips-win32-x64\package.json'
+      '@openai\codex\package.json',
+      'debug\package.json'
     )
-    $isComplete = $true
+    $missingChecks = New-Object System.Collections.Generic.List[string]
     foreach ($relativePath in $requiredChecks) {
       if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
-        $isComplete = $false
-        break
+        $missingChecks.Add($relativePath) | Out-Null
       }
     }
-    if ($isComplete) {
+    if ($missingChecks.Count -eq 0) {
+      return
+    }
+    throw "Managed Windows root node_modules is incomplete in the $Context. Missing: $($missingChecks -join ', ')"
+  }
+
+  function Get-WindowsElectronRuntimeMissingChecks {
+    param(
+      [string]$NodeModulesRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($NodeModulesRoot)) {
+      return @('__node_modules_path_empty__')
+    }
+
+    $requiredChecks = @(
+      'better-sqlite3\package.json',
+      'better-sqlite3\build\Release\better_sqlite3.node',
+      'cloudflared\bin\cloudflared.exe',
+      'node-pty\package.json',
+      'sharp\package.json',
+      'ws\package.json',
+      '@img\sharp-win32-x64\package.json',
+      '@img\sharp-libvips-win32-x64\package.json'
+    )
+    $missingChecks = New-Object System.Collections.Generic.List[string]
+    foreach ($relativePath in $requiredChecks) {
+      if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
+        $missingChecks.Add($relativePath) | Out-Null
+      }
+    }
+    return @($missingChecks)
+  }
+
+  function Test-WindowsElectronRuntimeNodeModules {
+    param(
+      [string]$NodeModulesRoot
+    )
+
+    $missingChecks = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $NodeModulesRoot)
+    return $missingChecks.Count -eq 0
+  }
+
+  function Ensure-WindowsElectronRuntimeNodeModules {
+    param(
+      [string]$NodeModulesRoot,
+      [string]$Context = 'deployment payload'
+    )
+
+    $missingChecks = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $NodeModulesRoot)
+    if ($missingChecks.Count -eq 0) {
+      return
+    }
+    throw "Managed Windows Electron runtime node_modules is incomplete in the $Context. Missing: $($missingChecks -join ', ')"
+  }
+
+  function Assert-ManagedWindowsRuntimeBaselineForDelta {
+    param(
+      [string]$IncomingDistElectron
+    )
+
+    $incomingRuntimeNodeModules = Join-Path $IncomingDistElectron 'runtime\node_modules'
+    if (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $incomingRuntimeNodeModules) {
       return
     }
 
-    $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
-    if ([string]::IsNullOrWhiteSpace($npmCmd)) {
-      throw 'npm.cmd is required on the Windows guest to repair runtime node_modules.'
+    $existingRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
+    $existingUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
+    $existingRootNodeModules = Join-Path $existingUnpackedRoot 'node_modules'
+    if (
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $existingRuntimeNodeModules) -or
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $existingRootNodeModules)
+    ) {
+      return
     }
 
-    $stageRoot = Join-Path $env:TEMP ('aglit-runtime-stage-' + [guid]::NewGuid().ToString('N'))
-    $backupRoot = "$NodeModulesRoot.pre-repair"
-    $stageNodeModulesRoot = Join-Path $stageRoot 'node_modules'
-    $publicPackages = @(
-      '@modelcontextprotocol/sdk',
-      'ajv',
-      'ajv-formats',
-      'better-sqlite3',
-      'cloudflared',
-      'debug',
-      'detect-libc',
-      'electron',
-      'node-pty',
-      'playwright',
-      'playwright-core',
-      'playwright-extra',
-      'semver',
-      'sharp@0.34.5',
-      'ws@8.18.3',
-      '@img/colour',
-      '@img/sharp-win32-x64@0.34.5',
-      '@img/sharp-libvips-win32-x64@1.2.4'
+    $runtimeMissing = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $existingRuntimeNodeModules)
+    $rootMissing = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $existingRootNodeModules)
+    if ($runtimeMissing.Count -gt 0 -or $rootMissing.Count -gt 0) {
+      throw (
+        "Managed Windows runtime-only deploy requires a complete Windows-built baseline before applying a delta. " +
+        "This payload intentionally omits native Windows runtime packages; run a full Windows baseline deploy built on a trusted Windows build host before using fast deploy on this device. " +
+        "Missing in dist-electron runtime node_modules: $($runtimeMissing -join ', '); " +
+        "missing in app.asar.unpacked root node_modules: $($rootMissing -join ', ')"
+      )
+    }
+  }
+
+  function Install-ManagedFullResourcesPayload {
+    param(
+      [string]$PayloadRoot
     )
 
-    Remove-DirectoryRobust -Path $stageRoot
-    Remove-DirectoryRobust -Path $backupRoot
-    New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
-    '{"name":"aglit-runtime-stage","private":true}' |
-      Set-Content -LiteralPath (Join-Path $stageRoot 'package.json') -Encoding UTF8
-
-    Push-Location $stageRoot
-    try {
-      & $npmCmd install --no-package-lock @publicPackages | Out-Null
-      if ($LASTEXITCODE -ne 0) {
-        throw "npm install failed with exit code $LASTEXITCODE"
+    $incomingAsar = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'app.asar'),
+      (Join-Path $PayloadRoot 'resources\app.asar')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingAsar = $candidate
+        break
       }
-    } finally {
-      Pop-Location
     }
-
-    foreach ($scope in @('@aglit-ai', '@hurdlegroup')) {
-      $sourceScope = Join-Path $NodeModulesRoot $scope
-      if (-not (Test-Path -LiteralPath $sourceScope)) {
-        continue
-      }
-      $targetScope = Join-Path $stageNodeModulesRoot $scope
-      New-Item -ItemType Directory -Path $targetScope -Force | Out-Null
-      Get-ChildItem -LiteralPath $sourceScope -Force -ErrorAction SilentlyContinue | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $targetScope $_.Name) -Recurse -Force
+    if (-not $incomingAsar) {
+      $incomingAsarMatch = Get-ChildItem -Path $PayloadRoot -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'app.asar' } |
+        Select-Object -First 1
+      if ($incomingAsarMatch) {
+        $incomingAsar = $incomingAsarMatch.FullName
       }
     }
 
-    if (Test-Path -LiteralPath $NodeModulesRoot) {
-      Move-Item -LiteralPath $NodeModulesRoot -Destination $backupRoot -Force
+    $incomingAsarUnpacked = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'app.asar.unpacked'),
+      (Join-Path $PayloadRoot 'resources\app.asar.unpacked')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingAsarUnpacked = $candidate
+        break
+      }
     }
-    Move-Item -LiteralPath $stageNodeModulesRoot -Destination $NodeModulesRoot -Force
-    Remove-DirectoryRobust -Path $stageRoot
+
+    $incomingDistElectron = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'dist-electron'),
+      (Join-Path $PayloadRoot 'app.asar.unpacked\dist-electron'),
+      (Join-Path $PayloadRoot 'resources\app.asar.unpacked\dist-electron')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingDistElectron = $candidate
+        break
+      }
+    }
+    if (-not $incomingDistElectron) {
+      $mainCandidate = Get-ChildItem -Path $PayloadRoot -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'main.js' -and $_.FullName -like '*dist-electron*desktop-app*electron*' } |
+        Select-Object -First 1
+      if ($mainCandidate) {
+        $incomingDistElectron = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $mainCandidate.FullName))
+      }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($incomingAsar) -and (Test-Path -LiteralPath $incomingAsar)) {
+      Remove-ManagedPayloadTarget -Path $destPath
+      Move-Item -LiteralPath $incomingAsar -Destination $destPath -Force
+      if (-not [string]::IsNullOrWhiteSpace($incomingAsarUnpacked) -and (Test-Path -LiteralPath $incomingAsarUnpacked)) {
+        $destUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
+        Remove-DirectoryRobust -Path $destUnpackedRoot
+        $destUnpackedParent = Split-Path -Parent $destUnpackedRoot
+        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+        }
+        Move-Item -LiteralPath $incomingAsarUnpacked -Destination $destUnpackedRoot -Force
+      } elseif (-not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and (Test-Path -LiteralPath $incomingDistElectron)) {
+        Remove-DirectoryRobust -Path $destUnpackedDistElectron
+        $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+        }
+        Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+      }
+    } else {
+      $plainResourcesRoot = $PayloadRoot
+      if (Test-Path -LiteralPath (Join-Path $PayloadRoot 'resources')) {
+        $plainResourcesRoot = Join-Path $PayloadRoot 'resources'
+      }
+      if (-not (Test-Path -LiteralPath (Join-Path $plainResourcesRoot 'app'))) {
+        throw "Managed fast payload is missing both app.asar and plain-file resources/app at $PayloadRoot"
+      }
+      Remove-DirectoryRobust -Path $appResourcesDir
+      $appResourcesParent = Split-Path -Parent $appResourcesDir
+      if (-not (Test-Path -LiteralPath $appResourcesParent)) {
+        New-Item -ItemType Directory -Path $appResourcesParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $plainResourcesRoot -Destination $appResourcesDir -Force
+    }
   }
 
   if (-not (Test-Path -LiteralPath $appRoot)) {
@@ -592,99 +1112,23 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
         throw "Managed runtime-only payload is missing dist-electron at $tempPath"
       }
+      Assert-ManagedWindowsRuntimeBaselineForDelta -IncomingDistElectron $incomingDistElectron
 
       if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
-        Remove-DirectoryRobust -Path $appRuntimeRoot
-        if (-not (Test-Path -LiteralPath $appResourcesDir)) {
-          New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
-        }
-        Move-Item -LiteralPath $incomingRuntimeRoot -Destination $appRuntimeRoot -Force
+        Install-ManagedRuntimeRootPayload -IncomingRuntimeRoot $incomingRuntimeRoot
         if (
           -not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and
           (Test-Path -LiteralPath $incomingDistElectron) -and
           ((Resolve-Path -LiteralPath $incomingDistElectron).Path -ne (Resolve-Path -LiteralPath (Join-Path $appRuntimeRoot 'dist-electron') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path -First 1))
         ) {
-          Remove-DirectoryRobust -Path $destUnpackedDistElectron
-          $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
-          }
-          Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+          Install-ManagedDistElectronPayload -IncomingDistElectron $incomingDistElectron
         }
       } else {
-        Remove-DirectoryRobust -Path $destUnpackedDistElectron
-        $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
-        }
-        Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+        Install-ManagedDistElectronPayload -IncomingDistElectron $incomingDistElectron
       }
       Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
     } else {
-      $incomingAsar = $null
-      foreach ($candidate in @(
-        (Join-Path $tempPath 'app.asar'),
-        (Join-Path $tempPath 'resources\app.asar')
-      )) {
-        if (Test-Path -LiteralPath $candidate) {
-          $incomingAsar = $candidate
-          break
-        }
-      }
-      if (-not $incomingAsar) {
-        $incomingAsarMatch = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
-          Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'app.asar' } |
-          Select-Object -First 1
-        if ($incomingAsarMatch) {
-          $incomingAsar = $incomingAsarMatch.FullName
-        }
-      }
-
-      $incomingDistElectron = $null
-      foreach ($candidate in @(
-        (Join-Path $tempPath 'dist-electron'),
-        (Join-Path $tempPath 'app.asar.unpacked\dist-electron'),
-        (Join-Path $tempPath 'resources\app.asar.unpacked\dist-electron')
-      )) {
-        if (Test-Path -LiteralPath $candidate) {
-          $incomingDistElectron = $candidate
-          break
-        }
-      }
-      if (-not $incomingDistElectron) {
-        $mainCandidate = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
-          Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'main.js' -and $_.FullName -like '*dist-electron*desktop-app*electron*' } |
-          Select-Object -First 1
-        if ($mainCandidate) {
-          $incomingDistElectron = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $mainCandidate.FullName))
-        }
-      }
-
-      if (-not [string]::IsNullOrWhiteSpace($incomingAsar) -and (Test-Path -LiteralPath $incomingAsar)) {
-        Move-Item -LiteralPath $incomingAsar -Destination $destPath -Force
-        if (-not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and (Test-Path -LiteralPath $incomingDistElectron)) {
-          Remove-DirectoryRobust -Path $destUnpackedDistElectron
-          $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
-          }
-          Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
-        }
-      } else {
-        $plainResourcesRoot = $tempPath
-        if (Test-Path -LiteralPath (Join-Path $tempPath 'resources')) {
-          $plainResourcesRoot = Join-Path $tempPath 'resources'
-        }
-        if (-not (Test-Path -LiteralPath (Join-Path $plainResourcesRoot 'app'))) {
-          throw "Managed fast payload is missing both app.asar and plain-file resources/app at $tempPath"
-        }
-        Remove-DirectoryRobust -Path $appResourcesDir
-        $appResourcesParent = Split-Path -Parent $appResourcesDir
-        if (-not (Test-Path -LiteralPath $appResourcesParent)) {
-          New-Item -ItemType Directory -Path $appResourcesParent -Force | Out-Null
-        }
-        Move-Item -LiteralPath $plainResourcesRoot -Destination $appResourcesDir -Force
-      }
+      Install-ManagedFullResourcesPayload -PayloadRoot $tempPath
       Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
     }
   } else {
@@ -693,10 +1137,19 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       if (Test-Path -LiteralPath $extractRoot) {
         Remove-Item -LiteralPath $extractRoot -Recurse -Force
       }
+      if (-not (Test-Path -LiteralPath $tempPath -PathType Leaf)) {
+        throw "Managed runtime archive was not present before extraction: $tempPath"
+      }
+      $archiveItem = Get-Item -LiteralPath $tempPath -Force
+      if ($archiveItem.Length -le 0) {
+        throw "Managed runtime archive is empty before extraction: $tempPath"
+      }
       New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
       & tar.exe -xf $tempPath -C $extractRoot
       if ($LASTEXITCODE -ne 0) {
-        throw "Failed to extract managed runtime archive: $tempPath"
+        $archiveStillExists = Test-Path -LiteralPath $tempPath -PathType Leaf
+        $archiveLength = if ($archiveStillExists) { (Get-Item -LiteralPath $tempPath -Force).Length } else { 0 }
+        throw "Failed to extract managed runtime archive: $tempPath existsAfterFailure=$archiveStillExists lengthAfterFailure=$archiveLength"
       }
 
       $incomingRuntimeRoot = $null
@@ -725,37 +1178,49 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
         throw "Managed runtime archive is missing dist-electron at $extractRoot"
       }
+      Assert-ManagedWindowsRuntimeBaselineForDelta -IncomingDistElectron $incomingDistElectron
 
       if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
-        Remove-DirectoryRobust -Path $appRuntimeRoot
-        if (-not (Test-Path -LiteralPath $appResourcesDir)) {
-          New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
-        }
-        Move-Item -LiteralPath $incomingRuntimeRoot -Destination $appRuntimeRoot -Force
+        Install-ManagedRuntimeRootPayload -IncomingRuntimeRoot $incomingRuntimeRoot
         if (
           -not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and
           (Test-Path -LiteralPath $incomingDistElectron) -and
           ((Resolve-Path -LiteralPath $incomingDistElectron).Path -ne (Resolve-Path -LiteralPath (Join-Path $appRuntimeRoot 'dist-electron') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path -First 1))
         ) {
-          Remove-DirectoryRobust -Path $destUnpackedDistElectron
-          $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
-          }
-          Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+          Install-ManagedDistElectronPayload -IncomingDistElectron $incomingDistElectron
         }
       } else {
-        Remove-DirectoryRobust -Path $destUnpackedDistElectron
-        $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
-        }
-        Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+        Install-ManagedDistElectronPayload -IncomingDistElectron $incomingDistElectron
       }
       Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
       Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
     } else {
-      Move-Item -LiteralPath $tempPath -Destination $destPath -Force
+      $tempLeafName = Split-Path -Leaf $tempPath
+      if ($tempLeafName -like '*.tar*') {
+        $extractRoot = "$tempPath.extracted"
+        if (Test-Path -LiteralPath $extractRoot) {
+          Remove-Item -LiteralPath $extractRoot -Recurse -Force
+        }
+        if (-not (Test-Path -LiteralPath $tempPath -PathType Leaf)) {
+          throw "Managed resources archive was not present before extraction: $tempPath"
+        }
+        $archiveItem = Get-Item -LiteralPath $tempPath -Force
+        if ($archiveItem.Length -le 0) {
+          throw "Managed resources archive is empty before extraction: $tempPath"
+        }
+        New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+        & tar.exe -xf $tempPath -C $extractRoot
+        if ($LASTEXITCODE -ne 0) {
+          $archiveStillExists = Test-Path -LiteralPath $tempPath -PathType Leaf
+          $archiveLength = if ($archiveStillExists) { (Get-Item -LiteralPath $tempPath -Force).Length } else { 0 }
+          throw "Failed to extract managed resources archive: $tempPath existsAfterFailure=$archiveStillExists lengthAfterFailure=$archiveLength"
+        }
+        Install-ManagedFullResourcesPayload -PayloadRoot $extractRoot
+        Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+      } else {
+        Move-Item -LiteralPath $tempPath -Destination $destPath -Force
+      }
     }
   }
 
@@ -767,7 +1232,21 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     (Join-Path $appRuntimeRoot 'dist-electron'),
     (Join-Path $appRuntimeRoot 'node_modules')
   )
-  Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules')
+  Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'installed app runtime'
+  $installedElectronRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
+  $installedRootNodeModules = Join-Path $appRuntimeRoot 'node_modules'
+  if (
+    -not (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $installedElectronRuntimeNodeModules) -and
+    -not (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $installedRootNodeModules)
+  ) {
+    $runtimeMissing = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $installedElectronRuntimeNodeModules)
+    $rootMissing = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $installedRootNodeModules)
+    throw (
+      "Managed Windows Electron runtime node_modules is incomplete in the installed app. " +
+      "Missing in dist-electron runtime node_modules: $($runtimeMissing -join ', '); " +
+      "missing in app.asar.unpacked root node_modules: $($rootMissing -join ', ')"
+    )
+  }
 
   if (-not (Test-Path -LiteralPath $startupDir)) {
     New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
@@ -880,30 +1359,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value '' -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
 
-  $launchStdoutPath = Join-Path $runtimeProfileRoot 'aglit-install-launch-stdout.log'
-  $launchStderrPath = Join-Path $runtimeProfileRoot 'aglit-install-launch-stderr.log'
-  $managedDeviceIdCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
-    "set `"AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId`" && "
-  } else {
-    ''
-  }
-  $managedDeviceNameCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
-    "set `"AGLIT_REMOTE_ACCESS_DEVICE_NAME=$managedDeviceName`" && "
-  } else {
-    ''
-  }
-  foreach ($path in @($launchStdoutPath, $launchStderrPath)) {
-    if (Test-Path -LiteralPath $path) {
-      Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    }
-  }
-  $launchCmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exePath`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$launchStdoutPath`" 2>`"$launchStderrPath`""
-  $launchProcess = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $launchCmdLine -WorkingDirectory $appRoot -PassThru
+  Start-ScheduledTask -TaskName $scheduledTaskName
   Start-Sleep -Seconds $launchWaitSeconds
-  $launchProcess.Refresh()
+  $launchProcess = Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $exePath } |
+    Sort-Object StartTime -Descending |
+    Select-Object -First 1
 
   $health = $null
-  $healthDeadline = (Get-Date).AddSeconds([Math]::Max(10, $launchWaitSeconds + 12))
+  $healthDeadline = (Get-Date).AddSeconds([Math]::Max(30, $launchWaitSeconds + 24))
   do {
     try {
       $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 3 |
@@ -943,6 +1407,72 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     }
   }
 
+  if (-not $health) {
+    $stdoutTail = if (Test-Path -LiteralPath $startupStdoutPath) {
+      (Get-Content -LiteralPath $startupStdoutPath -Tail 80 -ErrorAction SilentlyContinue) -join "`n"
+    } else {
+      ''
+    }
+    $stderrTail = if (Test-Path -LiteralPath $startupStderrPath) {
+      (Get-Content -LiteralPath $startupStderrPath -Tail 80 -ErrorAction SilentlyContinue) -join "`n"
+    } else {
+      ''
+    }
+    $bootstrapLogPath = Join-Path $runtimeUserDataRoot 'bootstrap.log'
+    $bootstrapTail = if (Test-Path -LiteralPath $bootstrapLogPath) {
+      (Get-Content -LiteralPath $bootstrapLogPath -Tail 80 -ErrorAction SilentlyContinue) -join "`n"
+    } else {
+      ''
+    }
+    $processSnapshot = try {
+      @(
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -like 'Aglit*' -or $_.CommandLine -like '*Aglit AI*' -or $_.CommandLine -like '*cloudflared*' } |
+          ForEach-Object {
+            $owner = $null
+            try {
+              $owner = $_ | Invoke-CimMethod -MethodName GetOwner -ErrorAction Stop
+            } catch {}
+            [ordered]@{
+              name = $_.Name
+              processId = $_.ProcessId
+              parentProcessId = $_.ParentProcessId
+              owner = if ($owner -and $owner.User) { "$($owner.Domain)\$($owner.User)" } else { $null }
+              commandLine = $_.CommandLine
+              executablePath = $_.ExecutablePath
+            }
+          }
+      ) | ConvertTo-Json -Depth 6 -Compress
+    } catch {
+      "ERROR: $($_.Exception.Message)"
+    }
+    $listeningSnapshot = try {
+      @(
+        Get-NetTCPConnection -ErrorAction SilentlyContinue |
+          Where-Object { $_.LocalPort -in 49117, 49118, 49119 } |
+          Select-Object State, LocalAddress, LocalPort, RemoteAddress, RemotePort, OwningProcess
+      ) | ConvertTo-Json -Depth 4 -Compress
+    } catch {
+      "ERROR: $($_.Exception.Message)"
+    }
+    $recentCrashEvents = try {
+      @(
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue |
+          Where-Object {
+            $_.ProviderName -like '*Application Error*' -or
+            $_.ProviderName -like '*Windows Error Reporting*' -or
+            $_.Message -like '*Aglit AI*' -or
+            $_.Message -like '*app.asar*' -or
+            $_.Message -like '*electron*'
+          } |
+          Select-Object -First 20 TimeCreated, ProviderName, Id, LevelDisplayName, Message
+      ) | ConvertTo-Json -Depth 5 -Compress
+    } catch {
+      "ERROR: $($_.Exception.Message)"
+    }
+    throw "Aglit AI launched but health endpoint did not become ready at http://127.0.0.1:49117/health. pid=$($launchProcess.Id) sessionId=$($launchProcess.SessionId) processes=$processSnapshot listening=$listeningSnapshot recentCrashEvents=$recentCrashEvents stdoutTail=$stdoutTail stderrTail=$stderrTail bootstrapTail=$bootstrapTail"
+  }
+
   [ordered]@{
     appExe = $exePath
     appAsar = $destPath
@@ -960,9 +1490,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     managedRemoteAccessUpdate = $managedRemoteAccessUpdate
     remoteUserAccessStatus = $remoteUserAccessStatus
     launch = [ordered]@{
-      pid = $launchProcess.Id
-      hasExited = $launchProcess.HasExited
-      exitCode = $(if ($launchProcess.HasExited) { $launchProcess.ExitCode } else { $null })
+      method = 'scheduled-task'
+      pid = $(if ($launchProcess) { $launchProcess.Id } else { $null })
+      sessionId = $(if ($launchProcess) { $launchProcess.SessionId } else { $null })
+      hasExited = $false
+      exitCode = $null
     }
     processes = @(
       Get-Process -ErrorAction SilentlyContinue |
@@ -1001,6 +1533,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
     } | ConvertTo-Json -Compress
   )
-))
+)) -MaxAttempts 1
 
 $result | ConvertTo-Json -Depth 6

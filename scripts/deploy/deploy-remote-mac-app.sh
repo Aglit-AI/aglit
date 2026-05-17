@@ -205,17 +205,10 @@ if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
   echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
   exit 1
 fi
-if [[ -f "$ROOT_DIR/packages/aglit-workspace/scripts/export-defaults.ts" ]]; then
-  (
-    cd "$ROOT_DIR"
-    pnpm --filter @aglit-ai/aglit-workspace run export:defaults >/dev/null
-  )
-fi
-if [[ -d "$ROOT_DIR/packages/aglit-workspace/dist/defaults" ]]; then
-  mkdir -p "$SOURCE_APP/Contents/Resources/workspaces"
-  rm -rf "$SOURCE_APP/Contents/Resources/workspaces/aglit-workspace"
-  cp -R "$ROOT_DIR/packages/aglit-workspace/dist/defaults" "$SOURCE_APP/Contents/Resources/workspaces/aglit-workspace"
-fi
+(
+  cd "$ROOT_DIR"
+  node packages/desktop-app/scripts/sync-bundled-workspaces.js --app "$SOURCE_APP"
+)
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -265,6 +258,45 @@ cleanup_remote_host_stage() {
   run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null 2>&1 || true
 }
 
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+sync_managed_guest_tunnel() {
+  local device_id="$1"
+  local device_name="$2"
+  local vm_name="$3"
+  local remote_port="$4"
+  local server_port
+  server_port="$((remote_port - 1))"
+  local quoted_vm
+  quoted_vm="$(shell_quote "$vm_name")"
+  local status_raw
+  status_raw="$(
+    run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$server_port/system/remote-user-access'" 2>/dev/null || true
+  )"
+  local is_enabled
+  is_enabled="$(
+    printf '%s' "$status_raw" | node -e '
+const fs = require("fs");
+const raw = fs.readFileSync(0, "utf8").trim();
+if (!raw) process.exit(0);
+try {
+  const parsed = JSON.parse(raw);
+  if (parsed?.status?.enabled === true || parsed?.enabled === true) process.stdout.write("1");
+} catch {}
+' 2>/dev/null
+  )"
+  if [[ "$is_enabled" != "1" ]]; then
+    echo "Skipping managed device registration refresh for ${device_id}; guest Anywhere Access is not enabled" >&2
+    return 0
+  fi
+  echo "Refreshing managed device registration metadata for ${device_id}"
+  node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+    --device-id "$device_id" \
+    --device-name "$device_name"
+}
+
 trap 'cleanup_remote_host_stage; release_remote_lock' ERR
 
 run_host_shell "
@@ -282,13 +314,15 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   echo "Using source bundle directly on local managed host staging path."
 else
   if [[ "$DELTA_JS_ONLY" == "1" ]]; then
+    host_payload_resources_q="$(shell_quote "$host_payload_app/Contents/Resources")"
+    host_payload_unpacked_q="$(shell_quote "$host_payload_app/Contents/Resources/app.asar.unpacked")"
     run_host_shell "mkdir -p '$host_payload_app/Contents/Resources/app.asar.unpacked/dist-electron' '$host_payload_frameworks_dir'" >/dev/null
     echo "Copying JS/runtime delta payload to host staging area..."
     if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" != "1" ]]; then
       gzip -1 -c "$SOURCE_APP/Contents/Resources/app.asar" | \
         ssh "$TAILSCALE_HOST" "
           set -e
-          target_dir=$(printf '%q' "$host_payload_app/Contents/Resources")
+          target_dir=$host_payload_resources_q
           incoming_file=\"\$target_dir/.app.asar.incoming-$deploy_id\"
           target_file=\"\$target_dir/app.asar\"
           mkdir -p \"\$target_dir\"
@@ -309,8 +343,8 @@ else
     tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | \
       ssh "$TAILSCALE_HOST" "
         set -e
-        target_parent=$(printf '%q' "$host_payload_app/Contents/Resources/app.asar.unpacked")
-        target_resources=$(printf '%q' "$host_payload_app/Contents/Resources")
+        target_parent=$host_payload_unpacked_q
+        target_resources=$host_payload_resources_q
         incoming_dir=\"\$target_parent/.dist-electron.incoming-$deploy_id\"
         rm -rf \"\$incoming_dir\"
         mkdir -p \"\$incoming_dir\"
@@ -517,9 +551,20 @@ if not isinstance(settings, dict):
     settings = {}
 
 settings.pop('remoteAccessDeviceId', None)
+settings.pop('runInVirtualMachine', None)
 settings['remoteAccessDeviceName'] = device_name
-settings['runInVirtualMachine'] = True
+settings['enableAnywhereAccess'] = True
 settings['managedStartHidden'] = True
+provider_settings = settings.get('providerSettings')
+if not isinstance(provider_settings, dict):
+    provider_settings = {}
+provider_settings.update({
+    'chatProvider': 'aglit',
+    'chatModel': 'smart-auto',
+    'visionProvider': 'aglit',
+    'visionModel': 'smart-auto',
+})
+settings['providerSettings'] = provider_settings
 payload['settings'] = settings
 
 with open(settings_path, 'w', encoding='utf-8') as handle:
@@ -1173,6 +1218,7 @@ device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
 log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
 payload = {{
     'Label': 'ai.aglit.desktop.managed',
@@ -1195,6 +1241,7 @@ payload = {{
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+        'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
@@ -1203,6 +1250,29 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
+managed_app_path={q(app_path)}
+seed_screen_capture_tcc_db() {{
+  tcc_db="$1"
+  [ -f "$tcc_db" ] || return 0
+  [ -w "$tcc_db" ] || return 0
+  sqlite_bin="$(command -v sqlite3 || true)"
+  [ -n "$sqlite_bin" ] || return 0
+  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
+  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
+  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
+  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('kTCCServiceScreenCapture','$client',0,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+  done
+  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
+    [ -e "$client" ] || continue
+    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('kTCCServiceScreenCapture','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+  done
+}}
+seed_screen_capture_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
+seed_screen_capture_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
+killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
 launchctl kickstart -k "gui/$uid/$label" || true
@@ -1301,6 +1371,13 @@ try:
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    target_app,
+                    device_name,
+                    email_task_triggers_enabled,
+                )
+                smoke_check(vm_name, target_app, remote_port)
             else:
                 tart_shell(
                     vm_name,
@@ -1516,9 +1593,20 @@ if not isinstance(settings, dict):
     settings = {}
 
 settings.pop('remoteAccessDeviceId', None)
+settings.pop('runInVirtualMachine', None)
 settings['remoteAccessDeviceName'] = device_name
-settings['runInVirtualMachine'] = True
+settings['enableAnywhereAccess'] = True
 settings['managedStartHidden'] = True
+provider_settings = settings.get('providerSettings')
+if not isinstance(provider_settings, dict):
+    provider_settings = {}
+provider_settings.update({
+    'chatProvider': 'aglit',
+    'chatModel': 'smart-auto',
+    'visionProvider': 'aglit',
+    'visionModel': 'smart-auto',
+})
+settings['providerSettings'] = provider_settings
 payload['settings'] = settings
 
 with open(settings_path, 'w', encoding='utf-8') as handle:
@@ -2159,6 +2247,7 @@ device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
 log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
 payload = {{
     'Label': 'ai.aglit.desktop.managed',
@@ -2181,6 +2270,7 @@ payload = {{
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+        'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
@@ -2287,6 +2377,13 @@ try:
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    target_app,
+                    device_name,
+                    email_task_triggers_enabled,
+                )
+                smoke_check(vm_name, target_app, remote_port)
             else:
                 tart_shell(
                     vm_name,
@@ -2368,5 +2465,24 @@ fi
 trap - ERR
 cleanup_remote_host_stage
 release_remote_lock
+
+printf '%s' "$GUEST_TARGETS_B64" | node -e '
+const fs = require("fs");
+const encoded = fs.readFileSync(0, "utf8").trim();
+const targets = encoded ? JSON.parse(Buffer.from(encoded, "base64").toString("utf8")) : [];
+for (const target of targets) {
+  const fields = [
+    target.deviceId || "",
+    target.deviceName || "",
+    target.vmName || "",
+    String(target.remotePort || ""),
+  ];
+  console.log(fields.join("\t"));
+}
+' | while IFS=$'\t' read -r device_id device_name vm_name remote_port; do
+  if [[ -n "$device_id" && -n "$vm_name" && "$remote_port" =~ ^[0-9]+$ ]]; then
+    sync_managed_guest_tunnel "$device_id" "$device_name" "$vm_name" "$remote_port"
+  fi
+done
 
 echo "Remote host fanout deploy succeeded."

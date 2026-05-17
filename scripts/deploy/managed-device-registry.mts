@@ -266,6 +266,30 @@ if (command === 'resolve-windows') {
       guestTargets,
     })
   );
+} else if (command === 'resolve-linux') {
+  const device = findRolloutDevice(registry, 'linux', {
+    hostId: args['host-id'],
+    deviceId: args['device-id'],
+  });
+  if (!device) {
+    throw new Error(
+      args['host-id']
+        ? `Managed host not found: ${args['host-id']}`
+        : `Managed device not found: ${args['device-id']}`
+    );
+  }
+  process.stdout.write(
+    JSON.stringify({
+      sshHost: `${DEFAULT_HOST_USER}@${device.dns}`,
+      hostUser: DEFAULT_HOST_USER,
+      hostId: device.dns,
+      hostName: device.dns,
+      vmName: device.vmName,
+      managedDeviceId: device.deviceId ?? '',
+      managedDeviceName: device.deviceName,
+      managedDevicePrivateKeyBase64: loadPrivateKeyBase64(device),
+    })
+  );
 } else if (command === 'resolve-ssh') {
   const device = registry.find(entry => entry.deviceId === args['device-id']);
   if (!device) {

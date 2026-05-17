@@ -44,19 +44,42 @@ SSH_PORT= VNC_PORT= scripts/vm/linux/run-vm.sh
 
 Other knobs are `MEMORY_MB` and `SMP` for RAM/CPU.
 
-## 3. Push the Linux build and run a smoke command
+The default network mode is QEMU user-mode NAT. Keep that default for isolated
+Linux demo devices. If WebRTC needs relay traversal, pass TURN/ICE settings to
+the app with `AGLIT_LINUX_APP_ENV_FILE` rather than switching the guest onto a
+broader host/LAN network.
 
-Set `AGLIT_LINUX_APP_PATH` to the packaged Linux artifact (AppImage or `.deb`)
-you want to validate, then run:
+## 3. Push the Linux build and run a managed smoke check
+
+Set `AGLIT_LINUX_APP_PATH` to the packaged Linux AppImage you want to validate,
+then run:
 
 ```
 AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage scripts/vm/linux/run-e2e-smoke.sh
 ```
 
-The script copies the build into the VM, marks it executable, and launches a
-simple `--version` smoke command while writing logs to `~/artifacts/` inside the
-guest. Extend this script to run richer automation (e.g., scripted UI steps via
-`xdotool`) once the base flow works.
+The script copies the build into the VM, configures the managed Linux runtime
+profile, launches the app under the guest desktop session, and waits for both
+the local desktop API health endpoint and the remote-access health endpoint.
+If the runtime needs private launch-time settings such as managed WebRTC ICE
+servers, put shell-style exports in a local file and pass it without committing
+the file:
+
+```
+AGLIT_LINUX_APP_ENV_FILE=/path/to/linux-managed-env.sh \
+AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage \
+scripts/vm/linux/run-e2e-smoke.sh
+```
+
+For a managed demo-device check, also pass the seeded identity:
+
+```
+AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage \
+AGLIT_MANAGED_DEVICE_ID=17c125cde5b5f413 \
+AGLIT_MANAGED_DEVICE_NAME="Demo Linux" \
+AGLIT_MANAGED_PRIVATE_KEY_PATH="$HOME/.aglit-ai/managed-device-identities/17c125cde5b5f413/app-rsa-key.pem" \
+scripts/vm/linux/run-e2e-smoke.sh
+```
 
 ## 4. Fully automated helper
 
@@ -76,6 +99,6 @@ executes the smoke script, and then shuts the VM down.
   works, but x86 guests will use TCG if HVF/KVM acceleration isn’t available,
   so expect slower boots. Adjust `UBUNTU_ARCH`/`QEMU_BIN` if you prefer an
   `aarch64` guest.
-- The harness currently runs `AppImage --version` as a placeholder. Replace the
-  command in `run-e2e-smoke.sh` with a more realistic e2e driver once the app
-  exposes scripted smoke tests.
+- Linux release artifacts must be built on Linux. The desktop packager refuses
+  Linux packaging from macOS/Windows by default because native dependencies
+  such as Sharp, cloudflared, better-sqlite3, and Node must match the target OS.

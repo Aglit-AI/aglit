@@ -17,6 +17,8 @@ packages:
   - curl
   - git
   - unzip
+  - xserver-xorg
+  - lightdm
   - xfce4
   - xfce4-goodies
   - dbus-x11
@@ -24,13 +26,51 @@ packages:
   - imagemagick
   - xvfb
 write_files:
-  - owner: aglit:aglit
-    path: /home/aglit/.profile
-    append: true
+  - owner: root:root
+    path: /etc/lightdm/lightdm.conf.d/50-aglit-autologin.conf
     content: |
-      export DISPLAY=:0
+      [Seat:*]
+      autologin-user=aglit
+      autologin-user-timeout=0
+      user-session=xfce
+  - owner: root:root
+    permissions: '0755'
+    path: /usr/local/bin/aglit-display-ready
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      export DISPLAY="${DISPLAY:-:0}"
+      for _ in $(seq 1 60); do
+        if xset q >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+      done
+
+      xset -dpms >/dev/null 2>&1 || true
+      xset s off >/dev/null 2>&1 || true
+      xset s noblank >/dev/null 2>&1 || true
+      xset dpms force on >/dev/null 2>&1 || true
+      xset s reset >/dev/null 2>&1 || true
+      xsetroot -solid '#1f6feb' >/dev/null 2>&1 || true
+  - owner: root:root
+    permissions: '0644'
+    path: /etc/xdg/autostart/aglit-display-ready.desktop
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Aglit Display Ready
+      Exec=/usr/local/bin/aglit-display-ready
+      X-GNOME-Autostart-enabled=true
+      NoDisplay=true
 runcmd:
   - [ systemctl, enable, --now, ssh ]
-  - [ systemctl, enable, --now, qemu-guest-agent ]
+  - [ bash, -lc, 'systemctl start qemu-guest-agent || true' ]
+  - [ bash, -lc, 'echo /usr/sbin/lightdm > /etc/X11/default-display-manager' ]
+  - [ systemctl, start, lightdm ]
+  - [ chown, -R, aglit:aglit, /home/aglit ]
   - [ sudo, -u, aglit, mkdir, -p, /home/aglit/artifacts ]
+  - [ sudo, -u, aglit, bash, -lc, 'printf "\nexport DISPLAY=:0\n" >> ~/.profile' ]
   - [ sudo, -u, aglit, bash, -lc, 'echo "export AGLIT_VM=1" >> ~/.bashrc' ]
+  - [ sudo, -u, aglit, bash, -lc, 'DISPLAY=:0 /usr/local/bin/aglit-display-ready || true' ]

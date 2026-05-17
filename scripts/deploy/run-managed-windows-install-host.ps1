@@ -114,6 +114,39 @@ try {
   } else {
     $exitCode = [int]$installProcess.ExitCode
   }
+
+  if ($exitCode -eq 0) {
+    $stdoutRaw = if (Test-Path -LiteralPath $StdoutPath) {
+      $content = Get-Content -LiteralPath $StdoutPath -Raw -ErrorAction SilentlyContinue
+      if ($null -eq $content) { '' } else { [string]$content }
+    } else {
+      ''
+    }
+    $stderrRaw = if (Test-Path -LiteralPath $StderrPath) {
+      $content = Get-Content -LiteralPath $StderrPath -Raw -ErrorAction SilentlyContinue
+      if ($null -eq $content) { '' } else { [string]$content }
+    } else {
+      ''
+    }
+    $hasJsonResult = $false
+    $jsonStart = $stdoutRaw.IndexOf('{')
+    $jsonEnd = $stdoutRaw.LastIndexOf('}')
+    if ($jsonStart -ge 0 -and $jsonEnd -gt $jsonStart) {
+      try {
+        $parsedResult = $stdoutRaw.Substring($jsonStart, $jsonEnd - $jsonStart + 1) | ConvertFrom-Json -ErrorAction Stop
+        $hasJsonResult = -not [string]::IsNullOrWhiteSpace([string]$parsedResult.appExe)
+      } catch {
+        $hasJsonResult = $false
+      }
+    }
+    if (-not $hasJsonResult) {
+      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but did not emit a valid install result JSON'
+      $exitCode = 1
+    } elseif ($stderrRaw -match '(?im)(^|\\b)(NativeCommandError|Error opening archive|Failed to extract managed runtime archive|Guest file copy verification failed)') {
+      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but stderr contains a fatal install error'
+      $exitCode = 1
+    }
+  }
 } catch {
   try {
     $runnerErrorPath = "$StderrPath.host-runner.log"

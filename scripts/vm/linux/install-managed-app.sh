@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+
+# Install and launch a managed Linux desktop AppImage inside the Linux VM.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+INFO_FILE="${INFO_FILE:-${SCRIPT_DIR}/artifacts/vm-info.env}"
+
+SSH_PORT="${SSH_PORT:-}"
+SSH_HOST="${SSH_HOST:-127.0.0.1}"
+SSH_USER="${SSH_USER:-aglit}"
+SSH_TARGET="${SSH_USER}@${SSH_HOST}"
+APP_PATH="${AGLIT_LINUX_APP_PATH:-}"
+REMOTE_APP_PATH="${REMOTE_APP_PATH:-/home/${SSH_USER}/Apps/Aglit.AppImage}"
+REMOTE_APPDIR="${AGLIT_REMOTE_APPDIR:-}"
+REMOTE_LOG_DIR="${REMOTE_LOG_DIR:-/home/${SSH_USER}/artifacts}"
+MANAGED_DEVICE_ID="${AGLIT_MANAGED_DEVICE_ID:-${AGLIT_REMOTE_ACCESS_DEVICE_ID:-}}"
+MANAGED_DEVICE_NAME="${AGLIT_MANAGED_DEVICE_NAME:-${AGLIT_REMOTE_ACCESS_DEVICE_NAME:-Demo Linux}}"
+MANAGED_PRIVATE_KEY_PATH="${AGLIT_MANAGED_PRIVATE_KEY_PATH:-}"
+APP_ENV_FILE="${AGLIT_LINUX_APP_ENV_FILE:-}"
+REMOTE_APP_ENV_FILE="${AGLIT_LINUX_REMOTE_APP_ENV_FILE:-/home/${SSH_USER}/.config/Aglit AI/managed-env.sh}"
+INSTALL_RUNTIME_DEPS="${AGLIT_LINUX_INSTALL_RUNTIME_DEPS:-1}"
+WAIT_FOR_HEALTH="${AGLIT_LINUX_WAIT_FOR_HEALTH:-1}"
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+
+remote_assign() {
+  local key="$1"
+  local value="$2"
+  printf '%s=%q' "${key}" "${value}"
+}
+
+if [[ -z "${SSH_PORT}" && -f "${INFO_FILE}" ]]; then
+  # shellcheck disable=SC1090
+  source "${INFO_FILE}"
+fi
+
+if [[ -z "${SSH_PORT}" ]]; then
+  echo "SSH_PORT is empty. Launch the VM with SSH forwarding before installing the app." >&2
+  exit 1
+fi
+
+if [[ -z "${APP_PATH}" && -z "${AGLIT_REMOTE_APP_PATH:-}" ]]; then
+  echo "Set AGLIT_LINUX_APP_PATH to the Linux AppImage to copy, or AGLIT_REMOTE_APP_PATH to use an existing guest path." >&2
+  exit 1
+fi
+
+if [[ -n "${APP_PATH}" && ! -f "${APP_PATH}" ]]; then
+  echo "File ${APP_PATH} not found." >&2
+  exit 1
+fi
+
+wait_for_ssh() {
+  echo "Waiting for SSH on ${SSH_HOST}:${SSH_PORT}..."
+  local attempt=0
+  local max_attempts=120
+  until ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "echo vm-ready" >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [[ "${attempt}" -ge "${max_attempts}" ]]; then
+      echo "SSH port ${SSH_PORT} did not become available after $((max_attempts * 2)) seconds." >&2
+      exit 1
+    fi
+    sleep 2
+  done
+}
+
+wait_for_ssh
+
+if [[ -n "${APP_PATH}" ]]; then
+  echo "Copying Linux AppImage to ${SSH_TARGET}:${REMOTE_APP_PATH}..."
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"$(dirname "${REMOTE_APP_PATH}")\" \"${REMOTE_LOG_DIR}\""
+  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${APP_PATH}" "${SSH_TARGET}:${REMOTE_APP_PATH}"
+else
+  REMOTE_APP_PATH="${AGLIT_REMOTE_APP_PATH}"
+fi
+
+if [[ -n "${MANAGED_PRIVATE_KEY_PATH}" ]]; then
+  if [[ ! -f "${MANAGED_PRIVATE_KEY_PATH}" ]]; then
+    echo "Managed private key not found: ${MANAGED_PRIVATE_KEY_PATH}" >&2
+    exit 1
+  fi
+  echo "Copying managed private key into the guest runtime profile..."
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"/home/${SSH_USER}/.config/Aglit AI\""
+  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${MANAGED_PRIVATE_KEY_PATH}" "${SSH_TARGET}:/home/${SSH_USER}/.config/Aglit AI/app-rsa-key.pem"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "chmod 600 \"/home/${SSH_USER}/.config/Aglit AI/app-rsa-key.pem\""
+fi
+
+if [[ -n "${APP_ENV_FILE}" ]]; then
+  if [[ ! -f "${APP_ENV_FILE}" ]]; then
+    echo "Runtime env file not found: ${APP_ENV_FILE}" >&2
+    exit 1
+  fi
+  echo "Copying managed runtime env file into the guest profile..."
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"$(dirname "${REMOTE_APP_ENV_FILE}")\""
+  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${APP_ENV_FILE}" "${SSH_TARGET}:${REMOTE_APP_ENV_FILE}"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "chmod 600 \"${REMOTE_APP_ENV_FILE}\""
+fi
+
+echo "Configuring and launching managed Linux app..."
+ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
+  "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
+  "$(remote_assign REMOTE_LOG_DIR "${REMOTE_LOG_DIR}")" \
+  "$(remote_assign MANAGED_DEVICE_ID "${MANAGED_DEVICE_ID}")" \
+  "$(remote_assign MANAGED_DEVICE_NAME "${MANAGED_DEVICE_NAME}")" \
+  "$(remote_assign REMOTE_APP_ENV_FILE "${REMOTE_APP_ENV_FILE}")" \
+  "$(remote_assign INSTALL_RUNTIME_DEPS "${INSTALL_RUNTIME_DEPS}")" \
+  "$(remote_assign WAIT_FOR_HEALTH "${WAIT_FOR_HEALTH}")" \
+  bash <<'EOF'
+set -euo pipefail
+
+APP="${REMOTE_APP_PATH}"
+APPDIR_VALUE="${REMOTE_APPDIR:-}"
+LOG_DIR="${REMOTE_LOG_DIR}"
+CONFIG_DIR="${HOME}/.config/Aglit AI"
+SETTINGS_PATH="${CONFIG_DIR}/system-settings.json"
+USERS_PATH="${CONFIG_DIR}/users.json"
+APP_ENV_PATH="${REMOTE_APP_ENV_FILE:-}"
+STDOUT_LOG="${LOG_DIR}/aglit-linux-managed.out.log"
+STDERR_LOG="${LOG_DIR}/aglit-linux-managed.err.log"
+
+mkdir -p "$(dirname "${APP}")" "${LOG_DIR}" "${CONFIG_DIR}"
+chmod +x "${APP}"
+if [[ -z "${APPDIR_VALUE}" && "${APP}" == */squashfs-root/* ]]; then
+  APPDIR_VALUE="${APP%%/squashfs-root/*}/squashfs-root"
+fi
+
+if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ]]; then
+  sudo apt-get update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    libfuse2 \
+    zlib1g \
+    libgtk-3-0 \
+    libnss3 \
+    libxss1 \
+    libasound2 \
+    libgbm1 \
+    libnotify4 \
+    libxtst6 \
+    dbus-x11 \
+    xfce4-panel \
+    xfdesktop4 \
+    xfwm4 \
+    x11-xserver-utils \
+    xvfb \
+    xdg-utils \
+    curl
+fi
+
+if [[ -n "${MANAGED_DEVICE_ID}" ]]; then
+  python3 - "${SETTINGS_PATH}" "${USERS_PATH}" "${MANAGED_DEVICE_ID}" "${MANAGED_DEVICE_NAME}" <<'PY'
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+settings_path, users_path, device_id, device_name = sys.argv[1:5]
+now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+def read_json(path, fallback):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return fallback
+    except json.JSONDecodeError:
+        return fallback
+
+system = read_json(settings_path, {"settings": {}})
+settings = system.setdefault("settings", {})
+settings.setdefault("providerSettings", {})
+settings.setdefault("installedAt", now)
+settings["updatedAt"] = now
+settings["enableAnywhereAccess"] = True
+settings["isDemoComputer"] = True
+settings["demoModeEnabled"] = True
+settings["managedStartHidden"] = True
+settings["remoteAccessDeviceId"] = device_id
+settings["remoteAccessDeviceName"] = device_name
+os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+with open(settings_path, "w", encoding="utf-8") as handle:
+    json.dump(system, handle, indent=2)
+    handle.write("\n")
+
+users = read_json(users_path, {})
+default_user = users.setdefault("default-user", {})
+default_user["enableAnywhereAccess"] = True
+default_user["selectedDesktopApiProvider"] = default_user.get("selectedDesktopApiProvider") or "openai"
+with open(users_path, "w", encoding="utf-8") as handle:
+    json.dump(users, handle, indent=2)
+    handle.write("\n")
+PY
+fi
+
+if command -v xset >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY:-:0}" xset -dpms >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY:-:0}" xset s off >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY:-:0}" xset s noblank >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY:-:0}" xset dpms force on >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY:-:0}" xset s reset >/dev/null 2>&1 || true
+fi
+if command -v xsetroot >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY:-:0}" xsetroot -solid '#1f6feb' >/dev/null 2>&1 || true
+fi
+
+python3 - <<'PY'
+import os
+import re
+import signal
+import subprocess
+import time
+
+patterns = [
+    re.compile(r"@aglit-aidesktop-app"),
+    re.compile(r"Aglit\.AppImage"),
+    re.compile(r"Aglit\.AI-.*linux.*AppImage"),
+    re.compile(r"/tmp/\.mount_Aglit\."),
+    re.compile(r"app\.asar.*desktop"),
+    re.compile(r"cloudflared tunnel .*--url http://localhost:49118"),
+]
+self_pid = os.getpid()
+parent_pid = os.getppid()
+output = subprocess.check_output(["ps", "-eo", "pid=,args="], text=True)
+pids = []
+for line in output.splitlines():
+    try:
+        pid_text, command = line.strip().split(None, 1)
+        pid = int(pid_text)
+    except ValueError:
+        continue
+    if pid in {self_pid, parent_pid}:
+        continue
+    if any(pattern.search(command) for pattern in patterns):
+        pids.append(pid)
+
+for pid in pids:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+time.sleep(1)
+for pid in pids:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        continue
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+PY
+sleep 2
+
+if [[ -n "${APP_ENV_PATH}" && -f "${APP_ENV_PATH}" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${APP_ENV_PATH}"
+  set +a
+fi
+
+DISPLAY_VALUE="${DISPLAY:-:0}"
+DISPLAY_NUMBER="${DISPLAY_VALUE#:}"
+DISPLAY_NUMBER="${DISPLAY_NUMBER%%.*}"
+if [[ "${DISPLAY_NUMBER}" =~ ^[0-9]+$ ]]; then
+  DISPLAY_SOCKET="/tmp/.X11-unix/X${DISPLAY_NUMBER}"
+else
+  DISPLAY_SOCKET=""
+fi
+if [[ -n "${DISPLAY_SOCKET}" && ! -S "${DISPLAY_SOCKET}" && -x "$(command -v Xvfb || true)" ]]; then
+  nohup Xvfb "${DISPLAY_VALUE}" -screen 0 1280x800x24 -nolisten tcp \
+    >"${LOG_DIR}/xvfb-${DISPLAY_NUMBER}.log" 2>&1 &
+  echo $! >"${LOG_DIR}/xvfb-${DISPLAY_NUMBER}.pid"
+  for _ in $(seq 1 20); do
+    [[ -S "${DISPLAY_SOCKET}" ]] && break
+    sleep 0.25
+  done
+fi
+if [[ -n "${DISPLAY_SOCKET}" && ! -S "${DISPLAY_SOCKET}" ]]; then
+  echo "Display ${DISPLAY_VALUE} is not available; install/start X or Xvfb before launching Aglit." >&2
+  exit 1
+fi
+if command -v xfwm4 >/dev/null 2>&1 &&
+   command -v xfdesktop >/dev/null 2>&1 &&
+   command -v xfce4-panel >/dev/null 2>&1 &&
+   ! pgrep -u "$(id -u)" -x xfwm4 >/dev/null 2>&1; then
+  if command -v dbus-run-session >/dev/null 2>&1; then
+    nohup env DISPLAY="${DISPLAY_VALUE}" dbus-run-session -- bash -lc 'xfwm4 --replace & xfdesktop & xfce4-panel & wait' \
+      >"${LOG_DIR}/xfce-${DISPLAY_NUMBER:-0}.log" 2>&1 &
+  else
+    nohup env DISPLAY="${DISPLAY_VALUE}" bash -lc 'xfwm4 --replace & xfdesktop & xfce4-panel & wait' \
+      >"${LOG_DIR}/xfce-${DISPLAY_NUMBER:-0}.log" 2>&1 &
+  fi
+  for _ in $(seq 1 20); do
+    pgrep -u "$(id -u)" -x xfwm4 >/dev/null 2>&1 && break
+    sleep 0.25
+  done
+fi
+if command -v xset >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY_VALUE}" xset -dpms >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY_VALUE}" xset s off >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY_VALUE}" xset s noblank >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY_VALUE}" xset dpms force on >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY_VALUE}" xset s reset >/dev/null 2>&1 || true
+fi
+if command -v xsetroot >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY_VALUE}" xsetroot -solid '#1f6feb' >/dev/null 2>&1 || true
+fi
+
+DISPLAY="${DISPLAY_VALUE}" \
+APPDIR="${APPDIR_VALUE}" \
+NODE_ENV=production \
+AGLIT_RUNTIME_MODE=production \
+AGLIT_IS_PACKAGED=1 \
+AGLIT_MANAGED_DEVICE=1 \
+AGLIT_MANAGED_START_HIDDEN=1 \
+AGLIT_REMOTE_ACCESS_DEVICE_ID="${MANAGED_DEVICE_ID}" \
+AGLIT_REMOTE_ACCESS_DEVICE_NAME="${MANAGED_DEVICE_NAME}" \
+ELECTRON_ENABLE_LOGGING=1 \
+ELECTRON_ENABLE_STACK_DUMPING=1 \
+nohup "${APP}" --enable-logging --v=1 --aglit-managed-start-hidden >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
+
+echo $! >"${LOG_DIR}/aglit-linux-managed.pid"
+
+if [[ "${WAIT_FOR_HEALTH}" == "1" ]]; then
+  for _ in $(seq 1 90); do
+    if curl -fsS --max-time 3 http://127.0.0.1:49117/health >/dev/null 2>&1 &&
+       curl -fsS --max-time 3 http://127.0.0.1:49118/health >/dev/null 2>&1; then
+      echo "Aglit Linux managed app is healthy."
+      curl -fsS --max-time 3 http://127.0.0.1:49117/health
+      echo
+      curl -fsS --max-time 3 http://127.0.0.1:49118/health
+      echo
+      exit 0
+    fi
+    sleep 2
+  done
+  echo "Timed out waiting for Aglit Linux health endpoints." >&2
+  tail -100 "${STDERR_LOG}" >&2 || true
+  exit 1
+fi
+EOF
+
+echo "Managed Linux app install complete."

@@ -8,11 +8,16 @@ ARTIFACT_DIR="${ARTIFACT_DIR:-${SCRIPT_DIR}/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
 
 UBUNTU_SERIES="${UBUNTU_SERIES:-jammy}"
-UBUNTU_ARCH="${UBUNTU_ARCH:-amd64}"
+DEFAULT_UBUNTU_ARCH="amd64"
+if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+  DEFAULT_UBUNTU_ARCH="arm64"
+fi
+UBUNTU_ARCH="${UBUNTU_ARCH:-${DEFAULT_UBUNTU_ARCH}}"
 BASE_IMAGE_NAME="${UBUNTU_SERIES}-server-cloudimg-${UBUNTU_ARCH}.img"
 BASE_IMAGE_URL="https://cloud-images.ubuntu.com/${UBUNTU_SERIES}/current/${BASE_IMAGE_NAME}"
 BASE_IMAGE_PATH="${ARTIFACT_DIR}/${BASE_IMAGE_NAME}"
 DISK_PATH="${ARTIFACT_DIR}/aglit-linux.qcow2"
+DISK_SIZE="${DISK_SIZE:-40G}"
 SEED_ISO="${ARTIFACT_DIR}/seed.iso"
 USER_DATA_TEMPLATE="${SCRIPT_DIR}/cloud-init/user-data.tmpl"
 USER_DATA_RENDERED="${ARTIFACT_DIR}/user-data"
@@ -67,8 +72,8 @@ fi
 if [[ -f "${DISK_PATH}" ]]; then
   echo "Disk ${DISK_PATH} already exists. Delete it if you want a clean slate."
 else
-  echo "Creating writable QCOW2 disk at ${DISK_PATH}"
-  qemu-img create -f qcow2 -F qcow2 -b "${BASE_IMAGE_PATH}" "${DISK_PATH}" 40G
+  echo "Creating writable QCOW2 disk at ${DISK_PATH} (${DISK_SIZE})"
+  qemu-img create -f qcow2 -F qcow2 -b "${BASE_IMAGE_PATH}" "${DISK_PATH}" "${DISK_SIZE}"
 fi
 
 echo "Generating cloud-init seed ISO..."
