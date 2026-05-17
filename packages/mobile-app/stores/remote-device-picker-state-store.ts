@@ -18,14 +18,22 @@ export type RemoteDevicePickerDialogData = {
   onOpenComputerSetup: () => void;
 };
 
+type UnavailableDeviceDialogData = {
+  visible: boolean;
+  deviceName: string | null;
+  message: string | null;
+};
+
 type RemoteDevicePickerState = {
   showDevicePicker: boolean;
   devicePickerMode: DevicePickerMode;
   deletingRemoteDeviceIds: Record<string, boolean>;
+  unavailableDeviceDialog: UnavailableDeviceDialogData;
   dialogData: RemoteDevicePickerDialogData;
   setShowDevicePicker: (value: boolean) => void;
   setDevicePickerMode: (value: DevicePickerMode) => void;
   setDeletingRemoteDeviceIds: (value: DeletingRemoteDeviceIdsUpdater) => void;
+  setUnavailableDeviceDialog: (value: Partial<UnavailableDeviceDialogData>) => void;
   setDialogData: (value: RemoteDevicePickerDialogData) => void;
 };
 
@@ -33,6 +41,11 @@ export const useRemoteDevicePickerStateStore = create<RemoteDevicePickerState>(s
   showDevicePicker: false,
   devicePickerMode: 'add',
   deletingRemoteDeviceIds: {},
+  unavailableDeviceDialog: {
+    visible: false,
+    deviceName: null,
+    message: null,
+  },
   dialogData: {
     styles: mobileAppStyles,
     devices: [],
@@ -48,6 +61,13 @@ export const useRemoteDevicePickerStateStore = create<RemoteDevicePickerState>(s
     set(state => ({
       deletingRemoteDeviceIds:
         typeof value === 'function' ? value(state.deletingRemoteDeviceIds) : value,
+    })),
+  setUnavailableDeviceDialog: value =>
+    set(state => ({
+      unavailableDeviceDialog: {
+        ...state.unavailableDeviceDialog,
+        ...value,
+      },
     })),
   setDialogData: value => set({ dialogData: value }),
 }));

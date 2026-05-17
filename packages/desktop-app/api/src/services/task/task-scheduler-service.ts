@@ -89,9 +89,11 @@ interface NodeExecutionResult {
 }
 
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
+type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
 
 const TOOL_IDS = {
   chat: 'p1_chat' as const satisfies FirstPartyToolId,
+  avatar: 'p1_avatar' as const satisfies FirstPartyToolId,
 };
 const NATIVE_BROWSER_OPEN_URL_TOOL_ID = 'native_browser_open_url';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
@@ -683,6 +685,45 @@ function coerceOptionalString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function getChatSendMessageAgentId(toolArgs: Partial<SendMessageInput>): string | undefined {
+  return coerceOptionalString(toolArgs.agent_id);
+}
+
+function getLegacyToolAgentId(toolArgs: Record<string, unknown>): string | undefined {
+  return coerceOptionalString(toolArgs.agentId) ?? coerceOptionalString(toolArgs.agent_id);
+}
+
+function normalizeEmailAcknowledgementText(value: string): string {
+  return value
+    .trim()
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveRequestedEmailAcknowledgementText(text: unknown): string | null {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return null;
+  }
+
+  const exactAcknowledgementMatch = text.match(
+    /acknowledge\s+by\s+speaking\s+exactly:\s*([\s\S]*?)(?:\.\s+Then\b|\n{2,}|$)/i
+  );
+  const requestedText = normalizeEmailAcknowledgementText(exactAcknowledgementMatch?.[1] ?? '');
+  return requestedText || null;
+}
+
+function resolveDefaultEmailAcknowledgementText(task: Task): string {
+  const taskName = typeof task.name === 'string' ? task.name.trim() : '';
+  const agentName = taskName.replace(/\s+Email (?:Trigger|Task)$/i, '').trim();
+  if (!agentName || /^(?:Email Trigger|Email Task)$/i.test(agentName)) {
+    return "I received your email and I'm working on it now.";
+  }
+  return agentName
+    ? `${agentName} received your email and is working on it now.`
+    : "I received your email and I'm working on it now.";
 }
 
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
@@ -1579,14 +1620,16 @@ export class TaskSchedulerService {
     }
     if (isChatSendMessage && emailInbound) {
       const currentAgentId =
-        coerceOptionalString(toolArgs.agentId) ?? coerceOptionalString(toolArgs.agent_id) ?? null;
-      const preferredEmailAgentId = await this.emailRelayService.resolvePreferredAgentIdForInbound(
-        emailInbound,
-        currentAgentId
-      );
-      if (preferredEmailAgentId) {
-        toolArgs.agentId = preferredEmailAgentId;
-        toolArgs.agent_id = preferredEmailAgentId;
+        getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>) ?? null;
+      if (!currentAgentId || currentAgentId === 'root-agent') {
+        const preferredEmailAgentId =
+          await this.emailRelayService.resolvePreferredAgentIdForInbound(
+            emailInbound,
+            currentAgentId
+          );
+        if (preferredEmailAgentId) {
+          (toolArgs as Partial<SendMessageInput>).agent_id = preferredEmailAgentId;
+        }
       }
     }
     const implicitCreateSessionId =
@@ -1632,12 +1675,11 @@ export class TaskSchedulerService {
       }
     }
 
-    const executionContext = {
+    const executionAgentId = isChatSendMessage
+      ? undefined
+      : (coerceOptionalString(runtimeExecutionContext.agentId) ?? getLegacyToolAgentId(toolArgs));
+    const baseExecutionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,
-      agentId:
-        coerceOptionalString(runtimeExecutionContext.agentId) ??
-        coerceOptionalString(toolArgs.agentId) ??
-        coerceOptionalString(toolArgs.agent_id),
       sessionId: implicitCreateSessionId
         ? 'hidden'
         : (coerceOptionalString(runtimeExecutionContext.sessionId) ??
@@ -1662,6 +1704,10 @@ export class TaskSchedulerService {
         ? { timeoutMs: node.config.timeoutMs }
         : {}),
     };
+    const executionContext = {
+      ...baseExecutionContext,
+      ...(executionAgentId ? { agentId: executionAgentId } : {}),
+    };
 
     let ensuredTaskSessionId =
       coerceOptionalString(toolArgs.createSessionId) ??
@@ -1672,10 +1718,18 @@ export class TaskSchedulerService {
       context.sessionId;
 
     const chatSessionSeedAgentId =
-      executionContext.agentId ??
-      coerceOptionalString(toolArgs.agentId) ??
-      coerceOptionalString(toolArgs.agent_id) ??
-      null;
+      (isChatSendMessage
+        ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
+        : (executionContext.agentId ?? getLegacyToolAgentId(toolArgs))) ?? null;
+
+    if (isChatSendMessage && emailInbound && chatSessionSeedAgentId) {
+      await this.postEmailTriggerAcknowledgement(task, context, {
+        agentId: chatSessionSeedAgentId,
+        text:
+          resolveRequestedEmailAcknowledgementText(emailInbound.text) ??
+          resolveDefaultEmailAcknowledgementText(task),
+      });
+    }
 
     if (
       isChatSendMessage &&
@@ -1697,6 +1751,8 @@ export class TaskSchedulerService {
 
     if (!isChatSendMessage && !isNativeOpenUrl) {
       const seedAgentId = executionContext.agentId ?? 'root-agent';
+      const seedChatContext = { ...executionContext };
+      delete seedChatContext.agentId;
       try {
         const seedResult = await this.toolsProviderService.executeTool(
           TOOL_IDS.chat,
@@ -1708,9 +1764,8 @@ export class TaskSchedulerService {
             message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,
           },
           {
-            ...executionContext,
+            ...seedChatContext,
             id: `${executionContext.id}:seed_task_session`,
-            agentId: seedAgentId,
             sessionId: ensuredTaskSessionId,
           }
         );
@@ -1849,8 +1904,9 @@ export class TaskSchedulerService {
       return { status: 'succeeded', result };
     }
 
+    const nodeExecutionContext = isChatSendMessage ? baseExecutionContext : executionContext;
     const result = await this.toolsProviderService.executeTool(node.config.toolId, toolArgs, {
-      ...executionContext,
+      ...nodeExecutionContext,
       sessionId: implicitCreateSessionId ? executionContext.sessionId : ensuredTaskSessionId,
     });
     const resultIsError = isToolError(result);
@@ -1869,9 +1925,10 @@ export class TaskSchedulerService {
       const sessionId = getSessionIdFromToolResult(result);
       const chatAgentId =
         getAgentIdFromToolResult(result) ??
-        executionContext.agentId ??
-        coerceOptionalString(toolArgs.agentId) ??
-        coerceOptionalString(toolArgs.agent_id) ??
+        (isChatSendMessage ? undefined : executionContext.agentId) ??
+        (isChatSendMessage
+          ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
+          : getLegacyToolAgentId(toolArgs)) ??
         'root-agent';
       autopilotSessionId = sessionId;
       this.ensureTaskSessionRegistered(task, context, {
@@ -1959,9 +2016,10 @@ export class TaskSchedulerService {
     const finishedAt = new Date().toISOString();
     const postToolAgentId =
       getAgentIdFromToolResult(result) ??
-      executionContext.agentId ??
-      coerceOptionalString(toolArgs.agentId) ??
-      coerceOptionalString(toolArgs.agent_id) ??
+      (isChatSendMessage ? undefined : executionContext.agentId) ??
+      (isChatSendMessage
+        ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
+        : getLegacyToolAgentId(toolArgs)) ??
       undefined;
     this.ensureTaskSessionRegistered(task, context, {
       agentId: postToolAgentId,
@@ -2102,6 +2160,52 @@ export class TaskSchedulerService {
       void updateSessionAgentMode(sessionPath, {
         autoApproveTools: options.autoApproveTools,
       });
+    }
+  }
+
+  private async postEmailTriggerAcknowledgement(
+    task: Task,
+    context: WorkflowContext,
+    options: {
+      agentId: string;
+      text: string;
+    }
+  ): Promise<void> {
+    const acknowledgementText = normalizeEmailAcknowledgementText(options.text);
+    if (!acknowledgementText) {
+      return;
+    }
+
+    try {
+      const result = await this.toolsProviderService.executeTool(
+        TOOL_IDS.avatar,
+        {
+          action: 'speak',
+          text: acknowledgementText,
+          x_aglit_ai_tool_reason: 'acknowledge email request',
+          x_aglit_ai_risk_score: 0,
+        },
+        {
+          id: `task:${task.id}:${context.runId}:email_ack_speak`,
+          agentId: options.agentId,
+          sessionId: context.sessionId,
+        }
+      );
+      const resultIsError = isToolError(result);
+      this.appendLog(
+        context,
+        resultIsError ? 'warn' : 'info',
+        resultIsError
+          ? `Email acknowledgement speak failed for ${options.agentId}.`
+          : `Email acknowledgement speak sent for ${options.agentId}.`,
+        { result }
+      );
+    } catch (error) {
+      this.appendLog(
+        context,
+        'warn',
+        `Email acknowledgement speak failed for ${options.agentId}: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 

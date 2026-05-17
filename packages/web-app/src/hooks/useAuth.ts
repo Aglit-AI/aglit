@@ -10,7 +10,7 @@ import { clearAllSigningKeys } from '../utils/requestSigning';
 import { clearEncryptionKey } from '../utils/requestEncryption';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient } from '../lib/publicApiClient';
-import { isLocalWebAppHost } from '../config';
+import { isLocalWebAppHost, isLocalWebDevHost } from '../config';
 
 interface User {
   id: string;
@@ -38,7 +38,7 @@ const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
 
 // Google OAuth configuration - loaded from env (root .env.shared), falls back to production
-const GOOGLE_CLIENT_ID =
+export const GOOGLE_CLIENT_ID =
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 // Apple OAuth configuration - Services ID configured in Apple Developer Portal
@@ -181,10 +181,7 @@ const resolveRedirectBase = (): string => {
     return DEFAULT_REDIRECT_BASE;
   }
 
-  if (
-    isLoopbackHostname(window.location.hostname) ||
-    isLocalWebAppHost(window.location.hostname)
-  ) {
+  if (isLoopbackHostname(window.location.hostname) || isLocalWebDevHost(window.location.hostname)) {
     return getLocalOAuthCallbackOrigin();
   }
 

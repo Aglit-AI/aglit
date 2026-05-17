@@ -2,7 +2,7 @@ import { PathManager } from '../utils/path-manager';
 
 export type RemoteInfraProviderId = 'cloudflare' | 'aws' | 'gcp' | 'custom';
 
-export type TunnelProviderId = 'trycloudflare' | 'local' | 'aws' | 'gcp' | 'custom' | 'disabled';
+export type TunnelProviderId = 'trycloudflare' | 'aws' | 'gcp' | 'custom' | 'disabled';
 
 export interface RemoteFeatureFlags {
   /**
@@ -10,7 +10,7 @@ export interface RemoteFeatureFlags {
    */
   remoteAccessEnabled: boolean;
   /**
-   * Enables TryCloudflare (or other tunnel provider) based MCP/HTTP tunnels.
+   * Enables managed tunnel-provider based MCP/HTTP tunnels.
    */
   tunnelsEnabled: boolean;
   /**
@@ -114,16 +114,24 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
     ? parseBooleanEnv(process.env.AGLIT_REMOTE_TUNNELS_ENABLED, tunnelsEnabledFallback)
     : false;
 
-  const tunnelProviderEnv = process.env.AGLIT_TUNNEL_PROVIDER?.toLowerCase();
-  const isProductionRuntime =
-    process.env.NODE_ENV === 'production' || process.env.AGLIT_IS_PACKAGED === '1';
-  const defaultTunnelProviderId: TunnelProviderId = isProductionRuntime
-    ? providerId === 'cloudflare'
-      ? 'trycloudflare'
-      : 'custom'
-    : 'local';
+  const rawTunnelProviderEnv = process.env.AGLIT_TUNNEL_PROVIDER?.trim().toLowerCase();
+  const tunnelProviderEnv: TunnelProviderId | undefined =
+    rawTunnelProviderEnv === 'trycloudflare' ||
+    rawTunnelProviderEnv === 'aws' ||
+    rawTunnelProviderEnv === 'gcp' ||
+    rawTunnelProviderEnv === 'custom' ||
+    rawTunnelProviderEnv === 'disabled'
+      ? rawTunnelProviderEnv
+      : undefined;
+  if (rawTunnelProviderEnv && !tunnelProviderEnv) {
+    console.warn(
+      `[RemoteConfig] Ignoring unsupported AGLIT_TUNNEL_PROVIDER="${rawTunnelProviderEnv}"; using ${providerId === 'cloudflare' ? 'trycloudflare' : 'custom'}`
+    );
+  }
+  const defaultTunnelProviderId: TunnelProviderId =
+    providerId === 'cloudflare' ? 'trycloudflare' : 'custom';
   const tunnelProviderId: TunnelProviderId = tunnelsEnabled
-    ? (tunnelProviderEnv as TunnelProviderId) || defaultTunnelProviderId
+    ? tunnelProviderEnv || defaultTunnelProviderId
     : 'disabled';
 
   const publicChatEnabled = masterSwitch

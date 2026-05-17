@@ -359,6 +359,9 @@ export class AuthorizationService {
         // Fallback: Get user info using the access token
         userInfo = await this.verifyGoogleApiAccessToken(accessToken);
         if (!userInfo) {
+          userInfo = await this.verifyGoogleGmailAccessToken(accessToken);
+        }
+        if (!userInfo) {
           console.error('Failed to get user info with access token or ID token');
           return null;
         }
@@ -1092,6 +1095,52 @@ export class AuthorizationService {
       return userInfo;
     } catch (error) {
       console.error('Error verifying Google token:', error);
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * Verify a Gmail-scoped token when the token does not include Google userinfo scopes.
+   */
+  async verifyGoogleGmailAccessToken(accessToken: string): Promise<GoogleUserInfo | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      if (!response.ok) {
+        console.error(
+          'Google Gmail profile verification failed:',
+          response.status,
+          response.statusText
+        );
+        return null;
+      }
+
+      const profile = (await response.json()) as { emailAddress?: string };
+      const email = profile.emailAddress?.trim();
+      if (!email) {
+        console.error('Google Gmail profile response missing emailAddress');
+        return null;
+      }
+
+      return {
+        id: email,
+        email,
+        verified_email: true,
+        given_name: '',
+        family_name: '',
+        picture: '',
+      };
+    } catch (error) {
+      console.error('Error verifying Google Gmail token:', error);
       return null;
     } finally {
       clearTimeout(timeout);

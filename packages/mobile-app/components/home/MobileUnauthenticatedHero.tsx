@@ -11,7 +11,7 @@ type MobileUnauthenticatedHeroProps = {
   titleThirdAccent: string;
   titleThirdRest: string;
   subtitle: string;
-  requirementNote: string;
+  requirementNote?: string;
   authError: string | null;
   isSigningIn: boolean;
   isAppleAuthAvailable: boolean;
@@ -71,12 +71,11 @@ export function MobileUnauthenticatedHero({
         {logoBadge}
         <Text style={styles.heroTitle}>
           <Text style={styles.heroTitleAccent}>{titleFirstAccent}</Text> {titleFirstRest}{' '}
-          <Text style={styles.heroTitleAccent}>{titleSecondAccent}</Text> {titleSecondRest}
-          {'\n'}
+          <Text style={styles.heroTitleAccent}>{titleSecondAccent}</Text> {titleSecondRest}{' '}
           <Text style={styles.heroTitleAccent}>{titleThirdAccent}</Text> {titleThirdRest}
         </Text>
         <Text style={styles.heroSubtitle}>{subtitle}</Text>
-        <Text style={styles.requirementNote}>{requirementNote}</Text>
+        {requirementNote ? <Text style={styles.requirementNote}>{requirementNote}</Text> : null}
 
         {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
 

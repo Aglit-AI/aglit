@@ -395,6 +395,16 @@ const normalizeRequestScopedAccessToken = (value: string | null | undefined): st
   return trimmed.replace(/^Bearer\s+/i, '');
 };
 
+const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
+  try {
+    fs.appendFileSync(
+      '/tmp/aglit-proxy-debug.log',
+      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
+      'utf8'
+    );
+  } catch {}
+};
+
 const resolveAglitPublicModelProxyAccessToken = async (
   storageManager: FileStorageManager,
   requestScopedAccessToken?: string | null,
@@ -1531,22 +1541,34 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ? req.headers['x-aglit-model-proxy-token']
           : null
       );
+      const requestScopedUserToken = normalizeRequestScopedAccessToken(
+        typeof req.headers['x-aglit-user-token'] === 'string'
+          ? req.headers['x-aglit-user-token']
+          : typeof remoteUserAccessToken === 'string'
+            ? remoteUserAccessToken
+            : typeof req.headers.authorization === 'string'
+              ? req.headers.authorization
+              : null
+      );
       const isRemoteAccessProviderRequest =
         Boolean(requestScopedModelProxyToken) ||
+        Boolean(requestScopedUserToken) ||
         Boolean((req as any).remoteSession) ||
         Boolean((req as any).remoteUser?.email) ||
         (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
       const requestScopedPublicApiToken = isRemoteAccessProviderRequest
-        ? (requestScopedModelProxyToken ?? null)
-        : (normalizeRequestScopedAccessToken(
-            typeof req.headers['x-aglit-user-token'] === 'string'
-              ? req.headers['x-aglit-user-token']
-              : typeof remoteUserAccessToken === 'string'
-                ? remoteUserAccessToken
-                : typeof req.headers.authorization === 'string'
-                  ? req.headers.authorization
-                  : null
-          ) ?? null);
+        ? (requestScopedModelProxyToken ?? requestScopedUserToken ?? null)
+        : (requestScopedUserToken ?? null);
+      appendAglitProxyDebugLog('provider_request_token', {
+        agentId,
+        sessionId,
+        requestBodyProvider,
+        hasModelProxyToken: Boolean(requestScopedModelProxyToken),
+        hasUserToken: Boolean(requestScopedUserToken),
+        hasPublicApiToken: Boolean(requestScopedPublicApiToken),
+        isRemoteAccessProviderRequest,
+        originalUrl: typeof req.originalUrl === 'string' ? req.originalUrl : null,
+      });
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
@@ -2214,7 +2236,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let aglitRouteCandidates: AglitResolvedCandidate[] = [];
       let aglitRouteCandidateIndex = 0;
       let aglitRoutedAttempt = false;
-      let aglitModelProxyCandidateIndex: number | null = null;
       let aglitModelProxyEnv: Record<string, string> | null = null;
       let aglitDeferredProviderEvent: Record<string, unknown> | null = null;
       let aglitAttemptProducedAssistantOutput = false;
@@ -2404,11 +2425,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (sessionAutoApproveTools === true) {
           additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
         }
-        if (
-          invocationProvider === 'codex' &&
-          aglitModelProxyEnv &&
-          aglitModelProxyCandidateIndex === aglitRouteCandidateIndex
-        ) {
+        if (invocationProvider === 'codex' && aglitModelProxyEnv) {
           Object.assign(additionalEnv, aglitModelProxyEnv);
         }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
@@ -3186,13 +3203,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           candidate => candidate.transport === 'public-model-proxy'
         );
         if (publicModelProxyCandidateIndex >= 0 && aglitPublicModelProxyToken) {
-          aglitModelProxyCandidateIndex = publicModelProxyCandidateIndex;
           aglitModelProxyEnv = {
             AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
             AGLIT_PUBLIC_API_ACCESS_TOKEN: aglitPublicModelProxyToken,
             AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
           };
         }
+        appendAglitProxyDebugLog('aglit_route_resolution', {
+          agentId,
+          sessionId: actualSessionId,
+          effectiveProviderForAgent,
+          effectiveModelForAgent,
+          hasPublicModelProxyToken: Boolean(aglitPublicModelProxyToken),
+          hasModelProxyEnv: Boolean(aglitModelProxyEnv),
+          candidateCount: aglitRouteCandidates.length,
+          candidateTransports: aglitRouteCandidates.map(candidate => candidate.transport),
+        });
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`
         );
@@ -4078,6 +4104,18 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           if (!invocationProvider) {
             throw new Error('No provider configured for provider invocation attempt.');
           }
+          const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(invocationProvider);
+          appendAglitProxyDebugLog('provider_start_invocation', {
+            agentId,
+            sessionId: actualSessionId,
+            invocationProvider,
+            invocationModel,
+            hasModelProxyEnv: Boolean(aglitModelProxyEnv),
+            hasAdditionalModelProxyEnv: Boolean(
+              additionalEnvForAttempt?.AGLIT_USE_PUBLIC_MODEL_PROXY === '1' &&
+                additionalEnvForAttempt.AGLIT_PUBLIC_API_ACCESS_TOKEN
+            ),
+          });
           const invocationWorkingDirectory = sessionConfigWorkingDirectory
             ? sessionConfigWorkingDirectory
             : sessionAutoApproveTools === true
@@ -4096,7 +4134,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
-              additionalEnv: getAdditionalEnvForInvocationAttempt(invocationProvider),
+              additionalEnv: additionalEnvForAttempt,
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
               const adapter = sessionOrchestratorService.getAdapter(invocationProvider);

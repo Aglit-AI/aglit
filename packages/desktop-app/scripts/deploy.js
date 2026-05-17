@@ -51,6 +51,7 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'ajv',
   'ajv-formats',
   'better-sqlite3',
+  'cloudflared',
   'electron',
   'node-pty',
   'playwright',
@@ -58,6 +59,22 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'semver',
   'sharp',
   'ws',
+];
+const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
+  path.join('better-sqlite3', 'package.json'),
+  path.join('better-sqlite3', 'build', 'Release', 'better_sqlite3.node'),
+  path.join('cloudflared', 'bin', 'cloudflared.exe'),
+  path.join('node-pty', 'package.json'),
+  path.join('sharp', 'package.json'),
+  path.join('ws', 'package.json'),
+  path.join('@img', 'sharp-win32-x64', 'package.json'),
+  path.join('@img', 'sharp-libvips-win32-x64', 'package.json'),
+];
+const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = [
+  path.join('@aglit-ai', 'sdk', 'package.json'),
+  path.join('@aglit-ai', 'types', 'package.json'),
+  path.join('@openai', 'codex', 'package.json'),
+  path.join('debug', 'package.json'),
 ];
 const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
   ...new Set([
@@ -125,6 +142,18 @@ const REMOTE_WINDOWS_DEPLOY_SCRIPT_PATH = path.join(
   'scripts',
   'deploy',
   'deploy-remote-windows-app.sh'
+);
+const REMOTE_LINUX_DEPLOY_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  'scripts',
+  'deploy',
+  'deploy-remote-linux-app.sh'
+);
+const MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  'scripts',
+  'deploy',
+  'check-managed-email-groups.mjs'
 );
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
@@ -308,6 +337,7 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/sync-public-company-assets.js',
   'scripts/deploy/deploy-remote-mac-app.sh',
   'scripts/deploy/deploy-remote-windows-app.sh',
+  'scripts/deploy/deploy-remote-linux-app.sh',
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
   'packages/default-workspace/',
@@ -3574,6 +3604,38 @@ function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
   return isManagedFastPathEligible(changedFiles);
 }
 
+function createTarArchive({ sourceDir, archivePath, gzip = false }) {
+  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+  fs.rmSync(archivePath, { force: true });
+  const tarExecutable = resolveTarExecutable();
+  const tarArgs = [
+    '--exclude',
+    '.DS_Store',
+    '--exclude',
+    '._*',
+    gzip ? '-czf' : '-cf',
+    archivePath,
+    '-C',
+    sourceDir,
+    '.',
+  ];
+  const tarResult = spawnSync(tarExecutable, tarArgs, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      COPYFILE_DISABLE: '1',
+    },
+  });
+  if (tarResult.status !== 0 || !fs.existsSync(archivePath)) {
+    throw new Error(
+      `Failed to build ${gzip ? 'compressed ' : ''}tar archive: ${archivePath}\n` +
+        `stdout:\n${(tarResult.stdout || '').trim()}\n` +
+        `stderr:\n${(tarResult.stderr || '').trim()}`
+    );
+  }
+}
+
 function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
   if (!Array.isArray(changedFiles)) {
     return true;
@@ -3600,7 +3662,44 @@ function filterManagedRuntimeOnlyChangedFiles(changedFiles) {
   });
 }
 
+function syncManagedWorkspaceResources(resourcesDir) {
+  const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
+  const workspaceSources = [
+    {
+      source: path.join(REPO_ROOT, 'packages', 'aglit-workspace', 'dist', 'defaults'),
+      target: path.join(workspaceResourcesDir, 'aglit-workspace'),
+    },
+    {
+      source: path.join(
+        REPO_ROOT,
+        'packages',
+        'enterprise-workspace',
+        'dist',
+        'defaults',
+        'workspaces'
+      ),
+      target: workspaceResourcesDir,
+    },
+  ];
+
+  for (const { source, target } of workspaceSources) {
+    if (!fs.existsSync(source)) {
+      log(`Skipping managed workspace resource sync; source missing: ${source}`);
+      continue;
+    }
+    fs.mkdirSync(target, { recursive: true });
+    fs.cpSync(source, target, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+  }
+}
+
 function patchManagedResourcesTree({ resourcesDir, mode = 'full' }) {
+  syncManagedWorkspaceResources(resourcesDir);
+
   const desktopElectronAppDist = path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app');
   const desktopElectronDist = path.join(DESKTOP_APP_DIR, 'dist-electron');
   const desktopUiDist = path.join(DESKTOP_APP_DIR, 'dist');
@@ -3716,7 +3815,7 @@ async function prepareManagedMacFastPayload({
   };
 }
 
-function resolveManagedWindowsFastResourcesDir() {
+function resolveManagedWindowsFastResourcesDir({ required = true } = {}) {
   const candidates = [
     MANAGED_FAST_WINDOWS_RESOURCES_DIR,
     path.join(getReleaseDir(), 'win-unpacked', 'resources'),
@@ -3728,6 +3827,9 @@ function resolveManagedWindowsFastResourcesDir() {
     );
   });
   if (!seededCandidate) {
+    if (!required) {
+      return null;
+    }
     throw new Error(
       'Managed Windows fast path requires a seeded resources baseline at ' +
         `${MANAGED_FAST_WINDOWS_RESOURCES_DIR} or release/win-unpacked/resources.`
@@ -3909,6 +4011,18 @@ function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
   );
 }
 
+function validateManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
+  const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
+  const missing = MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES.filter(relativePath => {
+    return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
+  });
+  if (missing.length > 0) {
+    throw new Error(
+      `Managed Windows seeded runtime is missing required native package files:\n${missing.join('\n')}`
+    );
+  }
+}
+
 function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
   const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
   const copiedPackages = [];
@@ -3989,75 +4103,147 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   );
 }
 
+function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const missing = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
+    return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
+  });
+  if (missing.length > 0) {
+    throw new Error(
+      `Managed Windows unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
+    );
+  }
+}
+
+function writeManagedWindowsPayloadManifest({
+  stageDir,
+  patchMode,
+  completeWindowsRuntime,
+  requiresExistingWindowsRuntime,
+}) {
+  const manifestPath = path.join(stageDir, 'managed-windows-payload.json');
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify(
+      {
+        version: 1,
+        platform: 'win32',
+        arch: 'x64',
+        patchMode,
+        createdAt: new Date().toISOString(),
+        createdOnPlatform: process.platform,
+        completeWindowsRuntime,
+        requiresExistingWindowsRuntime,
+        requiredElectronRuntimeFiles: MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES,
+        requiredUnpackedRootFiles: MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES,
+      },
+      null,
+      2
+    ) + '\n'
+  );
+}
+
+function installManagedWindowsBootstrapOverride(distElectronDir) {
+  const bootstrapSourcePath = path.join(DESKTOP_APP_DIR, 'electron-bootstrap.js');
+  const overridePath = path.join(
+    distElectronDir,
+    'desktop-app',
+    'electron',
+    'main.real.js'
+  );
+  if (!fs.existsSync(bootstrapSourcePath)) {
+    throw new Error(`Managed Windows bootstrap override source is missing: ${bootstrapSourcePath}`);
+  }
+  fs.mkdirSync(path.dirname(overridePath), { recursive: true });
+  fs.copyFileSync(bootstrapSourcePath, overridePath);
+}
+
+function pruneManagedWindowsRuntimeFromFastPayload(distElectronDir) {
+  const runtimeDir = path.join(distElectronDir, 'runtime');
+  if (!fs.existsSync(runtimeDir)) {
+    return;
+  }
+  fs.rmSync(runtimeDir, { recursive: true, force: true });
+  log('Omitted bundled Windows runtime directory from fast payload; VM preserves existing native runtime.');
+}
+
 async function prepareManagedWindowsFastPayload({
   changedFiles = null,
   preferUnpackedRuntimeOnly = false,
 } = {}) {
-  const resourcesDir = resolveManagedWindowsFastResourcesDir();
   const startedAt = Date.now();
-  await ensureManagedWindowsBootstrapAsar(resourcesDir);
-  const bootstrapCapable = isManagedWindowsBundleBootstrapCapable(resourcesDir);
-  const patchMode = preferUnpackedRuntimeOnly ? 'unpacked-runtime-only' : 'full';
+  const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
+  const patchMode =
+    preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
+  const resourcesDir = resolveManagedWindowsFastResourcesDir({
+    required: patchMode !== 'unpacked-runtime-only',
+  });
+
+  let bootstrapCapable = false;
+  if (resourcesDir) {
+    await ensureManagedWindowsBootstrapAsar(resourcesDir);
+    bootstrapCapable = isManagedWindowsBundleBootstrapCapable(resourcesDir);
+  }
 
   if (patchMode === 'unpacked-runtime-only') {
-    if (!bootstrapCapable) {
+    if (!resourcesDir) {
+      log(
+        'Managed Windows fast path found no local resources baseline; preparing runtime-only payload for a target with an existing managed Windows baseline.'
+      );
+    } else if (!bootstrapCapable) {
       log(
         '⚠️ Managed Windows seed bundle is not marked bootstrap-capable locally; proceeding with runtime-only payload for the managed VM baseline.'
       );
     }
     const archivePath = MANAGED_FAST_WINDOWS_RUNTIME_ARCHIVE_PATH;
     const stageDir = MANAGED_FAST_WINDOWS_RUNTIME_STAGE_DIR;
-    fs.mkdirSync(path.dirname(archivePath), { recursive: true });
-    fs.rmSync(archivePath, { force: true });
     fs.rmSync(stageDir, { recursive: true, force: true });
-    const tarExecutable = resolveTarExecutable();
-    const seededRuntimeRoot = fs.existsSync(path.join(resourcesDir, 'app.asar.unpacked'))
-      ? path.join(resourcesDir, 'app.asar.unpacked')
-      : path.join(resourcesDir, 'app');
+    const seededRuntimeRoot = resourcesDir
+      ? fs.existsSync(path.join(resourcesDir, 'app.asar.unpacked'))
+        ? path.join(resourcesDir, 'app.asar.unpacked')
+        : path.join(resourcesDir, 'app')
+      : null;
     const unpackedRootDir = path.join(stageDir, 'app.asar.unpacked');
     const distElectronDir = path.join(stageDir, 'dist-electron');
     const localDistElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
-    const seededRuntimeDir = path.join(seededRuntimeRoot, 'dist-electron', 'runtime');
+    const seededRuntimeDir = seededRuntimeRoot
+      ? path.join(seededRuntimeRoot, 'dist-electron', 'runtime')
+      : null;
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
-    if (!fs.existsSync(seededRuntimeRoot)) {
+    if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
     fs.cpSync(localDistElectronDir, distElectronDir, { recursive: true });
-    if (fs.existsSync(seededRuntimeDir)) {
-      const stagedRuntimeDir = path.join(distElectronDir, 'runtime');
-      fs.rmSync(stagedRuntimeDir, { recursive: true, force: true });
-      fs.cpSync(seededRuntimeDir, stagedRuntimeDir, { recursive: true });
-      copyManagedWindowsElectronRuntimeNodeModules(stagedRuntimeDir);
-      copyManagedWindowsWorkspaceRuntimePackages(stagedRuntimeDir);
+    installManagedWindowsBootstrapOverride(distElectronDir);
+    if (seededRuntimeDir && fs.existsSync(seededRuntimeDir)) {
+      if (process.platform === 'win32') {
+        const stagedRuntimeDir = path.join(distElectronDir, 'runtime');
+        fs.rmSync(stagedRuntimeDir, { recursive: true, force: true });
+        fs.cpSync(seededRuntimeDir, stagedRuntimeDir, { recursive: true });
+        copyManagedWindowsElectronRuntimeNodeModules(stagedRuntimeDir);
+        copyManagedWindowsWorkspaceRuntimePackages(stagedRuntimeDir);
+        validateManagedWindowsElectronRuntimeNodeModules(stagedRuntimeDir);
+      } else {
+        log(
+          'Preserving seeded Windows native runtime on the guest for managed fast payload on non-Windows build host.'
+        );
+        pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
+        copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+      }
+    } else {
+      pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
+      copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
     }
     copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
-    const tarArgs = [
-      '--exclude',
-      '.DS_Store',
-      '--exclude',
-      '._*',
-      '-cf',
-      archivePath,
-      '-C',
+    validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+    writeManagedWindowsPayloadManifest({
       stageDir,
-      '.',
-    ];
-    const tarResult = spawnSync(tarExecutable, tarArgs, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        COPYFILE_DISABLE: '1',
-      },
+      patchMode,
+      completeWindowsRuntime: process.platform === 'win32',
+      requiresExistingWindowsRuntime: process.platform !== 'win32',
     });
-    if (tarResult.status !== 0 || !fs.existsSync(archivePath)) {
-      throw new Error(
-        `Failed to build managed Windows runtime archive.\n` +
-          `stdout:\n${(tarResult.stdout || '').trim()}\n` +
-          `stderr:\n${(tarResult.stderr || '').trim()}`
-      );
-    }
+    createTarArchive({ sourceDir: stageDir, archivePath, gzip: true });
     success(
       `Prepared managed Windows fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
     );
@@ -4069,11 +4255,13 @@ async function prepareManagedWindowsFastPayload({
   }
 
   patchManagedResourcesTree({ resourcesDir });
+  const archivePath = path.join(DEPLOY_STATE_DIR, 'managed-fast-windows-resources.tar');
+  createTarArchive({ sourceDir: resourcesDir, archivePath, gzip: true });
   success(
     `Prepared managed Windows fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
   );
   return {
-    sourceApp: resourcesDir,
+    sourceApp: archivePath,
     mode: 'fast-patch',
     extraArgs: [],
   };
@@ -4144,6 +4332,65 @@ function normalizeTags(rawTags) {
   return rawTags.map(entry => normalizeOptionalString(entry)).filter(Boolean);
 }
 
+function resolveManagedLinuxSourceApp() {
+  const explicitPath = normalizeOptionalString(process.env.AGLIT_MANAGED_LINUX_SOURCE_APP);
+  if (explicitPath) {
+    const resolved = path.isAbsolute(explicitPath)
+      ? explicitPath
+      : path.resolve(REPO_ROOT, explicitPath);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      throw new Error(`AGLIT_MANAGED_LINUX_SOURCE_APP does not exist: ${resolved}`);
+    }
+    return resolved;
+  }
+
+  const releaseDir = getReleaseDir();
+  const candidateDirs = [
+    releaseDir,
+    path.join(releaseDir, 'linux-arm64'),
+    path.join(releaseDir, 'linux-x64'),
+  ];
+  const candidates = [];
+  for (const dir of candidateDirs) {
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      continue;
+    }
+    for (const entry of fs.readdirSync(dir)) {
+      if (/\.AppImage$/i.test(entry) && /linux/i.test(entry)) {
+        const candidate = path.join(dir, entry);
+        candidates.push({
+          path: candidate,
+          mtimeMs: fs.statSync(candidate).mtimeMs,
+        });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const selected = candidates[0]?.path || '';
+  if (!selected) {
+    throw new Error(
+      'Managed Linux rollout requires a Linux AppImage. Set AGLIT_MANAGED_LINUX_SOURCE_APP ' +
+        'or build/copy one into the desktop release directory.'
+    );
+  }
+  return selected;
+}
+
+function addManagedLinuxPayloadIfNeeded({ payloadsByPlatform, rolloutHosts }) {
+  if (!rolloutHosts.some(host => host.platform === 'linux')) {
+    return payloadsByPlatform;
+  }
+  return {
+    ...payloadsByPlatform,
+    linux: {
+      sourceApp: resolveManagedLinuxSourceApp(),
+      mode: 'full',
+      extraArgs: [],
+    },
+  };
+}
+
 function toManagedRolloutHosts(entry) {
   if (!entry || typeof entry !== 'object') {
     return [];
@@ -4156,7 +4403,12 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
   const platform = entry.platform;
   const dns = normalizeOptionalString(entry.dns);
   const vmName = normalizeOptionalString(entry.vmName);
-  if (!['mac', 'win'].includes(platform) || entry.rolloutEnabled !== true || !dns || !vmName) {
+  if (
+    !['mac', 'win', 'linux'].includes(platform) ||
+    entry.rolloutEnabled !== true ||
+    !dns ||
+    !vmName
+  ) {
     return [];
   }
 
@@ -4273,6 +4525,65 @@ function resolveManagedRolloutHosts({
     ...host,
     targetDeviceId: host.devices[0]?.deviceId || null,
   }));
+}
+
+function runManagedEmailGroupSanityCheck({
+  managedHostId = null,
+  managedDeviceId = null,
+  managedTags = [],
+  managedOs = null,
+  skip = false,
+} = {}) {
+  if (skip) {
+    log('Skipping managed email group sanity check (--skip-managed-email-group-check).');
+    return;
+  }
+  if (process.env.AGLIT_SKIP_MANAGED_EMAIL_GROUP_CHECK === '1') {
+    log('Skipping managed email group sanity check (AGLIT_SKIP_MANAGED_EMAIL_GROUP_CHECK=1).');
+    return;
+  }
+  if (!fs.existsSync(MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH)) {
+    warn(`Skipping managed email group sanity check; script not found: ${MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH}`);
+    return;
+  }
+
+  const commandArgs = [MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH];
+  if (managedHostId) {
+    commandArgs.push('--managed-host', managedHostId);
+  }
+  if (managedDeviceId) {
+    commandArgs.push('--managed-device', managedDeviceId);
+  }
+  if (Array.isArray(managedTags) && managedTags.length > 0) {
+    commandArgs.push('--tags', managedTags.join(','));
+  }
+  if (managedOs) {
+    commandArgs.push('--os', managedOs);
+  }
+  if (process.env.AGLIT_MANAGED_EMAIL_GROUP_STRICT === '1') {
+    commandArgs.push('--strict-auth');
+  }
+
+  log('Running managed primary assistant email group sanity check...');
+  const result = spawnSync(process.execPath, commandArgs, {
+    cwd: REPO_ROOT,
+    env: process.env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stdout = (result.stdout || '').trim();
+  const stderr = (result.stderr || '').trim();
+  if (stdout) {
+    stdout.split('\n').forEach(line => logLine(line));
+  }
+  if (stderr) {
+    stderr.split('\n').forEach(line => logLine(line));
+  }
+  if (result.status !== 0) {
+    error('Managed email group sanity check failed; aborting managed deploy.');
+    process.exit(result.status || 1);
+  }
+  success('Managed email group sanity check completed');
 }
 
 async function packageInstallers({ noSign = false, version = '' } = {}) {
@@ -4494,7 +4805,9 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
       ? REMOTE_MAC_DEPLOY_SCRIPT_PATH
       : host.platform === 'win'
         ? REMOTE_WINDOWS_DEPLOY_SCRIPT_PATH
-        : null;
+        : host.platform === 'linux'
+          ? REMOTE_LINUX_DEPLOY_SCRIPT_PATH
+          : null;
   if (!deployScriptPath) {
     throw new Error(`Unsupported managed rollout platform: ${host.platform}`);
   }
@@ -5421,13 +5734,15 @@ Version Types:
 		                  - Resolve the owning host for one managed device, then fan out to enabled guest VMs
 		  --tags <tag[,tag...]>
 		                  - Target managed rollout entries tagged with the given labels (for example: canary)
-		  --os <mac|win>
+		  --os <mac|win|linux>
 		                  - Restrict managed rollout targets to one platform
 		  --managed-all   - Roll out to all enabled managed mac hosts
 		  --force-rebuild-managed
 		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  --managed-unpacked-runtime-only
 		                  - Fast managed rollout: reuse a bootstrap-capable baseline bundle and ship unpacked dist-electron only
+		  --skip-managed-email-group-check
+		                  - Skip Google Group sanity checks for primary-assistant email triggers
 		  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
 	Examples:
@@ -5488,6 +5803,7 @@ async function main() {
   const managedOs = managedOsIndex >= 0 ? normalizeOptionalString(args[managedOsIndex + 1]) : null;
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
+  const skipManagedEmailGroupCheck = args.includes('--skip-managed-email-group-check');
   if (runtimeToolsOnly) {
     error(
       '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'
@@ -5523,8 +5839,8 @@ async function main() {
     error('Use only one of --managed-host, --managed-device, or --tags.');
     process.exit(1);
   }
-  if (managedOs && !['mac', 'win'].includes(managedOs)) {
-    error('--os must be one of: mac, win');
+  if (managedOs && !['mac', 'win', 'linux'].includes(managedOs)) {
+    error('--os must be one of: mac, win, linux');
     process.exit(1);
   }
 
@@ -5738,15 +6054,25 @@ async function main() {
         managedOs,
         managedAll,
       });
+      runManagedEmailGroupSanityCheck({
+        managedHostId,
+        managedDeviceId,
+        managedTags,
+        managedOs,
+        skip: skipManagedEmailGroupCheck,
+      });
 
       const useManagedFastPath =
-        isManagedFastPathEligible(managedRolloutChangedFiles) ||
+        (rolloutHosts.some(host => host.platform !== 'linux') &&
+          isManagedFastPathEligible(managedRolloutChangedFiles)) ||
         (managedUnpackedRuntimeOnly &&
           rolloutHosts.every(host => host.platform === 'mac' || host.platform === 'win'));
 
       if (isDryRun) {
         if (useManagedFastPath) {
           log('Would build managed fast-path artifacts and patch reusable managed payloads');
+        } else if (rolloutHosts.every(host => host.platform === 'linux')) {
+          log('Would reuse the configured managed Linux AppImage');
         } else {
           log('Would package or reuse the managed macOS app bundle (--mac --dir)');
         }
@@ -5774,45 +6100,53 @@ async function main() {
               'Seed a Windows fast-path baseline and use delta-eligible changes, or deploy a full Windows bundle separately.'
           );
         }
-        const reusedBundle =
-          precomputedReusableManagedBundle ??
-          tryReuseManagedMacBundle({
-            forceRebuild: forceRebuildManaged,
-            allowDirtyWorkingTree: true,
-          });
-        if (
-          reusedBundle &&
-          (!Array.isArray(managedRolloutChangedFiles) || managedRolloutChangedFiles.length === 0)
-        ) {
-          success(
-            `Reusing managed macOS bundle for commit ${
-              normalizeOptionalString(reusedBundle.metadata?.commitSha) || getCurrentCommitSha()
-            }`
-          );
-        }
-        const managedBundle =
-          reusedBundle ??
-          (await packageManagedMacBundle({ changedFiles: managedRolloutChangedFiles }));
+        if (rolloutHosts.every(host => host.platform === 'linux')) {
+          payloadsByPlatform = {};
+        } else {
+          const reusedBundle =
+            precomputedReusableManagedBundle ??
+            tryReuseManagedMacBundle({
+              forceRebuild: forceRebuildManaged,
+              allowDirtyWorkingTree: true,
+            });
+          if (
+            reusedBundle &&
+            (!Array.isArray(managedRolloutChangedFiles) || managedRolloutChangedFiles.length === 0)
+          ) {
+            success(
+              `Reusing managed macOS bundle for commit ${
+                normalizeOptionalString(reusedBundle.metadata?.commitSha) || getCurrentCommitSha()
+              }`
+            );
+          }
+          const managedBundle =
+            reusedBundle ??
+            (await packageManagedMacBundle({ changedFiles: managedRolloutChangedFiles }));
 
-        if (
-          reusedBundle &&
-          Array.isArray(managedRolloutChangedFiles) &&
-          managedRolloutChangedFiles.length > 0
-        ) {
-          success(
-            `Reusing managed macOS bundle for commit ${
-              normalizeOptionalString(reusedBundle.metadata?.commitSha) || getCurrentCommitSha()
-            }`
-          );
+          if (
+            reusedBundle &&
+            Array.isArray(managedRolloutChangedFiles) &&
+            managedRolloutChangedFiles.length > 0
+          ) {
+            success(
+              `Reusing managed macOS bundle for commit ${
+                normalizeOptionalString(reusedBundle.metadata?.commitSha) || getCurrentCommitSha()
+              }`
+            );
+          }
+          payloadsByPlatform = {
+            mac: {
+              sourceApp: managedBundle.appPath,
+              mode: 'full',
+              extraArgs: [],
+            },
+          };
         }
-        payloadsByPlatform = {
-          mac: {
-            sourceApp: managedBundle.appPath,
-            mode: 'full',
-            extraArgs: [],
-          },
-        };
       }
+      payloadsByPlatform = addManagedLinuxPayloadIfNeeded({
+        payloadsByPlatform,
+        rolloutHosts,
+      });
 
       if (buildOnly) {
         const buildPaths = Object.entries(payloadsByPlatform)

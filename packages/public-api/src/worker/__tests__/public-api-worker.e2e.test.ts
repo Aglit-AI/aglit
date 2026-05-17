@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import app from '../public-api-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
@@ -20,6 +20,26 @@ const createEnv = () => ({
 });
 
 describe('Public API worker security and CORS', () => {
+  it('serves the app shell at the root instead of requiring API auth', async () => {
+    const env = {
+      ...createEnv(),
+      ASSETS: {
+        fetch: jest.fn(async () => {
+          return new Response('<!doctype html><div id="root"></div>', {
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        }),
+      },
+    };
+
+    const response = await app.request('https://app.aglit.ai/', { method: 'GET' }, env);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toContain('text/html');
+    expect(await response.text()).toContain('<div id="root"></div>');
+    expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('adds security headers on health responses', async () => {
     const response = await app.request('/health', { method: 'GET' }, createEnv());
 

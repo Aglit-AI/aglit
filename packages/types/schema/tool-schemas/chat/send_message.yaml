@@ -58,6 +58,11 @@ $defs:
       enable_agent_mode:
         type: boolean
         description: Enable autopilot.
+      tool_ids:
+        type: array
+        description: Restrict this chat session to the listed tool IDs.
+        items:
+          type: string
       history_limit:
         type: number
         description: History entries.

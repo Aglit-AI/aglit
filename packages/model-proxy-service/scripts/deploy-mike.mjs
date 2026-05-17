@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
+const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
+const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+
+const host = process.env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net';
+const user = process.env.MODEL_PROXY_MIKE_USER || 'aglit';
+const serviceDir = process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
+const launchdLabel = process.env.MODEL_PROXY_MIKE_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
+const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.20.0';
+const codexVersion =
+  process.env.MODEL_PROXY_CODEX_VERSION ||
+  String(packageJson.dependencies?.['@openai/codex'] || '').replace(/^[^\d]*/, '');
+const releaseId =
+  process.env.MODEL_PROXY_RELEASE_ID ||
+  `v${packageJson.version}-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z')}`;
+
+const args = process.argv.slice(2);
+const flagValue = name => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : null;
+};
+
+const trustedKeyFile =
+  flagValue('--trusted-worker-public-key-file') ||
+  process.env.MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY_FILE ||
+  null;
+const trustedKeyInline =
+  flagValue('--trusted-worker-public-key') ||
+  process.env.MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY ||
+  null;
+
+if (!existsSync(localServerPath)) {
+  console.error(`Missing built server at ${localServerPath}. Run pnpm run build first.`);
+  process.exit(1);
+}
+if (!codexVersion) {
+  console.error('Unable to resolve @openai/codex version from package.json.');
+  process.exit(1);
+}
+
+const trustedKey = trustedKeyFile
+  ? readFileSync(trustedKeyFile, 'utf8').trim()
+  : trustedKeyInline?.trim() || null;
+const normalizedTrustedKey = trustedKey
+  ? trustedKey.includes('BEGIN PUBLIC KEY')
+    ? trustedKey
+        .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+        .replace(/-----END PUBLIC KEY-----/g, '')
+        .replace(/\s/g, '')
+    : trustedKey.replace(/\s/g, '')
+  : null;
+const expectedFingerprint = normalizedTrustedKey
+  ? createHash('sha256').update(Buffer.from(normalizedTrustedKey, 'base64')).digest('hex')
+  : null;
+
+const remote = `${user}@${host}`;
+const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
+const scpBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'scp'] : ['scp'];
+
+const run = (command, commandArgs, options = {}) => {
+  const result = spawnSync(command, commandArgs, {
+    input: options.input,
+    stdio: options.capture || options.input ? ['pipe', 'pipe', 'pipe'] : 'inherit',
+    encoding: 'utf8',
+    env: process.env,
+  });
+  if (result.status !== 0) {
+    if (result.stdout) process.stderr.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    process.exit(result.status ?? 1);
+  }
+  return result.stdout || '';
+};
+
+const ssh = (remoteCommand, options) =>
+  run(sshBaseCommand[0], [...sshBaseCommand.slice(1), remote, remoteCommand], options);
+const scp = (...scpArgs) =>
+  run(scpBaseCommand[0], [...scpBaseCommand.slice(1), ...scpArgs]);
+
+const tempRoot = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-deploy-'));
+const bundleRoot = join(tempRoot, releaseId);
+const bundlePath = join(tempRoot, `${releaseId}.tar.gz`);
+
+try {
+  run('mkdir', ['-p', join(bundleRoot, 'src')]);
+  run('cp', [localServerPath, join(bundleRoot, 'src', 'server.js')]);
+  writeFileSync(
+    join(bundleRoot, 'package.json'),
+    JSON.stringify(
+      {
+        private: true,
+        type: 'module',
+        dependencies: {
+          '@openai/codex': codexVersion,
+        },
+      },
+      null,
+      2
+    )
+  );
+  writeFileSync(
+    join(bundleRoot, 'release-manifest.json'),
+    JSON.stringify(
+      {
+        name: packageJson.name,
+        version: packageJson.version,
+        releaseId,
+        nodeVersion,
+        codexVersion,
+        builtAt: new Date().toISOString(),
+      },
+      null,
+      2
+    )
+  );
+  if (normalizedTrustedKey) {
+    writeFileSync(join(bundleRoot, 'trusted-worker-public-key.b64'), normalizedTrustedKey);
+  }
+  run('tar', ['-czf', bundlePath, '-C', tempRoot, releaseId]);
+
+  console.log(`[model-proxy deploy] target=${remote}`);
+  console.log(`[model-proxy deploy] release=${releaseId}`);
+  console.log(`[model-proxy deploy] node=${nodeVersion}`);
+  console.log(`[model-proxy deploy] codex=${codexVersion}`);
+  console.log(`[model-proxy deploy] serviceDir=${serviceDir}`);
+
+  ssh(`mkdir -p ${JSON.stringify(serviceDir)}/uploads ${JSON.stringify(serviceDir)}/releases`);
+  scp(bundlePath, `${remote}:${serviceDir}/uploads/${basename(bundlePath)}`);
+
+  const remoteScript = String.raw`
+set -euo pipefail
+SERVICE_DIR="$1"
+RELEASE_ID="$2"
+ARCHIVE_NAME="$3"
+NODE_VERSION="$4"
+LAUNCHD_LABEL="$5"
+
+mkdir -p "$SERVICE_DIR/releases" "$SERVICE_DIR/runtimes" "$HOME/Library/LaunchAgents"
+cd "$SERVICE_DIR"
+rm -rf "releases/$RELEASE_ID"
+tar -xzf "uploads/$ARCHIVE_NAME" -C releases
+
+machine="$(uname -m)"
+case "$machine" in
+  arm64) node_platform="darwin-arm64" ;;
+  x86_64) node_platform="darwin-x64" ;;
+  *) echo "Unsupported macOS architecture: $machine" >&2; exit 1 ;;
+esac
+
+node_dir="$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform"
+node_bin="$node_dir/bin/node"
+npm_bin="$node_dir/bin/npm"
+if [ ! -x "$node_bin" ] || [ ! -x "$npm_bin" ] || [ "$("$node_bin" --version)" != "v$NODE_VERSION" ]; then
+  rm -rf "$node_dir" "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz"
+  curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-$node_platform.tar.gz" \
+    -o "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz"
+  tar -xzf "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz" -C "$SERVICE_DIR/runtimes"
+fi
+
+release_dir="$SERVICE_DIR/releases/$RELEASE_ID"
+cd "$release_dir"
+export PATH="$node_dir/bin:$release_dir/node_modules/.bin:$PATH"
+"$npm_bin" install --omit=dev --no-audit --no-fund
+codex_bin="$release_dir/node_modules/.bin/codex"
+if [ ! -x "$codex_bin" ]; then
+  echo "Codex binary missing after install: $codex_bin" >&2
+  exit 1
+fi
+
+ln -sfn "$release_dir" "$SERVICE_DIR/current"
+plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LAUNCHD_LABEL</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>WorkingDirectory</key>
+  <string>$SERVICE_DIR/current</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$node_bin</string>
+    <string>$SERVICE_DIR/current/src/server.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MODEL_PROXY_BACKEND</key>
+    <string>codex</string>
+    <key>MODEL_PROXY_CODEX_CLI_PATH</key>
+    <string>$codex_bin</string>
+    <key>MODEL_PROXY_CODEX_EXTRA_PATH</key>
+    <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin</string>
+    <key>MODEL_PROXY_CODEX_HOME</key>
+    <string>/Users/aglit/.codex</string>
+    <key>MODEL_PROXY_HOST</key>
+    <string>127.0.0.1</string>
+    <key>MODEL_PROXY_PORT</key>
+    <string>49280</string>
+PLIST
+if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
+  printf '    <key>MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$(cat "$release_dir/trusted-worker-public-key.b64")" >> "$plist"
+fi
+cat >> "$plist" <<PLIST
+    <key>PATH</key>
+    <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>$SERVICE_DIR/logs/service.log</string>
+  <key>StandardErrorPath</key>
+  <string>$SERVICE_DIR/logs/service.err.log</string>
+</dict>
+</plist>
+PLIST
+mkdir -p "$SERVICE_DIR/logs"
+plutil -lint "$plist"
+launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" 2>/dev/null || launchctl unload "$plist" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plist"
+echo "node=$("$node_bin" --version)"
+echo "codex=$("$codex_bin" --version)"
+for attempt in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:49280/health; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "model proxy did not become healthy within 30s" >&2
+launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >&2 || true
+tail -80 "$SERVICE_DIR/logs/service.err.log" >&2 || true
+tail -80 "$SERVICE_DIR/logs/service.log" >&2 || true
+exit 1
+`;
+
+  const remoteCommand = [
+    'bash',
+    '-s',
+    '--',
+    JSON.stringify(serviceDir),
+    JSON.stringify(releaseId),
+    JSON.stringify(basename(bundlePath)),
+    JSON.stringify(nodeVersion),
+    JSON.stringify(launchdLabel),
+  ].join(' ');
+  const output = ssh(remoteCommand, {
+    input: remoteScript,
+    capture: true,
+  }).trim();
+  console.log(output);
+
+  if (expectedFingerprint && !output.includes(expectedFingerprint)) {
+    console.error('[model-proxy deploy] health fingerprint did not match expected trusted worker key');
+    process.exit(1);
+  }
+  console.log('[model-proxy deploy] complete');
+} finally {
+  rmSync(tempRoot, { recursive: true, force: true });
+}

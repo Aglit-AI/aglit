@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { areShallowEqual } from './page-state-store-utils';
 
 export type LoginPageViewState = {
-  requirementNote: string;
+  requirementNote?: string;
   authError: string | null;
   isSigningIn: boolean;
   isAppleAuthAvailable: boolean;

@@ -35,6 +35,18 @@ export interface TunnelProvider {
   spawnTunnel(options: TunnelSpawnOptions): ChildProcess;
 
   /**
+   * Return a preconfigured public URL for providers that do not emit a random
+   * tunnel URL at startup, such as named Cloudflare tunnels.
+   */
+  getConfiguredTunnelUrl?(options: TunnelSpawnOptions): string | null;
+
+  /**
+   * Whether a hostname belongs to this provider and should be treated as a
+   * managed tunnel hostname for reachability/reuse decisions.
+   */
+  isManagedHostname?(hostname: string): boolean;
+
+  /**
    * Provider-specific URL normalization/cleanup.
    */
   normalizeUrl(rawUrl: string): string;
@@ -42,7 +54,6 @@ export interface TunnelProvider {
   /**
    * Build the base tunnel URL for a given domain.
    * - Cloudflare: https://subdomain.domain.com
-   * - Local: http://localhost:PORT
    *
    * @param domain - The stable domain (used by Cloudflare, ignored by local)
    */
@@ -52,7 +63,6 @@ export interface TunnelProvider {
    * Build a public chat URL for the given agent.
    * Different providers may use different URL formats:
    * - Cloudflare: subdomain-based (https://subdomain.aglit.app/chats)
-   * - Local: path-based (http://localhost:PORT/remote-access?agentId=:agentId)
    *
    * @param tunnelUrl - The base tunnel URL
    * @param agentId - The agent ID
@@ -64,8 +74,7 @@ export interface TunnelProvider {
    * Resolve agent ID from a tunnel URL or hostname.
    * This allows the subdomain resolver to look up which agent owns a tunnel.
    *
-   * - Cloudflare: Looks up subdomain.trycloudflare.com in the remote access service
-   * - Local: Looks up localhost:PORT in the internal port-to-agent registry
+   * - Cloudflare named tunnels: routing is resolved by the stable configured hostname
    *
    * @param hostOrUrl - The hostname or full URL to resolve
    * @returns The agent ID if found, null otherwise

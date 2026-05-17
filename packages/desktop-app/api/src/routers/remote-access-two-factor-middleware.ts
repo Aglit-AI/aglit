@@ -406,11 +406,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         RemoteAccessAssetsServer.setRemoteSessionCookie(response, token, host);
       }
 
-      // Cookie-authenticated safe reads should not require per-request signing.
-      if (isSafeMethod) {
-        return next();
-      }
-
       if (isUnsignedSessionAssetSafeRequest(req, isSafeMethod)) {
         return next();
       }
@@ -420,7 +415,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         remoteUserEmail
       );
 
-      if (!isAuthPostRequest && !workerEmailIdentityVerification.ok) {
+      // Cookie-authenticated safe reads should not require per-request signing,
+      // but they still need the session encryption context for encrypted SSE/JSON.
+      if (!isSafeMethod && !isAuthPostRequest && !workerEmailIdentityVerification.ok) {
         const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
         if (!hasSigningKey) {
           return response.status(401).json({

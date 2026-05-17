@@ -76,6 +76,7 @@ const createFixturePackage = (options?: {
   plainTasks?: boolean;
   includeWidgets?: boolean;
   taskUsesManagedAgent?: boolean;
+  systemEmailTask?: boolean;
   workspaceId?: string;
 }): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-pointer-fixture-'));
@@ -125,16 +126,33 @@ const createFixturePackage = (options?: {
   const fixtureTask = {
     id: 'daily-summary',
     name: 'Daily Summary',
-    status: 'draft',
-    trigger: [
-      {
-        type: 'time',
-        frequency: 'once',
-        startDate: '2026-01-01',
-        timeOfDay: '09:00',
-        timezone: 'UTC',
-      },
-    ],
+    status: options?.systemEmailTask ? 'active' : 'draft',
+    ...(options?.systemEmailTask
+      ? {
+          isSystemTask: true,
+          systemTaskKey: 'enterprise-agent-email-trigger:fixture:assistant',
+        }
+      : {}),
+    trigger: options?.systemEmailTask
+      ? [
+          {
+            type: 'email',
+            provider: 'gmail',
+            mailbox: 'fixture@aglit.ai',
+            to: 'fixture@aglit.ai',
+            allowedFromEmailPatterns: ['*@aglit.ai'],
+            allowedToEmailPatterns: ['fixture@aglit.ai'],
+          },
+        ]
+      : [
+          {
+            type: 'time',
+            frequency: 'once',
+            startDate: '2026-01-01',
+            timeOfDay: '09:00',
+            timezone: 'UTC',
+          },
+        ],
     sequence: {
       tool: {
         id: 'task-node-1',
@@ -709,6 +727,48 @@ describe('workspaces router pointer mode', () => {
 
     expect(managedTask).toBeTruthy();
     expect(managedTask.sequence?.tool?.config?.toolId).toBe('p1_chat');
+    expect(managedTask.sequence?.tool?.config?.arguments?.agent_id).toBe('assistant');
+  });
+
+  it('flattens exported task templates before applying managed task status rules', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/workspaces',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'workspaces',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage({ systemEmailTask: true, taskUsesManagedAgent: true });
+    const importResponse = await request(app).post('/workspaces/import').send({
+      packagePath,
+      updatePreference: 'latest',
+    });
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+
+    const workspaceId = importResponse.body?.reference?.id as string;
+    const taskService = new TaskService(storage as any);
+    const tasks = await taskService.listTasks();
+    const managedTask = tasks.find(
+      (task: any) => task.id === buildScopedId(workspaceId, 'daily-summary')
+    ) as any;
+
+    expect(managedTask).toBeTruthy();
+    expect(managedTask.task).toBeUndefined();
+    expect(managedTask.name).toBe('Daily Summary');
+    expect(managedTask.status).toBe('active');
+    expect(managedTask.isSystemTask).toBe(true);
+    expect(managedTask.systemTaskKey).toBe('enterprise-agent-email-trigger:fixture:assistant');
+    expect(managedTask.trigger?.[0]?.type).toBe('email');
     expect(managedTask.sequence?.tool?.config?.arguments?.agent_id).toBe('assistant');
   });
 
@@ -2916,6 +2976,57 @@ describe('workspaces router pointer mode', () => {
       (entry: any) => entry.id === workspaceId
     );
     expect(updated?.version).toBe('1.0.1');
+  });
+
+  it('refreshes bundled workspace references without a prior stored reference', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/workspaces',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'workspaces',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage({ workspaceId: 'ws_bundled_refresh' });
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-bundled-workspaces-'));
+    fs.cpSync(
+      path.join(packagePath, 'dist', 'defaults'),
+      path.join(bundleRoot, 'fixture-workspace'),
+      {
+        recursive: true,
+      }
+    );
+    const previousBundledRoot = process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT;
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+
+    try {
+      const response = await request(app)
+        .post('/workspaces/refresh')
+        .send({ all: true, applyUpdates: true });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.results).toEqual(
+        expect.arrayContaining([expect.objectContaining({ workspaceId: 'ws_bundled_refresh' })])
+      );
+
+      const stored = await storage.get('workspaces', 'reference:ws_bundled_refresh');
+      expect(stored).toEqual(expect.objectContaining({ id: 'ws_bundled_refresh' }));
+    } finally {
+      if (previousBundledRoot === undefined) {
+        delete process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT;
+      } else {
+        process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = previousBundledRoot;
+      }
+    }
   });
 
   it('auto-refresh skips internal aglit.ai company scope from @aglit.ai email', async () => {

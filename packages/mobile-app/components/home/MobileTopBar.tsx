@@ -1,7 +1,7 @@
 import type { ImageSourcePropType } from 'react-native';
 import { Image, Text, TouchableOpacity, View } from 'react-native';
 
-import { ChevronDown, Menu, UserCircle2 } from 'lucide-react-native';
+import { ChevronDown, Menu, User, UserCircle2 } from 'lucide-react-native';
 
 type MobileTopBarProps = {
   styles: Record<string, any>;
@@ -10,6 +10,7 @@ type MobileTopBarProps = {
   currentComputerName: string | null;
   logoSource: ImageSourcePropType;
   logoUsesWorkspaceIcon: boolean;
+  logoUsesPersonalIcon: boolean;
   isRestoringSession: boolean;
   onOpenNav: () => void;
   onOpenWorkspacePicker: () => void;
@@ -24,6 +25,7 @@ export function MobileTopBar({
   currentComputerName,
   logoSource,
   logoUsesWorkspaceIcon,
+  logoUsesPersonalIcon,
   isRestoringSession,
   onOpenNav,
   onOpenWorkspacePicker,
@@ -68,14 +70,20 @@ export function MobileTopBar({
           accessibilityRole="button"
           accessibilityLabel="Select desktop and workspace"
         >
-          <Image
-            source={logoSource}
-            style={[
-              styles.topBarAglitSelectorLogo,
-              logoUsesWorkspaceIcon ? styles.topBarAglitSelectorLogoImage : null,
-            ]}
-            resizeMode="contain"
-          />
+          {logoUsesPersonalIcon ? (
+            <View style={[styles.topBarAglitSelectorLogo, styles.topBarAglitSelectorLogoIcon]}>
+              <User size={17} color="#38bdf8" strokeWidth={2.2} />
+            </View>
+          ) : (
+            <Image
+              source={logoSource}
+              style={[
+                styles.topBarAglitSelectorLogo,
+                logoUsesWorkspaceIcon ? styles.topBarAglitSelectorLogoImage : null,
+              ]}
+              resizeMode="contain"
+            />
+          )}
           <View style={styles.topBarAglitSelectorText}>
             <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
               {topBarComputerName || badgeTitle}

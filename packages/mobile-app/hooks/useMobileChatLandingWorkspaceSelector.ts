@@ -449,7 +449,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         return 1;
       }
 
-      const sectionRank = ['user', 'team', 'organization', 'company'];
+      const sectionRank = ['company', 'organization', 'team', 'user'];
       const sectionDiff =
         sectionRank.indexOf(getWorkspaceSectionKey(left)) -
         sectionRank.indexOf(getWorkspaceSectionKey(right));
@@ -491,10 +491,10 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
 
   const chatLandingAglitSections = useMemo(() => {
     const definitions = [
-      { key: 'user', label: 'Personal' },
-      { key: 'team', label: 'Team' },
-      { key: 'organization', label: 'Organization' },
       { key: 'company', label: 'Company' },
+      { key: 'organization', label: 'Org' },
+      { key: 'team', label: 'Team ID' },
+      { key: 'user', label: 'Personal' },
     ];
 
     return definitions

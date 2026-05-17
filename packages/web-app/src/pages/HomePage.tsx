@@ -39,6 +39,7 @@ import {
   ensureHostSessionCookies,
   getAppProtocolPrefix,
   getAppleOAuthRedirectUri,
+  GOOGLE_CLIENT_ID,
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
@@ -353,15 +354,29 @@ const selectPreferredWorkspaceReference = (
   return preferredNonDefaultWorkspace ?? normalized[0] ?? null;
 };
 
-const selectPreferredRemoteDevice = (
-  devices: RemoteDesktopDevice[] | null | undefined
-): RemoteDesktopDevice | null => {
+const selectRemoteDeviceCandidates = (
+  devices: RemoteDesktopDevice[] | null | undefined,
+  pinnedDeviceId?: string | null
+): RemoteDesktopDevice[] => {
   if (!Array.isArray(devices) || devices.length === 0) {
-    return null;
+    return [];
   }
 
   const enabledDevices = devices.filter(device => device.enabled !== false);
-  return enabledDevices[0] ?? devices[0] ?? null;
+  const candidates = enabledDevices.length > 0 ? enabledDevices : devices;
+  const normalizedPinnedDeviceId = pinnedDeviceId?.trim() || '';
+  if (!normalizedPinnedDeviceId) {
+    return candidates;
+  }
+
+  return [...candidates].sort((left, right) => {
+    const leftPinned = left.deviceId?.trim() === normalizedPinnedDeviceId;
+    const rightPinned = right.deviceId?.trim() === normalizedPinnedDeviceId;
+    if (leftPinned === rightPinned) {
+      return 0;
+    }
+    return leftPinned ? -1 : 1;
+  });
 };
 
 const loadRemoteWorkspaceReferences = async (
@@ -381,7 +396,7 @@ const loadRemoteWorkspaceReferences = async (
     typeof window !== 'undefined' && isAuthenticatedWebAppHost(window.location.hostname)
       ? window.location.origin
       : getPreferredDemoOrigin();
-  const url = new URL('/workspaces', lookupOrigin);
+  const url = new URL('/remote-access/api/workspaces', lookupOrigin);
   url.searchParams.set('deviceId', normalizedDeviceId);
   url.searchParams.set('includeInternal', '1');
   const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
@@ -398,7 +413,8 @@ const loadRemoteWorkspaceReferences = async (
     headers,
     credentials: 'include',
   });
-  if (!response.ok) {
+  const contentType = response.headers.get('content-type') || '';
+  if (!response.ok || !contentType.toLowerCase().includes('application/json')) {
     return [];
   }
 
@@ -889,6 +905,31 @@ function MarketingHomePage() {
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      authLoading ||
+      user ||
+      typeof window === 'undefined' ||
+      window.location.hostname !== 'app.aglit.ai' ||
+      window.location.pathname !== '/'
+    ) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const hasExplicitLoginRequest = params.get('login') === '1';
+    const hasPostLoginRedirect = Boolean(normalizePostLoginRedirect(params.get('redirectTo')));
+    if (
+      hasExplicitLoginRequest ||
+      hasPostLoginRedirect ||
+      hasOAuthCallbackParams(window.location.search)
+    ) {
+      return;
+    }
+
+    window.location.replace('https://aglit.ai/');
+  }, [authLoading, user]);
 
   useEffect(() => {
     if (!isDemoModalOpen || typeof document === 'undefined') {
@@ -1428,6 +1469,7 @@ function MarketingHomePage() {
                 provider: 'google',
                 authorizationCode: code,
                 redirectUri,
+                oauthClientId: GOOGLE_CLIENT_ID,
               });
           if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
             alert(data.seatWarning);
@@ -1498,23 +1540,39 @@ function MarketingHomePage() {
         '/users/me/devices',
         {}
       )) as PublicApiDeviceListResponse | null;
-      const preferredDevice = selectPreferredRemoteDevice(devicesPayload?.devices);
       const pinnedDeviceId = getPinnedRemoteDeviceId();
-      const demoDeviceId =
-        (typeof preferredDevice?.deviceId === 'string' && preferredDevice.deviceId.trim().length > 0
-          ? preferredDevice.deviceId
-          : pinnedDeviceId
-        )?.trim() || '';
+      const remoteDeviceCandidates = selectRemoteDeviceCandidates(devicesPayload?.devices, pinnedDeviceId);
+      let demoDeviceId = '';
+      let fallbackRemoteReferences: EffectiveAglitsPayload['effectiveReferences'] = [];
+      for (const candidate of remoteDeviceCandidates) {
+        const candidateDeviceId =
+          typeof candidate?.deviceId === 'string' ? candidate.deviceId.trim() : '';
+        if (!candidateDeviceId) {
+          continue;
+        }
+        const candidateReferences = await loadRemoteWorkspaceReferences(
+          candidateDeviceId,
+          inferredCompanyId || null
+        );
+        if (!demoDeviceId) {
+          demoDeviceId = candidateDeviceId;
+          fallbackRemoteReferences = candidateReferences;
+        }
+        if (selectPreferredWorkspaceReference(candidateReferences)) {
+          demoDeviceId = candidateDeviceId;
+          fallbackRemoteReferences = candidateReferences;
+          break;
+        }
+      }
+      if (!demoDeviceId) {
+        demoDeviceId = pinnedDeviceId?.trim() || '';
+      }
       if (demoDeviceId) {
         setPinnedRemoteDeviceId(demoDeviceId);
       }
       const effectivePayload: EffectiveAglitsPayload = {
         deviceId: demoDeviceId || undefined,
       };
-      const fallbackRemoteReferences =
-        !effectivePayload.effectiveReferences?.length && demoDeviceId
-          ? await loadRemoteWorkspaceReferences(demoDeviceId, inferredCompanyId || null)
-          : [];
       const preferredWorkspace = selectPreferredWorkspaceReference(
         effectivePayload.effectiveReferences?.length
           ? effectivePayload.effectiveReferences

@@ -70,6 +70,7 @@ const withLock = callback => {
   const maxAttempts = 100;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
+      fs.mkdirSync(path.dirname(lockRoot), { recursive: true });
       fs.mkdirSync(lockRoot);
       try {
         return callback();

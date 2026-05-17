@@ -14,9 +14,6 @@ export const APP_VERSION =
     ?.version ??
     '0.1.0');
 
-export const DESKTOP_REQUIREMENT_COPY =
-  'Requires the Aglit desktop app or a shared computer. Login to your company email for a free demo.';
-
 export const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 export const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 export const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';

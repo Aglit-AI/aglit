@@ -1669,8 +1669,13 @@ function toManagedTaskResource(
   managedLocalAgentIds: Set<string>,
   fallbackIndex: number
 ): ManagedTaskResource {
+  const rawTaskEnvelope = toRecord(rawTask.task) ?? rawTask;
   const originalId = normalizeResourceId(
-    typeof rawTask.id === 'string' ? rawTask.id : undefined,
+    typeof rawTask.id === 'string'
+      ? rawTask.id
+      : typeof rawTaskEnvelope.id === 'string'
+        ? rawTaskEnvelope.id
+        : undefined,
     `task-${fallbackIndex + 1}`
   );
   const scopedId = buildWorkspaceScopedResourceId(
@@ -1678,10 +1683,13 @@ function toManagedTaskResource(
     originalId,
     `task-${fallbackIndex + 1}`
   );
-  const clonedTask = deepClone(rawTask);
+  const clonedTask = deepClone(rawTaskEnvelope);
   const taskRecord = toRecord(clonedTask) ?? {};
 
   taskRecord.id = scopedId;
+  if (taskRecord.runMode === undefined && rawTask.runMode !== undefined) {
+    taskRecord.runMode = deepClone(rawTask.runMode);
+  }
   taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
   taskRecord.sequence = prefixManagedToolReferences(taskRecord.sequence, managedCustomToolIds);
   canonicalizeTaskAgentReferences(taskRecord, source.workspaceId, managedLocalAgentIds);
@@ -1695,13 +1703,18 @@ function toManagedTaskResource(
   (taskRecord as Record<string, unknown>).managedSourceUrl = sourceUrl;
   const normalizedStatus =
     typeof taskRecord.status === 'string' ? taskRecord.status.trim().toLowerCase() : '';
+  const systemTaskKey =
+    typeof taskRecord.systemTaskKey === 'string' ? taskRecord.systemTaskKey.trim() : '';
+  const isDefaultActiveManagedSystemTask =
+    taskRecord.isSystemTask === true && systemTaskKey.startsWith('enterprise-agent-email-trigger:');
   if (
     (source.scopeType ||
       source.scopeId ||
       source.companyId ||
       source.organizationId ||
       source.teamId) &&
-    normalizedStatus === 'active'
+    normalizedStatus === 'active' &&
+    !isDefaultActiveManagedSystemTask
   ) {
     // Security default for scoped package imports: require explicit user enablement.
     (taskRecord as Record<string, unknown>).status = 'draft' as TaskStatus;
@@ -1999,14 +2012,15 @@ export async function resolveManagedWorkspacePrimaryAgentId(
   }
   const requestedAliases = getWorkspaceReferenceIdAliases(trimmedWorkspaceId);
 
-  let record: {
+  type PackageTrackingWorkspaceRecord = {
     enabled?: unknown;
     primaryAssistantAgentId?: unknown;
     defaultsRoot?: unknown;
     sourcePath?: unknown;
-  } | null = null;
+  };
+  let record: PackageTrackingWorkspaceRecord | null = null;
   for (const candidateId of requestedAliases) {
-    record = await storageManager.get<typeof record>(
+    record = await storageManager.get<PackageTrackingWorkspaceRecord>(
       PACKAGE_TRACKING_DATABASE,
       `${REFERENCE_KEY_PREFIX}${candidateId}`
     );

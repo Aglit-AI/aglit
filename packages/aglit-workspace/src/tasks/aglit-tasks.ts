@@ -86,7 +86,7 @@ function createRegisteredCompanyEmailTask(input: {
             arguments: {
               action: 'send_message',
               agent_id: input.agentId,
-              enable_autopilot: false,
+              enable_agent_mode: false,
               await_final_message: true,
               focus: false,
               message: input.message,
@@ -143,7 +143,7 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_autopilot: false,
+              enable_agent_mode: false,
               await_final_message: true,
               focus: true,
               message: `Execute this desktop app release checklist end-to-end:
@@ -185,7 +185,7 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
             arguments: {
               action: 'send_message',
               agent_id: 'aglit-lucas-agent',
-              enable_autopilot: false,
+              enable_agent_mode: false,
               await_final_message: true,
               focus: true,
               message: `Implement feature x in Aglit AI.
@@ -236,7 +236,7 @@ Execution checklist:
             arguments: {
               action: 'send_message',
               agent_id: 'aglit-lucas-agent',
-              enable_autopilot: false,
+              enable_agent_mode: false,
               await_final_message: true,
               focus: true,
               message: `Look at Cloudflare logs from the past hour and cut a PR fixing the issue.
@@ -286,7 +286,7 @@ Execution requirements:
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_autopilot: false,
+              enable_agent_mode: false,
               await_final_message: true,
               focus: true,
               message: `Open this Cloudflare Workers events page with browser tools in a dedicated tab/window for this task (do not reuse or navigate the user's active tab), then view the data:
@@ -352,7 +352,7 @@ If Cloudflare data is unavailable after retries, preserve existing non-empty pay
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_autopilot: false,
+              enable_agent_mode: false,
               await_final_message: true,
               focus: true,
               message: `Run this Google Analytics on-demand QA snapshot in background tabs only (do not navigate the user's active tab).
@@ -436,7 +436,7 @@ Data rules:
     agentId: 'aglit-lucas-agent',
     categories: ['aglit', 'branding', 'assets', 'icons', 'on-demand'],
     chatArguments: {
-      enable_autopilot: false,
+      enable_agent_mode: false,
       await_final_message: true,
       focus: true,
     },

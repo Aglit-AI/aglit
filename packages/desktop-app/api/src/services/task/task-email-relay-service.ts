@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { EmailTrigger } from '@aglit-ai/types';
+import { buildAglitEmailLogoHtml, type EmailTrigger } from '@aglit-ai/types';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
@@ -45,7 +45,6 @@ const APP_BASE_URL = 'https://app.aglit.ai';
 const MOBILE_OPEN_PATH = '/mobile/open';
 const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
 const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;
-const EMAIL_HEADER_ICON_URL = 'https://app.aglit.ai/logo-icon.png';
 
 type WebhookEvent = {
   eventType: string;
@@ -267,7 +266,14 @@ function matchesCompanyDomain(emailDomain: string, companyId: string): boolean {
 function buildEmailHeaderBrandImage(agentLabel: string): string {
   const normalizedAgentLabel = normalizeEmailAgentLabel(agentLabel);
   const altText = sanitizeMimeHeaderValue(normalizedAgentLabel || 'Aglit');
-  return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;"><img src="${EMAIL_HEADER_ICON_URL}" alt="${altText}" width="32" height="32" style="display:block;border-radius:8px;" /></span>`;
+  return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;">${buildAglitEmailLogoHtml(
+    {
+      alt: altText,
+      width: 44,
+      height: 44,
+      style: 'display:block;width:44px;height:44px;object-fit:contain;border-radius:12px;',
+    }
+  )}</span>`;
 }
 
 function resolveEmailAgentLabelFromAddress(value: unknown): string | null {
@@ -642,7 +648,7 @@ function buildMobileOpenUrl(nativeTarget: string, fallbackUrl: string | null): s
   return url.toString();
 }
 
-function buildMobileEmailCtaUrl(
+function buildMobileAuditLinkUrl(
   options?: Pick<EmailPostOptions, 'auditLink' | 'workspaceLink'>
 ): string | null {
   const auditAgentId = toNonEmptyString(options?.auditLink?.agentId);
@@ -658,11 +664,18 @@ function buildMobileEmailCtaUrl(
     );
   }
 
-  if (workspaceUrl) {
-    return buildMobileOpenUrl(buildMobileNativeDashboardDeepLink(context), workspaceUrl);
-  }
+  return auditUrl;
+}
 
-  return null;
+function buildMobileWorkspaceLinkUrl(workspaceUrl: string | null | undefined): string | null {
+  const trimmedWorkspaceUrl = toNonEmptyString(workspaceUrl);
+  if (!trimmedWorkspaceUrl) {
+    return null;
+  }
+  return buildMobileOpenUrl(
+    buildMobileNativeDashboardDeepLink(readUrlContext(trimmedWorkspaceUrl)),
+    trimmedWorkspaceUrl
+  );
 }
 
 function replaceLocalMarkdownImages(markdown: string): string {
@@ -852,7 +865,8 @@ function markdownToEmailHtml(
   const auditUrl = toNonEmptyString(options?.auditLink?.url);
   const auditLabel = toNonEmptyString(options?.auditLinkLabel) ?? 'Audit';
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
-  const mobileUrl = buildMobileEmailCtaUrl(options);
+  const auditHref = buildMobileAuditLinkUrl(options) ?? auditUrl;
+  const workspaceHref = buildMobileWorkspaceLinkUrl(workspaceUrl) ?? workspaceUrl;
   const agentLabel = normalizeEmailAgentLabel(options?.agentName);
   const cardRailOpen = `<div class="email-card-rail" style="width:100%;max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;margin:0 auto;">`;
   const cardRailClose = '</div>';
@@ -868,25 +882,20 @@ function markdownToEmailHtml(
     '</div>',
   ].join('');
   const actionCtaHtml =
-    auditUrl || workspaceUrl || mobileUrl
+    auditHref || workspaceHref
       ? [
           '<tr>',
           '<td style="padding-top:24px;padding-bottom:8px;">',
           cardInnerOpen,
           '<div style="font-size:0;line-height:0;">',
-          ...(auditUrl
+          ...(auditHref
             ? [
-                `<a href="${escapeHtml(auditUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">${escapeHtml(auditLabel)}</a>`,
+                `<a href="${escapeHtml(auditHref)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">${escapeHtml(auditLabel)}</a>`,
               ]
             : []),
-          ...(workspaceUrl
+          ...(workspaceHref
             ? [
-                `<a href="${escapeHtml(workspaceUrl)}" style="display:inline-block;background:#ffffff;color:#0f172a;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">View Workspace</a>`,
-              ]
-            : []),
-          ...(mobileUrl
-            ? [
-                `<a href="${escapeHtml(mobileUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #2563eb;margin:0 0 8px;">Open in Mobile App</a>`,
+                `<a href="${escapeHtml(workspaceHref)}" style="display:inline-block;background:#ffffff;color:#0f172a;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">View Workspace</a>`,
               ]
             : []),
           '</div>',
@@ -1155,7 +1164,8 @@ function appendOutboundEmailTextSections(
   const sections = [appendOutboundEmailSections(markdown, options)];
   const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
-  const mobileUrl = buildMobileEmailCtaUrl(options);
+  const auditHref = buildMobileAuditLinkUrl(options);
+  const workspaceHref = buildMobileWorkspaceLinkUrl(workspaceUrl);
 
   if (options?.auditLink) {
     const expiryLabel = new Date(options.auditLink.expiresAt).toLocaleString('en-US', {
@@ -1167,18 +1177,14 @@ function appendOutboundEmailTextSections(
       [
         auditLabel,
         `Review the full session here (valid until ${expiryLabel}):`,
-        options.auditLink.url,
+        auditHref ?? options.auditLink.url,
         'If this audit link has expired when you open it, we will email a fresh link to you automatically.',
       ].join('\n')
     );
   }
 
-  if (workspaceUrl) {
-    sections.push(['View Workspace', workspaceUrl].join('\n'));
-  }
-
-  if (mobileUrl) {
-    sections.push(['Open in Mobile App', mobileUrl].join('\n'));
+  if (workspaceHref) {
+    sections.push(['View Workspace', workspaceHref].join('\n'));
   }
 
   if (examplePhrases.length > 0) {

@@ -22,6 +22,8 @@ export type NewChatPageViewState = {
   chatLandingDraft: string;
   setChatLandingDraft: (value: string) => void;
   selectedChatLandingAgentName: string;
+  chatLandingEmailTriggerMailboxes: string[];
+  showDemoDeviceHint: boolean;
   chatLandingComposerPlaceholder: string;
   chatLandingSubmitting: boolean;
   openChatLandingAgent: (mode?: 'text' | 'voice') => void;

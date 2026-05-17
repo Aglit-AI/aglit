@@ -231,13 +231,13 @@ describe('Remote access tunnel registration', () => {
     jest.clearAllMocks();
   });
 
-  it('stores tunnel data under the authenticated user id when registering remote access', async () => {
+  it('stores remote access data under the authenticated user id without a tunnelUrl field', async () => {
     const response = await app.request(
       '/me/remote-access',
       {
         method: 'POST',
         headers: baseHeaders,
-        body: JSON.stringify({ tunnelUrl: 'https://example.trycloudflare.com', enabled: true }),
+        body: JSON.stringify({ enabled: true }),
       },
       createEnv()
     );
@@ -248,11 +248,11 @@ describe('Remote access tunnel registration', () => {
 
     const record = JSON.parse((stored as string) ?? '{}');
     expect(record.userId).toBe('user-123');
-    expect(record.tunnelUrl).toBe('https://example.trycloudflare.com');
+    expect(record.tunnelUrl).toBeUndefined();
     expect(record.enabled).toBe(true);
   });
 
-  it('rejects reserved trycloudflare api host when registering remote access', async () => {
+  it('does not persist caller-supplied tunnelUrl when registering remote access', async () => {
     const response = await app.request(
       '/me/remote-access',
       {
@@ -263,9 +263,10 @@ describe('Remote access tunnel registration', () => {
       createEnv()
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
     const stored = await tunnelRegistry.get(currentUserId);
-    expect(stored).toBeNull();
+    const record = JSON.parse((stored as string) ?? '{}');
+    expect(record.tunnelUrl).toBeUndefined();
   });
 
   it('removes tunnel data when remote access is disabled', async () => {
@@ -347,7 +348,6 @@ describe('Multi-device remote access', () => {
         body: JSON.stringify({
           deviceId: 'device-abc123',
           deviceName: 'MacBook-Pro',
-          tunnelUrl: 'https://abc123.trycloudflare.com',
           enabled: true,
         }),
       },
@@ -371,7 +371,7 @@ describe('Multi-device remote access', () => {
     expect(record.devices).toHaveLength(1);
     expect(record.devices[0].deviceId).toBe('device-abc123');
     expect(record.devices[0].deviceName).toBe('MacBook-Pro');
-    expect(record.devices[0].tunnelUrl).toBe('https://abc123.trycloudflare.com');
+    expect(record.devices[0].tunnelUrl).toBeUndefined();
     expect(record.devices[0].enabled).toBe(true);
   });
 
@@ -812,7 +812,7 @@ describe('Multi-device remote access', () => {
     ).resolves.toBeNull();
   });
 
-  it('rejects reserved trycloudflare api host when registering a device', async () => {
+  it('ignores caller-supplied tunnelUrl when registering a device', async () => {
     const response = await app.request(
       '/me/devices',
       {
@@ -828,9 +828,10 @@ describe('Multi-device remote access', () => {
       createEnv()
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
     const stored = await tunnelRegistry.get(currentUserId);
-    expect(stored).toBeNull();
+    const record = JSON.parse((stored as string) ?? '{}');
+    expect(record.devices[0].tunnelUrl).toBe('https://device-abc123-api.example.aglit.ai');
   });
 
   it('updates an existing device when re-registering with same deviceId', async () => {
@@ -843,14 +844,13 @@ describe('Multi-device remote access', () => {
         body: JSON.stringify({
           deviceId: 'device-abc123',
           deviceName: 'MacBook-Pro',
-          tunnelUrl: 'https://abc123.trycloudflare.com',
           enabled: true,
         }),
       },
       createEnv()
     );
 
-    // Update the same device with new tunnel URL
+    // Update the same device; the tunnel URL remains derived from the device ID.
     const response = await app.request(
       '/me/devices',
       {
@@ -859,7 +859,6 @@ describe('Multi-device remote access', () => {
         body: JSON.stringify({
           deviceId: 'device-abc123',
           deviceName: 'MacBook-Pro-Updated',
-          tunnelUrl: 'https://xyz789.trycloudflare.com',
           enabled: true,
         }),
       },
@@ -876,7 +875,7 @@ describe('Multi-device remote access', () => {
     const record = JSON.parse(stored as string);
     expect(record.devices).toHaveLength(1);
     expect(record.devices[0].deviceName).toBe('MacBook-Pro-Updated');
-    expect(record.devices[0].tunnelUrl).toBe('https://xyz789.trycloudflare.com');
+    expect(record.devices[0].tunnelUrl).toBeUndefined();
   });
 
   it('registers multiple devices for the same user', async () => {
@@ -1458,7 +1457,7 @@ describe('Multi-device remote access', () => {
     );
     expect(response.status).toBe(400);
 
-    // Missing tunnelUrl
+    // Missing tunnelUrl is valid because managed device URLs are derived from deviceId.
     response = await app.request(
       '/me/devices',
       {
@@ -1471,7 +1470,7 @@ describe('Multi-device remote access', () => {
       },
       createEnv()
     );
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
   });
 });
 

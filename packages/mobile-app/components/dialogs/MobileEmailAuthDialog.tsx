@@ -80,7 +80,7 @@ export function MobileEmailAuthDialog({
   return (
     <MobileAppModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.anywhereAccessOverlay}>
-        <View style={styles.anywhereAccessContainer}>
+        <View style={[styles.anywhereAccessContainer, styles.emailAuthContainer]}>
           <View style={[styles.anywhereAccessHeader, styles.anywhereAccessHeaderBlue]}>
             <View style={styles.anywhereAccessHeaderContent}>
               <View style={styles.shieldIconContainer}>
@@ -101,8 +101,8 @@ export function MobileEmailAuthDialog({
           </View>
 
           <ScrollView
-            style={styles.twoFactorScrollView}
-            contentContainerStyle={styles.twoFactorContent}
+            style={styles.emailAuthScrollView}
+            contentContainerStyle={styles.emailAuthContent}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >

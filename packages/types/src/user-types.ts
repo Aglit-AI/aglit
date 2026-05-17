@@ -161,6 +161,8 @@ export type CreateUserWithOAuthRequest =
       loginIdentityToken?: string;
       /** Redirect URI that was used in the OAuth flow (required for web flow, optional for native Google Sign-In) */
       redirectUri?: string;
+      /** Public Google OAuth client ID that initiated the authorization-code flow */
+      oauthClientId?: string;
     }
   | {
       provider: 'apple';

@@ -161,6 +161,8 @@ type MembershipJoinRequestRecord = {
 
 const MEMBERSHIP_SCOPE_PREFIX = 'company-membership-scope:';
 const MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
+const MEMBERSHIP_USER_INDEX_PREFIX = 'company-membership-index:user:';
+const MEMBERSHIP_COMPANY_INDEX_PREFIX = 'company-membership-index:company:';
 const PROPOSAL_PREFIX = 'aglit-proposal:';
 const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
 const JOIN_REQUEST_PREFIX = 'company-membership-request:';
@@ -385,6 +387,85 @@ const membershipKeyByUser = (record: {
 }): string =>
   `${MEMBERSHIP_USER_PREFIX}${record.userId}:${record.scopeType}:${record.scopeId}:${record.role}`;
 
+const membershipUserIndexKey = (userId: string): string =>
+  `${MEMBERSHIP_USER_INDEX_PREFIX}${encodeURIComponent(userId.trim())}`;
+
+const membershipCompanyIndexKey = (companyId: string): string =>
+  `${MEMBERSHIP_COMPANY_INDEX_PREFIX}${encodeURIComponent(normalizeCompanyDomain(companyId) ?? companyId.trim())}`;
+
+const sameMembershipIndexEntry = (left: MembershipRecord, right: MembershipRecord): boolean =>
+  left.userId === right.userId &&
+  left.scopeType === right.scopeType &&
+  left.scopeId === right.scopeId &&
+  left.role === right.role;
+
+const upsertMembershipUserIndex = async (env: Env, membership: MembershipRecord): Promise<void> => {
+  if (!membership.userId?.trim()) {
+    return;
+  }
+  const key = membershipUserIndexKey(membership.userId);
+  const raw = await env.USER_REGISTRY.get(key);
+  let memberships: MembershipRecord[] = [];
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { memberships?: MembershipRecord[] };
+      memberships = Array.isArray(parsed.memberships) ? parsed.memberships : [];
+    } catch {
+      memberships = [];
+    }
+  }
+  memberships = memberships.filter(entry => !sameMembershipIndexEntry(entry, membership));
+  memberships.push(membership);
+  await env.USER_REGISTRY.put(
+    key,
+    JSON.stringify({
+      version: 1,
+      userId: membership.userId,
+      memberships,
+      updatedAt: new Date().toISOString(),
+    })
+  );
+};
+
+const upsertMembershipCompanyIndex = async (
+  env: Env,
+  membership: MembershipRecord
+): Promise<void> => {
+  const companyId = normalizeCompanyDomain(membership.companyId);
+  if (!companyId) {
+    return;
+  }
+  const key = membershipCompanyIndexKey(companyId);
+  const raw = await env.USER_REGISTRY.get(key);
+  let memberships: MembershipRecord[] = [];
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { memberships?: MembershipRecord[] };
+      memberships = Array.isArray(parsed.memberships) ? parsed.memberships : [];
+    } catch {
+      memberships = [];
+    }
+  }
+  memberships = memberships.filter(entry => !sameMembershipIndexEntry(entry, membership));
+  memberships.push(membership);
+  await env.USER_REGISTRY.put(
+    key,
+    JSON.stringify({
+      version: 1,
+      companyId,
+      memberships,
+      updatedAt: new Date().toISOString(),
+    })
+  );
+};
+
+const upsertMembershipIndexes = async (env: Env, membership: MembershipRecord): Promise<void> => {
+  await Promise.all([
+    upsertMembershipUserIndex(env, membership),
+    upsertMembershipCompanyIndex(env, membership),
+  ]);
+};
+
 const proposalKey = (proposalId: string): string => `${PROPOSAL_PREFIX}${proposalId}`;
 const joinRequestKey = (requestId: string): string => `${JOIN_REQUEST_PREFIX}${requestId}`;
 const joinRequestUserKey = (requestId: string, userId: string): string =>
@@ -521,18 +602,43 @@ const listJsonByPrefix = async <T>(env: Env, prefix: string, limit = 1000): Prom
 };
 
 const loadMembershipsForUser = async (env: Env, userId: string): Promise<MembershipRecord[]> => {
-  const prefix = `${MEMBERSHIP_USER_PREFIX}${userId}:`;
-  return listJsonByPrefix<MembershipRecord>(env, prefix, 2000);
+  const normalizedUserId = userId.trim();
+  if (!normalizedUserId) {
+    return [];
+  }
+  const indexedRaw = await env.USER_REGISTRY.get(membershipUserIndexKey(normalizedUserId));
+  if (indexedRaw) {
+    try {
+      const parsed = JSON.parse(indexedRaw) as { memberships?: MembershipRecord[] };
+      if (Array.isArray(parsed.memberships)) {
+        return parsed.memberships;
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
 };
 
 const listMembershipsForCompany = async (
   env: Env,
   companyId: string
 ): Promise<MembershipRecord[]> => {
-  const all = await listJsonByPrefix<MembershipRecord>(env, MEMBERSHIP_SCOPE_PREFIX, 10000);
-  return all.filter(
-    membership => normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId)
-  );
+  const normalizedCompanyId = normalizeCompanyDomain(companyId);
+  if (normalizedCompanyId) {
+    const indexedRaw = await env.USER_REGISTRY.get(membershipCompanyIndexKey(normalizedCompanyId));
+    if (indexedRaw) {
+      try {
+        const parsed = JSON.parse(indexedRaw) as { memberships?: MembershipRecord[] };
+        if (Array.isArray(parsed.memberships)) {
+          return parsed.memberships;
+        }
+      } catch {
+        return [];
+      }
+    }
+  }
+  return [];
 };
 
 const listJoinRequestsForUser = async (
@@ -1370,6 +1476,7 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
           }),
           JSON.stringify(grantedMembership)
         ),
+        upsertMembershipIndexes(c.env, grantedMembership),
       ]);
     }
 
@@ -1571,6 +1678,7 @@ app.post('/memberships', requireAuth, async c => {
     await Promise.all([
       c.env.USER_REGISTRY.put(scopeKey, JSON.stringify(membership)),
       c.env.USER_REGISTRY.put(userKey, JSON.stringify(membership)),
+      upsertMembershipIndexes(c.env, membership),
     ]);
 
     return c.json({ success: true, membership });

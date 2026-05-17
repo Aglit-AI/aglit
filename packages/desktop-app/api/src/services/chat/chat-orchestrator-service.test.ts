@@ -386,3 +386,29 @@ describe('ChatOrchestratorService terminal profile summary', () => {
     }
   });
 });
+
+describe('ChatOrchestratorService Codex provider args', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  it('toggles native Codex computer use from p1_desktop availability', () => {
+    const service = new orchestrator.ChatOrchestratorService(
+      {} as never,
+      {} as never,
+      {} as never
+    ) as any;
+
+    const enabledArgs = service.computeProviderArgs('codex', [], {
+      codexComputerUseEnabled: true,
+    });
+    expect(enabledArgs).toContain('--config');
+    expect(enabledArgs).toContain('features.computer_use=true');
+
+    const disabledArgs = service.computeProviderArgs('codex', [], {
+      codexComputerUseEnabled: false,
+    });
+    expect(disabledArgs).toContain('features.computer_use=false');
+    expect(disabledArgs).not.toContain('features.computer_use=true');
+  });
+});

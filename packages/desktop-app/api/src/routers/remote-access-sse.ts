@@ -33,6 +33,13 @@ const ensureExposedHeaders = (res: Response, headers: string[]): void => {
   }
 };
 
+const flushRemoteSse = (res: Response): void => {
+  const flush = (res as Response & { flush?: () => void }).flush;
+  if (typeof flush === 'function') {
+    flush.call(res);
+  }
+};
+
 export const applyRemoteSseHeaders = (req: RemoteAccessRequest, res: Response): void => {
   if (!req.encryptionKey) {
     return;
@@ -61,6 +68,7 @@ export const writeRemoteSseData = (
     })();
 
     const ok = res.write(line);
+    flushRemoteSse(res);
     if (!ok && req.socket) {
       req.socket.once('drain', () => undefined);
     }
@@ -82,6 +90,7 @@ export const writeRemoteSseComment = (
 
   try {
     const ok = res.write(`: ${comment}\n\n`);
+    flushRemoteSse(res);
     if (!ok && req.socket) {
       req.socket.once('drain', () => undefined);
     }
@@ -90,6 +99,15 @@ export const writeRemoteSseComment = (
     console.error('❌ [RemoteAccessSSE] Failed to write SSE comment:', error);
     return false;
   }
+};
+
+export const writeRemoteSsePadding = (
+  req: RemoteAccessRequest,
+  res: Response,
+  minimumBytes = 4096
+): boolean => {
+  const padding = ' '.repeat(Math.max(0, minimumBytes));
+  return writeRemoteSseComment(req, res, `open${padding}`);
 };
 
 const extractSsePayload = (chunk: string): unknown => {

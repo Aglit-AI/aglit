@@ -5,8 +5,9 @@ import {
   verify as verifySignature,
 } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
-import { URL } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 
 type ServiceConfig = {
   host: string;
@@ -26,6 +27,20 @@ const DEFAULT_HOST = '127.0.0.1';
 const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
 const TRUSTED_WORKER_PUBLIC_KEY =
   'MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAoxN5PpTscWfpUx66keaErsa6xNa2Vv8LgOUTOGZ9eegzGQPLLEoyiPf3PmA805jalvZlUIOgkOAHE+CfvpdXfh1HlmkNpF/5KMAMLj7XAAITLm2IfrR5rTjcDz1Wzc6DASjKTRuVOcjuKQLcrVBUnCb4VCf1k6gP2VabcK1Mh9qkKx+Yx1JH+eeYJ0V2DwfNVIiXSHCW8yZjf8EfAtpmSfdA+r15H+Fzt+3hzLqHI+qlZvdFurvsqIQaYlVGIiWfDlQF2UhkLnkCJUWkz17/geiaCuwWeVC4qNYee2m+n1nrtpMeZ0NM5AHXHhwG2nJXAnJAYbUzLSysNGhyvb0Qj5YPPZnA7AoHO+XXnzQWsY5epuwzqDhnEwwee2M1NrReg1xoTmTfcDyx4STghbwvhfn9R3ZhFrFXYPYPpDZ9HE++RoUd0rCVpfYgNSUxMlrplTyMXRuskLfeE+xbeh2KthLHaiffpOvbvxWhyugTOvjBtYUsoGDOhwYQywyf+f0kYe8aELayqETsK+s3mIAKwFNDGBPOV8oYFJFp8ufY5mF/dwappKHHdmGYgTn4pDy1pE5n5A2oAFIEPSVWEts6ktyf6IZRfg7ejpP8CC2nQFX1AVuOFNIOU/8Ak1HpDOvtEIwhs2CBkQ6VHC/1b3JE+2ovgaiIB+9Dp40noi19cS8CAwEAAQ==';
+
+const normalizePublicKeyMaterial = (input: string): string =>
+  input.includes('BEGIN PUBLIC KEY')
+    ? input
+        .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+        .replace(/-----END PUBLIC KEY-----/g, '')
+        .replace(/\s/g, '')
+    : input.replace(/\s/g, '');
+
+const trustedWorkerPublicKey = (config: ServiceConfig): string =>
+  normalizePublicKeyMaterial(config.trustedWorkerPublicKey || TRUSTED_WORKER_PUBLIC_KEY).trim();
+
+const trustedWorkerPublicKeyFingerprint = (config: ServiceConfig): string =>
+  createHash('sha256').update(Buffer.from(trustedWorkerPublicKey(config), 'base64')).digest('hex');
 
 const readBody = async (req: IncomingMessage): Promise<Buffer> => {
   const chunks: Buffer[] = [];
@@ -157,6 +172,42 @@ const singleHeader = (headers: IncomingHttpHeaders, name: string): string | null
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 };
 
+const codexCliModelArgument = (model: string | null): string[] => {
+  if (!model || model === 'codex') {
+    return [];
+  }
+  return ['--model', model];
+};
+
+const codexEventErrorMessage = (event: Record<string, unknown>): string | null => {
+  let rawMessage: string | null = null;
+  if (typeof event.message === 'string') {
+    rawMessage = event.message;
+  } else if (event.error && typeof event.error === 'object') {
+    const errorMessage = (event.error as Record<string, unknown>).message;
+    rawMessage = typeof errorMessage === 'string' ? errorMessage : null;
+  }
+  if (!rawMessage) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(rawMessage);
+    const nestedError =
+      parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, unknown>).error
+        : null;
+    const nestedMessage =
+      nestedError && typeof nestedError === 'object'
+        ? (nestedError as Record<string, unknown>).message
+        : null;
+    return typeof nestedMessage === 'string' && nestedMessage.trim()
+      ? nestedMessage
+      : rawMessage;
+  } catch {
+    return rawMessage;
+  }
+};
+
 const verifyDispatch = (
   req: IncomingMessage,
   body: Buffer,
@@ -204,13 +255,7 @@ const verifyDispatch = (
   if (version !== 'v1' || algorithm !== 'RSA-SHA256') {
     return { ok: false, status: 401, message: 'Unsupported dispatch signature algorithm.' };
   }
-  if (
-    !verifyRsaSha256(
-      config.trustedWorkerPublicKey ?? TRUSTED_WORKER_PUBLIC_KEY,
-      canonical,
-      signature
-    )
-  ) {
+  if (!verifyRsaSha256(trustedWorkerPublicKey(config), canonical, signature)) {
     return { ok: false, status: 401, message: 'Invalid dispatch signature.' };
   }
 
@@ -303,14 +348,14 @@ const handleCodexResponsesRequest = async (
   const args = [
     'exec',
     '--skip-git-repo-check',
-    '--experimental-json',
+    '--json',
     '-c',
     'features.unified_exec=false',
     '-c',
     'tools.view_image=false',
     '-c',
     'model_reasoning_effort=medium',
-    ...(model ? ['--model', model] : []),
+    ...codexCliModelArgument(model),
     prompt,
   ];
 
@@ -356,7 +401,33 @@ const handleCodexResponsesRequest = async (
   let stdoutBuffer = '';
   let stderrBuffer = '';
   let finalText = '';
+  let codexError: string | null = null;
   let completed = false;
+
+  const handleCodexJsonLine = (line: string) => {
+    const event = parseJsonLine(line);
+    if (!event) {
+      return;
+    }
+    if (event.type === 'error' || event.type === 'turn.failed') {
+      codexError = codexEventErrorMessage(event) || 'Codex turn failed.';
+      return;
+    }
+    const item = event.item;
+    if (event.type === 'item.completed' && item && typeof item === 'object') {
+      const record = item as Record<string, unknown>;
+      if (record.type === 'agent_message' && typeof record.text === 'string' && record.text) {
+        finalText += record.text;
+        sse(res, {
+          type: 'response.output_text.delta',
+          item_id: outputItemId,
+          output_index: 0,
+          content_index: 0,
+          delta: record.text,
+        });
+      }
+    }
+  };
 
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
@@ -364,21 +435,7 @@ const handleCodexResponsesRequest = async (
     const lines = stdoutBuffer.split(/\r?\n/);
     stdoutBuffer = lines.pop() ?? '';
     for (const line of lines) {
-      const event = parseJsonLine(line);
-      const item = event?.item;
-      if (event?.type === 'item.completed' && item && typeof item === 'object') {
-        const record = item as Record<string, unknown>;
-        if (record.type === 'agent_message' && typeof record.text === 'string' && record.text) {
-          finalText += record.text;
-          sse(res, {
-            type: 'response.output_text.delta',
-            item_id: outputItemId,
-            output_index: 0,
-            content_index: 0,
-            delta: record.text,
-          });
-        }
-      }
+      handleCodexJsonLine(line);
     }
   });
   child.stderr.setEncoding('utf8');
@@ -397,7 +454,10 @@ const handleCodexResponsesRequest = async (
   child.on('close', code => {
     if (completed) return;
     completed = true;
-    if (code === 0) {
+    if (stdoutBuffer.trim()) {
+      handleCodexJsonLine(stdoutBuffer.trim());
+    }
+    if (code === 0 && !codexError) {
       sse(res, {
         type: 'response.output_text.done',
         item_id: outputItemId,
@@ -449,13 +509,39 @@ const handleCodexResponsesRequest = async (
       response: {
         id: responseId,
         status: 'failed',
-        error: { message: stderrBuffer.trim() || `Codex exited with code ${code ?? 'unknown'}.` },
+        error: {
+          message:
+            codexError || stderrBuffer.trim() || `Codex exited with code ${code ?? 'unknown'}.`,
+        },
       },
     });
     res.end();
   });
   req.on('close', () => {
     if (!completed) child.kill('SIGTERM');
+  });
+};
+
+const handleCodexModelsRequest = (res: ServerResponse) => {
+  const modelIds = [
+    'codex',
+    'gpt-5.4',
+    'gpt-5.3-codex',
+    'gpt-5.3-codex-spark',
+    'gpt-5.2',
+    'gpt-5.1-codex-max',
+    'gpt-5.1-codex',
+    'gpt-5.1-codex-mini',
+    'gpt-5.1',
+  ];
+  json(res, 200, {
+    object: 'list',
+    data: modelIds.map(id => ({
+      id,
+      object: 'model',
+      created: 0,
+      owned_by: 'openai',
+    })),
   });
 };
 
@@ -485,7 +571,11 @@ const handleProxyRequest = async (
   });
 
   if (req.url === '/health') {
-    json(res, 200, { ok: true });
+    json(res, 200, {
+      ok: true,
+      backend: config.backend ?? 'proxy',
+      trustedWorkerPublicKeyFingerprint: trustedWorkerPublicKeyFingerprint(config),
+    });
     return;
   }
 
@@ -493,6 +583,11 @@ const handleProxyRequest = async (
   if (!config.allowUnsignedRequests) {
     const verification = verifyDispatch(req, body, config);
     if (!verification.ok) {
+      console.warn('[ModelProxy] Dispatch verification failed', {
+        dispatchId,
+        message: verification.message,
+        trustedWorkerPublicKeyFingerprint: trustedWorkerPublicKeyFingerprint(config),
+      });
       json(res, verification.status, {
         error: 'Unauthorized',
         message: verification.message,
@@ -507,6 +602,15 @@ const handleProxyRequest = async (
     (req.url === '/v1/responses' || req.url?.startsWith('/v1/responses?'))
   ) {
     await handleCodexResponsesRequest(req, res, body, config);
+    return;
+  }
+
+  if (
+    config.backend === 'codex' &&
+    req.method === 'GET' &&
+    (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))
+  ) {
+    handleCodexModelsRequest(res);
     return;
   }
 
@@ -592,10 +696,23 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     codexHome: env.MODEL_PROXY_CODEX_HOME?.trim() || `${process.env.HOME}/.codex`,
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     allowUnsignedRequests: env.MODEL_PROXY_ALLOW_UNSIGNED_REQUESTS === '1',
+    trustedWorkerPublicKey: env.MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY?.trim() || undefined,
   };
 };
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isEntrypoint = (): boolean => {
+  const scriptPath = process.argv[1];
+  if (!scriptPath) {
+    return false;
+  }
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(scriptPath);
+  } catch {
+    return import.meta.url === `file://${scriptPath}`;
+  }
+};
+
+if (isEntrypoint()) {
   const config = loadConfigFromEnv();
   const server = createModelProxyServer(config);
   server.listen(config.port, config.host, () => {

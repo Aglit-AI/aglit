@@ -18,7 +18,7 @@ servers:
     description: Remote Access
     variables:
       port:
-        default: "49218"
+        default: '49218'
 tags:
   - name: Session
     description: Chat session lifecycle (from base)
@@ -321,23 +321,23 @@ components:
           type: object
           additionalProperties: false
           properties:
-            "1":
+            '1':
               type: integer
               minimum: 0
               maximum: 1000000
-            "2":
+            '2':
               type: integer
               minimum: 0
               maximum: 1000000
-            "3":
+            '3':
               type: integer
               minimum: 0
               maximum: 1000000
-            "4":
+            '4':
               type: integer
               minimum: 0
               maximum: 1000000
-            "5":
+            '5':
               type: integer
               minimum: 0
               maximum: 1000000
@@ -462,7 +462,7 @@ components:
         agents:
           type: array
           items:
-            $ref: "#/components/schemas/Agent"
+            $ref: '#/components/schemas/Agent'
       required:
         - success
         - agents
@@ -472,7 +472,7 @@ components:
         success:
           type: boolean
         agent:
-          $ref: "#/components/schemas/Agent"
+          $ref: '#/components/schemas/Agent'
       required:
         - success
     ListChatsResponse:
@@ -483,7 +483,7 @@ components:
         sessions:
           type: array
           items:
-            $ref: "#/components/schemas/Chat"
+            $ref: '#/components/schemas/Chat'
         total:
           type: integer
       required:
@@ -529,7 +529,7 @@ paths:
               required:
                 - agentId
       responses:
-        "200":
+        '200':
           description: Session initialized
           content:
             application/json:
@@ -555,7 +555,7 @@ paths:
                 required:
                   - success
                   - sessionId
-        "400":
+        '400':
           description: Invalid request
           content:
             application/json:
@@ -593,7 +593,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: Chat details
           content:
             application/json:
@@ -683,7 +683,7 @@ paths:
                     description: Chat session identifier
                 required:
                   - sessionId
-        "404":
+        '404':
           description: Session not found
     delete:
       operationId: deleteChat
@@ -699,7 +699,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Chat deleted
           content:
             application/json:
@@ -725,7 +725,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Session stopped
           content:
             application/json:
@@ -766,7 +766,7 @@ paths:
               required:
                 - voiceMode
       responses:
-        "200":
+        '200':
           description: Voice mode updated
           content:
             application/json:
@@ -790,7 +790,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Pending message status
           content:
             application/json:
@@ -801,7 +801,7 @@ paths:
                     type: string
                   hasPendingMessage:
                     type: boolean
-        "404":
+        '404':
           description: Pending message not found
     post:
       operationId: queuePendingMessage
@@ -827,7 +827,7 @@ paths:
               required:
                 - message
       responses:
-        "200":
+        '200':
           description: Pending message queued
           content:
             application/json:
@@ -872,7 +872,7 @@ paths:
                 - streamId
                 - frame
       responses:
-        "200":
+        '200':
           description: Frame received
           content:
             application/json:
@@ -914,7 +914,7 @@ paths:
                 trackHands:
                   type: boolean
       responses:
-        "200":
+        '200':
           description: Recording started
           content:
             application/json:
@@ -952,7 +952,7 @@ paths:
               required:
                 - recordingId
       responses:
-        "200":
+        '200':
           description: Recording stopped
           content:
             application/json:
@@ -988,7 +988,7 @@ paths:
               required:
                 - recordingId
       responses:
-        "200":
+        '200':
           description: Recording cancelled
           content:
             application/json:
@@ -1024,7 +1024,7 @@ paths:
               required:
                 - message
       responses:
-        "200":
+        '200':
           description: Message sent
           content:
             application/json:
@@ -1052,7 +1052,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Queue state
           content:
             application/json:
@@ -1080,7 +1080,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Approval result
           content:
             application/json:
@@ -1111,7 +1111,7 @@ paths:
                 reason:
                   type: string
       responses:
-        "200":
+        '200':
           description: Rejection result
           content:
             application/json:
@@ -1127,7 +1127,7 @@ paths:
       tags:
         - Session
       responses:
-        "200":
+        '200':
           description: Bulk approval result
           content:
             application/json:
@@ -1156,7 +1156,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: SSE stream
           content:
             text/event-stream:
@@ -1232,7 +1232,7 @@ paths:
                     type: object
                     additionalProperties: true
       responses:
-        "200":
+        '200':
           description: SSE stream
           content:
             text/event-stream:
@@ -1248,7 +1248,7 @@ paths:
       tags:
         - Agents
       responses:
-        "200":
+        '200':
           description: Chat configuration
           content:
             application/json:
@@ -1292,7 +1292,7 @@ paths:
           schema:
             type: boolean
       responses:
-        "200":
+        '200':
           description: Workspace home widgets payload
           content:
             application/json:
@@ -1325,7 +1325,7 @@ paths:
           schema:
             type: boolean
       responses:
-        "200":
+        '200':
           description: Workspace package reference payload
           content:
             application/json:
@@ -1375,7 +1375,7 @@ paths:
                 - method
                 - params
       responses:
-        "200":
+        '200':
           description: Tool execution result
           content:
             application/json:
@@ -1395,12 +1395,12 @@ paths:
       tags:
         - Auth
       parameters:
-        - $ref: "#/components/parameters/RemoteUserEmailHeader"
-        - $ref: "#/components/parameters/RemoteUserEmailQuery"
-        - $ref: "#/components/parameters/RemoteSessionQuery"
-        - $ref: "#/components/parameters/RemoteDeviceIdQuery"
+        - $ref: '#/components/parameters/RemoteUserEmailHeader'
+        - $ref: '#/components/parameters/RemoteUserEmailQuery'
+        - $ref: '#/components/parameters/RemoteSessionQuery'
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
       responses:
-        "200":
+        '200':
           description: Remote auth status
           content:
             application/json:
@@ -1427,10 +1427,10 @@ paths:
       tags:
         - Auth
       parameters:
-        - $ref: "#/components/parameters/RemoteUserEmailHeader"
-        - $ref: "#/components/parameters/RemoteUserEmailQuery"
-        - $ref: "#/components/parameters/RemoteSessionQuery"
-        - $ref: "#/components/parameters/RemoteDeviceIdQuery"
+        - $ref: '#/components/parameters/RemoteUserEmailHeader'
+        - $ref: '#/components/parameters/RemoteUserEmailQuery'
+        - $ref: '#/components/parameters/RemoteSessionQuery'
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
       requestBody:
         content:
           application/json:
@@ -1459,7 +1459,7 @@ paths:
                   type: string
                   description: Base64-encoded ECDH P-256 public key for E2E encryption
       responses:
-        "200":
+        '200':
           description: Authentication result
           content:
             application/json:
@@ -1504,7 +1504,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Live stream state
           content:
             application/json:
@@ -1530,7 +1530,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Asset file
   /session-assets/{sessionId}/terminal-assets/{filename}:
     get:
@@ -1552,13 +1552,13 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Terminal asset file
           content:
             text/plain:
               schema:
                 type: string
-        "404":
+        '404':
           description: Asset not found
   /session-assets/{sessionId}/browser-assets/{filename}:
     get:
@@ -1580,14 +1580,14 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Browser asset file
           content:
             image/png:
               schema:
                 type: string
                 format: binary
-        "404":
+        '404':
           description: Asset not found
   /chats/{sessionId}/remote-camera/start:
     post:
@@ -1640,7 +1640,7 @@ paths:
               required:
                 - streamId
       responses:
-        "200":
+        '200':
           description: Remote camera started
           content:
             application/json:
@@ -1724,7 +1724,7 @@ paths:
                 - streamId
                 - frame
       responses:
-        "200":
+        '200':
           description: Frame uploaded
           content:
             application/json:
@@ -1735,9 +1735,9 @@ paths:
                     type: boolean
                   frameId:
                     type: string
-        "400":
+        '400':
           description: Invalid frame data
-        "413":
+        '413':
           description: Frame too large
   /chats/{sessionId}/remote-camera/stop:
     post:
@@ -1774,7 +1774,7 @@ paths:
               required:
                 - streamId
       responses:
-        "200":
+        '200':
           description: Remote camera stopped
           content:
             application/json:
@@ -1819,7 +1819,7 @@ paths:
               required:
                 - streamId
       responses:
-        "200":
+        '200':
           description: Desktop live stream stopped
           content:
             application/json:
@@ -1871,7 +1871,7 @@ paths:
               required:
                 - agentId
       responses:
-        "200":
+        '200':
           description: Desktop live stream started
           content:
             application/json:
@@ -1897,7 +1897,7 @@ paths:
           schema:
             type: integer
       responses:
-        "200":
+        '200':
           description: WebRTC signaling sessions created since the requested timestamp
           content:
             application/json:
@@ -1948,7 +1948,7 @@ paths:
                 - streamId
                 - agentId
       responses:
-        "200":
+        '200':
           description: WebRTC signaling session created
           content:
             application/json:
@@ -1973,7 +1973,7 @@ paths:
           schema:
             type: integer
       responses:
-        "200":
+        '200':
           description: WebRTC signaling sessions for this chat
           content:
             application/json:
@@ -1998,9 +1998,9 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RemoteDesktopWebRtcInputPayload"
+              $ref: '#/components/schemas/RemoteDesktopWebRtcInputPayload'
       responses:
-        "200":
+        '200':
           description: WebRTC input accepted
           content:
             application/json:
@@ -2047,7 +2047,7 @@ paths:
                 - agentId
                 - sdp
       responses:
-        "200":
+        '200':
           description: Offer accepted
           content:
             application/json:
@@ -2094,7 +2094,7 @@ paths:
                 - agentId
                 - sdp
       responses:
-        "200":
+        '200':
           description: Answer accepted
           content:
             application/json:
@@ -2132,7 +2132,7 @@ paths:
                   example: root-agent
                 candidate:
                   description: ICE candidate object or null end-of-candidates marker
-                  $ref: "#/components/schemas/RemoteDesktopWebRtcIceCandidate"
+                  $ref: '#/components/schemas/RemoteDesktopWebRtcIceCandidate'
                 from:
                   type: string
                   enum:
@@ -2142,7 +2142,7 @@ paths:
                 - agentId
                 - candidate
       responses:
-        "200":
+        '200':
           description: ICE candidate accepted
           content:
             application/json:
@@ -2188,7 +2188,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: Signaling events
           content:
             application/json:
@@ -2221,7 +2221,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: WebRTC signaling session
           content:
             application/json:
@@ -2253,7 +2253,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: WebRTC signaling session deleted
           content:
             application/json:
@@ -2272,7 +2272,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Workspace reference resources payload
           content:
             application/json:
@@ -2286,6 +2286,54 @@ paths:
                 required:
                   - success
   /terminal/sessions/{windowId}/stream:
+    post:
+      operationId: streamTerminalSessionOutputPublic
+      summary: SSE stream for terminal session output
+      tags:
+        - Streaming
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Terminal window/session ID
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Terminal output SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          description: Terminal session not found
     get:
       operationId: getTerminalSessionStreamPublic
       summary: SSE stream for terminal session output
@@ -2303,14 +2351,29 @@ paths:
           required: false
           schema:
             type: string
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
       responses:
-        "200":
+        '200':
           description: Terminal output SSE stream
           content:
             text/event-stream:
               schema:
                 type: string
-        "404":
+        '404':
           description: Terminal session not found
   /terminal/sessions/{windowId}/history:
     get:
@@ -2325,7 +2388,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Terminal output history
           content:
             application/json:
@@ -2348,6 +2411,26 @@ paths:
           required: true
           schema:
             type: string
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -2362,9 +2445,9 @@ paths:
               required:
                 - input
       responses:
-        "200":
+        '200':
           description: Input sent successfully
-        "404":
+        '404':
           description: Terminal session not found
   /terminal/sessions/{windowId}/resize:
     post:
@@ -2376,6 +2459,26 @@ paths:
         - name: windowId
           in: path
           required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: deviceId
+          in: query
+          required: false
           schema:
             type: string
       requestBody:
@@ -2395,9 +2498,9 @@ paths:
                 - cols
                 - rows
       responses:
-        "200":
+        '200':
           description: Terminal resized successfully
-        "404":
+        '404':
           description: Terminal session not found
   /agents/{agentId}/evaluations/daily:
     post:
@@ -2498,23 +2601,23 @@ paths:
                         type: object
                         additionalProperties: false
                         properties:
-                          "1":
+                          '1':
                             type: integer
                             minimum: 0
                             maximum: 1000000
-                          "2":
+                          '2':
                             type: integer
                             minimum: 0
                             maximum: 1000000
-                          "3":
+                          '3':
                             type: integer
                             minimum: 0
                             maximum: 1000000
-                          "4":
+                          '4':
                             type: integer
                             minimum: 0
                             maximum: 1000000
-                          "5":
+                          '5':
                             type: integer
                             minimum: 0
                             maximum: 1000000
@@ -2588,7 +2691,7 @@ paths:
                               minimum: 0
                               maximum: 1000000
       responses:
-        "200":
+        '200':
           description: Accepted
           content:
             application/json:
@@ -2623,7 +2726,7 @@ paths:
             type: string
             pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
       responses:
-        "200":
+        '200':
           description: Daily aggregates
           content:
             application/json:
@@ -2701,23 +2804,23 @@ paths:
                       type: object
                       additionalProperties: false
                       properties:
-                        "1":
+                        '1':
                           type: integer
                           minimum: 0
                           maximum: 1000000
-                        "2":
+                        '2':
                           type: integer
                           minimum: 0
                           maximum: 1000000
-                        "3":
+                        '3':
                           type: integer
                           minimum: 0
                           maximum: 1000000
-                        "4":
+                        '4':
                           type: integer
                           minimum: 0
                           maximum: 1000000
-                        "5":
+                        '5':
                           type: integer
                           minimum: 0
                           maximum: 1000000
@@ -2805,7 +2908,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: Scenario manifest entries
           content:
             application/json:
@@ -2870,7 +2973,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: Scenario archive
           content:
             application/zip:
@@ -2907,7 +3010,7 @@ paths:
                   default: en
                   description: Language code for STT/TTS
       responses:
-        "200":
+        '200':
           description: Voice session initialized
           content:
             application/json:
@@ -2959,7 +3062,7 @@ paths:
               required:
                 - audio
       responses:
-        "200":
+        '200':
           description: Audio received and processed
           content:
             application/json:
@@ -2999,7 +3102,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: SSE event stream
           content:
             text/event-stream:
@@ -3018,7 +3121,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Voice session stopped
           content:
             application/json:
@@ -3069,7 +3172,7 @@ paths:
                 - method
                 - params
       responses:
-        "200":
+        '200':
           description: Tool execution result
           content:
             application/json:
@@ -3097,7 +3200,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: Chat configuration
           content:
             application/json:
@@ -3145,7 +3248,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Live stream state
           content:
             application/json:
@@ -3178,7 +3281,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Asset file
   /session-assets/{agentId}/{sessionId}/terminal-assets/{filename}:
     get:
@@ -3203,13 +3306,13 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Terminal asset file
           content:
             text/plain:
               schema:
                 type: string
-        "404":
+        '404':
           description: Asset not found
   /session-assets/{agentId}/{sessionId}/browser-assets/{filename}:
     get:
@@ -3234,14 +3337,14 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Browser asset file
           content:
             image/png:
               schema:
                 type: string
                 format: binary
-        "404":
+        '404':
           description: Asset not found
   /session-live-streams/{agentId}/{sessionId}:
     get:
@@ -3263,7 +3366,7 @@ paths:
             format: uuid
             description: Chat session identifier
       responses:
-        "200":
+        '200':
           description: Session live stream data
           content:
             application/json:
@@ -3276,9 +3379,9 @@ paths:
                       type: object
                   snapshots:
                     type: object
-        "400":
+        '400':
           description: Missing required parameters
-        "500":
+        '500':
           description: Server error
   /desktop-app-profiles:
     get:
@@ -3287,7 +3390,7 @@ paths:
       tags:
         - Management
       responses:
-        "200":
+        '200':
           description: List of profiles
           content:
             application/json:
@@ -3313,7 +3416,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Profile details
           content:
             application/json:
@@ -3349,7 +3452,7 @@ paths:
               required:
                 - title
       responses:
-        "200":
+        '200':
           description: Title updated
           content:
             application/json:
@@ -3365,9 +3468,9 @@ paths:
       tags:
         - Streaming
       parameters:
-        - $ref: "#/components/parameters/RemoteDeviceIdQuery"
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
       responses:
-        "200":
+        '200':
           description: SSE stream
           content:
             text/event-stream:
@@ -3397,7 +3500,7 @@ paths:
             type: integer
             default: 0
       responses:
-        "200":
+        '200':
           description: List of chats
           content:
             application/json:
@@ -3459,7 +3562,7 @@ paths:
             type: string
             minLength: 1
       responses:
-        "200":
+        '200':
           description: List of agents
           content:
             application/json:
@@ -3571,11 +3674,13 @@ paths:
                                 type: string
                               toolId:
                                 type: string
-                                description: Backing custom tool ID to execute first when this scenario is
+                                description:
+                                  Backing custom tool ID to execute first when this scenario is
                                   launched.
                               createChatMessage:
                                 type: string
-                                description: Optional user chat message sent only after toolId execution
+                                description:
+                                  Optional user chat message sent only after toolId execution
                                   completes (typically used to ask the model to
                                   summarize/continue using tool-generated
                                   context).
@@ -3609,7 +3714,7 @@ paths:
             description: Agent identifier
             example: root-agent
       responses:
-        "200":
+        '200':
           description: Agent details
           content:
             application/json:
@@ -3719,11 +3824,13 @@ paths:
                               type: string
                             toolId:
                               type: string
-                              description: Backing custom tool ID to execute first when this scenario is
+                              description:
+                                Backing custom tool ID to execute first when this scenario is
                                 launched.
                             createChatMessage:
                               type: string
-                              description: Optional user chat message sent only after toolId execution
+                              description:
+                                Optional user chat message sent only after toolId execution
                                 completes (typically used to ask the model to
                                 summarize/continue using tool-generated
                                 context).
@@ -3741,7 +3848,7 @@ paths:
                       - scenarios
                 required:
                   - success
-        "404":
+        '404':
           description: Agent not found
   /workspaces/sync-server:
     post:
@@ -3750,7 +3857,7 @@ paths:
       tags:
         - Workspace
       responses:
-        "200":
+        '200':
           description: Sync result
           content:
             application/json:
@@ -3779,7 +3886,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Asset binary
           content:
             application/octet-stream:
@@ -3799,7 +3906,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Icon binary
           content:
             image/*:
@@ -3824,7 +3931,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Widget icon binary
           content:
             image/*:
@@ -3854,7 +3961,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Widget media binary
           content:
             application/octet-stream:

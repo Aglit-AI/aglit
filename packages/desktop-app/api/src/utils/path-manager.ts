@@ -1117,6 +1117,11 @@ export class PathManager {
         candidates.add(
           path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'bin', name))
         );
+        candidates.add(
+          path.resolve(
+            path.join(runtimeRoot, 'dist-electron', 'runtime', 'node_modules', 'cloudflared', 'bin', name)
+          )
+        );
         // Bundled app runtime dependency location.
         candidates.add(
           path.resolve(path.join(runtimeRoot, 'node_modules', 'cloudflared', 'bin', name))

@@ -178,6 +178,22 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('hides example phrases during a locally pending send', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        showExampleChipsInEmptyState={true}
+        isRequestInFlight={true}
+        localUserMessagePending={true}
+      />
+    );
+
+    expect(host.textContent).not.toContain('"Run tests"');
+    expect(host.textContent).toContain('Test Agent');
+
+    await cleanup();
+  });
+
   it('shows pending approval banner when store has pending approval', async () => {
     // Note: pendingToolApproval is now read from stores via useTextChatTimelineController.
     // To test this, we need to update the mock to return a pending approval.

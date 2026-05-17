@@ -3,7 +3,6 @@ import { NextFunction, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { getRemoteInfraConfig } from '../config/remote-config';
-import { getAgentIdFromLocalPort } from '../services/remote/tunnel-providers/local-tunnel-provider';
 
 // NOTE: We read config at runtime, not module load time, because dotenv may not have
 // loaded yet when this module is first imported. Using getters ensures we always get
@@ -281,63 +280,6 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       // All remote access requests MUST resolve the agent from the subdomain/domain.
       // This prevents agent ID injection attacks.
 
-      // Local tunnel port-based routing (dev only)
-      // The proxy sets x-local-tunnel-port header, and we look up the agentId
-      // from our internal registry - this cannot be spoofed because the registry
-      // is only populated by our own tunnel provider
-      const tunnelProvider = getTunnelProvider();
-      if (tunnelProvider === 'local') {
-        const localPortHeader = req.headers['x-local-tunnel-port'];
-        const forwardedHostHeader = req.headers['x-forwarded-host'];
-        const originalHostHeader = req.headers['x-original-host'];
-
-        const parsePortFromHost = (hostValue: unknown): number | null => {
-          const raw =
-            typeof hostValue === 'string'
-              ? hostValue
-              : Array.isArray(hostValue)
-                ? hostValue[0]
-                : null;
-          if (!raw) {
-            return null;
-          }
-          const trimmed = raw.trim();
-          if (!trimmed.includes(':')) {
-            return null;
-          }
-          const parts = trimmed.split(':');
-          const portPart = parts[parts.length - 1];
-          const parsed = parseInt(portPart, 10);
-          return Number.isNaN(parsed) ? null : parsed;
-        };
-
-        const localPort =
-          typeof localPortHeader === 'string'
-            ? parseInt(localPortHeader, 10)
-            : Array.isArray(localPortHeader)
-              ? parseInt(localPortHeader[0], 10)
-              : null;
-
-        const forwardedPort =
-          localPort ??
-          parsePortFromHost(forwardedHostHeader) ??
-          parsePortFromHost(originalHostHeader);
-
-        const resolvedPort = forwardedPort ?? localPort;
-        if (resolvedPort && !isNaN(resolvedPort)) {
-          const agentId = getAgentIdFromLocalPort(resolvedPort);
-
-          if (agentId) {
-            req.resolvedAgent = {
-              agentId,
-              subdomainHash: `local-port-${resolvedPort}`,
-              isVerified: true, // Internal registry lookup, trusted
-            };
-            return next();
-          }
-        }
-      }
-
       const subdomain = extractSubdomain(host, options);
 
       if (!subdomain) {
@@ -398,26 +340,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
     const [hostWithoutPort, portStr] = host.split(':');
     const port = portStr ? parseInt(portStr, 10) : null;
 
-    // Handle local tunnel URLs in development only (localhost:PORT or 127.0.0.1:PORT)
-    // The port identifies the agent via the local tunnel registry
-    const isLocalDev = process.env.NODE_ENV !== 'production' && getTunnelProvider() === 'local';
-    if (
-      isLocalDev &&
-      (hostWithoutPort === 'localhost' || hostWithoutPort === '127.0.0.1') &&
-      port
-    ) {
-      const agentId = getAgentIdFromLocalPort(port);
-      if (agentId) {
-        console.log(
-          `✅ [getResolvedAgentId] Resolved agent ${agentId} from local tunnel port ${port}`
-        );
-        return agentId;
-      }
-      // Fall through to other resolution methods if local tunnel lookup fails
-      console.warn(
-        `⚠️ [getResolvedAgentId] No agent found in local tunnel registry for port ${port}`
-      );
-    }
+    void port;
 
     // Handle Cloudflare tunnel URLs (*.trycloudflare.com)
     if (hostWithoutPort.endsWith('.trycloudflare.com')) {

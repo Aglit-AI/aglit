@@ -6227,19 +6227,25 @@ try {
           typeof (req as any).remoteUserAccessToken === 'string'
             ? ((req as any).remoteUserAccessToken as string)
             : undefined;
+        const requestScopedModelProxyToken =
+          typeof req.headers['x-aglit-model-proxy-token'] === 'string' &&
+          req.headers['x-aglit-model-proxy-token'].trim().length > 0
+            ? req.headers['x-aglit-model-proxy-token'].trim()
+            : undefined;
+        const requestScopedUserToken =
+          typeof req.headers['x-aglit-user-token'] === 'string' &&
+          req.headers['x-aglit-user-token'].trim().length > 0
+            ? req.headers['x-aglit-user-token'].trim()
+            : typeof remoteUserAccessToken === 'string' && remoteUserAccessToken.trim().length > 0
+              ? remoteUserAccessToken.trim()
+              : undefined;
         const executionContext = {
           id: toolExecutionId,
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
           isRemoteSession: Boolean((req as any).remoteSession),
-          publicApiAccessToken:
-            typeof req.headers['x-aglit-user-token'] === 'string' &&
-            req.headers['x-aglit-user-token'].trim().length > 0
-              ? req.headers['x-aglit-user-token'].trim()
-              : typeof remoteUserAccessToken === 'string' && remoteUserAccessToken.trim().length > 0
-                ? remoteUserAccessToken.trim()
-                : undefined,
+          publicApiAccessToken: requestScopedModelProxyToken ?? requestScopedUserToken,
           provider: resolvedChatProvider,
           model: resolvedChatModel,
           visionProvider:
@@ -6263,6 +6269,8 @@ try {
             agentId,
             requestSessionId,
             resolvedChatProvider,
+            hasModelProxyToken: Boolean(requestScopedModelProxyToken),
+            hasUserToken: Boolean(requestScopedUserToken),
             hasPublicApiAccessToken:
               typeof executionContext.publicApiAccessToken === 'string' &&
               executionContext.publicApiAccessToken.length > 0,

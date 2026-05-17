@@ -28,6 +28,7 @@ import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceSc
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
+const DESKTOP_STREAM_FRAME_REFRESH_INTERVAL_MS = 1200;
 const MIN_DESKTOP_STREAM_VIEWPORT_WIDTH = 640;
 const MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT = 360;
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
@@ -904,6 +905,51 @@ export function RemoteDesktopPage() {
     }
     autoRecoveryAttemptedSessionRef.current = null;
   }, [starting, streamId]);
+
+  useEffect(() => {
+    if (
+      !activeStream ||
+      !sessionId ||
+      !mobileBridgeReady ||
+      !mobileAuthReady ||
+      activeStream.status !== 'running'
+    ) {
+      return;
+    }
+    const isDesktopLiveStream =
+      activeStream.appId === 'desktop' || activeStream.streamId === 'display-1';
+    if (!isDesktopLiveStream) {
+      return;
+    }
+
+    let cancelled = false;
+    const refresh = () => {
+      if (cancelled) {
+        return;
+      }
+      void hydrateDesktopStream(sessionId, liveStreamStateAgentId).catch(error => {
+        if (!cancelled) {
+          console.warn('[RemoteComputerPage] Failed to refresh desktop frame state:', error);
+        }
+      });
+    };
+    const intervalId = window.setInterval(refresh, DESKTOP_STREAM_FRAME_REFRESH_INTERVAL_MS);
+    refresh();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [
+    activeStream?.appId,
+    activeStream?.status,
+    activeStream?.streamId,
+    hydrateDesktopStream,
+    liveStreamStateAgentId,
+    mobileAuthReady,
+    mobileBridgeReady,
+    sessionId,
+  ]);
 
   const body = useMemo(() => {
     if (!mobileBridgeReady || !mobileAuthReady) {

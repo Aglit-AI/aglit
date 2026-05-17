@@ -3,7 +3,7 @@ import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-route
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
-import { isLocalWebAppHost } from './config';
+import { isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
@@ -143,7 +143,7 @@ const resolveRemoteDocumentRedirectUrl = (to: string): string => {
     return to;
   }
   const nextUrl = new URL(to, window.location.origin);
-  if (!isLocalWebAppHost(window.location.hostname)) {
+  if (!isLocalWebDevHost(window.location.hostname)) {
     return nextUrl.toString();
   }
   if (

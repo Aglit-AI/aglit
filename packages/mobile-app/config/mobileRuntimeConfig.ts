@@ -13,9 +13,9 @@ const normalizeDevLoopbackHost = (value: string): string => {
   try {
     const parsed = new URL(value);
     if (Platform.OS === 'ios') {
-      // Keep iOS Simulator traffic on localhost so it matches the ATS exception domain.
-      if (parsed.hostname === '127.0.0.1' || parsed.hostname === '::1') {
-        parsed.hostname = 'localhost';
+      // Prefer IPv4 loopback in the iOS simulator; local workerd can be flaky through localhost/IPv6.
+      if (parsed.hostname === 'localhost' || parsed.hostname === '::1') {
+        parsed.hostname = '127.0.0.1';
         return parsed.toString();
       }
       return value;

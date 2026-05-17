@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -71,33 +70,44 @@ const parseJsonOutput = output => {
   return JSON.parse(trimmed.slice(startIndex));
 };
 
-const kvList = (binding, prefix) =>
-  {
-    const cacheKey = `${binding}:${prefix || ''}`;
-    if (kvListCache.has(cacheKey)) {
-      return kvListCache.get(cacheKey);
-    }
-    const result = parseJsonOutput(
-    runWrangler([
-      'kv',
-      'key',
-      'list',
-      '--binding',
-      binding,
-      '--remote',
-      ...(prefix ? ['--prefix', prefix] : []),
-    ])
+const kvList = (binding, prefix) => {
+  const cacheKey = `${binding}:${prefix || ''}`;
+  if (kvListCache.has(cacheKey)) {
+    return kvListCache.get(cacheKey);
+  }
+  const result =
+    parseJsonOutput(
+      runWrangler([
+        'kv',
+        'key',
+        'list',
+        '--binding',
+        binding,
+        '--remote',
+        ...(prefix ? ['--prefix', prefix] : []),
+      ])
     ) ?? [];
-    kvListCache.set(cacheKey, result);
-    return result;
-  };
+  kvListCache.set(cacheKey, result);
+  return result;
+};
 
 const kvGet = (binding, key) => {
   const cacheKey = `${binding}:${key}`;
   if (kvGetCache.has(cacheKey)) {
     return kvGetCache.get(cacheKey);
   }
-  const output = runWrangler(['kv', 'key', 'get', '--binding', binding, '--remote', key]);
+  let output = '';
+  try {
+    output = runWrangler(['kv', 'key', 'get', '--binding', binding, '--remote', key]);
+  } catch (error) {
+    const stderr = String(error?.stderr || '');
+    const stdout = String(error?.stdout || '');
+    if (stderr.includes('404: Not Found') || stdout.includes('404: Not Found')) {
+      kvGetCache.set(cacheKey, null);
+      return null;
+    }
+    throw error;
+  }
   const result = output ? output : null;
   kvGetCache.set(cacheKey, result);
   return result;
@@ -133,31 +143,188 @@ const kvDelete = (binding, key) => {
   console.log(`delete ${binding} ${key}`);
 };
 
-const probeTunnelHealth = async tunnelUrl => {
-  const normalizedUrl = normalizeOptionalString(tunnelUrl);
-  if (!normalizedUrl) {
-    return false;
+const globalRemoteDeviceKey = deviceId => `workspace-device:global:device:${deviceId}`;
+const SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX = 'workspace-device:index:device:';
+const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
+const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
+
+const scopedRemoteDeviceByDeviceIndexKey = deviceId =>
+  `${SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX}${encodeURIComponent(deviceId)}`;
+
+const scopedRemoteDeviceScopeIndexKey = (scopeType, scopeId) =>
+  `${SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX}${scopeType}:${encodeURIComponent(scopeId)}:devices`;
+
+const parseScopedRemoteDeviceKey = keyName => {
+  const match = /^workspace-device:scope:(company|organization|team):([^:]+):device:(.+)$/.exec(
+    keyName
+  );
+  if (!match) {
+    return null;
+  }
+  return {
+    scopeType: match[1],
+    scopeId: match[2],
+    deviceId: match[3],
+  };
+};
+
+const isRemoteDeviceRecord = value =>
+  Boolean(value) &&
+  typeof value === 'object' &&
+  normalizeOptionalString(value.deviceId) &&
+  normalizeOptionalString(value.deviceName);
+
+const parseRemoteDeviceList = raw => {
+  if (!raw) {
+    return [];
   }
   try {
-    const healthUrl = new URL('/health', normalizedUrl).toString();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const response = await fetch(healthUrl, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-      return response.ok;
-    } finally {
-      clearTimeout(timeout);
-    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.devices) ? parsed.devices.filter(isRemoteDeviceRecord) : [];
   } catch {
-    return false;
+    return [];
   }
 };
 
-const globalRemoteDeviceKey = deviceId => `workspace-device:global:device:${deviceId}`;
+const readDeviceIndex = deviceId => {
+  const raw = kvGet('SCOPED_REMOTE_DEVICES', scopedRemoteDeviceByDeviceIndexKey(deviceId));
+  if (!raw) {
+    return {};
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+};
+
+const upsertScopedRemoteDeviceIndexes = record => {
+  if (!isRemoteDeviceRecord(record) || !record.scopeType || !record.scopeId) {
+    return;
+  }
+
+  const deviceIndex = readDeviceIndex(record.deviceId);
+  const scopedDevices = Array.isArray(deviceIndex.scopedDevices) ? deviceIndex.scopedDevices : [];
+  const nextScopedDevices = scopedDevices.filter(
+    device =>
+      !(
+        device?.deviceId === record.deviceId &&
+        device?.scopeType === record.scopeType &&
+        device?.scopeId === record.scopeId
+      )
+  );
+  nextScopedDevices.push(record);
+  kvPut(
+    'SCOPED_REMOTE_DEVICES',
+    scopedRemoteDeviceByDeviceIndexKey(record.deviceId),
+    JSON.stringify({
+      version: 1,
+      deviceId: record.deviceId,
+      scopedDevices: nextScopedDevices,
+      ...(isRemoteDeviceRecord(deviceIndex.globalDevice)
+        ? { globalDevice: deviceIndex.globalDevice }
+        : {}),
+      updatedAt: NOW_ISO,
+    })
+  );
+
+  const scopeIndexKey = scopedRemoteDeviceScopeIndexKey(record.scopeType, record.scopeId);
+  const scopeDevices = parseRemoteDeviceList(kvGet('SCOPED_REMOTE_DEVICES', scopeIndexKey));
+  const nextScopeDevices = scopeDevices.filter(device => device.deviceId !== record.deviceId);
+  nextScopeDevices.push(record);
+  kvPut(
+    'SCOPED_REMOTE_DEVICES',
+    scopeIndexKey,
+    JSON.stringify({
+      version: 1,
+      scopeType: record.scopeType,
+      scopeId: record.scopeId,
+      devices: nextScopeDevices,
+      updatedAt: NOW_ISO,
+    })
+  );
+};
+
+const upsertGlobalRemoteDeviceIndexes = record => {
+  if (!isRemoteDeviceRecord(record)) {
+    return;
+  }
+
+  const deviceIndex = readDeviceIndex(record.deviceId);
+  kvPut(
+    'SCOPED_REMOTE_DEVICES',
+    scopedRemoteDeviceByDeviceIndexKey(record.deviceId),
+    JSON.stringify({
+      version: 1,
+      deviceId: record.deviceId,
+      scopedDevices: Array.isArray(deviceIndex.scopedDevices) ? deviceIndex.scopedDevices : [],
+      globalDevice: record,
+      updatedAt: NOW_ISO,
+    })
+  );
+
+  const globalDevices = parseRemoteDeviceList(
+    kvGet('SCOPED_REMOTE_DEVICES', GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY)
+  );
+  const nextGlobalDevices = globalDevices.filter(device => device.deviceId !== record.deviceId);
+  nextGlobalDevices.push(record);
+  kvPut(
+    'SCOPED_REMOTE_DEVICES',
+    GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY,
+    JSON.stringify({ version: 1, devices: nextGlobalDevices, updatedAt: NOW_ISO })
+  );
+};
+
+const deleteScopedRemoteDeviceIndexes = (scopeType, scopeId, deviceId) => {
+  const deviceIndexKey = scopedRemoteDeviceByDeviceIndexKey(deviceId);
+  const rawDeviceIndex = kvGet('SCOPED_REMOTE_DEVICES', deviceIndexKey);
+  if (rawDeviceIndex) {
+    try {
+      const deviceIndex = JSON.parse(rawDeviceIndex);
+      kvPut(
+        'SCOPED_REMOTE_DEVICES',
+        deviceIndexKey,
+        JSON.stringify({
+          version: 1,
+          deviceId,
+          scopedDevices: (Array.isArray(deviceIndex.scopedDevices)
+            ? deviceIndex.scopedDevices
+            : []
+          ).filter(
+            device =>
+              !(
+                device?.deviceId === deviceId &&
+                device?.scopeType === scopeType &&
+                device?.scopeId === scopeId
+              )
+          ),
+          ...(isRemoteDeviceRecord(deviceIndex.globalDevice)
+            ? { globalDevice: deviceIndex.globalDevice }
+            : {}),
+          updatedAt: NOW_ISO,
+        })
+      );
+    } catch {
+      // Index cleanup is best-effort; direct records remain authoritative.
+    }
+  }
+
+  const scopeIndexKey = scopedRemoteDeviceScopeIndexKey(scopeType, scopeId);
+  const scopeDevices = parseRemoteDeviceList(kvGet('SCOPED_REMOTE_DEVICES', scopeIndexKey));
+  if (scopeDevices.length > 0) {
+    kvPut(
+      'SCOPED_REMOTE_DEVICES',
+      scopeIndexKey,
+      JSON.stringify({
+        version: 1,
+        scopeType,
+        scopeId,
+        devices: scopeDevices.filter(device => device.deviceId !== deviceId),
+        updatedAt: NOW_ISO,
+      })
+    );
+  }
+};
 
 const readRegistry = () => {
   const raw = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
@@ -204,6 +371,16 @@ const normalizeManagedWorkspaceEntry = entry => {
   const companyId = normalizeOptionalString(record.companyId);
   const companyName = normalizeOptionalString(record.companyName);
   const companyLogoUrl = normalizeOptionalString(record.companyLogoUrl);
+  const primaryAssistantAgentId = normalizeOptionalString(record.primaryAssistantAgentId);
+  const primaryAssistantName = normalizeOptionalString(record.primaryAssistantName);
+  const primaryAssistantShortDescription = normalizeOptionalString(
+    record.primaryAssistantShortDescription
+  );
+  const primaryAssistantExamplePhrases = Array.isArray(record.primaryAssistantExamplePhrases)
+    ? record.primaryAssistantExamplePhrases
+        .map(value => normalizeOptionalString(value))
+        .filter(Boolean)
+    : [];
   const remoteAccessAllowedEmailPatterns = Array.isArray(record.remoteAccessAllowedEmailPatterns)
     ? record.remoteAccessAllowedEmailPatterns
         .map(value => normalizeOptionalString(value).toLowerCase())
@@ -215,14 +392,16 @@ const normalizeManagedWorkspaceEntry = entry => {
     ...(companyId ? { companyId } : {}),
     ...(companyName ? { companyName } : {}),
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
+    ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+    ...(primaryAssistantName ? { primaryAssistantName } : {}),
+    ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
+    ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
     remoteAccessAllowedEmailPatterns,
   };
 };
 
 const normalizeManagedWorkspaces = value =>
-  Array.isArray(value)
-    ? value.map(normalizeManagedWorkspaceEntry).filter(Boolean)
-    : [];
+  Array.isArray(value) ? value.map(normalizeManagedWorkspaceEntry).filter(Boolean) : [];
 
 const normalizeAllowedEmailPatterns = value =>
   Array.isArray(value)
@@ -264,8 +443,7 @@ const normalizeRemoteAccessEntry = (entry, fallback) => {
     registeredByUserId: normalizeOptionalString(record.registeredByUserId) || ownerUserId,
     registeredByEmail:
       normalizeOptionalString(record.registeredByEmail).toLowerCase() || ownerEmail,
-    registeredByRole:
-      normalizeOptionalString(record.registeredByRole) || 'aglit_employee',
+    registeredByRole: normalizeOptionalString(record.registeredByRole) || 'aglit_employee',
     remoteAccessAllowedEmailPatterns: normalizeAllowedEmailPatterns(
       fallback.remoteAccessAllowedEmailPatterns
     ),
@@ -371,7 +549,6 @@ const collectWorkspaceSubdomainRegistrations = workspaces => {
         lastUpdated: NOW_ISO,
         mcpServerInfo: {
           localPort: 0,
-          tunnelUrl: '',
           tunnelStartedAt: NOW_ISO,
           lastHeartbeat: NOW_ISO,
           tunnelStatus: 'active',
@@ -396,18 +573,11 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
 
   const devices = Array.isArray(existing.devices) ? [...existing.devices] : [];
   const sourceDevice = findSourceDevice(existing, entry);
-  const globalManagedDeviceRaw = kvGet('SCOPED_REMOTE_DEVICES', globalRemoteDeviceKey(entry.deviceId));
+  const globalManagedDeviceRaw = kvGet(
+    'SCOPED_REMOTE_DEVICES',
+    globalRemoteDeviceKey(entry.deviceId)
+  );
   const globalManagedDevice = globalManagedDeviceRaw ? JSON.parse(globalManagedDeviceRaw) : null;
-  const fallbackTunnelUrl =
-    normalizeOptionalString(globalManagedDevice?.tunnelUrl) ||
-    normalizeOptionalString(sourceDevice?.tunnelUrl) ||
-    normalizeOptionalString(existing.tunnelUrl);
-  if (!fallbackTunnelUrl) {
-    throw new Error(
-      `No tunnel URL available for owner ${entry.ownerUserId} device ${entry.deviceId}`
-    );
-  }
-
   const healthySeenAt =
     options.probedHealthyAt ||
     normalizeOptionalString(globalManagedDevice?.lastSeen) ||
@@ -418,10 +588,11 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
     ...(sourceDevice && typeof sourceDevice === 'object' ? sourceDevice : {}),
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
-    tunnelUrl: fallbackTunnelUrl,
     enabled: true,
     registeredAt:
-      normalizeOptionalString(sourceDevice?.registeredAt) || normalizeOptionalString(existing.registeredAt) || NOW_ISO,
+      normalizeOptionalString(sourceDevice?.registeredAt) ||
+      normalizeOptionalString(existing.registeredAt) ||
+      NOW_ISO,
     lastUpdated: NOW_ISO,
     lastSeen:
       healthySeenAt ||
@@ -432,12 +603,10 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
     ...(entry.platform ? { platform: entry.platform } : {}),
   };
 
-  const nextDevices = devices.filter(
-    device => {
-      const deviceId = normalizeOptionalString(device?.deviceId);
-      return deviceId !== entry.deviceId;
-    }
-  );
+  const nextDevices = devices.filter(device => {
+    const deviceId = normalizeOptionalString(device?.deviceId);
+    return deviceId !== entry.deviceId;
+  });
   nextDevices.push(updatedDevice);
 
   return {
@@ -448,19 +617,32 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
 };
 
 const buildUpdatedGlobalManagedDeviceRecord = (existing, entry, options = {}) => {
-  const record = existing && typeof existing === 'object' ? existing : {};
-  const tunnelUrl =
-    normalizeOptionalString(options.tunnelUrl) ||
-    normalizeOptionalString(record.tunnelUrl);
+  const existingRecord = existing && typeof existing === 'object' ? existing : {};
+  const {
+    scopeType: _scopeType,
+    scopeId: _scopeId,
+    companyId: _companyId,
+    organizationId: _organizationId,
+    teamId: _teamId,
+    ...record
+  } = existingRecord;
   const healthySeenAt = options.probedHealthyAt || '';
   return {
     ...record,
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
     ...(entry.platform ? { platform: entry.platform } : {}),
-    ...(tunnelUrl ? { tunnelUrl } : {}),
     enabled: true,
     managedByRegistry: true,
+    ownerUserId: entry.ownerUserId,
+    ownerEmail: entry.ownerEmail,
+    registeredByUserId: entry.registeredByUserId,
+    registeredByEmail: entry.registeredByEmail,
+    registeredByRole: entry.registeredByRole,
+    ...(entry.remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns: entry.remoteAccessAllowedEmailPatterns }
+      : {}),
+    ...(entry.managedWorkspaces.length > 0 ? { managedWorkspaces: entry.managedWorkspaces } : {}),
     lastUpdated: healthySeenAt || NOW_ISO,
     lastSeen:
       healthySeenAt ||
@@ -495,7 +677,6 @@ const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
     ...(device.specs && typeof device.specs === 'object' ? { specs: device.specs } : {}),
     ...(Array.isArray(device.agentEmailBoxes) ? { agentEmailBoxes: device.agentEmailBoxes } : {}),
     ...(normalizeOptionalString(device.appVersion) ? { appVersion: device.appVersion.trim() } : {}),
-    tunnelUrl: normalizeOptionalString(device.tunnelUrl),
     enabled: true,
     registeredAt: normalizeOptionalString(device.registeredAt) || NOW_ISO,
     lastSeen: normalizeOptionalString(device.lastSeen) || NOW_ISO,
@@ -521,37 +702,34 @@ const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
 const syncEntry = async entry => {
   const rawTunnelRecord = kvGet('USER_TUNNELS', entry.ownerUserId);
   const tunnelRecord = rawTunnelRecord ? JSON.parse(rawTunnelRecord) : null;
-  const globalManagedDeviceRaw = kvGet('SCOPED_REMOTE_DEVICES', globalRemoteDeviceKey(entry.deviceId));
+  const globalManagedDeviceRaw = kvGet(
+    'SCOPED_REMOTE_DEVICES',
+    globalRemoteDeviceKey(entry.deviceId)
+  );
   const globalManagedDevice = globalManagedDeviceRaw ? JSON.parse(globalManagedDeviceRaw) : null;
-  const probeTargetUrl =
-    normalizeOptionalString(globalManagedDevice?.tunnelUrl) ||
-    normalizeOptionalString(
-      Array.isArray(tunnelRecord?.devices)
-        ? tunnelRecord.devices.find(
-            device => normalizeOptionalString(device?.deviceId) === entry.deviceId
-          )?.tunnelUrl
-        : ''
-    ) ||
-    normalizeOptionalString(tunnelRecord?.tunnelUrl);
-  const probedHealthyAt =
-    SHOULD_PROBE_HEALTH && probeTargetUrl && (await probeTunnelHealth(probeTargetUrl)) ? NOW_ISO : '';
+  const probedHealthyAt = '';
 
   const updatedTunnelRecord = buildUpdatedTunnelRecord(tunnelRecord, entry, { probedHealthyAt });
   kvPut('USER_TUNNELS', entry.ownerUserId, JSON.stringify(updatedTunnelRecord));
 
-  const updatedGlobalManagedDevice = buildUpdatedGlobalManagedDeviceRecord(globalManagedDevice, entry, {
-    probedHealthyAt,
-    tunnelUrl: probeTargetUrl,
-  });
+  const updatedGlobalManagedDevice = buildUpdatedGlobalManagedDeviceRecord(
+    globalManagedDevice,
+    entry,
+    {
+      probedHealthyAt,
+    }
+  );
   kvPut(
     'SCOPED_REMOTE_DEVICES',
     globalRemoteDeviceKey(entry.deviceId),
     JSON.stringify(updatedGlobalManagedDevice)
   );
+  upsertGlobalRemoteDeviceIndexes(updatedGlobalManagedDevice);
 
   const scopedRecord = buildScopedRemoteDeviceRecord(entry, updatedTunnelRecord);
   const key = scopedRemoteDeviceKey(entry);
   kvPut('SCOPED_REMOTE_DEVICES', key, JSON.stringify(scopedRecord));
+  upsertScopedRemoteDeviceIndexes(scopedRecord);
   return {
     key,
     scopePrefix: scopedRemoteDevicePrefix(entry),
@@ -560,9 +738,8 @@ const syncEntry = async entry => {
 
 const main = async () => {
   const registry = readRegistry();
-  const workspaceSubdomainRegistrations = collectWorkspaceSubdomainRegistrations(
-    readGeneratedWorkspaces()
-  );
+  const workspaceSubdomainRegistrations =
+    collectWorkspaceSubdomainRegistrations(readGeneratedWorkspaces());
   if (!DEVICE_ID_FILTER) {
     for (const [subdomainHash, registration] of workspaceSubdomainRegistrations) {
       kvPut('SUBDOMAIN_REGISTRY', subdomainHash, JSON.stringify(registration));
@@ -587,14 +764,20 @@ const main = async () => {
     desiredKeysByScopePrefix.set(scopePrefix, keys);
   }
 
-  for (const [scopePrefix, desiredKeys] of desiredKeysByScopePrefix.entries()) {
-    const existingKeys = kvList('SCOPED_REMOTE_DEVICES', scopePrefix);
-    for (const record of existingKeys) {
-      const keyName = normalizeOptionalString(record?.name);
-      if (!keyName || desiredKeys.has(keyName)) {
-        continue;
+  if (!DEVICE_ID_FILTER) {
+    for (const [scopePrefix, desiredKeys] of desiredKeysByScopePrefix.entries()) {
+      const existingKeys = kvList('SCOPED_REMOTE_DEVICES', scopePrefix);
+      for (const record of existingKeys) {
+        const keyName = normalizeOptionalString(record?.name);
+        if (!keyName || desiredKeys.has(keyName)) {
+          continue;
+        }
+        const keyParts = parseScopedRemoteDeviceKey(keyName);
+        kvDelete('SCOPED_REMOTE_DEVICES', keyName);
+        if (keyParts) {
+          deleteScopedRemoteDeviceIndexes(keyParts.scopeType, keyParts.scopeId, keyParts.deviceId);
+        }
       }
-      kvDelete('SCOPED_REMOTE_DEVICES', keyName);
     }
   }
 
@@ -616,7 +799,11 @@ const main = async () => {
         continue;
       }
       if (parsed && parsed.managedByRegistry === true) {
+        const keyParts = parseScopedRemoteDeviceKey(keyName);
         kvDelete('SCOPED_REMOTE_DEVICES', keyName);
+        if (keyParts) {
+          deleteScopedRemoteDeviceIndexes(keyParts.scopeType, keyParts.scopeId, keyParts.deviceId);
+        }
       }
     }
   }

@@ -468,40 +468,43 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   async click(x: number, y: number, clickType: ClickType, holdMs: number = 0): Promise<void> {
     const robot = await this.getRobot();
 
-    // Move mouse to position first
-    robot.moveMouse(x, y);
+    const roundedX = Math.round(x);
+    const roundedY = Math.round(y);
+    const clickButton = clickType === 'right' ? 'right' : 'left';
+    const clickCount = clickType === 'double' ? 2 : 1;
+    const holdDuration = Math.max(45, Math.round(holdMs));
+
+    console.log('[WindowsAutomation] click:start', {
+      x: roundedX,
+      y: roundedY,
+      clickType,
+      clickButton,
+      clickCount,
+      holdDuration,
+    });
+
+    // Move mouse to position first.
+    robot.moveMouse(roundedX, roundedY);
 
     // Small delay to ensure mouse movement completes
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await new Promise(resolve => setTimeout(resolve, 20));
 
-    const holdDuration = Math.max(0, Math.round(holdMs));
-    const clickButton = clickType === 'right' ? 'right' : 'left';
-
-    if (holdDuration > 0) {
-      const clickCount = clickType === 'double' ? 2 : 1;
-      for (let index = 0; index < clickCount; index += 1) {
-        robot.mouseToggle('down', clickButton);
-        await new Promise(resolve => setTimeout(resolve, holdDuration));
-        robot.mouseToggle('up', clickButton);
-        if (index < clickCount - 1) {
-          await new Promise(resolve => setTimeout(resolve, 40));
-        }
+    for (let index = 0; index < clickCount; index += 1) {
+      robot.mouseToggle('down', clickButton);
+      await new Promise(resolve => setTimeout(resolve, holdDuration));
+      robot.mouseToggle('up', clickButton);
+      if (index < clickCount - 1) {
+        await new Promise(resolve => setTimeout(resolve, 70));
       }
-      return;
     }
 
-    switch (clickType) {
-      case 'right':
-        robot.mouseClick('right');
-        return;
-      case 'double':
-        robot.mouseClick('left', true); // double click
-        return;
-      case 'left':
-      default:
-        robot.mouseClick('left');
-        return;
-    }
+    console.log('[WindowsAutomation] click:done', {
+      x: roundedX,
+      y: roundedY,
+      clickType,
+      clickButton,
+      clickCount,
+    });
   }
 
   async keyEvent(

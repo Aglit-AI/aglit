@@ -15,6 +15,143 @@ export interface SuccessPageOptions {
   customScript?: string;
 }
 
+export const AGLIT_EMAIL_BLUE_LOGO_URL =
+  'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png';
+
+export interface AglitEmailLogoOptions {
+  alt?: string;
+  width?: number;
+  height?: number;
+  className?: string;
+  style?: string;
+}
+
+export interface AglitEmailDocumentOptions {
+  title: string;
+  subcopy?: string;
+  bodyHtml: string;
+  footerHtml?: string;
+  maxWidth?: number;
+}
+
+export interface AglitEmailLoginCodeContentOptions {
+  expiresInSeconds?: number;
+}
+
+export function escapeEmailHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatEmailDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return 'soon';
+  }
+  if (seconds % 86_400 === 0) {
+    const days = seconds / 86_400;
+    return `${days} ${days === 1 ? 'day' : 'days'}`;
+  }
+  if (seconds % 3_600 === 0) {
+    const hours = seconds / 3_600;
+    return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  }
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${Math.round(seconds)} seconds`;
+}
+
+export function buildAglitEmailLogoHtml(options: AglitEmailLogoOptions = {}): string {
+  const width = options.width ?? 44;
+  const height = options.height ?? 44;
+  const className = options.className ? ` class="${escapeEmailHtml(options.className)}"` : '';
+  const style =
+    options.style ?? 'display:block;width:44px;height:44px;object-fit:contain;border-radius:12px;';
+  return `<img src="${AGLIT_EMAIL_BLUE_LOGO_URL}" alt="${escapeEmailHtml(options.alt ?? 'Aglit AI')}" width="${width}" height="${height}"${className} style="${style}" />`;
+}
+
+export function buildAglitEmailDocument(options: AglitEmailDocumentOptions): string {
+  const maxWidth = options.maxWidth ?? 480;
+  const subcopy = options.subcopy
+    ? `<tr><td align="center" class="email-subcopy" style="font-size:14px;line-height:20px;color:#475569;padding-bottom:14px;">${options.subcopy}</td></tr>`
+    : '';
+  const footer = options.footerHtml
+    ? `<tr><td align="center" class="email-footnote" style="font-size:13px;line-height:20px;color:#64748b;">${options.footerHtml}</td></tr>`
+    : '';
+
+  return `<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
+    <style>
+      @media (prefers-color-scheme: dark) {
+        body, .email-bg { background: #020617 !important; color: #e2e8f0 !important; }
+        .email-card { background: #0f172a !important; border-color: #1e293b !important; }
+        .email-title { color: #f8fafc !important; }
+        .email-subcopy, .email-footnote { color: #94a3b8 !important; }
+        .email-code { background: #020617 !important; border-color: #334155 !important; color: #f8fafc !important; }
+      }
+      [data-ogsc] .email-bg { background: #020617 !important; color: #e2e8f0 !important; }
+      [data-ogsc] .email-card { background: #0f172a !important; border-color: #1e293b !important; }
+      [data-ogsc] .email-title { color: #f8fafc !important; }
+      [data-ogsc] .email-subcopy, [data-ogsc] .email-footnote { color: #94a3b8 !important; }
+      [data-ogsc] .email-code { background: #020617 !important; border-color: #334155 !important; color: #f8fafc !important; }
+    </style>
+  </head>
+  <body class="email-bg" style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-bg" style="padding:24px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="max-width:${maxWidth}px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
+            <tr>
+              <td align="center" style="padding-bottom:16px;">
+                ${buildAglitEmailLogoHtml({ className: 'email-logo' })}
+              </td>
+            </tr>
+            <tr><td align="center" class="email-title" style="font-size:22px;line-height:28px;font-weight:600;padding-bottom:8px;">${options.title}</td></tr>
+            ${subcopy}
+            ${options.bodyHtml}
+            ${footer}
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
+export function buildAglitEmailLoginCodeContent(
+  code: string,
+  options: AglitEmailLoginCodeContentOptions = {}
+): { text: string; html: string } {
+  const trimmedCode = code.trim();
+  const safeCode = escapeEmailHtml(trimmedCode);
+  const expiryLabel = formatEmailDuration(options.expiresInSeconds ?? 5 * 60);
+  return {
+    text: `Aglit AI sign in code: ${trimmedCode}\n\nThis code expires in ${expiryLabel}.\nIf you did not request this, you can ignore this email.`,
+    html: buildAglitEmailDocument({
+      title: 'Your sign in code',
+      subcopy: 'Enter this code to continue signing in.',
+      bodyHtml: [
+        '<tr>',
+        '<td align="center" style="padding:8px 0 18px 0;">',
+        `<div class="email-code" style="display:inline-block;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:30px;line-height:34px;letter-spacing:0.24em;font-weight:700;color:#0f172a;">${safeCode}</div>`,
+        '</td>',
+        '</tr>',
+      ].join(''),
+      footerHtml: `Expires in ${escapeEmailHtml(expiryLabel)}. Do not share this code.`,
+    }),
+  };
+}
+
 /**
  * Generate a standardized success page with Enterprise Desktop branding
  */

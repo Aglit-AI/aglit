@@ -72,7 +72,6 @@ const createEnv = () => ({
   APNS_TEAM_ID: 'apns-team',
   AGLIT_EMAIL_LOGIN_SIGNING_KEY: 'email-login-signing-secret',
   GOOGLE_OAUTH_REFRESH_TOKEN: 'gmail-refresh-token',
-  GOOGLE_OAUTH_FROM_EMAIL: 'no-reply@aglit.ai',
   DOMAIN_NAME: 'example.aglit.ai',
   STRIPE_SECRET_KEY: 'sk_test_dummy',
   STRIPE_PRO_PRICE_ID: 'stripe-pro',

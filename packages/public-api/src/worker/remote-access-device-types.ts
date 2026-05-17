@@ -22,7 +22,6 @@ export type DeviceRegistration = {
   appVersion?: string;
   platform?: RegisteredDevicePlatform;
   specs?: RegisteredDeviceSpecs;
-  tunnelUrl: string;
   enabled: boolean;
   registeredAt: string;
   lastUpdated: string;
@@ -31,7 +30,6 @@ export type DeviceRegistration = {
 
 export type UserTunnelRecord = {
   userId: string;
-  tunnelUrl?: string;
   enabled?: boolean;
   registeredAt?: string;
   devices?: DeviceRegistration[];

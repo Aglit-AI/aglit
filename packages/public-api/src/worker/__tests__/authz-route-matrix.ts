@@ -1,8 +1,7 @@
 export type AuthzMatrixWorker =
   | 'company-management-worker'
   | 'push-notification-management-worker'
-  | 'user-management-worker'
-  | 'workspace-management-worker';
+  | 'user-management-worker';
 
 export type AuthzMatrixMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -363,100 +362,6 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/push/send',
     authn: 'Session cookie or bearer token via requireAuth.',
     authz: 'Authenticated user may send only to push devices stored under their own user id.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/workspaces/company-allowlist',
-    authn: 'Bearer token via requireAuth.',
-    authz: '`allen@aglit.ai` only.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'POST',
-    path: '/me/workspaces/company-allowlist',
-    authn: 'Bearer token via requireAuth.',
-    authz: '`allen@aglit.ai` only.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/workspaces',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Exact scoped read only. Company reads require exact company membership, organization reads exact organization membership, team reads exact team membership. `allen@aglit.ai` has read bypass.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'POST',
-    path: '/me/workspaces',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Scoped write requires exact admin role for the target Aglit scope: `company_admin` for company, `organization_admin` for organization, `team_admin` for team.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'PUT',
-    path: '/me/workspaces/:workspaceId',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped admin requirement as reference creation.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'POST',
-    path: '/me/workspaces/:workspaceId/refresh',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped admin requirement as reference creation.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'PUT',
-    path: '/me/workspaces/:workspaceId/artifact',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Same exact scoped admin requirement as reference creation. Upload also requires allow-listed company metadata where applicable.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/workspaces/:workspaceId/artifact',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Same exact scoped read requirement as reference listing, with `allen@aglit.ai` read bypass.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/workspaces/:workspaceId/history',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Same exact scoped read requirement as reference listing, with `allen@aglit.ai` read bypass.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'DELETE',
-    path: '/me/workspaces/:workspaceId',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped admin requirement as reference creation.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'workspace-management-worker',
-    method: 'GET',
-    path: '/me/workspaces',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Effective reference resolution only for explicitly requested scopes the caller may read. Same exact scoped read rule as `/me/workspaces`, with `allen@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
 ];

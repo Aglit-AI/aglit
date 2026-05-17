@@ -567,15 +567,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   ];
 
   const remoteEndpointUrl = useMemo(() => {
-    // For local tunnels (localhost URLs), prioritize tunnelUrl
-    if (tunnelUrl && tunnelUrl.includes('localhost')) {
-      // Local tunnel URLs are already fully formed (http://localhost:PORT)
-      return tunnelUrl.startsWith('http') ? tunnelUrl : `http://${tunnelUrl}`;
-    }
-
     const preferredDomain = remotePublicChatDomain || remoteAccessResult?.domain;
 
-    // For cloudflare/production tunnels
     if (tunnelUrl) {
       return tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
     }

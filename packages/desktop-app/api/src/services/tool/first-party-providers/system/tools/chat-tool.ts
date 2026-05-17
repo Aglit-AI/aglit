@@ -875,6 +875,13 @@ export class ChatTool extends ChatInvocationTool {
         finalization.lastAssistantMessage ||
         persistedAssistantMessage ||
         'Timed out waiting for final response.';
+      const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
+        sessionId,
+        agentId,
+        responseText: summaryText,
+        finalMessage: finalization.finalMessage,
+        finalMessageSource: finalization.finalMessageSource,
+      });
 
       return {
         content: [{ type: 'text', text: summaryText }],
@@ -892,6 +899,7 @@ export class ChatTool extends ChatInvocationTool {
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          emailRelayFallbackSent,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
@@ -963,7 +971,8 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       sessionPath,
       prompt,
-      provider,
+      provider: providerForSession,
+      model: modelForSession,
       agentConfig,
       context,
     });
@@ -1109,6 +1118,13 @@ export class ChatTool extends ChatInvocationTool {
         finalization.lastAssistantMessage ||
         persistedAssistantMessage ||
         'Timed out waiting for final response.';
+      const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
+        sessionId,
+        agentId,
+        responseText: summaryText,
+        finalMessage: finalization.finalMessage,
+        finalMessageSource: finalization.finalMessageSource,
+      });
 
       return {
         content: [{ type: 'text', text: summaryText }],
@@ -1124,6 +1140,8 @@ export class ChatTool extends ChatInvocationTool {
           focusDeepLinkUrl: focusResult.deepLinkUrl,
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
+          finalMessageSource: finalization.finalMessageSource,
+          emailRelayFallbackSent,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
@@ -2768,6 +2786,7 @@ export class ChatTool extends ChatInvocationTool {
     sessionPath: string;
     prompt: string;
     provider: Provider;
+    model?: string | null;
     agentConfig?: AgentConfig | null;
     context?: ToolExecutionContext;
   }): void {
@@ -2778,7 +2797,7 @@ export class ChatTool extends ChatInvocationTool {
           sessionId: params.sessionId,
           query: params.prompt,
           provider: params.provider,
-          model: params.agentConfig?.providerSettings?.chatModel ?? null,
+          model: params.model ?? params.agentConfig?.providerSettings?.chatModel ?? null,
           requestScopedPublicApiToken: params.context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,

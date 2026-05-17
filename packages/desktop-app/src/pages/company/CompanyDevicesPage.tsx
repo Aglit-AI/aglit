@@ -543,7 +543,6 @@ function CompanyDevicesPageContent({
   const [revokingScopeKey, setRevokingScopeKey] = useState<string | null>(null);
   const [deviceIdDraft, setDeviceIdDraft] = useState('');
   const [deviceNameDraft, setDeviceNameDraft] = useState('');
-  const [tunnelUrlDraft, setTunnelUrlDraft] = useState('');
   const [ownerEmailDraft, setOwnerEmailDraft] = useState('');
   const [registerScopeKey, setRegisterScopeKey] = useState('');
   const [publishWorkspaceDialogOpen, setPublishWorkspaceDialogOpen] = useState(false);
@@ -854,8 +853,7 @@ function CompanyDevicesPageContent({
 
     const trimmedDeviceId = deviceIdDraft.trim();
     const trimmedDeviceName = deviceNameDraft.trim();
-    const trimmedTunnelUrl = tunnelUrlDraft.trim();
-    if (!trimmedDeviceId || !trimmedDeviceName || !trimmedTunnelUrl) {
+    if (!trimmedDeviceId || !trimmedDeviceName) {
       setRegisterError(t('security.companyDevices.registerRequiredFields'));
       return;
     }
@@ -869,7 +867,6 @@ function CompanyDevicesPageContent({
         body: {
           deviceId: trimmedDeviceId,
           deviceName: trimmedDeviceName,
-          tunnelUrl: trimmedTunnelUrl,
           scopeType: selectedRegisterScope.scopeType,
           scopeId: selectedRegisterScope.scopeId,
           companyId: selectedRegisterScope.companyId,
@@ -883,7 +880,6 @@ function CompanyDevicesPageContent({
 
       setDeviceIdDraft('');
       setDeviceNameDraft('');
-      setTunnelUrlDraft('');
       setOwnerEmailDraft('');
       setRegisterDialogOpen(false);
       await refreshAllData();
@@ -902,7 +898,6 @@ function CompanyDevicesPageContent({
     ownerEmailDraft,
     refreshAllData,
     selectedRegisterScope,
-    tunnelUrlDraft,
   ]);
 
   const handleRevokeDevice = useCallback(
@@ -1320,19 +1315,6 @@ function CompanyDevicesPageContent({
                   value={deviceNameDraft}
                   onChange={event => setDeviceNameDraft(event.target.value)}
                   placeholder={t('security.companyDevices.deviceNamePlaceholder')}
-                  className={inputClassName}
-                />
-              </label>
-
-              <label className="space-y-2 sm:col-span-2">
-                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
-                  {t('security.companyDevices.tunnelUrl')}
-                </span>
-                <input
-                  type="text"
-                  value={tunnelUrlDraft}
-                  onChange={event => setTunnelUrlDraft(event.target.value)}
-                  placeholder={t('security.companyDevices.tunnelUrlPlaceholder')}
                   className={inputClassName}
                 />
               </label>

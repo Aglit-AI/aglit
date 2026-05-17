@@ -7,6 +7,13 @@ import { PathManager } from '../../../utils/path-manager';
 type WebRtcRole = 'host' | 'viewer';
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
 
+export interface RemoteDesktopWebRtcIceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+  credentialType?: 'password' | 'oauth';
+}
+
 export interface RemoteDesktopWebRtcSessionTarget {
   streamType?: RemoteDesktopWebRtcStreamType;
   appId?: string;
@@ -37,6 +44,7 @@ interface RemoteDesktopWebRtcSession {
   agentId?: string;
   streamId: string;
   target?: RemoteDesktopWebRtcSessionTarget;
+  iceServers?: RemoteDesktopWebRtcIceServer[];
   hostUfrag?: string;
   createdAt: number;
   updatedAt: number;
@@ -57,9 +65,160 @@ const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HOST_DISCOVERY_PENDING_WINDOW_MS = 2 * 60 * 1000;
 const SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 1000;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
+const DEFAULT_WEBRTC_ICE_SERVERS: RemoteDesktopWebRtcIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+];
 
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+const splitDelimitedEnvList = (value: string | undefined): string[] =>
+  typeof value === 'string'
+    ? value
+        .split(/[\n,]/)
+        .map(entry => entry.trim())
+        .filter(Boolean)
+    : [];
+
+const isValidIceServerUrl = (url: string): boolean =>
+  /^(stun|stuns|turn|turns):/i.test(url);
+
+const normalizeIceUrls = (urls: unknown): string | string[] | null => {
+  if (typeof urls === 'string') {
+    const value = urls.trim();
+    return isValidIceServerUrl(value) ? value : null;
+  }
+  if (!Array.isArray(urls)) {
+    return null;
+  }
+  const normalized = urls
+    .filter((url): url is string => typeof url === 'string')
+    .map(url => url.trim())
+    .filter(isValidIceServerUrl);
+  if (normalized.length === 0) {
+    return null;
+  }
+  return normalized;
+};
+
+const normalizeIceServer = (server: unknown): RemoteDesktopWebRtcIceServer | null => {
+  if (!server || typeof server !== 'object') {
+    return null;
+  }
+  const record = server as Record<string, unknown>;
+  const urls = normalizeIceUrls(record.urls);
+  if (!urls) {
+    return null;
+  }
+  const normalized: RemoteDesktopWebRtcIceServer = { urls };
+  if (typeof record.username === 'string' && record.username.length > 0) {
+    normalized.username = record.username;
+  }
+  if (typeof record.credential === 'string' && record.credential.length > 0) {
+    normalized.credential = record.credential;
+  }
+  if (record.credentialType === 'oauth' || record.credentialType === 'password') {
+    normalized.credentialType = record.credentialType;
+  }
+  return normalized;
+};
+
+const cloneIceServers = (
+  iceServers: readonly RemoteDesktopWebRtcIceServer[]
+): RemoteDesktopWebRtcIceServer[] =>
+  iceServers.map(server => ({
+    urls: Array.isArray(server.urls) ? [...server.urls] : server.urls,
+    ...(server.username ? { username: server.username } : {}),
+    ...(server.credential ? { credential: server.credential } : {}),
+    ...(server.credentialType ? { credentialType: server.credentialType } : {}),
+  }));
+
+const parseIceServersJson = (value: string | undefined): RemoteDesktopWebRtcIceServer[] | null => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) {
+      console.warn('[RemoteDesktopWebRtcService] Ignoring ICE server JSON because it is not an array');
+      return null;
+    }
+    const normalized = parsed.map(normalizeIceServer).filter(Boolean) as RemoteDesktopWebRtcIceServer[];
+    if (normalized.length === 0) {
+      console.warn('[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid ICE server URLs remained');
+      return null;
+    }
+    return normalized;
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcService] Ignoring invalid ICE server JSON:', error);
+    return null;
+  }
+};
+
+export const getRemoteDesktopWebRtcIceServers = (): RemoteDesktopWebRtcIceServer[] => {
+  const jsonConfigured =
+    parseIceServersJson(process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_ICE_SERVERS_JSON) ??
+    parseIceServersJson(process.env.AGLIT_WEBRTC_ICE_SERVERS_JSON);
+  if (jsonConfigured) {
+    return cloneIceServers(jsonConfigured);
+  }
+
+  const stunUrls = [
+    ...splitDelimitedEnvList(process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_STUN_URLS),
+    ...splitDelimitedEnvList(process.env.AGLIT_WEBRTC_STUN_URLS),
+  ].filter(isValidIceServerUrl);
+  const turnUrls = [
+    ...splitDelimitedEnvList(process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS),
+    ...splitDelimitedEnvList(process.env.AGLIT_WEBRTC_TURN_URLS),
+  ].filter(isValidIceServerUrl);
+  const turnUsername =
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME ??
+    process.env.AGLIT_WEBRTC_TURN_USERNAME;
+  const turnCredential =
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL ??
+    process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
+
+  const configured: RemoteDesktopWebRtcIceServer[] = [
+    ...(stunUrls.length > 0 ? [{ urls: stunUrls }] : []),
+    ...(turnUrls.length > 0 && turnUsername && turnCredential
+      ? [
+          {
+            urls: turnUrls,
+            username: turnUsername,
+            credential: turnCredential,
+          },
+        ]
+      : []),
+  ];
+
+  return configured.length > 0
+    ? cloneIceServers([...DEFAULT_WEBRTC_ICE_SERVERS, ...configured])
+    : cloneIceServers(DEFAULT_WEBRTC_ICE_SERVERS);
+};
+
+export const summarizeRemoteDesktopWebRtcIceServers = (
+  iceServers: readonly RemoteDesktopWebRtcIceServer[]
+): Array<Record<string, unknown>> =>
+  iceServers.map(server => ({
+    urls: server.urls,
+    hasUsername: Boolean(server.username),
+    hasCredential: Boolean(server.credential),
+    credentialType: server.credentialType ?? null,
+  }));
+
+export const resolveRemoteDesktopWebRtcIceServers = (
+  candidateIceServers?: unknown
+): RemoteDesktopWebRtcIceServer[] => {
+  if (Array.isArray(candidateIceServers)) {
+    const normalized = candidateIceServers
+      .map(normalizeIceServer)
+      .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
+    if (normalized.length > 0) {
+      return cloneIceServers(normalized);
+    }
+  }
+  return getRemoteDesktopWebRtcIceServers();
+};
 
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) {
@@ -110,6 +269,40 @@ const parseIceUfragFromCandidate = (candidate: unknown): string | null => {
   }
   const value = match[1].trim();
   return value.length > 0 ? value : null;
+};
+
+const summarizeSdpForDiagnostics = (sdp: string): Record<string, unknown> => ({
+  length: sdp.length,
+  hasVideo: /\r?\nm=video\s/i.test(sdp),
+  hasDataChannel: /\r?\nm=application\s/i.test(sdp),
+  hasIceUfrag: Boolean(parseIceUfragFromSdp(sdp)),
+  hasCandidateLines: /\r?\na=candidate:/i.test(sdp),
+});
+
+const summarizeIceCandidateForDiagnostics = (candidate: unknown): Record<string, unknown> => {
+  if (!candidate || typeof candidate !== 'object') {
+    return { hasCandidate: false };
+  }
+  const record = candidate as Record<string, unknown>;
+  const rawCandidate = typeof record.candidate === 'string' ? record.candidate : '';
+  const typeMatch = rawCandidate.match(/\btyp\s+([^\s]+)/i);
+  const protocolMatch = rawCandidate.match(/\s(udp|tcp)\s/i);
+  const tcpTypeMatch = rawCandidate.match(/\btcptype\s+([^\s]+)/i);
+  const sdpMid = typeof record.sdpMid === 'string' ? record.sdpMid : null;
+  const sdpMLineIndex =
+    typeof record.sdpMLineIndex === 'number' && Number.isFinite(record.sdpMLineIndex)
+      ? record.sdpMLineIndex
+      : null;
+
+  return {
+    hasCandidate: rawCandidate.length > 0,
+    candidateType: typeMatch?.[1] ?? null,
+    protocol: protocolMatch?.[1]?.toLowerCase() ?? null,
+    tcpType: tcpTypeMatch?.[1] ?? null,
+    sdpMid,
+    sdpMLineIndex,
+    hasUsernameFragment: Boolean(parseIceUfragFromCandidate(candidate)),
+  };
 };
 
 type RemoteDesktopWebRtcHmrState = {
@@ -414,7 +607,8 @@ export class RemoteDesktopWebRtcService {
     agentId: string | null | undefined,
     chatSessionId: string,
     streamId: string,
-    target?: RemoteDesktopWebRtcSessionTarget
+    target?: RemoteDesktopWebRtcSessionTarget,
+    iceServers?: RemoteDesktopWebRtcIceServer[]
   ): RemoteDesktopWebRtcSession {
     this.syncSessions();
     const now = Date.now();
@@ -432,6 +626,9 @@ export class RemoteDesktopWebRtcService {
     if (reusableSession) {
       reusableSession.updatedAt = now;
       reusableSession.discoveryUpdatedAt = now;
+      if (Array.isArray(iceServers) && iceServers.length > 0) {
+        reusableSession.iceServers = cloneIceServers(iceServers);
+      }
       this.persistSessionsToDisk();
       return reusableSession;
     }
@@ -441,6 +638,9 @@ export class RemoteDesktopWebRtcService {
       agentId: normalizedAgentId,
       streamId,
       target,
+      ...(Array.isArray(iceServers) && iceServers.length > 0
+        ? { iceServers: cloneIceServers(iceServers) }
+        : {}),
       createdAt: now,
       updatedAt: now,
       discoveryUpdatedAt: now,
@@ -489,6 +689,16 @@ export class RemoteDesktopWebRtcService {
       timestamp: session.updatedAt,
     });
     this.persistSessionsToDisk();
+    console.log('[RemoteDesktopWebRtcService] set-offer', {
+      sessionId,
+      chatSessionId: session.chatSessionId,
+      agentId: session.agentId ?? null,
+      streamId: session.streamId,
+      from,
+      sdp: summarizeSdpForDiagnostics(sdp),
+      viewerCandidateCount: session.viewerCandidates.length,
+      hostCandidateCount: session.hostCandidates.length,
+    });
     return session;
   }
 
@@ -499,9 +709,22 @@ export class RemoteDesktopWebRtcService {
     if (from === 'host') {
       const nextUfrag = parseIceUfragFromSdp(sdp);
       if (session.hostUfrag && nextUfrag && session.hostUfrag !== nextUfrag) {
+        console.warn('[RemoteDesktopWebRtcService] ignored stale host answer', {
+          sessionId,
+          chatSessionId: session.chatSessionId,
+          streamId: session.streamId,
+          hasExistingHostUfrag: true,
+          hasNextHostUfrag: true,
+        });
         return session;
       }
       if (session.answerSdp) {
+        console.warn('[RemoteDesktopWebRtcService] ignored duplicate answer', {
+          sessionId,
+          chatSessionId: session.chatSessionId,
+          streamId: session.streamId,
+          from,
+        });
         return session;
       }
       if (nextUfrag) {
@@ -517,6 +740,16 @@ export class RemoteDesktopWebRtcService {
       timestamp: session.updatedAt,
     });
     this.persistSessionsToDisk();
+    console.log('[RemoteDesktopWebRtcService] set-answer', {
+      sessionId,
+      chatSessionId: session.chatSessionId,
+      agentId: session.agentId ?? null,
+      streamId: session.streamId,
+      from,
+      sdp: summarizeSdpForDiagnostics(sdp),
+      viewerCandidateCount: session.viewerCandidates.length,
+      hostCandidateCount: session.hostCandidates.length,
+    });
     return session;
   }
 
@@ -531,6 +764,14 @@ export class RemoteDesktopWebRtcService {
     if (from === 'host') {
       const candidateUfrag = parseIceUfragFromCandidate(candidate);
       if (session.hostUfrag && candidateUfrag && session.hostUfrag !== candidateUfrag) {
+        console.warn('[RemoteDesktopWebRtcService] ignored stale host ICE candidate', {
+          sessionId,
+          chatSessionId: session.chatSessionId,
+          streamId: session.streamId,
+          candidate: summarizeIceCandidateForDiagnostics(candidate),
+          hasExistingHostUfrag: true,
+          hasCandidateUfrag: true,
+        });
         return session;
       }
       if (!session.hostUfrag && candidateUfrag) {
@@ -548,6 +789,16 @@ export class RemoteDesktopWebRtcService {
       timestamp: session.updatedAt,
     });
     this.persistSessionsToDisk();
+    console.log('[RemoteDesktopWebRtcService] add-ice-candidate', {
+      sessionId,
+      chatSessionId: session.chatSessionId,
+      agentId: session.agentId ?? null,
+      streamId: session.streamId,
+      from,
+      candidate: summarizeIceCandidateForDiagnostics(candidate),
+      viewerCandidateCount: session.viewerCandidates.length,
+      hostCandidateCount: session.hostCandidates.length,
+    });
     return session;
   }
 
@@ -606,6 +857,7 @@ export class RemoteDesktopWebRtcService {
     updatedAt: number;
     discoveryUpdatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
+    iceServers: RemoteDesktopWebRtcIceServer[];
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
@@ -639,6 +891,7 @@ export class RemoteDesktopWebRtcService {
             ? session.discoveryUpdatedAt
             : session.updatedAt,
         target: session.target,
+        iceServers: cloneIceServers(session.iceServers ?? getRemoteDesktopWebRtcIceServers()),
       }));
   }
 
@@ -651,6 +904,7 @@ export class RemoteDesktopWebRtcService {
     updatedAt: number;
     discoveryUpdatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
+    iceServers: RemoteDesktopWebRtcIceServer[];
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
@@ -680,6 +934,7 @@ export class RemoteDesktopWebRtcService {
             ? session.discoveryUpdatedAt
             : session.updatedAt,
         target: session.target,
+        iceServers: cloneIceServers(session.iceServers ?? getRemoteDesktopWebRtcIceServers()),
       }));
   }
 }

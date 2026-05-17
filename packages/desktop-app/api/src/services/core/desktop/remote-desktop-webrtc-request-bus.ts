@@ -1,8 +1,11 @@
+import type { RemoteDesktopWebRtcIceServer } from './remote-desktop-webrtc-service';
+
 type RemoteDesktopWebRtcRequestPayload = {
   streamId: string;
   webrtcSessionId: string;
   chatSessionId: string;
   agentId?: string;
+  iceServers?: RemoteDesktopWebRtcIceServer[];
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
   appName?: string;
@@ -35,6 +38,7 @@ export const emitRemoteDesktopWebRtcRequest = (
     sessionId: payload.chatSessionId,
     webrtcSessionId: payload.webrtcSessionId,
     streamId: payload.streamId,
+    iceServerCount: Array.isArray(payload.iceServers) ? payload.iceServers.length : 0,
     listenerCount: listeners.size,
   });
   for (const listener of listeners) {

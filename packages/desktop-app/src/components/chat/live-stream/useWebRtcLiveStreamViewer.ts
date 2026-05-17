@@ -27,6 +27,10 @@ import {
   isTransientWebRtcFailure,
   isUsablePeerConnection,
   isWorkspaceRemoteChat,
+  normalizeWebRtcIceServers,
+  summarizeWebRtcIceCandidate,
+  summarizeWebRtcIceServers,
+  summarizeWebRtcSelectedCandidatePairs,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_SOFT_RETRY_DELAY_MS,
@@ -621,10 +625,12 @@ export const useWebRtcLiveStreamViewer = ({
       if (!webrtcSessionId) {
         throw new Error('viewer session id missing');
       }
+      const iceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
       console.log('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId,
         streamId,
         webrtcSessionId,
+        iceServers: summarizeWebRtcIceServers(iceServers),
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
       webRtcSessionIdRef.current = webrtcSessionId;
@@ -635,6 +641,7 @@ export const useWebRtcLiveStreamViewer = ({
             streamId,
             webrtcSessionId,
             chatSessionId: sessionId,
+            iceServers,
             streamType,
             ...(appId ? { appId } : {}),
             ...(appName ? { appName } : {}),
@@ -661,9 +668,13 @@ export const useWebRtcLiveStreamViewer = ({
         );
       }
 
-      const peer = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      console.log('[WebRTCLiveStreamWindow] Creating viewer peer connection', {
+        sessionId,
+        streamId,
+        webrtcSessionId,
+        iceServers: summarizeWebRtcIceServers(iceServers),
       });
+      const peer = new RTCPeerConnection({ iceServers });
       webRtcPeerRef.current = peer;
       const reliableInputChannel = peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
         ordered: true,
@@ -732,7 +743,11 @@ export const useWebRtcLiveStreamViewer = ({
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
           }
-          if (peer.connectionState === 'connected' || peer.iceConnectionState === 'connected') {
+          if (
+            peer.connectionState === 'connected' ||
+            peer.iceConnectionState === 'connected' ||
+            peer.iceConnectionState === 'completed'
+          ) {
             markInteractiveConnectionReady();
           }
           console.log('[WebRTCLiveStreamWindow] Input data channel opened', {
@@ -776,6 +791,7 @@ export const useWebRtcLiveStreamViewer = ({
         'volatile'
       );
       let viewerCandidateCount = 0;
+      let remoteCandidateCount = 0;
       const pendingRemoteIceCandidates: RTCIceCandidateInit[] = [];
 
       const flushPendingRemoteIceCandidates = async (): Promise<void> => {
@@ -815,6 +831,13 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         if (
+          (peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed') &&
+          hasEstablishedRemoteVideo() &&
+          hasOpenInputChannel()
+        ) {
+          markInteractiveConnectionReady();
+        }
+        if (
           peer.iceConnectionState === 'disconnected' ||
           peer.iceConnectionState === 'failed' ||
           peer.iceConnectionState === 'closed'
@@ -831,6 +854,30 @@ export const useWebRtcLiveStreamViewer = ({
           webrtcSessionId,
           iceConnectionState: peer.iceConnectionState,
         });
+        if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {
+          void summarizeWebRtcSelectedCandidatePairs(peer)
+            .then(selectedCandidatePairs => {
+              console.warn('[WebRTCLiveStreamWindow] ICE candidate pair diagnostics', {
+                sessionId,
+                streamId,
+                webrtcSessionId,
+                iceConnectionState: peer.iceConnectionState,
+                connectionState: peer.connectionState,
+                viewerCandidateCount,
+                remoteCandidateCount,
+                pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
+                selectedCandidatePairs,
+              });
+            })
+            .catch(error => {
+              console.warn('[WebRTCLiveStreamWindow] Failed to collect ICE stats', {
+                sessionId,
+                streamId,
+                webrtcSessionId,
+                error,
+              });
+            });
+        }
       };
 
       peer.onconnectionstatechange = () => {
@@ -914,20 +961,19 @@ export const useWebRtcLiveStreamViewer = ({
           streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
           streamTrackCount: stream.getTracks?.().length ?? 0,
         });
-        if (webRtcConnectTimeoutRef.current != null) {
-          window.clearTimeout(webRtcConnectTimeoutRef.current);
-          webRtcConnectTimeoutRef.current = null;
-        }
-        webRtcStartingRef.current = false;
-        webRtcConnectedRef.current = true;
         webRtcSoftRetryCountRef.current = 0;
         enableWebRtcForStream(webRtcStateKey);
         clearWebRtcAttemptForStream(webRtcStateKey);
-        setFallbackToFrames(false);
         setWebRtcUnavailableMessage(null);
         setWebRtcRemoteStream(stream);
-        setWebRtcConnected(true);
-        setWebRtcBootstrapping(false);
+        if (
+          (peer.connectionState === 'connected' ||
+            peer.iceConnectionState === 'connected' ||
+            peer.iceConnectionState === 'completed') &&
+          hasOpenInputChannel()
+        ) {
+          markInteractiveConnectionReady();
+        }
       };
 
       peer.onicecandidate = event => {
@@ -946,6 +992,13 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         viewerCandidateCount += 1;
+        console.log('[WebRTCLiveStreamWindow] Emitting viewer ICE candidate', {
+          sessionId,
+          streamId,
+          webrtcSessionId: webRtcSessionIdRef.current,
+          viewerCandidateCount,
+          candidate: summarizeWebRtcIceCandidate(event.candidate),
+        });
         void getRuntimeAPI()
           .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
             input: {
@@ -1138,6 +1191,15 @@ export const useWebRtcLiveStreamViewer = ({
               isCurrentWebRtcInstance(instanceToken, peer)
             ) {
               const candidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
+              remoteCandidateCount += 1;
+              console.log('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
+                sessionId,
+                streamId,
+                webrtcSessionId,
+                remoteCandidateCount,
+                candidate: summarizeWebRtcIceCandidate(candidate),
+                queued: !peer.currentRemoteDescription,
+              });
               if (!peer.currentRemoteDescription) {
                 pendingRemoteIceCandidates.push(candidate);
               } else {

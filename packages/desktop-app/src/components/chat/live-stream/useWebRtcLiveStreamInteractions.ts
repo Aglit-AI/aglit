@@ -432,21 +432,6 @@ export const useWebRtcLiveStreamInteractions = ({
         return 0;
       };
 
-      const viewportWidth = resolveDimension(
-        currentFrame.viewportWidth,
-        naturalWidth / devicePixelRatio
-      );
-      const viewportHeight = resolveDimension(
-        currentFrame.viewportHeight,
-        naturalHeight / devicePixelRatio
-      );
-      if (viewportWidth && viewportHeight) {
-        coords.viewport = {
-          x: Math.round(clampValue(captureX / devicePixelRatio, viewportWidth)),
-          y: Math.round(clampValue(captureY / devicePixelRatio, viewportHeight)),
-        };
-      }
-
       const surfaceWidth = resolveDimension(
         currentFrame.displayBounds?.width,
         currentFrame.viewportWidth ?? naturalWidth
@@ -455,10 +440,56 @@ export const useWebRtcLiveStreamInteractions = ({
         currentFrame.displayBounds?.height,
         currentFrame.viewportHeight ?? naturalHeight
       );
+      const encodedSurfaceWidth =
+        streamType === 'desktop' && surfaceWidth
+          ? surfaceWidth * devicePixelRatio
+          : naturalWidth;
+      const encodedSurfaceHeight =
+        streamType === 'desktop' && surfaceHeight
+          ? surfaceHeight * devicePixelRatio
+          : naturalHeight;
+      const encodedInsetX =
+        streamType === 'desktop' && naturalWidth > encodedSurfaceWidth
+          ? (naturalWidth - encodedSurfaceWidth) / 2
+          : 0;
+      const encodedInsetY =
+        streamType === 'desktop' && naturalHeight > encodedSurfaceHeight
+          ? (naturalHeight - encodedSurfaceHeight) / 2
+          : 0;
+      const activeCaptureX = Math.min(
+        Math.max(captureX - encodedInsetX, 0),
+        encodedSurfaceWidth || naturalWidth
+      );
+      const activeCaptureY = Math.min(
+        Math.max(captureY - encodedInsetY, 0),
+        encodedSurfaceHeight || naturalHeight
+      );
+
+      const viewportWidth = resolveDimension(
+        currentFrame.viewportWidth,
+        (encodedSurfaceWidth || naturalWidth) / devicePixelRatio
+      );
+      const viewportHeight = resolveDimension(
+        currentFrame.viewportHeight,
+        (encodedSurfaceHeight || naturalHeight) / devicePixelRatio
+      );
+      if (viewportWidth && viewportHeight) {
+        coords.viewport = {
+          x: Math.round(clampValue(activeCaptureX / devicePixelRatio, viewportWidth)),
+          y: Math.round(clampValue(activeCaptureY / devicePixelRatio, viewportHeight)),
+        };
+      }
+
       if (surfaceWidth && surfaceHeight) {
+        const coordinateSurfaceWidth = encodedSurfaceWidth || naturalWidth;
+        const coordinateSurfaceHeight = encodedSurfaceHeight || naturalHeight;
         const rounded = {
-          x: Math.round(clampValue((captureX / naturalWidth) * surfaceWidth, surfaceWidth)),
-          y: Math.round(clampValue((captureY / naturalHeight) * surfaceHeight, surfaceHeight)),
+          x: Math.round(
+            clampValue((activeCaptureX / coordinateSurfaceWidth) * surfaceWidth, surfaceWidth)
+          ),
+          y: Math.round(
+            clampValue((activeCaptureY / coordinateSurfaceHeight) * surfaceHeight, surfaceHeight)
+          ),
         };
 
         if (streamType === 'desktop') {
@@ -1365,10 +1396,28 @@ export const useWebRtcLiveStreamInteractions = ({
         void interaction.type({ text: event.key });
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        void interaction.type({ text: '\r' });
+        void interaction.key({
+          key: 'enter',
+          reason: 'User Enter key press',
+          modifiers: {
+            shift: event.shiftKey || undefined,
+            control: event.ctrlKey || undefined,
+            option: event.altKey || undefined,
+            command: event.metaKey || undefined,
+          },
+        });
       } else if (event.key === 'Tab') {
         event.preventDefault();
-        void interaction.type({ text: '\t' });
+        void interaction.key({
+          key: 'tab',
+          reason: 'User Tab key press',
+          modifiers: {
+            shift: event.shiftKey || undefined,
+            control: event.ctrlKey || undefined,
+            option: event.altKey || undefined,
+            command: event.metaKey || undefined,
+          },
+        });
       }
     },
     [interaction, isInteractive, platformModifierKeys]

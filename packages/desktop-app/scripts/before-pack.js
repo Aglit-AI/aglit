@@ -90,6 +90,24 @@ module.exports = async function beforePack(context) {
   startTimer('beforePack');
   log('🔧 Running beforePack hook...');
 
+  if (
+    context.electronPlatformName === 'linux' &&
+    process.platform !== 'linux' &&
+    process.env.AGLIT_ALLOW_CROSS_PLATFORM_LINUX_PACKAGE !== '1'
+  ) {
+    err('\n❌ PACKAGING ABORTED: Linux desktop packages must be built on Linux.');
+    err(
+      `Host platform is ${process.platform}, but electron-builder target is linux. ` +
+        'Cross-building from macOS/Windows can silently bundle host-native binaries ' +
+        '(for example Sharp, cloudflared, better-sqlite3, and Node runtime).'
+    );
+    err(
+      'Use a Linux build host/VM for release artifacts. Set ' +
+        'AGLIT_ALLOW_CROSS_PLATFORM_LINUX_PACKAGE=1 only for local experiments that will not be shipped.'
+    );
+    process.exit(1);
+  }
+
   // Ensure action tools are generated into dist/tools before packaging.
   // These are bundled into the app as extraResources and must exist for packaged custom tools.
   if (process.env.AGLIT_FAST_PACK === '1') {
@@ -316,6 +334,10 @@ module.exports = async function beforePack(context) {
   const requiredRuntimePackages = [
     { name: 'sharp', required: true },
     { name: '@img/colour', required: true },
+    { name: '@img/sharp-libvips-win32-x64', required: process.platform === 'win32' },
+    { name: 'better-sqlite3', required: process.platform === 'win32' },
+    { name: 'node-pty', required: process.platform === 'win32' },
+    { name: 'ws', required: process.platform === 'win32' },
     { name: '@google/gemini-cli', required: true },
     { name: '@google/gemini-cli-core', required: true },
     { name: '@ffmpeg-installer', required: true },
@@ -375,57 +397,62 @@ module.exports = async function beforePack(context) {
     process.exit(1);
   }
 
-  // Bundle Python virtual environments for the target platform
-  startTimer('bundle python venvs');
-  log('📦 Bundling Python virtual environments...');
   const platform = context.electronPlatformName; // darwin, win32, linux
-  try {
-    const { spawnSync } = require('child_process');
-    const bundleScript = path.join(__dirname, 'bundle-python-venvs.js');
-    const result = spawnSync('node', [bundleScript, '--platform', platform], {
-      stdio: 'inherit',
-      cwd: path.join(__dirname, '..'),
-    });
-    if (result.status !== 0) {
-      warn('⚠️  Python venv bundling failed, continuing without bundled venvs');
+  const shouldBundleRuntimePython = (process.env.AGLIT_BUNDLE_RUNTIME_PYTHON || '').trim() !== '0';
+  if (shouldBundleRuntimePython) {
+    // Bundle Python virtual environments for the target platform
+    startTimer('bundle python venvs');
+    log('📦 Bundling Python virtual environments...');
+    try {
+      const { spawnSync } = require('child_process');
+      const bundleScript = path.join(__dirname, 'bundle-python-venvs.js');
+      const result = spawnSync('node', [bundleScript, '--platform', platform], {
+        stdio: 'inherit',
+        cwd: path.join(__dirname, '..'),
+      });
+      if (result.status !== 0) {
+        warn('⚠️  Python venv bundling failed, continuing without bundled venvs');
+      }
+    } catch (error) {
+      warn(`⚠️  Python venv bundling error: ${error.message}`);
     }
-  } catch (error) {
-    warn(`⚠️  Python venv bundling error: ${error.message}`);
-  }
-  endTimer('bundle python venvs');
+    endTimer('bundle python venvs');
 
-  // Validate bundled venvs to avoid shipping broken Whisper/STT bundles
-  startTimer('validate python venv bundles');
-  try {
-    validateBundledVenvs({ platform });
-    endTimer('validate python venv bundles');
-  } catch (error) {
-    err('\n❌ PACKAGING ABORTED: Python venv validation failed');
-    err(error.message || error);
-    process.exit(1);
-  }
+    // Validate bundled venvs to avoid shipping broken Whisper/STT bundles
+    startTimer('validate python venv bundles');
+    try {
+      validateBundledVenvs({ platform });
+      endTimer('validate python venv bundles');
+    } catch (error) {
+      err('\n❌ PACKAGING ABORTED: Python venv validation failed');
+      err(error.message || error);
+      process.exit(1);
+    }
 
-  prunePythonVenvTemps(path.join(__dirname, '..', 'resources'));
+    prunePythonVenvTemps(path.join(__dirname, '..', 'resources'));
 
-  // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
-  startTimer('copy python standalone');
-  log('📦 Copying Python standalone runtime...');
-  const pythonStandaloneSrc = path.join(__dirname, '..', 'resources', 'python-standalone');
-  const pythonStandaloneDest = path.join(
-    __dirname,
-    '..',
-    'resources',
-    'python-standalone-packaged'
-  );
-  if (fs.existsSync(pythonStandaloneSrc)) {
-    // Copy with symlink preservation
-    copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
-    pruneWindowsPythonStandalone(pythonStandaloneDest);
-    log('  ✅ Copied python-standalone for packaging');
+    // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
+    startTimer('copy python standalone');
+    log('📦 Copying Python standalone runtime...');
+    const pythonStandaloneSrc = path.join(__dirname, '..', 'resources', 'python-standalone');
+    const pythonStandaloneDest = path.join(
+      __dirname,
+      '..',
+      'resources',
+      'python-standalone-packaged'
+    );
+    if (fs.existsSync(pythonStandaloneSrc)) {
+      // Copy with symlink preservation
+      copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
+      pruneWindowsPythonStandalone(pythonStandaloneDest);
+      log('  ✅ Copied python-standalone for packaging');
+    } else {
+      warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
+    }
+    endTimer('copy python standalone');
   } else {
-    warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
+    log('⚡ Runtime Python bundling disabled (AGLIT_BUNDLE_RUNTIME_PYTHON=0)');
   }
-  endTimer('copy python standalone');
 
   // Bundle Kokoro MLX models if available
   startTimer('bundle kokoro models');
@@ -740,6 +767,26 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
     );
   }
 
+  const linuxCodexPlatformBinaryByArch = {
+    arm64: path.join(
+      packageNodeModules,
+      '@openai',
+      'codex-linux-arm64',
+      'vendor',
+      'aarch64-unknown-linux-musl',
+      'codex',
+      'codex'
+    ),
+    x64: path.join(
+      packageNodeModules,
+      '@openai',
+      'codex-linux-x64',
+      'vendor',
+      'x86_64-unknown-linux-musl',
+      'codex',
+      'codex'
+    ),
+  };
   const codexPlatformBinaryByHost = {
     win32: path.join(
       packageNodeModules,
@@ -759,15 +806,7 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
       'codex',
       'codex'
     ),
-    linux: path.join(
-      packageNodeModules,
-      '@openai',
-      'codex-linux-x64',
-      'vendor',
-      'x86_64-unknown-linux-gnu',
-      'codex',
-      'codex'
-    ),
+    linux: linuxCodexPlatformBinaryByArch[process.arch],
   };
 
   const hostCodexBinary = codexPlatformBinaryByHost[process.platform];

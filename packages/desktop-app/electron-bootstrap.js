@@ -65,6 +65,32 @@ try {
   const Module = require('module');
   const originalNodeModulePaths = Module._nodeModulePaths;
   const originalResolveFilename = Module._resolveFilename;
+  const unpackedNodeModulesCandidates = [
+    path.join(
+      process.resourcesPath || '',
+      'app.asar.unpacked',
+      'dist-electron',
+      'runtime',
+      'node_modules'
+    ),
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'node_modules'),
+    path.join(__dirname, '..', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node_modules'),
+    path.join(__dirname, '..', 'app.asar.unpacked', 'node_modules'),
+  ];
+  const unpackedNodeModules = unpackedNodeModulesCandidates.find(candidate => fs.existsSync(candidate));
+  const packagedNodeModulesCandidates = [
+    path.join(process.resourcesPath || '', 'app.asar', 'node_modules'),
+    path.join(__dirname, 'node_modules'),
+  ];
+  const packagedNodeModules = packagedNodeModulesCandidates.find(candidate =>
+    fs.existsSync(candidate)
+  );
+  const existingNodePath = process.env.NODE_PATH || '';
+  const preferredNodePathEntries = [unpackedNodeModules, packagedNodeModules].filter(Boolean);
+  const appendPreferredNodeModulePaths = paths => [
+    ...new Set([...paths, ...preferredNodePathEntries]),
+  ];
+
   Module._nodeModulePaths = function bootstrapNodeModulePaths(from) {
     const paths = originalNodeModulePaths.call(this, from);
     if (!from || !from.includes('.asar.unpacked')) {
@@ -73,7 +99,7 @@ try {
 
     const packagedFrom = from.replace(/\.asar\.unpacked/g, '.asar');
     const packagedPaths = originalNodeModulePaths.call(this, packagedFrom);
-    return [...new Set([...paths, ...packagedPaths])];
+    return appendPreferredNodeModulePaths([...paths, ...packagedPaths]);
   };
 
   Module._resolveFilename = function bootstrapResolveFilename(request, parent, isMain, options) {
@@ -89,7 +115,9 @@ try {
       const resolvedParent = Object.create(parent);
       resolvedParent.filename = filename;
       resolvedParent.path = path.dirname(filename);
-      resolvedParent.paths = originalNodeModulePaths.call(Module, resolvedParent.path);
+      resolvedParent.paths = appendPreferredNodeModulePaths(
+        originalNodeModulePaths.call(Module, resolvedParent.path)
+      );
       return resolvedParent;
     };
 
@@ -155,28 +183,6 @@ try {
       throw error;
     }
   };
-  const unpackedNodeModulesCandidates = [
-    path.join(
-      process.resourcesPath || '',
-      'app.asar.unpacked',
-      'dist-electron',
-      'runtime',
-      'node_modules'
-    ),
-    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'node_modules'),
-    path.join(__dirname, '..', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node_modules'),
-    path.join(__dirname, '..', 'app.asar.unpacked', 'node_modules'),
-  ];
-  const unpackedNodeModules = unpackedNodeModulesCandidates.find(candidate => fs.existsSync(candidate));
-  const packagedNodeModulesCandidates = [
-    path.join(process.resourcesPath || '', 'app.asar', 'node_modules'),
-    path.join(__dirname, 'node_modules'),
-  ];
-  const packagedNodeModules = packagedNodeModulesCandidates.find(candidate =>
-    fs.existsSync(candidate)
-  );
-  const existingNodePath = process.env.NODE_PATH || '';
-  const preferredNodePathEntries = [unpackedNodeModules, packagedNodeModules].filter(Boolean);
   if (preferredNodePathEntries.length > 0) {
     process.env.NODE_PATH = [...preferredNodePathEntries, existingNodePath]
       .filter(Boolean)

@@ -89,6 +89,7 @@ describe('CodexAdapter prepareSession', () => {
     const sanitized = adapter.sanitizeArgs(['--aglit-disable-tools'], 'hello');
 
     expect(sanitized.cliArgs).toContain('features.unified_exec=false');
+    expect(sanitized.cliArgs).toContain('features.computer_use=false');
     expect(sanitized.cliArgs).toContain('web_search="disabled"');
     expect(sanitized.cliArgs).toContain('tools_view_image=false');
     expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
@@ -131,6 +132,16 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('service_tier="fast"');
   });
 
+  it('keeps Codex native computer use off unless explicitly enabled', () => {
+    const adapter = new CodexAdapter();
+
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.computer_use=false');
+
+    const overridden = adapter.sanitizeArgs(['-c', 'features.computer_use=true'], 'hello');
+    expect(overridden.cliArgs.filter(arg => arg === 'features.computer_use=true')).toHaveLength(1);
+    expect(overridden.cliArgs).not.toContain('features.computer_use=false');
+  });
+
   it('includes p1_file guardrails only when p1_file is available', () => {
     const adapter = new CodexAdapter();
 
@@ -150,6 +161,24 @@ describe('CodexAdapter prepareSession', () => {
     expect(withoutFileTool).not.toContain('FILE READS:');
     expect(withoutFileTool).not.toContain('`p1_file` action="view"');
     expect(withoutFileTool).toContain('`view_image` tool');
+    expect(withoutFileTool).not.toContain('CODEX COMPUTER USE:');
+  });
+
+  it('includes Codex CUA fallback guidance only when p1_desktop is available', () => {
+    const adapter = new CodexAdapter();
+
+    const withDesktopTool = adapter.getProviderToolGuardrail({
+      agentConfig: { toolIds: ['p1_desktop'] } as any,
+    });
+    expect(withDesktopTool).toContain('CODEX COMPUTER USE:');
+    expect(withDesktopTool).toContain('native Computer Use (CUA)');
+    expect(withDesktopTool).toContain('If `p1_desktop` fails');
+
+    const disabled = adapter.getProviderToolGuardrail({
+      agentConfig: { toolIds: ['p1_desktop'] } as any,
+      disableTools: true,
+    });
+    expect(disabled).not.toContain('CODEX COMPUTER USE:');
   });
 
   it('omits desktop approvals from config when auto-approve env is enabled', () => {
@@ -241,12 +270,30 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('web_search = "disabled"');
     expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
+    expect(config).toContain('computer_use = false');
     expect(config).toContain('shell_tool = false');
     expect(config).toContain('unified_exec = true');
     expect(config).toContain('experimental_use_exec_command_tool = false');
     expect(config).toContain('[tools]');
     expect(config).toContain('[exec_command]');
     expect(config).toContain('[shell]');
+  });
+
+  it('enables Codex computer_use in generated config when p1_desktop is enabled', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_CODEX_COMPUTER_USE_ENABLED: '1',
+      },
+    });
+
+    expect(config).toContain('computer_use = true');
+    expect(config).toContain('AGLIT_CODEX_COMPUTER_USE_ENABLED = "1"');
   });
 
   it('emits exactly one deterministic Aglit MCP server in generated config', () => {

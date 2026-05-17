@@ -46,6 +46,7 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
 ]);
 
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
+const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const MODELS_PROXY_HOSTNAME = 'models.aglit.ai';
 const DEFAULT_MODELS_PROXY_TUNNEL_URL = 'https://even-cell-arthritis-seats.trycloudflare.com';
@@ -98,6 +99,17 @@ const normalizeSubdomainHash = (value: string | null | undefined): string | null
     return null;
   }
   return normalized;
+};
+
+const resolveDeterministicDeviceApiId = (
+  subdomainHash: string | null | undefined
+): string | null => {
+  const normalized = normalizeSubdomainHash(subdomainHash);
+  if (!normalized || !normalized.endsWith(DEVICE_API_SUBDOMAIN_SUFFIX)) {
+    return null;
+  }
+  const deviceId = normalized.slice(0, -DEVICE_API_SUBDOMAIN_SUFFIX.length);
+  return normalizeSubdomainHash(deviceId);
 };
 
 const getSetCookieHeaders = (headers: Headers): string[] => {
@@ -488,18 +500,13 @@ const forwardVanityRequestToPublicApi = async (params: {
   const workspaceSegmentIndex = pathnameSegments.indexOf('workspaces');
   const pathWorkspaceId =
     workspaceSegmentIndex >= 0 ? pathnameSegments[workspaceSegmentIndex + 1]?.trim() || '' : '';
-  if (
-    pathWorkspaceId &&
-    params.routingEntry.workspaceId &&
-    pathWorkspaceId !== params.routingEntry.workspaceId
-  ) {
-    const redirectUrl = new URL(params.url.toString());
-    pathnameSegments[workspaceSegmentIndex + 1] = encodeURIComponent(
-      params.routingEntry.workspaceId
-    );
-    redirectUrl.pathname = pathnameSegments.join('/');
-    return Response.redirect(redirectUrl.toString(), 302);
-  }
+  const resolvedWorkspaceId = pathWorkspaceId || params.routingEntry.workspaceId;
+  const shouldExposeVanitySubdomain =
+    !pathWorkspaceId || pathWorkspaceId === params.routingEntry.workspaceId;
+  const resolvedHeaders = {
+    ...(shouldExposeVanitySubdomain ? { 'x-aglit-vanity-subdomain': params.vanitySubdomain } : {}),
+    'x-aglit-resolved-workspace-id': resolvedWorkspaceId,
+  };
   const forwardedPathname =
     params.url.pathname === '/'
       ? '/remote-access'
@@ -511,10 +518,7 @@ const forwardVanityRequestToPublicApi = async (params: {
     workerUrl.search = params.url.pathname === '/' ? '?mode=chat' : params.url.search;
     return params.env.PUBLIC_API.fetch(
       buildProxyRequest(workerUrl, params.request, params.originalHost, {
-        headers: {
-          'x-aglit-vanity-subdomain': params.vanitySubdomain,
-          'x-aglit-resolved-workspace-id': params.routingEntry.workspaceId,
-        },
+        headers: resolvedHeaders,
       }) as never
     ) as unknown as Promise<Response>;
   }
@@ -524,10 +528,7 @@ const forwardVanityRequestToPublicApi = async (params: {
   proxyUrl.search = params.url.pathname === '/' ? '?mode=chat' : params.url.search;
   return fetch(
     buildProxyRequest(proxyUrl, params.request, params.originalHost, {
-      headers: {
-        'x-aglit-vanity-subdomain': params.vanitySubdomain,
-        'x-aglit-resolved-workspace-id': params.routingEntry.workspaceId,
-      },
+      headers: resolvedHeaders,
     })
   );
 };
@@ -714,6 +715,17 @@ app.all('*', async c => {
 
     const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
     return fetch(proxiedRequest);
+  }
+
+  const deterministicDeviceApiId = resolveDeterministicDeviceApiId(subdomainHash);
+  if (deterministicDeviceApiId) {
+    logEvent(c, 'DEVICE_API_HOST_BYPASS', {
+      hostname,
+      subdomainHash,
+      deviceId: deterministicDeviceApiId,
+      responseTime: Date.now() - startTime,
+    });
+    return fetch(c.req.raw);
   }
 
   // Look up subdomain registration

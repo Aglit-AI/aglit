@@ -108,6 +108,10 @@ export const mobileAppStyles = StyleSheet.create({
     tintColor: undefined,
     borderRadius: 4,
   },
+  topBarAglitSelectorLogoIcon: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topBarAglitSelectorText: {
     minWidth: 0,
     flexShrink: 1,
@@ -292,11 +296,11 @@ export const mobileAppStyles = StyleSheet.create({
     letterSpacing: 1.6,
   },
   heroTitle: {
-    fontSize: 28,
+    fontSize: 26,
     color: '#f8fafc',
     fontWeight: '800',
     textAlign: 'center',
-    lineHeight: 34,
+    lineHeight: 31,
   },
   heroTitleAccent: {
     color: '#38bdf8',
@@ -1102,6 +1106,27 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatLandingAgentSwitchButtonDisabled: {
     opacity: 0,
+  },
+  chatLandingHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 24,
+  },
+  chatLandingHintButton: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(14,165,233,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(125,211,252,0.24)',
+  },
+  chatLandingHintWarningButton: {
+    backgroundColor: 'rgba(245,158,11,0.12)',
+    borderColor: 'rgba(251,191,36,0.24)',
   },
   chatLandingSubtitle: {
     color: '#94a3b8',
@@ -3175,15 +3200,37 @@ export const mobileAppStyles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  devicePickerPlatformIcon: {
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   devicePickerItemTitle: {
     color: '#f8fafc',
     fontSize: 14,
     fontWeight: '600',
   },
+  devicePickerItemMeta: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    marginTop: 2,
+  },
   devicePickerItemSubtitle: {
     color: '#94a3b8',
     fontSize: 12,
     marginTop: 2,
+  },
+  deviceUnavailableIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(251, 191, 36, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.24)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
   },
   devicePickerEmpty: {
     alignItems: 'center',
@@ -3391,6 +3438,10 @@ export const mobileAppStyles = StyleSheet.create({
     maxHeight: 600,
     overflow: 'hidden',
   },
+  emailAuthContainer: {
+    height: undefined,
+    maxHeight: '72%',
+  },
   anywhereAccessHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3445,6 +3496,15 @@ export const mobileAppStyles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 20,
     paddingBottom: 12,
+    gap: 14,
+  },
+  emailAuthScrollView: {
+    flexGrow: 0,
+  },
+  emailAuthContent: {
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 18,
     gap: 14,
   },
   twoFactorInstructions: {

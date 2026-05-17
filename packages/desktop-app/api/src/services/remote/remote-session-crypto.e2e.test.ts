@@ -1,15 +1,15 @@
 /**
- * End-to-end tests for session cryptography and local tunnel functionality.
+ * End-to-end tests for session cryptography and named tunnel functionality.
  *
  * Tests:
- * 1. Local tunnel URL generation (random port per agent)
+ * 1. Named tunnel URL generation
  * 2. Public chat symmetric crypto (HMAC + HKDF)
  * 3. User chat asymmetric crypto (Ed25519 + ECDH)
  *
  * Run with: npx tsx api/src/services/remote/remote-session-crypto.e2e.test.ts
  *
  * Prerequisites:
- * - Desktop app running locally with AGLIT_TUNNEL_PROVIDER=local
+ * - Desktop app running locally with named Cloudflare tunnel credentials configured
  * - Uses system tools to create API key and publish public chat automatically
  */
 
@@ -38,7 +38,7 @@ const CONFIG = {
   // Local server - main API server (from harness/env)
   baseUrl: process.env.TEST_BASE_URL || harness.baseUrl,
 
-  // Remote access server (for local tunnel testing)
+  // Remote access server (for direct path fallback testing)
   remoteAccessServerUrl:
     process.env.TEST_REMOTE_ACCESS_SERVER_URL ||
     `http://localhost:${process.env.REMOTE_ACCESS_SERVER_PORT || '49118'}`,
@@ -56,8 +56,8 @@ const CONFIG = {
     email: process.env.TEST_USER_EMAIL || 'test@example.com',
   },
 
-  // Use local tunnel mode (path-based routing instead of subdomain)
-  useLocalTunnel: process.env.AGLIT_TUNNEL_PROVIDER === 'local' || !process.env.TEST_REMOTE_URL,
+  // Publish a local agent through the named tunnel path when TEST_REMOTE_URL is not provided.
+  usePublishedTunnelSetup: !process.env.TEST_REMOTE_URL,
 };
 
 // ============================================================================
@@ -417,7 +417,6 @@ async function testPublicChatCrypto(): Promise<void> {
 
   // Determine the base URL for public chat endpoints
   // - Remote: https://subdomain.aglit.app/api/chats/auth
-  // - Local tunnel: http://localhost:49118/remote-access/public/api/chats/auth
   // - Local main server: http://localhost:49117/remote-access/public/:agentId/api/chats/auth
   const agentId = CONFIG.publicChat.agentId;
   const apiKey = CONFIG.publicChat.apiKey;
@@ -429,10 +428,6 @@ async function testPublicChatCrypto(): Promise<void> {
     // Testing against remote subdomain
     baseUrl = CONFIG.publicChat.remoteUrl;
     apiPath = '/api';
-  } else if (CONFIG.useLocalTunnel) {
-    // Testing against local remote access server with path-based routing
-    baseUrl = CONFIG.remoteAccessServerUrl;
-    apiPath = `/remote-access/public/${agentId}/api`;
   } else {
     // Testing against main server
     baseUrl = CONFIG.baseUrl;
@@ -883,11 +878,11 @@ async function testUserChatCrypto(): Promise<void> {
 }
 
 // ============================================================================
-// Local Tunnel Tests
+// Named Tunnel Tests
 // ============================================================================
 
-async function testLocalTunnelSetup(): Promise<{ apiKey: string; publicChatUrl: string }> {
-  console.log('\n🔧 LOCAL TUNNEL SETUP\n');
+async function testNamedTunnelSetup(): Promise<{ apiKey: string; publicChatUrl: string }> {
+  console.log('\n🔧 NAMED TUNNEL SETUP\n');
 
   const agentId = CONFIG.publicChat.agentId;
   let apiKey = process.env.TEST_API_KEY || '';
@@ -913,17 +908,11 @@ async function testLocalTunnelSetup(): Promise<{ apiKey: string; publicChatUrl: 
     assertTruthy(publicChatUrl, 'Public chat URL should be returned');
     console.log(`     Public chat URL: ${publicChatUrl}`);
 
-    // Verify URL format for local tunnel
-    if (CONFIG.useLocalTunnel) {
-      const urlMatch = publicChatUrl.match(/http:\/\/localhost:(\d+)/);
-      assertTruthy(urlMatch, 'Local tunnel URL should match localhost:port pattern');
-      const port = parseInt(urlMatch![1], 10);
-      assertTruthy(
-        port >= 49200 && port < 50000,
-        `Port ${port} should be in expected range (49200-50000)`
-      );
-      console.log(`     ✓ Local tunnel port: ${port}`);
-    }
+    const parsedPublicChatUrl = new URL(publicChatUrl);
+    assertTruthy(
+      parsedPublicChatUrl.protocol === 'https:',
+      'Published chat URL should use the named HTTPS tunnel route'
+    );
   });
 
   // Test 3: Verify remote access status
@@ -950,8 +939,8 @@ async function testLocalTunnelSetup(): Promise<{ apiKey: string; publicChatUrl: 
   return { apiKey, publicChatUrl };
 }
 
-async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Promise<void> {
-  console.log('\n🔐 LOCAL TUNNEL CRYPTO TESTS\n');
+async function testNamedTunnelCrypto(apiKey: string, publicChatUrl: string): Promise<void> {
+  console.log('\n🔐 NAMED TUNNEL CRYPTO TESTS\n');
 
   // Extract base URL (remove /chats suffix if present)
   const baseUrl = publicChatUrl.replace(/\/chats$/, '');
@@ -965,8 +954,8 @@ async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Pro
   let crypto: SymmetricCryptoClient | null = null;
   let cookies: string = '';
 
-  // Test 1: Create session with crypto enabled via local tunnel
-  await test('Create session via local tunnel with crypto', async () => {
+  // Test 1: Create session with crypto enabled via named tunnel
+  await test('Create session via named tunnel with crypto', async () => {
     const url = `${baseUrl}${apiPath}/auth`;
 
     const response = await fetch(url, {
@@ -998,8 +987,8 @@ async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Pro
     assertEqual(data.keyHint, crypto.keyHint, 'Key hint should match');
   });
 
-  // Test 2: Signed request via local tunnel
-  await test('Signed request via local tunnel', async () => {
+  // Test 2: Signed request via named tunnel
+  await test('Signed request via named tunnel', async () => {
     if (!sessionId || !cookies || !crypto) {
       throw new Error('No session from previous test');
     }
@@ -1026,8 +1015,8 @@ async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Pro
     }
   });
 
-  // Test 3: Unsigned request should fail via local tunnel
-  await test('Unsigned request rejected via local tunnel', async () => {
+  // Test 3: Unsigned request should fail via named tunnel
+  await test('Unsigned request rejected via named tunnel', async () => {
     if (!sessionId || !cookies) {
       throw new Error('No session from previous test');
     }
@@ -1064,21 +1053,22 @@ async function main(): Promise<void> {
   console.log('🔒 Session Crypto E2E Tests\n');
   console.log(`Base URL: ${CONFIG.baseUrl}`);
   console.log(`Agent ID: ${CONFIG.publicChat.agentId}`);
-  console.log(`Local Tunnel Mode: ${CONFIG.useLocalTunnel}`);
+  console.log(`Published Tunnel Setup: ${CONFIG.usePublishedTunnelSetup}`);
   console.log(`Remote URL: ${CONFIG.publicChat.remoteUrl || '(not set)'}`);
   console.log('');
 
   let setupResult: { apiKey: string; publicChatUrl: string } | null = null;
 
-  // Run local tunnel setup and tests if in local tunnel mode
-  if (CONFIG.useLocalTunnel) {
+  // Publish through the named tunnel path when no fixed remote URL is provided.
+  if (CONFIG.usePublishedTunnelSetup) {
     try {
-      setupResult = await testLocalTunnelSetup();
+      setupResult = await testNamedTunnelSetup();
+      CONFIG.publicChat.remoteUrl = setupResult.publicChatUrl;
 
-      // Run crypto tests against the local tunnel
-      await testLocalTunnelCrypto(setupResult.apiKey, setupResult.publicChatUrl);
+      // Run crypto tests against the named tunnel
+      await testNamedTunnelCrypto(setupResult.apiKey, setupResult.publicChatUrl);
     } catch (error) {
-      console.error('Local tunnel tests failed:', error);
+      console.error('Named tunnel tests failed:', error);
     }
   }
 

@@ -35,6 +35,22 @@ const NATIVE_HOST_PORT_RANGE = {
   smokeCanary: { start: 49315, end: 49319 },
 } as const;
 const LEGACY_NATIVE_HOST_PORT_RANGE = { start: 49300, end: 49310 } as const;
+const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+] as const;
+const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
+
+const isUsableExecutable = (candidatePath: string): boolean => {
+  try {
+    const stats = fs.statSync(candidatePath);
+    return stats.isFile() && (stats.mode & 0o111) !== 0;
+  } catch {
+    return false;
+  }
+};
 
 type NativeHostPortRange = { start: number; end: number };
 type NativeHostPortRangeKey = keyof typeof NATIVE_HOST_PORT_RANGE;
@@ -200,11 +216,19 @@ export class ChromeExtensionService {
             'chrome-native-host',
             `${preferredHostName}.json`
           )
-        : path.join(
-            process.env.HOME || '',
-            'Library/Application Support/Google/Chrome/NativeMessagingHosts',
-            `${preferredHostName}.json`
-          );
+        : process.platform === 'darwin'
+          ? path.join(
+              process.env.HOME || '',
+              'Library/Application Support/Google/Chrome/NativeMessagingHosts',
+              `${preferredHostName}.json`
+            )
+          : path.join(
+              process.env.HOME || '',
+              '.config',
+              'chromium',
+              'NativeMessagingHosts',
+              `${preferredHostName}.json`
+            );
     const manifestExists = fs.existsSync(manifestPath);
     return { portFilePath, portFileExists, portFilePort, manifestPath, manifestExists };
   }
@@ -2175,20 +2199,44 @@ export class ChromeExtensionService {
 
       let hostExecutablePath = hostScriptPath;
 
-      if (platform === 'darwin') {
+      if (platform === 'darwin' || platform === 'linux') {
         // Use a wrapper script so Chrome doesn't rely on PATH to find Node.
         const hostDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
           ensureDirectory: true,
         });
-        const nodePath = PathManager.getNodeExecutablePath();
+        let nodePath = PathManager.getNodeExecutablePath();
+        let effectiveHostScriptPath = hostScriptPath;
+        let userDataPath = PathManager.getUserDataPath();
+
+        if (platform === 'linux') {
+          const snapNativeHost = this.prepareLinuxChromiumSnapNativeHost(hostScriptPath, nodePath);
+          if (snapNativeHost) {
+            nodePath = snapNativeHost.nodePath;
+            effectiveHostScriptPath = snapNativeHost.hostScriptPath;
+            userDataPath = snapNativeHost.userDataPath;
+          }
+        }
+
         const wrapperPath = path.join(hostDir, 'chrome-native-host.sh');
-        const userDataPath = PathManager.getUserDataPath();
         const contents =
           `#!/bin/bash\n` +
+          `set -euo pipefail\n` +
+          `export AGLIT_ENV=\"production\"\n` +
+          `export NODE_ENV=\"production\"\n` +
           `export AGLIT_USER_DATA_PATH=\"${userDataPath}\"\n` +
-          `\"${nodePath}\" \"${hostScriptPath}\"\n`;
+          `exec \"${nodePath}\" \"${effectiveHostScriptPath}\"\n`;
         fs.writeFileSync(wrapperPath, contents, { mode: 0o755 });
         hostExecutablePath = wrapperPath;
+
+        if (platform === 'linux' && this.isChromiumSnapInstalled()) {
+          const snapWrapperPath = path.join(
+            LINUX_CHROMIUM_SNAP_COMMON_ROOT,
+            'aglit-native-host',
+            'chrome-native-host.sh'
+          );
+          fs.writeFileSync(snapWrapperPath, contents, { mode: 0o755 });
+          hostExecutablePath = snapWrapperPath;
+        }
       } else if (platform === 'win32') {
         const hostDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
           ensureDirectory: true,
@@ -2246,6 +2294,19 @@ export class ChromeExtensionService {
         });
         for (const hostName of hostNames) {
           manifestPathMap.set(hostName, [path.join(manifestDir, `${hostName}.json`)]);
+        }
+      } else if (platform === 'linux') {
+        const configRoot = path.join(os.homedir(), '.config');
+        const roots = this.getChromeProfileRoots();
+        const uniqueRoots =
+          roots.length > 0
+            ? roots
+            : [path.join(configRoot, 'google-chrome'), path.join(configRoot, 'chromium')];
+        for (const hostName of hostNames) {
+          manifestPathMap.set(
+            hostName,
+            uniqueRoots.map(root => path.join(root, 'NativeMessagingHosts', `${hostName}.json`))
+          );
         }
       } else {
         return {
@@ -3236,8 +3297,53 @@ export class ChromeExtensionService {
       path.join(base, 'google-chrome-beta'),
       path.join(base, 'google-chrome-unstable'),
       path.join(base, 'chromium'),
+      path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, 'chromium'),
+      path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, '.config', 'chromium'),
     ];
     return candidates.filter(candidate => fs.existsSync(candidate));
+  }
+
+  private isChromiumSnapInstalled(): boolean {
+    return fs.existsSync(LINUX_CHROMIUM_SNAP_COMMON_ROOT);
+  }
+
+  private prepareLinuxChromiumSnapNativeHost(
+    hostScriptPath: string,
+    nodePath: string
+  ): { hostScriptPath: string; nodePath: string; userDataPath: string } | null {
+    if (process.platform !== 'linux' || !this.isChromiumSnapInstalled()) {
+      return null;
+    }
+
+    try {
+      const hostDir = path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, 'aglit-native-host');
+      fs.mkdirSync(hostDir, { recursive: true });
+
+      const copiedHostScriptPath = path.join(hostDir, 'chrome-native-host.js');
+      fs.copyFileSync(hostScriptPath, copiedHostScriptPath);
+
+      const sourceNodeDir = path.dirname(nodePath);
+      const targetNodeDir = path.join(hostDir, 'node-runtime');
+      const targetNodePath = path.join(targetNodeDir, path.basename(nodePath));
+      if (!isUsableExecutable(targetNodePath)) {
+        fs.rmSync(targetNodeDir, { recursive: true, force: true });
+        fs.cpSync(sourceNodeDir, targetNodeDir, { recursive: true });
+      }
+
+      const userDataPath = path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, 'Aglit AI');
+      fs.mkdirSync(path.join(userDataPath, 'logs'), { recursive: true });
+      return {
+        hostScriptPath: copiedHostScriptPath,
+        nodePath: targetNodePath,
+        userDataPath,
+      };
+    } catch (error) {
+      console.warn(
+        '⚠️ [ChromeExtensionService] Failed to prepare snap-compatible Linux native host:',
+        error
+      );
+      return null;
+    }
   }
 
   private getChromeProfiles(): Array<{ root: string; profile: string; path: string }> {
@@ -3442,7 +3548,7 @@ export class ChromeExtensionService {
       ].filter(Boolean) as string[];
       return paths.some(p => fs.existsSync(p));
     }
-    return false;
+    return LINUX_CHROME_EXECUTABLE_CANDIDATES.some(candidate => fs.existsSync(candidate));
   }
 
   /**

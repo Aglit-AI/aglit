@@ -17,9 +17,28 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 const { PUBLIC_CHAT_EMAIL_SESSION_TTL_MS, PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } =
   require('./remote-access-service') as typeof import('./remote-access-service');
 
+const previousRemoteAccessSkipAutoInit = process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT;
+
+beforeEach(() => {
+  process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT = '1';
+});
+
+afterEach(() => {
+  if (previousRemoteAccessSkipAutoInit === undefined) {
+    delete process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT;
+  } else {
+    process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT = previousRemoteAccessSkipAutoInit;
+  }
+});
+
 // Simple mock for StorageManager
 const createMockStorageManager = (tempDir: string) => {
   const databases = new Map<string, Record<string, unknown>>();
+  databases.set('systemSettings', {
+    settings: {
+      enableAnywhereAccess: true,
+    },
+  });
 
   return {
     userDataPath: tempDir,
@@ -108,7 +127,7 @@ class HeartbeatTestUtils {
       }
 
       // Create new mock tunnel URL
-      const tunnelUrl = `https://mock-tunnel-${tunnelCounter++}.trycloudflare.com`;
+      const tunnelUrl = `https://mock-tunnel-${tunnelCounter++}-api.aglit.ai`;
       mockTunnelUrls.set(agentId, tunnelUrl);
 
       // Simulate tunnel entry creation
@@ -204,7 +223,7 @@ describe('checkTunnelReachability', () => {
     } as any);
 
     const result = await (remoteAccessService as any).checkTunnelReachability(
-      'https://mock-tunnel.trycloudflare.com'
+      'https://mock-tunnel-api.aglit.ai'
     );
 
     expect(result).toBe(true);
@@ -223,7 +242,7 @@ describe('checkTunnelReachability', () => {
     } as any);
 
     const result = await (remoteAccessService as any).checkTunnelReachability(
-      'https://mock-tunnel.trycloudflare.com'
+      'https://mock-tunnel-api.aglit.ai'
     );
 
     expect(result).toBe(true);
@@ -247,7 +266,7 @@ describe('getUserRemoteAccessSetting', () => {
     storageManager.cleanup();
   });
 
-  test('allows default-user anywhere access when system flag is false', async () => {
+  test('keeps default-user blocked when system flag is false', async () => {
     await storageManager.put('users', 'default-user', {
       id: 'default-user',
       enableAnywhereAccess: true,
@@ -257,7 +276,7 @@ describe('getUserRemoteAccessSetting', () => {
     });
 
     await expect(remoteAccessService.getUserRemoteAccessSetting('default-user')).resolves.toBe(
-      true
+      false
     );
   });
 
@@ -271,6 +290,24 @@ describe('getUserRemoteAccessSetting', () => {
     });
 
     await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(false);
+  });
+
+  test('allows managed devices when system anywhere access is enabled', async () => {
+    const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
+    try {
+      process.env.AGLIT_MANAGED_DEVICE = '1';
+      (remoteAccessService as any).resolveSystemSettingsService = jest.fn().mockResolvedValue({
+        isAnywhereAccessEnabled: jest.fn().mockResolvedValue(true),
+      });
+
+      await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(true);
+    } finally {
+      if (originalManagedDevice === undefined) {
+        delete process.env.AGLIT_MANAGED_DEVICE;
+      } else {
+        process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
+      }
+    }
   });
 });
 
@@ -390,7 +427,7 @@ describe('extractTunnelUrlFromOutput', () => {
     storageManager.cleanup();
   });
 
-  test('ignores api.trycloudflare.com and selects the actual quick tunnel hostname', () => {
+  test('does not accept legacy trycloudflare quick tunnel output for managed Cloudflare tunnels', () => {
     const provider = {
       id: 'trycloudflare',
       urlPatterns: [
@@ -398,6 +435,7 @@ describe('extractTunnelUrlFromOutput', () => {
         /([a-z0-9-]+\.trycloudflare\.com)/i,
       ],
       normalizeUrl: (rawUrl: string) => rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+      isManagedHostname: (hostname: string) => hostname === '17c125cde5b5f413-api.aglit.ai',
     } as any;
 
     const output = [
@@ -408,22 +446,23 @@ describe('extractTunnelUrlFromOutput', () => {
     ].join('\n');
 
     const result = (remoteAccessService as any).extractTunnelUrlFromOutput(output, provider);
-    expect(result).toBe('pepper-river-123.trycloudflare.com');
+    expect(result).toBeNull();
   });
 
-  test('returns null when only reserved trycloudflare host is present', () => {
+  test('accepts only the configured managed tunnel hostname when a provider emits a URL', () => {
     const provider = {
       id: 'trycloudflare',
       urlPatterns: [
-        /https?:\/\/([a-z0-9-]+\.trycloudflare\.com)/i,
-        /([a-z0-9-]+\.trycloudflare\.com)/i,
+        /https?:\/\/([a-z0-9-]+-api\.aglit\.ai)/i,
+        /([a-z0-9-]+-api\.aglit\.ai)/i,
       ],
       normalizeUrl: (rawUrl: string) => rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+      isManagedHostname: (hostname: string) => hostname === '17c125cde5b5f413-api.aglit.ai',
     } as any;
 
-    const output = 'INF Requesting new quick Tunnel on https://api.trycloudflare.com';
+    const output = 'INF Connector registered for https://17c125cde5b5f413-api.aglit.ai';
     const result = (remoteAccessService as any).extractTunnelUrlFromOutput(output, provider);
-    expect(result).toBeNull();
+    expect(result).toBe('17c125cde5b5f413-api.aglit.ai');
   });
 });
 
@@ -456,7 +495,7 @@ describe('Worker mode gating', () => {
       .mockResolvedValue(undefined);
     const ensureAgentSpy = jest
       .spyOn(remoteAccessServiceAny, 'ensureAgentTunnelInitialized')
-      .mockResolvedValue('https://should-not-run.trycloudflare.com');
+      .mockResolvedValue('https://should-not-run-api.aglit.ai');
 
     await remoteAccessService.setWorkerModeEnabled(false);
 
@@ -478,7 +517,7 @@ describe('Worker mode gating', () => {
       .mockResolvedValue(undefined);
     const ensureAgentSpy = jest
       .spyOn(remoteAccessServiceAny, 'ensureAgentTunnelInitialized')
-      .mockResolvedValue('https://reconcile.trycloudflare.com');
+      .mockResolvedValue('https://reconcile-api.aglit.ai');
     const startHeartbeatsSpy = jest
       .spyOn(remoteAccessServiceAny, 'startEnabledAgentHeartbeats')
       .mockResolvedValue(undefined);
@@ -522,7 +561,7 @@ describe('User remote access tunnel restoration', () => {
 
   test('reuses persisted tunnel when it remains reachable', async () => {
     const userId = 'test-user';
-    const tunnelUrl = 'https://persisted.trycloudflare.com';
+    const tunnelUrl = 'https://persisted-api.aglit.ai';
     const savedAt = new Date().toISOString();
     await (remoteAccessService as any).saveUserTunnelState(userId, {
       tunnelUrl,
@@ -559,7 +598,7 @@ describe('User remote access tunnel restoration', () => {
 
   test('clears stale tunnel state and provisions a new tunnel when unreachable', async () => {
     const userId = 'test-user';
-    const staleUrl = 'https://stale.trycloudflare.com';
+    const staleUrl = 'https://stale-api.aglit.ai';
     const savedAt = new Date(Date.now() - 60_000).toISOString();
     await (remoteAccessService as any).saveUserTunnelState(userId, {
       tunnelUrl: staleUrl,
@@ -584,7 +623,7 @@ describe('User remote access tunnel restoration', () => {
       targetType: 'user' as const,
       agentId: undefined,
       userId,
-      url: 'https://fresh.trycloudflare.com',
+      url: 'https://fresh-api.aglit.ai',
       localPort: 49118,
       startedAt: new Date().toISOString(),
       lastHeartbeat: new Date().toISOString(),
@@ -624,7 +663,7 @@ describe('User remote access tunnel restoration', () => {
 
   test('marks restored tunnel for immediate verification when gateway is still initializing', async () => {
     const userId = 'test-user';
-    const tunnelUrl = 'https://persisted.trycloudflare.com';
+    const tunnelUrl = 'https://persisted-api.aglit.ai';
     const savedAt = new Date().toISOString();
     (remoteAccessService as any).remoteGatewayReady = false;
 
@@ -649,8 +688,8 @@ describe('User remote access tunnel restoration', () => {
 
   test('replaces restored stale tunnel immediately on first post-ready health check', async () => {
     const userId = 'test-user';
-    const staleUrl = 'https://stale.trycloudflare.com';
-    const freshUrl = 'https://fresh.trycloudflare.com';
+    const staleUrl = 'https://stale-api.aglit.ai';
+    const freshUrl = 'https://fresh-api.aglit.ai';
     const savedAt = new Date(Date.now() - 60_000).toISOString();
 
     (remoteAccessService as any).remoteGatewayReady = true;
@@ -720,4 +759,5 @@ describe('User remote access tunnel restoration', () => {
     const storedState = await storageManager.get('remote-access/user-tunnels', userId);
     expect(storedState?.tunnelUrl).toBe(freshUrl);
   });
+
 });

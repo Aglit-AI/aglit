@@ -222,7 +222,6 @@ export type PublicApiDeviceListResponse = {
 export type PublicApiRemoteDeviceRegistrationInput = {
   deviceId: string;
   deviceName: string;
-  tunnelUrl: string;
   enabled?: boolean;
   agentEmailBoxes?: unknown;
   appVersion?: string;
@@ -634,7 +633,6 @@ const routeSpecOverrides: RouteSpecOverrides = {
             appVersion: typedInput.appVersion,
             platform: typedInput.platform,
             specs: typedInput.specs,
-            tunnelUrl: typedInput.tunnelUrl,
             enabled: typedInput.enabled,
           }
         : undefined;

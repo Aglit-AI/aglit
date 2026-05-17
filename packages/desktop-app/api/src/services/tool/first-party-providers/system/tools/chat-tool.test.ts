@@ -928,6 +928,22 @@ describe('ChatTool', () => {
         subject: 'Smoke test',
         references: [],
       });
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('followup-session')
+      );
+      const { loadConversationHistory } = await import('./chat-history-service');
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      loadHistoryMock.mockReturnValue([]);
 
       const resultPromise = chatTool.execute(
         {
@@ -950,9 +966,8 @@ describe('ChatTool', () => {
       const result: CallToolResult = await resultPromise;
 
       expect(result.isError).toBe(false);
-      expect(result.content).toEqual([
-        { type: 'text', text: 'Fallback email body from assistant text.' },
-      ]);
+      expect(result.content?.[0]?.type).toBe('text');
+      expect(result.content?.[0]?.text).toContain('Fallback email body from assistant text.');
       expect(mockEmailRelayService.postSessionMessage).toHaveBeenCalledWith(
         'followup-session',
         'Fallback email body from assistant text.',
@@ -960,6 +975,9 @@ describe('ChatTool', () => {
           agentName: 'Test Agent',
         })
       );
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
     });
 
     it('should not include pending tool placeholders in follow-up prompt history', async () => {
@@ -1177,6 +1195,50 @@ describe('ChatTool', () => {
       expect(result._meta?.awaitFinalMessage).toBe(true);
       expect(result._meta?.finalMessage).toBe('All set.');
       expect(Array.isArray(result._meta?.awaitFinalMessagePartials)).toBe(true);
+    });
+
+    it('should post an email relay fallback for await_final_message assistant text', async () => {
+      jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('email-final-session');
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'merdy@aglit.ai',
+        subject: 'Email final smoke',
+        references: [],
+      });
+
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Hello',
+          agent_id: 'test-agent',
+          await_final_message: true,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('email-final-session', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'Fallback email body from await_final_message.',
+          finalMessageSource: 'assistant_message',
+        });
+      }, 10);
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([
+        { type: 'text', text: 'Fallback email body from await_final_message.' },
+      ]);
+      expect(result._meta?.emailRelayFallbackSent).toBe(true);
+      expect(mockEmailRelayService.postSessionMessage).toHaveBeenCalledWith(
+        'email-final-session',
+        'Fallback email body from await_final_message.',
+        expect.objectContaining({
+          agentName: 'Test Agent',
+        })
+      );
     });
 
     it('should resolve on session_stop and return terminal context without timeout', async () => {

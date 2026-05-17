@@ -1,6 +1,6 @@
-import { Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, Text, TouchableOpacity, View } from 'react-native';
 
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { AlertTriangle, ChevronLeft, ChevronRight, Mail } from 'lucide-react-native';
 
 import { mobileAppStyles } from '../../styles/mobileAppStyles';
 
@@ -16,6 +16,9 @@ type MobileNewChatTitleSectionProps = {
   chatLandingDescription: string;
   canCycleWorkspaceAgents: boolean;
   cycleWorkspaceAgent: (direction: -1 | 1) => void;
+  selectedChatLandingAgentName: string;
+  emailTriggerMailboxes: string[];
+  showDemoDeviceHint: boolean;
 };
 
 export function MobileNewChatTitleSection({
@@ -25,7 +28,53 @@ export function MobileNewChatTitleSection({
   chatLandingDescription,
   canCycleWorkspaceAgents,
   cycleWorkspaceAgent,
+  selectedChatLandingAgentName,
+  emailTriggerMailboxes,
+  showDemoDeviceHint,
 }: MobileNewChatTitleSectionProps) {
+  const primaryEmailMailbox = emailTriggerMailboxes[0] ?? null;
+  const showEmailTriggerHint = Boolean(primaryEmailMailbox);
+  const handleDemoHintPress = () => {
+    Alert.alert(
+      'Shared demo device',
+      'This is a shared demo device for multiple companies. Do not enter passwords, secrets, or other sensitive information here because other companies may be able to see activity on this device.\n\nContact allen@aglit.ai if you want to hire a dedicated AI employee that uses a dedicated company computer.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Email Allen',
+          onPress: () => {
+            void Linking.openURL('mailto:allen@aglit.ai');
+          },
+        },
+      ]
+    );
+  };
+  const handleEmailHintPress = () => {
+    if (!primaryEmailMailbox) {
+      return;
+    }
+    const additionalMailboxCount = Math.max(0, emailTriggerMailboxes.length - 1);
+    Alert.alert(
+      'Email this agent',
+      `You can email ${primaryEmailMailbox} from your corporate email to ask ${selectedChatLandingAgentName} to run email-triggered tasks.${
+        additionalMailboxCount > 0
+          ? ` This agent also has ${additionalMailboxCount} other configured email address${
+              additionalMailboxCount === 1 ? '' : 'es'
+            }.`
+          : ''
+      }`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Open Mail',
+          onPress: () => {
+            void Linking.openURL(`mailto:${primaryEmailMailbox}`);
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <View style={styles.chatLandingTopSection}>
       <View style={styles.chatLandingTitleRow}>
@@ -63,6 +112,34 @@ export function MobileNewChatTitleSection({
           <ChevronRight size={15} color="#94a3b8" strokeWidth={2.2} />
         </TouchableOpacity>
       </View>
+      {showDemoDeviceHint || showEmailTriggerHint ? (
+        <View style={styles.chatLandingHintRow}>
+          {showDemoDeviceHint ? (
+            <TouchableOpacity
+              style={[styles.chatLandingHintButton, styles.chatLandingHintWarningButton]}
+              onPress={handleDemoHintPress}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Show shared demo device disclaimer"
+              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+            >
+              <AlertTriangle size={13} color="#fbbf24" strokeWidth={2.2} />
+            </TouchableOpacity>
+          ) : null}
+          {showEmailTriggerHint ? (
+            <TouchableOpacity
+              style={styles.chatLandingHintButton}
+              onPress={handleEmailHintPress}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={`Show email access hint for ${selectedChatLandingAgentName}`}
+              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+            >
+              <Mail size={13} color="#7dd3fc" strokeWidth={2.2} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
       <Text style={[styles.chatLandingSubtitle, chatLandingThemeStyles.subtitle]}>
         {chatLandingDescription}
       </Text>

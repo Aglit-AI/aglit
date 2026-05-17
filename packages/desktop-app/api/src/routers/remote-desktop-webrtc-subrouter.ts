@@ -4,6 +4,9 @@ import { RemoteAccessRequest } from '../middleware/remote-api-access-security-mi
 import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,
+  getRemoteDesktopWebRtcIceServers,
+  resolveRemoteDesktopWebRtcIceServers,
+  summarizeRemoteDesktopWebRtcIceServers,
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
@@ -30,6 +33,21 @@ const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRt
 const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
+const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
+
+const readWorkerIceServersHeader = (req: RemoteAccessRequest): unknown => {
+  const raw = req.headers[WORKER_WEBRTC_ICE_SERVERS_HEADER];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcSubrouter] Ignoring invalid worker ICE header:', error);
+    return null;
+  }
+};
 
 const decryptRemoteAccessBodyIfNeeded = (
   req: RemoteAccessRequest,
@@ -370,6 +388,7 @@ export function addRemoteDesktopWebRtcRoutes(
     '/chats/:sessionId/remote-desktop/webrtc/sessions',
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      const startedAt = Date.now();
       try {
         if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
           return;
@@ -396,13 +415,23 @@ export function addRemoteDesktopWebRtcRoutes(
         }
 
         const requestedTarget = getRequestedTarget(req.body);
+        console.log(`📡 [${logPrefix}] WebRTC session create:start`, {
+          chatSessionId,
+          agentId: requestAgentId,
+          streamId,
+          target: requestedTarget ?? null,
+          hasRemoteSession: Boolean(req.remoteSession),
+          hasEncryptionKey: Boolean(req.encryptionKey),
+        });
         const webrtc = getRemoteDesktopWebRtcService();
         const session = webrtc.createSession(
           requestAgentId,
           chatSessionId,
           streamId,
-          requestedTarget
+          requestedTarget,
+          resolveRemoteDesktopWebRtcIceServers(readWorkerIceServersHeader(req))
         );
+        const iceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
         emitEventToSession(chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: chatSessionId,
@@ -410,6 +439,7 @@ export function addRemoteDesktopWebRtcRoutes(
             streamId,
             webrtcSessionId: session.sessionId,
             chatSessionId,
+            iceServers,
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
             ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
             ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
@@ -424,6 +454,7 @@ export function addRemoteDesktopWebRtcRoutes(
           streamId,
           webrtcSessionId: session.sessionId,
           chatSessionId,
+          iceServers,
           ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
           ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
           ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
@@ -434,12 +465,21 @@ export function addRemoteDesktopWebRtcRoutes(
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );
+        console.log(`📡 [${logPrefix}] WebRTC session create:complete`, {
+          chatSessionId,
+          agentId: requestAgentId,
+          streamId,
+          webrtcSessionId: session.sessionId,
+          iceServers: summarizeRemoteDesktopWebRtcIceServers(iceServers),
+          elapsedMs: Date.now() - startedAt,
+        });
         return res.json({
           success: true,
           sessionId: session.sessionId,
           chatSessionId: session.chatSessionId,
           streamId: session.streamId,
           target: session.target,
+          iceServers,
           createdAt: session.createdAt,
         });
       } catch (error: any) {

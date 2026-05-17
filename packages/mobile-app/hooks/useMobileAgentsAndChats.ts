@@ -6,6 +6,8 @@ import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
+const REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS = 15000;
+
 export function useMobileAgentsAndChats(props: any) {
   const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
     state => state.remoteAuthBootstrapReady
@@ -134,7 +136,12 @@ export function useMobileAgentsAndChats(props: any) {
       if (typeof bootstrapKeys !== 'function') {
         return false;
       }
-      const bootstrapped = await bootstrapKeys();
+      const bootstrapped = await Promise.race([
+        bootstrapKeys(),
+        new Promise<boolean>(resolve => {
+          setTimeout(() => resolve(false), REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS);
+        }),
+      ]);
       if (!bootstrapped) {
         console.warn(`[${source}] remote session context bootstrap did not complete`, {
           activeDeviceId: activeRemoteDeviceIdRef.current,
@@ -168,13 +175,10 @@ export function useMobileAgentsAndChats(props: any) {
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride: string) => {
         const workspaceId = resolveAgentListWorkspaceId();
-        const agentsUrl = buildRemoteRuntimeUrl(
-          RuntimeApiEndpoint.LIST_AGENTS,
-          {
-            deviceId: deviceIdOverride,
-            ...(workspaceId ? { workspaceId } : {}),
-          }
-        );
+        const agentsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_AGENTS, {
+          deviceId: deviceIdOverride,
+          ...(workspaceId ? { workspaceId } : {}),
+        });
         if (__DEV__) {
           console.log('[loadAgents] requesting agents list', {
             activeDeviceId: activeRemoteDeviceIdRef.current,

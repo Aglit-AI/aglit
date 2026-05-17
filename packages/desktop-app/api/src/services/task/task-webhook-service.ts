@@ -208,11 +208,6 @@ export class TaskWebhookService {
 
   private resolveWebhookBaseUrl(): string {
     const config = getRemoteInfraConfig();
-    if (config.tunnelProviderId === 'local') {
-      const port = process.env.REMOTE_WEBHOOK_PORT || '49120';
-      return `http://localhost:${port}`;
-    }
-
     const subdomainHash = this.resolveWebhookSubdomainHash();
     return `https://${subdomainHash}.${config.domainRoot}`;
   }

@@ -25,6 +25,7 @@ import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
+import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
 
 type WebRTCLiveStreamPlayerProps = {
   title: string;
@@ -101,6 +102,21 @@ const getInitialDesktopDockPosition = (): { x: number; y: number } => ({
   x: 16,
   y: isMobileClient() ? 56 : 16,
 });
+
+const toPositiveNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+
+const aspectRatioMismatch = (
+  first: { width: number; height: number } | null,
+  second: { width: number; height: number } | null
+): boolean => {
+  if (!first || !second || first.height <= 0 || second.height <= 0) {
+    return false;
+  }
+  const firstRatio = first.width / first.height;
+  const secondRatio = second.width / second.height;
+  return Math.abs(firstRatio - secondRatio) / secondRatio > 0.03;
+};
 
 export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   title,
@@ -190,6 +206,63 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
     setDesktopDockExpanded(true);
   }, [hideWindowChrome, stream.sessionId, stream.streamId]);
+
+  const metadataSurfaceSize = useMemo(() => {
+    if (streamType !== 'desktop') {
+      return null;
+    }
+    const streamFrames = Array.isArray(stream.frames) ? stream.frames : [];
+    const latestFrame = [...streamFrames].reverse().find(frame => {
+      const candidate = frame as
+        | {
+            type?: unknown;
+            displayBounds?: unknown;
+            viewportWidth?: unknown;
+            captureWidth?: unknown;
+          }
+        | null
+        | undefined;
+      return (
+        candidate?.type === 'visual' ||
+        Boolean(candidate?.displayBounds) ||
+        toPositiveNumber(candidate?.viewportWidth) !== null ||
+        toPositiveNumber(candidate?.captureWidth) !== null
+      );
+    }) as
+      | (VisualFrame & {
+          displayBounds?: { width?: unknown; height?: unknown } | null;
+          viewportWidth?: unknown;
+          viewportHeight?: unknown;
+          captureWidth?: unknown;
+          captureHeight?: unknown;
+        })
+      | undefined;
+    if (!latestFrame) {
+      return null;
+    }
+    const width =
+      toPositiveNumber(latestFrame.displayBounds?.width) ??
+      toPositiveNumber(latestFrame.viewportWidth) ??
+      toPositiveNumber(latestFrame.captureWidth);
+    const height =
+      toPositiveNumber(latestFrame.displayBounds?.height) ??
+      toPositiveNumber(latestFrame.viewportHeight) ??
+      toPositiveNumber(latestFrame.captureHeight);
+    return width && height ? { width, height } : null;
+  }, [stream.frames, streamType]);
+
+  const shouldRenderInMetadataAspect =
+    streamType === 'desktop' && aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
+  const effectiveRenderSurfaceSize =
+    shouldRenderInMetadataAspect && metadataSurfaceSize ? metadataSurfaceSize : renderSurfaceSize;
+  const encodedFrameCropStyle =
+    shouldRenderInMetadataAspect && renderSurfaceSize && metadataSurfaceSize
+      ? {
+          height: '100%',
+          width: `${(renderSurfaceSize.width / metadataSurfaceSize.width) * 100}%`,
+          maxWidth: 'none',
+        }
+      : null;
 
   useEffect(() => {
     setStableLastVisibleFramePath(lastVisibleFramePath ?? null);
@@ -353,22 +426,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const hasConnectedRemoteVideoTrack =
     webRtcConnected && Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
   const prefersConnectedVideoSurface = hasConnectedRemoteVideoTrack;
-  const waitingForDecodedVideo = hasConnectedRemoteVideoTrack && !hasRenderableVideo;
-  const shouldRefreshFallbackFrame = false;
-
-  useEffect(() => {
-    if (!shouldRefreshFallbackFrame) {
-      return;
-    }
-
-    const interval = window.setInterval(() => {
-      setFallbackFrameRefreshTick(previous => previous + 1);
-    }, 350);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [shouldRefreshFallbackFrame]);
 
   const appendFrameRefreshTick = useCallback(
     (src: string | undefined): string | undefined => {
@@ -401,9 +458,36 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     : undefined;
   const lastVisibleFrameSrc =
     appendFrameRefreshTick(resolvedDisplayFallbackFrameSrc) ?? scopedLatestFrameSrc;
+  const {
+    waitingForDecodedVideo,
+    showFallbackFrame,
+    showStatusOverlay: shouldShowStatusOverlay,
+    shouldRefreshFallbackFrame,
+  } = resolveWebRtcLiveStreamRenderState({
+    hasFallbackFrame: Boolean(lastVisibleFrameSrc),
+    hasConnectedRemoteVideoTrack,
+    hasRenderableVideo,
+  });
+
+  useEffect(() => {
+    if (!shouldRefreshFallbackFrame) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      setFallbackFrameRefreshTick(previous => previous + 1);
+    }, 350);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [shouldRefreshFallbackFrame]);
+
   const renderSurfaceAspectRatio =
-    renderSurfaceSize && renderSurfaceSize.width > 0 && renderSurfaceSize.height > 0
-      ? `${renderSurfaceSize.width} / ${renderSurfaceSize.height}`
+    effectiveRenderSurfaceSize &&
+    effectiveRenderSurfaceSize.width > 0 &&
+    effectiveRenderSurfaceSize.height > 0
+      ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
   const renderFallbackFrame = () => {
     if (!lastVisibleFrameSrc) {
@@ -419,10 +503,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       />
     );
   };
-  const showFallbackFrame = Boolean(lastVisibleFrameSrc) && !prefersConnectedVideoSurface;
   const showStatusOverlay =
     !isPreview &&
-    !showFallbackFrame &&
+    shouldShowStatusOverlay &&
     (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface || waitingForDecodedVideo);
   const statusOverlay = showStatusOverlay ? (
     <div
@@ -590,6 +673,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       shouldUseImageFallback,
       scopedLatestFrameSrc: scopedLatestFrameSrc ?? null,
       lastVisibleFrameSrc: lastVisibleFrameSrc ?? null,
+      renderSurfaceSize,
+      metadataSurfaceSize,
+      shouldRenderInMetadataAspect,
+      encodedFrameCropStyle,
       fallbackFrameRefreshTick,
       shouldRefreshFallbackFrame,
       showFallbackFrame,
@@ -615,10 +702,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasLiveRemoteVideoTrack,
     hasConnectedRemoteVideoTrack,
     lastVisibleFrameSrc,
+    metadataSurfaceSize,
     prefersConnectedVideoSurface,
+    renderSurfaceSize,
+    encodedFrameCropStyle,
     scopedLatestFrameSrc,
     showFallbackFrame,
     showStatusOverlay,
+    shouldRenderInMetadataAspect,
     shouldRefreshFallbackFrame,
     shouldUseImageFallback,
     stream.sessionId,
@@ -753,7 +844,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             {showFallbackFrame ? renderFallbackFrame() : null}
             <div
               data-testid="webrtc-live-stream-surface"
-              className={`relative z-10 flex items-center justify-center ${
+              className={`relative z-10 flex items-center justify-center overflow-hidden ${
                 isInteractive ? 'cursor-none' : ''
               }`}
               style={{
@@ -771,8 +862,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <video
                 ref={webRtcVideoRef}
                 data-testid="webrtc-live-stream-video"
-                className="h-auto w-auto max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                className={`select-none transition-opacity duration-150 ${
+                  shouldRenderInMetadataAspect
+                    ? 'h-full max-w-none object-fill'
+                    : 'h-auto w-auto max-h-full max-w-full object-contain'
+                }`}
                 style={{
+                  ...(encodedFrameCropStyle ?? {}),
                   ...(zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}),
                   ...(prefersConnectedVideoSurface || hasRenderableVideo ? null : { opacity: 0 }),
                 }}

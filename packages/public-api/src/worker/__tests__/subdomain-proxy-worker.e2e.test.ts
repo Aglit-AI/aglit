@@ -429,6 +429,33 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('preserves explicit workspace ids on vanity-host device routes', async () => {
+    const env = createEnv();
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
+      new Response('<!doctype html><title>device</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://aglit.aglit.ai/devices/device-1/workspaces/openai-workspace/chats?agentId=myra-personalization',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'https://app.aglit.ai/devices/device-1/workspaces/openai-workspace/chats?agentId=myra-personalization'
+    );
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBeNull();
+    expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
+      'openai-workspace'
+    );
+  });
+
   it('routes app.localhost desktop runtime requests to the local desktop api in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
@@ -452,6 +479,29 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).url).toBe(
       'http://localhost:49217/system/security/remote-sessions/stream'
     );
+  });
+
+  it('bypasses subdomain KV for deterministic device api hosts', async () => {
+    const env = createEnv();
+    const kvGetSpy = jest.spyOn(env.SUBDOMAIN_REGISTRY, 'get');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('ok', {
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+      })
+    );
+
+    const response = await app.request(
+      'https://device123-api.aglit.ai/system/health?probe=1',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(kvGetSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://device123-api.aglit.ai/system/health?probe=1');
   });
 
   it('proxies tunnel requests for registered device hashes', async () => {

@@ -80,6 +80,59 @@ const allowlistCompany = async (
   );
 };
 
+const membershipIndexKeyByUser = (userId: string): string =>
+  `company-membership-index:user:${encodeURIComponent(userId.trim())}`;
+
+const membershipIndexKeyByCompany = (companyId: string): string =>
+  `company-membership-index:company:${encodeURIComponent(companyId.trim().toLowerCase())}`;
+
+const upsertMembershipIndexes = async (
+  env: ReturnType<typeof createEnv>,
+  record: {
+    userId: string;
+    role: string;
+    scopeType: string;
+    scopeId: string;
+    companyId: string;
+  } & Record<string, unknown>
+): Promise<void> => {
+  const sameMembership = (entry: typeof record) =>
+    entry.userId === record.userId &&
+    entry.scopeType === record.scopeType &&
+    entry.scopeId === record.scopeId &&
+    entry.role === record.role;
+  const upsert = async (key: string, base: Record<string, unknown>) => {
+    const raw = await env.USER_REGISTRY.get(key);
+    let memberships: Array<typeof record> = [];
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { memberships?: Array<typeof record> };
+        memberships = Array.isArray(parsed.memberships) ? parsed.memberships : [];
+      } catch {
+        memberships = [];
+      }
+    }
+    memberships = memberships.filter(entry => !sameMembership(entry));
+    memberships.push(record);
+    await env.USER_REGISTRY.put(
+      key,
+      JSON.stringify({
+        version: 1,
+        ...base,
+        memberships,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  };
+
+  await Promise.all([
+    upsert(membershipIndexKeyByUser(record.userId), { userId: record.userId }),
+    upsert(membershipIndexKeyByCompany(record.companyId), {
+      companyId: record.companyId.trim().toLowerCase(),
+    }),
+  ]);
+};
+
 const seedMembership = async (
   env: ReturnType<typeof createEnv>,
   membership: {
@@ -110,6 +163,18 @@ const seedMembership = async (
     `company-membership-user:${membership.userId}:${membership.scopeType}:${membership.scopeId}:${membership.role}`,
     JSON.stringify(record)
   );
+  await upsertMembershipIndexes(env, record);
+};
+
+const seedMeridianCompanyAdmin = async (env: ReturnType<typeof createEnv>): Promise<void> => {
+  await seedMembership(env, {
+    userId: 'google-admin',
+    userEmail: 'admin@aglit.ai',
+    role: 'company_admin',
+    scopeType: 'company',
+    scopeId: 'meridian.ai',
+    companyId: 'meridian.ai',
+  });
 };
 
 describe('Company management worker', () => {
@@ -157,7 +222,7 @@ describe('Company management worker', () => {
     );
   });
 
-  it('pages membership reads for /me/roles without exceeding Cloudflare KV list limits', async () => {
+  it('reads indexed memberships for /me/roles without listing legacy keys', async () => {
     const env = createEnv();
     await seedUser(env, {
       id: 'google-admin',
@@ -195,10 +260,7 @@ describe('Company management worker', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(listSpy).toHaveBeenCalled();
-    for (const call of listSpy.mock.calls) {
-      expect((call[0]?.limit as number | undefined) ?? 0).toBeLessThanOrEqual(999);
-    }
+    expect(listSpy).not.toHaveBeenCalled();
   });
 
   it('enforces allow-listed company domains for membership writes', async () => {
@@ -239,6 +301,7 @@ describe('Company management worker', () => {
     expect(denied.status).toBe(403);
 
     await allowlistCompany(env, 'meridian.ai');
+    await seedMeridianCompanyAdmin(env);
 
     const allowed = await app.request(
       '/memberships',
@@ -279,6 +342,7 @@ describe('Company management worker', () => {
       userId: 'team-admin-public',
       email: 'allen@aglit.ai',
     });
+    await seedMeridianCompanyAdmin(env);
 
     authState.bearerUser = {
       id: 'admin-google-sub',
@@ -459,6 +523,7 @@ describe('Company management worker', () => {
       userId: 'member-b-public',
       email: 'allen@aglit.ai',
     });
+    await seedMeridianCompanyAdmin(env);
 
     authState.bearerUser = {
       id: 'admin-google-sub',
@@ -601,42 +666,31 @@ describe('Company management worker', () => {
     });
 
     const nowIso = new Date().toISOString();
+    const legacyMembership = {
+      id: 'legacy-membership-1',
+      userId: 'google-legacy',
+      userEmail: 'meridian.ai',
+      scopeType: 'team' as const,
+      scopeId: 'Default',
+      companyId: 'meridian.ai',
+      organizationId: 'Default',
+      teamId: 'Default',
+      role: 'member' as const,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdByUserId: 'google-admin',
+      createdByEmail: 'admin@aglit.ai',
+    };
     await env.USER_REGISTRY.put(
       'company-membership-scope:team:Default:google-legacy:member',
-      JSON.stringify({
-        id: 'legacy-membership-1',
-        userId: 'google-legacy',
-        userEmail: 'meridian.ai',
-        scopeType: 'team',
-        scopeId: 'Default',
-        companyId: 'meridian.ai',
-        organizationId: 'Default',
-        teamId: 'Default',
-        role: 'member',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        createdByUserId: 'google-admin',
-        createdByEmail: 'admin@aglit.ai',
-      })
+      JSON.stringify(legacyMembership)
     );
     await env.USER_REGISTRY.put(
       'company-membership-user:google-legacy:team:Default:member',
-      JSON.stringify({
-        id: 'legacy-membership-1',
-        userId: 'google-legacy',
-        userEmail: 'meridian.ai',
-        scopeType: 'team',
-        scopeId: 'Default',
-        companyId: 'meridian.ai',
-        organizationId: 'Default',
-        teamId: 'Default',
-        role: 'member',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        createdByUserId: 'google-admin',
-        createdByEmail: 'admin@aglit.ai',
-      })
+      JSON.stringify(legacyMembership)
     );
+    await upsertMembershipIndexes(env, legacyMembership);
+    await seedMeridianCompanyAdmin(env);
 
     authState.bearerUser = {
       id: 'admin-google-sub',
@@ -707,6 +761,16 @@ describe('Company management worker', () => {
       id: 'google-member',
       userId: 'member-public',
       email: 'allen@aglit.ai',
+    });
+    await seedMeridianCompanyAdmin(env);
+    await seedMembership(env, {
+      userId: 'google-team-admin',
+      userEmail: 'allen@aglit.ai',
+      role: 'team_admin',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
     });
 
     authState.bearerUser = {
@@ -805,6 +869,7 @@ describe('Company management worker', () => {
       userId: 'reviewer-public',
       email: 'allen@aglit.ai',
     });
+    await seedMeridianCompanyAdmin(env);
 
     authState.bearerUser = {
       id: 'member-google-sub',

@@ -46,12 +46,12 @@ paths:
       summary: Proxy a provider-native model GET request.
       description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
       responses:
-        "200":
+        '200':
           description: Provider-native response.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_models_proxyPath
       summary: Proxy a provider-native model POST request.
@@ -61,14 +61,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/GenericObject"
+              $ref: '#/components/schemas/GenericObject'
       responses:
-        "200":
+        '200':
           description: Provider-native response or stream.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
             text/event-stream:
               schema:
                 type: string
@@ -81,14 +81,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/GenericObject"
+              $ref: '#/components/schemas/GenericObject'
       responses:
-        "200":
+        '200':
           description: Provider-native response.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     patch:
       operationId: patch_api_models_proxyPath
       summary: Proxy a provider-native model PATCH request.
@@ -98,48 +98,48 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/GenericObject"
+              $ref: '#/components/schemas/GenericObject'
       responses:
-        "200":
+        '200':
           description: Provider-native response.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     delete:
       operationId: delete_api_models_proxyPath
       summary: Proxy a provider-native model DELETE request.
       description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
       responses:
-        "200":
+        '200':
           description: Provider-native response.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/aglits/proposals:
     get:
       operationId: get_api_companies_aglits_proposals
       summary: GET /api/companies/aglits/proposals
       description: Schema entry for GET /api/companies/aglits/proposals.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_companies_aglits_proposals
       summary: POST /api/companies/aglits/proposals
       description: Schema entry for POST /api/companies/aglits/proposals.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/aglits/proposals/{proposalId}/approve:
     post:
       operationId: post_api_companies_aglits_proposals_proposalId_approve
@@ -153,12 +153,12 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/aglits/proposals/{proposalId}/reject:
     post:
       operationId: post_api_companies_aglits_proposals_proposalId_reject
@@ -172,47 +172,47 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/join-options:
     get:
       operationId: get_api_companies_join_options
       summary: GET /api/companies/join-options
       description: Schema entry for GET /api/companies/join-options.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests:
     get:
       operationId: get_api_companies_join_requests
       summary: GET /api/companies/join-requests
       description: Schema entry for GET /api/companies/join-requests.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_companies_join_requests
       summary: POST /api/companies/join-requests
       description: Schema entry for POST /api/companies/join-requests.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests/{requestId}/approve:
     post:
       operationId: post_api_companies_join_requests_requestId_approve
@@ -225,12 +225,12 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests/{requestId}/reject:
     post:
       operationId: post_api_companies_join_requests_requestId_reject
@@ -243,191 +243,191 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests/pending:
     get:
       operationId: get_api_companies_join_requests_pending
       summary: GET /api/companies/join-requests/pending
       description: Schema entry for GET /api/companies/join-requests/pending.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/me/roles:
     get:
       operationId: get_api_companies_me_roles
       summary: GET /api/companies/me/roles
       description: Schema entry for GET /api/companies/me/roles.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiCompanyRolesResponse"
+                $ref: '#/components/schemas/PublicApiCompanyRolesResponse'
   /api/companies/members:
     get:
       operationId: get_api_companies_members
       summary: GET /api/companies/members
       description: Schema entry for GET /api/companies/members.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/companies/memberships:
     post:
       operationId: post_api_companies_memberships
       summary: POST /api/companies/memberships
       description: Schema entry for POST /api/companies/memberships.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/demo-requests:
     post:
       operationId: post_api_demo_requests
       summary: POST /api/demo-requests
       description: Schema entry for POST /api/demo-requests.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/subscriptions/cancel:
     post:
       operationId: post_api_subscriptions_cancel
       summary: POST /api/subscriptions/cancel
       description: Schema entry for POST /api/subscriptions/cancel.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/subscriptions/checkout:
     post:
       operationId: post_api_subscriptions_checkout
       summary: POST /api/subscriptions/checkout
       description: Schema entry for POST /api/subscriptions/checkout.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/subscriptions/receipts:
     get:
       operationId: get_api_subscriptions_receipts
       summary: GET /api/subscriptions/receipts
       description: Schema entry for GET /api/subscriptions/receipts.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/subscriptions/status:
     get:
       operationId: get_api_subscriptions_status
       summary: GET /api/subscriptions/status
       description: Schema entry for GET /api/subscriptions/status.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/subscriptions/upgrade:
     post:
       operationId: post_api_subscriptions_upgrade
       summary: POST /api/subscriptions/upgrade
       description: Schema entry for POST /api/subscriptions/upgrade.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/subscriptions/webhook:
     get:
       operationId: get_api_subscriptions_webhook
       summary: GET /api/subscriptions/webhook
       description: Schema entry for GET /api/subscriptions/webhook.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_subscriptions_webhook
       summary: POST /api/subscriptions/webhook
       description: Schema entry for POST /api/subscriptions/webhook.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/auth/email/demo-eligibility:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
       summary: POST /api/users/auth/email/demo-eligibility
       description: Schema entry for POST /api/users/auth/email/demo-eligibility.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/auth/email/request-code:
     post:
       operationId: post_api_users_auth_email_request_code
       summary: POST /api/users/auth/email/request-code
       description: Schema entry for POST /api/users/auth/email/request-code.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/auth/email/verify-code:
     post:
       operationId: post_api_users_auth_email_verify_code
       summary: POST /api/users/auth/email/verify-code
       description: Schema entry for POST /api/users/auth/email/verify-code.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/create-with-oauth:
     post:
       operationId: post_api_users_create_with_oauth
@@ -438,48 +438,48 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PublicApiCreateUserWithOAuthRequest"
+              $ref: '#/components/schemas/PublicApiCreateUserWithOAuthRequest'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiCreateUserWithOAuthResponse"
+                $ref: '#/components/schemas/PublicApiCreateUserWithOAuthResponse'
   /api/users/me:
     delete:
       operationId: delete_api_users_me
       summary: DELETE /api/users/me
       description: Schema entry for DELETE /api/users/me.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     get:
       operationId: get_api_users_me
       summary: GET /api/users/me
       description: Schema entry for GET /api/users/me.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiUserResponse"
+                $ref: '#/components/schemas/PublicApiUserResponse'
     put:
       operationId: put_api_users_me
       summary: PUT /api/users/me
       description: Schema entry for PUT /api/users/me.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/desktop/releases/{platform}:
     get:
       operationId: get_api_users_me_desktop_releases_platform
@@ -496,12 +496,12 @@ paths:
               - win
               - linux
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiDesktopReleaseMetadataResponse"
+                $ref: '#/components/schemas/PublicApiDesktopReleaseMetadataResponse'
   /api/users/me/desktop/releases/{platform}/assets/{assetName}:
     get:
       operationId: get_api_users_me_desktop_releases_platform_assets_assetName
@@ -524,7 +524,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/octet-stream:
@@ -548,7 +548,7 @@ paths:
               - win
               - linux
       responses:
-        "200":
+        '200':
           description: Success
           content:
             text/yaml:
@@ -572,7 +572,7 @@ paths:
               - win
               - linux
       responses:
-        "200":
+        '200':
           description: Success
           content:
             text/yaml:
@@ -585,31 +585,31 @@ paths:
       summary: POST /api/users/me/delete-account
       description: Schema entry for POST /api/users/me/delete-account.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/demo-eligibility:
     get:
       operationId: get_api_users_me_demo_eligibility
       summary: GET /api/users/me/demo-eligibility
       description: Schema entry for GET /api/users/me/demo-eligibility.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/session-transfer:
     get:
       operationId: get_api_users_me_session_transfer
       summary: GET /api/users/me/session-transfer
       description: Return the authenticated session transfer payload for handoff between trusted app hosts.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
@@ -627,39 +627,39 @@ paths:
                   accessToken:
                     type:
                       - string
-                      - "null"
+                      - 'null'
                   refreshToken:
                     type:
                       - string
-                      - "null"
+                      - 'null'
                   accessTokenExpiresAt:
                     type:
                       - string
-                      - "null"
+                      - 'null'
   /api/users/me/logout:
     post:
       operationId: post_api_users_me_logout
       summary: POST /api/users/me/logout
       description: Schema entry for POST /api/users/me/logout.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/devices:
     get:
       operationId: get_api_users_me_devices
       summary: GET /api/users/me/devices
       description: List the authenticated user's registered remote access devices.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiRemoteDesktopDeviceListResponse"
+                $ref: '#/components/schemas/PublicApiRemoteDesktopDeviceListResponse'
     post:
       operationId: post_api_users_me_devices
       summary: POST /api/users/me/devices
@@ -669,14 +669,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/GenericObject"
+              $ref: '#/components/schemas/GenericObject'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/devices/{deviceId}:
     delete:
       operationId: delete_api_users_me_devices_deviceId
@@ -689,7 +689,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
@@ -709,23 +709,23 @@ paths:
       summary: GET /api/users/me/push/devices
       description: Schema entry for GET /api/users/me/push/devices.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_users_me_push_devices
       summary: POST /api/users/me/push/devices
       description: Schema entry for POST /api/users/me/push/devices.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/push/devices/{deviceId}:
     delete:
       operationId: delete_api_users_me_push_devices_deviceId
@@ -738,106 +738,106 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/push/diagnostic:
     post:
       operationId: post_api_users_me_push_diagnostic
       summary: POST /api/users/me/push/diagnostic
       description: Schema entry for POST /api/users/me/push/diagnostic.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/push/send:
     post:
       operationId: post_api_users_me_push_send
       summary: POST /api/users/me/push/send
       description: Schema entry for POST /api/users/me/push/send.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/remote-access:
     delete:
       operationId: delete_api_users_me_remote_access
       summary: DELETE /api/users/me/remote-access
       description: Schema entry for DELETE /api/users/me/remote-access.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     get:
       operationId: get_api_users_me_remote_access
       summary: GET /api/users/me/remote-access
       description: Schema entry for GET /api/users/me/remote-access.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_users_me_remote_access
       summary: POST /api/users/me/remote-access
       description: Schema entry for POST /api/users/me/remote-access.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/oauth/meta/exchange:
     post:
       operationId: post_api_users_oauth_meta_exchange
       summary: POST /api/users/oauth/meta/exchange
       description: Schema entry for POST /api/users/oauth/meta/exchange.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/oauth/microsoft/client-config:
     get:
       operationId: get_api_users_oauth_microsoft_client_config
       summary: GET /api/users/oauth/microsoft/client-config
       description: Schema entry for GET /api/users/oauth/microsoft/client-config.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/oauth/x/client-config:
     get:
       operationId: get_api_users_oauth_x_client_config
       summary: GET /api/users/oauth/x/client-config
       description: Schema entry for GET /api/users/oauth/x/client-config.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /api/users/oauth/x/request-token:
     get:
       operationId: get_api_users_oauth_x_request_token
@@ -850,12 +850,12 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiXRequestTokenResponse"
+                $ref: '#/components/schemas/PublicApiXRequestTokenResponse'
   /api/users/refresh-token:
     post:
       operationId: post_api_users_refresh_token
@@ -866,38 +866,38 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PublicApiRefreshTokenRequest"
+              $ref: '#/components/schemas/PublicApiRefreshTokenRequest'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiRefreshTokenResponse"
+                $ref: '#/components/schemas/PublicApiRefreshTokenResponse'
   /api/users/telemetry:
     post:
       operationId: post_api_users_telemetry
       summary: POST /api/users/telemetry
       description: Schema entry for POST /api/users/telemetry.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /auth/apple/callback:
     post:
       operationId: post_auth_apple_callback
       summary: POST /auth/apple/callback
       description: Schema entry for POST /auth/apple/callback.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /auth/email/demo-eligibility:
     post:
       operationId: post_auth_email_demo_eligibility
@@ -908,14 +908,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PublicApiEmailRequest"
+              $ref: '#/components/schemas/PublicApiEmailRequest'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiEmailDemoEligibilityResponse"
+                $ref: '#/components/schemas/PublicApiEmailDemoEligibilityResponse'
   /auth/email/request-code:
     post:
       operationId: post_auth_email_request_code
@@ -926,14 +926,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PublicApiEmailRequest"
+              $ref: '#/components/schemas/PublicApiEmailRequest'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiEmailCodeRequestResponse"
+                $ref: '#/components/schemas/PublicApiEmailCodeRequestResponse'
   /auth/email/verify-code:
     post:
       operationId: post_auth_email_verify_code
@@ -944,72 +944,72 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PublicApiEmailVerifyCodeRequest"
+              $ref: '#/components/schemas/PublicApiEmailVerifyCodeRequest'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiEmailVerifyCodeResponse"
+                $ref: '#/components/schemas/PublicApiEmailVerifyCodeResponse'
   /create-with-oauth:
     post:
       operationId: post_create_with_oauth
       summary: POST /create-with-oauth
       description: Schema entry for POST /create-with-oauth.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /health:
     get:
       operationId: get_health
       summary: GET /health
       description: Schema entry for GET /health.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me:
     delete:
       operationId: delete_me
       summary: DELETE /me
       description: Schema entry for DELETE /me.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     get:
       operationId: get_me
       summary: GET /me
       description: Schema entry for GET /me.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     put:
       operationId: put_me
       summary: PUT /me
       description: Schema entry for PUT /me.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/desktop/releases/{platform}:
     get:
       operationId: get_me_desktop_releases_platform
@@ -1026,12 +1026,12 @@ paths:
               - win
               - linux
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicApiDesktopReleaseMetadataResponse"
+                $ref: '#/components/schemas/PublicApiDesktopReleaseMetadataResponse'
   /me/desktop/releases/{platform}/assets/{assetName}:
     get:
       operationId: get_me_desktop_releases_platform_assets_assetName
@@ -1053,7 +1053,7 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/octet-stream:
@@ -1076,7 +1076,7 @@ paths:
               - win
               - linux
       responses:
-        "200":
+        '200':
           description: Success
           content:
             text/yaml:
@@ -1099,7 +1099,7 @@ paths:
               - win
               - linux
       responses:
-        "200":
+        '200':
           description: Success
           content:
             text/yaml:
@@ -1112,31 +1112,31 @@ paths:
       summary: POST /me/delete-account
       description: Schema entry for POST /me/delete-account.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/demo-eligibility:
     get:
       operationId: get_me_demo_eligibility
       summary: GET /me/demo-eligibility
       description: Schema entry for GET /me/demo-eligibility.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/session-transfer:
     get:
       operationId: get_me_session_transfer
       summary: GET /me/session-transfer
       description: Return the authenticated session transfer payload for handoff between trusted app hosts.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
@@ -1154,27 +1154,27 @@ paths:
                   accessToken:
                     type:
                       - string
-                      - "null"
+                      - 'null'
                   refreshToken:
                     type:
                       - string
-                      - "null"
+                      - 'null'
                   accessTokenExpiresAt:
                     type:
                       - string
-                      - "null"
+                      - 'null'
   /me/devices:
     get:
       operationId: get_me_devices
       summary: GET /me/devices
       description: Schema entry for GET /me/devices.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_me_devices
       summary: POST /me/devices
@@ -1184,14 +1184,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/GenericObject"
+              $ref: '#/components/schemas/GenericObject'
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/devices/{deviceId}:
     delete:
       operationId: delete_me_devices_by_device_id
@@ -1204,53 +1204,53 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Deleted
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
-        "404":
+                $ref: '#/components/schemas/GenericObject'
+        '404':
           description: Device not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/logout:
     post:
       operationId: post_me_logout
       summary: POST /me/logout
       description: Schema entry for POST /me/logout.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/push/devices:
     get:
       operationId: get_me_push_devices
       summary: GET /me/push/devices
       description: Schema entry for GET /me/push/devices.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_me_push_devices
       summary: POST /me/push/devices
       description: Schema entry for POST /me/push/devices.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/push/devices/{deviceId}:
     delete:
       operationId: delete_me_push_devices_deviceId
@@ -1263,142 +1263,142 @@ paths:
           schema:
             type: string
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/push/diagnostic:
     post:
       operationId: post_me_push_diagnostic
       summary: POST /me/push/diagnostic
       description: Schema entry for POST /me/push/diagnostic.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/push/send:
     post:
       operationId: post_me_push_send
       summary: POST /me/push/send
       description: Schema entry for POST /me/push/send.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /me/remote-access:
     delete:
       operationId: delete_me_remote_access
       summary: DELETE /me/remote-access
       description: Schema entry for DELETE /me/remote-access.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     get:
       operationId: get_me_remote_access
       summary: GET /me/remote-access
       description: Schema entry for GET /me/remote-access.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_me_remote_access
       summary: POST /me/remote-access
       description: Schema entry for POST /me/remote-access.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /oauth/meta/exchange:
     post:
       operationId: post_oauth_meta_exchange
       summary: POST /oauth/meta/exchange
       description: Schema entry for POST /oauth/meta/exchange.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /oauth/microsoft/client-config:
     get:
       operationId: get_oauth_microsoft_client_config
       summary: GET /oauth/microsoft/client-config
       description: Schema entry for GET /oauth/microsoft/client-config.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /oauth/x/client-config:
     get:
       operationId: get_oauth_x_client_config
       summary: GET /oauth/x/client-config
       description: Schema entry for GET /oauth/x/client-config.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /oauth/x/request-token:
     get:
       operationId: get_oauth_x_request_token
       summary: GET /oauth/x/request-token
       description: Schema entry for GET /oauth/x/request-token.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /refresh-token:
     post:
       operationId: post_refresh_token
       summary: POST /refresh-token
       description: Schema entry for POST /refresh-token.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
   /telemetry:
     post:
       operationId: post_telemetry
       summary: POST /telemetry
       description: Schema entry for POST /telemetry.
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: '#/components/schemas/GenericObject'
 components:
   schemas:
     GenericObject:
@@ -1469,7 +1469,7 @@ components:
         devices:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiRemoteDesktopDevice"
+            $ref: '#/components/schemas/PublicApiRemoteDesktopDevice'
         totalDevices:
           type: number
     PublicApiToolExecutionRequest:
@@ -1482,12 +1482,12 @@ components:
         jsonrpc:
           type: string
           enum:
-            - "2.0"
+            - '2.0'
         id:
           oneOf:
             - type: string
             - type: number
-            - type: "null"
+            - type: 'null'
         params:
           type: object
           required:
@@ -1565,7 +1565,7 @@ components:
         - authMethod
       properties:
         user:
-          $ref: "#/components/schemas/PublicApiUser"
+          $ref: '#/components/schemas/PublicApiUser'
         sessionId:
           type: string
         csrfToken:
@@ -1653,7 +1653,7 @@ components:
         assets:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiDesktopReleaseAsset"
+            $ref: '#/components/schemas/PublicApiDesktopReleaseAsset'
     PublicApiWorkspaceConnectionInfo:
       type: object
       required:
@@ -1722,7 +1722,7 @@ components:
           nullable: true
         connectionInfo:
           allOf:
-            - $ref: "#/components/schemas/PublicApiWorkspaceConnectionInfo"
+            - $ref: '#/components/schemas/PublicApiWorkspaceConnectionInfo'
           nullable: true
     PublicApiPersistentWorkspaceSummary:
       type: object
@@ -1752,10 +1752,10 @@ components:
           type: boolean
         workspace:
           allOf:
-            - $ref: "#/components/schemas/PublicApiPersistentWorkspaceSummary"
+            - $ref: '#/components/schemas/PublicApiPersistentWorkspaceSummary'
           nullable: true
         routingTarget:
-          $ref: "#/components/schemas/PublicApiPhysicalDeviceWorkspaceRoutingTarget"
+          $ref: '#/components/schemas/PublicApiPhysicalDeviceWorkspaceRoutingTarget'
         accessToken:
           type: string
           nullable: true
@@ -1783,6 +1783,14 @@ components:
             - microsoft
         userEmail:
           type: string
+        oauthClientId:
+          type: string
+        oauthCredentialSource:
+          type: string
+          enum:
+            - login_explicit
+            - workspace_full_access
+            - gmail_send
     PublicApiRefreshTokenResponse:
       type: object
       required:
@@ -1804,7 +1812,7 @@ components:
           enum:
             - true
         user:
-          $ref: "#/components/schemas/PublicApiUser"
+          $ref: '#/components/schemas/PublicApiUser'
           nullable: true
     PublicApiAssociatedCompany:
       type: object
@@ -1838,14 +1846,14 @@ components:
         plan:
           type: string
         company:
-          $ref: "#/components/schemas/PublicApiAssociatedCompany"
+          $ref: '#/components/schemas/PublicApiAssociatedCompany'
     PublicApiUserResponse:
       type: object
       required:
         - user
       properties:
         user:
-          $ref: "#/components/schemas/PublicApiUser"
+          $ref: '#/components/schemas/PublicApiUser'
     PublicApiCreateUserWithOAuthGoogleRequest:
       type: object
       required:
@@ -1863,6 +1871,14 @@ components:
           type: string
         redirectUri:
           type: string
+        oauthClientId:
+          type: string
+        oauthCredentialSource:
+          type: string
+          enum:
+            - login_explicit
+            - workspace_full_access
+            - gmail_send
     PublicApiCreateUserWithOAuthAppleRequest:
       type: object
       required:
@@ -1953,12 +1969,12 @@ components:
           type: string
     PublicApiCreateUserWithOAuthRequest:
       oneOf:
-        - $ref: "#/components/schemas/PublicApiCreateUserWithOAuthGoogleRequest"
-        - $ref: "#/components/schemas/PublicApiCreateUserWithOAuthAppleRequest"
-        - $ref: "#/components/schemas/PublicApiCreateUserWithOAuthFacebookRequest"
-        - $ref: "#/components/schemas/PublicApiCreateUserWithOAuthXOAuth1Request"
-        - $ref: "#/components/schemas/PublicApiCreateUserWithOAuthXOAuth2Request"
-        - $ref: "#/components/schemas/PublicApiCreateUserWithOAuthMicrosoftRequest"
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthGoogleRequest'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthAppleRequest'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthFacebookRequest'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthXOAuth1Request'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthXOAuth2Request'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthMicrosoftRequest'
     PublicApiCreateUserWithOAuthResponse:
       type: object
       required:
@@ -1967,7 +1983,7 @@ components:
         - message
       properties:
         user:
-          $ref: "#/components/schemas/PublicApiUser"
+          $ref: '#/components/schemas/PublicApiUser'
         sessionId:
           type: string
         message:
@@ -2049,7 +2065,7 @@ components:
         memberships:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyRole"
+            $ref: '#/components/schemas/PublicApiCompanyRole'
     PublicApiCompanyStructureOrganization:
       type: object
       required:
@@ -2067,11 +2083,11 @@ components:
         memberships:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyRole"
+            $ref: '#/components/schemas/PublicApiCompanyRole'
         teams:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyStructureTeam"
+            $ref: '#/components/schemas/PublicApiCompanyStructureTeam'
     PublicApiCompanyStructureCompany:
       type: object
       required:
@@ -2090,15 +2106,15 @@ components:
         memberships:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyRole"
+            $ref: '#/components/schemas/PublicApiCompanyRole'
         organizations:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyStructureOrganization"
+            $ref: '#/components/schemas/PublicApiCompanyStructureOrganization'
         teams:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyStructureTeam"
+            $ref: '#/components/schemas/PublicApiCompanyStructureTeam'
     PublicApiCompanyRolesResponse:
       type: object
       required:
@@ -2111,8 +2127,8 @@ components:
         roles:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyRole"
+            $ref: '#/components/schemas/PublicApiCompanyRole'
         companies:
           type: array
           items:
-            $ref: "#/components/schemas/PublicApiCompanyStructureCompany"
+            $ref: '#/components/schemas/PublicApiCompanyStructureCompany'

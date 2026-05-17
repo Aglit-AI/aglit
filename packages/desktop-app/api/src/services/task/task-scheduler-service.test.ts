@@ -280,6 +280,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     const result = await (service as any).executeToolNode(task, node, context);
 
     expect(result.status).toBe('succeeded');
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
+      'agentId'
+    );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
       'p1_chat',
@@ -290,7 +293,6 @@ describe('TaskSchedulerService chat task session routing', () => {
         create_session_id: 'task-task-123-run-123',
       }),
       expect.objectContaining({
-        agentId: 'lucas',
         sessionId: 'hidden',
       })
     );
@@ -323,6 +325,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       'xai-lucas-agent'
     );
     service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+      })
       .mockResolvedValueOnce({
         isError: false,
         _meta: {
@@ -383,15 +388,132 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
+      'p1_avatar',
+      expect.objectContaining({
+        action: 'speak',
+        text: 'I received your email and I\'m working on it now.',
+      }),
+      expect.objectContaining({
+        agentId: 'xai-lucas-agent',
+        sessionId: 'task-task-email-xai-run-email-xai-1',
+      })
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[1]).not.toHaveProperty(
+      'agentId'
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[2]).not.toHaveProperty(
+      'agentId'
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      2,
       'p1_chat',
       expect.objectContaining({
         action: 'send_message',
         agent_id: 'xai-lucas-agent',
-        agentId: 'xai-lucas-agent',
         create_session_id: 'task-task-email-xai-run-email-xai-1',
       }),
       expect.objectContaining({
-        agentId: 'xai-lucas-agent',
+        sessionId: 'hidden',
+      })
+    );
+  });
+
+  it('keeps the task configured email agent when one is explicit', async () => {
+    const service = createService();
+    service.emailRelayService.parseInboundMessage.mockReturnValue({
+      eventType: 'email.received',
+      text: 'Please run a Meridian smoke.',
+      threadId: 'thread-merdy-1',
+      messageId: 'message-merdy-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['merdy@aglit.ai'],
+      ccEmails: [],
+      subject: 'Need help',
+    });
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'merdy-chat-session',
+          agentId: 'meridian-lucas',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-email-merdy',
+      name: 'Merdy Email Task',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-email-merdy-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: 'meridian-lucas',
+          message: 'Handle the inbound email request fully.',
+        },
+      },
+    } as any;
+
+    const context = {
+      taskId: 'task-email-merdy',
+      taskName: 'Merdy Email Task',
+      runId: 'run-email-merdy-1',
+      sessionId: 'task-task-email-merdy-run-email-merdy-1',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'webhook',
+      event: {
+        eventType: 'email.received',
+        payload: {},
+        headers: {},
+        receivedAt: new Date().toISOString(),
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.emailRelayService.resolvePreferredAgentIdForInbound).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_avatar',
+      expect.objectContaining({
+        action: 'speak',
+        text: 'Merdy received your email and is working on it now.',
+      }),
+      expect.objectContaining({
+        agentId: 'meridian-lucas',
+        sessionId: 'task-task-email-merdy-run-email-merdy-1',
+      })
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[1]).not.toHaveProperty(
+      'agentId'
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[2]).not.toHaveProperty(
+      'agentId'
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      2,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'meridian-lucas',
+        create_session_id: 'task-task-email-merdy-run-email-merdy-1',
+      }),
+      expect.objectContaining({
         sessionId: 'hidden',
       })
     );
@@ -473,6 +595,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.stringContaining('/agents/aglit-agle-agent/sessions/task-chat-session'),
       { autoApproveTools: true }
     );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
+      'agentId'
+    );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
       'p1_chat',
@@ -483,7 +608,6 @@ describe('TaskSchedulerService chat task session routing', () => {
         enable_agent_mode: true,
       }),
       expect.objectContaining({
-        agentId: 'aglit-agle-agent',
         sessionId: 'hidden',
       })
     );
@@ -565,6 +689,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.stringContaining('/agents/import-acme-agent/sessions/managed-task-session'),
       { autoApproveTools: true }
     );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
+      'agentId'
+    );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
       'p1_chat',
@@ -575,7 +702,6 @@ describe('TaskSchedulerService chat task session routing', () => {
         enable_agent_mode: true,
       }),
       expect.objectContaining({
-        agentId: 'import-acme-agent',
         sessionId: 'hidden',
       })
     );

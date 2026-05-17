@@ -129,7 +129,6 @@ type RemoteUserAccessStatusResponse = {
   success?: boolean;
   status?: {
     enabled?: boolean;
-    tunnelUrl?: string | null;
     deviceId?: string;
     deviceName?: string;
   };
@@ -571,7 +570,6 @@ export function SecuritySessionsPage() {
   const [companyRoles, setCompanyRoles] = useState<CompanyMembershipRow[]>([]);
   const [remoteUserAccessStatus, setRemoteUserAccessStatus] = useState<{
     enabled: boolean;
-    tunnelUrl: string | null;
     deviceId: string;
     deviceName: string;
   } | null>(null);
@@ -705,7 +703,6 @@ export function SecuritySessionsPage() {
 
     setRemoteUserAccessStatus({
       enabled: response.status.enabled !== false,
-      tunnelUrl: response.status.tunnelUrl ?? null,
       deviceId: response.status.deviceId || '',
       deviceName: response.status.deviceName || 'This device',
     });
@@ -1236,7 +1233,7 @@ export function SecuritySessionsPage() {
           throw new Error(settingsResponse?.error || 'Failed to save device name');
         }
 
-        if (localStatus?.deviceId && localStatus.tunnelUrl) {
+        if (localStatus?.deviceId) {
           const syncResponse = await typedApi.call<{
             success?: boolean;
             error?: string;
@@ -1247,7 +1244,6 @@ export function SecuritySessionsPage() {
             body: {
               deviceId: localStatus.deviceId,
               deviceName: nextDeviceName,
-              tunnelUrl: localStatus.tunnelUrl,
               enabled: true,
             },
           });
@@ -1299,7 +1295,7 @@ export function SecuritySessionsPage() {
 
   const handleRegisterScopedDevice = useCallback(async () => {
     const localStatus = remoteUserAccessStatus;
-    if (!localStatus?.deviceId || !localStatus.tunnelUrl) {
+    if (!localStatus?.deviceId) {
       setRegisterDeviceError(
         'Anywhere Access must be enabled on this device before it can be shared to a scope.'
       );
@@ -1586,20 +1582,14 @@ export function SecuritySessionsPage() {
                 />
                 <InfoRow
                   label="Anywhere Access"
-                  value={
-                    remoteUserAccessStatus?.tunnelUrl ? 'Enabled' : 'Enable Anywhere Access first'
-                  }
+                  value={remoteUserAccessStatus?.enabled ? 'Enabled' : 'Enable Anywhere Access first'}
                 />
               </div>
-              {remoteUserAccessStatus?.tunnelUrl ? (
-                <p className="mt-3 break-all text-xs text-slate-400">
-                  Tunnel: {remoteUserAccessStatus.tunnelUrl}
-                </p>
-              ) : (
+              {!remoteUserAccessStatus?.enabled ? (
                 <p className="mt-3 text-xs text-amber-300">
-                  The current machine needs an active remote-access tunnel before it can be shared.
+                  The current machine needs Anywhere Access enabled before it can be shared.
                 </p>
-              )}
+              ) : null}
               <label className="mt-4 block space-y-2">
                 <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
                   Device name
@@ -1768,7 +1758,7 @@ export function SecuritySessionsPage() {
                   registerDeviceBusy ||
                   deviceNameSaving ||
                   deviceNameDraft.trim().length === 0 ||
-                  !remoteUserAccessStatus?.tunnelUrl ||
+                  !remoteUserAccessStatus?.deviceId ||
                   (!isAglitEmployee && availableScopeTypes.length === 0)
                 }
                 className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 px-4 py-2 text-sm font-medium text-sky-100 transition hover:border-sky-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"

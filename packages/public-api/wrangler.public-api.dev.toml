@@ -6,8 +6,6 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
 routes = [
-  # Root app host should land on the worker-backed remote app shell
-  { pattern = "app.aglit.ai/", zone_name = "aglit.ai" },
   # User management routes
   { pattern = "app.aglit.ai/api/users/*", zone_name = "aglit.ai" },
   # Subdomain management routes

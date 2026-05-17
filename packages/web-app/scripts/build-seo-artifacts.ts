@@ -35,7 +35,7 @@ const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '../dist');
 const indexHtmlPath = path.resolve(distDir, 'index.html');
 
-const HOME_TITLE = 'Aglit AI | Real computers. Real intelligence. Real results.';
+const HOME_TITLE = 'Aglit AI | Real computers. Real agents. Real results.';
 const HOME_DESCRIPTION =
   'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.';
 const HOME_KEYWORDS =

@@ -5,7 +5,11 @@ import {
   TerminalSecurityOptions,
 } from '../services/core/terminal/terminal-automation-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { applyRemoteSseHeaders, writeRemoteSseData } from './remote-access-sse';
+import {
+  applyRemoteSseHeaders,
+  writeRemoteSseData,
+  writeRemoteSsePadding,
+} from './remote-access-sse';
 
 export interface TerminalSessionsRouterDependencies {
   terminalService: TerminalService;
@@ -266,6 +270,9 @@ export function createTerminalSessionsRouter(
       res.flushHeaders();
     }
 
+    // Send an SSE comment large enough to push the stream through buffering proxies.
+    writeRemoteSsePadding(remoteReq, res);
+
     // Send initial status
     writeRemoteSseData(remoteReq, res, {
       type: 'status',
@@ -472,6 +479,11 @@ export function createTerminalSessionsRouter(
       path: '/:sessionId/open-window',
       method: 'POST',
       handler: openWindowHandler,
+    },
+    {
+      path: '/:windowId/stream',
+      method: 'POST',
+      handler: streamOutputHandler,
     },
     {
       path: '/:windowId/stream',

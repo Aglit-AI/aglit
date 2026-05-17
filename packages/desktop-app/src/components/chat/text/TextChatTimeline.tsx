@@ -1048,6 +1048,7 @@ interface TextChatTimelineProps {
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
   isRequestInFlight?: boolean;
+  localUserMessagePending?: boolean;
   isChatActiveOverride?: boolean;
   isSessionHydrating?: boolean;
   hasOlderHistory?: boolean;
@@ -1455,6 +1456,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   showHiddenMessages,
   userMessageSentCounter,
   isRequestInFlight,
+  localUserMessagePending,
   isChatActiveOverride,
   isSessionHydrating,
   hasOlderHistory,
@@ -1539,6 +1541,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isAwaitingUserMessage =
     session.sessionContext?.awaitingUserMessage === true ||
     session.sessionContext?.hiddenUntilUserMessage === true;
+  const effectiveIsAwaitingUserMessage =
+    isAwaitingUserMessage && localUserMessagePending !== true;
   const prewarmExamplePhrases = useMemo(() => {
     const raw = session.sessionContext?.prewarmExamplePhrases;
     if (!Array.isArray(raw)) return [];
@@ -1614,7 +1618,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [effectiveShowHiddenMessages, session.messages]);
 
   const examplePhrases = useMemo(() => {
-    if (isAwaitingUserMessage && prewarmExamplePhrases.length > 0) {
+    if (effectiveIsAwaitingUserMessage && prewarmExamplePhrases.length > 0) {
       return prewarmExamplePhrases;
     }
     // Use filtered example phrases if provided (already filtered by ChatDialog controller)
@@ -1629,7 +1633,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [
     effectiveFilteredExamplePhrases,
     agent?.examplePhrases,
-    isAwaitingUserMessage,
+    effectiveIsAwaitingUserMessage,
     prewarmExamplePhrases,
   ]);
 
@@ -1698,7 +1702,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
 
   const shouldHidePrewarmGreeting =
-    hidePrewarmGreeting || (isAwaitingUserMessage && !hasVisibleUserMessage);
+    hidePrewarmGreeting || (effectiveIsAwaitingUserMessage && !hasVisibleUserMessage);
 
   // Build timeline items internally from session
   const items = useMemo(
@@ -1892,7 +1896,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showStreamingBanner =
     (sessionActivityActive || hasLocalPendingRequest) &&
     !wasSessionManuallyStopped &&
-    !isAwaitingUserMessage &&
+    !effectiveIsAwaitingUserMessage &&
     (hasUserMessage || hasLocalPendingRequest || Boolean(effectiveStreamingText.trim().length));
   const isAssistantTurnActive =
     !wasSessionManuallyStopped &&
@@ -3080,7 +3084,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       ) : null;
     const awaitingReplyBanner =
       !shouldShowConversationLoadingState &&
-      isAwaitingUserMessage &&
+      effectiveIsAwaitingUserMessage &&
       !prewarmGreeting &&
       !pendingApprovalBannerElement &&
       !thinkingBanner ? (

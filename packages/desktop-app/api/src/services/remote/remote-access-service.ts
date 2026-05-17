@@ -23,17 +23,12 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
-import { SystemSettingsService } from '../system-settings-service';
+import { SystemSettingsService, type SystemSettings } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
-import { registerLocalTunnelPort } from './tunnel-providers/local-tunnel-provider';
 
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
-import {
-  LocalTunnelProvider,
-  TryCloudflareTunnelProvider,
-  TunnelProvider,
-} from './tunnel-providers';
+import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -318,7 +313,22 @@ const PUBLIC_CHAT_SESSIONS_PERSISTENCE_RELATIVE_PATH = path.join(
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
-const RESERVED_TRYCLOUDFLARE_HOSTS = new Set(['api.trycloudflare.com']);
+const TUNNEL_HEALTH_CHECK_TIMEOUT_MS = 12_000;
+const USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES = 3;
+const readPositiveIntegerEnv = (name: string, fallback: number): number => {
+  const raw = process.env[name]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+const USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS',
+  15_000
+);
+const USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS =
+  readPositiveIntegerEnv('AGLIT_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS', 10_000);
 const BENIGN_TUNNEL_STARTUP_ERROR_SNIPPETS = [
   'Cannot determine default origin certificate path',
   'No file cert.pem',
@@ -509,7 +519,7 @@ const getSharedRemoteAccessRuntimeState = (): SharedRemoteAccessRuntimeState => 
  * RemoteAccessService
  *
  * Unified service that manages both subdomain mappings and remote access configuration.
- * Also manages remote tunnel connectivity (TryCloudflare by default) for secure MCP connections.
+ * Also manages remote tunnel connectivity for secure MCP connections.
  * Consolidates what was previously split between SubdomainMappingService and RemoteAccessService.
  */
 @singleton()
@@ -658,12 +668,20 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async resolveUserRemoteAccessOwnerId(): Promise<string | null> {
-    return (
+    const ownerId =
       this.userRemoteAccessUserId ??
       (await this.getUserIdFromContext()) ??
       (await this.getPrimaryUserId()) ??
-      (await this.getFallbackAnywhereAccessUserId())
-    );
+      (await this.getFallbackAnywhereAccessUserId());
+    if (ownerId) {
+      return ownerId;
+    }
+
+    if (this.isManagedRemoteAccessRuntime() && (await this.isSystemAnywhereAccessEnabled())) {
+      return 'default-user';
+    }
+
+    return null;
   }
 
   private isRateLimitedError(error: unknown): boolean {
@@ -744,6 +762,32 @@ export class RemoteAccessService extends EventEmitter {
         }`
       );
       return null;
+    }
+  }
+
+  private isManagedRemoteAccessRuntime(): boolean {
+    return process.env.AGLIT_MANAGED_DEVICE === '1';
+  }
+
+  private async isSystemAnywhereAccessEnabled(): Promise<boolean> {
+    const systemSettingsService = await this.resolveSystemSettingsService();
+    if (systemSettingsService) {
+      return await systemSettingsService.isAnywhereAccessEnabled();
+    }
+
+    try {
+      if (typeof this.storageManager.get !== 'function') {
+        return false;
+      }
+      const settings = await this.storageManager.get<SystemSettings>('systemSettings', 'settings');
+      return settings?.enableAnywhereAccess === true;
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to read system Anywhere Access setting: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+      return false;
     }
   }
 
@@ -964,12 +1008,9 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
-    // Production/shared-tunnel mode should route all agent/workspace traffic through the single
-    // device-scoped tunnel. Keep dedicated per-agent tunnels only for the local tunnel provider.
-    if (this.tunnelProvider?.id !== 'local') {
-      return false;
-    }
-    return this.mappingNeedsRemoteTunnel(mapping);
+    // Agent/workspace traffic routes through the single device-scoped named tunnel.
+    void mapping;
+    return false;
   }
 
   private async shouldProvisionUserTunnel(
@@ -1040,11 +1081,6 @@ export class RemoteAccessService extends EventEmitter {
   private resolveWebhookBaseUrl(mapping: RemoteAccessMapping): string | null {
     if (!mapping.subdomainHash) {
       return null;
-    }
-
-    if (this.tunnelProvider?.id === 'local') {
-      const port = process.env.REMOTE_WEBHOOK_PORT || '49120';
-      return `http://localhost:${port}`;
     }
 
     if (mapping.domain) {
@@ -1118,12 +1154,13 @@ export class RemoteAccessService extends EventEmitter {
 
   private async anyUserHasAnywhereAccessEnabled(): Promise<boolean> {
     try {
-      const systemSettingsService = await this.resolveSystemSettingsService();
-      if (systemSettingsService) {
-        const systemFlag = await systemSettingsService.isAnywhereAccessEnabled();
-        if (systemFlag === false) {
-          return false;
-        }
+      const systemFlag = await this.isSystemAnywhereAccessEnabled();
+      if (systemFlag === false) {
+        return false;
+      }
+
+      if (this.isManagedRemoteAccessRuntime()) {
+        return true;
       }
 
       const { container } = await import('tsyringe');
@@ -1189,12 +1226,16 @@ export class RemoteAccessService extends EventEmitter {
 
   async getUserRemoteAccessInfo(): Promise<{ enabled: boolean; tunnelUrl: string | null }> {
     const userId = await this.resolveUserRemoteAccessOwnerId();
-    if (!userId) {
+    const systemEnabled = await this.isSystemAnywhereAccessEnabled();
+    if (!systemEnabled) {
       return { enabled: false, tunnelUrl: null };
     }
 
     try {
-      const enabled = await this.getUserRemoteAccessSetting(userId);
+      const enabled =
+        this.isManagedRemoteAccessRuntime() || !userId
+          ? true
+          : await this.getUserRemoteAccessSetting(userId);
       const tunnelUrl = this.userRemoteAccessTunnel?.info?.url ?? null;
       return { enabled, tunnelUrl };
     } catch (error) {
@@ -1356,21 +1397,23 @@ export class RemoteAccessService extends EventEmitter {
       }, publicChat: ${this.remoteInfraConfig.features.publicChatEnabled}, remoteMcp: ${this.remoteInfraConfig.features.remoteMcpEnabled}`
     );
     this.loadPersistedPublicChatSessionsFromDisk();
-    void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
-    void this.refreshWorkerModeFromSettings()
-      .then(enabled => {
-        if (enabled) {
-          return this.ensureUserRemoteAccessForOwner();
-        }
-        return undefined;
-      })
-      .catch(error => {
-        console.warn(
-          '⚠️ [RemoteAccess] Unable to initialize worker mode from settings:',
-          error instanceof Error ? error.message : error
-        );
-      });
+    if (process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT !== '1') {
+      void this.loadMappingsFromDisk();
+      void this.refreshWorkerModeFromSettings()
+        .then(enabled => {
+          if (enabled) {
+            return this.ensureUserRemoteAccessForOwner();
+          }
+          return undefined;
+        })
+        .catch(error => {
+          console.warn(
+            '⚠️ [RemoteAccess] Unable to initialize worker mode from settings:',
+            error instanceof Error ? error.message : error
+          );
+        });
+    }
   }
 
   private createTunnelProvider(): TunnelProvider | null {
@@ -1385,20 +1428,10 @@ export class RemoteAccessService extends EventEmitter {
           binaryName: this.remoteInfraConfig.tunnelBinaryName,
           binaryPathCandidates: this.remoteInfraConfig.tunnelBinaryPathCandidates,
           logger: {
-            log: (message: string) => this.log(`🌐 [TryCloudflare] ${message}`),
-            warn: (...args: any[]) => console.warn('[TryCloudflare]', ...args),
-            error: (...args: any[]) => console.error('[TryCloudflare]', ...args),
-            debug: (message: string) => this.debug(`🌐 [TryCloudflare] ${message}`),
-          },
-        });
-      case 'local':
-        return new LocalTunnelProvider({
-          hostname: process.env.AGLIT_LOCAL_TUNNEL_HOST || 'localhost',
-          logger: {
-            log: (message: string) => this.log(`🏠 [LocalTunnel] ${message}`),
-            warn: (...args: any[]) => console.warn('[LocalTunnel]', ...args),
-            error: (...args: any[]) => console.error('[LocalTunnel]', ...args),
-            debug: (message: string) => this.debug(`🏠 [LocalTunnel] ${message}`),
+            log: (message: string) => this.log(`🌐 [CloudflareNamedTunnel] ${message}`),
+            warn: (...args: any[]) => console.warn('[CloudflareNamedTunnel]', ...args),
+            error: (...args: any[]) => console.error('[CloudflareNamedTunnel]', ...args),
+            debug: (message: string) => this.debug(`🌐 [CloudflareNamedTunnel] ${message}`),
           },
         });
       case 'disabled':
@@ -1457,7 +1490,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private isValidTunnelUrlCandidate(candidate: string, provider: TunnelProvider): boolean {
-    if (provider.id !== 'trycloudflare') {
+    if (typeof provider.isManagedHostname !== 'function') {
       return true;
     }
 
@@ -1468,17 +1501,7 @@ export class RemoteAccessService extends EventEmitter {
           ? normalizedCandidate
           : `https://${normalizedCandidate}`
       );
-      const hostname = parsed.hostname.toLowerCase();
-
-      if (!hostname.endsWith('.trycloudflare.com')) {
-        return false;
-      }
-
-      if (RESERVED_TRYCLOUDFLARE_HOSTS.has(hostname)) {
-        verboseLog(`⚠️ [Tunnel] Ignoring reserved trycloudflare hostname from output: ${hostname}`);
-        return false;
-      }
-      return true;
+      return provider.isManagedHostname(parsed.hostname.toLowerCase());
     } catch {
       return false;
     }
@@ -1500,17 +1523,8 @@ export class RemoteAccessService extends EventEmitter {
     return `.${this.domainRoot}`;
   }
 
-  private isTemporaryTunnelUrl(url: string | null | undefined): boolean {
-    if (!url || !this.tunnelProvider) {
-      return false;
-    }
-
-    switch (this.tunnelProvider.id) {
-      case 'trycloudflare':
-        return url.includes('trycloudflare.com');
-      default:
-        return false;
-    }
+  private isTemporaryTunnelUrl(_url: string | null | undefined): boolean {
+    return false;
   }
 
   private isManagedTunnelHostname(hostname: string): boolean {
@@ -1518,12 +1532,11 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     }
 
-    switch (this.tunnelProvider.id) {
-      case 'trycloudflare':
-        return hostname.endsWith('.trycloudflare.com');
-      default:
-        return false;
+    if (typeof this.tunnelProvider.isManagedHostname === 'function') {
+      return this.tunnelProvider.isManagedHostname(hostname.toLowerCase());
     }
+
+    return false;
   }
 
   private getDefaultChatStreamPreferences(): ChatStreamPreferences {
@@ -3130,8 +3143,8 @@ export class RemoteAccessService extends EventEmitter {
     }
     try {
       verboseLog(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
-      const allowDedicatedTunnel =
-        requiresDedicatedTunnel === true && this.tunnelProvider?.id === 'local';
+      const allowDedicatedTunnel = false;
+      void requiresDedicatedTunnel;
 
       // Check if remote access mapping exists (enabled or disabled)
       const existingMapping = await this.getRemoteAccessMapping(agentId);
@@ -3361,33 +3374,7 @@ export class RemoteAccessService extends EventEmitter {
         remoteMcpEnabled: true,
       });
 
-      // For local tunnel provider, wait for the actual tunnel to start and get its URL
-      let actualTunnelUrl = mapping.tunnelUrl;
-      if (this.tunnelProvider?.id === 'local') {
-        verboseLog(`⏳ [RemoteAccess] Waiting for local tunnel to start for MCP agent: ${agentId}`);
-        const maxWaitMs = 10000;
-        const pollIntervalMs = 100;
-        const startTime = Date.now();
-
-        while (Date.now() - startTime < maxWaitMs) {
-          const tunnelEntry = this.agentTunnels.get(agentId);
-          if (tunnelEntry?.info?.url && tunnelEntry.info.status === 'active') {
-            actualTunnelUrl = tunnelEntry.info.url;
-            verboseLog(`✅ [RemoteAccess] Local tunnel started for MCP: ${actualTunnelUrl}`);
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
-        }
-
-        if (!actualTunnelUrl || actualTunnelUrl === mapping.tunnelUrl) {
-          verboseLog(
-            `⚠️ [RemoteAccess] Local tunnel did not start in time for MCP, using placeholder URL`
-          );
-        }
-      }
-
       mapping.remoteMcpEnabled = true;
-      mapping.tunnelUrl = actualTunnelUrl;
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
@@ -3422,37 +3409,9 @@ export class RemoteAccessService extends EventEmitter {
 
       const mapping = await this.enableRemoteAccess(agentId, accessToken, true);
 
-      // For local tunnel provider, wait for the actual tunnel to start and get its URL
-      let actualTunnelUrl = mapping.tunnelUrl;
-      if (this.tunnelProvider?.id === 'local') {
-        verboseLog(
-          `⏳ [RemoteAccess] Waiting for local tunnel to start for webhook agent: ${agentId}`
-        );
-        const maxWaitMs = 10000;
-        const pollIntervalMs = 100;
-        const startTime = Date.now();
-
-        while (Date.now() - startTime < maxWaitMs) {
-          const tunnelEntry = this.agentTunnels.get(agentId);
-          if (tunnelEntry?.info?.url && tunnelEntry.info.status === 'active') {
-            actualTunnelUrl = tunnelEntry.info.url;
-            verboseLog(`✅ [RemoteAccess] Local tunnel started for webhook: ${actualTunnelUrl}`);
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
-        }
-
-        if (!actualTunnelUrl || actualTunnelUrl === mapping.tunnelUrl) {
-          verboseLog(
-            `⚠️ [RemoteAccess] Local tunnel did not start in time for webhook, using placeholder URL`
-          );
-        }
-      }
-
       mapping.webhookEnabled = true;
       const baseUrl = this.resolveWebhookBaseUrl(mapping);
       mapping.webhookUrl = baseUrl ? this.buildWebhookUrl(baseUrl) : null;
-      mapping.tunnelUrl = actualTunnelUrl;
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
@@ -3509,39 +3468,14 @@ export class RemoteAccessService extends EventEmitter {
         publicChatEnabled: true,
       });
 
-      // For local tunnel provider, wait for the actual tunnel to start and get its URL
-      let actualTunnelUrl = mapping.tunnelUrl;
-      if (this.tunnelProvider?.id === 'local') {
-        verboseLog(`⏳ [RemoteAccess] Waiting for local tunnel to start for agent: ${agentId}`);
-        const maxWaitMs = 10000;
-        const pollIntervalMs = 100;
-        const startTime = Date.now();
-
-        while (Date.now() - startTime < maxWaitMs) {
-          const tunnelEntry = this.agentTunnels.get(agentId);
-          if (tunnelEntry?.info?.url && tunnelEntry.info.status === 'active') {
-            actualTunnelUrl = tunnelEntry.info.url;
-            verboseLog(`✅ [RemoteAccess] Local tunnel started: ${actualTunnelUrl}`);
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
-        }
-
-        if (!actualTunnelUrl || actualTunnelUrl === mapping.tunnelUrl) {
-          verboseLog(`⚠️ [RemoteAccess] Local tunnel did not start in time, using placeholder URL`);
-        }
-      }
-
-      // Use tunnel provider to build the appropriate public chat URL format
-      // (subdomain-based for Cloudflare, path-based for local dev)
+      // Use the stable domain path backed by the shared named tunnel.
       const publicChatUrl =
-        this.tunnelProvider && actualTunnelUrl
-          ? this.tunnelProvider.buildPublicChatUrl(actualTunnelUrl, agentId, mapping.domain)
+        this.tunnelProvider && mapping.domain
+          ? this.tunnelProvider.buildPublicChatUrl('', agentId, mapping.domain)
           : null;
 
       mapping.publicChatEnabled = true;
       mapping.publicChatUrl = publicChatUrl;
-      mapping.tunnelUrl = actualTunnelUrl;
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
@@ -4955,24 +4889,6 @@ export class RemoteAccessService extends EventEmitter {
             `🔄 [RemoteAccess] Loading ${enabledMappings.length} enabled agents into memory`
           );
 
-          const isLocalTunnelProvider = this.tunnelProvider?.id === 'local';
-          const extractLocalPort = (url: string | null | undefined): number | null => {
-            if (!url || typeof url !== 'string') {
-              return null;
-            }
-            try {
-              const parsed = new URL(url);
-              const hostname = parsed.hostname.toLowerCase();
-              if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
-                return null;
-              }
-              const port = parseInt(parsed.port, 10);
-              return Number.isNaN(port) ? null : port;
-            } catch {
-              return null;
-            }
-          };
-
           for (const mapping of enabledMappings) {
             // Register agent for status monitoring during recovery
             this.registerAgentStatus(mapping.agentId, {
@@ -4982,30 +4898,6 @@ export class RemoteAccessService extends EventEmitter {
             verboseLog(
               `📊 [RemoteAccess] Registered agent ${mapping.agentId} with status tracker during recovery`
             );
-
-            if (isLocalTunnelProvider) {
-              const localPort =
-                extractLocalPort(mapping.tunnelUrl) ?? extractLocalPort(mapping.publicChatUrl);
-              if (localPort) {
-                let canRegister = true;
-                if (mapping.tunnelPid) {
-                  try {
-                    process.kill(mapping.tunnelPid, 0);
-                  } catch {
-                    canRegister = false;
-                    verboseLog(
-                      `⚠️ [RemoteAccess] Local tunnel PID ${mapping.tunnelPid} not running for ${mapping.agentId}; skipping port registration`
-                    );
-                  }
-                }
-                if (canRegister) {
-                  registerLocalTunnelPort(localPort, mapping.agentId);
-                  verboseLog(
-                    `✅ [RemoteAccess] Rehydrated local tunnel registry ${localPort} -> ${mapping.agentId}`
-                  );
-                }
-              }
-            }
 
             if (!this.requiresDedicatedAgentTunnel(mapping)) {
               this.enabledAgents.delete(mapping.agentId);
@@ -5715,11 +5607,12 @@ export class RemoteAccessService extends EventEmitter {
         `🌐 [Tunnel] Creating tunnel for agent ${agentId} pointing to localhost:${agentPort}`
       );
 
-      const tunnelProcess = provider.spawnTunnel({
+      const tunnelOptions = {
         agentId,
         localPort: agentPort,
         metadata: { purpose: 'agent' },
-      });
+      };
+      const tunnelProcess = provider.spawnTunnel(tunnelOptions);
       // Allow the tunnel process to outlive the Electron parent so Anywhere Access keeps working.
       tunnelProcess.unref();
 
@@ -5802,32 +5695,6 @@ export class RemoteAccessService extends EventEmitter {
         `🔍 [DEBUG] handleUrlFound mapping check: mapping=${!!mapping}, enabled=${mapping?.enabled}, pid=${tunnelProcess.pid}`
       );
       if (mapping && tunnelProcess.pid) {
-        // Update mapping with actual tunnel URL and publicChatUrl for local tunnel provider
-        if (provider.id === 'local') {
-          mapping.tunnelUrl = normalizedTunnelUrl;
-          mapping.publicChatUrl = provider.buildPublicChatUrl(
-            normalizedTunnelUrl,
-            agentId,
-            mapping.domain
-          );
-          mapping.updatedAt = new Date().toISOString();
-          await this.saveMapping(mapping);
-
-          // Also update the agent config so UI shows correct URL
-          try {
-            const { container } = await import('tsyringe');
-            const agentManagementService = container.resolve('AgentManagementService') as any;
-            await agentManagementService.updateAgent(agentId, {
-              remotePublicChatUrl: mapping.publicChatUrl,
-            });
-            verboseLog(
-              `✅ [Tunnel] Updated publicChatUrl for local tunnel: ${mapping.publicChatUrl}`
-            );
-          } catch (updateError) {
-            console.warn(`⚠️ [Tunnel] Failed to update agent publicChatUrl:`, updateError);
-          }
-        }
-
         // Note: Only track PID in memory, don't save mapping to avoid race conditions
         // monitorAgentTunnel handles all mapping updates to disk
         verboseLog(
@@ -5904,6 +5771,15 @@ export class RemoteAccessService extends EventEmitter {
         reject(error);
       }
     });
+
+    const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.({
+      agentId,
+      localPort: tunnelEntry.info.localPort,
+      metadata: { purpose: 'agent' },
+    });
+    if (configuredTunnelUrl) {
+      void handleUrlFound(configuredTunnelUrl);
+    }
   }
 
   /**
@@ -6122,7 +5998,6 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           // Step 3: Update in-memory and persistent storage
-          // Use the actual tunnel URL (important for local tunnels like http://localhost:49201)
           mapping.tunnelUrl = newTunnelUrl;
           mapping.isActive = true;
           mapping.updatedAt = new Date().toISOString();
@@ -6202,68 +6077,6 @@ export class RemoteAccessService extends EventEmitter {
 
   private normalizeTunnelHostname(tunnelUrl: string): string {
     return tunnelUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
-  }
-
-  private buildLocalUserRemoteAccessTunnelUrl(port = this.getRemoteAccessServerPort()): string {
-    return `http://localhost:${port}`;
-  }
-
-  private isCurrentLocalUserTunnelUrl(
-    tunnelUrl: string | undefined | null,
-    desiredPort: number
-  ): boolean {
-    if (!tunnelUrl) {
-      return false;
-    }
-
-    try {
-      const parsed = new URL(tunnelUrl.startsWith('http') ? tunnelUrl : `http://${tunnelUrl}`);
-      const hostname = parsed.hostname.toLowerCase();
-      const port = Number.parseInt(parsed.port, 10);
-      return (
-        (hostname === 'localhost' || hostname === '127.0.0.1') &&
-        Number.isFinite(port) &&
-        port === desiredPort
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  private createLocalUserRemoteAccessTunnelInfo(
-    userId: string,
-    remoteAccessPort = this.getRemoteAccessServerPort(),
-    nowIso = new Date().toISOString()
-  ): TunnelInfo {
-    return {
-      targetType: 'user',
-      userId,
-      url: this.buildLocalUserRemoteAccessTunnelUrl(remoteAccessPort),
-      localPort: remoteAccessPort,
-      startedAt: nowIso,
-      lastHeartbeat: nowIso,
-      status: 'active',
-    };
-  }
-
-  private async setLocalUserRemoteAccessTunnel(userId: string): Promise<TunnelInfo> {
-    const remoteAccessPort = this.getRemoteAccessServerPort();
-    const nowIso = new Date().toISOString();
-    const tunnelInfo = this.createLocalUserRemoteAccessTunnelInfo(userId, remoteAccessPort, nowIso);
-
-    this.userRemoteAccessTunnel = {
-      process: null,
-      info: tunnelInfo,
-    };
-
-    await this.saveUserTunnelState(userId, {
-      tunnelUrl: tunnelInfo.url,
-      localPort: tunnelInfo.localPort,
-      savedAt: tunnelInfo.startedAt,
-      lastSeenAt: tunnelInfo.lastHeartbeat,
-    });
-
-    return tunnelInfo;
   }
 
   private async checkTunnelReachability(tunnelUrl: string, agentId?: string): Promise<boolean> {
@@ -6358,7 +6171,7 @@ export class RemoteAccessService extends EventEmitter {
     );
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const timeoutId = setTimeout(() => controller.abort(), TUNNEL_HEALTH_CHECK_TIMEOUT_MS);
 
     try {
       const response = await fetch(healthUrl.toString(), {
@@ -6433,37 +6246,6 @@ export class RemoteAccessService extends EventEmitter {
     const storedState = await this.loadUserTunnelState(userId);
     if (!storedState?.tunnelUrl) {
       return null;
-    }
-
-    if (this.tunnelProvider?.id === 'local') {
-      const localUrlIsCurrent = this.isCurrentLocalUserTunnelUrl(
-        storedState.tunnelUrl,
-        desiredPort
-      );
-      const localPortIsCurrent =
-        storedState.localPort === undefined || storedState.localPort === desiredPort;
-
-      if (!localUrlIsCurrent || !localPortIsCurrent) {
-        verboseLog(
-          `🧹 [UserRemoteAccess] Local provider refusing stale stored tunnel ${storedState.tunnelUrl} for port ${storedState.localPort ?? 'unknown'}; expected ${this.buildLocalUserRemoteAccessTunnelUrl(desiredPort)}`
-        );
-        await this.clearUserTunnelState(userId);
-        return null;
-      }
-
-      const nowIso = new Date().toISOString();
-      const tunnelInfo = this.createLocalUserRemoteAccessTunnelInfo(userId, desiredPort, nowIso);
-      this.userRemoteAccessTunnel = {
-        process: null,
-        info: tunnelInfo,
-      };
-      await this.saveUserTunnelState(userId, {
-        tunnelUrl: tunnelInfo.url,
-        localPort: tunnelInfo.localPort,
-        savedAt: storedState.savedAt ?? nowIso,
-        lastSeenAt: nowIso,
-      });
-      return tunnelInfo;
     }
 
     let managedProcess: ManagedTunnelProcess | null = null;
@@ -6670,10 +6452,12 @@ export class RemoteAccessService extends EventEmitter {
         `🌐 [UserRemoteAccess] Creating ${provider.displayName} tunnel pointing to localhost:${localPort}`
       );
 
-      const tunnelProcess = provider.spawnTunnel({
+      const tunnelOptions = {
         localPort,
         metadata: { purpose: 'user-remote-access', userId: normalizedUserId ?? undefined },
-      });
+      };
+      const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.(tunnelOptions) ?? null;
+      const tunnelProcess = provider.spawnTunnel(tunnelOptions);
       // Detach so the tunnel keeps running even if the desktop process exits.
       tunnelProcess.unref();
 
@@ -6736,18 +6520,7 @@ export class RemoteAccessService extends EventEmitter {
           });
         }
 
-        // Stop listening to stdio but DON'T destroy the pipes.
-        // Destroying pipes causes SIGPIPE when cloudflared writes more output after URL extraction.
-        // Just remove listeners and let the streams drain naturally - cloudflared will keep running.
-        try {
-          tunnelProcess.stdout?.removeAllListeners();
-          tunnelProcess.stderr?.removeAllListeners();
-          verboseLog(`🔌 [UserRemoteAccess] Removed stdio listeners from tunnel process`);
-        } catch (detachError) {
-          verboseLog(
-            `⚠️ [UserRemoteAccess] Could not remove stdio listeners: ${detachError instanceof Error ? detachError.message : detachError}`
-          );
-        }
+        // Keep stdout/stderr listeners attached so cloudflared diagnostics continue to flow.
 
         // Check if tunnel is immediately reachable, warn if not (Cloudflare edge propagation can take up to 60s)
         try {
@@ -6827,6 +6600,10 @@ export class RemoteAccessService extends EventEmitter {
           reject(error);
         }
       });
+
+      if (configuredTunnelUrl) {
+        void handleUrlFound(configuredTunnelUrl);
+      }
     });
   }
 
@@ -6877,10 +6654,10 @@ export class RemoteAccessService extends EventEmitter {
 
     this.userRemoteAccessHeartbeat = setInterval(() => {
       void this.monitorUserRemoteAccessTunnel();
-    }, 60000); // 1 minute
+    }, USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS);
 
     verboseLog(
-      `🔄 [Heartbeat] Started user remote access heartbeat for ${this.userRemoteAccessUserId}`
+      `🔄 [Heartbeat] Started user remote access heartbeat for ${this.userRemoteAccessUserId} every ${USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS}ms`
     );
 
     // Kick off an immediate check so we don't wait a full minute on startup
@@ -6909,47 +6686,6 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
-    // Local tunnel provider: skip tunnel process management but still register with API
-    if (this.tunnelProvider?.id === 'local') {
-      const desiredPort = this.getRemoteAccessServerPort();
-      const tunnelEntry = this.userRemoteAccessTunnel;
-      const currentUrlIsValid = this.isCurrentLocalUserTunnelUrl(
-        tunnelEntry?.info.url,
-        desiredPort
-      );
-      const currentPortIsValid = tunnelEntry?.info.localPort === desiredPort;
-
-      if (!currentUrlIsValid || !currentPortIsValid) {
-        verboseLog(
-          `🔁 [UserRemoteAccess] Local provider refreshing tunnel registration from ${tunnelEntry?.info.url ?? 'none'}:${tunnelEntry?.info.localPort ?? 'unknown'} to ${this.buildLocalUserRemoteAccessTunnelUrl(desiredPort)}`
-        );
-        const tunnelInfo = await this.setLocalUserRemoteAccessTunnel(userId);
-        this.userRemoteAccessRegistrationAt = null;
-        await this.registerUserRemoteAccessWithAPI(userId, tunnelInfo.url);
-        await this.reconcileSharedTunnelMappings(tunnelInfo.url);
-        return;
-      }
-
-      if (!tunnelEntry) {
-        verboseLog(`⚠️ [UserRemoteAccess] Local provider: no tunnel URL available`);
-        return;
-      }
-
-      const tunnelUrl = tunnelEntry.info.url;
-      const shouldRegister =
-        !this.userRemoteAccessRegistrationAt ||
-        Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000;
-      if (shouldRegister) {
-        verboseLog(`📡 [UserRemoteAccess] Local provider heartbeat registration for ${tunnelUrl}`);
-        await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
-      } else {
-        verboseLog(
-          `⏭️ [UserRemoteAccess] Local provider: skipping registration (last: ${Math.floor((Date.now() - (this.userRemoteAccessRegistrationAt || 0)) / 1000)}s ago)`
-        );
-      }
-      return;
-    }
-
     if (this.userTunnelCooldownUntil && this.userTunnelCooldownUntil > Date.now()) {
       verboseLog(
         `⏳ [UserRemoteAccess] Skipping tunnel restart; cooldown active for ${Math.ceil((this.userTunnelCooldownUntil - Date.now()) / 1000)}s`
@@ -6969,6 +6705,7 @@ export class RemoteAccessService extends EventEmitter {
       let tunnelEntry = this.userRemoteAccessTunnel;
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;
+      let tunnelHealthCheckFailed = false;
       const desiredPort = this.getRemoteAccessServerPort();
 
       if (!tunnelEntry) {
@@ -7045,13 +6782,21 @@ export class RemoteAccessService extends EventEmitter {
                 } else {
                   this.userRemoteAccessFailureCount += 1;
                   const attempt = this.userRemoteAccessFailureCount;
-                  console.warn(
-                    `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check (attempt ${attempt}); replacing immediately`
-                  );
-                  this.userRemoteAccessFailureCount = 0;
-                  await this.cleanupUserRemoteAccessTunnel();
-                  this.setUserTunnelCooldown(60 * 1000);
-                  needsNewTunnel = true;
+                  tunnelHealthCheckFailed = true;
+                  if (attempt >= USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES) {
+                    console.warn(
+                      `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check after ${attempt} consecutive attempts; replacing tunnel`
+                    );
+                    this.userRemoteAccessFailureCount = 0;
+                    await this.cleanupUserRemoteAccessTunnel();
+                    this.setUserTunnelCooldown(USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS);
+                    needsNewTunnel = true;
+                  } else {
+                    console.warn(
+                      `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check (attempt ${attempt}/${USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES}); keeping current tunnel until failures are consecutive`
+                    );
+                    needsNewTunnel = false;
+                  }
                 }
               }
             }
@@ -7096,14 +6841,17 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const shouldRegister =
-        needsNewTunnel ||
-        !this.userRemoteAccessRegistrationAt ||
-        Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000;
+        !tunnelHealthCheckFailed &&
+        (needsNewTunnel ||
+          !this.userRemoteAccessRegistrationAt ||
+          Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000);
 
       if (shouldRegister) {
-        await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
+        await this.registerUserRemoteAccessWithAPI(userId);
       }
-      await this.reconcileSharedTunnelMappings(tunnelUrl);
+      if (!tunnelHealthCheckFailed) {
+        await this.reconcileSharedTunnelMappings(tunnelUrl);
+      }
     } catch (error) {
       console.error('❌ [UserRemoteAccess] Heartbeat error:', error);
       if (this.isRateLimitedError(error)) {
@@ -7428,31 +7176,22 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError('Anywhere access is not enabled for this user', userId);
     }
 
-    let tunnelUrl: string;
-
-    // Local tunnel provider: use direct URL to remote access server (no tunnel process needed)
-    if (this.tunnelProvider?.id === 'local') {
-      const tunnelInfo = await this.setLocalUserRemoteAccessTunnel(userId);
-      tunnelUrl = tunnelInfo.url;
-      this.log(`✅ Local dev mode: using direct URL ${tunnelUrl} for user remote access`);
-    } else {
-      let tunnelInfo: TunnelInfo;
-      try {
-        tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
-        this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
-      } catch (error) {
-        this.log(
-          `❌ Failed to initialize user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
-        );
-        throw new TunnelError('Failed to enable user remote access');
-      }
-      tunnelUrl = tunnelInfo.url;
+    let tunnelInfo: TunnelInfo;
+    try {
+      tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
+      this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
+    } catch (error) {
+      this.log(
+        `❌ Failed to initialize user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      throw new TunnelError('Failed to enable user remote access');
     }
+    const tunnelUrl = tunnelInfo.url;
     const needsRegistration = true;
 
     // Register/update with public API if needed
     if (needsRegistration) {
-      await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
+      await this.registerUserRemoteAccessWithAPI(userId);
     }
 
     this.startUserRemoteAccessHeartbeat();
@@ -7487,22 +7226,15 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Register user's remote access URLs with the public API.
-   * Uses the multi-device endpoint (/users/me/devices) for new registrations,
-   * with fallback to legacy endpoint (/users/me/remote-access) for compatibility.
+   * Register this remote access device with the public API. The public API derives
+   * the managed device API URL from deviceId instead of accepting a tunnel URL.
    */
-  private async registerUserRemoteAccessWithAPI(_userId: string, tunnelUrl: string): Promise<void> {
-    // Ensure tunnel URL has https:// protocol
-    const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
-
-    // Get device identification for multi-device support
+  private async registerUserRemoteAccessWithAPI(_userId: string): Promise<void> {
     const { deviceId, deviceName, platform, specs } = await this.getRegisteredDeviceInfo();
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
-    this.log(
-      `📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}, tunnelUrl=${normalizedTunnelUrl}`
-    );
+    this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);
 
     const registrationPayload = {
       deviceId,
@@ -7510,12 +7242,10 @@ export class RemoteAccessService extends EventEmitter {
       ...(appVersion ? { appVersion } : {}),
       platform,
       specs,
-      tunnelUrl: normalizedTunnelUrl,
       enabled: true,
     };
 
     try {
-      // Try new multi-device endpoint first
       const response = await this.callManagementService<{
         success: boolean;
         deviceId?: string;
@@ -7536,31 +7266,9 @@ export class RemoteAccessService extends EventEmitter {
       ) {
         return;
       }
-      // If the new endpoint fails, fall back to legacy endpoint
       this.log(
-        `⚠️ New device endpoint failed, trying legacy endpoint: ${error instanceof Error ? error.message : 'Unknown error'}`
+        `⚠️ Failed to register device with public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
       );
-    }
-
-    // Fallback to legacy single-device endpoint
-    try {
-      const response = await this.callManagementService<{ success: boolean }>(
-        `users/me/remote-access`,
-        {
-          tunnelUrl: normalizedTunnelUrl,
-          enabled: true,
-        }
-      );
-
-      if (response.success) {
-        this.log(`✅ Successfully registered user remote access with public API (legacy)`);
-        this.userRemoteAccessRegistrationAt = Date.now();
-      }
-    } catch (error) {
-      this.log(
-        `⚠️ Failed to register with public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-      // Don't throw - registration with API is optional
     }
   }
 
@@ -7623,12 +7331,12 @@ export class RemoteAccessService extends EventEmitter {
    */
   async getUserRemoteAccessSetting(userId: string): Promise<boolean> {
     try {
-      const systemSettingsService = await this.resolveSystemSettingsService();
-      if (systemSettingsService) {
-        const systemEnabled = await systemSettingsService.isAnywhereAccessEnabled();
-        if (systemEnabled === false && userId !== 'default-user') {
-          return false;
-        }
+      const systemEnabled = await this.isSystemAnywhereAccessEnabled();
+      if (!systemEnabled) {
+        return false;
+      }
+      if (this.isManagedRemoteAccessRuntime()) {
+        return true;
       }
 
       if (typeof this.storageManager.get !== 'function') {

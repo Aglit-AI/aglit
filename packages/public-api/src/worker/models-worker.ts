@@ -39,6 +39,7 @@ type ModelsWorkerEnv = {
   MODEL_WORKER_BASE_URL?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
+  AGLIT_MODEL_PROXY_WORKER_IDENTITY_PRIVATE_KEY?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   ENVIRONMENT?: string;
 };
@@ -335,7 +336,10 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   }
 
   const baseUrl = c.env.MODEL_WORKER_BASE_URL?.trim().replace(/\/+$/, '');
-  const workerIdentityPrivateKey = c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+  const workerIdentityPrivateKey = (
+    c.env.AGLIT_MODEL_PROXY_WORKER_IDENTITY_PRIVATE_KEY ??
+    c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY
+  )?.trim();
   if (!baseUrl) {
     return proxyError(503, 'model_worker_unavailable', 'Aglit model worker is not configured.');
   }

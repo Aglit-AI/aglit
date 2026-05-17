@@ -19,7 +19,7 @@ export function MobileLoginPage() {
         titleFirstAccent="Real"
         titleFirstRest="computers."
         titleSecondAccent="Real"
-        titleSecondRest="intelligence."
+        titleSecondRest="agents."
         titleThirdAccent="Real"
         titleThirdRest="results."
         subtitle="Have your own AI worker do anything, anytime, anywhere."

@@ -2861,18 +2861,17 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
   } = options;
 
   try {
-    if (provider === 'aglit') {
-      appendAglitProxyDebugLog('invoke_session', {
-        agentId,
-        sessionId,
-        hasRequestScopedPublicApiToken:
-          typeof requestScopedPublicApiToken === 'string' &&
-          requestScopedPublicApiToken.trim().length > 0,
-        model,
-        isSubInvocation,
-        isRecoverySession,
-      });
-    }
+    appendAglitProxyDebugLog('invoke_session', {
+      agentId,
+      sessionId,
+      provider,
+      hasRequestScopedPublicApiToken:
+        typeof requestScopedPublicApiToken === 'string' &&
+        requestScopedPublicApiToken.trim().length > 0,
+      model,
+      isSubInvocation,
+      isRecoverySession,
+    });
     const response = await fetch(
       `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
       {
@@ -2882,7 +2881,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           Accept: 'text/event-stream',
           ...(typeof requestScopedPublicApiToken === 'string' &&
           requestScopedPublicApiToken.trim().length > 0
-            ? { 'x-aglit-user-token': requestScopedPublicApiToken.trim() }
+            ? {
+                'x-aglit-model-proxy-token': requestScopedPublicApiToken.trim(),
+                'x-aglit-user-token': requestScopedPublicApiToken.trim(),
+              }
             : {}),
         },
         dispatcher: INTERNAL_FETCH_DISPATCHER,
@@ -3521,9 +3523,13 @@ export class ChatOrchestratorService {
     const codexFileWriteEnabled =
       provider === 'codex' &&
       this.hasWritableP1FileAccess(agentConfig, request.disableTools === true);
+    const codexComputerUseEnabled =
+      provider === 'codex' &&
+      this.hasToolAccess(agentConfig, 'p1_desktop', request.disableTools === true);
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
+      codexComputerUseEnabled,
     });
     if (provider === 'codex') {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
@@ -3758,6 +3764,9 @@ export class ChatOrchestratorService {
     }
     if (request.disableTools && provider === 'gemini') {
       configEnv.AGLIT_GEMINI_DISABLE_TOOLS = '1';
+    }
+    if (provider === 'codex') {
+      configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
     }
     // Pass agent config to MCP server to skip ~1 second SDK fetch
     // Use file-based approach to avoid Windows ENAMETOOLONG error with large env vars
@@ -4368,20 +4377,12 @@ export class ChatOrchestratorService {
     agentConfig: AgentConfig | null | undefined,
     disableTools: boolean
   ): boolean {
-    if (disableTools) {
-      return false;
-    }
-    if (!agentConfig || !Array.isArray(agentConfig.toolIds)) {
-      return false;
-    }
-
-    const toolIdSet = new Set(agentConfig.toolIds.map(toolId => String(toolId)));
-    if (!toolIdSet.has('p1_file')) {
+    if (!this.hasToolAccess(agentConfig, 'p1_file', disableTools)) {
       return false;
     }
 
     const context = (
-      agentConfig.toolIdToAgentSpecificToolContext as Record<string, unknown> | undefined
+      agentConfig?.toolIdToAgentSpecificToolContext as Record<string, unknown> | undefined
     )?.p1_file as Record<string, unknown> | undefined;
     const rawAllowedActions = context?.allowedActions;
     if (!Array.isArray(rawAllowedActions) || rawAllowedActions.length === 0) {
@@ -4415,12 +4416,29 @@ export class ChatOrchestratorService {
     return normalizedAllowedActions.some(action => writableActions.has(action));
   }
 
+  private hasToolAccess(
+    agentConfig: AgentConfig | null | undefined,
+    toolId: string,
+    disableTools: boolean
+  ): boolean {
+    if (disableTools) {
+      return false;
+    }
+    if (!agentConfig || !Array.isArray(agentConfig.toolIds)) {
+      return false;
+    }
+
+    const toolIdSet = new Set(agentConfig.toolIds.map(configToolId => String(configToolId)));
+    return toolIdSet.has(toolId);
+  }
+
   private computeProviderArgs(
     provider: ProviderIdentifier,
     baseArgs: string[],
     options?: {
       codexSandboxMode?: 'read-only' | 'workspace-write';
       codexBypassApprovals?: boolean;
+      codexComputerUseEnabled?: boolean;
     }
   ): string[] {
     const args = [...baseArgs];
@@ -4459,6 +4477,10 @@ export class ChatOrchestratorService {
         ensureConfigOverride('exec_command.enabled', 'false');
         ensureConfigOverride('shell.enabled', 'false');
         ensureConfigOverride('features.shell_tool', 'false');
+        ensureConfigOverride(
+          'features.computer_use',
+          options?.codexComputerUseEnabled === true ? 'true' : 'false'
+        );
         ensureConfigOverride('web_search', '"disabled"');
         ensureConfigOverride('tools_view_image', 'true');
         ensureConfigOverride('shell_environment_policy.inherit', '"none"');

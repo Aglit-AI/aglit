@@ -12,6 +12,8 @@ type LogFn = (...args: any[]) => void;
 export interface TryCloudflareTunnelProviderOptions {
   binaryName?: string;
   binaryPathCandidates?: string[];
+  tunnelToken?: string;
+  tunnelHostname?: string;
   logger?: {
     log?: LogFn;
     warn?: LogFn;
@@ -22,15 +24,14 @@ export interface TryCloudflareTunnelProviderOptions {
 
 export class TryCloudflareTunnelProvider implements TunnelProvider {
   public readonly id: TunnelProviderId = 'trycloudflare';
-  public readonly displayName = 'TryCloudflare';
-  public readonly urlPatterns = [
-    /https?:\/\/([a-z0-9-]+\.trycloudflare\.com)/i,
-    /([a-z0-9-]+\.trycloudflare\.com)/i,
-  ];
+  public readonly displayName = 'Cloudflare Named Tunnel';
+  public readonly urlPatterns: RegExp[] = [];
 
   private resolvedBinaryPath?: string;
   private readonly binaryName: string;
   private readonly binaryPathCandidates: string[];
+  private readonly tunnelToken: string;
+  private readonly tunnelHostname: string;
 
   constructor(options: TryCloudflareTunnelProviderOptions = {}) {
     this.binaryName = options.binaryName || 'cloudflared';
@@ -38,6 +39,19 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       options.binaryPathCandidates && options.binaryPathCandidates.length > 0
         ? options.binaryPathCandidates
         : this.getDefaultBinaryPathCandidates();
+    this.tunnelToken =
+      options.tunnelToken ||
+      process.env.AGLIT_MANAGED_CLOUDFLARE_TUNNEL_TOKEN?.trim() ||
+      process.env.AGLIT_CLOUDFLARE_TUNNEL_TOKEN?.trim() ||
+      process.env.CLOUDFLARE_TUNNEL_TOKEN?.trim() ||
+      '';
+    this.tunnelHostname = this.normalizeConfiguredHostname(
+      options.tunnelHostname ||
+        process.env.AGLIT_MANAGED_CLOUDFLARE_TUNNEL_HOSTNAME?.trim() ||
+        process.env.AGLIT_CLOUDFLARE_TUNNEL_HOSTNAME?.trim() ||
+        process.env.AGLIT_REMOTE_ACCESS_TUNNEL_HOSTNAME?.trim() ||
+        ''
+    );
   }
 
   public isSupported(): boolean {
@@ -51,13 +65,18 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public async ensureDependencies(): Promise<boolean> {
     try {
+      if (!this.tunnelToken || !this.tunnelHostname) {
+        throw new Error(
+          'named Cloudflare tunnel requires AGLIT_MANAGED_CLOUDFLARE_TUNNEL_TOKEN and AGLIT_MANAGED_CLOUDFLARE_TUNNEL_HOSTNAME'
+        );
+      }
       const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
-      console.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
+      console.debug?.(`Cloudflare named tunnel binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
       return true;
     } catch (error) {
       console.warn(
-        `TryCloudflare binary unavailable: ${error instanceof Error ? error.message : error}`
+        `Cloudflare named tunnel unavailable: ${error instanceof Error ? error.message : error}`
       );
       return false;
     }
@@ -65,12 +84,25 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
     const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
+    if (!this.tunnelToken || !this.tunnelHostname) {
+      throw new Error(
+        'Cannot start Cloudflare named tunnel without AGLIT_MANAGED_CLOUDFLARE_TUNNEL_TOKEN and AGLIT_MANAGED_CLOUDFLARE_TUNNEL_HOSTNAME'
+      );
+    }
     const targetUrl = options.targetHost ?? `http://localhost:${this.resolveTargetPort(options)}`;
     // Use HTTP/2 protocol instead of QUIC - QUIC is often blocked by firewalls/VPNs
     // and causes "control stream encountered a failure while serving" errors
-    const args = ['tunnel', '--protocol', 'http2', '--url', targetUrl];
+    const args = [
+      'tunnel',
+      '--no-autoupdate',
+      '--protocol',
+      'http2',
+      'run',
+      '--token',
+      this.tunnelToken,
+    ];
     console.log(
-      `🌐 [TryCloudflare] Spawning tunnel via ${binaryPath} -> ${targetUrl} ${
+      `🌐 [CloudflareNamedTunnel] Spawning named tunnel via ${binaryPath} for ${this.tunnelHostname} (expected origin ${targetUrl}) ${
         options.agentId ? `(agent ${options.agentId})` : ''
       }`
     );
@@ -89,7 +121,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     child.stdout?.setEncoding('utf-8');
     child.stderr?.setEncoding('utf-8');
 
-    const label = options.agentId ? `cf:${options.agentId}` : 'cf:user-remote';
+    const label = options.agentId ? `cf-named:${options.agentId}` : 'cf-named:user-remote';
     const forward = (
       stream: NodeJS.ReadableStream | null,
       logger: (msg: string) => void,
@@ -111,7 +143,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
     child.on('exit', (code, signal) => {
       console.warn(
-        `[TryCloudflare] cloudflared exited (code=${code}, signal=${signal}) for ${label}`
+        `[CloudflareNamedTunnel] cloudflared exited (code=${code}, signal=${signal}) for ${label}`
       );
     });
 
@@ -120,6 +152,14 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public normalizeUrl(rawUrl: string): string {
     return rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  }
+
+  public getConfiguredTunnelUrl(_options: TunnelSpawnOptions): string | null {
+    return this.tunnelHostname || null;
+  }
+
+  public isManagedHostname(hostname: string): boolean {
+    return hostname.toLowerCase() === this.tunnelHostname.toLowerCase();
   }
 
   public buildTunnelUrl(domain: string): string {
@@ -137,40 +177,8 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     throw new Error('Cloudflare tunnel requires a stable domain for public chat URLs');
   }
 
-  /**
-   * Resolve agent ID from a trycloudflare.com URL or hostname.
-   * Looks up the URL in the RemoteAccessService registry.
-   */
-  public async resolveAgentFromTunnel(hostOrUrl: string): Promise<string | null> {
-    // Extract hostname from URL if full URL provided
-    let hostname = hostOrUrl;
-    try {
-      if (hostOrUrl.startsWith('http')) {
-        const url = new URL(hostOrUrl);
-        hostname = url.hostname;
-      }
-    } catch {
-      // Not a valid URL, treat as hostname
-    }
-
-    // Only handle trycloudflare.com domains
-    if (!hostname.endsWith('.trycloudflare.com')) {
-      return null;
-    }
-
-    // Use dynamic import to avoid circular dependency
-    const { container } = await import('tsyringe');
-
-    try {
-      const remoteAccessService = container.resolve('RemoteAccessService') as {
-        cloudflareURLToAgent(hostname: string): Promise<{ id: string; publicKey?: string } | null>;
-      };
-      const agent = await remoteAccessService.cloudflareURLToAgent(hostname);
-      return agent?.id ?? null;
-    } catch (error) {
-      console.warn(`[TryCloudflare] Failed to resolve agent from ${hostname}:`, error);
-      return null;
-    }
+  public async resolveAgentFromTunnel(_hostOrUrl: string): Promise<string | null> {
+    return null;
   }
 
   private resolveTargetPort(options: TunnelSpawnOptions): number {
@@ -200,6 +208,19 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   private getDefaultBinaryPathCandidates(): string[] {
     return PathManager.getCloudflaredBinaryCandidates();
+  }
+
+  private normalizeConfiguredHostname(rawValue: string): string {
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      return '';
+    }
+    try {
+      const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+      return parsed.hostname.toLowerCase();
+    } catch {
+      return trimmed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+    }
   }
 
   private resolveBinaryPath(options: { suppressErrors: boolean }): string {

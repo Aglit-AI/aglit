@@ -63,7 +63,6 @@ import {
   DEFAULT_CHAT_LANDING_AGLIT_ID,
   DESKTOP_BODY_FONT_FAMILY,
   DESKTOP_CHAT_TITLE_FONT_FAMILY,
-  DESKTOP_REQUIREMENT_COPY,
   DESKTOP_TITLE_FONT_FAMILY,
   DEVICE_SWIPE_ACTION_WIDTH,
   ENCRYPTION_KEYS_STORAGE_KEY,
@@ -240,6 +239,58 @@ configureMobileNotificationSetup();
 
 const accessibleCompanyRolesCacheByUser = new Map<string, CompanyRoleRecord[]>();
 const accessibleCompanyRolesRequestByUser = new Map<string, Promise<CompanyRoleRecord[]>>();
+
+const toEmailLocalPart = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .replace(/\.+/g, '.');
+
+const getTaskSequenceAgentId = (task: TaskSummary): string | null => {
+  const sequenceTool = (task as any)?.sequence?.tool;
+  const args = sequenceTool?.config?.arguments;
+  return args && typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
+    ? args.agent_id.trim()
+    : null;
+};
+
+const collectEmailTriggerMailboxes = (
+  task: TaskSummary,
+  selectedAgentId: string,
+  selectedAgentName: string
+): string[] => {
+  if ((task as any)?.systemTaskKey === 'default-email-router') {
+    return [];
+  }
+  const taskAgentId = getTaskSequenceAgentId(task);
+  if (taskAgentId && taskAgentId !== selectedAgentId) {
+    return [];
+  }
+  const triggers = Array.isArray((task as any)?.trigger) ? ((task as any).trigger as any[]) : [];
+  const agentLocalPart = toEmailLocalPart(selectedAgentName);
+  return triggers
+    .flatMap(trigger => {
+      if (!trigger || typeof trigger !== 'object' || trigger.type !== 'email') {
+        return [];
+      }
+      const mailbox =
+        typeof trigger.mailbox === 'string' && trigger.mailbox.trim().length > 0
+          ? trigger.mailbox.trim()
+          : null;
+      const fallbackTo =
+        typeof trigger.to === 'string' && trigger.to.trim().length > 0 ? trigger.to.trim() : null;
+      return mailbox ? [mailbox] : fallbackTo ? [fallbackTo] : [];
+    })
+    .filter(Boolean)
+    .sort((left, right) => {
+      const leftMatchesAgent = left.toLowerCase().startsWith(`${agentLocalPart}@`);
+      const rightMatchesAgent = right.toLowerCase().startsWith(`${agentLocalPart}@`);
+      return Number(rightMatchesAgent) - Number(leftMatchesAgent);
+    });
+};
 
 function AppContent(): React.JSX.Element {
   const { t } = useTypedTranslation();
@@ -1781,6 +1832,20 @@ function AppContent(): React.JSX.Element {
       rootAgentId: ROOT_AGENT_ID,
       allScopeValue: HOME_RESOURCE_SCOPE_ALL_VALUE,
     });
+  const chatLandingEmailTriggerMailboxes = Array.from(
+    new Set(
+      chatLandingSortedTasks
+        .flatMap(task =>
+          collectEmailTriggerMailboxes(
+            task,
+            selectedChatLandingAgentId,
+            selectedChatLandingAgentName
+          )
+        )
+        .map(value => value.trim())
+        .filter(Boolean)
+    )
+  );
   const {
     agentPages,
     sectionMaxWidth,
@@ -1879,6 +1944,7 @@ function AppContent(): React.JSX.Element {
     currentComputerName,
     chatLandingTopBarLogoUri,
     chatLandingTopBarLogoSource,
+    chatLandingTopBarUsesPersonalIcon,
     openWorkspaceComputerPicker,
   } = useMobileWorkspaceAndDevicePicker({
     remoteDevices: effectiveRemoteDevices,
@@ -2083,7 +2149,6 @@ function AppContent(): React.JSX.Element {
   });
 
   useLoginPageState({
-    requirementNote: DESKTOP_REQUIREMENT_COPY,
     authError,
     isSigningIn,
     isAppleAuthAvailable,
@@ -2143,6 +2208,8 @@ function AppContent(): React.JSX.Element {
     chatLandingDraft,
     setChatLandingDraft,
     selectedChatLandingAgentName,
+    chatLandingEmailTriggerMailboxes,
+    showDemoDeviceHint: activeRemoteDeviceShared,
     chatLandingComposerPlaceholder,
     chatLandingSubmitting,
     openChatLandingAgent,
@@ -2209,6 +2276,8 @@ function AppContent(): React.JSX.Element {
         chatLandingDraft={chatLandingDraft}
         setChatLandingDraft={setChatLandingDraft}
         selectedChatLandingAgentName={selectedChatLandingAgentName}
+        chatLandingEmailTriggerMailboxes={chatLandingEmailTriggerMailboxes}
+        showDemoDeviceHint={activeRemoteDeviceShared}
         chatLandingComposerPlaceholder={chatLandingComposerPlaceholder}
         chatLandingSubmitting={chatLandingSubmitting}
         openChatLandingAgent={openChatLandingAgent}
@@ -2707,6 +2776,7 @@ function AppContent(): React.JSX.Element {
           onRefresh={runHomeRefresh}
           topBarLogoSource={chatLandingTopBarLogoSource}
           topBarLogoUsesWorkspaceIcon={Boolean(chatLandingTopBarLogoUri)}
+          topBarLogoUsesPersonalIcon={chatLandingTopBarUsesPersonalIcon}
           topBarSpacer={<View style={styles.topBarSpacer} />}
           unauthenticatedContent={<MobileLoginPage />}
           mainPageContent={mainPageContent}

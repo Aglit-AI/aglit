@@ -3,6 +3,7 @@ export type RemoteDesktopDevice = {
   deviceName: string;
   platform?: 'mac' | 'win' | 'linux';
   enabled?: boolean;
+  isHealthy?: boolean;
   shared?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   scopeType?: 'company' | 'organization' | 'team';
@@ -14,6 +15,14 @@ export type RemoteDesktopDevice = {
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;
+  specs?: {
+    architecture?: string;
+    osVersion?: string;
+    cpuModel?: string;
+    cpuCores?: number;
+    memoryGb?: number;
+    storageGb?: number;
+  };
 };
 
 export type RemoteSessionRecord = {

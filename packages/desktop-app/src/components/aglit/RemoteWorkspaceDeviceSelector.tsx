@@ -5,13 +5,17 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  Apple,
   Check,
   ChevronDown,
   ChevronRight,
   HardDrive,
+  LaptopMinimal,
   MemoryStick,
+  Monitor,
   MonitorSmartphone,
   RefreshCw,
+  User,
   X,
 } from 'lucide-react';
 
@@ -29,7 +33,7 @@ interface RemoteWorkspaceDeviceSelectorProps {
   refreshing?: boolean;
 }
 
-type WorkspaceSectionKey = 'team' | 'organization' | 'company';
+type WorkspaceSectionKey = 'company' | 'organization' | 'team' | 'personal';
 
 type WorkspaceSection = {
   key: WorkspaceSectionKey;
@@ -37,7 +41,7 @@ type WorkspaceSection = {
   options: readonly AglitWorkspace[];
 };
 
-type DeviceSectionKey = 'personal' | 'shared' | 'managed';
+type DeviceSectionKey = 'company' | 'organization' | 'team' | 'personal';
 
 type DeviceSection = {
   key: DeviceSectionKey;
@@ -111,6 +115,9 @@ const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string =>
   ) || 'Managed workspace';
 
 const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey => {
+  if (isDefaultWorkspace(workspace)) {
+    return 'personal';
+  }
   if (workspace.teamName || workspace.teamId || workspace.scopeType === 'team') {
     return 'team';
   }
@@ -210,11 +217,20 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
 };
 
 const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey => {
-  if (device.registrationType === 'managed') {
-    return 'managed';
+  if (device.scopeType === 'team' || device.teamId) {
+    return 'team';
   }
-  if (device.registrationType === 'shared' || device.shared === true) {
-    return 'shared';
+  if (device.scopeType === 'organization' || device.organizationId) {
+    return 'organization';
+  }
+  if (
+    device.scopeType === 'company' ||
+    device.companyId ||
+    device.registrationType === 'shared' ||
+    device.registrationType === 'managed' ||
+    device.shared === true
+  ) {
+    return 'company';
   }
   return 'personal';
 };
@@ -230,18 +246,13 @@ const DevicePlatformIcon = ({
   className?: string;
 }) => {
   if (platform === 'mac') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="currentColor">
-        <path d="M15.7 3.2c.1 1-.3 2.1-.9 2.8-.7.8-1.8 1.4-2.8 1.3-.1-1 .3-2 .9-2.7.7-.8 1.9-1.4 2.8-1.4ZM18.7 16.7c-.5 1.1-.8 1.6-1.4 2.6-.8 1.3-2 2.9-3.4 2.9-1.2 0-1.5-.8-3.1-.8-1.6 0-1.9.8-3.1.8-1.4 0-2.5-1.4-3.4-2.7-2.3-3.5-2.6-7.6-1.1-9.9 1.1-1.7 2.9-2.7 4.6-2.7 1.3 0 2.1.9 3.1.9.9 0 1.5-.9 3.1-.9 1.5 0 3.1.8 4.3 2.3-3.8 2.1-3.2 7.5.4 9.5Z" />
-      </svg>
-    );
+    return <Apple className={className} aria-hidden="true" />;
   }
   if (platform === 'win') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="currentColor">
-        <path d="M3 5.2 10.8 4v7.5H3V5.2Zm8.9-1.3L21 2.5v9h-9.1V3.9ZM3 12.5h7.8V20L3 18.8v-6.3Zm8.9 0H21v9l-9.1-1.4v-7.6Z" />
-      </svg>
-    );
+    return <Monitor className={className} aria-hidden="true" />;
+  }
+  if (platform === 'linux') {
+    return <LaptopMinimal className={className} aria-hidden="true" />;
   }
   return <MonitorSmartphone className={className} aria-hidden="true" />;
 };
@@ -323,9 +334,10 @@ export function RemoteWorkspaceDeviceSelector({
 
   const deviceSections = useMemo<DeviceSection[]>(() => {
     const definitions: Array<Pick<DeviceSection, 'key' | 'label'>> = [
-      { key: 'personal', label: 'Personal Devices' },
-      { key: 'shared', label: 'Shared Devices' },
-      { key: 'managed', label: 'Managed Devices' },
+      { key: 'company', label: 'Company' },
+      { key: 'organization', label: 'Org' },
+      { key: 'team', label: 'Team ID' },
+      { key: 'personal', label: 'Personal' },
     ];
     return definitions
       .map(definition => ({
@@ -337,9 +349,10 @@ export function RemoteWorkspaceDeviceSelector({
 
   const sections = useMemo<WorkspaceSection[]>(() => {
     const definitions: Array<Pick<WorkspaceSection, 'key' | 'label'>> = [
-      { key: 'team', label: 'Team' },
-      { key: 'organization', label: 'Organization' },
       { key: 'company', label: 'Company' },
+      { key: 'organization', label: 'Org' },
+      { key: 'team', label: 'Team ID' },
+      { key: 'personal', label: 'Personal' },
     ];
 
     return definitions
@@ -366,6 +379,9 @@ export function RemoteWorkspaceDeviceSelector({
   const selectedWorkspaceIconSrc = selectedWorkspace
     ? resolveWorkspaceIconSrc(selectedWorkspace)
     : null;
+  const selectedWorkspaceIsPersonal = selectedWorkspace
+    ? isDefaultWorkspace(selectedWorkspace)
+    : false;
   if (!selectedDevice && !selectedWorkspace) {
     return null;
   }
@@ -391,7 +407,7 @@ export function RemoteWorkspaceDeviceSelector({
         className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))] focus:outline-none focus-visible:border-sky-300/30 focus-visible:ring-1 focus-visible:ring-sky-300/20"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        aria-label="Select remote device and workspace"
+        aria-label="Select computer and workspace"
       >
         {selectedWorkspaceIconSrc ? (
           <img
@@ -399,6 +415,8 @@ export function RemoteWorkspaceDeviceSelector({
             alt=""
             className="h-[18px] w-[18px] shrink-0 rounded object-contain"
           />
+        ) : selectedWorkspaceIsPersonal ? (
+          <User size={18} className="h-[18px] w-[18px] shrink-0 text-white" aria-hidden="true" />
         ) : (
           <DefaultWorkspaceIcon className="h-[18px] w-[18px] shrink-0 bg-white" />
         )}
@@ -431,7 +449,7 @@ export function RemoteWorkspaceDeviceSelector({
                       : 'text-slate-400/70 hover:text-slate-200'
                   }`}
                 >
-                  Device
+                  Computer
                 </button>
                 <ChevronRight size={12} className="text-slate-500" />
                 <button
@@ -471,8 +489,8 @@ export function RemoteWorkspaceDeviceSelector({
             </div>
             <p className="mt-2 text-[11px] leading-4 text-slate-300/72">
               {activePanel === 'device'
-                ? 'Choose the device for this remote session first.'
-                : 'Choose the workspace for the selected device.'}
+                ? 'Choose the computer for this remote session first.'
+                : 'Choose the workspace for the selected computer.'}
             </p>
           </div>
           <div className="relative max-h-[26rem] overflow-y-auto pr-1">
@@ -556,10 +574,7 @@ export function RemoteWorkspaceDeviceSelector({
                                     ) : null}
                                     {typeof device.specs?.storageGb === 'number' ? (
                                       <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                        <HardDrive
-                                          size={12}
-                                          className="shrink-0 text-sky-300/80"
-                                        />
+                                        <HardDrive size={12} className="shrink-0 text-sky-300/80" />
                                         <span className="truncate">
                                           {device.specs.storageGb} GB
                                         </span>
@@ -584,11 +599,12 @@ export function RemoteWorkspaceDeviceSelector({
               ? sections.map(section => (
                   <section key={section.key} className="pb-2 last:pb-0">
                     <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
-                      {section.label} Workspaces
+                      {section.label}
                     </div>
                     <div className="space-y-1">
                       {section.options.map(workspace => {
                         const isSelected = workspace.id === selectedWorkspace?.id;
+                        const isPersonalWorkspace = isDefaultWorkspace(workspace);
                         const workspaceIconSrc = resolveWorkspaceIconSrc(workspace);
                         return (
                           <button
@@ -609,6 +625,12 @@ export function RemoteWorkspaceDeviceSelector({
                                 src={workspaceIconSrc}
                                 alt=""
                                 className="h-5 w-5 shrink-0 rounded object-contain"
+                              />
+                            ) : isPersonalWorkspace ? (
+                              <User
+                                size={20}
+                                className="h-5 w-5 shrink-0 text-white"
+                                aria-hidden="true"
                               />
                             ) : (
                               <DefaultWorkspaceIcon className="h-5 w-5 shrink-0 bg-white" />

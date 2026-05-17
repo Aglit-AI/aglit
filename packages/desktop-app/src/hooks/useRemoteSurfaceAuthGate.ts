@@ -26,6 +26,16 @@ import {
 import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 
 type RemoteSurfaceAuthStatus = 'idle' | 'checking' | 'ready' | 'two-factor' | 'error';
+type RemoteSurfaceSessionSetupOutcome = {
+  ready: boolean;
+  payload: RemoteSurfaceAuthPayload | null;
+  debug?: Record<string, unknown>;
+};
+
+const remoteSurfaceSessionSetupInFlight = new Map<
+  string,
+  Promise<RemoteSurfaceSessionSetupOutcome>
+>();
 
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
@@ -66,8 +76,19 @@ const shouldRetryRemoteAuthCheckWithoutSession = (
 ): boolean => {
   const message = readTrimmedString(payload?.message)?.toLowerCase() ?? null;
   const reason = readTrimmedString(payload?.reason)?.toLowerCase() ?? null;
-  return message === 'authentication required' || reason === 'invalid_session';
+  return (
+    message === 'authentication required' ||
+    reason === 'invalid_session' ||
+    reason === 'revoked' ||
+    reason === 'challenge_revoked'
+  );
 };
+
+const buildRemoteSurfaceSetupKey = (
+  workspaceId: string | null,
+  deviceId: string | null,
+  clientInstanceId: string | null
+): string => `${workspaceId ?? ''}:${deviceId ?? ''}:${clientInstanceId ?? ''}`;
 
 export function useRemoteSurfaceAuthGate(
   enabled: boolean,
@@ -131,30 +152,30 @@ export function useRemoteSurfaceAuthGate(
           const runtimeEncryptionReady = mobileEmbed
             ? hasMobileRemoteAuthMaterial()
             : await hasEncryptionKey();
-          if (
+          const hasRuntimeBootstrap =
             runtime.authReady &&
-            existingRuntimeSessionId &&
-            existingRuntimeSessionToken &&
-            runtimeEncryptionReady
-          ) {
-            console.log('[useRemoteSurfaceAuthGate] reusing app-level remote auth bootstrap', {
-              runtimeAuthReady: runtime.authReady,
-              hasSessionId: true,
-              hasSessionToken: true,
-              mobileEmbed,
-              runtimeEncryptionReady,
-            });
+            Boolean(existingRuntimeSessionId) &&
+            Boolean(existingRuntimeSessionToken) &&
+            runtimeEncryptionReady;
+          if (hasRuntimeBootstrap) {
+            console.log(
+              '[useRemoteSurfaceAuthGate] validating existing app-level remote auth bootstrap',
+              {
+                runtimeAuthReady: runtime.authReady,
+                hasSessionId: true,
+                hasSessionToken: true,
+                mobileEmbed,
+                runtimeEncryptionReady,
+              }
+            );
             setDebugState({
-              phase: 'ready-from-runtime-bootstrap',
+              phase: 'validate-runtime-bootstrap',
               runtimeAuthReady: runtime.authReady,
               hasSessionId: true,
               hasSessionToken: true,
               mobileEmbed,
               runtimeEncryptionReady,
             });
-            setStatus('ready');
-            setRequiresEmail(false);
-            return true;
           }
 
           const remoteScope = useRemoteScopeStore.getState();
@@ -292,7 +313,7 @@ export function useRemoteSurfaceAuthGate(
                   message: 'Encryption key material is required for this device.',
                 };
               }
-            } else if ((hasBootstrapMaterial || existingToken) && encryptionReady) {
+            } else if (hasBootstrapMaterial && encryptionReady) {
               setDebugState({
                 phase: 'ready-from-bootstrap',
               });
@@ -302,124 +323,196 @@ export function useRemoteSurfaceAuthGate(
             }
 
             if (!mobileEmbed) {
-              setDebugState({
-                phase: 'generate-keypairs:start',
-              });
-              const signingKeyPair = await generateKeyPair().catch(error => {
-                console.warn(
-                  '[useRemoteSurfaceAuthGate] Failed to generate signing keypair:',
-                  error
-                );
-                return null;
-              });
-              const encryptionKeyPair = await generateEncryptionKeyPair().catch(error => {
-                console.warn(
-                  '[useRemoteSurfaceAuthGate] Failed to generate encryption keypair:',
-                  error
-                );
-                return null;
-              });
-              setDebugState({
-                phase: 'generate-keypairs:done',
-                hasSigningKeyPair: Boolean(signingKeyPair?.publicKeyBase64),
-                hasEncryptionKeyPair: Boolean(encryptionKeyPair?.publicKeyBase64),
-              });
-              if (!encryptionKeyPair?.publicKeyBase64) {
-                setError('Encryption support is required to continue.');
-                setStatus('error');
-                setDebugState({
-                  phase: 'error:no-encryption-keypair',
-                });
-                return false;
-              }
-
-              setDebugState({
-                phase: 'authenticate:start',
-              });
-              const authenticateResult = await authenticateRemoteSurface({
+              const setupKey = buildRemoteSurfaceSetupKey(
                 workspaceId,
                 deviceId,
-                body: {
-                  clientInstanceId,
-                  signingPublicKey: signingKeyPair?.publicKeyBase64,
-                  signingKeyAlgorithm: signingKeyPair?.algorithm,
-                  encryptionPublicKey: encryptionKeyPair?.publicKeyBase64,
-                  ...(workspaceId ? { workspaceId } : {}),
-                  ...(deviceId ? { deviceId } : {}),
-                },
-              });
-              const authenticatePayload = authenticateResult.payload;
-              setDebugState({
-                phase: 'authenticate:done',
-                authenticateOk: authenticateResult.ok,
-                authenticateStatus: authenticateResult.status,
-                authenticatePayload,
-              });
-
-              if (authenticateResult.ok && authenticatePayload?.authenticated === true) {
+                clientInstanceId
+              );
+              const existingSetup = remoteSurfaceSessionSetupInFlight.get(setupKey);
+              if (existingSetup) {
                 setDebugState({
-                  phase: 'authenticate-bootstrap:start',
+                  phase: 'authenticate:wait-for-existing-setup',
+                  setupKey,
                 });
-                const authenticatedBootstrap = await applyRemoteSessionBootstrapPayload(
-                  authenticatePayload,
-                  {
+                await existingSetup.catch(error => {
+                  console.warn('[useRemoteSurfaceAuthGate] Existing auth setup failed:', error);
+                });
+                ({ ok, status, payload } = await runCheckAuthRequest(true));
+                if (ok && payload?.authenticated === true) {
+                  const retryBootstrap = await applyRemoteSessionBootstrapPayload(payload, {
                     logPrefix: '[useRemoteSurfaceAuthGate]',
                     persistChatAuthSession: true,
-                    persistServerEncryptionKey: false,
-                  }
-                );
-                const authenticatedEmail =
-                  authenticatedBootstrap.authenticatedEmail ??
-                  readTrimmedString(authenticatePayload?.authenticatedEmail)?.toLowerCase() ??
-                  null;
-                if (signingKeyPair && authenticatedEmail) {
-                  await storeKeyPair(
-                    authenticatedEmail,
-                    signingKeyPair.privateKey,
-                    signingKeyPair.publicKeyBase64,
-                    signingKeyPair.algorithm
-                  ).catch(error =>
-                    console.warn(
-                      '[useRemoteSurfaceAuthGate] Failed to store signing keypair:',
-                      error
-                    )
-                  );
-                }
-                if (
-                  encryptionKeyPair &&
-                  authenticatedEmail &&
-                  authenticatedBootstrap.serverEncryptionPublicKey
-                ) {
-                  await storeEncryptionKeyPair(
-                    authenticatedEmail,
-                    encryptionKeyPair.privateKey,
-                    encryptionKeyPair.publicKeyBase64,
-                    {
-                      serverPublicKeyBase64: authenticatedBootstrap.serverEncryptionPublicKey,
-                    }
-                  ).catch(error =>
-                    console.warn(
-                      '[useRemoteSurfaceAuthGate] Failed to store encryption keypair:',
-                      error
-                    )
-                  );
-                }
-
-                if (
-                  authenticatedBootstrap.sessionId !== null &&
-                  authenticatedBootstrap.sessionToken !== null
-                ) {
-                  setDebugState({
-                    phase: 'ready-from-authenticate',
-                    authenticatedBootstrap,
                   });
-                  setStatus('ready');
-                  setRequiresEmail(false);
-                  return true;
+                  const retryHasBootstrapMaterial = Boolean(
+                    retryBootstrap.sessionId && retryBootstrap.sessionToken
+                  );
+                  const retryEncryptionReady = await hasEncryptionKey();
+                  if (retryHasBootstrapMaterial && retryEncryptionReady) {
+                    setDebugState({
+                      phase: 'ready-after-existing-setup',
+                      retryBootstrap,
+                      retryEncryptionReady,
+                    });
+                    setStatus('ready');
+                    setRequiresEmail(false);
+                    return true;
+                  }
                 }
               }
 
-              payload = authenticatePayload;
+              const setupPromise = (async (): Promise<RemoteSurfaceSessionSetupOutcome> => {
+                setDebugState({
+                  phase: 'generate-keypairs:start',
+                });
+                const signingKeyPair = await generateKeyPair().catch(error => {
+                  console.warn(
+                    '[useRemoteSurfaceAuthGate] Failed to generate signing keypair:',
+                    error
+                  );
+                  return null;
+                });
+                const encryptionKeyPair = await generateEncryptionKeyPair().catch(error => {
+                  console.warn(
+                    '[useRemoteSurfaceAuthGate] Failed to generate encryption keypair:',
+                    error
+                  );
+                  return null;
+                });
+                setDebugState({
+                  phase: 'generate-keypairs:done',
+                  hasSigningKeyPair: Boolean(signingKeyPair?.publicKeyBase64),
+                  hasEncryptionKeyPair: Boolean(encryptionKeyPair?.publicKeyBase64),
+                });
+                if (!encryptionKeyPair?.publicKeyBase64) {
+                  return {
+                    ready: false,
+                    payload: {
+                      authenticated: false,
+                      requiresTwoFactor: true,
+                      reason: 'no_encryption_key',
+                      message: 'Encryption support is required to continue.',
+                    },
+                    debug: { phase: 'error:no-encryption-keypair' },
+                  };
+                }
+
+                setDebugState({
+                  phase: 'authenticate:start',
+                });
+                const authenticateResult = await authenticateRemoteSurface({
+                  workspaceId,
+                  deviceId,
+                  body: {
+                    clientInstanceId,
+                    signingPublicKey: signingKeyPair?.publicKeyBase64,
+                    signingKeyAlgorithm: signingKeyPair?.algorithm,
+                    encryptionPublicKey: encryptionKeyPair?.publicKeyBase64,
+                    ...(workspaceId ? { workspaceId } : {}),
+                    ...(deviceId ? { deviceId } : {}),
+                  },
+                });
+                const authenticatePayload = authenticateResult.payload;
+                setDebugState({
+                  phase: 'authenticate:done',
+                  authenticateOk: authenticateResult.ok,
+                  authenticateStatus: authenticateResult.status,
+                  authenticatePayload,
+                });
+
+                if (authenticateResult.ok && authenticatePayload?.authenticated === true) {
+                  setDebugState({
+                    phase: 'authenticate-bootstrap:start',
+                  });
+                  const authenticatedBootstrap = await applyRemoteSessionBootstrapPayload(
+                    authenticatePayload,
+                    {
+                      logPrefix: '[useRemoteSurfaceAuthGate]',
+                      persistChatAuthSession: true,
+                      persistServerEncryptionKey: false,
+                    }
+                  );
+                  const authenticatedEmail =
+                    authenticatedBootstrap.authenticatedEmail ??
+                    readTrimmedString(authenticatePayload?.authenticatedEmail)?.toLowerCase() ??
+                    null;
+                  if (signingKeyPair && authenticatedEmail) {
+                    await storeKeyPair(
+                      authenticatedEmail,
+                      signingKeyPair.privateKey,
+                      signingKeyPair.publicKeyBase64,
+                      signingKeyPair.algorithm
+                    ).catch(error =>
+                      console.warn(
+                        '[useRemoteSurfaceAuthGate] Failed to store signing keypair:',
+                        error
+                      )
+                    );
+                  }
+                  if (authenticatedEmail && authenticatedBootstrap.serverEncryptionPublicKey) {
+                    await storeEncryptionKeyPair(
+                      authenticatedEmail,
+                      encryptionKeyPair.privateKey,
+                      encryptionKeyPair.publicKeyBase64,
+                      {
+                        serverPublicKeyBase64: authenticatedBootstrap.serverEncryptionPublicKey,
+                      }
+                    ).catch(error =>
+                      console.warn(
+                        '[useRemoteSurfaceAuthGate] Failed to store encryption keypair:',
+                        error
+                      )
+                    );
+                  }
+                  const storedEncryptionInfo = await getEncryptionKeyInfo().catch(error => {
+                    console.warn(
+                      '[useRemoteSurfaceAuthGate] Failed to verify stored encryption keypair:',
+                      error
+                    );
+                    return null;
+                  });
+                  const storedEncryptionMatches =
+                    storedEncryptionInfo?.publicKeyBase64 === encryptionKeyPair.publicKeyBase64 &&
+                    storedEncryptionInfo.hasServerKey;
+
+                  if (
+                    authenticatedBootstrap.sessionId !== null &&
+                    authenticatedBootstrap.sessionToken !== null &&
+                    storedEncryptionMatches
+                  ) {
+                    return {
+                      ready: true,
+                      payload: authenticatePayload,
+                      debug: {
+                        phase: 'ready-from-authenticate',
+                        authenticatedBootstrap,
+                        storedEncryptionMatches,
+                      },
+                    };
+                  }
+                }
+
+                return {
+                  ready: false,
+                  payload: authenticatePayload,
+                };
+              })();
+              remoteSurfaceSessionSetupInFlight.set(setupKey, setupPromise);
+              const setupOutcome = await setupPromise.finally(() => {
+                if (remoteSurfaceSessionSetupInFlight.get(setupKey) === setupPromise) {
+                  remoteSurfaceSessionSetupInFlight.delete(setupKey);
+                }
+              });
+
+              if (setupOutcome.debug) {
+                setDebugState(setupOutcome.debug);
+              }
+              if (setupOutcome.ready) {
+                setStatus('ready');
+                setRequiresEmail(false);
+                return true;
+              }
+
+              payload = setupOutcome.payload;
             }
           }
 

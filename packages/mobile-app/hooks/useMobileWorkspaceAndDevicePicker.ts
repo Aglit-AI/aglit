@@ -223,6 +223,25 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       headers: chatLandingPreviewImageHeaders,
     };
   }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogoUri, showAnywhereAccessDialog]);
+  const selectedWorkspaceScopeLabel =
+    typeof selectedChatLandingAglit?.scopeLabel === 'string'
+      ? selectedChatLandingAglit.scopeLabel.trim().toLowerCase()
+      : '';
+  const selectedWorkspaceLabel =
+    typeof selectedChatLandingAglit?.label === 'string'
+      ? selectedChatLandingAglit.label.trim().toLowerCase()
+      : '';
+  const selectedWorkspacePrimaryLabel =
+    typeof selectedChatLandingAglit?.primaryLabel === 'string'
+      ? selectedChatLandingAglit.primaryLabel.trim().toLowerCase()
+      : '';
+  const chatLandingTopBarUsesPersonalIcon =
+    !showAnywhereAccessDialog &&
+    !chatLandingTopBarLogoUri &&
+    (selectedChatLandingAglit?.kind === 'default' ||
+      selectedWorkspaceScopeLabel === 'personal' ||
+      selectedWorkspaceLabel === 'personal workspace' ||
+      selectedWorkspacePrimaryLabel === 'personal workspace');
   const handleSelectChatLandingAglit = useCallback(
     (id: string) => {
       const option = chatLandingAglitOptions.find((candidate: any) => candidate.id === id);
@@ -322,6 +341,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     chatLandingPickerSections,
     chatLandingTopBarLogoUri,
     chatLandingTopBarLogoSource,
+    chatLandingTopBarUsesPersonalIcon,
     handleSelectChatLandingAglit,
     openWorkspaceComputerPicker,
   };

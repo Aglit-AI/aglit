@@ -102,6 +102,35 @@ function withScopedRemoteWorkspaceContext(path: string): string {
   }
 }
 
+const REMOTE_AGENT_SCOPED_SYSTEM_PATHS = new Set([
+  '/system/cli-auth-status',
+  '/system/settings',
+  '/system/user-settings',
+]);
+
+function withScopedRemoteAgentContext(path: string): string {
+  if (typeof window === 'undefined') {
+    return path;
+  }
+  try {
+    const target = new URL(path, window.location.origin);
+    if (!REMOTE_AGENT_SCOPED_SYSTEM_PATHS.has(target.pathname)) {
+      return path;
+    }
+    if (target.searchParams.has('agentId')) {
+      return path;
+    }
+    const resolvedAgentId = useRemoteScopeStore.getState().activeContext?.resolvedAgentId?.trim();
+    if (!resolvedAgentId) {
+      return path;
+    }
+    target.searchParams.set('agentId', resolvedAgentId);
+    return `${target.pathname}${target.search}${target.hash}`;
+  } catch {
+    return path;
+  }
+}
+
 function hasRemoteAccessContext(): boolean {
   if (getScopedAglitReferenceId()) {
     return true;
@@ -457,10 +486,10 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
  */
 const buildUrlForContext = (context: ChatContext, path: string): string => {
   const runtimeAdjustedPath = context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
+  const agentScopedPath =
+    context === 'remote' ? withScopedRemoteAgentContext(runtimeAdjustedPath) : runtimeAdjustedPath;
   const scopedPath =
-    context === 'remote'
-      ? withScopedRemoteWorkspaceContext(runtimeAdjustedPath)
-      : runtimeAdjustedPath;
+    context === 'remote' ? withScopedRemoteWorkspaceContext(agentScopedPath) : agentScopedPath;
 
   // Get base URL
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');

@@ -51,7 +51,6 @@ type DeviceRegistration = {
     memoryGb?: number;
     storageGb?: number;
   };
-  tunnelUrl: string;
   enabled: boolean;
   registeredAt: string;
   lastUpdated: string;
@@ -67,7 +66,6 @@ const REMOTE_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
 const REMOTE_ACCESS_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
-const LEGACY_REMOTE_ACCESS_AUTH_PATHS = new Set(['/remote-access/workspaces/api/chats/auth']);
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
@@ -302,18 +300,18 @@ interface RemoteChatEnv {
   USER_SESSIONS: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  AGLIT_CLOUDFLARE_TURN_KEY_ID?: string;
+  AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?: string;
+  AGLIT_CLOUDFLARE_TURN_TTL_SECONDS?: string;
   DOMAIN_NAME?: string;
   ENVIRONMENT: string;
   DEBUG?: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
-  GOOGLE_OAUTH_REFRESH_TOKEN?: string;
-  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
-  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
-  GOOGLE_OAUTH_FROM_EMAIL?: string;
-  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   ASSETS?: Fetcher;
   __STATIC_CONTENT?: KVNamespace;
@@ -354,7 +352,6 @@ type ScopedRemoteDeviceRecord = {
   deviceName?: string;
   platform?: DevicePlatform;
   specs?: DeviceSpecs;
-  tunnelUrl?: string;
   enabled?: boolean;
   registeredAt?: string;
   lastUpdated?: string;
@@ -374,8 +371,41 @@ type ScopedRemoteDeviceRecord = {
     companyId?: string;
     companyName?: string;
     companyLogoUrl?: string;
+    primaryAssistantAgentId?: string;
+    primaryAssistantName?: string;
+    primaryAssistantShortDescription?: string;
+    primaryAssistantExamplePhrases?: string[];
     remoteAccessAllowedEmailPatterns?: string[];
   }>;
+};
+
+type ScopedRemoteDeviceByDeviceIndexRecord = {
+  version?: number;
+  deviceId?: string;
+  scopedDevices?: ScopedRemoteDeviceRecord[];
+  globalDevice?: ScopedRemoteDeviceRecord | null;
+  updatedAt?: string;
+};
+
+type ScopedRemoteDeviceScopeIndexRecord = {
+  version?: number;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  devices?: ScopedRemoteDeviceRecord[];
+  updatedAt?: string;
+};
+
+type GlobalRemoteDeviceIndexRecord = {
+  version?: number;
+  devices?: ScopedRemoteDeviceRecord[];
+  updatedAt?: string;
+};
+
+type CompanyMembershipUserIndexRecord = {
+  version?: number;
+  userId?: string;
+  memberships?: CompanyMembershipScopeRecord[];
+  updatedAt?: string;
 };
 
 type PublishedWorkspaceReferenceRecord = {
@@ -418,7 +448,6 @@ const isRemoteDeviceHealthy = (
         lastUpdated?: string;
         registeredAt?: string;
         managedByRegistry?: boolean;
-        tunnelUrl?: string;
       }
     | null
     | undefined,
@@ -426,16 +455,18 @@ const isRemoteDeviceHealthy = (
 ): boolean => {
   const timestamp = getRemoteDeviceTimestamp(device);
   const maxAgeMs =
-    device?.managedByRegistry === true &&
-    typeof device.tunnelUrl === 'string' &&
-    device.tunnelUrl.trim().length > 0
+    device?.managedByRegistry === true
       ? MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS
       : REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
   return timestamp > 0 && now - timestamp <= maxAgeMs;
 };
 
 const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
+const SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX = 'workspace-device:index:device:';
+const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
+const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
 const AGLIT_REFERENCE_BY_ID_PREFIX = 'aglit-reference-by-id:';
+const COMPANY_MEMBERSHIP_USER_INDEX_PREFIX = 'company-membership-index:user:';
 
 const getPublicRemoteDeviceId = (deviceId: string | null | undefined): string | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
@@ -449,6 +480,31 @@ const getRemoteDeviceIdAliases = (deviceId: string | null | undefined): string[]
   }
   return [normalizedDeviceId];
 };
+
+const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+const buildDeterministicDeviceApiOrigin = (
+  deviceId: string | null | undefined,
+  env: Pick<RemoteChatEnv, 'DOMAIN_NAME'>
+): string | null => {
+  const publicDeviceId = getPublicRemoteDeviceId(deviceId)?.trim().toLowerCase() || '';
+  if (!publicDeviceId || !DEVICE_API_LABEL_PATTERN.test(publicDeviceId)) {
+    return null;
+  }
+  const domain = env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
+  return `https://${publicDeviceId}-api.${domain}`;
+};
+
+const resolveDeviceTunnelUrl = (
+  deviceId: string | null | undefined,
+  env: Pick<RemoteChatEnv, 'DOMAIN_NAME'>
+): string => buildDeterministicDeviceApiOrigin(deviceId, env) ?? '';
+
+const resolveDeviceTunnelOrigin = (
+  device: Pick<DeviceRegistration, 'deviceId'> | null | undefined,
+  env: RemoteChatEnv
+): { origin: string | null; reason?: string } =>
+  normalizeTunnelOrigin(resolveDeviceTunnelUrl(device?.deviceId, env), env);
 
 const remoteDeviceIdsMatch = (
   candidateDeviceId: string | null | undefined,
@@ -534,9 +590,6 @@ const loadManagedRegistryDeviceForViewer = (
     deviceId: normalizedDeviceId,
     deviceName: entry.deviceName.trim(),
     ...(entry.platform ? { platform: entry.platform } : {}),
-    ...(typeof entry.dns === 'string' && entry.dns.trim().length > 0
-      ? { tunnelUrl: entry.dns.trim() }
-      : {}),
     enabled: true,
     managedByRegistry: true,
     scopeType: entry.remoteAccess?.scopeType,
@@ -557,10 +610,21 @@ const normalizeRequestedRemoteDeviceId = (deviceId: string | null | undefined): 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
 
+const scopedRemoteDeviceByDeviceIndexKey = (deviceId: string): string =>
+  `${SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX}${encodeURIComponent(deviceId.trim())}`;
+
+const scopedRemoteDeviceScopeIndexKey = (
+  scopeType: 'company' | 'organization' | 'team',
+  scopeId: string
+): string =>
+  `${SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX}${scopeType}:${encodeURIComponent(scopeId.trim())}:devices`;
+
+const companyMembershipUserIndexKey = (userId: string): string =>
+  `${COMPANY_MEMBERSHIP_USER_INDEX_PREFIX}${encodeURIComponent(userId.trim())}`;
+
 const buildAglitReferenceByIdKey = (workspaceId: string): string =>
   `${AGLIT_REFERENCE_BY_ID_PREFIX}${workspaceId.trim()}`;
 
-const COMPANY_MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
 const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
 type GeneratedEnterpriseWorkspaceBootstrap = {
   workspaceKey: string;
@@ -779,6 +843,178 @@ const scopedRemoteDeviceScopePrefix = (
   scopeId: string
 ): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
 
+const isScopedRemoteDeviceRecord = (value: unknown): value is ScopedRemoteDeviceRecord => {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    typeof (value as { deviceId?: unknown }).deviceId === 'string' &&
+    (value as { deviceId: string }).deviceId.trim().length > 0
+  );
+};
+
+const parseScopedRemoteDeviceRecordList = (value: unknown): ScopedRemoteDeviceRecord[] | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const devices = (value as { devices?: unknown }).devices;
+  if (!Array.isArray(devices)) {
+    return null;
+  }
+  return devices.filter(isScopedRemoteDeviceRecord);
+};
+
+const isCompanyMembershipScopeRecord = (value: unknown): value is CompanyMembershipScopeRecord => {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    typeof (value as { scopeType?: unknown }).scopeType === 'string' &&
+    typeof (value as { scopeId?: unknown }).scopeId === 'string' &&
+    typeof (value as { companyId?: unknown }).companyId === 'string'
+  );
+};
+
+const loadIndexedScopedDevicesByDeviceId = async (
+  env: RemoteChatEnv,
+  deviceId: string
+): Promise<ScopedRemoteDeviceRecord[] | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(scopedRemoteDeviceByDeviceIndexKey(deviceId), {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as ScopedRemoteDeviceByDeviceIndexRecord;
+    return Array.isArray(parsed.scopedDevices)
+      ? parsed.scopedDevices.filter(isScopedRemoteDeviceRecord)
+      : [];
+  } catch {
+    return null;
+  }
+};
+
+const loadIndexedScopeDevices = async (
+  env: RemoteChatEnv,
+  scopeType: 'company' | 'organization' | 'team',
+  scopeId: string
+): Promise<ScopedRemoteDeviceRecord[] | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(
+    scopedRemoteDeviceScopeIndexKey(scopeType, scopeId),
+    {
+      type: 'text',
+      cacheTtlBypass: true,
+    } as any
+  );
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as ScopedRemoteDeviceScopeIndexRecord;
+    return parseScopedRemoteDeviceRecordList(parsed);
+  } catch {
+    return null;
+  }
+};
+
+const loadIndexedGlobalDevices = async (
+  env: RemoteChatEnv
+): Promise<ScopedRemoteDeviceRecord[] | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as GlobalRemoteDeviceIndexRecord;
+    return parseScopedRemoteDeviceRecordList(parsed);
+  } catch {
+    return null;
+  }
+};
+
+const selectPreferredScopedRemoteDevice = (
+  devices: readonly ScopedRemoteDeviceRecord[]
+): ScopedRemoteDeviceRecord | null => {
+  let selected: ScopedRemoteDeviceRecord | null = null;
+  let selectedTimestamp = 0;
+  let selectedHealthy = false;
+  const now = Date.now();
+  for (const device of devices) {
+    if (!isScopedRemoteDeviceRecord(device) || device.enabled === false) {
+      continue;
+    }
+    const timestamp = getRemoteDeviceTimestamp(device);
+    const healthy = isRemoteDeviceHealthy(device, now);
+    if (
+      !selected ||
+      (healthy && !selectedHealthy) ||
+      (healthy === selectedHealthy && timestamp >= selectedTimestamp)
+    ) {
+      selected = device;
+      selectedTimestamp = timestamp;
+      selectedHealthy = healthy;
+    }
+  }
+  return selected;
+};
+
+const scopedRemoteDeviceToDeviceRegistration = (
+  device: ScopedRemoteDeviceRecord
+): DeviceRegistration | null => {
+  if (!isScopedRemoteDeviceRecord(device) || device.enabled === false) {
+    return null;
+  }
+  return {
+    deviceId: device.deviceId,
+    deviceName:
+      resolveManagedRegistryDeviceName(device.deviceId, device.managedByRegistry) ??
+      device.deviceName ??
+      'Shared Desktop',
+    enabled: true,
+    registeredAt: device.registeredAt || '',
+    lastUpdated: device.lastUpdated || '',
+    ...(device.lastSeen ? { lastSeen: device.lastSeen } : {}),
+    ...(device.managedByRegistry === true ? { managedByRegistry: true } : {}),
+    ...(device.platform ? { platform: device.platform } : {}),
+    ...(device.specs ? { specs: device.specs } : {}),
+  };
+};
+
+const buildDeterministicDeviceRegistration = (
+  env: RemoteChatEnv,
+  deviceId: string | null | undefined,
+  overrides: Partial<DeviceRegistration> = {}
+): DeviceRegistration | null => {
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId || !buildDeterministicDeviceApiOrigin(normalizedDeviceId, env)) {
+    return null;
+  }
+  const now = new Date().toISOString();
+  return {
+    deviceId: normalizedDeviceId,
+    deviceName: overrides.deviceName ?? 'Remote Desktop',
+    enabled: overrides.enabled ?? true,
+    registeredAt: overrides.registeredAt ?? now,
+    lastUpdated: overrides.lastUpdated ?? now,
+    ...(overrides.lastSeen ? { lastSeen: overrides.lastSeen } : {}),
+    ...(overrides.managedByRegistry === true ? { managedByRegistry: true } : {}),
+    ...(overrides.platform ? { platform: overrides.platform } : {}),
+    ...(overrides.specs ? { specs: overrides.specs } : {}),
+  };
+};
+
 const listCompanyMembershipsForUser = async (
   env: RemoteChatEnv,
   userId: string
@@ -788,35 +1024,21 @@ const listCompanyMembershipsForUser = async (
     return [];
   }
 
-  const listed = await env.USER_REGISTRY.list({
-    prefix: `${COMPANY_MEMBERSHIP_USER_PREFIX}${normalizedUserId}:`,
-    limit: 300,
-  });
-
-  const records = await Promise.all(
-    listed.keys.map(async entry => {
-      const raw = await env.USER_REGISTRY.get(entry.name, 'text');
-      if (!raw) {
-        return null;
+  const indexedRaw = await env.USER_REGISTRY.get(companyMembershipUserIndexKey(normalizedUserId), {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (indexedRaw) {
+    try {
+      const parsed = JSON.parse(indexedRaw) as CompanyMembershipUserIndexRecord;
+      if (Array.isArray(parsed.memberships)) {
+        return parsed.memberships.filter(isCompanyMembershipScopeRecord);
       }
-      try {
-        const parsed = JSON.parse(raw) as CompanyMembershipScopeRecord;
-        if (
-          !parsed ||
-          typeof parsed.scopeType !== 'string' ||
-          typeof parsed.scopeId !== 'string' ||
-          typeof parsed.companyId !== 'string'
-        ) {
-          return null;
-        }
-        return parsed;
-      } catch {
-        return null;
-      }
-    })
-  );
-
-  return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
+    } catch {
+      return [];
+    }
+  }
+  return [];
 };
 
 const buildScopedRemoteDeviceScopePrefixes = (
@@ -948,34 +1170,15 @@ const loadScopedSharedDeviceByDeviceId = async (
     return null;
   }
 
-  const listed = await env.SCOPED_REMOTE_DEVICES.list({
-    prefix: 'workspace-device:scope:',
-    limit: 500,
-  });
-
   for (const normalizedDeviceId of candidateDeviceIds) {
-    for (const entry of listed.keys) {
-      if (!entry.name.endsWith(`device:${normalizedDeviceId}`)) {
-        continue;
-      }
-      const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-        type: 'text',
-        cacheTtlBypass: true,
-      } as any);
-      if (!raw) {
-        continue;
-      }
-      try {
-        const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-        if (parsed && parsed.enabled !== false) {
-          return parsed;
-        }
-      } catch {
-        // Ignore malformed records and continue searching.
+    const indexedDevices = await loadIndexedScopedDevicesByDeviceId(env, normalizedDeviceId);
+    if (indexedDevices) {
+      const preferred = selectPreferredScopedRemoteDevice(indexedDevices);
+      if (preferred) {
+        return preferred;
       }
     }
   }
-
   return null;
 };
 
@@ -1056,49 +1259,11 @@ const loadPreferredScopedWorkspaceDevice = async (
     return null;
   }
 
-  const listed = await env.SCOPED_REMOTE_DEVICES.list({
-    prefix: scopedRemoteDeviceScopePrefix(reference.scopeType, reference.scopeId),
-    limit: 500,
-  });
-
-  let selected: ScopedRemoteDeviceRecord | null = null;
-  let selectedTimestamp = 0;
-  let selectedHealthy = false;
-  const now = Date.now();
-  for (const entry of listed.keys) {
-    if (!entry.name.includes(':device:')) {
-      continue;
-    }
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-      if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
-        continue;
-      }
-      const timestamp = getRemoteDeviceTimestamp(parsed);
-      const healthy = isRemoteDeviceHealthy(parsed, now);
-      if (
-        !selected ||
-        healthy !== selectedHealthy ||
-        (!selectedHealthy && healthy) ||
-        (healthy === selectedHealthy && timestamp >= selectedTimestamp)
-      ) {
-        selected = parsed;
-        selectedTimestamp = timestamp;
-        selectedHealthy = healthy;
-      }
-    } catch {
-      // Ignore malformed records and continue searching.
-    }
+  const indexedDevices = await loadIndexedScopeDevices(env, reference.scopeType, reference.scopeId);
+  if (indexedDevices) {
+    return selectPreferredScopedRemoteDevice(indexedDevices);
   }
-
-  return selected;
+  return null;
 };
 
 const loadGlobalDeviceRegistrationByDeviceId = async (
@@ -1142,46 +1307,11 @@ const loadPreferredGlobalSharedDevice = async (
     return null;
   }
 
-  const listed = await env.SCOPED_REMOTE_DEVICES.list({
-    prefix: GLOBAL_REMOTE_DEVICE_KEY_PREFIX,
-    limit: 500,
-  });
-
-  let preferredAny: ScopedRemoteDeviceRecord | null = null;
-  let preferredAnyTimestamp = 0;
-  let preferredAnyHealthy = false;
-  const now = Date.now();
-  for (const entry of listed.keys) {
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-      if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
-        continue;
-      }
-      const timestamp = getRemoteDeviceTimestamp(parsed);
-      const healthy = isRemoteDeviceHealthy(parsed, now);
-      if (
-        !preferredAny ||
-        healthy !== preferredAnyHealthy ||
-        (!preferredAnyHealthy && healthy) ||
-        (healthy === preferredAnyHealthy && timestamp >= preferredAnyTimestamp)
-      ) {
-        preferredAny = parsed;
-        preferredAnyTimestamp = timestamp;
-        preferredAnyHealthy = healthy;
-      }
-    } catch {
-      // Ignore malformed records and continue searching.
-    }
+  const indexedDevices = await loadIndexedGlobalDevices(env);
+  if (indexedDevices) {
+    return selectPreferredScopedRemoteDevice(indexedDevices);
   }
-
-  return preferredAny;
+  return null;
 };
 
 const resolvePreferredAnonymousWorkspaceDeviceId = async (
@@ -1269,49 +1399,19 @@ const listAvailablePublishedWorkspaceDevices = async (
   workspaceId: string | null | undefined
 ): Promise<DeviceRegistration[]> => {
   const devices: DeviceRegistration[] = [];
-  const scopedPreferred = await loadPreferredScopedWorkspaceDevice(env, workspaceId);
-  if (scopedPreferred) {
-    const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
-    if (reference?.scopeType && reference.scopeId && env.SCOPED_REMOTE_DEVICES) {
-      const listed = await env.SCOPED_REMOTE_DEVICES.list({
-        prefix: scopedRemoteDeviceScopePrefix(reference.scopeType, reference.scopeId),
-        limit: 500,
-      });
-      for (const entry of listed.keys) {
-        if (!entry.name.includes(':device:')) {
-          continue;
-        }
-        const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-          type: 'text',
-          cacheTtlBypass: true,
-        } as any);
-        if (!raw) {
-          continue;
-        }
-        try {
-          const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-          if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
-            continue;
-          }
-          devices.push({
-            deviceId: parsed.deviceId,
-            deviceName:
-              resolveManagedRegistryDeviceName(parsed.deviceId, parsed.managedByRegistry) ??
-              parsed.deviceName ??
-              'Shared Desktop',
-            tunnelUrl: parsed.tunnelUrl || '',
-            enabled: true,
-            registeredAt: parsed.registeredAt || '',
-            lastUpdated: parsed.lastUpdated || '',
-            ...(parsed.lastSeen ? { lastSeen: parsed.lastSeen } : {}),
-            ...(parsed.managedByRegistry === true ? { managedByRegistry: true } : {}),
-            ...(parsed.platform ? { platform: parsed.platform } : {}),
-            ...(parsed.specs ? { specs: parsed.specs } : {}),
-          });
-        } catch {
-          // Ignore malformed records and continue searching.
-        }
-      }
+  const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
+  if (reference?.scopeType && reference.scopeId && env.SCOPED_REMOTE_DEVICES) {
+    const indexedDevices = await loadIndexedScopeDevices(
+      env,
+      reference.scopeType,
+      reference.scopeId
+    );
+    if (indexedDevices) {
+      devices.push(
+        ...indexedDevices
+          .map(device => scopedRemoteDeviceToDeviceRegistration(device))
+          .filter((device): device is DeviceRegistration => Boolean(device))
+      );
     }
   }
 
@@ -1319,41 +1419,13 @@ const listAvailablePublishedWorkspaceDevices = async (
   // This keeps stable demo hardware available even when a workspace also has scoped
   // devices such as VMs, while deduping by deviceId below prevents duplicate rows.
   if (env.SCOPED_REMOTE_DEVICES) {
-    const listedGlobals = await env.SCOPED_REMOTE_DEVICES.list({
-      prefix: GLOBAL_REMOTE_DEVICE_KEY_PREFIX,
-      limit: 500,
-    });
-    for (const entry of listedGlobals.keys) {
-      const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-        type: 'text',
-        cacheTtlBypass: true,
-      } as any);
-      if (!raw) {
-        continue;
-      }
-      try {
-        const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-        if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
-          continue;
-        }
-        devices.push({
-          deviceId: parsed.deviceId,
-          deviceName:
-            resolveManagedRegistryDeviceName(parsed.deviceId, parsed.managedByRegistry) ??
-            parsed.deviceName ??
-            'Shared Desktop',
-          tunnelUrl: parsed.tunnelUrl || '',
-          enabled: true,
-          registeredAt: parsed.registeredAt || '',
-          lastUpdated: parsed.lastUpdated || '',
-          ...(parsed.lastSeen ? { lastSeen: parsed.lastSeen } : {}),
-          ...(parsed.managedByRegistry === true ? { managedByRegistry: true } : {}),
-          ...(parsed.platform ? { platform: parsed.platform } : {}),
-          ...(parsed.specs ? { specs: parsed.specs } : {}),
-        });
-      } catch {
-        // Ignore malformed records and continue searching.
-      }
+    const indexedGlobals = await loadIndexedGlobalDevices(env);
+    if (indexedGlobals) {
+      devices.push(
+        ...indexedGlobals
+          .map(device => scopedRemoteDeviceToDeviceRegistration(device))
+          .filter((device): device is DeviceRegistration => Boolean(device))
+      );
     }
   }
 
@@ -1396,6 +1468,27 @@ const trimOptionalString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+const maskEmailForLog = (value: unknown): string | null => {
+  const normalized = trimOptionalString(value)?.toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  const atIndex = normalized.indexOf('@');
+  if (atIndex <= 0) {
+    return `${normalized.slice(0, 2)}***`;
+  }
+  const local = normalized.slice(0, atIndex);
+  const domain = normalized.slice(atIndex + 1);
+  return `${local.slice(0, 2)}***@${domain}`;
+};
+const emailDomainForLog = (value: unknown): string | null => {
+  const normalized = trimOptionalString(value)?.toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  const atIndex = normalized.indexOf('@');
+  return atIndex >= 0 ? normalized.slice(atIndex + 1) || null : null;
 };
 const isTransientNetworkError = (error: unknown): boolean => {
   if (!(error instanceof Error)) {
@@ -1664,6 +1757,22 @@ const resolveManagedWorkspaceAccessPatch = (
       : {}),
     ...(normalizeCompanyAssetLogoUrl(match.companyLogoUrl)
       ? { companyLogoUrl: normalizeCompanyAssetLogoUrl(match.companyLogoUrl) }
+      : {}),
+    ...(trimOptionalString(match.primaryAssistantAgentId)
+      ? { primaryAssistantAgentId: trimOptionalString(match.primaryAssistantAgentId) }
+      : {}),
+    ...(trimOptionalString(match.primaryAssistantName)
+      ? { primaryAssistantName: trimOptionalString(match.primaryAssistantName) }
+      : {}),
+    ...(trimOptionalString(match.primaryAssistantShortDescription)
+      ? {
+          primaryAssistantShortDescription: trimOptionalString(
+            match.primaryAssistantShortDescription
+          ),
+        }
+      : {}),
+    ...(Array.isArray(match.primaryAssistantExamplePhrases)
+      ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
       : {}),
     ...(remoteAccessAllowedEmailPatterns.length > 0
       ? { remoteAccessAllowedEmailPatterns }
@@ -2050,16 +2159,13 @@ const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
     return (
       normalizedPathname === REMOTE_API_PREFIX ||
       normalizedPathname.startsWith(`${REMOTE_API_PREFIX}/`) ||
+      normalizedPathname === '/chats' ||
+      normalizedPathname.startsWith('/chats/') ||
       matchRemoteBrowserRoute(normalizedPathname) !== null
     );
   } catch {
     return false;
   }
-};
-
-const buildDeviceWorkerIdentityEmail = (deviceId: string | null | undefined): string | null => {
-  const normalizedDeviceId = trimOptionalString(deviceId);
-  return normalizedDeviceId ? `device-${normalizedDeviceId}@devices.aglit.ai` : null;
 };
 
 const storeRemoteSessionDeviceMapping = async (
@@ -2378,7 +2484,8 @@ const buildPublicRemoteBootstrapPayload = (options: {
 
 const mergeWorkspaceAccessPayload = (
   currentPayload: unknown,
-  fallbackPayload: Record<string, unknown> | null
+  fallbackPayload: Record<string, unknown> | null,
+  options?: { preferFallbackKeys?: string[] }
 ): Record<string, unknown> | null => {
   const current = isRecord(currentPayload) ? currentPayload : null;
   if (!current && !fallbackPayload) {
@@ -2412,6 +2519,24 @@ const mergeWorkspaceAccessPayload = (
   const fallbackCompanyLogoUrl = normalizeCompanyAssetLogoUrl(fallbackPayload.companyLogoUrl);
   if (fallbackCompanyLogoUrl) {
     merged.companyLogoUrl = fallbackCompanyLogoUrl;
+  }
+  for (const key of options?.preferFallbackKeys ?? []) {
+    const value = fallbackPayload[key];
+    const normalized =
+      typeof value === 'string'
+        ? value.trim()
+        : Array.isArray(value)
+          ? value.filter(Boolean)
+          : value;
+    const hasMeaningfulValue =
+      typeof normalized === 'string'
+        ? normalized.length > 0
+        : Array.isArray(normalized)
+          ? normalized.length > 0
+          : normalized !== null && typeof normalized !== 'undefined';
+    if (hasMeaningfulValue) {
+      merged[key] = value;
+    }
   }
   delete merged.documentIconUrl;
   return merged;
@@ -2915,6 +3040,14 @@ const AGENT_ID_COOKIE = 'aglit_chat_agent_id';
 const DEVICE_ID_COOKIE = 'aglit_chat_device_id';
 const PUBLIC_EMAIL_AUTH_SESSION_COOKIE = 'aglit_remote_access_auth';
 
+const buildPublicEmailAuthCookie = (email: string | null, isSecure: boolean): string => {
+  const secureFlag = isSecure ? ' Secure;' : '';
+  if (!email) {
+    return `${PUBLIC_EMAIL_AUTH_SESSION_COOKIE}=; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`;
+  }
+  return `${PUBLIC_EMAIL_AUTH_SESSION_COOKIE}=${encodeURIComponent(email)}; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=${7 * 24 * 60 * 60}`;
+};
+
 const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
   if (!cookieHeader) {
     return null;
@@ -2932,18 +3065,7 @@ const parseCookieValue = (cookieHeader: string | null | undefined, name: string)
 };
 
 const setPublicEmailAuthCookie = (headers: Headers, email: string | null, isSecure: boolean) => {
-  const secureFlag = isSecure ? ' Secure;' : '';
-  if (!email) {
-    headers.append(
-      'Set-Cookie',
-      `${PUBLIC_EMAIL_AUTH_SESSION_COOKIE}=; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
-    );
-    return;
-  }
-  headers.append(
-    'Set-Cookie',
-    `${PUBLIC_EMAIL_AUTH_SESSION_COOKIE}=${encodeURIComponent(email)}; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=${7 * 24 * 60 * 60}`
-  );
+  headers.append('Set-Cookie', buildPublicEmailAuthCookie(email, isSecure));
 };
 
 const setTokenCookies = (
@@ -3022,7 +3144,7 @@ const isAllowedTunnelHost = (hostname: string, env: RemoteChatEnv): boolean => {
   const normalized = hostname.trim().toLowerCase();
   if (!normalized) return false;
 
-  // In production, keep a tight allowlist to reduce SSRF risk if tunnelUrl is ever polluted.
+  // In production, keep a tight allowlist for any legacy tunnel origin that reaches this helper.
   // In non-production, allow any hostname so local dev and tests can use stubs/domains.
   const isProduction = env.ENVIRONMENT === 'production';
   if (!isProduction) return true;
@@ -3065,6 +3187,68 @@ const normalizeTunnelOrigin = (
   } catch {
     return { origin: null, reason: 'parse_error' };
   }
+};
+
+const tunnelOriginForLog = (
+  value: string | null | undefined,
+  env: RemoteChatEnv
+): { origin: string | null; invalidReason: string | null } => {
+  const normalized = normalizeTunnelOrigin(value, env);
+  return {
+    origin: normalized.origin,
+    invalidReason: normalized.origin ? null : (normalized.reason ?? 'invalid'),
+  };
+};
+
+const deviceRegistrationForLog = (
+  device: DeviceRegistration | null | undefined,
+  env: RemoteChatEnv
+): Record<string, unknown> | null => {
+  if (!device) {
+    return null;
+  }
+  const tunnel = tunnelOriginForLog(resolveDeviceTunnelUrl(device.deviceId, env), env);
+  return {
+    deviceId: device.deviceId,
+    deviceName: device.deviceName,
+    platform: device.platform ?? null,
+    managedByRegistry: device.managedByRegistry === true,
+    enabled: device.enabled !== false,
+    tunnelOrigin: tunnel.origin,
+    tunnelInvalidReason: tunnel.invalidReason,
+    registeredAt: device.registeredAt,
+    lastUpdated: device.lastUpdated,
+    lastSeen: device.lastSeen ?? null,
+  };
+};
+
+const scopedDeviceForLog = (
+  device: ScopedRemoteDeviceRecord | null | undefined,
+  env: RemoteChatEnv
+): Record<string, unknown> | null => {
+  if (!device) {
+    return null;
+  }
+  const tunnel = tunnelOriginForLog(resolveDeviceTunnelUrl(device.deviceId, env), env);
+  return {
+    deviceId: device.deviceId,
+    deviceName: device.deviceName ?? null,
+    platform: device.platform ?? null,
+    managedByRegistry: device.managedByRegistry === true,
+    enabled: device.enabled !== false,
+    ownerUserId: device.ownerUserId ?? null,
+    ownerEmail: maskEmailForLog(device.ownerEmail),
+    scopeType: device.scopeType ?? null,
+    scopeId: device.scopeId ?? null,
+    companyId: device.companyId ?? null,
+    organizationId: device.organizationId ?? null,
+    teamId: device.teamId ?? null,
+    tunnelOrigin: tunnel.origin,
+    tunnelInvalidReason: tunnel.invalidReason,
+    registeredAt: device.registeredAt ?? null,
+    lastUpdated: device.lastUpdated ?? null,
+    lastSeen: device.lastSeen ?? null,
+  };
 };
 
 let cachedStaticBaseChatHtml: string | null = null;
@@ -4543,10 +4727,35 @@ const resolveAuthenticatedUser = async (
     try {
       const session = await authService.validateSession(sessionId);
       if (session?.email) {
+        let sessionAccessToken: string | undefined;
+        const candidateAccessToken = cookieAccessToken?.trim() || null;
+        if (candidateAccessToken) {
+          const mappedTokenUser = await mapTokenToUser(candidateAccessToken);
+          if (mappedTokenUser?.email === session.email.toLowerCase()) {
+            sessionAccessToken = candidateAccessToken;
+          }
+        }
+        if (!sessionAccessToken) {
+          const storedTokens =
+            typeof authService.getSessionTokens === 'function'
+              ? await authService.getSessionTokens(sessionId)
+              : null;
+          const storedAccessToken = storedTokens?.accessToken?.trim() || null;
+          const storedTokenExpired =
+            typeof storedTokens?.expiresAt === 'string' &&
+            new Date(storedTokens.expiresAt).getTime() <= Date.now();
+          if (storedAccessToken && !storedTokenExpired) {
+            const mappedTokenUser = await mapTokenToUser(storedAccessToken);
+            if (mappedTokenUser?.email === session.email.toLowerCase()) {
+              sessionAccessToken = storedAccessToken;
+            }
+          }
+        }
         return {
           email: session.email,
           id: session.userId,
           source: 'session',
+          ...(sessionAccessToken ? { accessToken: sessionAccessToken } : {}),
         };
       }
     } catch (error) {
@@ -4840,11 +5049,15 @@ const getTunnelRegistration = async (
   }
   try {
     const parsed = JSON.parse(record) as TunnelRegistration;
+    const devices = Array.isArray(parsed.devices) ? parsed.devices : [];
     infoLog('[RemoteChatProxy] getTunnelRegistration: found record:', {
       userId,
-      deviceCount: parsed.devices?.length ?? 0,
+      deviceCount: devices.length,
     });
-    return parsed;
+    return {
+      ...parsed,
+      devices,
+    };
   } catch (error) {
     console.error('[RemoteChatProxy] Failed to parse tunnel registration:', error);
     return null;
@@ -4861,8 +5074,16 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   ownerUserId: string;
   sharedDevice: ScopedRemoteDeviceRecord | null;
 }> => {
-  const directTunnelInfo = await getTunnelRegistration(c, userId);
+  const env = getRemoteEnv(c);
   if (!requestedDeviceId) {
+    const directTunnelInfo = await getTunnelRegistration(c, userId);
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'no_requested_device',
+      viewerUserId: userId,
+      viewerEmail: maskEmailForLog(viewerEmail),
+      viewerEmailDomain: emailDomainForLog(viewerEmail),
+      directDeviceCount: directTunnelInfo?.devices?.length ?? 0,
+    });
     return {
       tunnelInfo: directTunnelInfo,
       ownerUserId: userId,
@@ -4870,21 +5091,39 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     };
   }
 
+  const deterministicDevice = buildDeterministicDeviceRegistration(env, requestedDeviceId);
+  if (deterministicDevice) {
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'deterministic_device_api',
+      requestedDeviceId,
+      viewerUserId: userId,
+      viewerEmail: maskEmailForLog(viewerEmail),
+      viewerEmailDomain: emailDomainForLog(viewerEmail),
+      selectedDevice: deviceRegistrationForLog(deterministicDevice, env),
+    });
+    return {
+      tunnelInfo: {
+        userId,
+        devices: [deterministicDevice],
+      },
+      ownerUserId: userId,
+      sharedDevice: null,
+    };
+  }
+
+  const directTunnelInfo = await getTunnelRegistration(c, userId);
+  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
+    env,
+    requestedDeviceId
+  );
   const sharedDevice =
     (await loadScopedSharedDeviceForUser(getRemoteEnv(c), userId, requestedDeviceId)) ??
     (viewerEmail
-      ? await loadCompanyScopedSharedDeviceForEmailDomain(
-          getRemoteEnv(c),
-          viewerEmail,
-          requestedDeviceId
-        )
+      ? await loadCompanyScopedSharedDeviceForEmailDomain(env, viewerEmail, requestedDeviceId)
       : null) ??
+    globalDeviceRegistration ??
     loadManagedRegistryDeviceForViewer(requestedDeviceId, viewerEmail) ??
-    (await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId));
-  const globalDeviceRegistration =
-    getRemoteEnv(c).ENVIRONMENT !== 'production'
-      ? await loadGlobalDeviceRegistrationByDeviceId(getRemoteEnv(c), requestedDeviceId)
-      : null;
+    (await loadScopedSharedDeviceByDeviceId(env, requestedDeviceId));
   const directPinnedDevice =
     directTunnelInfo && requestedDeviceId
       ? findDeviceById(directTunnelInfo, requestedDeviceId)
@@ -4895,20 +5134,18 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     typeof globalDeviceRegistration?.ownerUserId === 'string'
       ? globalDeviceRegistration.ownerUserId.trim()
       : '';
-  const sharedDeviceTunnelUrl =
-    sharedDevice && typeof sharedDevice.tunnelUrl === 'string' ? sharedDevice.tunnelUrl.trim() : '';
+  const sharedDeviceTunnelUrl = sharedDevice ? resolveDeviceTunnelUrl(requestedDeviceId, env) : '';
   const normalizedSharedTunnelOrigin = sharedDeviceTunnelUrl
-    ? normalizeTunnelOrigin(sharedDeviceTunnelUrl, getRemoteEnv(c)).origin
+    ? normalizeTunnelOrigin(sharedDeviceTunnelUrl, env).origin
     : null;
   const scopedSharedDeviceRegistration =
-    sharedDevice && sharedDeviceTunnelUrl && normalizedSharedTunnelOrigin && requestedDeviceId
+    sharedDevice && normalizedSharedTunnelOrigin && requestedDeviceId
       ? {
           deviceId: requestedDeviceId,
           deviceName:
             typeof sharedDevice.deviceName === 'string' && sharedDevice.deviceName.trim()
               ? sharedDevice.deviceName.trim()
               : 'Shared Desktop',
-          tunnelUrl: sharedDeviceTunnelUrl,
           enabled: sharedDevice.enabled !== false,
           registeredAt:
             typeof sharedDevice.registeredAt === 'string' && sharedDevice.registeredAt.trim()
@@ -4923,7 +5160,27 @@ const resolveTunnelRegistrationForRequestedDevice = async (
             : {}),
         }
       : null;
+  console.log('[RemoteChatProxy] Requested device tunnel candidates', {
+    requestedDeviceId,
+    viewerUserId: userId,
+    viewerEmail: maskEmailForLog(viewerEmail),
+    viewerEmailDomain: emailDomainForLog(viewerEmail),
+    directDeviceCount: directTunnelInfo?.devices?.length ?? 0,
+    directPinnedDevice: deviceRegistrationForLog(directPinnedDevice, env),
+    sharedDevice: scopedDeviceForLog(sharedDevice, env),
+    globalDeviceRegistration: scopedDeviceForLog(globalDeviceRegistration, env),
+    sharedOwnerUserId: sharedOwnerUserId || null,
+    globalOwnerUserId: globalOwnerUserId || null,
+    hasScopedSharedDeviceRegistration: Boolean(scopedSharedDeviceRegistration),
+  });
   if (directPinnedDevice && (!sharedOwnerUserId || sharedOwnerUserId === userId)) {
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'direct_pinned_device',
+      requestedDeviceId,
+      viewerUserId: userId,
+      ownerUserId: userId,
+      selectedDevice: deviceRegistrationForLog(directPinnedDevice, env),
+    });
     return {
       tunnelInfo: directTunnelInfo,
       ownerUserId: userId,
@@ -4933,19 +5190,23 @@ const resolveTunnelRegistrationForRequestedDevice = async (
 
   if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
     const candidateDevices: DeviceRegistration[] = [];
-    if (directPinnedDevice?.tunnelUrl && directPinnedDevice.enabled !== false) {
+    if (directPinnedDevice && directPinnedDevice.enabled !== false) {
       candidateDevices.push(directPinnedDevice);
     }
-    if (
-      scopedSharedDeviceRegistration &&
-      (!directPinnedDevice?.tunnelUrl ||
-        directPinnedDevice.tunnelUrl !== scopedSharedDeviceRegistration.tunnelUrl)
-    ) {
+    if (scopedSharedDeviceRegistration && !directPinnedDevice) {
       candidateDevices.push(scopedSharedDeviceRegistration);
     }
     if (candidateDevices.length === 0 && scopedSharedDeviceRegistration) {
       candidateDevices.push(scopedSharedDeviceRegistration);
     }
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'viewer_owned_or_unowned_shared_device',
+      requestedDeviceId,
+      viewerUserId: userId,
+      ownerUserId: userId,
+      candidateDevices: candidateDevices.map(device => deviceRegistrationForLog(device, env)),
+      fallsBackToDirectTunnelInfo: candidateDevices.length === 0,
+    });
     return {
       tunnelInfo:
         candidateDevices.length > 0 && requestedDeviceId
@@ -4977,6 +5238,13 @@ const resolveTunnelRegistrationForRequestedDevice = async (
       : undefined;
 
     if (globalPinnedDevice) {
+      console.log('[RemoteChatProxy] Requested device tunnel selection', {
+        branch: 'global_owner_pinned_device',
+        requestedDeviceId,
+        viewerUserId: userId,
+        ownerUserId: globalOwnerUserId,
+        selectedDevice: deviceRegistrationForLog(globalPinnedDevice, env),
+      });
       return {
         tunnelInfo: {
           userId: globalOwnerUserId,
@@ -4987,15 +5255,11 @@ const resolveTunnelRegistrationForRequestedDevice = async (
       };
     }
 
-    const globalDeviceTunnelUrl =
-      typeof globalDeviceRegistration.tunnelUrl === 'string'
-        ? globalDeviceRegistration.tunnelUrl.trim()
-        : '';
+    const globalDeviceTunnelUrl = resolveDeviceTunnelUrl(requestedDeviceId, env);
     const normalizedGlobalTunnelOrigin = globalDeviceTunnelUrl
-      ? normalizeTunnelOrigin(globalDeviceTunnelUrl, getRemoteEnv(c)).origin
+      ? normalizeTunnelOrigin(globalDeviceTunnelUrl, env).origin
       : null;
     if (normalizedGlobalTunnelOrigin) {
-      const tunnelUrl = globalDeviceTunnelUrl;
       const registeredAt =
         typeof globalDeviceRegistration.registeredAt === 'string' &&
         globalDeviceRegistration.registeredAt.trim()
@@ -5006,6 +5270,13 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         globalDeviceRegistration.lastUpdated.trim()
           ? globalDeviceRegistration.lastUpdated.trim()
           : registeredAt;
+      console.log('[RemoteChatProxy] Requested device tunnel selection', {
+        branch: 'global_device_registration_tunnel',
+        requestedDeviceId,
+        viewerUserId: userId,
+        ownerUserId: globalOwnerUserId,
+        sharedDevice: scopedDeviceForLog(globalDeviceRegistration, env),
+      });
       return {
         tunnelInfo: {
           userId: globalOwnerUserId,
@@ -5017,7 +5288,6 @@ const resolveTunnelRegistrationForRequestedDevice = async (
                 globalDeviceRegistration.deviceName.trim()
                   ? globalDeviceRegistration.deviceName.trim()
                   : 'Remote Desktop',
-              tunnelUrl,
               enabled: globalDeviceRegistration.enabled !== false,
               registeredAt,
               lastUpdated,
@@ -5039,8 +5309,23 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     ownerTunnelInfo && requestedDeviceId
       ? findDeviceById(ownerTunnelInfo, requestedDeviceId)
       : undefined;
+  console.log('[RemoteChatProxy] Requested device owner tunnel candidates', {
+    requestedDeviceId,
+    viewerUserId: userId,
+    ownerUserId: sharedOwnerUserId || null,
+    ownerDeviceCount: ownerTunnelInfo?.devices?.length ?? 0,
+    ownerPinnedDevice: deviceRegistrationForLog(ownerPinnedDevice, env),
+    scopedSharedDeviceRegistration: deviceRegistrationForLog(scopedSharedDeviceRegistration, env),
+  });
   if (!ownerTunnelInfo || !ownerPinnedDevice) {
     if (scopedSharedDeviceRegistration) {
+      console.log('[RemoteChatProxy] Requested device tunnel selection', {
+        branch: 'scoped_shared_device_registration_fallback',
+        requestedDeviceId,
+        viewerUserId: userId,
+        ownerUserId: sharedOwnerUserId,
+        selectedDevice: deviceRegistrationForLog(scopedSharedDeviceRegistration, env),
+      });
       return {
         tunnelInfo: {
           userId: sharedOwnerUserId,
@@ -5050,6 +5335,13 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         sharedDevice,
       };
     }
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'owner_lookup_missing_fallback_direct',
+      requestedDeviceId,
+      viewerUserId: userId,
+      ownerUserId: userId,
+      directDeviceCount: directTunnelInfo?.devices?.length ?? 0,
+    });
     return {
       tunnelInfo: directTunnelInfo,
       ownerUserId: userId,
@@ -5059,15 +5351,19 @@ const resolveTunnelRegistrationForRequestedDevice = async (
 
   if (scopedSharedDeviceRegistration) {
     const candidateDevices: DeviceRegistration[] = [];
-    if (ownerPinnedDevice.tunnelUrl && ownerPinnedDevice.enabled !== false) {
+    if (ownerPinnedDevice.enabled !== false) {
       candidateDevices.push(ownerPinnedDevice);
     }
-    if (
-      candidateDevices.length === 0 ||
-      candidateDevices[0]?.tunnelUrl !== scopedSharedDeviceRegistration.tunnelUrl
-    ) {
+    if (candidateDevices.length === 0) {
       candidateDevices.push(scopedSharedDeviceRegistration);
     }
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'shared_owner_candidate_order',
+      requestedDeviceId,
+      viewerUserId: userId,
+      ownerUserId: sharedOwnerUserId,
+      candidateDevices: candidateDevices.map(device => deviceRegistrationForLog(device, env)),
+    });
     return {
       tunnelInfo: {
         userId: sharedOwnerUserId,
@@ -5084,6 +5380,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     ownerUserId: sharedOwnerUserId,
     scopeType: sharedDevice?.scopeType ?? null,
     scopeId: sharedDevice?.scopeId ?? null,
+    selectedDevice: deviceRegistrationForLog(ownerPinnedDevice, env),
   });
 
   return {
@@ -5111,6 +5408,29 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
   if (!effectiveRequestedDeviceId) {
     return {
       tunnelInfo: null,
+      ownerUserId: null,
+      sharedDevice: null,
+    };
+  }
+
+  const deterministicDevice =
+    requestedDeviceId && effectiveRequestedDeviceId === requestedDeviceId.trim()
+      ? buildDeterministicDeviceRegistration(getRemoteEnv(c), effectiveRequestedDeviceId, {
+          deviceName: 'Shared Desktop',
+        })
+      : null;
+  if (deterministicDevice) {
+    console.log('[RemoteChatProxy] Anonymous workspace tunnel selection', {
+      branch: 'deterministic_device_api',
+      workspaceId,
+      requestedDeviceId: effectiveRequestedDeviceId,
+      selectedDevice: deviceRegistrationForLog(deterministicDevice, getRemoteEnv(c)),
+    });
+    return {
+      tunnelInfo: {
+        userId: 'deterministic-device-api',
+        devices: [deterministicDevice],
+      },
       ownerUserId: null,
       sharedDevice: null,
     };
@@ -5160,10 +5480,9 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     typeof effectiveSharedDevice?.ownerUserId === 'string'
       ? effectiveSharedDevice.ownerUserId.trim()
       : '';
-  const sharedDeviceTunnelUrl =
-    effectiveSharedDevice && typeof effectiveSharedDevice.tunnelUrl === 'string'
-      ? effectiveSharedDevice.tunnelUrl.trim()
-      : '';
+  const sharedDeviceTunnelUrl = effectiveSharedDevice
+    ? resolveDeviceTunnelUrl(effectiveRequestedDeviceId, getRemoteEnv(c))
+    : '';
   const ownerTunnelInfo = ownerUserId ? await getTunnelRegistration(c, ownerUserId) : null;
   const ownerPinnedDevice =
     ownerTunnelInfo && effectiveRequestedDeviceId
@@ -5175,12 +5494,16 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     : null;
 
   if (effectiveSharedDevice && sharedDeviceTunnelUrl && normalizedScopedTunnelOrigin) {
-    if (ownerPinnedDevice?.tunnelUrl && ownerPinnedDevice.enabled !== false) {
+    const ownerPinnedDeviceTunnelUrl = resolveDeviceTunnelUrl(
+      ownerPinnedDevice?.deviceId,
+      getRemoteEnv(c)
+    );
+    if (ownerPinnedDevice && ownerPinnedDeviceTunnelUrl && ownerPinnedDevice.enabled !== false) {
       console.warn('[RemoteChatProxy] Anonymous workspace preferring owner device tunnel', {
         workspaceId,
         requestedDeviceId: effectiveRequestedDeviceId,
         ownerUserId,
-        ownerTunnelUrl: ownerPinnedDevice.tunnelUrl,
+        ownerTunnelUrl: ownerPinnedDeviceTunnelUrl,
         scopedTunnelUrl: sharedDeviceTunnelUrl,
       });
       infoLog('[RemoteChatProxy] Resolved shared workspace device via owner tunnel URL', {
@@ -5223,7 +5546,6 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
         effectiveSharedDevice.deviceName.trim()
           ? effectiveSharedDevice.deviceName.trim()
           : 'Shared Desktop',
-      tunnelUrl: sharedDeviceTunnelUrl,
       enabled: effectiveSharedDevice.enabled !== false,
       registeredAt:
         typeof effectiveSharedDevice.registeredAt === 'string' &&
@@ -5243,8 +5565,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
       ...(normalizedSharedDevicePlatform ? { platform: normalizedSharedDevicePlatform } : {}),
       ...(effectiveSharedDevice.specs ? { specs: effectiveSharedDevice.specs } : {}),
     };
-    const ownerTunnelUrl =
-      typeof ownerPinnedDevice?.tunnelUrl === 'string' ? ownerPinnedDevice.tunnelUrl.trim() : '';
+    const ownerTunnelUrl = resolveDeviceTunnelUrl(ownerPinnedDevice?.deviceId, getRemoteEnv(c));
     const preferScopedTunnel =
       !ownerTunnelUrl ||
       normalizeTunnelOrigin(ownerTunnelUrl, getRemoteEnv(c)).origin !==
@@ -5257,7 +5578,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
         workspaceId,
         requestedDeviceId: effectiveRequestedDeviceId,
         ownerUserId: ownerUserId || null,
-        tunnelUrl: sharedDeviceTunnelUrl,
+        derivedDeviceApiOrigin: sharedDeviceTunnelUrl,
         ownerTunnelUrl: ownerTunnelUrl || null,
       }
     );
@@ -5279,12 +5600,16 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     };
   }
 
-  if (ownerPinnedDevice?.tunnelUrl && effectiveSharedDevice) {
+  const ownerPinnedDeviceTunnelUrl = resolveDeviceTunnelUrl(
+    ownerPinnedDevice?.deviceId,
+    getRemoteEnv(c)
+  );
+  if (ownerPinnedDeviceTunnelUrl && effectiveSharedDevice && ownerPinnedDevice) {
     console.warn('[RemoteChatProxy] Anonymous workspace resolved via owner device tunnel', {
       workspaceId,
       requestedDeviceId: effectiveRequestedDeviceId,
       ownerUserId,
-      tunnelUrl: ownerPinnedDevice.tunnelUrl,
+      derivedDeviceApiOrigin: ownerPinnedDeviceTunnelUrl,
       scopedTunnelUrl: sharedDeviceTunnelUrl || null,
     });
     infoLog('[RemoteChatProxy] Resolved shared workspace device via owner tunnel URL', {
@@ -5441,7 +5766,19 @@ const resolveWorkspaceTunnelBaseUrl = async (
     );
   }
 
-  const tunnelOrigin = normalizeTunnelOrigin(selectedDevice.tunnelUrl, getRemoteEnv(c)).origin;
+  const normalizedTunnel = resolveDeviceTunnelOrigin(selectedDevice, getRemoteEnv(c));
+  console.log('[RemoteChatProxy] Authenticated workspace tunnel selected', {
+    workspaceId,
+    requestedDeviceId,
+    requestedDeviceSource,
+    viewerUserId: userId,
+    ownerUserId: tunnelInfo.userId,
+    enabledDeviceCount: enabledDevices.length,
+    selectedDevice: deviceRegistrationForLog(selectedDevice, getRemoteEnv(c)),
+    tunnelOrigin: normalizedTunnel.origin,
+    tunnelInvalidReason: normalizedTunnel.origin ? null : (normalizedTunnel.reason ?? 'invalid'),
+  });
+  const tunnelOrigin = normalizedTunnel.origin;
   if (!tunnelOrigin) {
     return respondWithError(
       c,
@@ -5542,7 +5879,19 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
     );
   }
 
-  const tunnelOrigin = normalizeTunnelOrigin(selectedDevice.tunnelUrl, getRemoteEnv(c)).origin;
+  const normalizedTunnel = resolveDeviceTunnelOrigin(selectedDevice, getRemoteEnv(c));
+  console.log('[RemoteChatProxy] Anonymous workspace tunnel selected', {
+    workspaceId,
+    requestedDeviceId,
+    inferredWorkspaceDeviceId,
+    requestedDeviceSource,
+    ownerUserId: tunnelInfo.userId,
+    enabledDeviceCount: enabledDevices.length,
+    selectedDevice: deviceRegistrationForLog(selectedDevice, getRemoteEnv(c)),
+    tunnelOrigin: normalizedTunnel.origin,
+    tunnelInvalidReason: normalizedTunnel.origin ? null : (normalizedTunnel.reason ?? 'invalid'),
+  });
+  const tunnelOrigin = normalizedTunnel.origin;
   if (!tunnelOrigin) {
     return respondWithError(
       c,
@@ -5572,6 +5921,95 @@ const SENSITIVE_LOG_HEADERS = new Set([
 ]);
 
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
+const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
+type RemoteWebRtcIceServer = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+};
+
+const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): boolean =>
+  method.toUpperCase() === 'POST' && pathname.endsWith('/remote-desktop/webrtc/sessions');
+
+const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map(server => {
+      if (!server || typeof server !== 'object') {
+        return null;
+      }
+      const record = server as Record<string, unknown>;
+      const urls =
+        typeof record.urls === 'string'
+          ? record.urls.trim()
+          : Array.isArray(record.urls)
+            ? record.urls
+                .filter((url): url is string => typeof url === 'string')
+                .map(url => url.trim())
+                .filter(Boolean)
+            : null;
+      if (!urls || (Array.isArray(urls) && urls.length === 0)) {
+        return null;
+      }
+      const normalized: RemoteWebRtcIceServer = { urls };
+      if (typeof record.username === 'string' && record.username.length > 0) {
+        normalized.username = record.username;
+      }
+      if (typeof record.credential === 'string' && record.credential.length > 0) {
+        normalized.credential = record.credential;
+      }
+      return normalized;
+    })
+    .filter((server): server is RemoteWebRtcIceServer => Boolean(server));
+};
+
+const summarizeRemoteWebRtcIceServers = (
+  iceServers: RemoteWebRtcIceServer[]
+): Array<Record<string, unknown>> =>
+  iceServers.map(server => ({
+    urls: server.urls,
+    hasUsername: Boolean(server.username),
+    hasCredential: Boolean(server.credential),
+  }));
+
+const fetchCloudflareTurnIceServers = async (
+  env: RemoteChatEnv
+): Promise<RemoteWebRtcIceServer[] | null> => {
+  const keyId = env.AGLIT_CLOUDFLARE_TURN_KEY_ID?.trim();
+  const apiToken = env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim();
+  if (!keyId || !apiToken) {
+    return null;
+  }
+  const ttlSeconds = Number.parseInt(env.AGLIT_CLOUDFLARE_TURN_TTL_SECONDS || '', 10);
+  const ttl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 3600;
+  const response = await fetch(
+    `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
+      keyId
+    )}/credentials/generate-ice-servers`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ttl }),
+    }
+  );
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    console.warn('[RemoteChatProxy] Failed to generate Cloudflare TURN credentials', {
+      status: response.status,
+      body: body.slice(0, 300),
+    });
+    return null;
+  }
+  const payload = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
+  const iceServers = normalizeRemoteWebRtcIceServers(payload?.iceServers);
+  return iceServers.length > 0 ? iceServers : null;
+};
+
 const readInternalResolutionHeader = (c: HonoRequestContext, name: string): string | null => {
   const url = new URL(c.req.url);
   const forwardedHost =
@@ -5640,8 +6078,27 @@ const resolveAgentBaseUrl = async (
     originalAgentId,
     deviceId,
     requestedDeviceId,
-    userEmail: authenticatedUser.email,
+    userEmail: maskEmailForLog(authenticatedUser.email),
+    userEmailDomain: emailDomainForLog(authenticatedUser.email),
   });
+
+  if (deviceId) {
+    const deterministicDevice = buildDeterministicDeviceRegistration(env, deviceId);
+    const deterministicOrigin = deterministicDevice
+      ? resolveDeviceTunnelOrigin(deterministicDevice, env).origin
+      : null;
+    if (deterministicOrigin) {
+      console.log('[RemoteChatProxy] Agent tunnel selected via deterministic device API', {
+        userId: user.id,
+        requestedDeviceId,
+        deviceId,
+        agentId: originalAgentId,
+        selectedDevice: deviceRegistrationForLog(deterministicDevice, env),
+        tunnelOrigin: deterministicOrigin,
+      });
+      return deterministicOrigin;
+    }
+  }
 
   const { tunnelInfo } = await resolveTunnelRegistrationForRequestedDevice(
     c,
@@ -5674,6 +6131,7 @@ const resolveAgentBaseUrl = async (
 
   let targetTunnelUrl: string | undefined;
   let targetDeviceName: string | undefined;
+  let selectedDeviceForLog: DeviceRegistration | null = null;
 
   if (deviceId) {
     const device = findDeviceById(tunnelInfo, deviceId);
@@ -5692,12 +6150,13 @@ const resolveAgentBaseUrl = async (
         nonce
       );
     }
-    targetTunnelUrl = device.tunnelUrl;
+    targetTunnelUrl = resolveDeviceTunnelUrl(device.deviceId, getRemoteEnv(c));
     targetDeviceName = device.deviceName;
+    selectedDeviceForLog = device;
     infoLog('[RemoteChatProxy] Multi-device routing to:', {
       deviceId,
       deviceName: targetDeviceName,
-      tunnelUrl: targetTunnelUrl,
+      tunnelOrigin: tunnelOriginForLog(targetTunnelUrl, getRemoteEnv(c)).origin,
     });
   } else {
     const enabledDevices = getEnabledDevices(tunnelInfo);
@@ -5718,12 +6177,24 @@ const resolveAgentBaseUrl = async (
     }
     const primaryDevice = selectPrimaryDevice(enabledDevices);
     const chosenDevice = primaryDevice ?? enabledDevices[0];
-    targetTunnelUrl = chosenDevice.tunnelUrl;
+    targetTunnelUrl = resolveDeviceTunnelUrl(chosenDevice.deviceId, getRemoteEnv(c));
     targetDeviceName = chosenDevice.deviceName;
+    selectedDeviceForLog = chosenDevice;
   }
 
   const normalized = normalizeTunnelOrigin(targetTunnelUrl, getRemoteEnv(c));
   const tunnelOrigin = normalized.origin;
+  console.log('[RemoteChatProxy] Agent tunnel selected', {
+    userId: user.id,
+    requestedDeviceId,
+    deviceId: deviceId ?? null,
+    agentId: originalAgentId,
+    selectedDevice: deviceRegistrationForLog(selectedDeviceForLog, getRemoteEnv(c)),
+    tunnelOrigin,
+    tunnelInvalidReason: tunnelOrigin ? null : (normalized.reason ?? 'invalid'),
+    ownerUserId: tunnelInfo.userId,
+    deviceCount: tunnelInfo.devices?.length ?? 0,
+  });
   if (!tunnelOrigin) {
     console.warn('[RemoteChatProxy] Invalid tunnel URL rejected:', {
       userId: user.id,
@@ -5841,7 +6312,7 @@ const createProxiedRequest = async (
   const workerIdentityEmail =
     options?.workerIdentity?.email?.trim().toLowerCase() ||
     user?.email?.trim().toLowerCase() ||
-    buildDeviceWorkerIdentityEmail(options?.workerIdentity?.deviceId);
+    null;
   const workerIdentityDeviceId = options?.workerIdentity?.deviceId?.trim() || null;
   const workerIdentityUserToken = suppressUserAuthHeaders
     ? null
@@ -5875,9 +6346,9 @@ const createProxiedRequest = async (
   }
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
   // unless explicitly disabled by caller for device-scoped auth requests.
+  const effectiveRemoteSession =
+    remoteSessionOverride || remoteSessionHeader || remoteSessionCookie;
   if (!stripRemoteSessionHeader) {
-    const effectiveRemoteSession =
-      remoteSessionOverride || remoteSessionHeader || remoteSessionCookie;
     if (effectiveRemoteSession) {
       headers.set('x-aglit-remote-session', effectiveRemoteSession);
     }
@@ -5911,6 +6382,20 @@ const createProxiedRequest = async (
   headers.set('x-aglit-original-host', preservedForwardedHost);
   // Agent ID is resolved from subdomain on the backend - not passed via header for security
   headers.delete('host');
+  if (isRemoteDesktopWebRtcCreateTarget(original.method, targetUrlObj.pathname)) {
+    try {
+      const iceServers = await fetchCloudflareTurnIceServers(env);
+      if (iceServers?.length) {
+        headers.set(WORKER_WEBRTC_ICE_SERVERS_HEADER, JSON.stringify(iceServers));
+        infoLog('[RemoteChatProxy] Attached worker WebRTC ICE servers', {
+          targetPathname: targetUrlObj.pathname,
+          iceServers: summarizeRemoteWebRtcIceServers(iceServers),
+        });
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Unable to attach worker WebRTC ICE servers:', error);
+    }
+  }
   if (bodyBuffer !== null) {
     // The request body may be rewritten for auth bootstrap flows. Drop framing
     // headers from the original request so the outbound request reflects the
@@ -5920,6 +6405,37 @@ const createProxiedRequest = async (
     headers.delete('transfer-encoding');
     headers.delete('Transfer-Encoding');
   }
+
+  console.log('[RemoteChatProxy] Proxied request auth context', {
+    method: original.method.toUpperCase(),
+    originalPathname: originalUrl.pathname,
+    originalHasSearch: originalUrl.search.length > 0,
+    targetPathname: targetUrlObj.pathname,
+    targetHasSearch: targetUrlObj.search.length > 0,
+    targetOrigin: targetUrlObj.origin,
+    isBootstrapAuthRequest,
+    wantsEventStream,
+    attachesRemoteWorkerIdentity,
+    suppressUserAuthHeaders,
+    suppressUserAuthHeadersOption: options?.suppressUserAuthHeaders === true,
+    hasAuthenticatedUser: Boolean(user),
+    authenticatedUserEmail: maskEmailForLog(user?.email),
+    authenticatedUserEmailDomain: emailDomainForLog(user?.email),
+    workerIdentityEmail: maskEmailForLog(workerIdentityEmail),
+    workerIdentityEmailDomain: emailDomainForLog(workerIdentityEmail),
+    workerIdentityDeviceId,
+    workerIdentityAuthMode: options?.workerIdentity?.authMode ?? null,
+    hasWorkerIdentityUserToken: Boolean(workerIdentityUserToken),
+    hasScopedModelProxyToken: Boolean(scopedModelProxyToken),
+    hasRemoteSessionHeader: Boolean(remoteSessionHeader),
+    hasRemoteSessionCookie: Boolean(remoteSessionCookie),
+    hasRemoteSessionOverride: Boolean(remoteSessionOverride),
+    stripRemoteSessionHeader,
+    forwardsRemoteSessionHeader: !stripRemoteSessionHeader && Boolean(effectiveRemoteSession),
+    hasForwardedCookies: Boolean(forwardedCookies),
+    forwardedHost: effectiveProxyHost,
+    preservedForwardedHost,
+  });
 
   const init: RequestInit = {
     method: original.method,
@@ -5959,7 +6475,8 @@ const createProxiedRequest = async (
     console.log('[RemoteChatProxy] Signing remote worker identity request', {
       method: original.method.toUpperCase(),
       path: identityPath,
-      email: workerIdentityEmail,
+      email: maskEmailForLog(workerIdentityEmail),
+      emailDomain: emailDomainForLog(workerIdentityEmail),
       authMode: workerIdentityMode,
       bodyHash,
       signerKeyFingerprint,
@@ -6214,12 +6731,21 @@ const serveRemoteAccessPageEntry = async (
   let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
   if (isScopedAccessRoute && workspaceId && exposeScopedIds) {
     const requestedDeviceId = normalizeRequestedRemoteDeviceId(trimOptionalString(deviceId));
-    let availableWorkspaceDevices: DeviceRegistration[] = [];
+    const deterministicRequestedDevice = requestedDeviceId
+      ? buildDeterministicDeviceRegistration(getRemoteEnv(c), requestedDeviceId, {
+          deviceName: 'Shared Desktop',
+        })
+      : null;
+    let availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedDevice
+      ? [deterministicRequestedDevice]
+      : [];
     try {
-      availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
-        getRemoteEnv(c),
-        workspaceId
-      );
+      if (!deterministicRequestedDevice) {
+        availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
+          getRemoteEnv(c),
+          workspaceId
+        );
+      }
     } catch (error) {
       console.warn('[RemoteChatProxy] Failed to list published workspace devices for page entry', {
         workspaceId,
@@ -6700,22 +7226,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
     return assetResponse ?? respondWithMissingRemoteAsset();
   }
-  if (LEGACY_REMOTE_ACCESS_AUTH_PATHS.has(rawPathname)) {
-    const headers = new Headers();
-    headers.set('content-type', 'application/json; charset=UTF-8');
-    applySecurityHeaders(headers, generateNonce(), parseAllowedOrigins(getRemoteEnv(c)));
-    applyCorsHeaders(headers, c.req.header('Origin'), getRemoteEnv(c));
-    return new Response(
-      JSON.stringify({
-        error: 'Not Found',
-        message: 'Use /remote-access/api/chats/auth.',
-      }),
-      {
-        status: 404,
-        headers,
-      }
-    );
-  }
   const canonicalPathname = canonicalizeRemoteAccessPath(rawPathname);
   if (canonicalPathname !== rawPathname && SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
     const redirectUrl = new URL(url.toString());
@@ -6767,22 +7277,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     !requestedDeviceIdFromPageEntry &&
     !requestedWorkspaceIdFromPageEntry &&
     !requestedDeviceIdFromQuery;
-  if (
-    pageEntryMatch &&
-    requestedWorkspaceIdFromPageEntry &&
-    resolvedWorkspaceIdFromHeader &&
-    requestedWorkspaceIdFromPageEntry !== resolvedWorkspaceIdFromHeader &&
-    SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
-  ) {
-    const redirectUrl = new URL(url.toString());
-    const nextSegments = redirectUrl.pathname.split('/');
-    const workspaceSegmentIndex = nextSegments.indexOf('workspaces');
-    if (workspaceSegmentIndex >= 0 && nextSegments[workspaceSegmentIndex + 1]) {
-      nextSegments[workspaceSegmentIndex + 1] = encodeURIComponent(resolvedWorkspaceIdFromHeader);
-      redirectUrl.pathname = nextSegments.join('/');
-      return Response.redirect(redirectUrl.toString(), 302);
-    }
-  }
   if (
     requestedDeviceIdFromQuery &&
     !url.pathname.startsWith('/devices/') &&
@@ -6970,9 +7464,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       ? requestHostname.split('.')[0] || null
       : null);
   const requestedWorkspaceId =
-    resolvedWorkspaceIdFromHeader ||
-    trimOptionalString(url.searchParams.get('workspaceId')) ||
     requestedWorkspaceIdFromPageEntry ||
+    trimOptionalString(url.searchParams.get('workspaceId')) ||
+    resolvedWorkspaceIdFromHeader ||
     null;
   const hasScopedAccessContext = Boolean(requestedWorkspaceId);
   const hasVanityPublicLoginHint = Boolean(buildVanityPublicLoginHintPayload(vanitySubdomain));
@@ -7076,11 +7570,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         vanitySubdomain,
       }
     );
-    const scopedDeviceRecord = authenticatedUser
-      ? requestedDeviceId
-        ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId)
-        : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
-      : null;
+    const scopedDeviceRecord = requestedDeviceId
+      ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId)
+      : authenticatedUser
+        ? await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
+        : null;
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
       requestedWorkspaceId
@@ -7506,11 +8000,26 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (isRecord(enriched) && hasScopedAccessContext) {
         scopedPublishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
         if (scopedPublishedWorkspaceAccess) {
+          const resolvedAgentId = trimOptionalString(enriched.resolvedAgentId);
+          const authoritativeWorkspaceAccess = resolvedAgentId
+            ? {
+                ...scopedPublishedWorkspaceAccess,
+                primaryAssistantAgentId: resolvedAgentId,
+              }
+            : scopedPublishedWorkspaceAccess;
           enriched = {
             ...enriched,
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
-              scopedPublishedWorkspaceAccess
+              authoritativeWorkspaceAccess,
+              {
+                preferFallbackKeys: [
+                  'primaryAssistantAgentId',
+                  'primaryAssistantName',
+                  'primaryAssistantShortDescription',
+                  'primaryAssistantExamplePhrases',
+                ],
+              }
             ),
           };
         }
@@ -7635,9 +8144,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    const availableWorkspaceDevices: DeviceRegistration[] = hasScopedAccessContext
-      ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
-      : [];
+    const deterministicRequestedAuthDevice =
+      hasScopedAccessContext && requestedDeviceId
+        ? buildDeterministicDeviceRegistration(env, requestedDeviceId, {
+            deviceName: 'Shared Desktop',
+          })
+        : null;
+    const availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedAuthDevice
+      ? [deterministicRequestedAuthDevice]
+      : hasScopedAccessContext
+        ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
+        : [];
     let parsedAuthBody: Record<string, unknown> | null = null;
     let challengeDeviceId: string | null = null;
     if (isVerifyRequest && authBodyBuffer) {
@@ -8134,7 +8651,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         let lastBootstrapResponse: Response | null = null;
 
         for (const device of devicesToTry) {
-          const tunnelOrigin = normalizeTunnelOrigin(device.tunnelUrl, env).origin;
+          const tunnelOrigin = resolveDeviceTunnelOrigin(device, env).origin;
           if (!tunnelOrigin) {
             continue;
           }
@@ -8197,7 +8714,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
 
     for (const device of devicesToTry) {
-      const tunnelOrigin = normalizeTunnelOrigin(device.tunnelUrl, env).origin;
+      const tunnelOrigin = resolveDeviceTunnelOrigin(device, env).origin;
       if (!tunnelOrigin) {
         continue;
       }

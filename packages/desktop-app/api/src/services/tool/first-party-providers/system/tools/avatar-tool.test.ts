@@ -28,6 +28,7 @@ if (!(globalThis as any).MessageChannel) {
 }
 
 const { AvatarTool } = require('./avatar-tool');
+const { container } = require('tsyringe');
 
 // Mock dependencies
 jest.mock('tsyringe', () => ({
@@ -123,6 +124,91 @@ describe('AvatarTool', () => {
 
     it('should auto-execute list_avatars', () => {
       expect(tool.isReadOnly).toContain('list_avatars');
+    });
+  });
+
+  describe('speak email relay', () => {
+    it('posts spoken text to an email-bound session', async () => {
+      const postSessionMessage = jest.fn().mockResolvedValue({ sent: true });
+      (container.resolve as jest.Mock).mockImplementation((token: any) => {
+        if (token?.name === 'TaskEmailRelayService') {
+          return {
+            getSessionRelayTarget: jest.fn().mockReturnValue({
+              threadId: 'thread-1',
+              toEmail: 'allen@aglit.ai',
+              subject: 'Smoke',
+              references: [],
+            }),
+            createWorkspaceLink: jest.fn().mockResolvedValue('https://app.aglit.ai/workspace'),
+            createAuditLink: jest.fn().mockResolvedValue('https://app.aglit.ai/audit'),
+            postSessionMessage,
+          };
+        }
+        if (token?.name === 'AgentManagementService') {
+          return {
+            getAgent: jest.fn().mockResolvedValue({
+              name: 'Merdy',
+              examplePhrases: ['Run QA'],
+            }),
+          };
+        }
+        throw new Error(`Unexpected token ${token?.name || String(token)}`);
+      });
+
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'OK.',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-email-relay-speak.wav'),
+        },
+        { sessionId: 'email-session', agentId: 'merdy-agent', id: 'tool-call-1' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(postSessionMessage).toHaveBeenCalledWith(
+        'email-session',
+        'OK.',
+        expect.objectContaining({
+          agentName: 'Merdy',
+          auditLink: 'https://app.aglit.ai/audit',
+          examplePhrases: ['Run QA'],
+          workspaceLink: 'https://app.aglit.ai/workspace',
+        })
+      );
+    });
+
+    it('does not repost internal email relay speech playback', async () => {
+      const postSessionMessage = jest.fn().mockResolvedValue({ sent: true });
+      (container.resolve as jest.Mock).mockImplementation((token: any) => {
+        if (token?.name === 'TaskEmailRelayService') {
+          return {
+            getSessionRelayTarget: jest.fn().mockReturnValue({
+              threadId: 'thread-1',
+              toEmail: 'allen@aglit.ai',
+              subject: 'Smoke',
+              references: [],
+            }),
+            createWorkspaceLink: jest.fn(),
+            createAuditLink: jest.fn(),
+            postSessionMessage,
+          };
+        }
+        throw new Error(`Unexpected token ${token?.name || String(token)}`);
+      });
+
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Already emailed.',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-email-relay-internal.wav'),
+        },
+        { sessionId: 'email-session', agentId: 'merdy-agent', id: 'system:email_relay_speak' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(postSessionMessage).not.toHaveBeenCalled();
     });
   });
 

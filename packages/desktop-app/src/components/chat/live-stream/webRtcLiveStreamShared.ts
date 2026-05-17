@@ -9,6 +9,121 @@ export const WEBRTC_SOFT_RETRY_DELAY_MS = 450;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
 export const WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL = 'aglit-input-reliable';
 export const WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL = 'aglit-input-volatile';
+export const DEFAULT_WEBRTC_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+];
+
+const isAllowedIceServerUrl = (url: string): boolean =>
+  /^(stun|stuns|turn|turns):/i.test(url);
+
+const normalizeIceServerUrls = (urls: unknown): string | string[] | null => {
+  if (typeof urls === 'string') {
+    const value = urls.trim();
+    return isAllowedIceServerUrl(value) ? value : null;
+  }
+  if (!Array.isArray(urls)) {
+    return null;
+  }
+  const normalized = urls
+    .filter((url): url is string => typeof url === 'string')
+    .map(url => url.trim())
+    .filter(isAllowedIceServerUrl);
+  if (normalized.length === 0) {
+    return null;
+  }
+  return normalized;
+};
+
+export const normalizeWebRtcIceServers = (value: unknown): RTCIceServer[] => {
+  if (!Array.isArray(value)) {
+    return DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
+  }
+
+  const normalized = value
+    .map(server => {
+      if (!server || typeof server !== 'object') {
+        return null;
+      }
+      const record = server as Record<string, unknown>;
+      const urls = normalizeIceServerUrls(record.urls);
+      if (!urls) {
+        return null;
+      }
+      const nextServer: RTCIceServer = { urls };
+      if (typeof record.username === 'string' && record.username.length > 0) {
+        nextServer.username = record.username;
+      }
+      if (typeof record.credential === 'string' && record.credential.length > 0) {
+        nextServer.credential = record.credential;
+      }
+      if (record.credentialType === 'oauth' || record.credentialType === 'password') {
+        (nextServer as RTCIceServer & { credentialType?: 'oauth' | 'password' }).credentialType =
+          record.credentialType;
+      }
+      return nextServer;
+    })
+    .filter((server): server is RTCIceServer => Boolean(server));
+
+  return normalized.length > 0
+    ? normalized
+    : DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
+};
+
+export const summarizeWebRtcIceServers = (iceServers: RTCIceServer[]) =>
+  iceServers.map(server => ({
+    urls: server.urls,
+    hasUsername: typeof server.username === 'string' && server.username.length > 0,
+    hasCredential: server.credential != null,
+  }));
+
+export const summarizeWebRtcIceCandidate = (
+  candidate: RTCIceCandidate | RTCIceCandidateInit | null | undefined
+) => {
+  const rawCandidate = typeof candidate?.candidate === 'string' ? candidate.candidate : '';
+  const typeMatch = rawCandidate.match(/\btyp\s+([a-z0-9]+)/i);
+  const protocolMatch = rawCandidate.match(/\b(udp|tcp)\b/i);
+  const tcpTypeMatch = rawCandidate.match(/\btcptype\s+([a-z0-9]+)/i);
+  return {
+    candidateType: typeMatch?.[1]?.toLowerCase() ?? null,
+    protocol: protocolMatch?.[1]?.toLowerCase() ?? null,
+    tcpType: tcpTypeMatch?.[1]?.toLowerCase() ?? null,
+    hasCandidate: rawCandidate.length > 0,
+  };
+};
+
+export const summarizeWebRtcSelectedCandidatePairs = async (peer: RTCPeerConnection) => {
+  const stats = await peer.getStats();
+  const candidatesById = new Map<string, RTCStats>();
+  const selectedPairs: Array<Record<string, unknown>> = [];
+
+  stats.forEach(report => {
+    if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+      candidatesById.set(report.id, report);
+    }
+  });
+
+  stats.forEach(report => {
+    if (report.type !== 'candidate-pair' || !(report as any).selected) {
+      return;
+    }
+    const localCandidate = candidatesById.get((report as any).localCandidateId);
+    const remoteCandidate = candidatesById.get((report as any).remoteCandidateId);
+    selectedPairs.push({
+      state: (report as any).state ?? null,
+      nominated: (report as any).nominated ?? null,
+      localCandidateType: (localCandidate as any)?.candidateType ?? null,
+      localProtocol: (localCandidate as any)?.protocol ?? null,
+      localNetworkType: (localCandidate as any)?.networkType ?? null,
+      remoteCandidateType: (remoteCandidate as any)?.candidateType ?? null,
+      remoteProtocol: (remoteCandidate as any)?.protocol ?? null,
+      currentRoundTripTime: (report as any).currentRoundTripTime ?? null,
+      bytesSent: (report as any).bytesSent ?? null,
+      bytesReceived: (report as any).bytesReceived ?? null,
+    });
+  });
+
+  return selectedPairs;
+};
 
 export const isChromeAppId = (value: string): boolean =>
   value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();

@@ -1334,7 +1334,7 @@ export const en = {
         titleFirstAccent: 'Real',
         titleFirstRest: 'computers.',
         titleSecondAccent: 'Real',
-        titleSecondRest: 'intelligence.',
+        titleSecondRest: 'agents.',
         titleThirdAccent: 'Real',
         titleThirdRest: 'results.',
         subtitle: 'Have your own AI worker do anything, anytime, anywhere.',
@@ -5972,7 +5972,7 @@ export const en = {
       brandName: 'Aglit AI',
       seo: {
         home: {
-          title: 'Aglit AI | Real computers. Real intelligence. Real results.',
+          title: 'Aglit AI | Real computers. Real agents. Real results.',
           description:
             'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.',
           keywords:
@@ -5980,7 +5980,7 @@ export const en = {
           ogImageAlt: 'Aglit AI secure computer agent platform',
         },
         app: {
-          title: 'Aglit AI App | Real computers. Real intelligence. Real results.',
+          title: 'Aglit AI App | Real computers. Real agents. Real results.',
           description:
             'Have your own AI worker do anything, anytime, anywhere in the Aglit AI app with controlled access and approval workflows.',
           ogImageAlt: 'Aglit AI secure computer agent',
@@ -6060,7 +6060,7 @@ export const en = {
           titleFirstAccent: 'Real',
           titleFirstRest: 'computers.',
           titleSecondAccent: 'Real',
-          titleSecondRest: 'intelligence.',
+          titleSecondRest: 'agents.',
           titleThirdAccent: 'Real',
           titleThirdRest: 'results.',
           tagline: 'Have your own AI worker do anything, anytime, anywhere.',
@@ -6365,7 +6365,7 @@ export const en = {
         backToAglit: 'Back to Aglit',
         title: 'Security at Aglit AI',
         subtitle:
-          'Real computers. Real intelligence. Real results. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.',
+          'Real computers. Real agents. Real results. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.',
         sections: {
           approvalFirst: {
             title: 'Approval-first execution',

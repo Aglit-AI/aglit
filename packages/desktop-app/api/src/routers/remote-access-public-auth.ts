@@ -47,6 +47,18 @@ const getStorageManager = (): FileStorageManager => {
   }
 };
 
+const maskRemoteAuthEmailForLog = (email: string | null | undefined): string | null => {
+  const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!normalized) {
+    return null;
+  }
+  const atIndex = normalized.indexOf('@');
+  if (atIndex <= 0) {
+    return `${normalized.slice(0, 2)}***`;
+  }
+  return `${normalized.slice(0, Math.min(2, atIndex))}***${normalized.slice(atIndex)}`;
+};
+
 const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<string | null> => {
   const existingAgentId = typeof req.agentId === 'string' ? req.agentId.trim() : '';
   if (existingAgentId) {
@@ -415,6 +427,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     return null;
   }
 
+  const startedAt = Date.now();
   const remoteSessionService = getRemoteSessionService();
   const userAgent = req.get('user-agent') ?? undefined;
   const clientInstanceId = getClientInstanceId(req, body);
@@ -424,6 +437,18 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   const shouldForceNewSession = options.forceNewSession === true;
   const encryptionPublicKey =
     typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
+  const logContext = {
+    path: req.originalUrl,
+    email: maskRemoteAuthEmailForLog(normalizedEmail),
+    clientInstanceId,
+    hasExistingToken: Boolean(existingToken),
+    forceNewSession: shouldForceNewSession,
+    createIfMissing: options.createIfMissing === true,
+    hasSigningPublicKey:
+      typeof body?.signingPublicKey === 'string' && body.signingPublicKey.trim().length > 0,
+    hasEncryptionPublicKey: Boolean(encryptionPublicKey),
+  };
+  console.log('[RemoteAccessAuth] remote-session-bootstrap:start', logContext);
 
   if (!shouldForceNewSession && existingToken) {
     const tokenResult = await remoteSessionService.validateSessionToken({
@@ -434,6 +459,11 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     });
     if (tokenResult.session) {
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
+      console.log('[RemoteAccessAuth] remote-session-bootstrap:existing-token', {
+        ...logContext,
+        remoteSessionId: tokenResult.session.sessionId,
+        elapsedMs: Date.now() - startedAt,
+      });
       return buildWorkspaceRemoteSessionBootstrapPayload(tokenResult.session, existingToken);
     }
   }
@@ -452,6 +482,12 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
       if (rotatedToken) {
         RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
       }
+      console.log('[RemoteAccessAuth] remote-session-bootstrap:device-session', {
+        ...logContext,
+        remoteSessionId: deviceResult.session.sessionId,
+        rotatedToken: Boolean(rotatedToken),
+        elapsedMs: Date.now() - startedAt,
+      });
       return buildWorkspaceRemoteSessionBootstrapPayload(deviceResult.session, rotatedToken);
     }
   }
@@ -483,10 +519,23 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   });
 
   if (!result.success || !result.session || !result.sessionToken) {
+    console.warn('[RemoteAccessAuth] remote-session-bootstrap:create-failed', {
+      ...logContext,
+      reason: result.reason ?? null,
+      message: result.message ?? null,
+      elapsedMs: Date.now() - startedAt,
+    });
     throw new Error(result.message ?? 'Failed to create remote session.');
   }
 
   RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, host);
+  console.log('[RemoteAccessAuth] remote-session-bootstrap:created', {
+    ...logContext,
+    remoteSessionId: result.session.sessionId,
+    signingKeyRegistered: result.signingKeyRegistered === true,
+    encryptionKeyRegistered: result.encryptionKeyRegistered === true,
+    elapsedMs: Date.now() - startedAt,
+  });
   return {
     ...buildWorkspaceRemoteSessionBootstrapPayload(result.session, result.sessionToken),
     ...(result.serverEncryptionPublicKey

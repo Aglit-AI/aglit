@@ -32,7 +32,7 @@ export type ChatLandingPickerDialogData = {
   currentComputerName: string | null;
   refresh: () => Promise<void>;
   selectWorkspace: (id: string) => void;
-  selectDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void;
+  selectDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void | Promise<boolean>;
   openComputerSetup: () => void;
 };
 

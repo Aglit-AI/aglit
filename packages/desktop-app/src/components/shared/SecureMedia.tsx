@@ -243,6 +243,68 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
 
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
 
+const appendRemoteSessionAssetAgentQueryIfNeeded = (path: string): string => {
+  if (!isRemoteChatMode()) {
+    return path;
+  }
+
+  const routing = getRemoteMediaRouting();
+  if (!routing.apiPrefix && !routing.pagePrefix) {
+    return path;
+  }
+
+  const appendAgentId = (target: URL, originalIsAbsolute: boolean, originalValue: string) => {
+    const match = target.pathname.match(
+      /\/(?:remote-access\/(?:public|workspaces?|user)\/api\/)?session-assets\/([^/]+)\/[^/]+(?:\/|$)/i
+    );
+    if (!match?.[1] || target.searchParams.has('agentId')) {
+      return originalValue;
+    }
+
+    let decodedAgentId = match[1];
+    try {
+      decodedAgentId = decodeURIComponent(match[1]);
+    } catch {
+      decodedAgentId = match[1];
+    }
+    if (!decodedAgentId.trim()) {
+      return originalValue;
+    }
+
+    target.searchParams.set('agentId', decodedAgentId.trim());
+    return originalIsAbsolute
+      ? target.toString()
+      : `${target.pathname}${target.search}${target.hash}`;
+  };
+
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : URL_FALLBACK_BASE;
+    const isAbsolute = /^https?:\/\//i.test(path);
+    return appendAgentId(new URL(path, base), isAbsolute, path);
+  } catch {
+    const [pathAndQuery, hash] = path.split('#', 2);
+    const [basePath, queryString] = pathAndQuery.split('?', 2);
+    const match = basePath.match(
+      /\/(?:remote-access\/(?:public|workspaces?|user)\/api\/)?session-assets\/([^/]+)\/[^/]+(?:\/|$)/i
+    );
+    if (!match?.[1]) {
+      return path;
+    }
+
+    const params = new URLSearchParams(queryString ?? '');
+    if (params.has('agentId')) {
+      return path;
+    }
+    params.set('agentId', match[1]);
+    const query = params.toString();
+    const rebuilt = query ? `${basePath}?${query}` : basePath;
+    return hash ? `${rebuilt}#${hash}` : rebuilt;
+  }
+};
+
 export function resolveScopedSecureMediaUrl(url: string | undefined): string | undefined {
   if (!url) {
     return url;
@@ -470,13 +532,19 @@ export function buildSessionAssetUrl(
     effectiveCandidate.startsWith(`${REMOTE_API_PREFIX}/session-assets/`)
   ) {
     const scoped = resolveScopedSecureMediaUrl(effectiveCandidate) ?? effectiveCandidate;
-    return appendSessionOwnerTokenIfNeeded(rescopeRemoteSessionAssetAgent(scoped));
+    return appendSessionOwnerTokenIfNeeded(
+      appendRemoteSessionAssetAgentQueryIfNeeded(rescopeRemoteSessionAssetAgent(scoped))
+    );
   }
 
   if (effectiveCandidate.startsWith('/')) {
     const normalizedPath = ensureLeadingSlash(effectiveCandidate);
     return appendSessionOwnerTokenIfNeeded(
-      rescopeRemoteSessionAssetAgent(resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath)
+      appendRemoteSessionAssetAgentQueryIfNeeded(
+        rescopeRemoteSessionAssetAgent(
+          resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath
+        )
+      )
     );
   }
 
@@ -505,11 +573,13 @@ const resolveSecureMediaRequestUrl = (url: string | undefined): string | undefin
     }
 
     const rescoped = new URL(rescopedPath, base);
-    return parsed.origin === base && !/^https?:\/\//i.test(scopedUrl)
-      ? `${rescoped.pathname}${rescoped.search}${rescoped.hash}`
-      : rescoped.toString();
+    const rebuilt =
+      parsed.origin === base && !/^https?:\/\//i.test(scopedUrl)
+        ? `${rescoped.pathname}${rescoped.search}${rescoped.hash}`
+        : rescoped.toString();
+    return appendRemoteSessionAssetAgentQueryIfNeeded(rebuilt);
   } catch {
-    return rescopeRemoteSessionAssetAgent(scopedUrl);
+    return appendRemoteSessionAssetAgentQueryIfNeeded(rescopeRemoteSessionAssetAgent(scopedUrl));
   }
 };
 

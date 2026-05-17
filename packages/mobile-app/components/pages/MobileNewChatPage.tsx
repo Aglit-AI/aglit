@@ -28,6 +28,8 @@ export function MobileNewChatPage(state: NewChatPageViewState) {
     chatLandingDraft,
     setChatLandingDraft,
     selectedChatLandingAgentName,
+    chatLandingEmailTriggerMailboxes,
+    showDemoDeviceHint,
     chatLandingComposerPlaceholder,
     chatLandingSubmitting,
     openChatLandingAgent,
@@ -91,6 +93,9 @@ export function MobileNewChatPage(state: NewChatPageViewState) {
         chatLandingDescription={chatLandingDescription}
         canCycleWorkspaceAgents={canCycleWorkspaceAgents}
         cycleWorkspaceAgent={cycleWorkspaceAgent}
+        selectedChatLandingAgentName={selectedChatLandingAgentName}
+        emailTriggerMailboxes={chatLandingEmailTriggerMailboxes}
+        showDemoDeviceHint={showDemoDeviceHint}
       />
 
       <View style={styles.chatLandingBottomSection}>

@@ -55,7 +55,16 @@ const GOOGLE_MONITORED_MAILBOX_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ];
+const GOOGLE_MONITORED_MAILBOX_WITH_LOGIN_SCOPES = [
+  ...GOOGLE_LOGIN_SCOPES,
+  ...GOOGLE_MONITORED_MAILBOX_SCOPES,
+];
 const GOOGLE_GMAIL_SEND_ONLY_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
+const GOOGLE_GMAIL_SEND_WITH_LOGIN_SCOPES = [
+  ...GOOGLE_LOGIN_SCOPES,
+  ...GOOGLE_GMAIL_SEND_ONLY_SCOPES,
+];
+type GoogleOAuthCredentialSource = 'login_explicit' | 'workspace_full_access' | 'gmail_send';
 const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
   [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES].flatMap(scope => {
     const alias = scope.startsWith('https://www.googleapis.com/auth/')
@@ -195,26 +204,6 @@ type SpoofState = {
   activatedAt: string;
   spoofToken: string;
   expiresAt?: string;
-};
-
-type LocalGoogleExchangeResult = {
-  user: {
-    id: string;
-    email: string;
-    firstName: string;
-    lastName: string;
-  };
-  accessToken: string;
-  refreshToken?: string;
-  expiresIn?: number;
-  scopes: string[];
-};
-
-type LocalGoogleRefreshResult = {
-  accessToken: string;
-  refreshToken?: string;
-  expiresIn: number;
-  scopes: string[];
 };
 
 const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
@@ -369,32 +358,12 @@ export class UserOAuthRouter {
     );
   }
 
-  private static getGoogleClientSecret(): string {
-    const envFallback = this.getGoogleOAuthEnvFallback();
-    return (
-      process.env.GOOGLE_WEB_CLIENT_SECRET ||
-      process.env.GOOGLE_CLIENT_SECRET ||
-      envFallback.GOOGLE_WEB_CLIENT_SECRET ||
-      envFallback.GOOGLE_CLIENT_SECRET ||
-      ''
-    );
-  }
-
   private static getGoogleLoginClientId(): string {
     const envFallback = this.getGoogleOAuthEnvFallback();
     return (
       process.env.GOOGLE_LOGIN_CLIENT_ID ||
       envFallback.GOOGLE_LOGIN_CLIENT_ID ||
       this.getGoogleClientId()
-    );
-  }
-
-  private static getGoogleLoginClientSecret(): string {
-    const envFallback = this.getGoogleOAuthEnvFallback();
-    return (
-      process.env.GOOGLE_LOGIN_CLIENT_SECRET ||
-      envFallback.GOOGLE_LOGIN_CLIENT_SECRET ||
-      this.getGoogleClientSecret()
     );
   }
 
@@ -407,47 +376,39 @@ export class UserOAuthRouter {
     );
   }
 
-  private static getGoogleGmailSendClientSecret(): string {
-    const envFallback = this.getGoogleOAuthEnvFallback();
-    return (
-      process.env.GOOGLE_GMAIL_SEND_CLIENT_SECRET ||
-      envFallback.GOOGLE_GMAIL_SEND_CLIENT_SECRET ||
-      this.getGoogleClientSecret()
-    );
-  }
-
   private static resolveGoogleOAuthClientConfig(scopes: string[]): {
     clientId: string;
-    clientSecret: string;
+    credentialSource: GoogleOAuthCredentialSource;
     includeGrantedScopes: boolean;
   } {
     const normalizedScopes = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
     const isLoginOnlyScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_LOGIN_SCOPES);
-    const isGmailSendOnlyScopeSet = scopesMatchExactly(
-      normalizedScopes,
-      GOOGLE_GMAIL_SEND_ONLY_SCOPES
-    );
+    const isGmailCredentialScopeSet =
+      scopesMatchExactly(normalizedScopes, GOOGLE_MONITORED_MAILBOX_SCOPES) ||
+      scopesMatchExactly(normalizedScopes, GOOGLE_MONITORED_MAILBOX_WITH_LOGIN_SCOPES) ||
+      scopesMatchExactly(normalizedScopes, GOOGLE_GMAIL_SEND_ONLY_SCOPES) ||
+      scopesMatchExactly(normalizedScopes, GOOGLE_GMAIL_SEND_WITH_LOGIN_SCOPES);
     const isFullWorkspaceScopeSet = scopesMatchExactly(normalizedScopes, GOOGLE_WORKSPACE_SCOPES);
 
     if (isLoginOnlyScopeSet) {
       return {
         clientId: this.getGoogleLoginClientId(),
-        clientSecret: this.getGoogleLoginClientSecret(),
+        credentialSource: 'login_explicit',
         includeGrantedScopes: false,
       };
     }
 
-    if (isGmailSendOnlyScopeSet) {
+    if (isGmailCredentialScopeSet) {
       return {
         clientId: this.getGoogleGmailSendClientId(),
-        clientSecret: this.getGoogleGmailSendClientSecret(),
+        credentialSource: 'gmail_send',
         includeGrantedScopes: false,
       };
     }
 
     return {
       clientId: this.getGoogleClientId(),
-      clientSecret: this.getGoogleClientSecret(),
+      credentialSource: 'workspace_full_access',
       includeGrantedScopes: isFullWorkspaceScopeSet,
     };
   }
@@ -487,15 +448,13 @@ export class UserOAuthRouter {
   private async getLocalDevRemoteDevice(): Promise<{
     deviceId: string;
     deviceName: string;
-    tunnelUrl: string;
   } | null> {
     try {
       const { container } = await import('tsyringe');
       const remoteAccessService = container.resolve<any>('RemoteAccessService');
       const systemSettingsService = container.resolve<any>('SystemSettingsService');
       const status = await remoteAccessService?.getUserRemoteAccessInfo?.();
-      const tunnelUrl = typeof status?.tunnelUrl === 'string' ? status.tunnelUrl.trim() : '';
-      if (!status?.enabled || !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(tunnelUrl)) {
+      if (!status?.enabled) {
         return null;
       }
 
@@ -524,7 +483,6 @@ export class UserOAuthRouter {
       return {
         deviceId: storedDeviceId,
         deviceName: storedDeviceName || detectedDeviceName || 'This Mac',
-        tunnelUrl,
       };
     } catch {
       return null;
@@ -763,6 +721,18 @@ export class UserOAuthRouter {
     return normalizeScopeList(resolved, fallbackScopes);
   }
 
+  private withGoogleIdentityScopesForOAuth(scopes: string[]): string[] {
+    const normalized = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
+    const includesGmailScope = normalized.some(scope =>
+      GOOGLE_MONITORED_MAILBOX_SCOPES.includes(scope)
+    );
+    if (includesGmailScope && !hasAllScopes(normalized, GOOGLE_LOGIN_SCOPES)) {
+      return normalizeScopeList([...GOOGLE_LOGIN_SCOPES, ...normalized], GOOGLE_WORKSPACE_SCOPES);
+    }
+
+    return normalized;
+  }
+
   private getMostRecentGoogleSession(
     storage: UnifiedOAuthStorage,
     requiredScopes: string[] = [],
@@ -878,155 +848,6 @@ export class UserOAuthRouter {
         isActive: true,
       },
     };
-  }
-
-  private async exchangeGoogleCodeLocally(
-    authorizationCode: string,
-    requestedScopes?: string[]
-  ): Promise<LocalGoogleExchangeResult> {
-    const normalizedRequestedScopes = normalizeScopeList(requestedScopes, GOOGLE_LOGIN_SCOPES);
-    const googleClientConfig =
-      UserOAuthRouter.resolveGoogleOAuthClientConfig(normalizedRequestedScopes);
-    const googleClientId = googleClientConfig.clientId;
-    const googleClientSecret = googleClientConfig.clientSecret;
-    if (!googleClientSecret) {
-      throw new Error('Google OAuth client secret is not configured locally');
-    }
-
-    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        code: authorizationCode,
-        client_id: googleClientId,
-        client_secret: googleClientSecret,
-        redirect_uri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-        grant_type: 'authorization_code',
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
-
-    if (!tokenResponse.ok) {
-      const errorText = await tokenResponse.text();
-      throw new Error(`Google token exchange failed (${tokenResponse.status}): ${errorText}`);
-    }
-
-    const tokenData = (await tokenResponse.json()) as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-      scope?: string;
-    };
-
-    const accessToken = tokenData.access_token?.trim();
-    if (!accessToken) {
-      throw new Error('Google token exchange returned no access token');
-    }
-
-    const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-
-    if (!userInfoResponse.ok) {
-      const errorText = await userInfoResponse.text();
-      throw new Error(`Google userinfo failed (${userInfoResponse.status}): ${errorText}`);
-    }
-
-    const userInfo = (await userInfoResponse.json()) as {
-      id?: string;
-      sub?: string;
-      email?: string;
-      given_name?: string;
-      family_name?: string;
-      name?: string;
-    };
-
-    const providerId = (userInfo.id || userInfo.sub || '').trim();
-    const email = (userInfo.email || '').trim();
-    if (!providerId || !email) {
-      throw new Error('Google userinfo response missing id or email');
-    }
-
-    const fullNameParts = (userInfo.name || '').trim().split(/\s+/).filter(Boolean);
-    const firstName = (userInfo.given_name || fullNameParts[0] || '').trim();
-    const lastName = (userInfo.family_name || fullNameParts.slice(1).join(' ') || '').trim();
-    const scopes = String(tokenData.scope || '')
-      .split(/\s+/)
-      .map(scope => scope.trim())
-      .filter(Boolean);
-
-    return {
-      user: {
-        id: providerId,
-        email,
-        firstName,
-        lastName,
-      },
-      accessToken,
-      refreshToken: tokenData.refresh_token,
-      expiresIn: tokenData.expires_in,
-      scopes,
-    };
-  }
-
-  private static async refreshGoogleAccessTokenLocally(
-    refreshToken: string,
-    fallbackScopes: string[] = GOOGLE_WORKSPACE_SCOPES
-  ): Promise<LocalGoogleRefreshResult | null> {
-    const normalizedFallbackScopes = normalizeScopeList(fallbackScopes, GOOGLE_WORKSPACE_SCOPES);
-    const googleClientConfig =
-      UserOAuthRouter.resolveGoogleOAuthClientConfig(normalizedFallbackScopes);
-    const googleClientId = googleClientConfig.clientId;
-    const googleClientSecret = googleClientConfig.clientSecret;
-    if (!refreshToken.trim() || !googleClientSecret) {
-      return null;
-    }
-
-    try {
-      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          refresh_token: refreshToken,
-          client_id: googleClientId,
-          client_secret: googleClientSecret,
-          grant_type: 'refresh_token',
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (!tokenResponse.ok) {
-        return null;
-      }
-
-      const tokenData = (await tokenResponse.json()) as {
-        access_token?: string;
-        refresh_token?: string;
-        expires_in?: number;
-        scope?: string;
-      };
-
-      const accessToken = tokenData.access_token?.trim();
-      if (!accessToken) {
-        return null;
-      }
-
-      return {
-        accessToken,
-        refreshToken: tokenData.refresh_token?.trim() || undefined,
-        expiresIn: tokenData.expires_in ?? 3600,
-        scopes: normalizeScopeList(tokenData.scope?.split(/\s+/) ?? [], fallbackScopes),
-      };
-    } catch {
-      return null;
-    }
   }
 
   /**
@@ -1408,9 +1229,8 @@ export class UserOAuthRouter {
     try {
       const state = Math.random().toString(36).substring(7);
       const redirectUrl = req.query.redirect as string;
-      const requestedScopes = this.resolveRequestedGoogleScopes(
-        req.query.scopes,
-        GOOGLE_LOGIN_SCOPES
+      const requestedScopes = this.withGoogleIdentityScopesForOAuth(
+        this.resolveRequestedGoogleScopes(req.query.scopes, GOOGLE_WORKSPACE_SCOPES)
       );
 
       // Store session for callback validation
@@ -1516,101 +1336,66 @@ export class UserOAuthRouter {
         });
       }
 
-      // Use Cloudflare worker first; if unreachable, fall back to local Google exchange.
+      // Google OAuth code exchange must happen in the public API. The desktop app must not
+      // carry or depend on a reusable Google OAuth client secret.
+      const googleClientConfig = UserOAuthRouter.resolveGoogleOAuthClientConfig(
+        session.requestedScopes ?? GOOGLE_LOGIN_SCOPES
+      );
       const requestPayload = {
         provider: 'google',
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+        oauthClientId: googleClientConfig.clientId,
+        oauthCredentialSource: googleClientConfig.credentialSource,
       };
 
-      let userSession: UserOAuthSession | null = null;
-      let workerErrorMessage = '';
-
-      try {
-        const workerResponse = await createDesktopPublicApiClient().request(
-          '/users/create-with-oauth',
-          requestPayload as PublicApiRouteInput<'/users/create-with-oauth'>,
-          {
-            signal: AbortSignal.timeout(10000),
-          }
-        );
-
-        if (!workerResponse.ok) {
-          const errorText = await workerResponse.text();
-          throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
+      const workerResponse = await createDesktopPublicApiClient().request(
+        '/users/create-with-oauth',
+        requestPayload as PublicApiRouteInput<'/users/create-with-oauth'>,
+        {
+          signal: AbortSignal.timeout(10000),
         }
+      );
 
-        const workerData = await workerResponse.json();
-        const user = workerData.user;
-        if (!user) {
-          throw new Error('No user data returned from Cloudflare Worker');
-        }
-
-        userSession = this.createGoogleUserSession({
-          user: {
-            id: user.id,
-            userId: user.userId,
-            email: user.email,
-            firstName: user.firstName,
-            lastName: user.lastName,
-          },
-          accessToken: workerData.accessToken || '',
-          refreshToken: workerData.refreshToken,
-          expiresIn: workerData.expiresIn,
-          scopes: workerData.scopes,
-          requestedScopes: session.requestedScopes,
-          publicApiSession: {
-            sessionId: workerData.sessionId,
-            csrfToken: workerData.csrfToken,
-          },
+      if (!workerResponse.ok) {
+        const errorText = await workerResponse.text();
+        const details = `public API responded with ${workerResponse.status}: ${errorText}`;
+        console.error('❌ [UserOAuth] Public API Google OAuth exchange failed:', {
+          message: details,
+          redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+          serverPort: process.env.SERVER_PORT,
         });
-      } catch (workerError) {
-        workerErrorMessage =
-          workerError instanceof Error ? workerError.message : String(workerError);
-        console.warn('⚠️ [UserOAuth] Worker Google OAuth exchange failed, trying local fallback', {
-          message: workerErrorMessage,
+        return res.status(500).json({
+          error: 'Authentication failed',
+          message: 'Failed to complete OAuth authentication through the public API',
+          details,
         });
       }
 
-      if (!userSession) {
-        try {
-          const localExchange = await this.exchangeGoogleCodeLocally(
-            code as string,
-            session.requestedScopes
-          );
-          userSession = this.createGoogleUserSession({
-            user: {
-              id: localExchange.user.id,
-              email: localExchange.user.email,
-              firstName: localExchange.user.firstName,
-              lastName: localExchange.user.lastName,
-            },
-            accessToken: localExchange.accessToken,
-            refreshToken: localExchange.refreshToken,
-            expiresIn: localExchange.expiresIn,
-            scopes: localExchange.scopes,
-            requestedScopes: session.requestedScopes,
-          });
-        } catch (localError) {
-          const localErrorMessage =
-            localError instanceof Error ? localError.message : String(localError);
-          const errorStack = localError instanceof Error ? localError.stack : undefined;
-          const details = workerErrorMessage
-            ? `worker: ${workerErrorMessage}; local: ${localErrorMessage}`
-            : localErrorMessage;
-          console.error('❌ [UserOAuth] OAuth callback error:', {
-            message: details,
-            stack: errorStack,
-            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-            serverPort: process.env.SERVER_PORT,
-          });
-          return res.status(500).json({
-            error: 'Authentication failed',
-            message: 'Failed to complete OAuth authentication',
-            details,
-          });
-        }
+      const workerData = await workerResponse.json();
+      const user = workerData.user;
+      if (!user) {
+        throw new Error('No user data returned from public API');
       }
+
+      const userSession = this.createGoogleUserSession({
+        user: {
+          id: user.id,
+          userId: user.userId,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+        },
+        accessToken: workerData.accessToken || '',
+        refreshToken: workerData.refreshToken,
+        expiresIn: workerData.expiresIn,
+        scopes: workerData.scopes,
+        requestedScopes: session.requestedScopes,
+        publicApiSession: {
+          sessionId: workerData.sessionId,
+          csrfToken: workerData.csrfToken,
+        },
+      });
 
       await this.ensureUnifiedStorageLoaded();
       if (!this.unifiedStorage) {
@@ -3611,42 +3396,32 @@ export class UserOAuthRouter {
         let expiresIn = 3600;
         let scopes = normalizeScopeList(undefined, sessionToRefresh.tokens.scopes);
 
-        try {
-          const refreshResponse = await createDesktopPublicApiClient().request(
-            '/users/refresh-token',
-            {
-              refreshToken,
-              userEmail: sessionToRefresh.user.email,
-              provider,
-            },
-            {
-              signal: AbortSignal.timeout(10000), // 10 second timeout
-            }
-          );
-
-          if (refreshResponse.ok) {
-            const tokenData = await refreshResponse.json();
-            newAccessToken = tokenData.accessToken || tokenData.access_token;
-            nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
-            expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
-            scopes = normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes);
-          }
-        } catch {
-          // Allow provider-specific local fallback below when the public API
-          // refresh path is unavailable from the desktop runtime.
-        }
-
-        if (!newAccessToken && provider === 'google') {
-          const localRefresh = await UserOAuthRouter.refreshGoogleAccessTokenLocally(
+        const refreshResponse = await createDesktopPublicApiClient().request(
+          '/users/refresh-token',
+          {
             refreshToken,
-            sessionToRefresh.tokens.scopes
-          );
-          if (localRefresh) {
-            newAccessToken = localRefresh.accessToken;
-            nextRefreshToken = localRefresh.refreshToken || sessionToRefresh.tokens.refreshToken;
-            expiresIn = localRefresh.expiresIn;
-            scopes = localRefresh.scopes;
+            userEmail: sessionToRefresh.user.email,
+            provider,
+            oauthClientId:
+              provider === 'google'
+                ? UserOAuthRouter.resolveGoogleOAuthClientConfig(scopes).clientId
+                : undefined,
+            oauthCredentialSource:
+              provider === 'google'
+                ? UserOAuthRouter.resolveGoogleOAuthClientConfig(scopes).credentialSource
+                : undefined,
+          },
+          {
+            signal: AbortSignal.timeout(10000), // 10 second timeout
           }
+        );
+
+        if (refreshResponse.ok) {
+          const tokenData = await refreshResponse.json();
+          newAccessToken = tokenData.accessToken || tokenData.access_token;
+          nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
+          expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
+          scopes = normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes);
         }
 
         if (!newAccessToken) {
@@ -3701,41 +3476,27 @@ export class UserOAuthRouter {
     let expiresIn = 3600;
     let scopes = normalizeScopeList(undefined, sessionToRefresh.tokens.scopes);
 
-    try {
-      const refreshResponse = await createDesktopPublicApiClient().request(
-        '/users/refresh-token',
-        {
-          refreshToken,
-          userEmail: sessionToRefresh.user.email,
-          provider,
-        },
-        {
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      if (refreshResponse.ok) {
-        const tokenData = await refreshResponse.json();
-        newAccessToken = tokenData.accessToken || tokenData.access_token;
-        nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
-        expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
-        scopes = normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes);
-      }
-    } catch {
-      // Fall through to the local Google refresh path below.
-    }
-
-    if (!newAccessToken) {
-      const localRefresh = await UserOAuthRouter.refreshGoogleAccessTokenLocally(
+    const refreshResponse = await createDesktopPublicApiClient().request(
+      '/users/refresh-token',
+      {
         refreshToken,
-        sessionToRefresh.tokens.scopes
-      );
-      if (localRefresh) {
-        newAccessToken = localRefresh.accessToken;
-        nextRefreshToken = localRefresh.refreshToken || sessionToRefresh.tokens.refreshToken;
-        expiresIn = localRefresh.expiresIn;
-        scopes = localRefresh.scopes;
+        userEmail: sessionToRefresh.user.email,
+        provider,
+        oauthClientId: UserOAuthRouter.resolveGoogleOAuthClientConfig(scopes).clientId,
+        oauthCredentialSource:
+          UserOAuthRouter.resolveGoogleOAuthClientConfig(scopes).credentialSource,
+      },
+      {
+        signal: AbortSignal.timeout(10000),
       }
+    );
+
+    if (refreshResponse.ok) {
+      const tokenData = await refreshResponse.json();
+      newAccessToken = tokenData.accessToken || tokenData.access_token;
+      nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
+      expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
+      scopes = normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes);
     }
 
     if (!newAccessToken) {
@@ -3931,13 +3692,7 @@ export function createUserOAuthRouter(
       path: '/users/refresh-token',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const refreshToken =
-          typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
         const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
-
-        if (!refreshToken) {
-          return res.status(400).json({ error: 'refreshToken is required' });
-        }
 
         if (provider !== 'google') {
           return res.status(501).json({
@@ -3945,25 +3700,9 @@ export function createUserOAuthRouter(
           });
         }
 
-        try {
-          const refreshed = await (UserOAuthRouter as any).refreshGoogleAccessTokenLocally(
-            refreshToken
-          );
-          if (!refreshed?.accessToken) {
-            return res.status(401).json({ error: 'Unable to refresh access token locally' });
-          }
-          return res.json({
-            accessToken: refreshed.accessToken,
-            refreshToken: refreshed.refreshToken ?? refreshToken,
-            expiresIn: refreshed.expiresIn ?? 3600,
-            scopes: Array.isArray(refreshed.scopes) ? refreshed.scopes : [],
-          });
-        } catch (error) {
-          return res.status(500).json({
-            error:
-              error instanceof Error ? error.message : 'Failed to refresh access token locally',
-          });
-        }
+        return res.status(501).json({
+          error: 'Google token refresh must be performed by the public API',
+        });
       },
     },
     {

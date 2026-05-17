@@ -1,4 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
+import { buildAglitEmailLoginCodeContent } from '@aglit-ai/types';
 
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
@@ -25,21 +26,15 @@ type EmailLoginChallengeRecord = {
 
 export type EmailLoginEnv = {
   USER_SESSIONS: KVNamespace;
-  GOOGLE_CLIENT_ID: string;
-  GOOGLE_CLIENT_SECRET: string;
-  GOOGLE_OAUTH_REFRESH_TOKEN?: string;
-  GOOGLE_OAUTH_FROM_EMAIL?: string;
-  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
-  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
-  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   ENVIRONMENT?: string;
 };
 
 export type EmailLoginSendOptions = {
   refreshTokenOverride?: string | null;
-  fromAddressOverride?: string | null;
 };
 
 type EmailLoginDeliveryResult =
@@ -126,14 +121,6 @@ const timingSafeEqualHex = (left: string, right: string): boolean => {
 const sanitizeHeaderValue = (value: string): string =>
   value.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
 
-const escapeHtmlText = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-
 const buildMimeMessage = (payload: {
   from: string;
   to: string;
@@ -169,54 +156,25 @@ const buildMimeMessage = (payload: {
   return [...headers, ...parts].join('\r\n');
 };
 
-const buildEmailLoginCodeContent = (code: string): { text: string; html: string } => {
-  const safeCode = escapeHtmlText(code.trim());
-  return {
-    text: `Aglit AI sign in code: ${code.trim()}\n\nThis code expires in 5 minutes.\nIf you did not request this, you can ignore this email.`,
-    html: `<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
-            <tr><td align="center" style="font-size:22px;line-height:28px;font-weight:600;padding-bottom:8px;">Your sign in code</td></tr>
-            <tr><td align="center" style="font-size:14px;line-height:20px;color:#475569;padding-bottom:14px;">Enter this code to continue signing in.</td></tr>
-            <tr><td align="center" style="padding:8px 0 18px 0;"><div style="display:inline-block;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:30px;line-height:34px;letter-spacing:0.24em;font-weight:700;color:#0f172a;">${safeCode}</div></td></tr>
-            <tr><td align="center" style="font-size:13px;line-height:20px;color:#64748b;">Expires in 5 minutes. Do not share this code.</td></tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`,
-  };
-};
-
 const sendEmailLoginCode = async (
   env: EmailLoginEnv,
   to: string,
   code: string,
   options: EmailLoginSendOptions = {}
 ): Promise<EmailLoginDeliveryResult> => {
-  const clientId = env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim() || env.GOOGLE_CLIENT_ID;
-  const clientSecret = env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim() || env.GOOGLE_CLIENT_SECRET;
+  const clientId = env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim();
+  const clientSecret = env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim();
   const refreshToken =
-    options.refreshTokenOverride?.trim() ||
-    env.GOOGLE_GMAIL_SEND_REFRESH_TOKEN?.trim() ||
-    env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
-  if (!refreshToken) {
-    throw new Error('Google OAuth refresh token is not configured.');
+    options.refreshTokenOverride?.trim() || env.GOOGLE_GMAIL_SEND_REFRESH_TOKEN?.trim();
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new Error('Dedicated Gmail-send credentials are not configured.');
   }
 
-  const content = buildEmailLoginCodeContent(code);
-  const fromAddress =
-    options.fromAddressOverride?.trim() ||
-    env.GOOGLE_GMAIL_SEND_FROM_EMAIL?.trim() ||
-    env.GOOGLE_OAUTH_FROM_EMAIL?.trim() ||
-    EMAIL_LOGIN_FROM;
+  const content = buildAglitEmailLoginCodeContent(code, {
+    expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
+  });
   const raw = buildMimeMessage({
-    from: fromAddress,
+    from: EMAIL_LOGIN_FROM,
     to,
     subject: EMAIL_LOGIN_SUBJECT,
     text: content.text,

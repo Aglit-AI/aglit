@@ -211,6 +211,32 @@ describe('AuthorizationService', () => {
     expect(stored).toBeNull();
   });
 
+  it('uses Gmail profile as identity fallback for Gmail-scoped Google tokens', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        emailAddress: 'allen@aglit.ai',
+      })
+    );
+
+    const userInfo = await service.verifyGoogleGmailAccessToken('gmail-access-token');
+
+    expect(userInfo).toEqual({
+      id: 'allen@aglit.ai',
+      email: 'allen@aglit.ai',
+      verified_email: true,
+      given_name: '',
+      family_name: '',
+      picture: '',
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://gmail.googleapis.com/gmail/v1/users/me/profile',
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        headers: { Authorization: 'Bearer gmail-access-token' },
+      })
+    );
+  });
+
   it('verifies Google ID tokens without requesting Google API access scopes', async () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json({

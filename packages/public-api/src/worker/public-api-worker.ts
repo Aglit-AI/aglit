@@ -51,6 +51,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   MODEL_WORKER_BASE_URL?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
+  AGLIT_MODEL_PROXY_WORKER_IDENTITY_PRIVATE_KEY?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   DEV_VITE_SERVER_URL?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
@@ -58,8 +59,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
-  GOOGLE_GMAIL_SEND_CLIENT_ID?: string;
-  GOOGLE_GMAIL_SEND_CLIENT_SECRET?: string;
+  GOOGLE_GMAIL_SEND_CLIENT_ID: string;
+  GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
@@ -67,11 +68,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
-  GOOGLE_OAUTH_REFRESH_TOKEN?: string;
-  GOOGLE_OAUTH_ACCESS_TOKEN?: string;
-  GOOGLE_OAUTH_FROM_EMAIL?: string;
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN?: string;
-  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   REMOTE_ACCESS_SERVER_PORT?: string;
   // APNs Push Notification secrets (APPLE_BUNDLE_ID is shared with Sign In)
@@ -115,6 +112,16 @@ const ensureMutableResponse = (c: { res: Response }) => {
       headers: new Headers(c.res.headers),
     });
   }
+};
+
+const fetchAssetFromBinding = (
+  env: Pick<Env, 'ASSETS'>,
+  request: Request
+): Response | Promise<Response> | null => {
+  if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') {
+    return null;
+  }
+  return env.ASSETS.fetch(request as never) as unknown as Response | Promise<Response>;
 };
 
 // CORS configuration
@@ -271,6 +278,26 @@ app.use('*', async (c, next) => {
 });
 
 applyRemoteAccessApiRoutes(app);
+
+// Health check endpoint must be registered before mounted service apps so auth middleware
+// in those apps cannot shadow it.
+app.get('/health', c => {
+  return c.json({
+    status: 'healthy',
+    environment: c.env.ENVIRONMENT,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.use('*', async (c, next) => {
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') && c.req.path === '/') {
+    const assetResponse = fetchAssetFromBinding(c.env, c.req.raw);
+    if (assetResponse) {
+      return assetResponse;
+    }
+  }
+  await next();
+});
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
@@ -519,15 +546,6 @@ app.post('/auth/apple/callback', async c => {
   }
 });
 
-// Health check endpoint
-app.get('/health', c => {
-  return c.json({
-    status: 'healthy',
-    environment: c.env.ENVIRONMENT,
-    timestamp: new Date().toISOString(),
-  });
-});
-
 // 404 handler
 app.notFound(c => {
   if (
@@ -535,7 +553,7 @@ app.notFound(c => {
     c.env.ASSETS &&
     typeof c.env.ASSETS.fetch === 'function'
   ) {
-    return c.env.ASSETS.fetch(c.req.raw as never) as unknown as Response;
+    return fetchAssetFromBinding(c.env, c.req.raw) as Response | Promise<Response>;
   }
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json(

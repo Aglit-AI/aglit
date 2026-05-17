@@ -98,6 +98,20 @@ const extractWorkspaceId = html => {
   return typeof match?.[1] === 'string' && match[1].trim().length > 0 ? match[1].trim() : null;
 };
 
+const extractPublicLoginHint = (host, html) => {
+  const match = html.match(/window\.__AGLIT_PUBLIC_LOGIN_HINT__\s*=\s*(.*?);/);
+  if (!match?.[1]) {
+    throw new Error(`${host}: missing public login hint`);
+  }
+  try {
+    return JSON.parse(match[1]);
+  } catch (error) {
+    throw new Error(
+      `${host}: failed to parse public login hint (${error instanceof Error ? error.message : String(error)})`
+    );
+  }
+};
+
 const ensureOk = async (url, timeoutMs, options = {}) => {
   if ((options.method || '').toUpperCase() === 'HEAD') {
     const maxTimeSeconds = Math.max(1, Math.ceil(timeoutMs / 1000));
@@ -232,6 +246,21 @@ const verifyWorkspaceAuthPayload = (host, authPayload, expectedWorkspace) => {
   }
 };
 
+const normalizeStringList = value =>
+  Array.isArray(value)
+    ? value.map(entry => String(entry).trim()).filter(Boolean).sort()
+    : [];
+
+const expectedLoginHintPatterns = workspace => {
+  const explicit = normalizeStringList(workspace.remoteAccessAllowedEmailPatterns);
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  const companyId =
+    typeof workspace.companyId === 'string' ? workspace.companyId.trim().toLowerCase() : '';
+  return companyId ? [`*@${companyId}`] : [];
+};
+
 const verifyHost = async (host, timeoutMs, surface) => {
   console.log(`[verify-enterprise-vanity-assets] checking ${host}`);
   const pageUrl = `https://${host}.${DOMAIN_ROOT}/remote-access?surface=${encodeURIComponent(surface)}`;
@@ -240,6 +269,21 @@ const verifyHost = async (host, timeoutMs, surface) => {
 
   if (html.includes('assets/company-logo.ico')) {
     throw new Error(`${host}: page still contains raw package-local branding paths`);
+  }
+
+  const expectedWorkspace = workspaceByVanityHost.get(host);
+  if (!expectedWorkspace) {
+    throw new Error(`${host}: no generated workspace entry found for vanity host`);
+  }
+  const loginHint = extractPublicLoginHint(host, html);
+  const actualPatterns = normalizeStringList(loginHint.remoteAccessAllowedEmailPatterns);
+  const expectedPatterns = expectedLoginHintPatterns(expectedWorkspace);
+  if (JSON.stringify(actualPatterns) !== JSON.stringify(expectedPatterns)) {
+    throw new Error(
+      `${host}: login hint email patterns mismatch (expected ${JSON.stringify(
+        expectedPatterns
+      )}, got ${JSON.stringify(actualPatterns)})`
+    );
   }
 
   const assetPaths = extractUrls(
@@ -265,40 +309,33 @@ const verifyHost = async (host, timeoutMs, surface) => {
   }
   const workspaceId = extractWorkspaceId(html);
 
-  if (assetPaths.length === 0) {
-    throw new Error(`${host}: no workspace assets discovered in HTML`);
+  if (assetPaths.length > 0) {
+    throw new Error(`${host}: unauthenticated vanity HTML contains workspace asset paths`);
   }
-  if (!workspaceId) {
-    throw new Error(`${host}: no bootstrapped workspaceId found in HTML`);
+  if (workspaceId) {
+    throw new Error(`${host}: unauthenticated vanity HTML bootstrapped a workspaceId`);
   }
 
-  const assetChecks = assetPaths.map(assetPath =>
-    ensureOk(`https://${host}.${DOMAIN_ROOT}${assetPath}`, timeoutMs, { method: 'HEAD' })
-  );
+  const logoUrl =
+    typeof loginHint.companyLogoUrl === 'string' && loginHint.companyLogoUrl.trim()
+      ? loginHint.companyLogoUrl.trim()
+      : '';
+  if (!logoUrl) {
+    throw new Error(`${host}: login hint missing companyLogoUrl`);
+  }
+  if (!logoUrl.startsWith('/remote-access/assets/company-assets/')) {
+    throw new Error(`${host}: login hint companyLogoUrl is not a hosted company asset`);
+  }
+  const logoCheck = ensureOk(`https://${host}.${DOMAIN_ROOT}${logoUrl}`, timeoutMs, {
+    method: 'HEAD',
+  });
   const brandingChecks = brandingUrls.map(url => ensureOk(url, timeoutMs, { method: 'HEAD' }));
-  const authUrl = `https://${host}.${DOMAIN_ROOT}/remote-access/api/chats/auth?workspaceId=${encodeURIComponent(workspaceId)}&mode=chat`;
-  const authResponse = await withTimeout(authUrl, {}, timeoutMs);
-  if (authResponse.status !== 200 && authResponse.status !== 401) {
-    throw new Error(`${authUrl} returned ${authResponse.status}`);
-  }
-  const authPayload = await authResponse.json().catch(() => null);
-  if (authPayload?.code === 'REMOTE_PUBLIC_CHAT_DISABLED') {
-    throw new Error(`${host}: workspace auth resolved to REMOTE_PUBLIC_CHAT_DISABLED`);
-  }
-  const expectedWorkspace = workspaceByVanityHost.get(host);
-  if (!expectedWorkspace) {
-    throw new Error(`${host}: no generated workspace entry found for vanity host`);
-  }
-  verifyWorkspaceAuthPayload(host, authPayload, expectedWorkspace);
-
-  await Promise.all([...assetChecks, ...brandingChecks]);
+  await Promise.all([logoCheck, ...brandingChecks]);
 
   return {
     host,
-    workspaceId,
-    assetCount: assetPaths.length,
+    logoUrl,
     brandingCount: brandingUrls.length,
-    authStatus: authResponse.status,
   };
 };
 
@@ -323,7 +360,7 @@ const main = async () => {
     const result = await verifyHost(host, args.timeoutMs, args.surface);
     results.push(result);
     console.log(
-      `[verify-enterprise-vanity-assets] ${host}: ok (${result.assetCount} assets, ${result.brandingCount} branding urls, auth ${result.authStatus})`
+      `[verify-enterprise-vanity-assets] ${host}: ok (${result.logoUrl}, ${result.brandingCount} branding urls)`
     );
   }
 

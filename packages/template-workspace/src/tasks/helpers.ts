@@ -1,4 +1,10 @@
 import type { AglitTaskTemplate } from '../types';
+import type { P1ChatInput } from '@aglit-ai/types';
+
+type ChatSendMessageInput = Extract<P1ChatInput, { action: 'send_message'; message: string }>;
+type ChatSendMessageOverrides = Partial<
+  Omit<ChatSendMessageInput, 'action' | 'agent_id' | 'message'>
+>;
 
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 const EMAIL_RESPONSE_INSTRUCTIONS = `\n\nEmail response rule:\n- If you send an email as part of the task, include a short note that the recipient can use the Aglit link in the email reply to interact with the live computer for manual steps such as login.`;
@@ -12,15 +18,20 @@ interface CreateOnDemandCreateChatTaskInput {
   categories?: string[];
   openWindowedChat?: boolean;
   autoApproveTools?: boolean;
-  chatArguments?: Record<string, unknown>;
+  chatArguments?: ChatSendMessageOverrides;
 }
 
 export function createOnDemandCreateChatTask(
   input: CreateOnDemandCreateChatTaskInput
 ): AglitTaskTemplate {
   const categories = Array.from(new Set([...(input.categories ?? []), 'on-demand']));
-  const chatArguments = { ...(input.chatArguments ?? {}) };
   const message = `${input.message.trimEnd()}${EMAIL_RESPONSE_INSTRUCTIONS}`;
+  const chatArguments = {
+    ...(input.chatArguments ?? {}),
+    action: 'send_message',
+    agent_id: input.agentId,
+    message,
+  } satisfies ChatSendMessageInput;
 
   return {
     id: input.id,
@@ -39,12 +50,7 @@ export function createOnDemandCreateChatTask(
           description: 'Launch an on-demand create-chat task.',
           config: {
             toolId: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: input.agentId,
-              message,
-              ...chatArguments,
-            },
+            arguments: chatArguments,
             metadata: {
               [TASK_EXECUTION_METADATA_KEY]: {
                 openWindowedChat: input.openWindowedChat ?? true,
@@ -79,7 +85,7 @@ export function createWebsiteLaunchTask(input: CreateWebsiteLaunchTaskInput): Ag
     agentId: input.agentId ?? 'root-agent',
     categories: [...(input.categories ?? []), 'website', 'vercel', 'gmail', 'deployment'],
     chatArguments: {
-      enable_autopilot: false,
+      enable_agent_mode: false,
       await_final_message: true,
       focus: true,
     },

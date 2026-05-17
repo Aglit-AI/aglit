@@ -593,7 +593,7 @@ const buildTitleMetaSuggestion = page => {
 
   if (pathname === '/') {
     return {
-      title: 'Aglit AI | Real computers. Real intelligence. Real results.',
+      title: 'Aglit AI | Real computers. Real agents. Real results.',
       description:
         'Have your own AI worker do anything, anytime, anywhere with Aglit AI for browser, app, and terminal automation.',
       reason: 'Homepage should keep the core tagline and clarify secure computer-agent intent.',

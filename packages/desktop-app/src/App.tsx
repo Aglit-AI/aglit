@@ -279,14 +279,25 @@ export default function App(props: AppProps = {}) {
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  const isNoRemoteWorkspacesError =
+    remote.status === 'error' &&
+    typeof remote.error === 'string' &&
+    remote.error.includes('No remote workspaces are available');
   const shouldRenderShellWithErrorDialog =
     remote.status === 'error' &&
     typeof remote.error === 'string' &&
-    (remote.error.includes('No remote devices are available') ||
-      remote.error.includes('No remote workspaces are available'));
+    remote.error.includes('No remote devices are available');
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
+  }
+
+  if (isNoRemoteWorkspacesError) {
+    return (
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+        <AppShell remoteScoped={true} />
+      </div>
+    );
   }
 
   if (shouldRenderShellWithErrorDialog) {

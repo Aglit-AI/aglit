@@ -61,7 +61,7 @@ describe('UserOAuthRouter.refreshAccessToken', () => {
     jest.restoreAllMocks();
   });
 
-  it('falls back to local Google refresh when the public API refresh request throws', async () => {
+  it('does not refresh Google tokens locally when the public API refresh request throws', async () => {
     const activeSession = {
       sessionId: 'session-google-1',
       user: {
@@ -102,31 +102,10 @@ describe('UserOAuthRouter.refreshAccessToken', () => {
       request: jest.fn().mockRejectedValue(new Error('network down')),
     });
 
-    jest.spyOn(UserOAuthRouter as any, 'refreshGoogleAccessTokenLocally').mockResolvedValue({
-      accessToken: 'refreshed-token',
-      refreshToken: 'refreshed-refresh-token',
-      expiresIn: 3600,
-      scopes: ['https://www.googleapis.com/auth/gmail.send'],
-    });
-
     const refreshedToken = await (UserOAuthRouter as any).refreshAccessToken(storageManager);
 
-    expect(refreshedToken).toBe('refreshed-token');
-    expect(storageManager.put).toHaveBeenCalledTimes(1);
-    expect(storageManager.put).toHaveBeenCalledWith(
-      OAuthStorageHelper.STORAGE_KEY,
-      'sessions',
-      expect.objectContaining({
-        userSessions: expect.objectContaining({
-          [activeSession.sessionId]: expect.objectContaining({
-            tokens: expect.objectContaining({
-              accessToken: 'refreshed-token',
-              refreshToken: 'refreshed-refresh-token',
-            }),
-          }),
-        }),
-      })
-    );
+    expect(refreshedToken).toBeNull();
+    expect(storageManager.put).not.toHaveBeenCalled();
   });
 });
 
@@ -134,6 +113,7 @@ describe('UserOAuthRouter Google auth defaults', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     global.fetch = originalFetch;
+    delete process.env.GOOGLE_GMAIL_SEND_CLIENT_ID;
   });
 
   it('requests workspace scopes by default when no explicit Google scopes are provided', () => {
@@ -149,6 +129,46 @@ describe('UserOAuthRouter Google auth defaults', () => {
     expect(scopes).toContain('https://www.googleapis.com/auth/gmail.modify');
     expect(scopes).toContain('https://www.googleapis.com/auth/gmail.send');
     expect(scopes).toContain('https://www.googleapis.com/auth/drive');
+  });
+
+  it('marks monitored mailbox OAuth as using the Gmail server credential source', () => {
+    process.env.GOOGLE_GMAIL_SEND_CLIENT_ID = 'gmail-client';
+
+    const config = (UserOAuthRouter as any).resolveGoogleOAuthClientConfig([
+      'openid',
+      'https://www.googleapis.com/auth/userinfo.profile',
+      'https://www.googleapis.com/auth/userinfo.email',
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
+    ]);
+
+    expect(config).toEqual(
+      expect.objectContaining({
+        clientId: 'gmail-client',
+        credentialSource: 'gmail_send',
+        includeGrantedScopes: false,
+      })
+    );
+  });
+
+  it('adds identity scopes to monitored mailbox OAuth requests', () => {
+    const router = new UserOAuthRouter({} as any);
+
+    const scopes = (router as any).withGoogleIdentityScopesForOAuth(
+      (router as any).resolveRequestedGoogleScopes(
+        'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send'
+      )
+    );
+
+    expect(scopes).toEqual(
+      expect.arrayContaining([
+        'openid',
+        'https://www.googleapis.com/auth/userinfo.profile',
+        'https://www.googleapis.com/auth/userinfo.email',
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ])
+    );
   });
 });
 
@@ -182,7 +202,7 @@ describe('UserOAuthRouter Google mailbox status', () => {
     });
   });
 
-  it('returns connected mailbox status with missing scopes when the Google session is incomplete', async () => {
+  it('returns ready mailbox status when the Google session has monitored mailbox scopes', async () => {
     const router = new UserOAuthRouter({} as any);
     (router as any).unifiedStorage = OAuthStorageHelper.addSession(
       OAuthStorageHelper.createEmptyStorage(),
@@ -202,7 +222,10 @@ describe('UserOAuthRouter Google mailbox status', () => {
           refreshToken: 'refresh-token',
           tokenType: 'Bearer',
           expiresAt: '2099-04-19T00:00:00.000Z',
-          scopes: ['https://www.googleapis.com/auth/gmail.send'],
+          scopes: [
+            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.send',
+          ],
         },
         session: {
           createdAt: '2026-04-19T00:00:00.000Z',
@@ -214,7 +237,10 @@ describe('UserOAuthRouter Google mailbox status', () => {
     );
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ scope: 'https://www.googleapis.com/auth/gmail.send' }),
+      json: async () => ({
+        scope:
+          'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send',
+      }),
     }) as any;
 
     const req = { query: {} } as any;
@@ -226,14 +252,17 @@ describe('UserOAuthRouter Google mailbox status', () => {
       expect.objectContaining({
         provider: 'google',
         connected: true,
-        ready: false,
+        ready: true,
         email: 'allen@aglit.ai',
-        grantedScopes: ['https://www.googleapis.com/auth/gmail.send'],
+        grantedScopes: [
+          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send',
+        ],
         requiredScopes: [
           'https://www.googleapis.com/auth/gmail.modify',
           'https://www.googleapis.com/auth/gmail.send',
         ],
-        missingScopes: ['https://www.googleapis.com/auth/gmail.modify'],
+        missingScopes: [],
         lastActivity: expect.any(String),
       })
     );

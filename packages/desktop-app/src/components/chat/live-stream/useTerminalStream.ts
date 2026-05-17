@@ -19,6 +19,7 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import {
   decryptPayload,
+  encryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../../utils/requestEncryption';
@@ -119,6 +120,47 @@ const isPublicRemoteTerminalSurface = (): boolean => {
   }
   const pathname = window.location?.pathname ?? '';
   return isRemoteChatPagePath(pathname);
+};
+
+const buildRemoteTerminalQuery = (
+  sessionId: string,
+  agentId: string | null
+): {
+  sessionId?: string;
+  agentId?: string;
+  workspaceId?: string;
+  deviceId?: string;
+} => {
+  const query: {
+    sessionId?: string;
+    agentId?: string;
+    workspaceId?: string;
+    deviceId?: string;
+  } = {};
+  const workspaceId = getRemoteWorkspaceIdFromLocation();
+  const deviceId = getRemoteDeviceId();
+  if (!isPublicRemoteTerminalSurface() && !workspaceId && !deviceId) {
+    return query;
+  }
+
+  Object.assign(
+    query,
+    buildRemoteWorkspaceAuthQuery({
+      workspaceId,
+      deviceId,
+    })
+  );
+
+  const normalizedSessionId = sessionId.trim();
+  if (normalizedSessionId) {
+    query.sessionId = normalizedSessionId;
+  }
+  const normalizedAgentId = agentId?.trim();
+  if (normalizedAgentId) {
+    query.agentId = normalizedAgentId;
+  }
+
+  return query;
 };
 
 export const resolveTerminalSessionIdentifier = ({
@@ -346,22 +388,36 @@ export function useTerminalStream({
           if (clientInstanceId) {
             headers['X-Aglit-Client-Instance'] = clientInstanceId;
           }
+          let requestBody: unknown = {};
           if (shouldSign) {
             try {
-              const signingHeaders = await getSigningHeaders({});
+              requestBody = await encryptPayload({});
+              const signingHeaders = await getSigningHeaders(requestBody);
               if (signingHeaders) {
                 headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
                 headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
               }
+              headers['X-Aglit-Encrypted'] = '1';
             } catch (signingError) {
-              console.warn('[useTerminalStream] Failed to sign SSE request:', signingError);
+              console.warn('[useTerminalStream] Failed to prepare signed SSE request:', signingError);
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('remoteSessionAuthRequired', {
+                    detail: { source: 'terminal-stream', reason: 'request_encryption_failed' },
+                  })
+                );
+              }
+              throw signingError instanceof Error
+                ? signingError
+                : new Error('Failed to prepare terminal stream request');
             }
-            headers['X-Aglit-Encrypted'] = '1';
           }
+          headers['Content-Type'] = 'application/json';
 
           const response = await fetch(url, {
-            method: 'GET',
+            method: 'POST',
             headers,
+            body: JSON.stringify(requestBody),
             credentials: 'include',
             signal: controller.signal,
           });
@@ -415,6 +471,7 @@ export function useTerminalStream({
                       })
                     );
                   }
+                  controller.abort();
                   return;
                 }
               } else if (isEncryptedEnvelope(parsed)) {
@@ -432,6 +489,7 @@ export function useTerminalStream({
                       })
                     );
                   }
+                  controller.abort();
                   return;
                 }
               }
@@ -554,7 +612,7 @@ export function useTerminalStream({
               break;
             }
             buffer += decoder.decode(value, { stream: true });
-            const segments = buffer.split('\n\n');
+            const segments = buffer.split(/\r?\n\r?\n/);
             buffer = segments.pop() || '';
             for (const segment of segments) {
               if (!segment.trim()) {
@@ -641,7 +699,7 @@ export function useTerminalStream({
           input: {
             windowId: resolvedTerminalSessionId,
             input: data,
-            ...(sessionId?.trim() ? { sessionId: sessionId.trim() } : {}),
+            ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
           },
         })
         .then(() => {
@@ -663,7 +721,7 @@ export function useTerminalStream({
           console.warn('[TerminalStream] Failed to send terminal input:', error);
         });
     },
-    [isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId]
+    [isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId, resolvedAgentId]
   );
 
   const resize = useCallback(
@@ -678,14 +736,14 @@ export function useTerminalStream({
             windowId: resolvedTerminalSessionId,
             cols: dimensions.cols,
             rows: dimensions.rows,
-            ...(sessionId?.trim() ? { sessionId: sessionId.trim() } : {}),
+            ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
           },
         })
         .catch((error: unknown) => {
           console.warn('[TerminalStream] Failed to resize terminal:', error);
         });
     },
-    [resolvedTerminalSessionId, sessionId]
+    [resolvedTerminalSessionId, sessionId, resolvedAgentId]
   );
 
   // Map new status to old status type for compatibility

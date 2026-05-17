@@ -411,14 +411,14 @@ const mergeReferenceWithActiveAccess = (
         : reference.remoteAccessAllowedEmailPatterns,
     websiteBranding: access.websiteBranding ?? reference.websiteBranding,
     primaryAssistantAgentId:
-      normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId) ||
-      accessPrimaryAssistantAgentId,
-    primaryAssistantName: reference.primaryAssistantName || accessPrimaryAssistantName,
+      accessPrimaryAssistantAgentId ||
+      normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId),
+    primaryAssistantName: accessPrimaryAssistantName || reference.primaryAssistantName,
     primaryAssistantShortDescription:
-      reference.primaryAssistantShortDescription || accessPrimaryAssistantShortDescription,
-    primaryAssistantExamplePhrases: reference.primaryAssistantExamplePhrases?.length
-      ? reference.primaryAssistantExamplePhrases
-      : accessPrimaryAssistantExamplePhrases,
+      accessPrimaryAssistantShortDescription || reference.primaryAssistantShortDescription,
+    primaryAssistantExamplePhrases: accessPrimaryAssistantExamplePhrases.length
+      ? accessPrimaryAssistantExamplePhrases
+      : reference.primaryAssistantExamplePhrases,
   };
 };
 

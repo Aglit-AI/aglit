@@ -16,7 +16,19 @@ Useful environment variables:
 - `MODEL_PROXY_HOST`: listen host, default `127.0.0.1`.
 - `MODEL_PROXY_UPSTREAM_BASE_URL`: required provider-compatible upstream base URL.
 - `MODEL_PROXY_UPSTREAM_AUTHORIZATION`: optional upstream `Authorization` value for local testing or non-OAuth API-key upstreams.
+- `MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY`: base64 DER or PEM public key that must match the public API `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`.
 
 All paths are proxied as-is. For example, a public request to `/api/models/v1/responses` reaches this service as `/v1/responses`, then forwards to `${MODEL_PROXY_UPSTREAM_BASE_URL}/v1/responses`.
 
-The service verifies every non-health request with the built-in Aglit worker public key. Callers do not configure a proxy public key or shared secret.
+The service verifies every non-health request with one configured public API worker public key. `/health` reports that trusted public key fingerprint, not the raw key material, so deploys can verify that the public API signer and model proxy verifier match.
+
+## Deploying Mike
+
+Use the versioned deploy command:
+
+```bash
+SSHPASS='...' pnpm --filter @aglit-ai/model-proxy-service run deploy:mike -- \
+  --trusted-worker-public-key-file /path/to/public-key.b64
+```
+
+The command builds locally, uploads a versioned release under `~/aglit-model-proxy-service/releases/`, installs the pinned `@openai/codex` dependency into that release, ensures the pinned Node runtime is present under `~/aglit-model-proxy-service/runtimes/`, updates the `current` symlink, rewrites the launchd service, restarts only `ai.aglit.model-proxy`, and verifies `/health`.

@@ -752,7 +752,6 @@ const loadLocalRemoteDevDevice = async (): Promise<RemoteHeaderDeviceOption | nu
       success?: boolean;
       status?: {
         enabled?: boolean;
-        tunnelUrl?: string | null;
         deviceId?: string | null;
         deviceName?: string | null;
       } | null;
@@ -762,12 +761,11 @@ const loadLocalRemoteDevDevice = async (): Promise<RemoteHeaderDeviceOption | nu
     }
     const status = payload?.status;
     const enabled = status?.enabled !== false;
-    const tunnelUrl = readTrimmedString(status?.tunnelUrl);
     const deviceId = getPublicRemoteDeviceId(readTrimmedString(status?.deviceId) || '');
     const deviceName = normalizeRemoteHeaderDeviceName(
       readTrimmedString(status?.deviceName) || 'This device'
     );
-    if (!enabled || !tunnelUrl || !deviceId || !deviceName) {
+    if (!enabled || !deviceId || !deviceName) {
       return null;
     }
     return {

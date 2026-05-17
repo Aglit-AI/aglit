@@ -17,6 +17,7 @@ import {
 import {
   getManagedResourcesSnapshot,
   invalidateManagedResourcesSnapshotCache,
+  listPackageReferences as listEffectivePackageReferences,
 } from '../services/workspace/workspace-service';
 import {
   createRemotePackageArtifactZip,
@@ -4367,11 +4368,10 @@ async function listReferences(
 ): Promise<PackageReferenceRecord[]> {
   await seedCodeWorkspaceReferencesIfEmpty(storageManager);
   const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
-  const records = await Promise.all(
-    keys.map(async key =>
-      storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key)
-    )
-  );
+  const records =
+    (await listEffectivePackageReferences(
+      storageManager
+    )) as unknown as PackageReferenceRecord[];
 
   const baseRecords = records.filter(
     (record): record is PackageReferenceRecord => !!record && isCodeWorkspaceReference(record)
@@ -6446,6 +6446,17 @@ export function createWorkspaceRouter(
   config?: BaseRouterConfig
 ) {
   const storageManager = getStorageManager(deps);
+  if (deps?.storageManager) {
+    if (!container.isRegistered('StorageManager')) {
+      container.registerInstance('StorageManager', storageManager);
+    }
+    if (!container.isRegistered('StorageInterface')) {
+      container.registerInstance('StorageInterface', storageManager);
+    }
+    if (!container.isRegistered('FileStorageManager')) {
+      container.registerInstance('FileStorageManager', storageManager);
+    }
+  }
   const personalizationService = container.resolve(PersonalizationService);
   const taskService = container.resolve(TaskService);
   const DEFAULT_WORKSPACE_ROUTE_ID = 'default';
@@ -8867,5 +8878,7 @@ export function createWorkspaceRouter(
 
   return baseRouter.getRouter();
 }
+
+export const createPackageResourcesRouter = createWorkspaceRouter;
 
 export default createWorkspaceRouter;

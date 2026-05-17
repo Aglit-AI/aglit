@@ -3241,6 +3241,39 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).not.toContain("searchParams.set('workspaceId'");
   });
 
+  it('keeps explicit workspace route params when host resolution points at a different workspace', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-page</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/devices/device-shared/workspaces/openai-workspace/chats?agentId=myra-personalization',
+      {
+        method: 'GET',
+        headers: {
+          'x-aglit-resolved-workspace-id': 'aglit-workspace',
+        },
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('location')).toBeNull();
+    const body = await response.text();
+    expect(body).toContain('workspace-page');
+    expect(body).not.toContain('aglit-workspace');
+  });
+
   it('rejects legacy workspace-nested API paths', async () => {
     const app = createApp();
     const response = await app.request(
@@ -3700,7 +3733,9 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const env = createEnv();
     (env as any).DOMAIN_NAME = 'aglit.aglit.ai';
     (env as any).AGLIT_EMAIL_LOGIN_SIGNING_KEY = 'email-login-secret';
-    (env as any).GOOGLE_OAUTH_REFRESH_TOKEN = 'refresh-token';
+    (env as any).GOOGLE_GMAIL_SEND_CLIENT_ID = 'gmail-send-client-id';
+    (env as any).GOOGLE_GMAIL_SEND_CLIENT_SECRET = 'gmail-send-client-secret';
+    (env as any).GOOGLE_GMAIL_SEND_REFRESH_TOKEN = 'refresh-token';
     await seedGlobalSharedDevice(env, {
       deviceId: 'device-global',
       tunnelUrl: 'https://owner-tunnel.example.com',

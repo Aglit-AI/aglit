@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service';
+import {
+  RemoteDesktopWebRtcService,
+  getRemoteDesktopWebRtcIceServers,
+} from './remote-desktop-webrtc-service';
 
 describe('RemoteDesktopWebRtcService.createSession', () => {
   let service: RemoteDesktopWebRtcService;
@@ -19,6 +22,16 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_ICE_SERVERS_JSON;
+    delete process.env.AGLIT_WEBRTC_ICE_SERVERS_JSON;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_STUN_URLS;
+    delete process.env.AGLIT_WEBRTC_STUN_URLS;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS;
+    delete process.env.AGLIT_WEBRTC_TURN_URLS;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME;
+    delete process.env.AGLIT_WEBRTC_TURN_USERNAME;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL;
+    delete process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
   });
 
   it('reuses a just-created session for the same chat stream target', () => {
@@ -196,5 +209,60 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
       displayId: 1,
     });
     expect(recreated.sessionId).not.toBe(persisted.sessionId);
+  });
+});
+
+describe('getRemoteDesktopWebRtcIceServers', () => {
+  afterEach(() => {
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_ICE_SERVERS_JSON;
+    delete process.env.AGLIT_WEBRTC_ICE_SERVERS_JSON;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_STUN_URLS;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL;
+  });
+
+  it('uses the existing STUN default when no relay is configured', () => {
+    expect(getRemoteDesktopWebRtcIceServers()).toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
+    ]);
+  });
+
+  it('accepts managed ICE server JSON and preserves TURN credentials', () => {
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_ICE_SERVERS_JSON = JSON.stringify([
+      { urls: 'stun:stun.aglit.ai:3478' },
+      {
+        urls: ['turn:turn.aglit.ai:3478?transport=udp', 'turns:turn.aglit.ai:5349'],
+        username: 'managed-user',
+        credential: 'managed-secret',
+      },
+    ]);
+
+    expect(getRemoteDesktopWebRtcIceServers()).toEqual([
+      { urls: 'stun:stun.aglit.ai:3478' },
+      {
+        urls: ['turn:turn.aglit.ai:3478?transport=udp', 'turns:turn.aglit.ai:5349'],
+        username: 'managed-user',
+        credential: 'managed-secret',
+      },
+    ]);
+  });
+
+  it('builds a backward-compatible list from structured env variables', () => {
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_STUN_URLS = 'stun:stun.aglit.ai:3478';
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS =
+      'turn:turn.aglit.ai:3478?transport=udp,turns:turn.aglit.ai:5349';
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME = 'managed-user';
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL = 'managed-secret';
+
+    expect(getRemoteDesktopWebRtcIceServers()).toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: ['stun:stun.aglit.ai:3478'] },
+      {
+        urls: ['turn:turn.aglit.ai:3478?transport=udp', 'turns:turn.aglit.ai:5349'],
+        username: 'managed-user',
+        credential: 'managed-secret',
+      },
+    ]);
   });
 });

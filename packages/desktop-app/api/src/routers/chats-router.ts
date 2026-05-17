@@ -35,7 +35,11 @@ import { SessionTodoService } from '../services/chat/session-todo-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
-import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
+import {
+  RemoteDesktopWebRtcService,
+  getRemoteDesktopWebRtcIceServers,
+  resolveRemoteDesktopWebRtcIceServers,
+} from '../services/core/desktop/remote-desktop-webrtc-service';
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import {
   dispatchWebRtcInput,
@@ -92,6 +96,61 @@ const toFiniteNumber = (value: unknown): number | null =>
 
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
+
+const readWorkerWebRtcIceServersHeader = (req: Request): unknown => {
+  const raw = req.headers[WORKER_WEBRTC_ICE_SERVERS_HEADER];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    console.warn('[ChatsRouter] Ignoring invalid worker WebRTC ICE header:', error);
+    return null;
+  }
+};
+
+const copyStringHeader = (
+  req: Request,
+  headers: Record<string, string>,
+  sourceName: string,
+  targetName = sourceName
+) => {
+  const value = req.headers[sourceName.toLowerCase()];
+  const normalized = Array.isArray(value) ? value[0] : value;
+  if (typeof normalized === 'string' && normalized.trim().length > 0) {
+    headers[targetName] = normalized;
+  }
+};
+
+export const buildProviderStreamForwardHeaders = (req: Request): Record<string, string> => {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+
+  copyStringHeader(req, headers, 'authorization', 'Authorization');
+  copyStringHeader(req, headers, 'x-aglit-authorization', 'x-aglit-authorization');
+  copyStringHeader(req, headers, 'x-aglit-user-token', 'x-aglit-user-token');
+  copyStringHeader(req, headers, 'x-aglit-model-proxy-token', 'x-aglit-model-proxy-token');
+  copyStringHeader(req, headers, 'x-aglit-user-email', 'x-aglit-user-email');
+  copyStringHeader(req, headers, 'x-cloudflare-oauth-email', 'x-cloudflare-oauth-email');
+  copyStringHeader(
+    req,
+    headers,
+    'cf-access-authenticated-user-email',
+    'cf-access-authenticated-user-email'
+  );
+  copyStringHeader(req, headers, 'x-aglit-remote-session', 'x-aglit-remote-session');
+  copyStringHeader(req, headers, 'x-aglit-public-chat-session', 'x-aglit-public-chat-session');
+  copyStringHeader(req, headers, 'x-aglit-session-owner', 'x-aglit-session-owner');
+  copyStringHeader(req, headers, 'x-aglit-client-instance', 'x-aglit-client-instance');
+  copyStringHeader(req, headers, 'x-aglit-device-label', 'x-aglit-device-label');
+
+  return headers;
+};
 
 const extractWorkspaceIdFromRequest = (req: Request): string | null => {
   const queryWorkspaceId = Array.isArray(req.query?.workspaceId)
@@ -1289,10 +1348,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         try {
           const response = await fetch(targetUrl, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'text/event-stream',
-            },
+            headers: buildProviderStreamForwardHeaders(req),
             body: JSON.stringify(req.body ?? {}),
           });
 
@@ -1997,8 +2053,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ...(appId ? { appId } : {}),
           ...(windowId ? { windowId } : {}),
           ...(displayId != null ? { displayId } : {}),
-        }
+        },
+        resolveRemoteDesktopWebRtcIceServers(readWorkerWebRtcIceServersHeader(req))
       );
+      const iceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
       emitEventToSession(sessionId, {
         type: 'remote_desktop_webrtc_request',
         sessionId,
@@ -2006,6 +2064,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           streamId,
           webrtcSessionId: session.sessionId,
           chatSessionId: sessionId,
+          iceServers,
           ...(streamType ? { streamType } : {}),
           ...(appId ? { appId } : {}),
           ...(windowId ? { windowId } : {}),
@@ -2018,6 +2077,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         webrtcSessionId: session.sessionId,
         chatSessionId: sessionId,
         ...(requestAgentId ? { agentId: requestAgentId } : {}),
+        iceServers,
         ...(streamType ? { streamType } : {}),
         ...(appId ? { appId } : {}),
         ...(windowId ? { windowId } : {}),
@@ -2029,6 +2089,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         chatSessionId: session.chatSessionId,
         streamId: session.streamId,
         target: session.target,
+        iceServers,
         createdAt: session.createdAt,
       });
     } catch (error: any) {

@@ -759,6 +759,46 @@ function writePublicApiDevLock() {
   );
 }
 
+function ensureWorkspacePackageLink(packageName, packageDir) {
+  const packageScopeDir = path.join(REPO_ROOT, 'node_modules', '@aglit-ai');
+  const linkPath = path.join(packageScopeDir, packageName);
+  const expectedTarget = path.relative(packageScopeDir, packageDir);
+
+  try {
+    fs.mkdirSync(packageScopeDir, { recursive: true });
+    const existing = fs.lstatSync(linkPath, { throwIfNoEntry: false });
+    if (existing) {
+      if (!existing.isSymbolicLink()) {
+        return;
+      }
+      const currentTarget = fs.readlinkSync(linkPath);
+      const currentResolved = path.resolve(packageScopeDir, currentTarget);
+      const expectedResolved = path.resolve(packageDir);
+      if (currentResolved === expectedResolved) {
+        return;
+      }
+      fs.unlinkSync(linkPath);
+    }
+    fs.symlinkSync(expectedTarget, linkPath, 'dir');
+    console.log(
+      `${CYAN}[public-api] Linked @aglit-ai/${packageName} to workspace package.${RESET}`
+    );
+  } catch (error) {
+    console.warn(
+      `${YELLOW}[public-api] Failed to verify @aglit-ai/${packageName} workspace link: ${error.message}${RESET}`
+    );
+  }
+}
+
+function ensureWorkspacePackageLinks() {
+  ensureWorkspacePackageLink('types', path.join(REPO_ROOT, 'packages', 'types'));
+  ensureWorkspacePackageLink(
+    'public-api-client',
+    path.join(REPO_ROOT, 'packages', 'public-api-client')
+  );
+}
+
+ensureWorkspacePackageLinks();
 ensureOpenApiGeneratedTypesAreCurrent();
 
 function clearPublicApiDevLock() {

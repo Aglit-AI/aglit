@@ -1029,7 +1029,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : STREAM_STALE_BASE_MS;
     const isStreamingStale =
       streamingLastActivity > 0 && Date.now() - streamingLastActivity > staleThresholdMs;
-    const hasReliableLiveStreamSignal = liveStreamsRunning && !isConnectionDegraded;
+    const hasReliableLiveStreamSignal =
+      !isRemoteScopedViewer && liveStreamsRunning && !isConnectionDegraded;
 
     if (storeActiveSession.isStreaming) {
       if (
@@ -1061,6 +1062,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     storeActiveSession?.streamingOutput,
     storeActiveSession?.streamingUpdatedAt,
     storeActiveSession?.lastActivity,
+    isRemoteScopedViewer,
     liveStreamsRunning,
     isConnectionDegraded,
     streamingOutput,
@@ -1128,7 +1130,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? STREAM_STALE_WITH_TEXT_MS
         : STREAM_STALE_BASE_MS;
     const staleForMs = Date.now() - streamingLastActivity;
-    const hasReliableLiveStreamSignal = liveStreamsRunning && !isConnectionDegraded;
+    const hasReliableLiveStreamSignal =
+      !isRemoteScopedViewer && liveStreamsRunning && !isConnectionDegraded;
     if (
       staleForMs <= staleThresholdMs ||
       hasReliableLiveStreamSignal ||
@@ -1145,6 +1148,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionContextRef.current[storeSessionKey]?.agentId ??
       null;
     if (isRemoteScopedViewer) {
+      sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] = Date.now();
+      console.warn('[ChatDialogController] Reconciling stale remote session stream', {
+        sessionId: storeSessionKey,
+        staleForMs,
+        staleThresholdMs,
+        streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+        lastActivity: storeActiveSession.lastActivity,
+      });
+      hydrateSessionRequestRef.current(storeSessionKey);
+      markSessionActive(storeSessionKey, {
+        isStreaming: false,
+        lastActivity: Date.now(),
+      });
+      if (isSyntheticFillerOutput(streamingOutput)) {
+        syntheticFillerTextRef.current = null;
+        setStreamingOutput('');
+      }
       return;
     }
     if (targetAgentId && recoveryDue) {
@@ -2533,6 +2553,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
+  const [localSendPending, setLocalSendPending] = useState(false);
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
@@ -5055,37 +5076,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setUserMessageSentCounter(prev => prev + 1);
     clearPendingAttachment(attachmentSessionId);
 
-    if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
-      setMessage('');
-      if (voiceServerLoopEnabled) {
-        const activeSessionId = sessionIdForStreams ?? null;
-        if (activeSessionId) {
-          markSessionActive(activeSessionId, {
-            agentId,
-            agentName: resolvedAgentName,
-            lastActivity: Date.now(),
-            isStreaming: true,
-          });
-          updateLocalSessionContext(activeSessionId, {
-            awaitingUserMessage: false,
-            hiddenUntilUserMessage: false,
-          });
+    setLocalSendPending(true);
+    try {
+      if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
+        setMessage('');
+        if (voiceServerLoopEnabled) {
+          const activeSessionId = sessionIdForStreams ?? null;
+          if (activeSessionId) {
+            markSessionActive(activeSessionId, {
+              agentId,
+              agentName: resolvedAgentName,
+              lastActivity: Date.now(),
+              isStreaming: true,
+            });
+            updateLocalSessionContext(activeSessionId, {
+              awaitingUserMessage: false,
+              hiddenUntilUserMessage: false,
+            });
+          }
+          await sendUserText(trimmedMessage, { source: 'voice-input' });
+        } else {
+          const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? null;
+          if (activeSessionId) {
+            updateLocalSessionContext(activeSessionId, {
+              awaitingUserMessage: false,
+              hiddenUntilUserMessage: false,
+            });
+          }
+          await sendVoiceMessage(trimmedMessage);
         }
-        await sendUserText(trimmedMessage, { source: 'voice-input' });
       } else {
-        const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? null;
-        if (activeSessionId) {
-          updateLocalSessionContext(activeSessionId, {
-            awaitingUserMessage: false,
-            hiddenUntilUserMessage: false,
-          });
-        }
-        await sendVoiceMessage(trimmedMessage);
+        await handleSendMessage(
+          attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : undefined
+        );
       }
-    } else {
-      await handleSendMessage(
-        attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : undefined
-      );
+    } finally {
+      setLocalSendPending(false);
     }
   }, [
     canSend,
@@ -5199,6 +5225,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onClick: openProviderQuotaDialog,
       }
     : null;
+  const suppressInputSuggestions =
+    stopAvailable || isChatActive || loading || hydratingSession || localSendPending;
 
   const { handleReportIssue, handleAgentClick } = useChatHeaderActions({
     agentId,
@@ -5260,7 +5288,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         agentId={agentId}
         sessionProp={sessionForTimeline}
         agentOverride={agent ?? undefined}
-        isRequestInFlight={loading}
+        isRequestInFlight={loading || localSendPending}
+        localUserMessagePending={localSendPending}
         userMessageSentCounter={userMessageSentCounter}
         isDialogOpen={isOpen}
         hidePrewarmGreeting={hidePrewarmGreeting}
@@ -5406,20 +5435,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowAudioCapture={resolvedAllowAudioCapture}
           allowVideoCapture={resolvedAllowVideoCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
-          isLoadingOverride={loading || hydratingSession}
+          isLoadingOverride={loading || hydratingSession || localSendPending}
           suggestions={{
             followUpSuggestions:
-              stopAvailable || isChatActive ? [] : sessionForTimeline?.followUpSuggestions,
+              suppressInputSuggestions ? [] : sessionForTimeline?.followUpSuggestions,
             prewarmSuggestions:
-              stopAvailable || isChatActive
+              suppressInputSuggestions
                 ? []
                 : sessionForTimeline?.sessionContext?.prewarmExamplePhrases,
             learnedSuggestions:
-              stopAvailable || isChatActive
+              suppressInputSuggestions
                 ? []
                 : (suggestedPhrases?.examplePhrases ?? []).map(suggestion => suggestion.phrase),
-            examplePhrases: stopAvailable || isChatActive ? [] : examplePhrases,
-            awaitingUserMessage,
+            examplePhrases: suppressInputSuggestions ? [] : examplePhrases,
+            awaitingUserMessage: suppressInputSuggestions ? false : awaitingUserMessage,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           quotaNotice={providerQuotaNotice ?? undefined}

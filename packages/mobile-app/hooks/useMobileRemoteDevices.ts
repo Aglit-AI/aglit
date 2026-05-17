@@ -23,6 +23,41 @@ const normalizeDeviceName = (deviceName: string | null | undefined, deviceId: st
   return 'Desktop';
 };
 
+const normalizePositiveNumber = (value: unknown): number | undefined => {
+  const parsed =
+    typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+const normalizeString = (value: unknown): string | undefined => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizeDeviceSpecs = (value: unknown): RemoteDesktopDevice['specs'] => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const specs: NonNullable<RemoteDesktopDevice['specs']> = {
+    ...(normalizeString(record.architecture)
+      ? { architecture: normalizeString(record.architecture) }
+      : {}),
+    ...(normalizeString(record.osVersion) ? { osVersion: normalizeString(record.osVersion) } : {}),
+    ...(normalizeString(record.cpuModel) ? { cpuModel: normalizeString(record.cpuModel) } : {}),
+    ...(normalizePositiveNumber(record.cpuCores)
+      ? { cpuCores: normalizePositiveNumber(record.cpuCores) }
+      : {}),
+    ...(normalizePositiveNumber(record.memoryGb)
+      ? { memoryGb: normalizePositiveNumber(record.memoryGb) }
+      : {}),
+    ...(normalizePositiveNumber(record.storageGb)
+      ? { storageGb: normalizePositiveNumber(record.storageGb) }
+      : {}),
+  };
+  return Object.keys(specs).length > 0 ? specs : undefined;
+};
+
 const normalizeRemoteDesktopDevice = (
   device: PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined
 ): RemoteDesktopDevice | null => {
@@ -41,6 +76,10 @@ const normalizeRemoteDesktopDevice = (
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
     platform,
     enabled: device?.enabled !== false,
+    isHealthy:
+      typeof (device as { isHealthy?: unknown } | null | undefined)?.isHealthy === 'boolean'
+        ? (device as { isHealthy?: boolean }).isHealthy
+        : undefined,
     shared: device?.shared === true,
     registrationType:
       device?.registrationType === 'personal' ||
@@ -58,8 +97,7 @@ const normalizeRemoteDesktopDevice = (
         : undefined,
     scopeId: typeof device?.scopeId === 'string' ? device.scopeId : undefined,
     companyId: typeof device?.companyId === 'string' ? device.companyId : undefined,
-    organizationId:
-      typeof device?.organizationId === 'string' ? device.organizationId : undefined,
+    organizationId: typeof device?.organizationId === 'string' ? device.organizationId : undefined,
     teamId: typeof device?.teamId === 'string' ? device.teamId : undefined,
     tags: Array.isArray(device?.tags)
       ? device.tags.filter((tag): tag is string => typeof tag === 'string')
@@ -67,6 +105,7 @@ const normalizeRemoteDesktopDevice = (
     registeredAt: typeof device?.registeredAt === 'string' ? device.registeredAt : undefined,
     lastSeen: typeof device?.lastSeen === 'string' ? device.lastSeen : undefined,
     lastUpdated: typeof device?.lastUpdated === 'string' ? device.lastUpdated : undefined,
+    specs: normalizeDeviceSpecs(device?.specs),
   };
 };
 
@@ -125,10 +164,7 @@ export function useMobileRemoteDevices(props: any) {
         payload = (await fetchDevices()) as PublicApiDeviceListResponse;
       } catch (error) {
         const status = (error as { status?: unknown } | null)?.status;
-        if (
-          (status === 401 || status === 403) &&
-          typeof refreshAccessTokenSafely === 'function'
-        ) {
+        if ((status === 401 || status === 403) && typeof refreshAccessTokenSafely === 'function') {
           await refreshAccessTokenSafely();
           payload = (await fetchDevices()) as PublicApiDeviceListResponse;
         } else {

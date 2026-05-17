@@ -96,6 +96,13 @@ const NATIVE_HOST_NAMES = {
   dev: 'com.aglit.ai.chrome_bridge.dev',
   prod: 'com.aglit.ai.chrome_bridge.prod',
 } as const;
+const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+] as const;
+const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
 const CHROME_EXTENSION_TARGET_PATH = path.join(
   PathManager.getUserDataPath(),
   CHROME_EXTENSION_FOLDER_NAME
@@ -176,6 +183,10 @@ const getChromeExtensionPathCandidates = (): string[] => {
 };
 
 const resolveChromeExecutablePath = (): string | null => {
+  if (process.platform === 'linux') {
+    return LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate => fs.existsSync(candidate)) ?? null;
+  }
+
   if (process.platform !== 'win32') {
     return null;
   }
@@ -195,6 +206,25 @@ const resolveChromeExecutablePath = (): string | null => {
 
 const openChromeExtensionsPage = (urlOverride?: string) => {
   const targetUrl = urlOverride || 'chrome://extensions/';
+  if (process.platform === 'linux') {
+    const chromePath = resolveChromeExecutablePath();
+    if (!chromePath) {
+      throw new Error('Chrome or Chromium is not installed');
+    }
+    const proc = spawnSync(
+      chromePath,
+      ['--profile-directory=Default', '--no-first-run', '--no-default-browser-check', targetUrl],
+      {
+        timeout: 10000,
+        stdio: 'ignore',
+      }
+    );
+    if (proc.error) {
+      throw proc.error;
+    }
+    return;
+  }
+
   if (process.platform === 'win32') {
     const chromePath = resolveChromeExecutablePath();
     if (chromePath) {
@@ -4687,13 +4717,24 @@ export function createSystemRouter(
         ? hostNameCandidates.map(hostName =>
             path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${hostName}.json`)
           )
-        : hostNameCandidates.map(hostName =>
-            path.join(
-              process.env.HOME || '',
-              'Library/Application Support/Google/Chrome/NativeMessagingHosts',
-              `${hostName}.json`
+        : process.platform === 'darwin'
+          ? hostNameCandidates.map(hostName =>
+              path.join(
+                process.env.HOME || '',
+                'Library/Application Support/Google/Chrome/NativeMessagingHosts',
+                `${hostName}.json`
+              )
             )
-          );
+          : [
+              path.join(process.env.HOME || '', '.config', 'google-chrome'),
+              path.join(process.env.HOME || '', '.config', 'chromium'),
+              path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, 'chromium'),
+              path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, '.config', 'chromium'),
+            ].flatMap(profileRoot =>
+              hostNameCandidates.map(hostName =>
+                path.join(profileRoot, 'NativeMessagingHosts', `${hostName}.json`)
+              )
+            );
     const manifestPath =
       manifestCandidates.find(candidate => fs.existsSync(candidate)) ?? manifestCandidates[0];
     const nativeHostManifestExists = manifestCandidates.some(candidate => fs.existsSync(candidate));

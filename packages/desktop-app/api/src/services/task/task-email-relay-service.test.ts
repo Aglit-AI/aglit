@@ -244,18 +244,17 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Subject: Need approval');
     expect(rawMime).toContain('In-Reply-To: <message-1@example.com>');
     expect(rawMime).toContain('References: <parent@example.com> <message-1@example.com>');
-    expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
-    expect(rawMime).toContain('Audit');
     expect(rawMime).toContain(
-      'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
+      'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
     );
-    expect(rawMime).toContain('View Workspace');
-    expect(rawMime).toContain('https://openai.aglit.ai/remote-access?workspaceId=openai');
-    expect(rawMime).toContain('Open in Mobile App');
+    expect(rawMime).toContain('Audit');
     expect(rawMime).toContain('https://app.aglit.ai/mobile/open?target=');
+    expect(rawMime).toContain('View Workspace');
     expect(rawMime).toContain(
       'target=aglit-ai%3A%2F%2Fsession%2Faglit-agle-agent%2Fsession-1%3FworkspaceId%3Dopenai'
     );
+    expect(rawMime).toContain('target=aglit-ai%3A%2F%2Fdashboard%3FworkspaceId%3Dopenai');
+    expect(rawMime).not.toContain('Open in Mobile App');
     expect(rawMime).toContain(
       'mailto:ops@example.com?subject=Need+approval&body=Pull+the+latest+dashboard+numbers'
     );
@@ -283,9 +282,11 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Reply-To: "Assistant" <ops@example.com>');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime).toContain('class="email-card-inner"');
-    expect(rawMime.indexOf('https://app.aglit.ai/logo-icon.png')).toBeLessThan(
-      rawMime.indexOf('class="email-content"')
-    );
+    expect(
+      rawMime.indexOf(
+        'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      )
+    ).toBeLessThan(rawMime.indexOf('class="email-content"'));
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('View Workspace'));
   });
 
@@ -332,7 +333,9 @@ describe('TaskEmailRelayService', () => {
     const body = JSON.parse(String(init?.body ?? '{}'));
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('Content-Type: multipart/alternative;');
-    expect(rawMime).toContain('src="https://app.aglit.ai/logo-icon.png"');
+    expect(rawMime).toContain(
+      'src="https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png"'
+    );
     expect(rawMime).not.toContain('Content-ID: <aglit-logo-icon>');
     expect(rawMime).not.toContain('https://app.aglit.ai/logo-icon-white.png');
     expect(rawMime).toContain('alt="Myra"');
@@ -457,7 +460,9 @@ describe('TaskEmailRelayService', () => {
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('From: "Lucas" <allen@aglit.ai>');
     expect(rawMime).toContain('Reply-To: "Lucas" <lucas@aglit.ai>');
-    expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
+    expect(rawMime).toContain(
+      'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+    );
   });
 
   it('strips a leading subject line from the outbound email body', async () => {
@@ -1485,9 +1490,9 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Content-Type: multipart/mixed;');
     expect(rawMime).toContain('Content-Disposition: attachment; filename="report.txt"');
     expect(rawMime).toContain('Audit');
-    expect(rawMime).toContain('href="https://example.com/chats?sessionId=session-audit-1"');
-    expect(rawMime).toContain('Open in Mobile App');
+    expect(rawMime).toContain('href="https://app.aglit.ai/mobile/open?target=');
     expect(rawMime).toContain('target=aglit-ai%3A%2F%2Fsession%2Fagent-audit-1%2Fsession-audit-1');
+    expect(rawMime).not.toContain('Open in Mobile App');
     expect(rawMime).not.toContain('Attached files');
     expect(rawMime).not.toContain('report.txt</li>');
     expect(rawMime).toContain('Demo account notice');
@@ -1499,7 +1504,9 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Try asking next');
     expect(rawMime).toContain('&quot;Show me the same data as a Google Sheet&quot;');
     expect(rawMime).toContain('mailto:ops@example.com?subject=Attachment+test');
-    expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
+    expect(rawMime).toContain(
+      'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+    );
     expect(rawMime).toContain('alt="Assistant"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('Audit'));

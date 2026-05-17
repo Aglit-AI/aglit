@@ -830,6 +830,10 @@ importers:
         version: 5.9.3
 
   packages/model-proxy-service:
+    dependencies:
+      '@openai/codex':
+        specifier: 0.129.0
+        version: 0.129.0
     devDependencies:
       '@types/node':
         specifier: ^20.0.0

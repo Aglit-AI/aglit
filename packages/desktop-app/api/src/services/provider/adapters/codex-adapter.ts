@@ -90,6 +90,8 @@ export class CodexAdapter implements ProviderAdapter {
         ? params.agentConfig.toolIds
         : [];
     const hasP1FileTool = params.disableTools !== true && effectiveToolIds.includes('p1_file');
+    const hasP1DesktopTool =
+      params.disableTools !== true && effectiveToolIds.includes('p1_desktop');
 
     return [
       ...(hasP1FileTool
@@ -113,6 +115,13 @@ export class CodexAdapter implements ProviderAdapter {
         : [
             '- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.',
           ]),
+      ...(hasP1DesktopTool
+        ? [
+            'CODEX COMPUTER USE:',
+            '- When `p1_desktop` is available, Codex native Computer Use (CUA) is also enabled as a fallback for desktop interaction.',
+            '- Use `p1_desktop` first for Aglit-audited desktop work. If `p1_desktop` fails, gets stuck, or cannot inspect/control the target reliably, switch to CUA for the problematic step, then return to `p1_desktop` when it is healthy.',
+          ]
+        : []),
     ].join('\n');
   }
 
@@ -222,6 +231,12 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', 'tools.exec=false');
     sanitizedProviderArgs.push('-c', 'tools.bash=false');
     sanitizedProviderArgs.push('-c', 'web_search="disabled"');
+    const hasComputerUseOverride = sanitizedProviderArgs.some(arg =>
+      /features\.computer_use\s*=/i.test(arg)
+    );
+    if (!hasComputerUseOverride) {
+      sanitizedProviderArgs.push('-c', 'features.computer_use=false');
+    }
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
@@ -348,6 +363,7 @@ requires_openai_auth = false
 `
       : '';
     const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
+    const computerUseEnabled = params.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
     const mcpArgs = [
       `"${escapedCommandPath}"`,
       '"--agent-id"',
@@ -378,6 +394,7 @@ tools_view_image = true
 
 [features]
 apply_patch_freeform = false
+computer_use = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = false
 unified_exec = true
 view_image_tool = true
@@ -421,6 +438,7 @@ tools_view_image = true
 
 [features]
 apply_patch_freeform = false
+computer_use = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = false
 unified_exec = true
 view_image_tool = true

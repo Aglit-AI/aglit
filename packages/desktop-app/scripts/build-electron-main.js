@@ -31,17 +31,6 @@ if (!fs.existsSync(outDir)) {
 
 const isProd = process.env.NODE_ENV === 'production';
 const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
-const targetPlatform = (
-  process.env.AGLIT_DESKTOP_TARGET_OS ||
-  process.env.AGLIT_TARGET_PLATFORM ||
-  process.platform ||
-  ''
-).toLowerCase();
-const forceBundleRobotjs = process.env.AGLIT_BUNDLE_ROBOTJS === '1';
-
-// RobotJS is a Linux-only dependency; bundling it on macOS/Windows causes build failures because the native
-// binary isn't present. Skip it unless we're explicitly building for Linux (or force-enabled via env).
-const shouldBundleRobotjs = forceBundleRobotjs || targetPlatform === 'linux';
 
 const externalModules = [
   'electron',
@@ -63,11 +52,8 @@ const externalModules = [
   '@xenova/transformers',
   '@aglit-ai/sdk',
   '@aglit-ai/sdk/dist/ipc-client',
+  '@hurdlegroup/robotjs',
 ];
-
-if (!shouldBundleRobotjs) {
-  externalModules.push('@hurdlegroup/robotjs');
-}
 
 function ensureWorkspaceDependency(packageName, buildScript) {
   try {

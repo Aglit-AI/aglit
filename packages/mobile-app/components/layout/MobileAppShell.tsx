@@ -34,6 +34,7 @@ export function MobileAppShell(props: {
   onRefresh: () => void;
   topBarLogoSource: any;
   topBarLogoUsesWorkspaceIcon: boolean;
+  topBarLogoUsesPersonalIcon: boolean;
   topBarSpacer: ReactNode;
   unauthenticatedContent: ReactNode;
   mainPageContent: ReactNode;
@@ -66,6 +67,7 @@ export function MobileAppShell(props: {
     onRefresh,
     topBarLogoSource,
     topBarLogoUsesWorkspaceIcon,
+    topBarLogoUsesPersonalIcon,
     topBarSpacer,
     unauthenticatedContent,
     mainPageContent,
@@ -99,6 +101,7 @@ export function MobileAppShell(props: {
             currentComputerName={currentComputerName}
             logoSource={topBarLogoSource}
             logoUsesWorkspaceIcon={topBarLogoUsesWorkspaceIcon}
+            logoUsesPersonalIcon={topBarLogoUsesPersonalIcon}
             isRestoringSession={isRestoringSession}
             onOpenNav={onOpenNav}
             onOpenWorkspacePicker={onOpenWorkspacePicker}
