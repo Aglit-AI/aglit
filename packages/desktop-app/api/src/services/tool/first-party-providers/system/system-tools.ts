@@ -166,7 +166,6 @@ import { PhotosTool } from './tools/photos-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { TodoTool } from './tools/todo-tool';
-import { WidgetTool } from './tools/widget-tool';
 import { AglitTool } from './tools/aglit-tool';
 import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
@@ -393,7 +392,6 @@ export class SystemToolsProvider {
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
   private taskTool: TaskTool;
-  private widgetTool: WidgetTool;
   private aglitTool: AglitTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
@@ -499,7 +497,6 @@ export class SystemToolsProvider {
       this.systemSettingsService
     );
     this.taskTool = new TaskTool(this.taskService, this.taskWebhookService);
-    this.widgetTool = new WidgetTool();
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
@@ -553,7 +550,6 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
-      { ...this.toProviderTool(this.widgetTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.aglitTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
@@ -842,9 +838,6 @@ export class SystemToolsProvider {
 
       case 'p1_task':
         return this.taskTool.execute(args, context);
-
-      case 'p1_widget':
-        return this.widgetTool.execute(args, context);
 
       case 'p1_workspaces':
         return this.aglitTool.execute(args, context);

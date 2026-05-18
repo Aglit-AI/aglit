@@ -55,7 +55,6 @@ import { manualLocalizationToolsTouchId } from './manual-localization-tools-touc
 import { manualLocalizationToolsUi } from './manual-localization-tools-ui';
 import { manualLocalizationToolsUiBatch2 } from './manual-localization-tools-ui-batch2';
 import { manualLocalizationProfilesFields } from './manual-localization-profiles-fields';
-import { manualLocalizationWidgetsManagementBatch1 } from './manual-localization-widgets-management-batch1';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -180,11 +179,6 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     manualLocalizationToolsUiBatch2[language as keyof typeof manualLocalizationToolsUiBatch2];
   const profilesFieldsAdditions =
     manualLocalizationProfilesFields[language as keyof typeof manualLocalizationProfilesFields];
-  const widgetsManagementBatch1Additions =
-    manualLocalizationWidgetsManagementBatch1[
-      language as keyof typeof manualLocalizationWidgetsManagementBatch1
-    ];
-
   let mergedTranslation = resource.translation;
   if (aglitsUiBatch1Additions) {
     mergedTranslation = deepMerge(mergedTranslation, aglitsUiBatch1Additions.translation);
@@ -294,10 +288,6 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   if (profilesFieldsAdditions) {
     mergedTranslation = deepMerge(mergedTranslation, profilesFieldsAdditions.translation);
   }
-  if (widgetsManagementBatch1Additions) {
-    mergedTranslation = deepMerge(mergedTranslation, widgetsManagementBatch1Additions.translation);
-  }
-
   if (
     !additions &&
     !aglitsUiBatch1Additions &&
