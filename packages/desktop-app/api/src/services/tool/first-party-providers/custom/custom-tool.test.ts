@@ -23,7 +23,24 @@ describe('CustomTool describe ranking', () => {
   };
 
   beforeEach(() => {
+    process.env.AGLIT_ENABLE_CUSTOM_TOOLS = '1';
     jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
+  });
+
+  it('fails closed when custom tools are disabled', async () => {
+    delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
+    const tool = buildTool([]);
+
+    const result = await tool.execute({ action: 'describe', search: 'google' });
+    const first = Array.isArray(result.content) ? result.content[0] : null;
+
+    expect(result.isError).toBe(true);
+    expect(first?.type).toBe('text');
+    expect(first?.text).toContain('Custom tools are temporarily disabled');
   });
 
   it('keeps chatgpt and meshy visible for search=3D even with sparse metadata', async () => {

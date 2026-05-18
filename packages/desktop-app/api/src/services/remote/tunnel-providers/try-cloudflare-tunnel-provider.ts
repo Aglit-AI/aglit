@@ -30,6 +30,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   private readonly binaryName: string;
   private readonly binaryPathCandidates: string[];
   private readonly tunnelToken: string;
+  private readonly logger: Required<NonNullable<TryCloudflareTunnelProviderOptions['logger']>>;
 
   constructor(options: TryCloudflareTunnelProviderOptions = {}) {
     this.binaryName = options.binaryName || 'cloudflared';
@@ -38,6 +39,12 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
         ? options.binaryPathCandidates
         : this.getDefaultBinaryPathCandidates();
     this.tunnelToken = options.tunnelToken || '';
+    this.logger = {
+      log: options.logger?.log ?? console.log.bind(console),
+      warn: options.logger?.warn ?? console.warn.bind(console),
+      error: options.logger?.error ?? console.error.bind(console),
+      debug: options.logger?.debug ?? console.debug.bind(console),
+    };
   }
 
   public isSupported(): boolean {
@@ -52,11 +59,11 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   public async ensureDependencies(): Promise<boolean> {
     try {
       const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
-      console.debug?.(`Cloudflare named tunnel binary resolved to: ${binaryPath}`);
+      this.logger.debug(`cloudflared binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
       return true;
     } catch (error) {
-      console.warn(
+      this.logger.warn(
         `Cloudflare named tunnel unavailable: ${error instanceof Error ? error.message : error}`
       );
       return false;
@@ -84,8 +91,9 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       '--token',
       tunnelToken,
     ];
-    console.log(
-      `🌐 [CloudflareNamedTunnel] Spawning named tunnel via ${binaryPath} for ${tunnelHostname} (expected origin ${targetUrl}) ${
+    const startedAt = Date.now();
+    this.logger.log(
+      `spawning connector binary=${binaryPath} hostname=${tunnelHostname} origin=${targetUrl} protocol=http2 ${
         options.agentId ? `(agent ${options.agentId})` : ''
       }`
     );
@@ -121,12 +129,12 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       });
     };
 
-    forward(child.stdout, msg => console.log(msg), 'stdout');
-    forward(child.stderr, msg => console.warn(msg), 'stderr');
+    forward(child.stdout, msg => this.logger.log(msg), 'stdout');
+    forward(child.stderr, msg => this.logger.warn(msg), 'stderr');
 
     child.on('exit', (code, signal) => {
-      console.warn(
-        `[CloudflareNamedTunnel] cloudflared exited (code=${code}, signal=${signal}) for ${label}`
+      this.logger.warn(
+        `connector exited label=${label} pid=${child.pid ?? 'unknown'} code=${code} signal=${signal} uptimeMs=${Date.now() - startedAt}`
       );
     });
 

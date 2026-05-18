@@ -25,6 +25,8 @@ const chatOrchestratorModule =
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatHistoryModule =
   require('../chat/chat-history-service') as typeof import('../chat/chat-history-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { container } = require('tsyringe') as typeof import('tsyringe');
 
 type PrivateTaskSchedulerService = TaskSchedulerService & {
   toolsProviderService: {
@@ -1015,6 +1017,54 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
   });
 
+  it('uses the shared pending-approval intent resolver for inbound email approval replies', async () => {
+    const service = createService();
+    const resolver = jest.fn(async () => ({
+      handled: true,
+      success: true,
+      action: 'approve',
+      toolExecutionId: 'tool-email-approval-1',
+      intentSource: 'regex',
+    }));
+    const resolveSpy = jest.spyOn(container, 'resolve').mockReturnValue({
+      resolvePendingApprovalFromUserMessage: resolver,
+    } as any);
+    const inbound = {
+      eventType: 'email.received',
+      text: 'approve it',
+      threadId: 'thread-approval-3',
+      messageId: 'message-approval-3',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Approval needed',
+      receivedAt: new Date().toISOString(),
+      internetMessageId: '<message-approval-3@example.com>',
+      references: [],
+    };
+
+    try {
+      const handled = await (service as any).resolveEmailApprovalReply(
+        'session-email-approval-3',
+        inbound,
+        'email_trigger'
+      );
+
+      expect(handled).toBe(true);
+      expect(resolver).toHaveBeenCalledWith({
+        sessionId: 'session-email-approval-3',
+        message: 'approve it',
+        unknownIntentBehavior: 'reject',
+        skipBiometricApproval: true,
+      });
+      expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
+        inbound,
+        'session-email-approval-3'
+      );
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
   it('binds inbound email metadata to newly started webhook task sessions', async () => {
     const service = createService();
     const inbound = {
@@ -1165,7 +1215,7 @@ describe('TaskSchedulerService chat task session routing', () => {
       id: 'tool-1',
       type: 'call-tool',
       config: {
-        toolId: 'custom_meridian_app',
+        toolId: 'p1_desktop',
         metadata: {
           taskExecution: {
             autoApproveTools: true,
@@ -1236,7 +1286,7 @@ describe('TaskSchedulerService chat task session routing', () => {
       id: 'tool-override-1',
       type: 'call-tool',
       config: {
-        toolId: 'custom_meridian_app',
+        toolId: 'p1_desktop',
         metadata: {
           taskExecution: {
             autoApproveTools: false,

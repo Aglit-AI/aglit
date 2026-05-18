@@ -53,6 +53,10 @@ import type { ApiKeyService } from '../auth/api-key-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
 import {
+  areCustomToolsEnabled,
+  CUSTOM_TOOLS_DISABLED_PROMPT_SECTION,
+} from '../tool/custom-tools-feature-flag';
+import {
   appendSessionContext,
   ChatHistoryService,
   updateSessionPrewarmState,
@@ -3516,9 +3520,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Search for custom tools that match the user's query (skip in prewarm mode)
       let recommendedCustomTools: any[] = [];
       let recommendedSkills: RecommendedSkill[] = [];
+      const customToolsEnabled = areCustomToolsEnabled();
       if (prewarm !== true) {
         const searchToolsStart = performance.now();
         recommendedCustomTools =
+          customToolsEnabled &&
           typeof toolsProviderService?.getRecommendedCustomTools === 'function'
             ? await toolsProviderService.getRecommendedCustomTools(query, 5)
             : [];
@@ -3582,7 +3588,7 @@ VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screensho
 VISUAL RULE: hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.
 VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.
 IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.
-CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.
+${customToolsEnabled ? 'CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.' : CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}
 RECOMMENDED SKILLS RULE: If wait_for_message returns recommendedSkills (array/text/snippet), read them early. Use direct tool execution first when available, but use the recommended skills to choose the right workflow and to continue/recover after tool failures instead of improvising site-specific steps from memory.
 FAST RESEARCH RULE: For general fast web queries/research, prefer the best matching direct tool path and consult recommended skills when present unless the user asks for a specific source/site. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first request.
 ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based on an article, news story, webpage, or attached text, read the fuller source content first instead of relying only on a headline or search snippet. If lyrics are already supplied or drafted, preserve them closely in the generation step unless the user asked for a rewrite.`;
@@ -3605,6 +3611,9 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               similarSessions: similarSessions.length > 0 ? similarSessions : null,
             })
           : undefined;
+        if (!customToolsEnabled && systemPromptForSession) {
+          systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
+        }
       }
       endBuildSystemPrompt();
 

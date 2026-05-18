@@ -618,6 +618,57 @@ describe('TaskEmailRelayService', () => {
     expect(body.threadId).toBe('thread-2');
   });
 
+  it('sends tool approval email using an explicit session path relay target fallback', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
+    const sessionPath = path.join(tempRoot, 'detached-session');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'email-relay-target.json'),
+      JSON.stringify({
+        threadId: 'thread-approval-path',
+        toEmail: 'allen@example.com',
+        replyMailboxEmail: 'opy@example.com',
+        subject: 'Approval path fallback',
+        internetMessageId: '<approval-path@example.com>',
+        references: [],
+      }),
+      'utf8'
+    );
+
+    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const postSpy = jest.spyOn(service, 'postMessage').mockResolvedValue({ sent: true });
+
+    const result = await service.postToolApprovalRequest(
+      'session-not-under-agents',
+      {
+        id: 'approval-path-1',
+        agentId: 'agent-approval-path',
+        toolName: 'p1_file',
+        presentation: {
+          resolvedToolId: 'p1_file',
+          displayName: 'File',
+          actionLabel: 'Write',
+          appIcon: null,
+          appId: null,
+        },
+        approvalRequest: 'Can I write the file?',
+        riskScore: 90,
+      },
+      { sessionPath }
+    );
+
+    expect(result.sent).toBe(true);
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread-approval-path',
+        toEmail: 'allen@example.com',
+        replyMailboxEmail: 'opy@example.com',
+      }),
+      expect.stringContaining('Can I write the file?'),
+      expect.objectContaining({ auditLinkLabel: 'Review approval' })
+    );
+  });
+
   it('resolves inbound follow-up emails back to the same session after a restart', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     fs.mkdirSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-followup-1'), {

@@ -14,6 +14,10 @@ import { ToolExecutionContext } from '../../tool-provider-types';
 import { LocalToolsProviderService, CustomToolApiModel } from '../../local-tools-provider-service';
 import { ToolMetricsService, ToolMetricsSummary } from '../../tool-metrics-service';
 import { PathManager } from '../../../../utils/path-manager';
+import {
+  areCustomToolsEnabled,
+  CUSTOM_TOOLS_DISABLED_MESSAGE,
+} from '../../custom-tools-feature-flag';
 
 export const CUSTOM_TOOL_ID = 'p1_custom';
 
@@ -401,6 +405,10 @@ export class CustomTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (!areCustomToolsEnabled()) {
+      return this.errorResult(CUSTOM_TOOLS_DISABLED_MESSAGE);
+    }
+
     const normalizedArgs = this.normalizeShorthandInvokeArgs(args);
     console.log('[CustomTool] execute called with args:', JSON.stringify(normalizedArgs));
     const action = normalizedArgs.action as Action;

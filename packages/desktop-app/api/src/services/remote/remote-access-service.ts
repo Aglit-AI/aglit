@@ -355,6 +355,9 @@ const USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS = readPositiveIntegerEnv(
 );
 const USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS =
   readPositiveIntegerEnv('AGLIT_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS', 10_000);
+const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
+  process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === '1' ||
+  process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === 'true';
 const BENIGN_TUNNEL_STARTUP_ERROR_SNIPPETS = [
   'Cannot determine default origin certificate path',
   'No file cert.pem',
@@ -800,6 +803,54 @@ export class RemoteAccessService extends EventEmitter {
 
   private isManagedRemoteAccessRuntime(): boolean {
     return process.env.AGLIT_MANAGED_DEVICE === '1';
+  }
+
+  private tunnelDiagnosticsEnabled(): boolean {
+    return USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED || this.isManagedRemoteAccessRuntime();
+  }
+
+  private isTunnelProcessAlive(processRef: ManagedTunnelProcess | null | undefined): boolean | null {
+    const pid = processRef?.pid;
+    if (!pid || pid <= 0) {
+      return null;
+    }
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private logUserTunnelDiagnostics(context: string, details: Record<string, unknown> = {}): void {
+    if (!this.tunnelDiagnosticsEnabled()) {
+      return;
+    }
+
+    const entry = this.userRemoteAccessTunnel;
+    const info = entry?.info;
+    const processAlive = this.isTunnelProcessAlive(entry?.process);
+    const payload = {
+      context,
+      instance: this.debugInstanceId,
+      platform: process.platform,
+      gatewayReady: this.remoteGatewayReady,
+      workerModeEnabled: this.workerModeEnabled,
+      userId: this.userRemoteAccessUserId,
+      tunnelUrl: info?.url || null,
+      tunnelStatus: info?.status || null,
+      localPort: info?.localPort ?? null,
+      tunnelPid: entry?.process?.pid ?? null,
+      processAlive,
+      failureCount: this.userRemoteAccessFailureCount,
+      pendingVerification: this.userRemoteAccessPendingReachabilityVerification,
+      cooldownMsRemaining: this.userTunnelCooldownUntil
+        ? Math.max(0, this.userTunnelCooldownUntil - Date.now())
+        : 0,
+      ...details,
+    };
+
+    this.log(`[UserRemoteAccessDiagnostics] ${JSON.stringify(payload)}`);
   }
 
   private async isSystemAnywhereAccessEnabled(): Promise<boolean> {
@@ -1355,6 +1406,7 @@ export class RemoteAccessService extends EventEmitter {
 
     this.clearUserTunnelCooldown();
     this.userRemoteAccessPendingReachabilityVerification = true;
+    this.logUserTunnelDiagnostics('connector-recovery-scheduled', { reason, delayMs });
     this.schedulePendingUserTunnelVerification();
 
     this.userRemoteAccessRecoveryTimer = setTimeout(() => {
@@ -6288,6 +6340,7 @@ export class RemoteAccessService extends EventEmitter {
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), TUNNEL_HEALTH_CHECK_TIMEOUT_MS);
+    const startedAt = Date.now();
 
     try {
       const response = await fetch(healthUrl.toString(), {
@@ -6295,21 +6348,60 @@ export class RemoteAccessService extends EventEmitter {
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
+      const elapsedMs = Date.now() - startedAt;
+      const cfRay = response.headers.get('cf-ray') || undefined;
+      const server = response.headers.get('server') || undefined;
 
       // Cloudflare origin/tunnel errors mean DNS and the worker can resolve the hostname,
       // but the connector or desktop origin is not reachable.
       if (CLOUDFLARE_ORIGIN_FAILURE_STATUSES.has(response.status)) {
-        verboseLog(
-          `❌ [Reachability] Tunnel ${tunnelUrl} returned ${response.status} - origin unreachable (cloudflared not connected)`
+        let bodySnippet = '';
+        try {
+          bodySnippet = (await response.clone().text()).replace(/\s+/g, ' ').slice(0, 240);
+        } catch {
+          bodySnippet = '';
+        }
+        console.warn(
+          `❌ [Reachability] Tunnel ${tunnelUrl} returned ${response.status} after ${elapsedMs}ms - origin unreachable (cloudflared not connected)${
+            cfRay ? ` cf-ray=${cfRay}` : ''
+          }${server ? ` server=${server}` : ''}${bodySnippet ? ` body="${bodySnippet}"` : ''}`
         );
+        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+          this.logUserTunnelDiagnostics('health-cloudflare-origin-failure', {
+            healthUrl: healthUrl.toString(),
+            status: response.status,
+            elapsedMs,
+            cfRay,
+            server,
+          });
+        }
         return false;
       }
 
       // Other 4xx/5xx errors mean the tunnel IS working but app returned an error
       if (!response.ok) {
-        verboseLog(
-          `⚠️ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; tunnel is reachable but returned error`
+        console.warn(
+          `⚠️ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl} after ${elapsedMs}ms; tunnel is reachable but returned error${
+            cfRay ? ` cf-ray=${cfRay}` : ''
+          }${server ? ` server=${server}` : ''}`
         );
+        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+          this.logUserTunnelDiagnostics('health-origin-error', {
+            healthUrl: healthUrl.toString(),
+            status: response.status,
+            elapsedMs,
+            cfRay,
+            server,
+          });
+        }
+      } else if (this.tunnelDiagnosticsEnabled() && agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        this.logUserTunnelDiagnostics('health-ok', {
+          healthUrl: healthUrl.toString(),
+          status: response.status,
+          elapsedMs,
+          cfRay,
+          server,
+        });
       }
 
       // Update lastHeartbeat on successful reachability check
@@ -6327,6 +6419,7 @@ export class RemoteAccessService extends EventEmitter {
       return true;
     } catch (error: any) {
       clearTimeout(timeoutId);
+      const elapsedMs = Date.now() - startedAt;
       // Node's native fetch puts the underlying error code in error.cause.code
       const errorCode = error.cause?.code;
       // Only fail on NXDOMAIN or connection refused errors - these indicate the tunnel is actually down
@@ -6336,13 +6429,32 @@ export class RemoteAccessService extends EventEmitter {
         error.message?.includes('NXDOMAIN') ||
         error.message?.includes('not found')
       ) {
-        verboseLog(`❌ [Reachability] Tunnel ${tunnelUrl} returns NXDOMAIN or connection error`);
+        console.warn(
+          `❌ [Reachability] Tunnel ${tunnelUrl} failed after ${elapsedMs}ms with ${errorCode || error.name || 'network-error'}`
+        );
+        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+          this.logUserTunnelDiagnostics('health-network-failure', {
+            healthUrl: healthUrl.toString(),
+            elapsedMs,
+            errorCode,
+            errorName: error.name,
+            errorMessage: error.message,
+          });
+        }
         return false;
       }
 
       // For timeouts and other network errors, also treat as unreachable
       if (error.name === 'AbortError' || errorCode === 'ETIMEDOUT') {
-        verboseLog(`❌ [Reachability] Tunnel ${tunnelUrl} timed out`);
+        console.warn(`❌ [Reachability] Tunnel ${tunnelUrl} timed out after ${elapsedMs}ms`);
+        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+          this.logUserTunnelDiagnostics('health-timeout', {
+            healthUrl: healthUrl.toString(),
+            elapsedMs,
+            errorCode,
+            errorName: error.name,
+          });
+        }
         return false;
       }
 
@@ -6863,6 +6975,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
     if (this.userRemoteAccessMonitorRunning) {
+      this.logUserTunnelDiagnostics('monitor-skip-in-flight');
       return;
     }
 
@@ -6886,8 +6999,10 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessMonitorRunning = true;
 
     try {
+      this.logUserTunnelDiagnostics('monitor-start');
       if (!this.remoteGatewayReady) {
         verboseLog('[UserRemoteAccess] Remote gateway not ready; skipping heartbeat run');
+        this.logUserTunnelDiagnostics('monitor-skip-gateway-not-ready');
         return;
       }
 
@@ -6904,9 +7019,11 @@ export class RemoteAccessService extends EventEmitter {
           tunnelEntry = this.userRemoteAccessTunnel;
           tunnelUrl = restored.url;
           needsNewTunnel = false;
+          this.logUserTunnelDiagnostics('monitor-restored-tunnel');
         } else {
           verboseLog('🔍 [UserRemoteAccess] No existing tunnel entry, creating new tunnel');
           needsNewTunnel = true;
+          this.logUserTunnelDiagnostics('monitor-no-existing-tunnel');
         }
       } else {
         try {
@@ -6924,8 +7041,13 @@ export class RemoteAccessService extends EventEmitter {
               `🔁 [UserRemoteAccess] Existing tunnel uses port ${tunnelEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
             );
             needsNewTunnel = true;
+            this.logUserTunnelDiagnostics('monitor-port-mismatch', {
+              actualPort: tunnelEntry.info.localPort,
+              desiredPort,
+            });
           } else if (!tunnelUrl) {
             needsNewTunnel = true;
+            this.logUserTunnelDiagnostics('monitor-missing-tunnel-url');
           } else {
             const startedAt = tunnelEntry.info.startedAt
               ? Date.parse(tunnelEntry.info.startedAt)
@@ -6968,6 +7090,7 @@ export class RemoteAccessService extends EventEmitter {
                   this.clearPendingUserTunnelVerification();
                   await this.cleanupUserRemoteAccessTunnel();
                   needsNewTunnel = true;
+                  this.logUserTunnelDiagnostics('monitor-restored-health-failed');
                 } else {
                   this.userRemoteAccessFailureCount += 1;
                   const attempt = this.userRemoteAccessFailureCount;
@@ -6980,11 +7103,17 @@ export class RemoteAccessService extends EventEmitter {
                     await this.cleanupUserRemoteAccessTunnel();
                     this.setUserTunnelCooldown(USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS);
                     needsNewTunnel = true;
+                    this.logUserTunnelDiagnostics('monitor-health-failed-restarting', {
+                      attempt,
+                    });
                   } else {
                     console.warn(
                       `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check (attempt ${attempt}/${USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES}); keeping current tunnel until failures are consecutive`
                     );
                     needsNewTunnel = false;
+                    this.logUserTunnelDiagnostics('monitor-health-failed-retaining', {
+                      attempt,
+                    });
                   }
                 }
               }
@@ -6993,11 +7122,15 @@ export class RemoteAccessService extends EventEmitter {
         } catch (error) {
           verboseLog('💀 [UserRemoteAccess] Tunnel process is dead, creating new tunnel');
           needsNewTunnel = true;
+          this.logUserTunnelDiagnostics('monitor-process-dead', {
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
       }
 
       if (needsNewTunnel) {
         try {
+          this.logUserTunnelDiagnostics('monitor-starting-new-tunnel');
           const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
           tunnelUrl = info.url;
           tunnelEntry = this.userRemoteAccessTunnel;
@@ -7025,6 +7158,9 @@ export class RemoteAccessService extends EventEmitter {
           } else {
             await this.clearBrokenUserRemoteAccessRegistration(userId);
           }
+          this.logUserTunnelDiagnostics('monitor-start-new-tunnel-failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
           if (this.isRateLimitedError(error)) {
             this.setUserTunnelCooldown(2 * 60 * 1000);
           }
@@ -7044,6 +7180,12 @@ export class RemoteAccessService extends EventEmitter {
           Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000);
 
       if (shouldRegister) {
+        this.logUserTunnelDiagnostics('monitor-registering-device', {
+          needsNewTunnel,
+          registrationAgeMs: this.userRemoteAccessRegistrationAt
+            ? Date.now() - this.userRemoteAccessRegistrationAt
+            : null,
+        });
         await this.registerUserRemoteAccessWithAPI(userId);
       }
       if (!tunnelHealthCheckFailed) {
@@ -7051,6 +7193,9 @@ export class RemoteAccessService extends EventEmitter {
       }
     } catch (error) {
       console.error('❌ [UserRemoteAccess] Heartbeat error:', error);
+      this.logUserTunnelDiagnostics('monitor-error', {
+        error: error instanceof Error ? error.message : String(error),
+      });
       if (this.isRateLimitedError(error)) {
         this.setUserTunnelCooldown(2 * 60 * 1000);
       }

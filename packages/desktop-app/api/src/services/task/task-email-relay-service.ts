@@ -166,7 +166,7 @@ export interface EmailPostOptions {
 
 export interface EmailPostResult {
   sent: boolean;
-  reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error';
+  reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error' | 'duplicate';
   statusCode?: number;
   error?: string;
 }
@@ -181,6 +181,10 @@ export interface ToolApprovalEmailRequest {
   previewPayload?: Record<string, unknown>;
   preview?: Record<string, unknown>;
 }
+
+type ToolApprovalEmailOptions = {
+  sessionPath?: string;
+};
 
 type EmailTriggerAllowPolicy =
   | 'match_only'
@@ -1477,6 +1481,14 @@ function formatReplySubject(subject: string, preserveOriginalSubject: boolean): 
   return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
 }
 
+function normalizeSubjectForReplyMatch(subject: unknown): string {
+  const trimmed = toNonEmptyString(subject);
+  if (!trimmed) {
+    return '';
+  }
+  return trimmed.replace(/^(?:\s*(?:re|fw|fwd):)+\s*/i, '').trim().toLowerCase();
+}
+
 function stripOutboundSubjectLine(markdown: string): string {
   const normalized = markdown.replace(/^\s*Subject:\s*[^\n]+\n+/i, '').trim();
   return normalized.length > 0 ? normalized : markdown.trim();
@@ -1525,6 +1537,7 @@ function parseGmailRetryAfterMs(message: string): number | null {
 export class TaskEmailRelayService {
   private readonly threadToSession = new Map<string, string>();
   private readonly sessionTargets = new Map<string, EmailSessionRelayTarget>();
+  private readonly emailedToolApprovalRequestIds = new Set<string>();
   private persistedThreadIndexLoaded = false;
   private cachedGmailPollAccessToken: {
     accessToken: string;
@@ -1774,14 +1787,62 @@ export class TaskEmailRelayService {
     };
   }
 
-  public resolveSessionForInbound(inbound: Pick<EmailInboundMessage, 'threadId'>): string | null {
+  public resolveSessionForInbound(
+    inbound: Pick<EmailInboundMessage, 'threadId' | 'subject' | 'internetMessageId' | 'references'>
+  ): string | null {
     const direct = this.threadToSession.get(inbound.threadId);
+    let directHasPendingApproval = false;
     if (direct) {
-      return direct;
+      const directSessionDir = this.findSessionDirectory(direct, false);
+      directHasPendingApproval = Boolean(
+        directSessionDir && this.sessionHasPendingToolApproval(directSessionDir)
+      );
+      if (directHasPendingApproval) {
+        this.appendDebugLog('resolveSessionForInbound', {
+          threadId: inbound.threadId,
+          subject: inbound.subject,
+          selectedSessionId: direct,
+          selectedBy: 'direct_pending',
+        });
+        return direct;
+      }
     }
 
     this.loadPersistedThreadMappings(inbound.threadId);
-    return this.threadToSession.get(inbound.threadId) ?? null;
+    const mapped = this.threadToSession.get(inbound.threadId);
+    let mappedHasPendingApproval = false;
+    if (mapped) {
+      const mappedSessionDir = this.findSessionDirectory(mapped, false);
+      mappedHasPendingApproval = Boolean(
+        mappedSessionDir && this.sessionHasPendingToolApproval(mappedSessionDir)
+      );
+      if (mappedHasPendingApproval) {
+        this.appendDebugLog('resolveSessionForInbound', {
+          threadId: inbound.threadId,
+          subject: inbound.subject,
+          selectedSessionId: mapped,
+          selectedBy: 'mapped_pending',
+          direct,
+        });
+        return mapped;
+      }
+    }
+
+    const fallback = this.resolvePersistedSessionForInboundFallback(inbound);
+    const selected = fallback ?? mapped ?? direct ?? null;
+    this.appendDebugLog('resolveSessionForInbound', {
+      threadId: inbound.threadId,
+      subject: inbound.subject,
+      selectedSessionId: selected,
+      selectedBy: fallback ? 'fallback_pending' : mapped ? 'mapped' : direct ? 'direct' : 'none',
+      direct,
+      mapped,
+      directHasPendingApproval,
+      mappedHasPendingApproval,
+      referencesCount: inbound.references?.length ?? 0,
+      hasInternetMessageId: Boolean(inbound.internetMessageId),
+    });
+    return selected;
   }
 
   public bindInboundToSession(inbound: EmailInboundMessage, sessionId: string): void {
@@ -2159,9 +2220,17 @@ export class TaskEmailRelayService {
 
   public async postToolApprovalRequest(
     sessionId: string,
-    request: ToolApprovalEmailRequest
+    request: ToolApprovalEmailRequest,
+    options?: ToolApprovalEmailOptions
   ): Promise<EmailPostResult> {
-    const target = this.getSessionRelayTarget(sessionId);
+    const dedupeKey = `${sessionId}:${request.id}`;
+    if (this.emailedToolApprovalRequestIds.has(dedupeKey)) {
+      return { sent: false, reason: 'duplicate' };
+    }
+
+    const target =
+      this.getSessionRelayTarget(sessionId) ??
+      this.loadPersistedSessionRelayTargetFromSessionPath(options?.sessionPath);
     if (!target) {
       return { sent: false, reason: 'no_target' };
     }
@@ -2176,7 +2245,7 @@ export class TaskEmailRelayService {
         }).catch(() => null)
       : null;
 
-    return this.postMessage(target, buildToolApprovalEmailMarkdown(request), {
+    const result = await this.postMessage(target, buildToolApprovalEmailMarkdown(request), {
       auditLink,
       auditLinkLabel: 'Review approval',
       workspaceLink,
@@ -2184,6 +2253,10 @@ export class TaskEmailRelayService {
         resolveEmailAgentLabelFromAddress(target.replyMailboxEmail ?? target.toEmail) ??
         request.presentation.displayName,
     });
+    if (result.sent) {
+      this.emailedToolApprovalRequestIds.add(dedupeKey);
+    }
+    return result;
   }
 
   public async postMessage(
@@ -2719,6 +2792,28 @@ export class TaskEmailRelayService {
       return null;
     }
 
+    return this.loadPersistedSessionRelayTargetFromFile(filePath);
+  }
+
+  private loadPersistedSessionRelayTargetFromSessionPath(
+    sessionPath?: string
+  ): EmailSessionRelayTarget | null {
+    const trimmedPath = toNonEmptyString(sessionPath);
+    if (!trimmedPath) {
+      return null;
+    }
+    return this.loadPersistedSessionRelayTargetFromFile(
+      path.join(trimmedPath, EMAIL_RELAY_TARGET_FILENAME)
+    );
+  }
+
+  private loadPersistedSessionRelayTargetFromFile(
+    filePath: string
+  ): EmailSessionRelayTarget | null {
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+
     try {
       const parsed = JSON.parse(
         fs.readFileSync(filePath, 'utf8')
@@ -2763,7 +2858,7 @@ export class TaskEmailRelayService {
     const requestedThreadId = toNonEmptyString(threadId);
     const latestByThread = new Map<
       string,
-      { sessionId: string; target: EmailSessionRelayTarget; mtimeMs: number }
+      { sessionId: string; target: EmailSessionRelayTarget; mtimeMs: number; hasPendingApproval: boolean }
     >();
 
     for (const agentEntry of fs.readdirSync(agentsDir)) {
@@ -2800,12 +2895,19 @@ export class TaskEmailRelayService {
             references: coerceStringArray(parsed.references),
           };
           const mtimeMs = fs.statSync(filePath).mtimeMs;
+          const sessionDir = path.join(sessionsDir, sessionEntry);
+          const hasPendingApproval = this.sessionHasPendingToolApproval(sessionDir);
           const existing = latestByThread.get(persistedThreadId);
-          if (!existing || existing.mtimeMs <= mtimeMs) {
+          if (
+            !existing ||
+            (hasPendingApproval && !existing.hasPendingApproval) ||
+            (hasPendingApproval === existing.hasPendingApproval && existing.mtimeMs <= mtimeMs)
+          ) {
             latestByThread.set(persistedThreadId, {
               sessionId: sessionEntry,
               target,
               mtimeMs,
+              hasPendingApproval,
             });
           }
         } catch {
@@ -2821,6 +2923,153 @@ export class TaskEmailRelayService {
 
     if (!requestedThreadId) {
       this.persistedThreadIndexLoaded = true;
+    }
+  }
+
+  private sessionHasPendingToolApproval(sessionDir: string): boolean {
+    const toolUseDir = path.join(sessionDir, 'tool-use');
+    if (!fs.existsSync(toolUseDir)) {
+      return false;
+    }
+
+    try {
+      for (const fileName of fs.readdirSync(toolUseDir)) {
+        if (!fileName.endsWith('.json')) {
+          continue;
+        }
+        const parsed = JSON.parse(fs.readFileSync(path.join(toolUseDir, fileName), 'utf8')) as
+          | Record<string, any>
+          | null;
+        if (!parsed || typeof parsed !== 'object') {
+          continue;
+        }
+        const response =
+          parsed.response && typeof parsed.response === 'object'
+            ? (parsed.response as Record<string, unknown>)
+            : null;
+        const metadata =
+          parsed.metadata && typeof parsed.metadata === 'object'
+            ? (parsed.metadata as Record<string, unknown>)
+            : null;
+        if (
+          response?.status === 'pending_approval' ||
+          metadata?.status === 'pending' ||
+          metadata?.approvalStatus === 'pending'
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+
+    return false;
+  }
+
+  private resolvePersistedSessionForInboundFallback(
+    inbound: Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>
+  ): string | null {
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    if (!userDataPath) {
+      return null;
+    }
+
+    const agentsDir = path.join(userDataPath, 'agents');
+    if (!fs.existsSync(agentsDir)) {
+      return null;
+    }
+
+    const inboundSubject = normalizeSubjectForReplyMatch(inbound.subject);
+    const inboundReferences = new Set(
+      [
+        toNonEmptyString(inbound.internetMessageId),
+        ...coerceStringArray(inbound.references),
+      ].filter((entry): entry is string => Boolean(entry))
+    );
+    let best: { sessionId: string; mtimeMs: number } | null = null;
+    let pendingCandidateCount = 0;
+    let matchedCandidateCount = 0;
+
+    for (const agentEntry of fs.readdirSync(agentsDir)) {
+      const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
+      if (!fs.existsSync(sessionsDir)) {
+        continue;
+      }
+
+      for (const sessionEntry of fs.readdirSync(sessionsDir)) {
+        const sessionDir = path.join(sessionsDir, sessionEntry);
+        if (!this.sessionHasPendingToolApproval(sessionDir)) {
+          continue;
+        }
+        pendingCandidateCount += 1;
+        const filePath = path.join(sessionDir, EMAIL_RELAY_TARGET_FILENAME);
+        if (!fs.existsSync(filePath)) {
+          continue;
+        }
+
+        try {
+          const parsed = JSON.parse(
+            fs.readFileSync(filePath, 'utf8')
+          ) as Partial<EmailSessionRelayTarget>;
+          const targetReferences = new Set(
+            [
+              toNonEmptyString(parsed.internetMessageId),
+              ...coerceStringArray(parsed.references),
+            ].filter((entry): entry is string => Boolean(entry))
+          );
+          const hasReferenceMatch =
+            inboundReferences.size > 0 &&
+            Array.from(inboundReferences).some(reference => targetReferences.has(reference));
+          const hasSubjectMatch =
+            inboundSubject.length > 0 &&
+            inboundSubject === normalizeSubjectForReplyMatch(parsed.subject);
+          if (!hasReferenceMatch && !hasSubjectMatch) {
+            continue;
+          }
+          matchedCandidateCount += 1;
+
+          const mtimeMs = fs.statSync(filePath).mtimeMs;
+          if (!best || best.mtimeMs <= mtimeMs) {
+            best = { sessionId: sessionEntry, mtimeMs };
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+
+    this.appendDebugLog('resolvePersistedSessionForInboundFallback', {
+      subject: inbound.subject,
+      normalizedSubject: inboundSubject,
+      pendingCandidateCount,
+      matchedCandidateCount,
+      selectedSessionId: best?.sessionId ?? null,
+      referencesCount: inbound.references?.length ?? 0,
+      hasInternetMessageId: Boolean(inbound.internetMessageId),
+    });
+    return best?.sessionId ?? null;
+  }
+
+  private appendDebugLog(event: string, payload: Record<string, unknown>): void {
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    const logFilePath = userDataPath
+      ? path.join(userDataPath, 'logs', 'email-relay-debug.log')
+      : path.join('/tmp', 'aglit-email-relay-debug.log');
+    try {
+      fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
+      fs.appendFileSync(
+        logFilePath,
+        `${JSON.stringify({ ts: new Date().toISOString(), event, ...payload })}\n`,
+        'utf8'
+      );
+    } catch {
+      // Debug logging must never affect email routing.
     }
   }
 

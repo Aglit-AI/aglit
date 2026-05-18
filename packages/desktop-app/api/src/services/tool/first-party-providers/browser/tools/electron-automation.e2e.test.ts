@@ -920,13 +920,6 @@ async function runElectronAutomationSmoke(
         if (message.includes('p1_browser') && message.includes('electron-automation')) score += 100;
         if (message.includes('execution requirements (strict)')) score += 400;
         if (message.includes('do not use p1_browser open_tab')) score += 300;
-        if (message.includes('do not use custom_meridian_app')) score += 200;
-        if (
-          message.includes('use custom_meridian_app for these actions') ||
-          message.includes('custom_meridian_app open')
-        ) {
-          score -= 500;
-        }
         const updatedAt = Date.parse(String(task?.updatedAt || task?.createdAt || ''));
         if (Number.isFinite(updatedAt)) score += Math.floor(updatedAt / 1000);
         return score;

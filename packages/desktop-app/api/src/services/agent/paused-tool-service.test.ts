@@ -297,6 +297,56 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it('rehydrates session pending approvals from tool-use files when approval storage is empty', async () => {
+    const tempRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'paused-tool-service-rehydrate-session-')
+    );
+    const toolExecutionId = 'approval-session-scan';
+    const sessionId = 'session-scan';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: {
+          toolName: 'p1_file',
+          arguments: { action: 'write', file_path: '/tmp/approval.txt' },
+        },
+        response: { status: 'pending_approval' },
+        metadata: {
+          id: toolExecutionId,
+          agentId: 'agent-1',
+          requestedAt: '2026-03-25T08:35:13.730Z',
+          status: 'pending',
+          presentation: {
+            resolvedToolId: 'p1_file',
+            displayName: 'File',
+            actionLabel: 'Write',
+            appIcon: null,
+            appId: null,
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({
+      ...storage,
+      userDataPath: tempRoot,
+    } as any);
+    await service.ensureStorageLoaded();
+
+    const entries = await service.rehydratePendingApprovalsForSession(sessionId);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.id).toBe(toolExecutionId);
+    expect(entries[0]?.toolName).toBe('p1_file');
+    expect(service.getPendingApproval(toolExecutionId)?.status).toBe('pending');
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
   it('rehydrates a pending approval by tool execution id without an explicit session id', async () => {
     const tempRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), 'paused-tool-service-rehydrate-global-')

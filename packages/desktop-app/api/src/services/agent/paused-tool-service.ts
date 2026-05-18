@@ -605,6 +605,22 @@ export class PausedToolService {
     }
   }
 
+  private restorePendingApproval(entry: PendingApprovalEntry): void {
+    const approvalEntry: PendingApprovalEntry = {
+      pausedType: entry.pausedType ?? 'tool',
+      ...entry,
+      status: entry.status ?? 'pending',
+    };
+    if (!this.isValidPendingApprovalEntry(approvalEntry as unknown)) {
+      return;
+    }
+    this.pendingApprovals.set(approvalEntry.id, approvalEntry);
+    void this.saveToStorage(approvalEntry);
+    if (approvalEntry.sessionId) {
+      this.syncSessionPendingApproval(approvalEntry.sessionId);
+    }
+  }
+
   registerPendingApproval(entry: PendingApprovalEntry): void {
     if (
       entry.sessionId &&
@@ -660,17 +676,36 @@ export class PausedToolService {
     try {
       const { TaskEmailRelayService } = await import('../task/task-email-relay-service');
       const emailRelayService = container.resolve(TaskEmailRelayService);
-      const result = await emailRelayService.postToolApprovalRequest(entry.sessionId, {
-        id: entry.id,
-        agentId: entry.agentId,
-        toolName: entry.toolName,
-        presentation: entry.presentation,
-        ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
-        ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-        ...(entry.previewPayload ? { previewPayload: entry.previewPayload } : {}),
-        ...(entry.preview ? { preview: entry.preview } : {}),
-      });
-      if (!result.sent && result.reason && result.reason !== 'no_target') {
+      const result = await emailRelayService.postToolApprovalRequest(
+        entry.sessionId,
+        {
+          id: entry.id,
+          agentId: entry.agentId,
+          toolName: entry.toolName,
+          presentation: entry.presentation,
+          ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
+          ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
+          ...(entry.previewPayload ? { previewPayload: entry.previewPayload } : {}),
+          ...(entry.preview ? { preview: entry.preview } : {}),
+        },
+        {
+          sessionPath: entry.sessionPath,
+        }
+      );
+      if (result.sent) {
+        console.log('📨 [PausedToolService] Emailed pending approval:', {
+          id: entry.id.slice(0, 8),
+          sessionId: entry.sessionId,
+          toolName: entry.toolName,
+        });
+      } else if (result.reason === 'no_target') {
+        console.warn('⚠️ [PausedToolService] No email relay target for pending approval:', {
+          id: entry.id.slice(0, 8),
+          sessionId: entry.sessionId,
+          sessionPath: entry.sessionPath,
+          toolName: entry.toolName,
+        });
+      } else if (result.reason) {
         console.warn('⚠️ [PausedToolService] Failed to email pending approval:', {
           id: entry.id.slice(0, 8),
           sessionId: entry.sessionId,
@@ -855,7 +890,7 @@ export class PausedToolService {
           : {}),
       };
 
-      this.registerPendingApproval(entry);
+      this.restorePendingApproval(entry);
       return entry;
     } catch {
       return null;
@@ -902,7 +937,87 @@ export class PausedToolService {
       );
     }
 
-    return this.listPendingApprovalsForSession(sessionId);
+    const restoredFromStorage = this.listPendingApprovalsForSession(sessionId);
+    if (restoredFromStorage.length > 0) {
+      return restoredFromStorage;
+    }
+
+    const restoredFromToolUse =
+      await this.rehydratePendingApprovalsFromToolUseForSession(sessionId);
+    if (restoredFromToolUse.length > 0) {
+      console.log('🔄 [PausedToolService] Rehydrated pending approvals from tool-use files', {
+        sessionId,
+        count: restoredFromToolUse.length,
+      });
+    }
+    return restoredFromToolUse;
+  }
+
+  private async rehydratePendingApprovalsFromToolUseForSession(
+    sessionId: string
+  ): Promise<PendingApprovalEntry[]> {
+    const userDataPath = this.normalizeNonEmptyString(
+      (this.storageManager as unknown as { userDataPath?: unknown }).userDataPath
+    );
+    if (!userDataPath) {
+      return [];
+    }
+    const agentsRoot = path.join(userDataPath, 'agents');
+    const restored: PendingApprovalEntry[] = [];
+    try {
+      for (const agentId of fs.readdirSync(agentsRoot)) {
+        const toolUseDir = path.join(agentsRoot, agentId, 'sessions', sessionId, 'tool-use');
+        if (!fs.existsSync(toolUseDir)) {
+          continue;
+        }
+        const fileNames = fs
+          .readdirSync(toolUseDir)
+          .filter(fileName => fileName.endsWith('.json'))
+          .sort();
+        for (const fileName of fileNames) {
+          const filePath = path.join(toolUseDir, fileName);
+          let toolExecutionId: string | null = null;
+          try {
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
+            const response =
+              parsed.response && typeof parsed.response === 'object'
+                ? (parsed.response as Record<string, unknown>)
+                : null;
+            const metadata =
+              parsed.metadata && typeof parsed.metadata === 'object'
+                ? (parsed.metadata as Record<string, unknown>)
+                : null;
+            if (
+              response?.status !== 'pending_approval' &&
+              metadata?.status !== 'pending' &&
+              metadata?.approvalStatus !== 'pending'
+            ) {
+              continue;
+            }
+            toolExecutionId =
+              this.normalizeNonEmptyString(metadata?.id) ??
+              this.normalizeNonEmptyString(fileName.replace(/^[^_]+_/, '').replace(/\.json$/, ''));
+          } catch {
+            continue;
+          }
+          if (!toolExecutionId || this.pendingApprovals.has(toolExecutionId)) {
+            continue;
+          }
+          const entry = await this.rehydratePendingApproval(toolExecutionId, { sessionId });
+          if (entry) {
+            restored.push(entry);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [PausedToolService] Failed to scan tool-use approvals for session ${sessionId}:`,
+        error
+      );
+    }
+    return this.listPendingApprovalsForSession(sessionId).length > 0
+      ? this.listPendingApprovalsForSession(sessionId)
+      : restored;
   }
 
   consumePendingApproval(

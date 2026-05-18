@@ -22,6 +22,7 @@ import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-in
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { SemanticMatchingService } from './semantic-matching-service';
+import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
   'after',
@@ -249,6 +250,10 @@ export class ToolsProviderService {
       readOnlyActions?: string[];
     }>
   > {
+    if (!areCustomToolsEnabled()) {
+      return [];
+    }
+
     if (!query || typeof query !== 'string') {
       return [];
     }
@@ -800,6 +805,9 @@ export class ToolsProviderService {
     // Merge results into cache (first adapter wins on conflicts)
     for (const tools of results) {
       for (const tool of tools) {
+        if (!areCustomToolsEnabled() && isCustomToolIdentifier(tool.name || tool.id)) {
+          continue;
+        }
         if (!newCache.has(tool.name)) {
           newCache.set(tool.name, tool);
         }

@@ -77,6 +77,11 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { WindowRecordingService } from '../core/window/window-recording-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import {
+  areCustomToolsEnabled,
+  CUSTOM_TOOLS_DISABLED_PROMPT_SECTION,
+  isCustomToolIdentifier,
+} from '../tool/custom-tools-feature-flag';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
@@ -3497,6 +3502,10 @@ export class ChatOrchestratorService {
   }): Promise<ProviderInvocationHandle> {
     const { request, cwd, baseEnv, nodeExecutable, appPath, mcpStandalonePath, agentConfig } =
       params;
+    const customToolsEnabled = areCustomToolsEnabled();
+    const effectiveAgentConfig = customToolsEnabled
+      ? agentConfig
+      : this.withCustomToolsDisabled(agentConfig);
 
     const { provider, agentId, sessionId, sessionPath, prompt } = request;
     const rawRequestedModel =
@@ -3520,7 +3529,10 @@ export class ChatOrchestratorService {
     const hostHomeDir = os.homedir();
     const terminateCallbacks: Array<(signal?: NodeJS.Signals) => Promise<void>> = [];
 
-    const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
+    const terminalProfileSummary = await this.buildTerminalProfileSummary(
+      effectiveAgentConfig,
+      sessionPath
+    );
     let effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
 
     const sessionConfig = readSessionConfig(sessionPath);
@@ -3534,39 +3546,60 @@ export class ChatOrchestratorService {
 
     let rawSystemPrompt: string | undefined;
 
-    if (!prompt && agentConfig) {
+    if (!prompt && effectiveAgentConfig) {
       let memoryText: string | null = null;
-      if (agentConfig.memoryEnabled !== false) {
+      if (effectiveAgentConfig.memoryEnabled !== false) {
         try {
-          memoryText = await readAgentMemories(agentConfig.id);
+          memoryText = await readAgentMemories(effectiveAgentConfig.id);
         } catch (error) {
           console.warn(
-            `⚠️ [ChatOrchestratorService] Failed to load memories for agent ${agentConfig.id}:`,
+            `⚠️ [ChatOrchestratorService] Failed to load memories for agent ${effectiveAgentConfig.id}:`,
             error
           );
         }
       }
 
-      rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memoryText);
+      rawSystemPrompt = buildSystemPromptWithAssets(effectiveAgentConfig, memoryText);
       // rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
 
       const containsSelfAutomation =
         rawSystemPrompt?.includes('aglit-self') ||
         rawSystemPrompt?.includes('electron-automation') ||
         false;
-      const versionLabel = agentConfig.version ? `v${agentConfig.version}` : 'v?';
+      const versionLabel = effectiveAgentConfig.version
+        ? `v${effectiveAgentConfig.version}`
+        : 'v?';
       console.log(
-        `📋 [ChatOrchestratorService] Built system prompt for agent ${agentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
+        `📋 [ChatOrchestratorService] Built system prompt for agent ${effectiveAgentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
       );
     }
 
     rawSystemPrompt = appendSessionContext(rawSystemPrompt, sessionContext);
+    if (!customToolsEnabled) {
+      if (typeof prompt === 'string' && prompt.length > 0) {
+        const basePrompt =
+          typeof effectivePrompt === 'string' && effectivePrompt.length > 0
+            ? effectivePrompt
+            : prompt;
+        effectivePrompt = this.appendPromptSection(
+          basePrompt,
+          CUSTOM_TOOLS_DISABLED_PROMPT_SECTION
+        );
+      } else {
+        rawSystemPrompt = this.appendPromptSection(
+          rawSystemPrompt,
+          CUSTOM_TOOLS_DISABLED_PROMPT_SECTION
+        );
+      }
+    }
 
-    const allowedToolIds = Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : undefined;
+    const allowedToolIds = Array.isArray(effectiveAgentConfig?.toolIds)
+      ? effectiveAgentConfig.toolIds
+      : undefined;
     const providerGuardrail =
       typeof adapter.getProviderToolGuardrail === 'function'
         ? adapter.getProviderToolGuardrail({
-            agentConfig,
+            agentConfig: effectiveAgentConfig,
             allowedToolIds,
             disableTools: request.disableTools ?? false,
           })
@@ -3599,10 +3632,11 @@ export class ChatOrchestratorService {
 
     const codexFileWriteEnabled =
       provider === 'codex' &&
-      this.hasWritableP1FileAccess(agentConfig, request.disableTools === true);
+      this.hasWritableP1FileAccess(effectiveAgentConfig, request.disableTools === true);
     const codexComputerUseEnabled =
       provider === 'codex' &&
-      this.hasToolAccess(agentConfig, 'p1_desktop', request.disableTools === true);
+      process.env.AGLIT_ENABLE_CODEX_CUA === '1' &&
+      this.hasToolAccess(effectiveAgentConfig, 'p1_desktop', request.disableTools === true);
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
@@ -3847,13 +3881,14 @@ export class ChatOrchestratorService {
     }
     // Pass agent config to MCP server to skip ~1 second SDK fetch
     // Use file-based approach to avoid Windows ENAMETOOLONG error with large env vars
-    if (agentConfig) {
+    if (effectiveAgentConfig) {
       try {
         const minimalConfig = {
-          id: agentConfig.id,
-          displayName: agentConfig.name,
-          toolIds: agentConfig.toolIds,
-          toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext,
+          id: effectiveAgentConfig.id,
+          displayName: effectiveAgentConfig.name,
+          toolIds: effectiveAgentConfig.toolIds,
+          toolIdToAgentSpecificToolContext:
+            effectiveAgentConfig.toolIdToAgentSpecificToolContext,
         };
         const configJson = JSON.stringify(minimalConfig);
 
@@ -4431,6 +4466,8 @@ export class ChatOrchestratorService {
     copyIfExists('installation_id');
     copyIfExists('models_cache.json');
     copyIfExists('state_5.sqlite');
+    copyIfExists('state_5.sqlite-shm');
+    copyIfExists('state_5.sqlite-wal');
 
     return {
       homeDir: root,
@@ -4512,6 +4549,19 @@ export class ChatOrchestratorService {
 
     const toolIdSet = new Set(agentConfig.toolIds.map(configToolId => String(configToolId)));
     return toolIdSet.has(toolId);
+  }
+
+  private withCustomToolsDisabled(
+    agentConfig: AgentConfig | null | undefined
+  ): AgentConfig | null | undefined {
+    if (!agentConfig || !Array.isArray(agentConfig.toolIds)) {
+      return agentConfig;
+    }
+
+    return {
+      ...agentConfig,
+      toolIds: agentConfig.toolIds.filter(toolId => !isCustomToolIdentifier(String(toolId))),
+    };
   }
 
   private computeProviderArgs(

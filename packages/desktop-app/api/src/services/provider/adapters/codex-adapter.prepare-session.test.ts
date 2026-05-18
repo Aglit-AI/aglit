@@ -410,11 +410,95 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: {
         AGLIT_CODEX_COMPUTER_USE_ENABLED: '1',
+        CODEX_HOME_DIR: '/tmp/codex-session/.codex-home/.codex',
       },
     });
 
     expect(config).toContain('computer_use = true');
     expect(config).toContain('AGLIT_CODEX_COMPUTER_USE_ENABLED = "1"');
+    expect(config).toContain('[marketplaces.openai-bundled]');
+    expect(config).toContain(
+      'source = "/tmp/codex-session/.codex-home/.codex/.tmp/bundled-marketplaces/openai-bundled"'
+    );
+    expect(config).toContain('[plugins."computer-use@openai-bundled"]');
+    expect(config).toContain('enabled = true');
+  });
+
+  it('seeds bundled Codex Computer Use plugin when CUA is enabled', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+    const pluginSourceDir = path.join(
+      appCodexDir,
+      'plugins',
+      'cache',
+      'openai-bundled',
+      'computer-use',
+      '1.0.793'
+    );
+    const marketplaceSourceDir = path.join(
+      appCodexDir,
+      '.tmp',
+      'bundled-marketplaces',
+      'openai-bundled',
+      'plugins',
+      'computer-use'
+    );
+
+    fs.mkdirSync(pluginSourceDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(marketplaceSourceDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(pluginSourceDir, '.mcp.json'), '{"mcpServers":{}}', 'utf8');
+    fs.writeFileSync(path.join(marketplaceSourceDir, '.mcp.json'), '{"mcpServers":{}}', 'utf8');
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+      env: {
+        AGLIT_CODEX_COMPUTER_USE_ENABLED: '1',
+      },
+    });
+
+    const workingDirectoryPluginPath = path.join(
+      workingDirectory,
+      '.codex-home',
+      '.codex',
+      'plugins',
+      'cache',
+      'openai-bundled',
+      'computer-use',
+      '1.0.793',
+      '.mcp.json'
+    );
+    const sessionPathPluginPath = path.join(
+      sessionPath,
+      '.codex-home',
+      '.codex',
+      'plugins',
+      'cache',
+      'openai-bundled',
+      'computer-use',
+      '1.0.793',
+      '.mcp.json'
+    );
+    const sessionMarketplacePath = path.join(
+      sessionPath,
+      '.codex-home',
+      '.codex',
+      '.tmp',
+      'bundled-marketplaces',
+      'openai-bundled',
+      'plugins',
+      'computer-use',
+      '.mcp.json'
+    );
+    expect(fs.existsSync(workingDirectoryPluginPath)).toBe(true);
+    expect(fs.existsSync(sessionPathPluginPath)).toBe(true);
+    expect(fs.existsSync(sessionMarketplacePath)).toBe(true);
   });
 
   it('emits exactly one deterministic Aglit MCP server in generated config', () => {

@@ -330,73 +330,6 @@ const splitToolPreviewPayloadMeta = (
   };
 };
 
-const CUSTOM_MERIDIAN_TOOL_ID = 'custom_meridian_app';
-const MERIDIAN_DESKTOP_APP_IDS = ['com.meridian.desktop', 'com.meridian.desktop.staging'] as const;
-
-const normalizeCustomToolPreviewArgs = (
-  resolvedToolId: string,
-  args: Record<string, unknown>
-): Record<string, unknown> => {
-  if (!normalizeToolIdentifier(resolvedToolId).startsWith('custom_')) {
-    return args;
-  }
-  const payload = isRecord(args.payload) ? args.payload : null;
-  if (!payload) {
-    return args;
-  }
-  return {
-    ...args,
-    ...payload,
-  };
-};
-
-const previewPayloadHasRenderableAsset = (
-  previewPayload: Record<string, unknown> | null
-): boolean => {
-  if (!previewPayload) {
-    return false;
-  }
-  if (isRecord(previewPayload.asset)) {
-    return true;
-  }
-  if (Array.isArray(previewPayload.attachments) && previewPayload.attachments.some(isRecord)) {
-    return true;
-  }
-  if (
-    Array.isArray(previewPayload.fields) &&
-    previewPayload.fields.some(entry => isRecord(entry) && entry.type === 'asset')
-  ) {
-    return true;
-  }
-  return false;
-};
-
-const unwrapToolResultRecord = (
-  result: CallToolResult | null | undefined
-): Record<string, unknown> => {
-  if (!result || typeof result !== 'object') {
-    return {};
-  }
-  const merged: Record<string, unknown> = { ...(result as unknown as Record<string, unknown>) };
-  const meta = isRecord(result._meta) ? result._meta : null;
-  if (meta) {
-    for (const [key, value] of Object.entries(meta)) {
-      if (merged[key] === undefined) {
-        merged[key] = value;
-      }
-    }
-    const metaResult = isRecord(meta.result) ? meta.result : null;
-    if (metaResult) {
-      for (const [key, value] of Object.entries(metaResult)) {
-        if (merged[key] === undefined) {
-          merged[key] = value;
-        }
-      }
-    }
-  }
-  return merged;
-};
-
 const getCaseInsensitiveRecordValue = (
   record: Record<string, unknown>,
   key: string
@@ -1568,14 +1501,6 @@ export class AgentManagementService {
     toolId?: string,
     toolArgs?: Record<string, any> | null
   ): boolean {
-    if (toolId === 'custom_meridian_app') {
-      const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
-      // Meridian workbook/test actions need their final result before the agent continues.
-      if (action === 'ask_meridian') {
-        return true;
-      }
-    }
-
     if (toolId !== 'p1_system') {
       return false;
     }
@@ -7814,132 +7739,7 @@ try {
     args: Record<string, any>;
     previewPayload: Record<string, unknown> | null;
   }): Promise<Record<string, unknown> | null> {
-    const { agentId, sessionId, resolvedToolId, args, previewPayload } = params;
-    const normalizedToolId = normalizeToolIdentifier(resolvedToolId);
-    if (normalizedToolId !== CUSTOM_MERIDIAN_TOOL_ID || !sessionId) {
-      return previewPayload;
-    }
-    if (previewPayloadHasRenderableAsset(previewPayload)) {
-      return previewPayload;
-    }
-
-    const previewArgs = normalizeCustomToolPreviewArgs(resolvedToolId, args);
-    const action = normalizeOptionalString(previewArgs.action)?.toLowerCase();
-    const windowId = normalizeOptionalString(previewArgs.windowId);
-    if (action !== 'view' || !windowId) {
-      return previewPayload;
-    }
-
-    const captureContext: AgentToolContext = { isReadOnly: true };
-    const toolsProvider = this.requireToolsProviderService();
-    const previewExecutionContext = {
-      id: crypto.randomUUID(),
-      agentId,
-      sessionId,
-      toolContext: captureContext,
-      displayName: 'Meridian',
-    };
-
-    try {
-      const attachResult = unwrapToolResultRecord(
-        await toolsProvider.executeTool(
-          'p1_browser',
-          {
-            action: 'attach_debugger',
-            windowId,
-            openInBackground: true,
-            background: true,
-            active: false,
-            allowElectronRelaunchRecovery: true,
-          },
-          {
-            ...previewExecutionContext,
-            toolId: 'p1_browser',
-          }
-        )
-      );
-      const attachedWindowId = normalizeOptionalString(attachResult.windowId) ?? windowId;
-      const browserSessionId = normalizeOptionalString(attachResult.sessionId);
-      const browserViewResult = unwrapToolResultRecord(
-        await toolsProvider.executeTool(
-          'p1_browser',
-          {
-            action: 'view',
-            windowId: attachedWindowId,
-            ...(browserSessionId
-              ? { sessionId: browserSessionId, runtime: 'electron-automation' }
-              : {}),
-          },
-          {
-            ...previewExecutionContext,
-            toolId: 'p1_browser',
-          }
-        )
-      );
-      const browserAssetUrl =
-        normalizeOptionalString(browserViewResult.sessionAssetUri) ??
-        normalizeOptionalString(browserViewResult.screenshotSessionAssetUri) ??
-        normalizeOptionalString(browserViewResult.screenshotUri);
-      if (browserAssetUrl) {
-        return {
-          ...(previewPayload ?? {}),
-          asset: {
-            kind: 'image',
-            url: browserAssetUrl,
-            label: 'Meridian window preview',
-          },
-        };
-      }
-    } catch {
-      // Fall back to the desktop window view below.
-    }
-
-    for (const appId of MERIDIAN_DESKTOP_APP_IDS) {
-      try {
-        const desktopViewResult = unwrapToolResultRecord(
-          await toolsProvider.executeTool(
-            'p1_desktop',
-            {
-              action: 'view',
-              appId,
-              windowId,
-              live_stream: false,
-              include_ocr: false,
-            },
-            {
-              ...previewExecutionContext,
-              toolId: 'p1_desktop',
-            }
-          )
-        );
-        const firstWindow =
-          Array.isArray(desktopViewResult.windows) && isRecord(desktopViewResult.windows[0])
-            ? (desktopViewResult.windows[0] as Record<string, unknown>)
-            : null;
-        const desktopAssetUrl =
-          normalizeOptionalString(firstWindow?.screenshotUri) ??
-          normalizeOptionalString(firstWindow?.screenshotSessionAssetUri) ??
-          normalizeOptionalString(desktopViewResult.screenshotUri) ??
-          normalizeOptionalString(desktopViewResult.screenshotSessionAssetUri);
-        const resolvedWindowId =
-          normalizeOptionalString(firstWindow?.windowId) ??
-          normalizeOptionalString(desktopViewResult.windowId);
-        if (desktopAssetUrl && (!resolvedWindowId || resolvedWindowId === windowId)) {
-          return {
-            ...(previewPayload ?? {}),
-            asset: {
-              kind: 'image',
-              url: desktopAssetUrl,
-              label: 'Meridian window preview',
-            },
-          };
-        }
-      } catch {
-        // Try the next Meridian app id.
-      }
-    }
-
-    return previewPayload;
+    return params.previewPayload;
   }
 
   private isExecuteToolsWrapperAction(params: {
@@ -9460,6 +9260,87 @@ try {
       };
 
       await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
+      const responseRecord =
+        resultForStorage && typeof resultForStorage === 'object'
+          ? (resultForStorage as Record<string, unknown>)
+          : null;
+      const responseMeta =
+        responseRecord?._meta && typeof responseRecord._meta === 'object'
+          ? (responseRecord._meta as Record<string, unknown>)
+          : null;
+      const responseMetaResult =
+        responseMeta?.result && typeof responseMeta.result === 'object'
+          ? (responseMeta.result as Record<string, unknown>)
+          : null;
+      const persistedResponse =
+        toolFileData.response && typeof toolFileData.response === 'object'
+          ? (toolFileData.response as Record<string, unknown>)
+          : null;
+      const pendingApprovalPersisted =
+        persistedResponse?.status === 'pending_approval' ||
+        responseMetaResult?.status === 'pending_approval' ||
+        responseMeta?.approvalStatus === 'pending';
+      if (pendingApprovalPersisted) {
+        const metadataRecord = mergedMetadata as Record<string, unknown>;
+        const presentationRecord =
+          metadataRecord.presentation && typeof metadataRecord.presentation === 'object'
+            ? (metadataRecord.presentation as Record<string, unknown>)
+            : metadataRecord;
+        const pendingEntry: PendingApprovalEntry = {
+          id:
+            typeof metadataRecord.id === 'string' && metadataRecord.id.trim().length > 0
+              ? metadataRecord.id.trim()
+              : toolUseId,
+          agentId:
+            typeof metadataRecord.agentId === 'string' && metadataRecord.agentId.trim().length > 0
+              ? metadataRecord.agentId.trim()
+              : agentId,
+          toolName,
+          presentation: createToolPresentation({
+            toolName,
+            resolvedToolId:
+              typeof presentationRecord.resolvedToolId === 'string'
+                ? presentationRecord.resolvedToolId
+                : toolName,
+            displayName:
+              typeof presentationRecord.displayName === 'string'
+                ? presentationRecord.displayName
+                : toolName,
+            actionLabel:
+              typeof presentationRecord.actionLabel === 'string'
+                ? presentationRecord.actionLabel
+                : null,
+            appIcon:
+              typeof presentationRecord.appIcon === 'string' ? presentationRecord.appIcon : null,
+            appId: typeof presentationRecord.appId === 'string' ? presentationRecord.appId : null,
+          }),
+          arguments: args && typeof args === 'object' ? args : {},
+          sessionId:
+            typeof metadataRecord.sessionId === 'string' && metadataRecord.sessionId.trim().length > 0
+              ? metadataRecord.sessionId.trim()
+              : path.basename(sessionPath),
+          sessionPath,
+          requestedAt:
+            typeof metadataRecord.requestedAt === 'string' &&
+            metadataRecord.requestedAt.trim().length > 0
+              ? metadataRecord.requestedAt
+              : timestampIso,
+          status: 'pending',
+          ...(typeof metadataRecord.message === 'string'
+            ? { message: metadataRecord.message }
+            : {}),
+          ...(typeof metadataRecord.approvalRequest === 'string'
+            ? { approvalRequest: metadataRecord.approvalRequest }
+            : {}),
+          ...(typeof metadataRecord.riskScore === 'number'
+            ? { riskScore: metadataRecord.riskScore }
+            : {}),
+          ...(metadataRecord.previewPayload && typeof metadataRecord.previewPayload === 'object'
+            ? { previewPayload: metadataRecord.previewPayload as Record<string, unknown> }
+            : {}),
+        };
+        void this.notifyEmailRelayPendingApproval(pendingEntry);
+      }
       verboseLog(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
@@ -9569,6 +9450,7 @@ try {
       // Must be sync since toolExecutionFileMap.set needs the file to exist
       await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
       this.toolExecutionFileMap.set(pendingEntry.id, toolFilePath);
+      await this.notifyEmailRelayPendingApproval(pendingEntry);
       verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );
@@ -9576,6 +9458,71 @@ try {
       // Approval UI state is emitted through tool_* events only.
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
+    }
+  }
+
+  private async notifyEmailRelayPendingApproval(pendingEntry: PendingApprovalEntry): Promise<void> {
+    if (
+      pendingEntry.pausedType === 'manual' ||
+      pendingEntry.status !== 'pending' ||
+      !pendingEntry.sessionId
+    ) {
+      return;
+    }
+
+    try {
+      const { TaskEmailRelayService } = await import('../task/task-email-relay-service');
+      const emailRelayService = container.resolve(TaskEmailRelayService);
+      const result = await emailRelayService.postToolApprovalRequest(
+        pendingEntry.sessionId,
+        {
+          id: pendingEntry.id,
+          agentId: pendingEntry.agentId,
+          toolName: pendingEntry.toolName,
+          presentation: pendingEntry.presentation,
+          ...(pendingEntry.approvalRequest
+            ? { approvalRequest: pendingEntry.approvalRequest }
+            : {}),
+          ...(typeof pendingEntry.riskScore === 'number'
+            ? { riskScore: pendingEntry.riskScore }
+            : {}),
+          ...(pendingEntry.previewPayload
+            ? { previewPayload: pendingEntry.previewPayload }
+            : {}),
+          ...(pendingEntry.preview ? { preview: pendingEntry.preview } : {}),
+        },
+        {
+          sessionPath: pendingEntry.sessionPath,
+        }
+      );
+      if (result.sent) {
+        console.log('📨 [AgentManagementService] Emailed pending approval:', {
+          id: pendingEntry.id.slice(0, 8),
+          sessionId: pendingEntry.sessionId,
+          toolName: pendingEntry.toolName,
+        });
+      } else if (result.reason === 'no_target') {
+        console.warn('⚠️ [AgentManagementService] No email relay target for pending approval:', {
+          id: pendingEntry.id.slice(0, 8),
+          sessionId: pendingEntry.sessionId,
+          sessionPath: pendingEntry.sessionPath,
+          toolName: pendingEntry.toolName,
+        });
+      } else if (result.reason && result.reason !== 'duplicate') {
+        console.warn('⚠️ [AgentManagementService] Failed to email pending approval:', {
+          id: pendingEntry.id.slice(0, 8),
+          sessionId: pendingEntry.sessionId,
+          reason: result.reason,
+          statusCode: result.statusCode,
+          error: result.error,
+        });
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to notify email relay for pending approval:', {
+        id: pendingEntry.id.slice(0, 8),
+        sessionId: pendingEntry.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -10820,6 +10767,7 @@ try {
     message: string;
     language?: string;
     unknownIntentBehavior?: 'reject' | 'ignore';
+    skipBiometricApproval?: boolean;
   }): Promise<{
     handled: boolean;
     success: boolean;
@@ -10844,7 +10792,10 @@ try {
       return { handled: false, success: false };
     }
 
-    const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
+    let pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length === 0) {
+      pendingApprovals = await toolApprovalService.rehydratePendingApprovalsForSession(sessionId);
+    }
     if (pendingApprovals.length === 0) {
       return { handled: false, success: false };
     }
@@ -10921,36 +10872,38 @@ try {
     }
 
     if (shouldApprove) {
-      const biometricSettingsService =
-        this.systemSettingsService ??
-        (() => {
-          try {
-            return container.resolve('SystemSettingsService') as SystemSettingsServiceLike;
-          } catch {
-            return undefined;
-          }
-        })();
-      const approvalLabel =
-        (typeof latest.presentation.displayName === 'string' &&
-        latest.presentation.displayName.trim().length > 0
-          ? latest.presentation.displayName.trim()
-          : fallbackToolName) || 'tool execution';
-      const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
-      const authResult = await requireBiometricToolApproval({
-        cacheKey: approvalSessionKey,
-        reason: `Approve ${approvalLabel}`,
-        systemSettingsService: biometricSettingsService,
-        cacheTtlMs: 0,
-      });
-      if (!authResult.success) {
-        return {
-          handled: true,
-          success: false,
-          action: 'approve',
-          toolExecutionId: latest.id,
-          intentSource: intentClassification.source,
-          error: authResult.error ?? 'Touch ID is required to approve tools.',
-        };
+      if (options.skipBiometricApproval !== true) {
+        const biometricSettingsService =
+          this.systemSettingsService ??
+          (() => {
+            try {
+              return container.resolve('SystemSettingsService') as SystemSettingsServiceLike;
+            } catch {
+              return undefined;
+            }
+          })();
+        const approvalLabel =
+          (typeof latest.presentation.displayName === 'string' &&
+          latest.presentation.displayName.trim().length > 0
+            ? latest.presentation.displayName.trim()
+            : fallbackToolName) || 'tool execution';
+        const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
+        const authResult = await requireBiometricToolApproval({
+          cacheKey: approvalSessionKey,
+          reason: `Approve ${approvalLabel}`,
+          systemSettingsService: biometricSettingsService,
+          cacheTtlMs: 0,
+        });
+        if (!authResult.success) {
+          return {
+            handled: true,
+            success: false,
+            action: 'approve',
+            toolExecutionId: latest.id,
+            intentSource: intentClassification.source,
+            error: authResult.error ?? 'Touch ID is required to approve tools.',
+          };
+        }
       }
 
       try {

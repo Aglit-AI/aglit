@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
 import path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
@@ -103,7 +104,7 @@ type TaskExecutionMetadata = {
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
-  autoApproveTools: true,
+  autoApproveTools: false,
 };
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const MS_PER_MINUTE = 60_000;
@@ -120,6 +121,43 @@ class TaskCancelledError extends Error {
 function parseInteger(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function appendEmailApprovalDebugLog(event: string, payload: Record<string, unknown>): void {
+  try {
+    let logFilePath: string;
+    try {
+      logFilePath = path.join(PathManager.getUserDataPath(), 'logs', 'email-approval-debug.log');
+    } catch {
+      logFilePath = path.join('/tmp', 'aglit-email-approval-debug.log');
+    }
+    const logDir = path.dirname(logFilePath);
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(
+      logFilePath,
+      `${JSON.stringify({ ts: new Date().toISOString(), event, ...payload })}\n`,
+      'utf8'
+    );
+  } catch {
+    // Debug logging must never affect task execution.
+  }
+}
+
+function extractEmailApprovalReplyText(message: string): string {
+  const normalized = message.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const quoteMarkers = [
+    /^\s*On .+ wrote:\s*$/im,
+    /^\s*-{2,}\s*Original Message\s*-{2,}\s*$/im,
+    /^\s*From:\s.+$/im,
+  ];
+  let end = normalized.length;
+  for (const marker of quoteMarkers) {
+    const match = normalized.match(marker);
+    if (match?.index !== undefined && match.index > 0) {
+      end = Math.min(end, match.index);
+    }
+  }
+  return normalized.slice(0, end).trim() || normalized;
 }
 
 function getTimezoneOffset(date: Date, timeZone: string): number {
@@ -883,7 +921,8 @@ export class TaskSchedulerService {
     source: 'email_webhook' | 'email_trigger'
   ): Promise<boolean> {
     const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    const message = typeof inbound.text === 'string' ? inbound.text.trim() : '';
+    const rawMessage = typeof inbound.text === 'string' ? inbound.text.trim() : '';
+    const message = extractEmailApprovalReplyText(rawMessage);
     if (!trimmedSessionId || !message) {
       return false;
     }
@@ -893,6 +932,7 @@ export class TaskSchedulerService {
         sessionId: string;
         message: string;
         unknownIntentBehavior?: 'reject' | 'ignore';
+        skipBiometricApproval?: boolean;
       }): Promise<{
         handled: boolean;
         success: boolean;
@@ -911,15 +951,39 @@ export class TaskSchedulerService {
     }
 
     try {
+      appendEmailApprovalDebugLog('resolveEmailApprovalReply.attempt', {
+        source,
+        sessionId: trimmedSessionId,
+        messageId: inbound.messageId,
+        subject: inbound.subject,
+        rawLength: rawMessage.length,
+        approvalMessagePreview: message.slice(0, 160),
+      });
       const resolution = await agentManagementService.resolvePendingApprovalFromUserMessage({
         sessionId: trimmedSessionId,
         message,
         unknownIntentBehavior: 'reject',
+        skipBiometricApproval: true,
       });
       if (!resolution.handled) {
+        appendEmailApprovalDebugLog('resolveEmailApprovalReply.unhandled', {
+          source,
+          sessionId: trimmedSessionId,
+          messageId: inbound.messageId,
+        });
         return false;
       }
       this.emailRelayService.bindInboundToSession(inbound, trimmedSessionId);
+      appendEmailApprovalDebugLog('resolveEmailApprovalReply.resolved', {
+        source,
+        sessionId: trimmedSessionId,
+        messageId: inbound.messageId,
+        action: resolution.action,
+        success: resolution.success,
+        intentSource: resolution.intentSource,
+        toolExecutionId: resolution.toolExecutionId,
+        error: resolution.error,
+      });
       console.log(`📨 [TaskScheduler] Resolved inbound email approval reply`, {
         source,
         sessionId: trimmedSessionId,
@@ -933,6 +997,12 @@ export class TaskSchedulerService {
       resumePausedSession(trimmedSessionId);
       return true;
     } catch (error) {
+      appendEmailApprovalDebugLog('resolveEmailApprovalReply.error', {
+        source,
+        sessionId: trimmedSessionId,
+        messageId: inbound.messageId,
+        error: error instanceof Error ? error.message : String(error),
+      });
       console.warn(`⚠️ [TaskScheduler] Failed to resolve inbound email approval reply`, {
         source,
         sessionId: trimmedSessionId,

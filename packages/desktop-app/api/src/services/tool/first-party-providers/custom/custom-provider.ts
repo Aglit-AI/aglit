@@ -11,10 +11,14 @@ import { FirstPartyToolProvider } from '../../first-party-tools-provider-service
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import { ToolMetricsService } from '../../tool-metrics-service';
 import {
-    ProviderTool,
-    ToolExecutionContext,
-    deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
 } from '../../tool-provider-types';
+import {
+  areCustomToolsEnabled,
+  CUSTOM_TOOLS_DISABLED_MESSAGE,
+} from '../../custom-tools-feature-flag';
 import { CUSTOM_TOOL_ID, CustomTool } from './custom-tool';
 
 /**
@@ -46,6 +50,10 @@ export class CustomProvider implements FirstPartyToolProvider {
    * Get all registered tools
    */
   getTools(): ProviderTool[] {
+    if (!areCustomToolsEnabled()) {
+      return [];
+    }
+
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
       const spec = getToolSchema(tool.id);
@@ -82,6 +90,21 @@ export class CustomProvider implements FirstPartyToolProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (!areCustomToolsEnabled()) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: CUSTOM_TOOLS_DISABLED_MESSAGE,
+          },
+        ],
+        isError: true,
+        _meta: {
+          code: 'CUSTOM_TOOLS_DISABLED',
+        },
+      };
+    }
+
     const tool = this.tools.get(toolName);
     if (!tool) {
       return {

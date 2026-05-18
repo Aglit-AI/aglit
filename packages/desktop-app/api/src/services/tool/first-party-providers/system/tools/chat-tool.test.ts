@@ -771,7 +771,7 @@ describe('ChatTool', () => {
     it('should constrain the session tool snapshot when tool_ids are provided', async () => {
       mockAgentService.getAgent.mockResolvedValue({
         ...mockAgentConfig,
-        toolIds: ['p1_browser', 'p1_desktop', 'custom_meridian_app', 'custom_web_google_sheets'],
+        toolIds: ['p1_browser', 'p1_desktop', 'custom_web_google_sheets'],
       });
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
@@ -794,7 +794,7 @@ describe('ChatTool', () => {
           message: 'Run the Meridian regression task',
           create_session_id: 'meridian-task-session',
           agent_id: 'test-agent',
-          tool_ids: ['custom_meridian_app', 'custom_web_google_sheets'],
+          tool_ids: ['p1_desktop', 'custom_web_google_sheets'],
           await_response: false,
         } as any,
         { agentId: 'root-agent', sessionId: 'context-seeded-session' }
@@ -805,7 +805,7 @@ describe('ChatTool', () => {
         expect.objectContaining({
           agentId: 'test-agent',
           sessionId: 'meridian-task-session',
-          tools: ['custom_meridian_app', 'custom_web_google_sheets'],
+          tools: ['p1_desktop', 'custom_web_google_sheets'],
         })
       );
       expect(scheduleSpy).toHaveBeenCalledWith(
@@ -813,7 +813,7 @@ describe('ChatTool', () => {
           agentId: 'test-agent',
           sessionId: 'meridian-task-session',
           agentConfig: expect.objectContaining({
-            toolIds: ['custom_meridian_app', 'custom_web_google_sheets'],
+            toolIds: ['p1_desktop', 'custom_web_google_sheets'],
           }),
         })
       );

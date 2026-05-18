@@ -107,6 +107,7 @@ const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization'
 const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
 const DEFAULT_REMOTE_AGENT_ID =
   (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
+const DEFAULT_REMOTE_WORKSPACE_ID = 'default';
 const DEFAULT_DEMO_DOMAIN_ROOT =
   process.env.NODE_ENV === 'production' ? 'demo.aglit.ai' : 'localhost';
 const DEMO_DOMAIN_ROOT =
@@ -598,6 +599,9 @@ async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<st
   const trimmedWorkspaceId = workspaceId.trim();
   if (!trimmedWorkspaceId) {
     return null;
+  }
+  if (trimmedWorkspaceId.toLowerCase() === DEFAULT_REMOTE_WORKSPACE_ID) {
+    return DEFAULT_REMOTE_AGENT_ID;
   }
 
   try {
