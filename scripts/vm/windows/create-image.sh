@@ -55,7 +55,7 @@ fi
 echo "Converting ${VHDX_SOURCE##*/} to QCOW2..."
 qemu-img convert -p -O qcow2 "${VHDX_SOURCE}" "${TMP_QCOW}"
 
-TARGET_DISK_SIZE="${TARGET_DISK_SIZE:-80G}"
+TARGET_DISK_SIZE="${TARGET_DISK_SIZE:-200G}"
 echo "Resizing QCOW2 disk to ${TARGET_DISK_SIZE}..."
 qemu-img resize "${TMP_QCOW}" "${TARGET_DISK_SIZE}" >/dev/null
 

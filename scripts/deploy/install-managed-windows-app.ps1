@@ -9,7 +9,7 @@ param(
   [string]$ManagedDeviceName = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [switch]$UnpackedRuntimeOnly,
-  [int]$LaunchWaitSeconds = 8
+  [int]$LaunchWaitSeconds = 90
 )
 
 $ErrorActionPreference = 'Stop'
@@ -358,6 +358,25 @@ $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credC
 $cred = $guestAccess.Credential
 $resolvedGuestUser = [string]$guestAccess.User
 
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  powercfg /change standby-timeout-ac 0 | Out-Null
+  powercfg /change standby-timeout-dc 0 | Out-Null
+  powercfg /change hibernate-timeout-ac 0 | Out-Null
+  powercfg /change hibernate-timeout-dc 0 | Out-Null
+  powercfg /change monitor-timeout-ac 0 | Out-Null
+  powercfg /change monitor-timeout-dc 0 | Out-Null
+  powercfg /hibernate off | Out-Null
+  try {
+    $partition = Get-Partition -DriveLetter C -ErrorAction Stop
+    $supportedSize = Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop
+    if ($supportedSize.SizeMax -gt $partition.Size) {
+      Resize-Partition -DriveLetter C -Size $supportedSize.SizeMax -ErrorAction Stop
+    }
+  } catch {
+    Write-Warning "Unable to expand managed Windows guest C: partition: $($_.Exception.Message)"
+  }
+} -MaxAttempts 3 | Out-Null
+
 $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $usersRoot = 'C:\Users'
   $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestUser
@@ -664,7 +683,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       }
     }
 
-    foreach ($childName in @('node_modules', 'node.exe', 'node')) {
+    foreach ($childName in @('node_modules', 'node.exe')) {
       $preservedChild = Join-Path $PreservedRuntime $childName
       $targetChild = Join-Path $targetRuntime $childName
       if (-not (Test-Path -LiteralPath $preservedChild)) {
@@ -678,6 +697,66 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     }
 
     Remove-Item -LiteralPath $PreservedRuntime -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  function Preserve-ExistingUnpackedRootNodeModules {
+    $existingUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
+    $existingNodeModules = Join-Path $existingUnpackedRoot 'node_modules'
+    if (-not (Test-Path -LiteralPath $existingNodeModules)) {
+      return $null
+    }
+
+    $preserveRoot = Join-Path $runtimeProfileRoot ("AppData\Local\Aglit AI\ManagedStaging\preserved-root-node-modules-{0}" -f [guid]::NewGuid().ToString('N'))
+    $preserveParent = Split-Path -Parent $preserveRoot
+    if (-not (Test-Path -LiteralPath $preserveParent)) {
+      New-Item -ItemType Directory -Path $preserveParent -Force | Out-Null
+    }
+    Move-Item -LiteralPath $existingNodeModules -Destination $preserveRoot -Force
+    return $preserveRoot
+  }
+
+  function Restore-PreservedUnpackedRootNodeModules {
+    param(
+      [string]$PreservedNodeModules
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PreservedNodeModules) -or -not (Test-Path -LiteralPath $PreservedNodeModules)) {
+      return
+    }
+
+    $existingUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
+    $targetNodeModules = Join-Path $existingUnpackedRoot 'node_modules'
+    if (-not (Test-Path -LiteralPath $targetNodeModules)) {
+      $targetParent = Split-Path -Parent $targetNodeModules
+      if (-not (Test-Path -LiteralPath $targetParent)) {
+        New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $PreservedNodeModules -Destination $targetNodeModules -Force
+      return
+    }
+
+    foreach ($entry in Get-ChildItem -LiteralPath $PreservedNodeModules -Force -ErrorAction SilentlyContinue) {
+      if ($entry.PSIsContainer -and $entry.Name.StartsWith('@')) {
+        $targetScope = Join-Path $targetNodeModules $entry.Name
+        if (-not (Test-Path -LiteralPath $targetScope)) {
+          New-Item -ItemType Directory -Path $targetScope -Force | Out-Null
+        }
+        foreach ($scopedEntry in Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction SilentlyContinue) {
+          $targetScopedEntry = Join-Path $targetScope $scopedEntry.Name
+          if (-not (Test-Path -LiteralPath $targetScopedEntry)) {
+            Move-Item -LiteralPath $scopedEntry.FullName -Destination $targetScopedEntry -Force
+          }
+        }
+        continue
+      }
+
+      $targetEntry = Join-Path $targetNodeModules $entry.Name
+      if (-not (Test-Path -LiteralPath $targetEntry)) {
+        Move-Item -LiteralPath $entry.FullName -Destination $targetEntry -Force
+      }
+    }
+
+    Remove-Item -LiteralPath $PreservedNodeModules -Recurse -Force -ErrorAction SilentlyContinue
   }
 
   function Install-ManagedDistElectronPayload {
@@ -792,6 +871,37 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       Remove-ManagedPayloadTarget -Path $targetEntry
       Move-Item -LiteralPath $entry.FullName -Destination $targetEntry -Force
     }
+  }
+
+  function Install-ManagedWorkspaceResourcesPayload {
+    param(
+      [string]$PayloadRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PayloadRoot) -or -not (Test-Path -LiteralPath $PayloadRoot)) {
+      return
+    }
+
+    $incomingWorkspaces = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'workspaces'),
+      (Join-Path $PayloadRoot 'resources\workspaces')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingWorkspaces = $candidate
+        break
+      }
+    }
+    if ([string]::IsNullOrWhiteSpace($incomingWorkspaces)) {
+      return
+    }
+
+    $targetWorkspaces = Join-Path $appResourcesDir 'workspaces'
+    Remove-DirectoryRobust -Path $targetWorkspaces
+    if (-not (Test-Path -LiteralPath $appResourcesDir)) {
+      New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
+    }
+    Move-Item -LiteralPath $incomingWorkspaces -Destination $targetWorkspaces -Force
   }
 
   function Grant-RuntimeAppAccess {
@@ -929,6 +1039,17 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     throw "Managed Windows Electron runtime node_modules is incomplete in the $Context. Missing: $($missingChecks -join ', ')"
   }
 
+  function Ensure-WindowsRuntimeExecutable {
+    param(
+      [string]$RuntimeRoot,
+      [string]$Context = 'deployment payload'
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RuntimeRoot) -or -not (Test-Path -LiteralPath (Join-Path $RuntimeRoot 'node.exe'))) {
+      throw "Managed Windows runtime executable is incomplete in the $Context. Missing: node.exe"
+    }
+  }
+
   function Assert-ManagedWindowsRuntimeBaselineForDelta {
     param(
       [string]$IncomingDistElectron
@@ -1020,13 +1141,20 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       Remove-ManagedPayloadTarget -Path $destPath
       Move-Item -LiteralPath $incomingAsar -Destination $destPath -Force
       if (-not [string]::IsNullOrWhiteSpace($incomingAsarUnpacked) -and (Test-Path -LiteralPath $incomingAsarUnpacked)) {
+        $preservedRuntime = Preserve-ExistingDistElectronRuntime
+        $preservedRootNodeModules = Preserve-ExistingUnpackedRootNodeModules
         $destUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
-        Remove-DirectoryRobust -Path $destUnpackedRoot
-        $destUnpackedParent = Split-Path -Parent $destUnpackedRoot
-        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+        try {
+          Remove-DirectoryRobust -Path $destUnpackedRoot
+          $destUnpackedParent = Split-Path -Parent $destUnpackedRoot
+          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+          }
+          Move-Item -LiteralPath $incomingAsarUnpacked -Destination $destUnpackedRoot -Force
+        } finally {
+          Restore-PreservedUnpackedRootNodeModules -PreservedNodeModules $preservedRootNodeModules
+          Restore-PreservedDistElectronRuntime -PreservedRuntime $preservedRuntime
         }
-        Move-Item -LiteralPath $incomingAsarUnpacked -Destination $destUnpackedRoot -Force
       } elseif (-not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and (Test-Path -LiteralPath $incomingDistElectron)) {
         Remove-DirectoryRobust -Path $destUnpackedDistElectron
         $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
@@ -1035,6 +1163,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
         }
         Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
       }
+      Install-ManagedWorkspaceResourcesPayload -PayloadRoot $PayloadRoot
     } else {
       $plainResourcesRoot = $PayloadRoot
       if (Test-Path -LiteralPath (Join-Path $PayloadRoot 'resources')) {
@@ -1113,6 +1242,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
         throw "Managed runtime-only payload is missing dist-electron at $tempPath"
       }
       Assert-ManagedWindowsRuntimeBaselineForDelta -IncomingDistElectron $incomingDistElectron
+      Install-ManagedWorkspaceResourcesPayload -PayloadRoot $tempPath
 
       if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
         Install-ManagedRuntimeRootPayload -IncomingRuntimeRoot $incomingRuntimeRoot
@@ -1179,6 +1309,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
         throw "Managed runtime archive is missing dist-electron at $extractRoot"
       }
       Assert-ManagedWindowsRuntimeBaselineForDelta -IncomingDistElectron $incomingDistElectron
+      Install-ManagedWorkspaceResourcesPayload -PayloadRoot $extractRoot
 
       if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
         Install-ManagedRuntimeRootPayload -IncomingRuntimeRoot $incomingRuntimeRoot
@@ -1230,8 +1361,10 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     $appResourcesDir,
     $appRuntimeRoot,
     (Join-Path $appRuntimeRoot 'dist-electron'),
-    (Join-Path $appRuntimeRoot 'node_modules')
+    (Join-Path $appRuntimeRoot 'node_modules'),
+    (Join-Path $appResourcesDir 'workspaces')
   )
+  Ensure-WindowsRuntimeExecutable -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -Context 'installed app runtime'
   Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'installed app runtime'
   $installedElectronRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
   $installedRootNodeModules = Join-Path $appRuntimeRoot 'node_modules'
@@ -1296,7 +1429,7 @@ try {
       } else {
         ''
       }
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Start-Sleep -Seconds 15
@@ -1367,7 +1500,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     Select-Object -First 1
 
   $health = $null
-  $healthDeadline = (Get-Date).AddSeconds([Math]::Max(30, $launchWaitSeconds + 24))
+  $healthDeadline = (Get-Date).AddSeconds([Math]::Max(300, $launchWaitSeconds + 120))
   do {
     try {
       $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 3 |

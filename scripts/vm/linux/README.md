@@ -24,7 +24,7 @@ scripts/vm/linux/create-image.sh
 ```
 
 This downloads the Ubuntu cloud image, creates a writable `aglit-linux.qcow2`
-disk (40 GB by default), renders cloud-init with your SSH key, and produces the
+disk (200 GB by default), renders cloud-init with your SSH key, and produces the
 seed ISO used to configure the VM on first boot. Artifacts land under
 `scripts/vm/linux/artifacts/`.
 
@@ -42,7 +42,7 @@ to empty strings to disable the forwards:
 SSH_PORT= VNC_PORT= scripts/vm/linux/run-vm.sh
 ```
 
-Other knobs are `MEMORY_MB` and `SMP` for RAM/CPU.
+Other knobs are `MEMORY_MB` and `SMP` for RAM/CPU. `MEMORY_MB` defaults to `12288` for managed demo parity.
 
 The default network mode is QEMU user-mode NAT. Keep that default for isolated
 Linux demo devices. If WebRTC needs relay traversal, pass TURN/ICE settings to

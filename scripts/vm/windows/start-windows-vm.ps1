@@ -19,7 +19,7 @@ $windowsArgs = @(
   "-name","""Aglit Windows VM""",
   "-machine","q35",
   "-accel","tcg,thread=multi",
-  "-m","4096",
+  "-m","12288",
   "-smp","4",
   "-cpu","qemu64",
   "-rtc","base=localtime",

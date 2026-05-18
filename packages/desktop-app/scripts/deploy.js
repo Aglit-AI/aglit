@@ -379,6 +379,7 @@ const MANAGED_FAST_WINDOWS_RUNTIME_STAGE_DIR = path.join(
   'windows',
   'dist-electron-runtime-stage'
 );
+const MANAGED_FAST_PLATFORM_BUILD_ROOT = path.join(DEPLOY_STATE_DIR, 'managed-fast', 'builds');
 
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
@@ -3754,13 +3755,71 @@ function syncManagedActionToolsResources(resourcesDir) {
   }
 }
 
-function patchManagedResourcesTree({ resourcesDir, mode = 'full' }) {
+function prepareManagedPlatformBuildSources(platform) {
+  const platformBuildRoot = path.join(MANAGED_FAST_PLATFORM_BUILD_ROOT, platform);
+  const distElectronTarget = path.join(platformBuildRoot, 'dist-electron');
+  const distTarget = path.join(platformBuildRoot, 'dist');
+  const localDistElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
+  const localDistDir = path.join(DESKTOP_APP_DIR, 'dist');
+
+  fs.rmSync(platformBuildRoot, { recursive: true, force: true });
+  fs.mkdirSync(platformBuildRoot, { recursive: true });
+
+  const platformDistElectronOverride =
+    platform === 'win'
+      ? normalizeOptionalString(process.env.AGLIT_MANAGED_WINDOWS_DIST_ELECTRON_DIR)
+      : platform === 'linux'
+        ? normalizeOptionalString(process.env.AGLIT_MANAGED_LINUX_DIST_ELECTRON_DIR)
+        : '';
+  const distElectronSource = platformDistElectronOverride
+    ? path.resolve(REPO_ROOT, platformDistElectronOverride)
+    : localDistElectronDir;
+  if (!fs.existsSync(distElectronSource)) {
+    throw new Error(`Managed ${platform} dist-electron source is missing: ${distElectronSource}`);
+  }
+  fs.cpSync(distElectronSource, distElectronTarget, { recursive: true });
+
+  if ((platform === 'win' || platform === 'linux') && !platformDistElectronOverride) {
+    const runtimeDir = path.join(distElectronTarget, 'runtime');
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+    log(
+      `Prepared managed ${platform} build folder without host-native runtime: ${distElectronTarget}`
+    );
+  }
+
+  if (fs.existsSync(localDistDir)) {
+    fs.cpSync(localDistDir, distTarget, { recursive: true });
+  }
+
+  return {
+    desktopElectronDist: distElectronTarget,
+    desktopElectronAppDist: path.join(distElectronTarget, 'desktop-app'),
+    desktopUiDist: distTarget,
+  };
+}
+
+function copyManagedLinuxSourceToPlatformBuild(sourceApp) {
+  const platformBuildRoot = path.join(MANAGED_FAST_PLATFORM_BUILD_ROOT, 'linux');
+  const appsDir = path.join(platformBuildRoot, 'Apps');
+  fs.rmSync(appsDir, { recursive: true, force: true });
+  fs.mkdirSync(appsDir, { recursive: true });
+  const target = path.join(appsDir, path.basename(sourceApp));
+  fs.copyFileSync(sourceApp, target);
+  fs.chmodSync(target, fs.statSync(sourceApp).mode | 0o755);
+  return target;
+}
+
+function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources = null }) {
   syncManagedWorkspaceResources(resourcesDir);
   syncManagedActionToolsResources(resourcesDir);
 
-  const desktopElectronAppDist = path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app');
-  const desktopElectronDist = path.join(DESKTOP_APP_DIR, 'dist-electron');
-  const desktopUiDist = path.join(DESKTOP_APP_DIR, 'dist');
+  const sourceDirs =
+    buildSources || {
+      desktopElectronAppDist: path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app'),
+      desktopElectronDist: path.join(DESKTOP_APP_DIR, 'dist-electron'),
+      desktopUiDist: path.join(DESKTOP_APP_DIR, 'dist'),
+    };
+  const { desktopElectronAppDist, desktopElectronDist, desktopUiDist } = sourceDirs;
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
@@ -3854,7 +3913,8 @@ async function prepareManagedMacFastPayload({
   const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
   const patchMode =
     preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
-  patchManagedResourcesTree({ resourcesDir, mode: patchMode });
+  const buildSources = prepareManagedPlatformBuildSources('mac');
+  patchManagedResourcesTree({ resourcesDir, mode: patchMode, buildSources });
   writeManagedMacBundleMetadata({
     releaseDir: baseBundle.releaseDir,
     appPath: baseBundle.appPath,
@@ -4263,12 +4323,14 @@ async function prepareManagedWindowsFastPayload({
       : null;
     const unpackedRootDir = path.join(stageDir, 'app.asar.unpacked');
     const distElectronDir = path.join(stageDir, 'dist-electron');
-    const localDistElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
+    const buildSources = prepareManagedPlatformBuildSources('win');
+    const localDistElectronDir = buildSources.desktopElectronDist;
     const seededRuntimeDir = seededRuntimeRoot
       ? path.join(seededRuntimeRoot, 'dist-electron', 'runtime')
       : null;
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
+    syncManagedWorkspaceResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
@@ -4312,7 +4374,13 @@ async function prepareManagedWindowsFastPayload({
     };
   }
 
-  patchManagedResourcesTree({ resourcesDir });
+  const buildSources = prepareManagedPlatformBuildSources('win');
+  patchManagedResourcesTree({ resourcesDir, buildSources });
+  const unpackedRootDir = path.join(resourcesDir, 'app.asar.unpacked');
+  if (fs.existsSync(unpackedRootDir)) {
+    copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+    validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+  }
   const archivePath = path.join(DEPLOY_STATE_DIR, 'managed-fast-windows-resources.tar');
   createTarArchive({ sourceDir: resourcesDir, archivePath, gzip: true });
   success(
@@ -4439,10 +4507,11 @@ function addManagedLinuxPayloadIfNeeded({ payloadsByPlatform, rolloutHosts }) {
   if (!rolloutHosts.some(host => host.platform === 'linux')) {
     return payloadsByPlatform;
   }
+  const sourceApp = resolveManagedLinuxSourceApp();
   return {
     ...payloadsByPlatform,
     linux: {
-      sourceApp: resolveManagedLinuxSourceApp(),
+      sourceApp: copyManagedLinuxSourceToPlatformBuild(sourceApp),
       mode: 'full',
       extraArgs: [],
     },

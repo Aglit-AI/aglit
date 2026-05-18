@@ -13,7 +13,7 @@ smoke tests from inside the guest.
 
 ## Prerequisites
 
-- macOS or Linux host with at least 60 GB of free disk and 8 GB of spare RAM
+- macOS or Linux host with at least 220 GB of free disk and 8 GB of spare RAM
 - [QEMU](https://www.qemu.org/) 8.2+ (`brew install qemu` on macOS)
 - `curl`, `unzip`, and `qemu-img`
 - UEFI firmware binaries (`edk2-x86_64-code.fd` / `edk2-x86_64-vars.fd` shipped
@@ -41,7 +41,7 @@ The script:
    `https://aka.ms/windev_VM_hyperv` (override with `WINDEV_DOWNLOAD_URL`),
 2. Unpacks the `.vhdx` image,
 3. Converts it to `aglit-windows.qcow2`, and
-4. Resizes the disk to 80 GB.
+4. Resizes the disk to 200 GB.
 
 Artifacts are written to `scripts/vm/windows/artifacts/`. Set `ARTIFACT_DIR` to
 relocate them.
@@ -60,7 +60,7 @@ Environment variables you can override:
 | Variable | Default | Description |
 | --- | --- | --- |
 | `DISK_PATH` | `artifacts/aglit-windows.qcow2` | Windows QCOW2 image |
-| `MEMORY_MB` | `8192` | RAM assigned to the VM |
+| `MEMORY_MB` | `12288` | RAM assigned to the VM |
 | `SMP` | `4` | vCPU count |
 | `RDP_PORT` | `3390` | Host port forwarded to guest RDP (3389) |
 | `WINRM_PORT` | `55985` | Host port forwarded to guest WinRM (5985) |

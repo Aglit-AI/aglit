@@ -25,6 +25,9 @@ MANAGED_PRIVATE_KEY_PATH="${AGLIT_MANAGED_PRIVATE_KEY_PATH:-${AGLIT_LINUX_HOME}/
 WATCHDOG_LOG_DIR="${AGLIT_LINUX_WATCHDOG_LOG_DIR:-${AGLIT_LINUX_HOME}/artifacts}"
 LOCK_PATH="${AGLIT_LINUX_WATCHDOG_LOCK:-${WATCHDOG_LOG_DIR}/managed-watchdog.lockdir}"
 PUBLIC_HEALTH_URL="${AGLIT_LINUX_PUBLIC_HEALTH_URL:-https://${AGLIT_LINUX_DEVICE_ID}-api.aglit.ai/remote-access/api/health}"
+WATCHDOG_INTERVAL_SECONDS="${AGLIT_LINUX_WATCHDOG_INTERVAL_SECONDS:-60}"
+WATCHDOG_RUN_ONCE="${AGLIT_LINUX_WATCHDOG_RUN_ONCE:-0}"
+GUEST_SSH_TIMEOUT_SECONDS="${AGLIT_LINUX_GUEST_SSH_TIMEOUT_SECONDS:-15}"
 
 mkdir -p "${WATCHDOG_LOG_DIR}"
 
@@ -32,15 +35,40 @@ log() {
   printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"
 }
 
+run_with_timeout() {
+  local seconds="$1"
+  shift
+  perl -e '
+    my $timeout = shift @ARGV;
+    my $pid = fork();
+    if (!defined $pid) { exit 125; }
+    if ($pid == 0) { exec @ARGV; exit 127; }
+    local $SIG{ALRM} = sub {
+      kill "TERM", $pid;
+      select undef, undef, undef, 1;
+      kill "KILL", $pid;
+      exit 124;
+    };
+    alarm $timeout;
+    waitpid($pid, 0);
+    my $status = $?;
+    alarm 0;
+    exit($status >> 8);
+  ' "${seconds}" "$@"
+}
+
 guest_ssh() {
-  ssh \
+  run_with_timeout "${GUEST_SSH_TIMEOUT_SECONDS}" ssh \
     -i "${HOST_GUEST_SSH_KEY_PATH}" \
+    -o BatchMode=yes \
     -o IdentitiesOnly=yes \
     -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR \
     -o ConnectTimeout=8 \
     -o ConnectionAttempts=1 \
+    -o ServerAliveInterval=3 \
+    -o ServerAliveCountMax=2 \
     -p "${SSH_PORT}" \
     "${SSH_USER}@${SSH_HOST}" \
     "$@"
@@ -116,6 +144,10 @@ repair_guest_time() {
   sleep 3
 }
 
+ensure_guest_keep_awake() {
+  guest_ssh 'sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; sudo mkdir -p /etc/systemd/sleep.conf.d /etc/systemd/logind.conf.d; printf "%s\n" "[Sleep]" "AllowSuspend=no" "AllowHibernation=no" "AllowSuspendThenHibernate=no" "AllowHybridSleep=no" | sudo tee /etc/systemd/sleep.conf.d/10-aglit-managed-no-suspend.conf >/dev/null; printf "%s\n" "[Login]" "IdleAction=ignore" "HandleLidSwitch=ignore" "HandleLidSwitchExternalPower=ignore" "HandleLidSwitchDocked=ignore" "HandlePowerKey=ignore" | sudo tee /etc/systemd/logind.conf.d/10-aglit-managed-no-suspend.conf >/dev/null; systemctl --user mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true; gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing >/dev/null 2>&1 || true; gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type nothing >/dev/null 2>&1 || true; DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true' >/dev/null 2>&1 || true
+}
+
 local_app_healthy() {
   guest_ssh 'curl -fsS --max-time 5 http://127.0.0.1:49117/health >/dev/null && curl -fsS --max-time 5 http://127.0.0.1:49118/remote-access/api/health >/dev/null' >/dev/null 2>&1
 }
@@ -153,18 +185,14 @@ install_or_restart_app() {
   )
 }
 
-main() {
-  if ! mkdir "${LOCK_PATH}" 2>/dev/null; then
-    log "watchdog already running"
-    exit 0
-  fi
-  trap 'rmdir "${LOCK_PATH}" >/dev/null 2>&1 || true' EXIT
-
+run_check() {
   ensure_vm_ready
 
   if ! guest_time_ok; then
     repair_guest_time
   fi
+
+  ensure_guest_keep_awake
 
   if ! local_app_healthy; then
     install_or_restart_app
@@ -183,11 +211,30 @@ main() {
 
   if public_alias_healthy; then
     log "healthy"
-    exit 0
+    return 0
   fi
 
   log "public alias is still unhealthy; leaving guest/app running for next retry"
-  exit 1
+  return 1
+}
+
+main() {
+  if ! mkdir "${LOCK_PATH}" 2>/dev/null; then
+    log "watchdog already running"
+    exit 0
+  fi
+  trap 'rmdir "${LOCK_PATH}" >/dev/null 2>&1 || true' EXIT
+
+  while true; do
+    local status=0
+    run_check || status=$?
+
+    if [[ "${WATCHDOG_RUN_ONCE}" == "1" || "${WATCHDOG_RUN_ONCE}" == "true" ]]; then
+      return "${status}"
+    fi
+
+    sleep "${WATCHDOG_INTERVAL_SECONDS}"
+  done
 }
 
 main "$@"

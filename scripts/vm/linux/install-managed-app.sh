@@ -22,6 +22,8 @@ APP_ENV_FILE="${AGLIT_LINUX_APP_ENV_FILE:-}"
 REMOTE_APP_ENV_FILE="${AGLIT_LINUX_REMOTE_APP_ENV_FILE:-/home/${SSH_USER}/.config/Aglit AI/managed-env.sh}"
 INSTALL_RUNTIME_DEPS="${AGLIT_LINUX_INSTALL_RUNTIME_DEPS:-1}"
 WAIT_FOR_HEALTH="${AGLIT_LINUX_WAIT_FOR_HEALTH:-1}"
+ENSURE_CHROMIUM_EXTENSION="${AGLIT_LINUX_ENSURE_CHROMIUM_EXTENSION:-1}"
+REQUIRE_CHROMIUM_EXTENSION="${AGLIT_LINUX_REQUIRE_CHROMIUM_EXTENSION:-0}"
 SSH_OPTS=(
   -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null
@@ -74,6 +76,53 @@ wait_for_ssh() {
 }
 
 wait_for_ssh
+
+echo "Configuring Linux guest keep-awake policy..."
+ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" bash <<'EOF'
+set -euo pipefail
+
+# The Cloudflare named tunnel connector runs inside the guest. If the guest
+# suspends, Cloudflare keeps the hostname but reports no live connector.
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+sudo mkdir -p /etc/systemd/sleep.conf.d /etc/systemd/logind.conf.d
+sudo tee /etc/systemd/sleep.conf.d/10-aglit-managed-no-suspend.conf >/dev/null <<'CONF'
+[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+AllowSuspendThenHibernate=no
+AllowHybridSleep=no
+CONF
+sudo tee /etc/systemd/logind.conf.d/10-aglit-managed-no-suspend.conf >/dev/null <<'CONF'
+[Login]
+IdleAction=ignore
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+HandlePowerKey=ignore
+CONF
+
+systemctl --user mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true
+gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 'nothing' >/dev/null 2>&1 || true
+gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type 'nothing' >/dev/null 2>&1 || true
+gsettings set org.gnome.settings-daemon.plugins.power power-button-action 'nothing' >/dev/null 2>&1 || true
+DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true
+
+root_source="$(findmnt -no SOURCE / 2>/dev/null || true)"
+root_parent_name="$(lsblk -no PKNAME "$root_source" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
+root_part="$(lsblk -no PARTN "$root_source" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
+root_parent="${root_parent_name:+/dev/${root_parent_name}}"
+if [[ -n "$root_parent" && -n "$root_part" ]]; then
+  if ! command -v growpart >/dev/null 2>&1; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y cloud-guest-utils >/dev/null 2>&1 || true
+  fi
+  if command -v growpart >/dev/null 2>&1; then
+    sudo growpart "$root_parent" "$root_part" >/dev/null 2>&1 || true
+    sudo resize2fs "$root_source" >/dev/null 2>&1 || sudo xfs_growfs / >/dev/null 2>&1 || true
+  fi
+fi
+EOF
 
 if [[ -n "${APP_PATH}" ]]; then
   echo "Copying Linux AppImage to ${SSH_TARGET}:${REMOTE_APP_PATH}..."
@@ -174,6 +223,8 @@ ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
   "$(remote_assign REMOTE_APP_ENV_FILE "${REMOTE_APP_ENV_FILE}")" \
   "$(remote_assign INSTALL_RUNTIME_DEPS "${INSTALL_RUNTIME_DEPS}")" \
   "$(remote_assign WAIT_FOR_HEALTH "${WAIT_FOR_HEALTH}")" \
+  "$(remote_assign ENSURE_CHROMIUM_EXTENSION "${ENSURE_CHROMIUM_EXTENSION}")" \
+  "$(remote_assign REQUIRE_CHROMIUM_EXTENSION "${REQUIRE_CHROMIUM_EXTENSION}")" \
   bash <<'EOF'
 set -euo pipefail
 
@@ -211,6 +262,7 @@ if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ]]; then
     xfwm4 \
     x11-xserver-utils \
     xvfb \
+    chromium-browser \
     xdg-utils \
     curl
 fi
@@ -381,6 +433,7 @@ AGLIT_RUNTIME_MODE=production \
 AGLIT_IS_PACKAGED=1 \
 AGLIT_MANAGED_DEVICE=1 \
 AGLIT_MANAGED_START_HIDDEN=1 \
+AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1 \
 AGLIT_REMOTE_ACCESS_DEVICE_ID="${MANAGED_DEVICE_ID}" \
 AGLIT_REMOTE_ACCESS_DEVICE_NAME="${MANAGED_DEVICE_NAME}" \
 ELECTRON_ENABLE_LOGGING=1 \
@@ -389,11 +442,57 @@ nohup "${APP}" --enable-logging --v=1 --aglit-managed-start-hidden >"${STDOUT_LO
 
 echo $! >"${LOG_DIR}/aglit-linux-managed.pid"
 
+ensure_chromium_extension() {
+  if [[ "${ENSURE_CHROMIUM_EXTENSION}" != "1" ]]; then
+    return 0
+  fi
+
+  local chrome_bin=""
+  for candidate in chromium-browser chromium google-chrome google-chrome-stable; do
+    if command -v "${candidate}" >/dev/null 2>&1; then
+      chrome_bin="$(command -v "${candidate}")"
+      break
+    fi
+  done
+  if [[ -z "${chrome_bin}" ]]; then
+    echo "Chromium/Chrome executable not found for Linux managed extension bootstrap." >&2
+    [[ "${REQUIRE_CHROMIUM_EXTENSION}" == "1" ]] && return 1
+    return 0
+  fi
+
+  curl -fsS -X POST http://127.0.0.1:49117/system/chrome-extension-ensure >/dev/null 2>&1 || true
+  curl -fsS -X POST http://127.0.0.1:49117/system/chrome-extension-install-native-host >/dev/null 2>&1 || true
+
+  if ! pgrep -u "$(id -u)" -f 'chromium|google-chrome' >/dev/null 2>&1; then
+    DISPLAY="${DISPLAY_VALUE}" nohup "${chrome_bin}" \
+      --no-first-run \
+      --disable-first-run-ui \
+      --disable-default-apps \
+      --new-window about:blank \
+      >"${LOG_DIR}/chromium-extension-bootstrap.log" 2>&1 &
+  fi
+
+  for _ in $(seq 1 15); do
+    if curl -fsS --max-time 3 http://127.0.0.1:49117/system/chrome-extension-status |
+      grep -q '"connected":true'; then
+      echo "Linux Chromium extension is connected."
+      return 0
+    fi
+    sleep 1
+  done
+
+  echo "Linux Chromium extension did not connect." >&2
+  tail -80 "${LOG_DIR}/chromium-extension-bootstrap.log" >&2 || true
+  [[ "${REQUIRE_CHROMIUM_EXTENSION}" == "1" ]] && return 1
+  return 0
+}
+
 if [[ "${WAIT_FOR_HEALTH}" == "1" ]]; then
   for _ in $(seq 1 90); do
     if curl -fsS --max-time 3 http://127.0.0.1:49117/health >/dev/null 2>&1 &&
        curl -fsS --max-time 3 http://127.0.0.1:49118/health >/dev/null 2>&1; then
       echo "Aglit Linux managed app is healthy."
+      ensure_chromium_extension
       curl -fsS --max-time 3 http://127.0.0.1:49117/health
       echo
       curl -fsS --max-time 3 http://127.0.0.1:49118/health

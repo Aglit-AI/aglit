@@ -2,8 +2,9 @@ param(
   [string]$VmName = "Aglit-Windows-VM",
   [string]$VhdxPath = "C:\Users\allen\Projects\aglit-ai\scripts\vm\windows\artifacts\windev\WinDev2407Eval.vhdx",
   [string]$SwitchName = "Default Switch",
-  [int64]$MemoryStartupBytes = 8GB,
-  [int]$ProcessorCount = 4
+  [int64]$MemoryStartupBytes = 12GB,
+  [int]$ProcessorCount = 4,
+  [int64]$DiskSizeBytes = 200GB
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,6 +17,11 @@ if (-not (Test-Path $VhdxPath)) {
   throw "VHDX not found at $VhdxPath"
 }
 
+$vhd = Get-VHD -Path $VhdxPath -ErrorAction Stop
+if ($vhd.Size -lt $DiskSizeBytes) {
+  Resize-VHD -Path $VhdxPath -SizeBytes $DiskSizeBytes | Out-Null
+}
+
 $vm = Get-VM -Name $VmName -ErrorAction SilentlyContinue
 if (-not $vm) {
   New-VM -Name $VmName -Generation 2 -MemoryStartupBytes $MemoryStartupBytes -VHDPath $VhdxPath -SwitchName $SwitchName | Out-Null
@@ -26,7 +32,7 @@ if (-not $vm) {
 }
 
 Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false | Out-Null
-Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $true -MinimumBytes 2GB -StartupBytes $MemoryStartupBytes -MaximumBytes 12GB | Out-Null
+Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $false -StartupBytes $MemoryStartupBytes | Out-Null
 Set-VMProcessor -VMName $VmName -Count $ProcessorCount | Out-Null
 
 if ((Get-VMFirmware -VMName $VmName).SecureBoot -ne "On") {

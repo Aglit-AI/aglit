@@ -43,6 +43,7 @@ GUEST_APP_PATH="${AGLIT_MANAGED_LINUX_GUEST_APP_PATH:-/home/aglit/Apps/Aglit.App
 SSH_PORT="${AGLIT_MANAGED_LINUX_SSH_PORT:-2222}"
 HOST_GUEST_SSH_KEY_PATH="${AGLIT_MANAGED_LINUX_HOST_GUEST_SSH_KEY_PATH:-}"
 INSTALL_RUNTIME_DEPS="${AGLIT_MANAGED_LINUX_INSTALL_RUNTIME_DEPS:-0}"
+TARGET_DISK_SIZE="${AGLIT_MANAGED_LINUX_DISK_SIZE:-200G}"
 SKIP_ARTIFACT_UPLOAD=0
 TUNNEL_SYNC_ATTEMPTS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_ATTEMPTS:-12}"
 TUNNEL_SYNC_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_SLEEP_SECONDS:-3}"
@@ -221,7 +222,6 @@ try {
 
 REMOTE_HOME="$(run_host_shell 'printf %s "$HOME"')"
 HOST_PROJECT_DIR="$(resolve_remote_home_path "$HOST_PROJECT_DIR" "$REMOTE_HOME")"
-HOST_PROJECT_DIR="${HOST_PROJECT_DIR/#${REMOTE_HOME}\/~\//${REMOTE_HOME}\/}"
 if [[ -z "$HOST_GUEST_SSH_KEY_PATH" ]]; then
   HOST_GUEST_SSH_KEY_PATH="${HOST_PROJECT_DIR%/}/keys/vm-host-ed25519"
 else
@@ -328,9 +328,33 @@ artifact_dir=\"\$(cd artifacts 2>/dev/null && pwd -P || printf '%s/artifacts' \"
 disk_path=\"\$artifact_dir/aglit-linux.qcow2\"
 mkdir -p artifacts
 if [ ! -f artifacts/aglit-linux.qcow2 ] || [ ! -f artifacts/seed.iso ]; then
-  scripts/vm/linux/create-image.sh
+  DISK_SIZE='$TARGET_DISK_SIZE' scripts/vm/linux/create-image.sh
   artifact_dir=\"\$(cd artifacts && pwd -P)\"
   disk_path=\"\$artifact_dir/aglit-linux.qcow2\"
+fi
+target_disk_size='$TARGET_DISK_SIZE'
+target_bytes=\"\$(python3 - \"\$target_disk_size\" <<'PY'
+import re, sys
+raw = sys.argv[1].strip().upper()
+match = re.fullmatch(r'([0-9]+(?:\\.[0-9]+)?)([KMGT]?)(?:I?B)?', raw)
+if not match:
+    raise SystemExit(f'invalid disk size: {raw}')
+value = float(match.group(1))
+unit = match.group(2) or ''
+multiplier = {'': 1, 'K': 1024, 'M': 1024**2, 'G': 1024**3, 'T': 1024**4}[unit]
+print(int(value * multiplier))
+PY
+)\"
+current_bytes=\"\$(qemu-img info --output=json \"\$disk_path\" 2>/dev/null | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get(\"virtual-size\", 0)))' 2>/dev/null || printf '0')\"
+if [ \"\$current_bytes\" -gt 0 ] && [ \"\$current_bytes\" -lt \"\$target_bytes\" ]; then
+  existing_vm_pids=\"\$(pgrep -f \"\$disk_path\" || true)\"
+  if [ -n \"\$existing_vm_pids\" ]; then
+    echo \"Stopping Linux VM before resizing disk to \$target_disk_size...\" >&2
+    kill \$existing_vm_pids 2>/dev/null || true
+    sleep 5
+  fi
+  echo \"Resizing Linux VM disk to \$target_disk_size...\"
+  qemu-img resize \"\$disk_path\" \"\$target_disk_size\" >/dev/null
 fi
 ssh_ready() {
   ssh -i $host_guest_key_path_q \
@@ -385,6 +409,8 @@ env \
   AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
   AGLIT_LINUX_GUEST_SSH_KEY_PATH=$host_guest_key_path_q \
   AGLIT_LINUX_INSTALL_RUNTIME_DEPS=$install_runtime_deps_q \
+  AGLIT_LINUX_ENSURE_CHROMIUM_EXTENSION=1 \
+  AGLIT_LINUX_REQUIRE_CHROMIUM_EXTENSION=1 \
   AGLIT_LINUX_WAIT_FOR_HEALTH=1 \
   SSH_PORT=$ssh_port_q \
   scripts/vm/linux/install-managed-app.sh

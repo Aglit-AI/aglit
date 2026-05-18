@@ -57,6 +57,7 @@ GUEST_SIGN_TIMEOUT_SECONDS=900
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
+VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -400,7 +401,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_VM_DISPLAY=%q python3 -' \
+  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_VM_DISPLAY=%q HOST_FANOUT_VM_DISK_SIZE_GB=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -412,7 +413,8 @@ remote_env_cmd="$(
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
-    "$VM_DISPLAY"
+    "$VM_DISPLAY" \
+    "$VM_DISK_SIZE_GB"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
@@ -428,6 +430,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     HOST_FANOUT_VM_DISPLAY="$VM_DISPLAY" \
+    HOST_FANOUT_VM_DISK_SIZE_GB="$VM_DISK_SIZE_GB" \
     python3 - <<'PY'
 import base64
 import json
@@ -452,6 +455,7 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 vm_display = os.environ.get('HOST_FANOUT_VM_DISPLAY', '1280x800px').strip()
+vm_disk_size_gb = os.environ.get('HOST_FANOUT_VM_DISK_SIZE_GB', '200').strip()
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -722,6 +726,7 @@ payload = {
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
     },
@@ -793,6 +798,63 @@ def ensure_vm_display(vm_name):
         run([tart, 'stop', vm_name], timeout=60)
         wait_until_vm_stopped(vm_name)
     run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+
+def ensure_vm_disk_size(vm_name):
+    if not vm_disk_size_gb:
+        return
+    try:
+        target_gb = int(vm_disk_size_gb)
+    except ValueError as exc:
+        raise RuntimeError(f'invalid managed Mac disk size: {vm_disk_size_gb!r}') from exc
+    if target_gb <= 0:
+        return
+    info = tart_get(vm_name)
+    if info.get('Running') is True:
+        run([tart, 'stop', vm_name], timeout=60)
+        wait_until_vm_stopped(vm_name)
+    # Tart expects disk size in GiB as an integer for `set --disk-size`.
+    run([tart, 'set', vm_name, '--disk-size', str(target_gb)], timeout=5 * 60)
+
+def ensure_vm_guest_never_suspends(vm_name):
+    tart_shell(
+        vm_name,
+        '''
+set -e
+container_ref="$(diskutil info / 2>/dev/null | awk -F: '/APFS Container Reference/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')"
+if [ -n "$container_ref" ]; then
+  sudo diskutil apfs resizeContainer "$container_ref" 0 >/dev/null 2>&1 || true
+fi
+if command -v pmset >/dev/null 2>&1; then
+  sudo pmset -a sleep 0 disksleep 0 displaysleep 0 powernap 0 standby 0 autopoweroff 0 hibernatemode 0 >/dev/null 2>&1 || true
+fi
+label="ai.aglit.desktop.keepawake"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs/Aglit AI"
+cat > "$plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.aglit.desktop.keepawake</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-dimsu</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/aglit-keepawake.out.log</string>
+  <key>StandardErrorPath</key><string>/tmp/aglit-keepawake.err.log</string>
+</dict>
+</plist>
+PLIST
+uid="$(id -u)"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
+launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
 
 def reserve_tcp_port():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -933,6 +995,7 @@ def start_http_payload_server():
 
 def ensure_vm_running(vm_name):
     ensure_vm_display(vm_name)
+    ensure_vm_disk_size(vm_name)
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
@@ -960,6 +1023,7 @@ def ensure_vm_running(vm_name):
     while time.time() < ready_deadline:
         try:
             tart_shell(vm_name, 'true', timeout=15)
+            ensure_vm_guest_never_suspends(vm_name)
             return
         except Exception as exc:
             last_error = str(exc)
@@ -1246,6 +1310,40 @@ def seed_guest_device_identity(vm_name, guest):
         timeout=15,
     )
 
+def remove_guest_duplicate_apps(vm_name, target_app):
+    home_duplicate = os.path.expanduser('~/Applications/Aglit AI.app')
+    if os.path.normpath(home_duplicate) == os.path.normpath(target_app):
+        return
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+duplicate_app={q(home_duplicate)}
+target_app={q(target_app)}
+if [ -d "$duplicate_app" ]; then
+  pkill -f "$duplicate_app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+  backup="$duplicate_app.disabled-$(date +%Y%m%d-%H%M%S)"
+  mv "$duplicate_app" "$backup"
+  echo "Moved stale duplicate app to $backup"
+fi
+test -d "$target_app"
+''',
+        timeout=20,
+    )
+
+def assert_guest_managed_launch_agent(vm_name):
+    tart_shell(
+        vm_name,
+        '''
+set -e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl print "gui/$uid/$label" >/dev/null
+pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null
+''',
+        timeout=20,
+    )
+
 def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
     label = 'ai.aglit.desktop.managed'
     tart_shell(
@@ -1286,6 +1384,7 @@ payload = {{
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
@@ -1326,9 +1425,12 @@ killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
 launchctl kickstart -k "gui/$uid/$label" || true
+sleep 3
+launchctl print "gui/$uid/$label" >/dev/null
 ''',
         timeout=20,
     )
+    assert_guest_managed_launch_agent(vm_name)
 
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
@@ -1350,6 +1452,7 @@ launchctl setenv AGLIT_SDK_XPC_ONLY 0
 launchctl setenv AGLIT_MANAGED_DEVICE 1
 launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
 launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
 open -n -a {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
@@ -1369,6 +1472,7 @@ if [ -d {q(backup_app)} ]; then
   launchctl setenv AGLIT_MANAGED_DEVICE 1
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+  launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   open -na {q(target_app)} --args --aglit-managed-start-hidden || true
 fi
 '''
@@ -1402,6 +1506,7 @@ try:
             seed_remote_access_device(vm_name, device_id, device_name)
             seed_guest_device_identity(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
+            remove_guest_duplicate_apps(vm_name, target_app)
             free_kib = guest_free_kib(vm_name)
             use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
             if use_asar_patch:
@@ -1529,6 +1634,7 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 vm_display = os.environ.get('HOST_FANOUT_VM_DISPLAY', '1280x800px').strip()
+vm_disk_size_gb = os.environ.get('HOST_FANOUT_VM_DISK_SIZE_GB', '200').strip()
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -1800,6 +1906,7 @@ payload = {
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
     },
@@ -1871,6 +1978,62 @@ def ensure_vm_display(vm_name):
         run([tart, 'stop', vm_name], timeout=60)
         wait_until_vm_stopped(vm_name)
     run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+
+def ensure_vm_disk_size(vm_name):
+    if not vm_disk_size_gb:
+        return
+    try:
+        target_gb = int(vm_disk_size_gb)
+    except ValueError as exc:
+        raise RuntimeError(f'invalid managed Mac disk size: {vm_disk_size_gb!r}') from exc
+    if target_gb <= 0:
+        return
+    info = tart_get(vm_name)
+    if info.get('Running') is True:
+        run([tart, 'stop', vm_name], timeout=60)
+        wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--disk-size', str(target_gb)], timeout=5 * 60)
+
+def ensure_vm_guest_never_suspends(vm_name):
+    tart_shell(
+        vm_name,
+        '''
+set -e
+container_ref="$(diskutil info / 2>/dev/null | awk -F: '/APFS Container Reference/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')"
+if [ -n "$container_ref" ]; then
+  sudo diskutil apfs resizeContainer "$container_ref" 0 >/dev/null 2>&1 || true
+fi
+if command -v pmset >/dev/null 2>&1; then
+  sudo pmset -a sleep 0 disksleep 0 displaysleep 0 powernap 0 standby 0 autopoweroff 0 hibernatemode 0 >/dev/null 2>&1 || true
+fi
+label="ai.aglit.desktop.keepawake"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs/Aglit AI"
+cat > "$plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.aglit.desktop.keepawake</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-dimsu</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/aglit-keepawake.out.log</string>
+  <key>StandardErrorPath</key><string>/tmp/aglit-keepawake.err.log</string>
+</dict>
+</plist>
+PLIST
+uid="$(id -u)"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
+launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
 
 def reserve_tcp_port():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -2011,6 +2174,7 @@ def start_http_payload_server():
 
 def ensure_vm_running(vm_name):
     ensure_vm_display(vm_name)
+    ensure_vm_disk_size(vm_name)
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
@@ -2038,6 +2202,7 @@ def ensure_vm_running(vm_name):
     while time.time() < ready_deadline:
         try:
             tart_shell(vm_name, 'true', timeout=15)
+            ensure_vm_guest_never_suspends(vm_name)
             return
         except Exception as exc:
             last_error = str(exc)
@@ -2311,6 +2476,40 @@ def seed_guest_device_identity(vm_name, guest):
         timeout=15,
     )
 
+def remove_guest_duplicate_apps(vm_name, target_app):
+    home_duplicate = os.path.expanduser('~/Applications/Aglit AI.app')
+    if os.path.normpath(home_duplicate) == os.path.normpath(target_app):
+        return
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+duplicate_app={q(home_duplicate)}
+target_app={q(target_app)}
+if [ -d "$duplicate_app" ]; then
+  pkill -f "$duplicate_app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+  backup="$duplicate_app.disabled-$(date +%Y%m%d-%H%M%S)"
+  mv "$duplicate_app" "$backup"
+  echo "Moved stale duplicate app to $backup"
+fi
+test -d "$target_app"
+''',
+        timeout=20,
+    )
+
+def assert_guest_managed_launch_agent(vm_name):
+    tart_shell(
+        vm_name,
+        '''
+set -e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl print "gui/$uid/$label" >/dev/null
+pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null
+''',
+        timeout=20,
+    )
+
 def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
     label = 'ai.aglit.desktop.managed'
     tart_shell(
@@ -2351,6 +2550,7 @@ payload = {{
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
@@ -2391,9 +2591,12 @@ killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
 launchctl kickstart -k "gui/$uid/$label" || true
+sleep 3
+launchctl print "gui/$uid/$label" >/dev/null
 ''',
         timeout=20,
     )
+    assert_guest_managed_launch_agent(vm_name)
 
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
@@ -2415,6 +2618,7 @@ launchctl setenv AGLIT_SDK_XPC_ONLY 0
 launchctl setenv AGLIT_MANAGED_DEVICE 1
 launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
 launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
 open -n -a {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
@@ -2434,6 +2638,7 @@ if [ -d {q(backup_app)} ]; then
   launchctl setenv AGLIT_MANAGED_DEVICE 1
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+  launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   open -na {q(target_app)} --args --aglit-managed-start-hidden || true
 fi
 '''
@@ -2467,6 +2672,7 @@ try:
             seed_remote_access_device(vm_name, device_id, device_name)
             seed_guest_device_identity(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
+            remove_guest_duplicate_apps(vm_name, target_app)
             free_kib = guest_free_kib(vm_name)
             use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
             if use_asar_patch:

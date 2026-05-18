@@ -25,7 +25,28 @@ packages:
   - xdotool
   - imagemagick
   - xvfb
+  - chromium-browser
+  - cloud-guest-utils
 write_files:
+  - owner: root:root
+    permissions: '0644'
+    path: /etc/systemd/sleep.conf.d/10-aglit-managed-no-suspend.conf
+    content: |
+      [Sleep]
+      AllowSuspend=no
+      AllowHibernation=no
+      AllowSuspendThenHibernate=no
+      AllowHybridSleep=no
+  - owner: root:root
+    permissions: '0644'
+    path: /etc/systemd/logind.conf.d/10-aglit-managed-no-suspend.conf
+    content: |
+      [Login]
+      IdleAction=ignore
+      HandleLidSwitch=ignore
+      HandleLidSwitchExternalPower=ignore
+      HandleLidSwitchDocked=ignore
+      HandlePowerKey=ignore
   - owner: root:root
     path: /etc/lightdm/lightdm.conf.d/50-aglit-autologin.conf
     content: |
@@ -65,6 +86,7 @@ write_files:
       X-GNOME-Autostart-enabled=true
       NoDisplay=true
 runcmd:
+  - [ systemctl, mask, sleep.target, suspend.target, hibernate.target, hybrid-sleep.target ]
   - [ systemctl, enable, --now, ssh ]
   - [ bash, -lc, 'systemctl start qemu-guest-agent || true' ]
   - [ bash, -lc, 'echo /usr/sbin/lightdm > /etc/X11/default-display-manager' ]
