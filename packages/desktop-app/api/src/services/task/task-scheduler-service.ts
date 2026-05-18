@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import {
   DEFAULT_WORKFLOW_CONTEXT_ENV,
@@ -26,7 +26,8 @@ import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
-import { TaskEmailRelayService } from './task-email-relay-service';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { TaskEmailRelayService, type EmailInboundMessage } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { PathManager } from '../../utils/path-manager';
@@ -877,6 +878,57 @@ export class TaskSchedulerService {
     );
   }
 
+  private async resolveEmailApprovalReply(
+    sessionId: string,
+    inbound: EmailInboundMessage,
+    source: 'email_webhook' | 'email_trigger'
+  ): Promise<boolean> {
+    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const message = typeof inbound.text === 'string' ? inbound.text.trim() : '';
+    if (!trimmedSessionId || !message) {
+      return false;
+    }
+
+    let agentManagementService: AgentManagementService;
+    try {
+      agentManagementService = container.resolve(AgentManagementService);
+    } catch {
+      return false;
+    }
+
+    try {
+      const resolution = await agentManagementService.resolvePendingApprovalFromUserMessage({
+        sessionId: trimmedSessionId,
+        message,
+        unknownIntentBehavior: 'reject',
+      });
+      if (!resolution.handled) {
+        return false;
+      }
+      this.emailRelayService.bindInboundToSession(inbound, trimmedSessionId);
+      console.log(`📨 [TaskScheduler] Resolved inbound email approval reply`, {
+        source,
+        sessionId: trimmedSessionId,
+        messageId: inbound.messageId,
+        action: resolution.action,
+        success: resolution.success,
+        intentSource: resolution.intentSource,
+        toolExecutionId: resolution.toolExecutionId,
+        error: resolution.error,
+      });
+      resumePausedSession(trimmedSessionId);
+      return true;
+    } catch (error) {
+      console.warn(`⚠️ [TaskScheduler] Failed to resolve inbound email approval reply`, {
+        source,
+        sessionId: trimmedSessionId,
+        messageId: inbound.messageId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
   stop(): void {
     this.disposed = true;
     if (this.timer) {
@@ -1059,6 +1111,10 @@ export class TaskSchedulerService {
     if (emailInbound) {
       const mappedSessionId = this.emailRelayService.resolveSessionForInbound(emailInbound);
       if (mappedSessionId) {
+        if (await this.resolveEmailApprovalReply(mappedSessionId, emailInbound, 'email_webhook')) {
+          return { matchedTaskIds: [] };
+        }
+
         const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
         if (hasWaiter) {
           this.pendingUserMessageService.queue(mappedSessionId, emailInbound.text, {
@@ -1219,6 +1275,15 @@ export class TaskSchedulerService {
 
           const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
           if (mappedSessionId) {
+            if (await this.resolveEmailApprovalReply(mappedSessionId, inbound, 'email_trigger')) {
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
+              seenThisTick.add(inbound.messageId);
+              continue;
+            }
+
             const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
             if (hasWaiter) {
               this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {

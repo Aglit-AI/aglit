@@ -925,6 +925,87 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.taskService.listTasks).not.toHaveBeenCalled();
   });
 
+  it('routes mapped email replies through approval intent resolution before task matching', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'approve',
+      threadId: 'thread-approval-1',
+      messageId: 'message-approval-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Approval needed',
+    };
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-email-approval-1');
+    (service as any).resolveEmailApprovalReply = jest.fn(async () => true);
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: [] });
+    expect((service as any).resolveEmailApprovalReply).toHaveBeenCalledWith(
+      'session-email-approval-1',
+      inbound,
+      'email_webhook'
+    );
+    expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
+    expect(service.taskService.listTasks).not.toHaveBeenCalled();
+  });
+
+  it('marks polled email approval replies processed after shared approval resolution', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'go ahead',
+      threadId: 'thread-approval-2',
+      messageId: 'message-approval-2',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Approval needed',
+      receivedAt: new Date().toISOString(),
+      internetMessageId: '<message-approval-2@example.com>',
+      references: [],
+    };
+    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-email-approval-2');
+    (service as any).resolveEmailApprovalReply = jest.fn(async () => true);
+
+    await (service as any).processEmailTriggers([
+      {
+        id: 'task-email-approval-1',
+        status: 'active',
+        trigger: [
+          {
+            type: 'email',
+            provider: 'gmail',
+            mailbox: 'agle@aglit.ai',
+            consumeMessage: true,
+          },
+        ],
+      },
+    ]);
+
+    expect((service as any).resolveEmailApprovalReply).toHaveBeenCalledWith(
+      'session-email-approval-2',
+      inbound,
+      'email_trigger'
+    );
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      'task-email-approval-1',
+      'message-approval-2'
+    );
+    expect(service.taskService.markEmailMessageConsumed).toHaveBeenCalledWith(
+      'agle@aglit.ai',
+      'message-approval-2'
+    );
+    expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
+  });
+
   it('binds inbound email metadata to newly started webhook task sessions', async () => {
     const service = createService();
     const inbound = {
