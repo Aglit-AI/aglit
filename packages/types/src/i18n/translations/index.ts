@@ -32,7 +32,6 @@ import { manualLocalizationAgentsUiBatch8 } from './manual-localization-agents-u
 import { manualLocalizationAgentsUiBatch9 } from './manual-localization-agents-ui-batch9';
 import { manualLocalizationCommonTouchId } from './manual-localization-common-touch-id';
 import { manualLocalizationCommonUiBatch1 } from './manual-localization-common-ui-batch1';
-import { manualLocalizationHomeUiBatch1 } from './manual-localization-home-ui-batch1';
 import { manualLocalizationAdditions } from './manual-localization-additions';
 import { manualLocalizationSetupWizardBatch1 } from './manual-localization-setup-wizard-batch1';
 import { manualLocalizationSettingsUiBatch1 } from './manual-localization-settings-ui-batch1';
@@ -107,8 +106,6 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     manualLocalizationAgentsUiBatch9[language as keyof typeof manualLocalizationAgentsUiBatch9];
   const commonUiBatch1Additions =
     manualLocalizationCommonUiBatch1[language as keyof typeof manualLocalizationCommonUiBatch1];
-  const homeUiBatch1Additions =
-    manualLocalizationHomeUiBatch1[language as keyof typeof manualLocalizationHomeUiBatch1];
   const setupWizardBatch1Additions =
     manualLocalizationSetupWizardBatch1[
       language as keyof typeof manualLocalizationSetupWizardBatch1
@@ -213,9 +210,6 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   if (commonUiBatch1Additions) {
     mergedTranslation = deepMerge(mergedTranslation, commonUiBatch1Additions.translation);
   }
-  if (homeUiBatch1Additions) {
-    mergedTranslation = deepMerge(mergedTranslation, homeUiBatch1Additions.translation);
-  }
   if (setupWizardBatch1Additions) {
     mergedTranslation = deepMerge(mergedTranslation, setupWizardBatch1Additions.translation);
   }
@@ -301,7 +295,6 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     !agentsUiBatch8Additions &&
     !agentsUiBatch9Additions &&
     !commonUiBatch1Additions &&
-    !homeUiBatch1Additions &&
     !setupWizardBatch1Additions &&
     !settingsUiBatch1Additions &&
     !toolRequestUiBatch1Additions &&

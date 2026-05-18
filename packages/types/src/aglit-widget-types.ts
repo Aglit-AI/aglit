@@ -1,5 +1,3 @@
-import type { WidgetDataDocument, WidgetMediaItem, WidgetStatus } from './generated/tool-schemas';
-
 export type AglitWidgetPrimitive =
   | 'line_chart'
   | 'bar_chart'
@@ -22,10 +20,33 @@ export interface AglitWidgetDefinition {
   tags?: string[];
 }
 
-export type AglitWidgetStatus = WidgetStatus;
+export type AglitWidgetStatus = 'idle' | 'loading' | 'ready' | 'stale' | 'error';
 
-export type AglitWidgetMediaType = NonNullable<WidgetMediaItem['type']>;
+export type AglitWidgetMediaType = 'image' | 'video' | 'audio' | 'file' | 'link';
 
-export type AglitWidgetMediaItem = WidgetMediaItem;
+export interface AglitWidgetMediaItem {
+  type?: AglitWidgetMediaType;
+  url?: string;
+  path?: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  alt?: string;
+  [key: string]: unknown;
+}
 
-export type AglitWidgetDataDocument = WidgetDataDocument;
+export interface AglitWidgetDataDocument {
+  schemaVersion?: string;
+  status?: AglitWidgetStatus;
+  title?: string;
+  subtitle?: string;
+  summary?: string;
+  updatedAt?: string;
+  media?: AglitWidgetMediaItem[];
+  data?: unknown;
+  rows?: Array<Record<string, unknown>>;
+  metrics?: Array<Record<string, unknown>>;
+  markdown?: string;
+  error?: string;
+  [key: string]: unknown;
+}
