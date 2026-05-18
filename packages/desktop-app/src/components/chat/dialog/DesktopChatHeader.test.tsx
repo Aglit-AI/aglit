@@ -2,17 +2,56 @@ import type { ReactElement } from 'react';
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react';
-import path from 'node:path';
 
 import { DesktopChatHeader } from './DesktopChatHeader';
 
-jest.mock('react', () =>
-  jest.requireActual(path.resolve(__dirname, '../../../../../../node_modules/react'))
-);
+jest.mock('react', () => jest.requireActual('react'));
+
+jest.mock('../../../analytics', () => ({
+  __esModule: true,
+  default: {
+    trackEvent: jest.fn(),
+  },
+}));
+
+jest.mock('../../../config/remote-runtime', () => ({
+  getRemoteRuntime: () => ({ enabled: false }),
+}));
+
+jest.mock('../../../i18n', () => ({
+  useTypedTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) => {
+      const translations: Record<string, string> = {
+        'chatHeader.settings': 'Chat settings',
+        'chatHeader.settingsForChat': `Chat settings for ${params?.chatTitle ?? ''}`,
+        'chatHeader.interactiveSession': 'Interactive session',
+        'chatHeader.goBack': 'Go back',
+        'chatHeader.autopilot': 'Autopilot',
+        'chatHeader.autopilotOn': 'Autopilot On',
+        'chatHeader.autopilotOff': 'Autopilot Off',
+        'chatHeader.popOutToOverlay': 'Pop out to overlay',
+        'chatHeader.agentMemory': 'Agent memory',
+        'chatHeader.openTerminal': 'Open terminal',
+        'chatHeader.openComputer': 'Open desktop',
+        'chat.overlay.closeWindow': 'Close window',
+      };
+      return translations[key] ?? key;
+    },
+  }),
+}));
+
+jest.mock('../../../stores/agentStore', () => ({
+  useAgentStore: (selector?: (state: { agents: any[] }) => unknown) =>
+    selector ? selector({ agents: [] }) : { agents: [] },
+}));
 
 const providerSettingsState = {
   developerModeEnabled: false,
   isInitialized: true,
+  toolApprovalMode: 'intelligent',
+  setToolApprovalMode: jest.fn<
+    (mode: 'all' | 'read_only' | 'intelligent' | 'none') => Promise<void>
+  >(() => Promise.resolve()),
   refresh: jest.fn<() => Promise<void>>(() => Promise.resolve()),
 };
 
@@ -58,6 +97,8 @@ describe('DesktopChatHeader', () => {
   beforeEach(() => {
     providerSettingsState.developerModeEnabled = false;
     providerSettingsState.isInitialized = true;
+    providerSettingsState.toolApprovalMode = 'intelligent';
+    providerSettingsState.setToolApprovalMode.mockClear();
     providerSettingsState.refresh.mockClear();
   });
 
@@ -166,7 +207,7 @@ describe('DesktopChatHeader', () => {
     );
 
     expect(host.textContent).toContain('Atlas');
-    expect(host.textContent).toContain('Autopilot');
+    expect(host.textContent).not.toContain('Autopilot');
     expect(host.textContent).toContain('Sprint planning notes');
     expect(host.textContent).not.toContain('Short');
 
@@ -194,14 +235,14 @@ describe('DesktopChatHeader', () => {
     );
 
     expect(host.textContent).toContain('Atlas');
-    expect(host.textContent).toContain('Autopilot');
+    expect(host.textContent).not.toContain('Autopilot');
     expect(host.textContent).toContain('Remote incident triage');
     expect(host.textContent).not.toContain('Short');
 
     await cleanup();
   });
 
-  it('applies the autopilot flare when autopilot is available but disabled in default mode', async () => {
+  it('shows autopilot as an approval mode inside the agent menu', async () => {
     const onAutopilotToggle = jest.fn();
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
@@ -220,13 +261,36 @@ describe('DesktopChatHeader', () => {
       />
     );
 
-    const autopilotButton = host.querySelector('button[aria-label="Autopilot is off"]');
-    expect(autopilotButton?.className).toContain('autopilot-attention-flare');
+    expect(host.querySelector('button[aria-label="Autopilot is off"]')).toBeNull();
+
+    const menuButton = host.querySelector('button[aria-label="Open agent menu"]');
+    expect(menuButton).not.toBeNull();
+    if (menuButton) {
+      await act(async () => {
+        fireEvent.click(menuButton);
+      });
+    }
+
+    const approvalSelect = document.body.querySelector(
+      'select[aria-label="Approval mode"]'
+    ) as HTMLSelectElement | null;
+    expect(approvalSelect).not.toBeNull();
+    expect(approvalSelect?.value).toBe('intelligent');
+    expect(document.body.textContent).toContain('Read only');
+    expect(document.body.textContent).toContain('Intelligent');
+    expect(document.body.textContent).toContain('Autopilot');
+
+    if (approvalSelect) {
+      await act(async () => {
+        fireEvent.change(approvalSelect, { target: { value: 'approve-all' } });
+      });
+    }
+    expect(onAutopilotToggle).toHaveBeenCalledWith(true);
 
     await cleanup();
   });
 
-  it('applies the enhanced enabled styling when autopilot is on', async () => {
+  it('updates the approval mode from the agent menu', async () => {
     const onAutopilotToggle = jest.fn();
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
@@ -240,13 +304,30 @@ describe('DesktopChatHeader', () => {
         agentId="agent-1"
         allowSessionActions={true}
         onAutopilotToggle={onAutopilotToggle}
-        autopilotEnabled={true}
+        autopilotEnabled={false}
         sessionId="session-1"
       />
     );
 
-    const autopilotButton = host.querySelector('button[aria-label="Autopilot is on"]');
-    expect(autopilotButton?.className).toContain('autopilot-enabled-state');
+    const menuButton = host.querySelector('button[aria-label="Open agent menu"]');
+    expect(menuButton).not.toBeNull();
+    if (menuButton) {
+      await act(async () => {
+        fireEvent.click(menuButton);
+      });
+    }
+
+    const approvalSelect = document.body.querySelector(
+      'select[aria-label="Approval mode"]'
+    ) as HTMLSelectElement | null;
+    expect(approvalSelect).not.toBeNull();
+    if (approvalSelect) {
+      await act(async () => {
+        fireEvent.change(approvalSelect, { target: { value: 'read_only' } });
+      });
+    }
+    expect(onAutopilotToggle).toHaveBeenCalledWith(false);
+    expect(providerSettingsState.setToolApprovalMode).toHaveBeenCalledWith('read_only');
 
     await cleanup();
   });

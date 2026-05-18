@@ -8,7 +8,6 @@ import {
   Blocks,
   BookOpen,
   Bot,
-  ChartColumn,
   Copy,
   Download,
   ExternalLink,
@@ -80,7 +79,6 @@ type TrackedReference = {
     desktopAppProfiles: number;
     customTools: number;
     skills?: number;
-    widgets?: number;
   };
   lastError?: string;
   scopeType?: 'company' | 'organization' | 'team';
@@ -119,7 +117,6 @@ type ReferenceResources = {
   tasks: AglitResource[];
   customTools: AglitResource[];
   skills: AglitResource[];
-  widgets: AglitResource[];
   browserProfiles: AglitResource[];
   containerProfiles: AglitResource[];
   desktopAppProfiles: AglitResource[];
@@ -210,7 +207,6 @@ type ResourceKind =
   | 'agent'
   | 'task'
   | 'skill'
-  | 'widget'
   | 'custom_tool'
   | 'browser_profile'
   | 'container_profile'
@@ -278,7 +274,6 @@ const EMPTY_RESOURCES: ReferenceResources = {
   tasks: [],
   customTools: [],
   skills: [],
-  widgets: [],
   browserProfiles: [],
   containerProfiles: [],
   desktopAppProfiles: [],
@@ -398,13 +393,6 @@ function ResourcesTab({
       kind: 'skill',
       icon: <BookOpen className="h-4 w-4" />,
       resources: resources.skills,
-    },
-    {
-      id: 'widgets',
-      label: 'Widgets',
-      kind: 'widget',
-      icon: <ChartColumn className="h-4 w-4" />,
-      resources: resources.widgets,
     },
     {
       id: 'browser',
@@ -980,7 +968,6 @@ const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceR
     tasks: Array.isArray(resources?.tasks) ? resources.tasks : [],
     customTools: Array.isArray(resources?.customTools) ? resources.customTools : [],
     skills: Array.isArray(resources?.skills) ? resources.skills : [],
-    widgets: Array.isArray(resources?.widgets) ? resources.widgets : [],
     browserProfiles: Array.isArray(resources?.browserProfiles) ? resources.browserProfiles : [],
     containerProfiles: Array.isArray(resources?.containerProfiles)
       ? resources.containerProfiles
@@ -1983,11 +1970,6 @@ export function WorkspacePage() {
 
       if (kind === 'skill') {
         setCurrentView('skills');
-        return;
-      }
-
-      if (kind === 'widget') {
-        setCurrentView('home');
         return;
       }
 

@@ -473,6 +473,8 @@ export type WebRtcInputModifiers = {
 type WebRtcInputMessageBase = {
   seq: number;
   sentAt: number;
+  clientSentAtEpochMs?: number;
+  inputDebugId?: string;
   target: WebRtcInputTarget;
 };
 

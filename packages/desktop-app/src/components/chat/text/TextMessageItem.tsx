@@ -113,12 +113,21 @@ const formatAttachmentUrl = (
     return attachment.url.trim();
   }
   if (attachment.localUri) return attachment.localUri;
-  const relative =
+  const rawRelative =
     typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
-      ? attachment.relativePath
-          .trim()
-          .replace(/^\.\/+/, '')
-          .replace(/^\/+/, '')
+      ? attachment.relativePath.trim()
+      : undefined;
+  const isAbsoluteHostPath =
+    typeof rawRelative === 'string' &&
+    (/^\//.test(rawRelative) || /^[a-zA-Z]:[\\/]/.test(rawRelative));
+  const hostFileUri = isAbsoluteHostPath
+    ? `/session-assets/${encodeURIComponent(session.agentId)}/${encodeURIComponent(
+        session.id
+      )}/host-file?path=${encodeURIComponent(rawRelative)}`
+    : undefined;
+  const relative =
+    rawRelative && !isAbsoluteHostPath
+      ? rawRelative.replace(/^\.\/+/, '').replace(/^\/+/, '')
       : undefined;
   const sessionScopedUri =
     relative && relative.length > 0
@@ -126,6 +135,7 @@ const formatAttachmentUrl = (
       : undefined;
   const candidates = [
     attachment.sessionAssetUri,
+    hostFileUri,
     sessionScopedUri,
     relative?.startsWith('/') ? relative : undefined,
   ];
@@ -411,7 +421,7 @@ export const MessageItem = memo(function MessageItem({
     ? isCardInteractive
       ? 'chat-dialog-card-theme chat-dialog-card-interactive chat-message-font w-full rounded-3xl border px-4 py-4 break-words relative overflow-hidden'
       : 'chat-message-agent-bubble chat-message-font w-full rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-shadow'
-    : 'chat-message-font w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words relative overflow-hidden';
+    : 'chat-message-user-bubble chat-message-font w-full max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)
     .join(' ');

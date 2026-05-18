@@ -513,14 +513,14 @@ body,
 }
 
 .workspace-chat-theme-active .chat-dialog-card-theme {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18);
+  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.16);
   background:
     linear-gradient(
       145deg,
-      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08),
-      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.04)
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.048),
+      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.024)
     ),
-    rgb(15 23 42 / 0.78);
+    rgb(12 19 35 / 0.82);
   box-shadow:
     0 18px 42px rgb(15 23 42 / 0.42),
     inset 0 1px 0 rgb(255 255 255 / 0.04);
@@ -587,25 +587,25 @@ body,
 }
 
 .workspace-chat-theme-active .chat-message-agent-bubble {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1);
+  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12);
   background:
     linear-gradient(
       145deg,
-      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.035),
-      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.02)
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.034),
+      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.018)
     ),
-    rgb(15 23 42 / 0.76);
+    rgb(12 19 35 / 0.78);
 }
 
 .workspace-chat-theme-active .chat-message-user-bubble {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.14);
+  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.24);
   background:
     linear-gradient(
       145deg,
-      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08),
-      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.045)
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12),
+      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.055)
     ),
-    rgb(15 23 42 / 0.62);
+    rgb(15 23 42 / 0.68);
 }
 
 .workspace-chat-theme-active .chat-message-attachment-pill {

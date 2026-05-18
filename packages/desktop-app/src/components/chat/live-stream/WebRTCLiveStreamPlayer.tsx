@@ -179,8 +179,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   showFooter = true,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
+  const mobileClient = isMobileClient();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
-  const [desktopDockExpanded, setDesktopDockExpanded] = useState(true);
+  const [desktopDockExpanded, setDesktopDockExpanded] = useState(() => !isMobileClient());
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
@@ -204,8 +205,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!hideWindowChrome) {
       return;
     }
-    setDesktopDockExpanded(true);
-  }, [hideWindowChrome, stream.sessionId, stream.streamId]);
+    setDesktopDockExpanded(!mobileClient);
+  }, [hideWindowChrome, mobileClient, stream.sessionId, stream.streamId]);
 
   const metadataSurfaceSize = useMemo(() => {
     if (streamType !== 'desktop') {
@@ -252,7 +253,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [stream.frames, streamType]);
 
   const shouldRenderInMetadataAspect =
-    streamType === 'desktop' && aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
+    !mobileClient &&
+    streamType === 'desktop' &&
+    aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
   const effectiveRenderSurfaceSize =
     shouldRenderInMetadataAspect && metadataSurfaceSize ? metadataSurfaceSize : renderSurfaceSize;
   const encodedFrameCropStyle =
@@ -484,6 +487,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [shouldRefreshFallbackFrame]);
 
   const renderSurfaceAspectRatio =
+    !mobileClient &&
     effectiveRenderSurfaceSize &&
     effectiveRenderSurfaceSize.width > 0 &&
     effectiveRenderSurfaceSize.height > 0
@@ -531,10 +535,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     const dockStyle = { left: `${desktopDockPosition.x}px`, top: `${desktopDockPosition.y}px` };
     return (
       <div className="absolute z-40 pointer-events-auto" style={dockStyle}>
-        <div className="flex items-stretch gap-2 rounded-[1.4rem] border border-white/12 bg-slate-950/72 px-2 py-2 text-white shadow-2xl backdrop-blur-xl">
+        <div className="flex items-stretch gap-2 rounded-[1.4rem] border border-white/12 bg-slate-950/72 px-2 py-2 text-slate-300 shadow-2xl backdrop-blur-xl">
           <button
             type="button"
-            className="flex cursor-grab touch-none items-center justify-center rounded-xl px-1.5 text-white/45 transition hover:bg-white/10 hover:text-white/75 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+            className="flex cursor-grab touch-none items-center justify-center rounded-xl px-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
             aria-label="Move stream controls"
             onPointerDown={event => {
               event.preventDefault();
@@ -562,10 +566,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   type="button"
                   data-dock-action="true"
                   onClick={onBack}
-                  className="inline-flex min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-white/95 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
+                  className="inline-flex min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-xl bg-white/[0.05] px-1.5 py-1 text-slate-200 transition hover:bg-white/[0.09] hover:text-white focus-visible:outline-none"
                   aria-label={t('chatHeader.goBack')}
                 >
-                  <span className="text-[10px] font-semibold leading-none tracking-normal text-white/70">
+                  <span className="text-[10px] font-semibold leading-none tracking-normal text-slate-400">
                     Back
                   </span>
                   <span className="text-2xl leading-none">‹</span>
@@ -575,11 +579,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 type="button"
                 data-dock-action="true"
                 onClick={() => setDesktopDockExpanded(current => !current)}
-                className="inline-flex min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1 text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline-none"
+                className="inline-flex min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl bg-white/[0.05] px-1.5 py-1 text-slate-200 transition hover:bg-white/[0.09] hover:text-white focus-visible:outline-none"
                 aria-expanded={desktopDockExpanded}
                 aria-label={desktopDockExpanded ? 'Collapse controls menu' : 'Open controls menu'}
               >
-                <span className="text-[10px] font-semibold leading-none tracking-normal text-white/70">
+                <span className="text-[10px] font-semibold leading-none tracking-normal text-slate-400">
                   {desktopDockExpanded ? 'Collapse' : 'Expand'}
                 </span>
                 {desktopDockExpanded ? (
@@ -828,10 +832,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {webRtcConnected && webRtcRemoteStream ? (
           <div
             className={`relative flex h-full w-full items-center justify-center ${
-              hideWindowChrome ? 'px-0 py-2 sm:py-3' : 'p-2'
+              hideWindowChrome && !mobileClient ? 'px-0 py-2 sm:py-3' : hideWindowChrome ? '' : 'p-2'
             }`}
           >
-            {hideWindowChrome ? (
+            {hideWindowChrome && !mobileClient ? (
               <video
                 ref={webRtcBackgroundVideoRef}
                 aria-hidden="true"
@@ -849,10 +853,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               }`}
               style={{
                 ...(isInteractive ? { touchAction: 'none' as const } : null),
-                ...(renderSurfaceAspectRatio
-                  ? {
-                      aspectRatio: renderSurfaceAspectRatio,
-                      width: '100%',
+                ...(mobileClient
+                  ? { height: '100%', width: '100%' }
+                  : renderSurfaceAspectRatio
+                    ? {
+                        aspectRatio: renderSurfaceAspectRatio,
+                        width: '100%',
                       maxWidth: '100%',
                       maxHeight: '100%',
                     }
@@ -863,9 +869,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ref={webRtcVideoRef}
                 data-testid="webrtc-live-stream-video"
                 className={`select-none transition-opacity duration-150 ${
-                  shouldRenderInMetadataAspect
-                    ? 'h-full max-w-none object-fill'
-                    : 'h-auto w-auto max-h-full max-w-full object-contain'
+                  mobileClient
+                    ? 'h-auto w-auto max-h-full max-w-full object-contain'
+                    : shouldRenderInMetadataAspect
+                      ? 'h-full max-w-none object-fill'
+                      : 'h-auto w-auto max-h-full max-w-full object-contain'
                 }`}
                 style={{
                   ...(encodedFrameCropStyle ?? {}),

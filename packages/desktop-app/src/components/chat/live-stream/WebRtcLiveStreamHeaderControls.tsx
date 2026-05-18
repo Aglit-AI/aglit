@@ -85,6 +85,9 @@ export function WebRtcLiveStreamHeaderControls({
   const panelActionButtonClass = isTouchLayout
     ? 'stream-window-icon-button-plain rounded-full px-2.5 py-1.5 text-xs font-semibold'
     : 'stream-window-control-button rounded px-2 py-1 text-xs';
+  const typePanelInputClass = `aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-slate-100 outline-none ${
+    isTouchLayout ? 'text-base leading-6' : 'text-xs'
+  }`;
 
   useEffect(() => {
     if (!isInteractive) {
@@ -125,7 +128,9 @@ export function WebRtcLiveStreamHeaderControls({
     };
   }, [isTouchLayout, showSensitiveTypePanel]);
 
-  if (isPreview || (!isInteractive && !onToggleFramesVisible)) {
+  const canUseAppPicker = Boolean(onOpenAppPicker);
+
+  if (isPreview || (!isInteractive && !onToggleFramesVisible && !canUseAppPicker)) {
     return undefined;
   }
 
@@ -153,13 +158,15 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const actionButtonClass =
-    'stream-window-icon-button-plain flex min-h-11 min-w-[3.75rem] shrink-0 items-center justify-center rounded-full px-2 py-2 text-[10px] font-semibold';
+    'stream-window-icon-button-plain flex min-h-11 min-w-[3.75rem] shrink-0 items-center justify-center rounded-full bg-white/[0.06] px-2 py-2 text-[10px] font-semibold text-slate-300 hover:bg-white/[0.09] hover:text-slate-100';
   const interactiveActionButtonClass = `${actionButtonClass} disabled:cursor-not-allowed disabled:opacity-45`;
   const canUseInteractiveActions = isInteractive;
 
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
     <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
-      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">{label}</span>
+      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-slate-300">
+        {label}
+      </span>
       {icon}
     </span>
   );
@@ -181,7 +188,7 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
-          disabled={!canUseInteractiveActions}
+          disabled={!canUseAppPicker}
           onClick={() => {
             setShowSensitiveTypePanel(false);
             setShowTypePanel(false);
@@ -276,7 +283,7 @@ export function WebRtcLiveStreamHeaderControls({
               spellCheck={false}
               inputMode="text"
               enterKeyHint="send"
-              className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
+              className={typePanelInputClass}
             />
             <button
               onClick={() => void handlePasteIntoTypeInput(true)}
@@ -358,7 +365,7 @@ export function WebRtcLiveStreamHeaderControls({
               spellCheck={false}
               inputMode="text"
               enterKeyHint="send"
-              className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
+              className={typePanelInputClass}
             />
             <button
               onClick={() => void handlePasteIntoTypeInput(false)}

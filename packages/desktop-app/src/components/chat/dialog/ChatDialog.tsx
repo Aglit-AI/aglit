@@ -103,12 +103,15 @@ import {
   type StreamEvent,
   TEXT_CHAT_SLOW_FILLER_VARIATIONS,
   asRecord,
+  buildPausedActionFromPendingExecution,
   ensureClientMessageId,
   ensureDate,
   forwardEventToAvatarOverlay,
   getConversationHistoryHydrationSignature,
   isAuthErrorMessage,
   isConversationHistoryFullyHydrated,
+  isExecuteToolsPendingExecution,
+  isPendingApprovalExecution,
   logRecentChatDebug,
   normalizeConversationToolExecutions,
   queuedTodoRefreshCache,
@@ -977,7 +980,116 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [liveStreamMap]);
   const isRemoteScopedViewer = isRemoteScopedLocation();
 
+  const conversationSessionKey =
+    sessionId ?? currentSession?.id ?? initialSession?.id ?? forkSessionId ?? null;
+  const conversationFromStore = useSessionConversationStore(state =>
+    conversationSessionKey ? (state.conversations[conversationSessionKey] ?? null) : null
+  );
+
+  const sessionHasPersistedPendingApproval = useMemo(() => {
+    const sessionCandidates = [currentSession, conversationFromStore, initialSession];
+    return sessionCandidates.some(sessionCandidate => {
+      if (!sessionCandidate) {
+        return false;
+      }
+      return (
+        sessionCandidate.pausedAction?.status === 'pending' ||
+        sessionCandidate.sessionContext?.hasPendingApproval === true ||
+        (sessionCandidate.toolExecutions ?? []).some(isPendingApprovalExecution)
+      );
+    });
+  }, [conversationFromStore, currentSession, initialSession]);
+
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ??
+      sessionId ??
+      currentSession?.id ??
+      conversationFromStore?.id ??
+      initialSession?.id ??
+      storeSessionKey ??
+      null;
+    if (!targetSessionId) {
+      return;
+    }
+    if (
+      pendingToolApproval?.status === 'pending' &&
+      pendingToolApproval.id &&
+      !wasResolvedApproval(pendingToolApproval.id)
+    ) {
+      return;
+    }
+
+    const candidates = [
+      ...(currentSession?.toolExecutions ?? []),
+      ...(conversationFromStore?.toolExecutions ?? []),
+      ...(initialSession?.toolExecutions ?? []),
+    ];
+    if (candidates.length === 0) {
+      return;
+    }
+    const dedupedById = new Map<string, (typeof candidates)[number]>();
+    const withoutId: typeof candidates = [];
+    candidates.forEach(execution => {
+      if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+        dedupedById.set(execution.id.trim(), execution);
+      } else {
+        withoutId.push(execution);
+      }
+    });
+    const pendingExecutions = [...dedupedById.values(), ...withoutId].filter(execution => {
+      if (!isPendingApprovalExecution(execution)) {
+        return false;
+      }
+      if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+        return !wasResolvedApproval(execution.id.trim());
+      }
+      return true;
+    });
+    if (pendingExecutions.length === 0) {
+      return;
+    }
+    const latestPendingExecution =
+      [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
+      pendingExecutions[pendingExecutions.length - 1];
+    const fallbackApproval = buildPausedActionFromPendingExecution({
+      execution: latestPendingExecution,
+      agentId:
+        currentSession?.agentId ??
+        conversationFromStore?.agentId ??
+        initialSession?.agentId ??
+        agentId ??
+        'root-agent',
+      sessionId:
+        currentSession?.id ?? conversationFromStore?.id ?? initialSession?.id ?? targetSessionId,
+    });
+    if (
+      fallbackApproval &&
+      !wasResolvedApproval(fallbackApproval.id) &&
+      (pendingToolApproval?.id !== fallbackApproval.id ||
+        pendingToolApproval?.status !== fallbackApproval.status)
+    ) {
+      setPendingToolApproval(fallbackApproval);
+    }
+  }, [
+    agentId,
+    conversationFromStore,
+    currentSession,
+    initialSession,
+    pendingToolApproval?.id,
+    pendingToolApproval?.status,
+    resolvedApprovalVersion,
+    sessionId,
+    sessionIdRef,
+    setPendingToolApproval,
+    storeSessionKey,
+    wasResolvedApproval,
+  ]);
+
   const hasPendingApprovalSignal = useMemo(() => {
+    if (sessionHasPersistedPendingApproval) {
+      return true;
+    }
     if (storeActiveSession?.hasPendingApproval) {
       return true;
     }
@@ -989,6 +1101,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     pendingToolApproval?.sessionId,
     pendingToolApproval?.status,
+    sessionHasPersistedPendingApproval,
     storeActiveSession?.hasPendingApproval,
     storeSessionKey,
   ]);
@@ -1069,12 +1182,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isSyntheticFillerOutput,
     streamHealthTick,
   ]);
-
-  const conversationSessionKey =
-    sessionId ?? currentSession?.id ?? initialSession?.id ?? forkSessionId ?? null;
-  const conversationFromStore = useSessionConversationStore(state =>
-    conversationSessionKey ? (state.conversations[conversationSessionKey] ?? null) : null
-  );
 
   const hasHydratedSessionActivity = useMemo(() => {
     const candidates = [currentSession, conversationFromStore, initialSession];
@@ -1761,7 +1868,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       null;
     const suppressSlowFillers = shouldSuppressSlowTextFillers({
       approvalStatus: pendingToolApproval?.status,
-      sessionHasPendingApproval: storeActiveSession?.hasPendingApproval === true,
+      sessionHasPendingApproval:
+        storeActiveSession?.hasPendingApproval === true || sessionHasPersistedPendingApproval,
       chatProvider: normalizedChatProvider,
     });
     const shouldRunSlowFillers =
@@ -1897,6 +2005,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingToolApproval?.status,
     resolvedAgent?.providerSettings?.chatProvider,
     sessionId,
+    sessionHasPersistedPendingApproval,
     slowTextFillerPending,
     storeActiveSession?.hasPendingApproval,
   ]);
@@ -2523,18 +2632,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     loading ||
     (!awaitingUserMessage && chatActiveSessionEntry?.isStreaming === true) ||
     pendingToolApproval?.status === 'pending' ||
-    chatActiveSessionEntry?.hasPendingApproval === true;
+    chatActiveSessionEntry?.hasPendingApproval === true ||
+    sessionHasPersistedPendingApproval;
   const canSend = !loading && !queueing;
   const hasOlderHistory = Boolean(
     activeHistoryState?.hasOlderMessages || activeHistoryState?.hasOlderToolExecutions
   );
   const loadingOlderHistory = activeHistoryState?.loadingOlder === true;
-  const rawTimelineStreamingText =
+  const hasBlockingPendingApproval =
+    pendingToolApproval?.status === 'pending' ||
+    chatActiveSessionEntry?.hasPendingApproval === true ||
+    sessionHasPersistedPendingApproval;
+  const rawTimelineStreamingTextCandidate =
     streamingOutput && streamingOutput.length > 0 ? streamingOutput : slowTextFillerText;
+  const rawTimelineStreamingText =
+    hasBlockingPendingApproval && isSyntheticFillerOutput(rawTimelineStreamingTextCandidate)
+      ? ''
+      : rawTimelineStreamingTextCandidate;
   const rawTimelineStreamingTextIsSyntheticFiller =
-    (!streamingOutput || streamingOutput.length === 0) && slowTextFillerText.length > 0
-      ? true
-      : isStreamingOutputSyntheticFiller;
+    rawTimelineStreamingText.length === 0
+      ? false
+      : hasBlockingPendingApproval && isSyntheticFillerOutput(rawTimelineStreamingText)
+        ? false
+        : (!streamingOutput || streamingOutput.length === 0) && slowTextFillerText.length > 0
+          ? true
+          : isStreamingOutputSyntheticFiller;
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
   const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
@@ -4721,15 +4843,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showTransientLastUserMessage(trimmed, { durationMs: displayTimeMs });
       }
 
-      if (isVoiceMode && voiceServerLoopEnabled) {
+      let summonAttachments: AttachmentPayload[] | undefined;
+      const pendingAttachment = getPendingAttachment(ensuredSessionId);
+      if (pendingAttachment) {
+        try {
+          const base64 = await readAttachmentAsBase64(pendingAttachment.file);
+          summonAttachments = [
+            {
+              ...pendingAttachment,
+              name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
+              mimeType:
+                pendingAttachment.mimeType ||
+                pendingAttachment.file.type ||
+                'application/octet-stream',
+              size: pendingAttachment.size ?? pendingAttachment.file.size,
+              base64,
+              localUri: pendingAttachment.previewUrl ?? undefined,
+            },
+          ];
+        } catch (error) {
+          console.error('[ChatDialog] sendSummonMessage failed to read attachment:', error);
+          showError(t('chat.dialogErrors.failedPrepareAttachment'));
+          return;
+        }
+      }
+
+      if (isVoiceMode && voiceServerLoopEnabled && !summonAttachments) {
         await sendUserText(trimmed, { source: 'summon-prop' });
+        clearPendingAttachment(ensuredSessionId);
         return;
       }
       if (isVoiceMode) {
-        await sendVoiceMessage(trimmed);
+        await sendVoiceMessage(trimmed, { attachments: summonAttachments });
+        clearPendingAttachment(ensuredSessionId);
         return;
       }
-      await sendTextMessage(trimmed);
+      await sendTextMessage(trimmed, { attachments: summonAttachments });
+      clearPendingAttachment(ensuredSessionId);
     };
 
     void dispatchSummon().catch(error => {
@@ -4745,12 +4895,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendUserText,
     sendVoiceMessage,
     sendTextMessage,
+    getPendingAttachment,
+    readAttachmentAsBase64,
+    clearPendingAttachment,
     setLastSummonKey,
     currentSession,
     conversationFromStore,
     initialSession,
     shouldShowTransientVoiceUserMessage,
     showTransientLastUserMessage,
+    showError,
+    t,
   ]);
 
   const handleAvatarRejectTool = useCallback(() => {

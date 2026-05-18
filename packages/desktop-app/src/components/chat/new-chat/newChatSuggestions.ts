@@ -734,17 +734,17 @@ const createVideoRailItem = (
 });
 
 const withBackgroundAppendInstruction = (prompt: string): string =>
-  `${prompt.trim()}\n\nRead the linked provider skill first. Prefer ChatGPT for the image, then fall back to Gemini, then Grok if the earlier provider is signed out, blocked, weak, or unavailable. After the final image is generated, immediately add that finished result to my app backgrounds.`;
+  `${prompt.trim()}\n\nRead the linked provider skill first. Prefer imagegen for the image when available, then fall back to ChatGPT, Gemini, then Grok if the earlier provider is unavailable, signed out, blocked, or weak. After the final image is generated, immediately add that finished result to my app backgrounds.`;
 
 const withVideoInstruction = (imageStylePrompt: string, videoMotionHint: string): string =>
-  `Read the linked provider skill first. Use ChatGPT to transform the attached photo: ${imageStylePrompt} Fall back to Gemini then Grok if ChatGPT is unavailable. Then use Grok imagine with imagineType="video" and the styled image as the start image to animate the scene — ${videoMotionHint}. Download the finished video and add it to my app backgrounds.`;
+  `Read the linked provider skill first. Use imagegen to transform the attached photo when available: ${imageStylePrompt} Fall back to ChatGPT, Gemini, then Grok if imagegen is unavailable. Then use Grok imagine with imagineType="video" and the styled image as the start image to animate the scene — ${videoMotionHint}. Download the finished video and add it to my app backgrounds.`;
 
 const withSimpleVideoInstruction = (
   label: string,
   imageStylePrompt: string,
   videoMotionHint: string
 ): string =>
-  `Animate this photo as a ${label} video. Use ChatGPT to transform the attached image: ${imageStylePrompt} Then use Grok imagine with imagineType="video" and the styled image as the start to animate it — ${videoMotionHint}. Download the video and add it to my backgrounds.`;
+  `Animate this photo as a ${label} video. Use imagegen to transform the attached image when available: ${imageStylePrompt} Fall back to ChatGPT if imagegen is unavailable. Then use Grok imagine with imagineType="video" and the styled image as the start to animate it — ${videoMotionHint}. Download the video and add it to my backgrounds.`;
 
 const buildPersonalizedBackgroundRemixPrompt = (
   background: NonNullable<HomePersonalization['backgrounds']>[number]

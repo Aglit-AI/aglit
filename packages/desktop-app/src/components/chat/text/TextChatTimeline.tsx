@@ -734,15 +734,11 @@ export function buildTimelineItems(
   };
 
   if (session.toolExecutions?.length) {
-    const visibleTools = filterExecuteToolsChildExecutions(
-      includeHiddenMessages
-        ? session.toolExecutions
-        : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
-    );
-    const filteredTools = hidePrewarmGreeting
-      ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
-      : visibleTools;
-    filteredTools.forEach(tool => {
+    const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
+    const filteredAssistantTextTools = hidePrewarmGreeting
+      ? assistantTextTools.filter(tool => !shouldSuppressPrewarmTool(tool))
+      : assistantTextTools;
+    filteredAssistantTextTools.forEach(tool => {
       const speakText = resolveSpeakText(tool);
       const respondToUserText = resolveRespondToUserText(tool);
       const messageText = speakText || respondToUserText;
@@ -2991,7 +2987,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const thinkingText = t('chat.thinking');
   const thinkingBannerElement = showThinkingBanner ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
+      <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
           <Bot size={14} className="aglit-accent-icon" />
           <span className="aglit-accent-text text-xs font-semibold uppercase">
@@ -3020,7 +3016,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const pendingApprovalBannerElement =
     pendingApproval && canOpenApprovalDialog ? (
       <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-        <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
+        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-white">
               {pendingApproval.type === 'manual'
@@ -3057,7 +3053,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
+          <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
               <Bot size={14} className="aglit-accent-icon" />
               <span className="aglit-accent-text text-xs font-semibold uppercase">

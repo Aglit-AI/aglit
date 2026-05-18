@@ -301,14 +301,14 @@ const deriveWorkspacePaletteFromLogoColors = (
   const normalizedSecondary = isNearMonochromeLogo ? toNeutralGray(secondaryInput) : secondaryInput;
 
   const primary = tuneColor(normalizedPrimary, {
-    saturationMul: 0.94,
-    lightnessMul: 0.72,
-    lightnessAdd: -0.04,
+    saturationMul: 0.9,
+    lightnessMul: 0.58,
+    lightnessAdd: -0.06,
   });
   const secondary = tuneColor(normalizedSecondary, {
-    saturationMul: 0.92,
-    lightnessMul: 0.7,
-    lightnessAdd: -0.05,
+    saturationMul: 0.88,
+    lightnessMul: 0.56,
+    lightnessAdd: -0.07,
   });
   const deepBase = mixRgb(primary, { r: 4, g: 9, b: 18 }, 0.82);
   const bgStart = tuneColor(mixRgb(primary, deepBase, 0.68), {

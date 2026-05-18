@@ -284,13 +284,15 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const showTimeline = canToggleFramesVisible && framesVisible;
   const allowScopedRemoteDesktopFrameFallback =
     isScopedRemoteChat() &&
-    shouldAttachDedicatedWebRtc &&
+    isDeadStreamStatus &&
     streamType === 'desktop' &&
     Boolean(sessionId) &&
     Boolean(streamId);
+  const hasTerminalFrameFallback = visualFrames.length > 0 && isDeadStreamStatus;
   const allowFrameFallback =
-    allowFrameFallbackOverride ??
-    (visualFrames.length > 0 || (status !== 'ended' && allowScopedRemoteDesktopFrameFallback));
+    (allowFrameFallbackOverride ?? hasTerminalFrameFallback) &&
+    hasTerminalFrameFallback &&
+    (streamType !== 'desktop' || allowScopedRemoteDesktopFrameFallback || !isScopedRemoteChat());
 
   useEffect(() => {
     if (typeof window === 'undefined') {

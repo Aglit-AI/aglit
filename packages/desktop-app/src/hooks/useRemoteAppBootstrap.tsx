@@ -1187,7 +1187,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     let currentEffectiveDeviceId = remoteHeaderSelectedDeviceId || deviceId;
-    if (localRemoteDevHost) {
+    if (localRemoteDevHost && !deviceId) {
       const localDevDevice = await loadLocalRemoteDevDevice();
       if (localDevDevice) {
         const localDeviceId = localDevDevice.deviceId;

@@ -216,7 +216,6 @@
   "src/hooks/useWorkspace.ts",
   "src/components/home/HomeAgentAccessAnchoredPanel.tsx",
   "src/components/home/HomeAgentSettingsDialogs.tsx",
-  "src/components/home/HomeAglitWidgetsRow.tsx",
   "src/hooks/useRemoteChatPublish.ts",
   "src/hooks/useWorkspace.ts",
   "src/pages/NewChatPage.tsx",

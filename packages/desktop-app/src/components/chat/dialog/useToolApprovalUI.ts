@@ -496,8 +496,12 @@ export function useToolApprovalUI({
       pendingTool && pendingTool.arguments && typeof pendingTool.arguments === 'object'
         ? (pendingTool.arguments as Record<string, unknown>)
         : null;
-    if (!pendingArguments) return null;
-    const toolId = pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? 'pending_tool';
+    const isManualApproval = effectivePendingApproval.type === 'manual';
+    if (!pendingArguments && !isManualApproval) return null;
+    const toolId =
+      pendingTool?.presentation?.resolvedToolId ??
+      pendingTool?.name ??
+      (isManualApproval ? 'manual_action' : 'pending_tool');
     const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
     const schemaDisplayName =
       schema?.displayName && typeof schema.displayName === 'string'
@@ -534,10 +538,12 @@ export function useToolApprovalUI({
       createToolPresentation({
         toolName,
         resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
-        displayName: schemaDisplayName ?? 'Tool',
+        displayName: schemaDisplayName ?? (isManualApproval ? 'Manual action' : 'Tool'),
         actionLabel:
           typeof pendingMetadata?.actionLabel === 'string'
             ? pendingMetadata.actionLabel
+            : isManualApproval
+              ? (effectivePendingApproval.manualActions?.[0]?.label ?? 'Continue')
             : undefined,
         appIcon: effectivePendingApproval?.appIcon,
         appId: effectivePendingApproval?.appId,
@@ -546,7 +552,12 @@ export function useToolApprovalUI({
       id: effectivePendingApproval.id,
       toolName,
       presentation,
-      arguments: pendingArguments,
+      arguments:
+        pendingArguments ??
+        ({
+          message: effectivePendingApproval.message,
+          manualActions: effectivePendingApproval.manualActions ?? [],
+        } satisfies Record<string, unknown>),
       result: null,
       isError: false,
       timestamp: effectivePendingApproval.createdAt,

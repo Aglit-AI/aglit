@@ -136,6 +136,7 @@ export interface ActiveSession {
   toolExecutionActive?: boolean; // True when tools are executing (for loading state)
   hasPendingApproval?: boolean; // True when session is waiting for user approval
   prewarm?: boolean; // True when this is a prewarmed session awaiting first message
+  awaitingUserMessage?: boolean; // True when p1_system wait_for_message is holding the turn
   pausedAction?: SessionPausedAction | null; // Pending approval details (if available)
 }
 
@@ -1120,20 +1121,24 @@ class SSESubscriptionManager {
           eventType === 'tool_start' &&
           session.status === 'stopped' &&
           (isHiddenToolStart || isCrossAgentToolStart);
-        const isSystemWaitingAction = (() => {
+        const systemWaitingAction = (() => {
           if (eventType !== 'tool_start') {
-            return false;
+            return null;
           }
           const toolName = resolvedToolStartData?.toolName;
           const toolAction = resolvedToolStartData?.toolAction;
-          return (
+          if (
             toolName === 'p1_system' &&
             (toolAction === 'wait_for_message' || toolAction === 'request_clarification')
-          );
+          ) {
+            return toolAction;
+          }
+          return null;
         })();
-        if (isSystemWaitingAction) {
-          session.status = 'stopped';
+        if (systemWaitingAction) {
+          session.status = systemWaitingAction === 'wait_for_message' ? 'active' : 'stopped';
           session.messageStreamActive = false;
+          session.awaitingUserMessage = systemWaitingAction === 'wait_for_message';
           session.recentStopAt = undefined;
           this.clearToolExecutionState(sessionId);
         } else if (shouldPreserveStoppedStatusForToolStart) {
@@ -1288,14 +1293,17 @@ class SSESubscriptionManager {
           // Treat respond_to_user completion as turn completion immediately so
           // the UI does not keep showing the session as active while the worker
           // process remains alive for warm reuse/follow-ups.
-          session.status = 'stopped';
+          session.status = isRespondToUser ? 'stopped' : 'active';
           session.messageStreamActive = false;
+          session.awaitingUserMessage = isWaitForMessage;
           session.recentStopAt = undefined;
           this.clearToolExecutionState(sessionId);
         } else if (eventType === 'tool_complete' && isRequestClarification) {
           // request_clarification can continue immediately after a user reply.
           // Keep it non-streaming and let follow_up_received mark the resumed turn active.
+          session.status = 'stopped';
           session.messageStreamActive = false;
+          session.awaitingUserMessage = false;
           this.syncToolExecutionState(session, sessionId);
         } else {
           this.syncToolExecutionState(session, sessionId);
@@ -1331,6 +1339,7 @@ class SSESubscriptionManager {
       if (session) {
         session.status = 'stopped';
         session.messageStreamActive = false;
+        session.awaitingUserMessage = false;
         session.recentStopAt = Date.now();
         this.clearToolExecutionState(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
@@ -1348,6 +1357,7 @@ class SSESubscriptionManager {
       if (session) {
         session.messageStreamActive = false;
         session.status = 'stopped';
+        session.awaitingUserMessage = false;
         session.recentStopAt = undefined;
         this.clearToolExecutionState(sessionId);
         if (!hasSessionSubscription && session.agentId) {
@@ -1504,6 +1514,7 @@ class SSESubscriptionManager {
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
         pausedAction: snapshot.pausedAction ?? null,
         prewarm: snapshot.prewarm ?? false,
+        awaitingUserMessage: snapshot.awaitingUserMessage ?? false,
       };
       if (session.hasPendingApproval) {
         session.messageStreamActive = false;
@@ -1635,6 +1646,7 @@ class SSESubscriptionManager {
       }
     } else if (lastEvent.type === 'follow_up_received') {
       this.localStoppedSessions.delete(sessionId);
+      session.awaitingUserMessage = false;
       if (session.status !== 'active') {
         session.status = 'active';
         this.notifyListeners();
@@ -1647,6 +1659,10 @@ class SSESubscriptionManager {
       let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.awaitingUserMessage) {
+        session.awaitingUserMessage = false;
         changed = true;
       }
       if (session.status !== 'stopped') {
@@ -1668,6 +1684,10 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         changed = true;
       }
+      if (session.awaitingUserMessage) {
+        session.awaitingUserMessage = false;
+        changed = true;
+      }
       if (session.status !== 'stopped') {
         session.status = 'stopped';
         changed = true;
@@ -1681,6 +1701,10 @@ class SSESubscriptionManager {
       let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.awaitingUserMessage) {
+        session.awaitingUserMessage = false;
         changed = true;
       }
       if (session.status !== 'ended') {

@@ -49,6 +49,14 @@ type AppControlPickerDialogProps = {
   workspaceId?: string | null;
 };
 
+const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      window.setTimeout(() => reject(new Error(message)), timeoutMs);
+    }),
+  ]);
+
 const normalizeApplications = (value: unknown): AppControlApplicationInfo[] => {
   if (!Array.isArray(value)) {
     return [];
@@ -140,24 +148,32 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     try {
       let nextApplications: AppControlApplicationInfo[] = [];
       try {
-        const response = await typedApi.get('/desktop-sessions/running-applications');
+        const response = await withTimeout(
+          typedApi.get('/desktop-sessions/running-applications'),
+          2500,
+          'Timed out loading local applications.'
+        );
         nextApplications = normalizeApplications(
           (response as { applications?: unknown }).applications
         );
       } catch (localError) {
         console.warn('[AppControlPickerDialog] Local app list failed, using tool fallback:', localError);
-        const result = await p1_desktopTools.desktop(
-          { action: 'list_apps' },
-          'UI: List apps for stream app control',
-          {
-            agentId: agentId ?? undefined,
-            hiddenFromConversation: true,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userHidden: true,
-            userInitiated: true,
-            workspaceId: workspaceId ?? undefined,
-          }
+        const result = await withTimeout(
+          p1_desktopTools.desktop(
+            { action: 'list_apps' },
+            'UI: List apps for stream app control',
+            {
+              agentId: agentId ?? undefined,
+              hiddenFromConversation: true,
+              sessionId: sessionId ?? undefined,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+              workspaceId: workspaceId ?? undefined,
+            }
+          ),
+          7000,
+          'Timed out loading applications from the desktop tool.'
         );
         if (!result.success) {
           throw new Error(result.error || t('chat.failedToFetchApps'));
@@ -187,7 +203,11 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     setSelectingKey(key);
     setError(null);
     try {
-      await onSelectTarget(target);
+      await withTimeout(
+        Promise.resolve(onSelectTarget(target)),
+        15000,
+        'Timed out opening app control.'
+      );
       onClose();
     } catch (err) {
       console.error('[AppControlPickerDialog] Failed to select app target:', err);

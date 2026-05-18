@@ -46,6 +46,20 @@ function runPnpmScript(filter, scriptName) {
   }
 }
 
+function fixWorkspaceEsmImports(packageName) {
+  const packageRoot = path.join(repoRoot, 'packages', packageName);
+  const scriptPath = path.join(repoRoot, 'scripts', 'build', 'fix-esm-imports.js');
+  const result = spawnSync(process.execPath, [scriptPath], {
+    cwd: packageRoot,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+  if (result.status !== 0) {
+    const reason = result.error?.message || `status ${result.status}`;
+    throw new Error(`${packageName} ESM import repair failed with ${reason}`);
+  }
+}
+
 function resetDirectory(targetDir) {
   fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   fs.mkdirSync(targetDir, { recursive: true });
@@ -92,6 +106,10 @@ function syncWorkspacesIntoApp(appPath) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.skipExport) {
+    fixWorkspaceEsmImports('template-workspace');
+    fixWorkspaceEsmImports('default-workspace');
+    fixWorkspaceEsmImports('aglit-workspace');
+    fixWorkspaceEsmImports('enterprise-workspace');
     runPnpmScript('@aglit-ai/aglit-workspace', 'export:defaults');
     runPnpmScript('@aglit-ai/enterprise-workspace', 'export:defaults');
   }

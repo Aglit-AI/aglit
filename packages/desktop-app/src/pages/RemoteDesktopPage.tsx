@@ -1124,6 +1124,7 @@ export function RemoteDesktopPage() {
     effectiveRequiresEmail,
     effectiveRequiresTwoFactor,
     handleTwoFactorComplete,
+    isMobileEmbed,
     mobileAuthReady,
     mobileBridgeReady,
     refreshAuthGate,

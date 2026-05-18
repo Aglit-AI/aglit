@@ -109,6 +109,7 @@
     "deploy:managed:fast:canary": "pnpm run deploy:managed:fast -- --tags canary",
     "deploy:managed:fast:linux": "pnpm run deploy:managed:fast -- --os linux",
     "deploy:managed:email-groups:check": "node ../../scripts/deploy/check-managed-email-groups.mjs",
+    "deploy:managed:access:add-email": "node ../../scripts/deploy/add-managed-remote-access-email.mjs",
     "deploy:help": "node scripts/deploy.js --help",
     "deploy:test": "node scripts/deploy.js --dry-run",
     "deploy:local": "node scripts/deploy-local.js",

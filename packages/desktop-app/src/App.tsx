@@ -207,7 +207,6 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
   'devices-tv',
   'devices-smart-home',
   'devices-printers',
-  'widgets',
   'apps',
   'browser',
   'container',
@@ -533,8 +532,6 @@ function AppShell({
         return '/security/devices/printers';
       case 'devices-smart-home':
         return '/security/devices/smart-home';
-      case 'widgets':
-        return '/widgets';
       case 'apps':
         return '/apps';
       case 'browser':
@@ -1206,8 +1203,7 @@ function AppShell({
                 | 'tasks'
                 | 'chat'
                 | 'container'
-                | 'browser'
-                | 'widgets';
+                | 'browser';
               sourceUrl?: string;
               searchQuery?: string;
               agentId?: string;

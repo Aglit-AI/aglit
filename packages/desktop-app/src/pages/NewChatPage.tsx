@@ -667,7 +667,7 @@ const isTaskRailImageUrl = (value: string | undefined): value is string => {
   if (/^data:image\//i.test(trimmed)) {
     return trimmed.length <= 32_000;
   }
-  if (/\/workspaces\/[^/?#]+(?:\/widgets\/[^/?#]+)?\/icon(?:[?#]|$)/i.test(trimmed)) {
+  if (/\/workspaces\/[^/?#]+\/icon(?:[?#]|$)/i.test(trimmed)) {
     return true;
   }
   return /\.(?:png|jpe?g|webp|gif|svg)(?:[?#]|$)/i.test(trimmed);
@@ -1413,14 +1413,37 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const homeTasks = React.useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
+    const taskTimestamp = (task: UITask): number => {
+      const updatedAt = (task as { updatedAt?: unknown }).updatedAt;
+      const createdAt = (task as { createdAt?: unknown }).createdAt;
+      const parsedUpdatedAt = typeof updatedAt === 'string' ? Date.parse(updatedAt) : Number.NaN;
+      if (Number.isFinite(parsedUpdatedAt)) {
+        return parsedUpdatedAt;
+      }
+      const parsedCreatedAt = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN;
+      return Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : 0;
+    };
     return [...scopedTasks].sort((a, b) => {
+      if (!isDefaultSelectedWorkspace) {
+        const aManaged = Boolean(resolveManagedTaskSource(a));
+        const bManaged = Boolean(resolveManagedTaskSource(b));
+        if (aManaged !== bManaged) {
+          return aManaged ? 1 : -1;
+        }
+        if (!aManaged && !bManaged) {
+          const timestampDiff = taskTimestamp(b) - taskTimestamp(a);
+          if (timestampDiff !== 0) {
+            return timestampDiff;
+          }
+        }
+      }
       const rankDiff = (statusRank[a.status] ?? 99) - (statusRank[b.status] ?? 99);
       if (rankDiff !== 0) {
         return rankDiff;
       }
       return (a.name || '').localeCompare(b.name || '');
     });
-  }, [scopedTasks]);
+  }, [isDefaultSelectedWorkspace, scopedTasks]);
   const emailTriggerMailboxes = React.useMemo(
     () =>
       Array.from(
@@ -1655,7 +1678,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
     !isRemoteScopedLocation() &&
     Boolean((window as any).electronAPI?.avatarMode?.enable);
   const workspaceTaskEntries = React.useMemo(() => {
-    const items =
+    const runtimeItems = homeTasks.map(task => {
+      const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+      const managedSource = resolveManagedTaskSource(task);
+      const workspaceIconUrl = resolveTaskRailImageUrl(
+        resolveWorkspaceIconUrl(managedSource?.workspaceId, managedSource?.companyLogoUrl) ??
+          undefined
+      );
+      const taskName = preview.title || task.name?.trim() || 'Untitled Task';
+      const taskSubtitle = preview.subtitle || task.description?.trim() || '';
+      const previewImageUrl = resolveTaskRailImageUrl(preview.imageUrl);
+      return {
+        id: task.id,
+        runTaskId: task.id,
+        taskName,
+        taskSubtitle,
+        previewImageUrl,
+        thumbImageUrl: workspaceIconUrl,
+        isPersonalized: (task as Record<string, unknown>).source === 'personalization',
+      };
+    });
+    const workspaceIconUrl = resolveTaskRailImageUrl(
+      resolveWorkspaceIconUrl(selectedWorkspace.id, selectedWorkspace.companyLogoUrl) ?? undefined
+    );
+    const referenceItems =
       !isDefaultSelectedWorkspace && workspaceReferenceResources.tasks.length > 0
         ? [...workspaceReferenceResources.tasks]
             .sort((left, right) => {
@@ -1666,44 +1712,37 @@ export const NewChatPage = React.memo(function NewChatPage() {
               }
               return (left.name || '').localeCompare(right.name || '');
             })
-            .map(task => {
-              const workspaceIconUrl = resolveTaskRailImageUrl(
-                resolveWorkspaceIconUrl(selectedWorkspace.id, selectedWorkspace.companyLogoUrl) ??
-                  undefined
-              );
-              return {
-                id: task.id,
-                runTaskId: task.id,
-                taskName: task.name?.trim() || 'Untitled Task',
-                taskSubtitle: task.description?.trim() || '',
-                previewImageUrl: undefined as string | undefined,
-                thumbImageUrl: resolveTaskRailImageUrl(task.icon) ?? workspaceIconUrl,
-                isPersonalized: false,
-              };
-            })
-        : homeTasks.map(task => {
-            const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-            const managedSource = resolveManagedTaskSource(task);
-            const workspaceIconUrl = resolveTaskRailImageUrl(
-              resolveWorkspaceIconUrl(managedSource?.workspaceId, managedSource?.companyLogoUrl) ??
-                undefined
-            );
-            const taskName = preview.title || task.name?.trim() || 'Untitled Task';
-            const taskSubtitle = preview.subtitle || task.description?.trim() || '';
-            const previewImageUrl = resolveTaskRailImageUrl(preview.imageUrl);
-            return {
+            .map(task => ({
               id: task.id,
               runTaskId: task.id,
-              taskName,
-              taskSubtitle,
-              previewImageUrl,
-              thumbImageUrl: workspaceIconUrl,
-              isPersonalized: (task as Record<string, unknown>).source === 'personalization',
-            };
-          });
+              taskName: task.name?.trim() || 'Untitled Task',
+              taskSubtitle: task.description?.trim() || '',
+              previewImageUrl: undefined as string | undefined,
+              thumbImageUrl: resolveTaskRailImageUrl(task.icon) ?? workspaceIconUrl,
+              isPersonalized: false,
+            }))
+        : [];
+    const mergedItems =
+      !isDefaultSelectedWorkspace && referenceItems.length > 0
+        ? [...runtimeItems, ...referenceItems]
+        : runtimeItems;
+    const seenTaskIds = new Set<string>();
+    const items = mergedItems.filter(task => {
+      if (!task.id || seenTaskIds.has(task.id)) {
+        return false;
+      }
+      seenTaskIds.add(task.id);
+      return true;
+    });
 
     return items.slice(0, MAX_WORKSPACE_TASK_RAIL_ITEMS);
-  }, [homeTasks, isDefaultSelectedWorkspace, workspaceReferenceResources.tasks]);
+  }, [
+    homeTasks,
+    isDefaultSelectedWorkspace,
+    selectedWorkspace.companyLogoUrl,
+    selectedWorkspace.id,
+    workspaceReferenceResources.tasks,
+  ]);
   const [stickyWorkspaceTaskEntries, setStickyWorkspaceTaskEntries] =
     React.useState(workspaceTaskEntries);
   React.useEffect(() => {
@@ -3399,8 +3438,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agentId, draftSessionId, refreshQueuedMessages, showError]
   );
 
-  const canSend =
-    draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+  const canSend = draft.trim().length > 0 || Boolean(pendingAttachment);
 
   React.useEffect(() => {
     if (process.env.NODE_ENV === 'production' || typeof window === 'undefined') {

@@ -3697,8 +3697,66 @@ function syncManagedWorkspaceResources(resourcesDir) {
   }
 }
 
+function syncManagedActionToolsDist() {
+  const syncScript = path.join(REPO_ROOT, 'scripts', 'sync', 'sync-action-tools.ts');
+  if (!fs.existsSync(syncScript)) {
+    throw new Error(`sync-action-tools script missing at ${syncScript}`);
+  }
+  run(`node --experimental-strip-types ${quote(syncScript)}`, { cwd: REPO_ROOT });
+}
+
+function syncManagedActionToolsResources(resourcesDir) {
+  syncManagedActionToolsDist();
+
+  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
+  const actionToolSources = [
+    {
+      source: path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools'),
+      target: path.join(actionToolsResourcesDir, 'tools'),
+    },
+    {
+      source: path.join(
+        REPO_ROOT,
+        'packages',
+        'default-workspace',
+        'dist',
+        'tools',
+        'app-tools'
+      ),
+      target: path.join(actionToolsResourcesDir, 'app-tools'),
+    },
+    {
+      source: path.join(
+        REPO_ROOT,
+        'packages',
+        'default-workspace',
+        'dist',
+        'tools',
+        'device-tools'
+      ),
+      target: path.join(actionToolsResourcesDir, 'device-tools'),
+    },
+  ];
+
+  fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
+  for (const { source, target } of actionToolSources) {
+    if (!fs.existsSync(source)) {
+      log(`Skipping managed action-tools resource sync; source missing: ${source}`);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.cpSync(source, target, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+  }
+}
+
 function patchManagedResourcesTree({ resourcesDir, mode = 'full' }) {
   syncManagedWorkspaceResources(resourcesDir);
+  syncManagedActionToolsResources(resourcesDir);
 
   const desktopElectronAppDist = path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app');
   const desktopElectronDist = path.join(DESKTOP_APP_DIR, 'dist-electron');
@@ -4765,6 +4823,7 @@ async function packageManagedMacBundle({ changedFiles = null, managedPlainFiles 
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
   buildManagedMacBundleArtifacts({ env, changedFiles });
+  syncManagedActionToolsDist();
   run(
     'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
     {

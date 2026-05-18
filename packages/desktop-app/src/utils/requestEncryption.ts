@@ -153,12 +153,14 @@ export async function storeEncryptionKeyPair(
  * Set the server's public key for ECDH key exchange.
  */
 export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string): Promise<void> {
-  cachedDeviceKey = null; // Clear cache when server key changes
-
   // Check for injected keys from mobile app WebView
   const injected =
     typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
   if (injected && typeof injected === 'object') {
+    if (injected.serverPublicKeyBase64 === serverPublicKeyBase64) {
+      return;
+    }
+    cachedDeviceKey = null; // Clear cache when server key changes
     // Mobile embeds inject raw ECDH material instead of IndexedDB CryptoKeys.
     // When the server rotates its public key during auth bootstrap, update the
     // injected material and discard any derived AES key so requests re-derive
@@ -184,6 +186,8 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
     }
     return;
   }
+
+  cachedDeviceKey = null; // Clear cache when server key changes
 
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {

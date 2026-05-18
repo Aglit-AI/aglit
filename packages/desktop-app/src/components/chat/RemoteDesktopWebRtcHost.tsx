@@ -86,20 +86,60 @@ type HostWebRtcErrorPayload = {
   permission?: 'screen-recording';
 };
 
+type WebRtcTypeInputMessage = Extract<WebRtcInputMessage, { type: 'type' }>;
+type WebRtcScrollInputMessage = Extract<WebRtcInputMessage, { type: 'scroll' }>;
+
+type PendingTypeInputBatch = {
+  message: WebRtcTypeInputMessage;
+  sessionId: string;
+  receivedAt: number;
+};
+
+type PendingScrollInputBatch = {
+  message: WebRtcScrollInputMessage;
+  sessionId: string;
+  receivedAt: number;
+};
+
 type ActiveWebRtcHostConnection = {
   request: RemoteDesktopWebRtcRequest;
   peer: RTCPeerConnection;
   mediaStream: MediaStream;
   mediaCleanup: (() => void) | null;
   pollTimer: number | null;
+  perfStatsTimer: number | null;
+  lastHostStatsSample: HostWebRtcPerfSample | null;
   since: number;
   token: number;
   agentId: string;
   lastHostEventAt: number;
-  pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string } | null;
+  pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string; receivedAt: number } | null;
   moveDispatchTimer: number | null;
-  moveDispatchInFlight: boolean;
+  pendingTypeInputBatch: PendingTypeInputBatch | null;
+  typeInputTimer: number | null;
+  pendingScrollInputBatch: PendingScrollInputBatch | null;
+  scrollInputTimer: number | null;
   reliableInputQueue: Promise<void>;
+  lastMoveInputPerfLogAt: number;
+  moveInputPerfBucket: HostWebRtcInputPerfBucket;
+};
+
+type HostWebRtcPerfSample = {
+  sampledAt: number;
+  framesEncoded?: number;
+  framesSent?: number;
+  bytesSent?: number;
+  totalEncodeTime?: number;
+  qpSum?: number;
+};
+
+type HostWebRtcInputPerfBucket = {
+  count: number;
+  maxInputAgeMs: number;
+  maxDispatchMs: number;
+  totalDispatchMs: number;
+  lastSeq?: number;
+  lastDebugId?: string;
 };
 
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 100;
@@ -119,6 +159,33 @@ const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1920;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 18_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 2_500;
+const WEBRTC_MOVE_COALESCE_DELAY_MS = 16;
+const WEBRTC_TYPE_BATCH_DELAY_MS = 24;
+const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
+const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
+const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
+
+const getFiniteNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const roundNumber = (value: number | undefined, digits = 1): number | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+};
+
+const getInputSentAtMs = (message: WebRtcInputMessage): number | undefined =>
+  getFiniteNumber(message.clientSentAtEpochMs) ?? getFiniteNumber(message.sentAt);
+
+const getInputAgeMs = (message: WebRtcInputMessage, now = Date.now()): number | undefined => {
+  const sentAt = getInputSentAtMs(message);
+  if (sentAt === undefined) {
+    return undefined;
+  }
+  return Math.max(0, now - sentAt);
+};
 
 const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
@@ -127,6 +194,16 @@ const canUseFrameBackedWebRtcCapture = (): boolean =>
   typeof window !== 'undefined' &&
   typeof HTMLCanvasElement !== 'undefined' &&
   typeof HTMLCanvasElement.prototype.captureStream === 'function';
+
+const areWebRtcInputTargetsEqual = (
+  left: WebRtcInputMessage['target'],
+  right: WebRtcInputMessage['target']
+): boolean =>
+  left.streamType === right.streamType &&
+  left.appId === right.appId &&
+  left.windowId === right.windowId &&
+  left.tabId === right.tabId &&
+  left.displayId === right.displayId;
 
 const canUseLocalMediaCapture = (): boolean =>
   typeof navigator !== 'undefined' &&
@@ -226,6 +303,215 @@ const dispatchWebRtcInputMessage = async (
           : message,
     },
   });
+};
+
+const logWebRtcInputPerf = (
+  connection: ActiveWebRtcHostConnection,
+  message: WebRtcInputMessage,
+  details: {
+    transport: 'reliable' | 'volatile';
+    sessionId: string;
+    queueMs?: number;
+    dispatchMs: number;
+    receivedAgeMs?: number;
+  }
+): void => {
+  const now = Date.now();
+  const inputAgeMs = getInputAgeMs(message, now);
+  const basePayload = {
+    type: message.type,
+    seq: message.seq,
+    inputDebugId: message.inputDebugId,
+    transport: details.transport,
+    sessionId: details.sessionId,
+    streamId: connection.request.streamId,
+    webrtcSessionId: connection.request.webrtcSessionId,
+    target: message.target,
+    inputAgeMs,
+    receivedAgeMs: details.receivedAgeMs,
+    queueMs: details.queueMs,
+    dispatchMs: roundNumber(details.dispatchMs, 1),
+  };
+
+  if (message.type === 'move') {
+    const bucket = connection.moveInputPerfBucket;
+    bucket.count += 1;
+    bucket.maxInputAgeMs = Math.max(bucket.maxInputAgeMs, inputAgeMs ?? 0);
+    bucket.maxDispatchMs = Math.max(bucket.maxDispatchMs, details.dispatchMs);
+    bucket.totalDispatchMs += details.dispatchMs;
+    bucket.lastSeq = message.seq;
+    bucket.lastDebugId = message.inputDebugId;
+
+    if (now - connection.lastMoveInputPerfLogAt < WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS) {
+      return;
+    }
+
+    console.log('[RemoteDesktopWebRtcHost][InputPerf] Coalesced move dispatch', {
+      ...basePayload,
+      moveCount: bucket.count,
+      maxInputAgeMs: roundNumber(bucket.maxInputAgeMs, 1),
+      maxDispatchMs: roundNumber(bucket.maxDispatchMs, 1),
+      avgDispatchMs: roundNumber(bucket.totalDispatchMs / Math.max(1, bucket.count), 1),
+      lastSeq: bucket.lastSeq,
+      lastDebugId: bucket.lastDebugId,
+    });
+    connection.lastMoveInputPerfLogAt = now;
+    connection.moveInputPerfBucket = {
+      count: 0,
+      maxInputAgeMs: 0,
+      maxDispatchMs: 0,
+      totalDispatchMs: 0,
+    };
+    return;
+  }
+
+  console.log('[RemoteDesktopWebRtcHost][InputPerf] Reliable input dispatch', {
+    ...basePayload,
+    ...(message.type === 'type' ? { textLength: message.text.length } : {}),
+    ...(message.type === 'scroll'
+      ? { deltaX: message.deltaX ?? 0, deltaY: message.deltaY ?? 0 }
+      : {}),
+  });
+};
+
+const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): Promise<void> => {
+  if (connection.peer.connectionState === 'closed') {
+    return;
+  }
+
+  let stats: RTCStatsReport;
+  try {
+    stats = await connection.peer.getStats();
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcHost][Perf] Failed to read peer stats', {
+      streamId: connection.request.streamId,
+      webrtcSessionId: connection.request.webrtcSessionId,
+      error,
+    });
+    return;
+  }
+
+  let outboundVideo: any | null = null;
+  let selectedCandidatePair: any | null = null;
+
+  stats.forEach(report => {
+    const next = report as any;
+    if (
+      next.type === 'outbound-rtp' &&
+      (next.kind === 'video' || next.mediaType === 'video')
+    ) {
+      outboundVideo = next;
+      return;
+    }
+    if (
+      next.type === 'candidate-pair' &&
+      (next.selected === true || (next.nominated === true && next.state === 'succeeded'))
+    ) {
+      selectedCandidatePair = next;
+    }
+  });
+
+  const now = Date.now();
+  const sample: HostWebRtcPerfSample = {
+    sampledAt: now,
+    framesEncoded: getFiniteNumber(outboundVideo?.framesEncoded),
+    framesSent: getFiniteNumber(outboundVideo?.framesSent),
+    bytesSent: getFiniteNumber(outboundVideo?.bytesSent),
+    totalEncodeTime: getFiniteNumber(outboundVideo?.totalEncodeTime),
+    qpSum: getFiniteNumber(outboundVideo?.qpSum),
+  };
+  const previous = connection.lastHostStatsSample;
+  const elapsedSeconds =
+    previous && now > previous.sampledAt ? (now - previous.sampledAt) / 1000 : undefined;
+  const encodedFrameDelta =
+    previous &&
+    sample.framesEncoded !== undefined &&
+    previous.framesEncoded !== undefined
+      ? sample.framesEncoded - previous.framesEncoded
+      : undefined;
+  const sentFrameDelta =
+    previous && sample.framesSent !== undefined && previous.framesSent !== undefined
+      ? sample.framesSent - previous.framesSent
+      : undefined;
+  const byteDelta =
+    previous && sample.bytesSent !== undefined && previous.bytesSent !== undefined
+      ? sample.bytesSent - previous.bytesSent
+      : undefined;
+  const encodeTimeDelta =
+    previous &&
+    sample.totalEncodeTime !== undefined &&
+    previous.totalEncodeTime !== undefined
+      ? sample.totalEncodeTime - previous.totalEncodeTime
+      : undefined;
+  const qpDelta =
+    previous && sample.qpSum !== undefined && previous.qpSum !== undefined
+      ? sample.qpSum - previous.qpSum
+      : undefined;
+  const captureTrack = connection.mediaStream.getVideoTracks()[0] ?? null;
+  const captureSettings =
+    captureTrack && typeof captureTrack.getSettings === 'function' ? captureTrack.getSettings() : {};
+
+  console.log('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
+    streamId: connection.request.streamId,
+    webrtcSessionId: connection.request.webrtcSessionId,
+    peerConnectionState: connection.peer.connectionState,
+    iceConnectionState: connection.peer.iceConnectionState,
+    capture: {
+      readyState: captureTrack?.readyState,
+      muted: captureTrack?.muted,
+      width: captureSettings.width,
+      height: captureSettings.height,
+      frameRate: captureSettings.frameRate,
+      displaySurface: (captureSettings as any).displaySurface,
+    },
+    outbound: {
+      frameWidth: getFiniteNumber(outboundVideo?.frameWidth),
+      frameHeight: getFiniteNumber(outboundVideo?.frameHeight),
+      framesEncoded: sample.framesEncoded,
+      framesSent: sample.framesSent,
+      framesPerSecond: getFiniteNumber(outboundVideo?.framesPerSecond),
+      bitrateKbps:
+        elapsedSeconds && byteDelta !== undefined
+          ? roundNumber((byteDelta * 8) / elapsedSeconds / 1000, 1)
+          : undefined,
+      encodedFps:
+        elapsedSeconds && encodedFrameDelta !== undefined
+          ? roundNumber(encodedFrameDelta / elapsedSeconds, 1)
+          : undefined,
+      sentFps:
+        elapsedSeconds && sentFrameDelta !== undefined
+          ? roundNumber(sentFrameDelta / elapsedSeconds, 1)
+          : undefined,
+      encodeMsPerFrame:
+        encodeTimeDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
+          ? roundNumber((encodeTimeDelta * 1000) / encodedFrameDelta, 1)
+          : undefined,
+      avgQp:
+        qpDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
+          ? roundNumber(qpDelta / encodedFrameDelta, 1)
+          : undefined,
+      qualityLimitationReason: outboundVideo?.qualityLimitationReason,
+      encoderImplementation: outboundVideo?.encoderImplementation,
+    },
+    selectedCandidatePair: selectedCandidatePair
+      ? {
+          state: selectedCandidatePair.state,
+          currentRoundTripTime: roundNumber(
+            getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
+            3
+          ),
+          availableOutgoingBitrate: getFiniteNumber(
+            selectedCandidatePair.availableOutgoingBitrate
+          ),
+          bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
+          bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
+          localCandidateId: selectedCandidatePair.localCandidateId,
+          remoteCandidateId: selectedCandidatePair.remoteCandidateId,
+        }
+      : null,
+  });
+
+  connection.lastHostStatsSample = sample;
 };
 
 const getElectronInvoke = (): ((channel: string, ...args: any[]) => Promise<unknown>) | null => {
@@ -473,9 +759,21 @@ export function RemoteDesktopWebRtcHostProvider({
       window.clearTimeout(connection.pollTimer);
       connection.pollTimer = null;
     }
+    if (connection.perfStatsTimer != null) {
+      window.clearInterval(connection.perfStatsTimer);
+      connection.perfStatsTimer = null;
+    }
     if (connection.moveDispatchTimer != null) {
       window.clearTimeout(connection.moveDispatchTimer);
       connection.moveDispatchTimer = null;
+    }
+    if (connection.typeInputTimer != null) {
+      window.clearTimeout(connection.typeInputTimer);
+      connection.typeInputTimer = null;
+    }
+    if (connection.scrollInputTimer != null) {
+      window.clearTimeout(connection.scrollInputTimer);
+      connection.scrollInputTimer = null;
     }
     try {
       connection.mediaCleanup?.();
@@ -506,37 +804,145 @@ export function RemoteDesktopWebRtcHostProvider({
     (
       connection: ActiveWebRtcHostConnection,
       message: WebRtcInputMessage,
-      currentSessionId: string
+      currentSessionId: string,
+      receivedAt?: number
     ) => {
+      const queuedAt = Date.now();
       connection.reliableInputQueue = connection.reliableInputQueue
         .catch(() => {
           // Keep the queue alive after a prior failure.
         })
         .then(async () => {
+          const dispatchStartedAt = Date.now();
           await dispatchWebRtcInputMessage(message, currentSessionId, connection.agentId);
+          logWebRtcInputPerf(connection, message, {
+            transport: 'reliable',
+            sessionId: currentSessionId,
+            queueMs: dispatchStartedAt - queuedAt,
+            dispatchMs: Date.now() - dispatchStartedAt,
+            receivedAgeMs: receivedAt ? Math.max(0, dispatchStartedAt - receivedAt) : undefined,
+          });
         });
       return connection.reliableInputQueue;
     },
     []
   );
 
+  const flushPendingTypeInput = useCallback(
+    (connection: ActiveWebRtcHostConnection) => {
+      if (connection.typeInputTimer != null) {
+        window.clearTimeout(connection.typeInputTimer);
+        connection.typeInputTimer = null;
+      }
+      const pending = connection.pendingTypeInputBatch;
+      connection.pendingTypeInputBatch = null;
+      if (!pending || pending.message.text.length === 0) {
+        return;
+      }
+      void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
+        .then(() => {
+          console.log('[RemoteDesktopWebRtcHost] Dispatched batched type input', {
+            length: pending.message.text.length,
+            target: pending.message.target,
+            sessionId: pending.sessionId,
+            webrtcSessionId: connection.request.webrtcSessionId,
+          });
+        })
+        .catch(error => {
+          console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch batched type input', {
+            target: pending.message.target,
+            webrtcSessionId: connection.request.webrtcSessionId,
+            error,
+          });
+        });
+    },
+    [enqueueReliableInput]
+  );
+
+  const flushPendingScrollInput = useCallback(
+    (connection: ActiveWebRtcHostConnection) => {
+      if (connection.scrollInputTimer != null) {
+        window.clearTimeout(connection.scrollInputTimer);
+        connection.scrollInputTimer = null;
+      }
+      const pending = connection.pendingScrollInputBatch;
+      connection.pendingScrollInputBatch = null;
+      if (!pending) {
+        return;
+      }
+      void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
+        .then(() => {
+          console.log('[RemoteDesktopWebRtcHost] Dispatched batched scroll input', {
+            deltaX: pending.message.deltaX ?? 0,
+            deltaY: pending.message.deltaY ?? 0,
+            target: pending.message.target,
+            sessionId: pending.sessionId,
+            webrtcSessionId: connection.request.webrtcSessionId,
+          });
+        })
+        .catch(error => {
+          console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch batched scroll input', {
+            target: pending.message.target,
+            webrtcSessionId: connection.request.webrtcSessionId,
+            error,
+          });
+        });
+    },
+    [enqueueReliableInput]
+  );
+
+  const flushPendingBufferedInput = useCallback(
+    (connection: ActiveWebRtcHostConnection) => {
+      flushPendingTypeInput(connection);
+      flushPendingScrollInput(connection);
+    },
+    [flushPendingScrollInput, flushPendingTypeInput]
+  );
+
+  const scheduleTypeInputFlush = useCallback(
+    (connection: ActiveWebRtcHostConnection) => {
+      if (connection.typeInputTimer != null) {
+        return;
+      }
+      connection.typeInputTimer = window.setTimeout(() => {
+        flushPendingTypeInput(connection);
+      }, WEBRTC_TYPE_BATCH_DELAY_MS);
+    },
+    [flushPendingTypeInput]
+  );
+
+  const scheduleScrollInputFlush = useCallback(
+    (connection: ActiveWebRtcHostConnection) => {
+      if (connection.scrollInputTimer != null) {
+        return;
+      }
+      connection.scrollInputTimer = window.setTimeout(() => {
+        flushPendingScrollInput(connection);
+      }, WEBRTC_SCROLL_BATCH_DELAY_MS);
+    },
+    [flushPendingScrollInput]
+  );
+
   const scheduleMoveDispatch = useCallback((connection: ActiveWebRtcHostConnection) => {
-    if (connection.moveDispatchTimer != null || connection.moveDispatchInFlight) {
+    if (connection.moveDispatchTimer != null) {
       return;
     }
     connection.moveDispatchTimer = window.setTimeout(() => {
       connection.moveDispatchTimer = null;
-      if (connection.moveDispatchInFlight) {
-        return;
-      }
       const pending = connection.pendingMoveMessage;
       connection.pendingMoveMessage = null;
       if (!pending) {
         return;
       }
-      connection.moveDispatchInFlight = true;
+      const dispatchStartedAt = Date.now();
       void dispatchWebRtcInputMessage(pending.message, pending.sessionId, connection.agentId)
         .then(() => {
+          logWebRtcInputPerf(connection, pending.message, {
+            transport: 'volatile',
+            sessionId: pending.sessionId,
+            dispatchMs: Date.now() - dispatchStartedAt,
+            receivedAgeMs: Math.max(0, dispatchStartedAt - pending.receivedAt),
+          });
           console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
             type: pending.message.type,
             target: pending.message.target,
@@ -551,14 +957,8 @@ export function RemoteDesktopWebRtcHostProvider({
             webrtcSessionId: connection.request.webrtcSessionId,
             error,
           });
-        })
-        .finally(() => {
-          connection.moveDispatchInFlight = false;
-          if (connection.pendingMoveMessage) {
-            scheduleMoveDispatch(connection);
-          }
         });
-    }, 16);
+    }, WEBRTC_MOVE_COALESCE_DELAY_MS);
   }, []);
 
   const stopPendingSessionPolling = useCallback(() => {
@@ -1012,16 +1412,32 @@ export function RemoteDesktopWebRtcHostProvider({
           mediaStream: displayStream,
           mediaCleanup,
           pollTimer: null,
+          perfStatsTimer: null,
+          lastHostStatsSample: null,
           since: 0,
           token: hostToken,
           agentId: activeAgentId,
           lastHostEventAt: 0,
           pendingMoveMessage: null,
           moveDispatchTimer: null,
-          moveDispatchInFlight: false,
+          pendingTypeInputBatch: null,
+          typeInputTimer: null,
+          pendingScrollInputBatch: null,
+          scrollInputTimer: null,
           reliableInputQueue: Promise.resolve(),
+          lastMoveInputPerfLogAt: 0,
+          moveInputPerfBucket: {
+            count: 0,
+            maxInputAgeMs: 0,
+            maxDispatchMs: 0,
+            totalDispatchMs: 0,
+          },
         };
         activeHostsRef.current.set(request.webrtcSessionId, connection);
+        connection.perfStatsTimer = window.setInterval(() => {
+          void logWebRtcHostPerfStats(connection);
+        }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
+        void logWebRtcHostPerfStats(connection);
 
         for (const track of displayStream.getVideoTracks()) {
           track.contentHint = 'text';
@@ -1209,12 +1625,80 @@ export function RemoteDesktopWebRtcHostProvider({
               sessionId: currentSessionId,
               webrtcSessionId: request.webrtcSessionId,
             });
+            const receivedAt = Date.now();
             if (parsed.type === 'move') {
-              connection.pendingMoveMessage = { message: parsed, sessionId: currentSessionId };
+              connection.pendingMoveMessage = {
+                message: parsed,
+                sessionId: currentSessionId,
+                receivedAt,
+              };
               scheduleMoveDispatch(connection);
               return;
             }
-            void enqueueReliableInput(connection, parsed, currentSessionId)
+            if (parsed.type === 'type') {
+              if (connection.pendingScrollInputBatch) {
+                flushPendingScrollInput(connection);
+              }
+              const pending = connection.pendingTypeInputBatch;
+              if (
+                pending &&
+                pending.sessionId === currentSessionId &&
+                pending.message.sensitive === parsed.sensitive &&
+                areWebRtcInputTargetsEqual(pending.message.target, parsed.target)
+              ) {
+                connection.pendingTypeInputBatch = {
+                  ...pending,
+                  message: {
+                    ...parsed,
+                    text: `${pending.message.text}${parsed.text}`,
+                  },
+                };
+              } else {
+                if (pending) {
+                  flushPendingTypeInput(connection);
+                }
+                connection.pendingTypeInputBatch = {
+                  message: parsed,
+                  sessionId: currentSessionId,
+                  receivedAt,
+                };
+              }
+              scheduleTypeInputFlush(connection);
+              return;
+            }
+            if (parsed.type === 'scroll') {
+              if (connection.pendingTypeInputBatch) {
+                flushPendingTypeInput(connection);
+              }
+              const pending = connection.pendingScrollInputBatch;
+              if (
+                pending &&
+                pending.sessionId === currentSessionId &&
+                areWebRtcInputTargetsEqual(pending.message.target, parsed.target)
+              ) {
+                connection.pendingScrollInputBatch = {
+                  ...pending,
+                  message: {
+                    ...parsed,
+                    deltaX: (pending.message.deltaX ?? 0) + (parsed.deltaX ?? 0),
+                    deltaY: (pending.message.deltaY ?? 0) + (parsed.deltaY ?? 0),
+                  },
+                };
+              } else {
+                if (pending) {
+                  flushPendingScrollInput(connection);
+                }
+                connection.pendingScrollInputBatch = {
+                  message: parsed,
+                  sessionId: currentSessionId,
+                  receivedAt,
+                };
+              }
+              scheduleScrollInputFlush(connection);
+              return;
+            }
+            flushPendingBufferedInput(connection);
+            void enqueueReliableInput(connection, parsed, currentSessionId, receivedAt)
               .then(() => {
                 console.log('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
                   label: channel.label,
@@ -1477,7 +1961,16 @@ export function RemoteDesktopWebRtcHostProvider({
         return false;
       }
     },
-    [cleanupHostConnection, enqueueReliableInput, scheduleMoveDispatch]
+    [
+      cleanupHostConnection,
+      enqueueReliableInput,
+      flushPendingBufferedInput,
+      flushPendingScrollInput,
+      flushPendingTypeInput,
+      scheduleMoveDispatch,
+      scheduleScrollInputFlush,
+      scheduleTypeInputFlush,
+    ]
   );
 
   const pollPendingSessions = useCallback(async () => {

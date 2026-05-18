@@ -1177,7 +1177,7 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
   if (process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP === '1') {
     return;
   }
-  if (shouldUseStartupPortIsolation()) {
+  if (shouldSkipStartupPortCleanup()) {
     console.log(
       'ℹ️ [Startup] Skipping stale listener cleanup because multi-instance/canary port isolation is enabled.'
     );
@@ -5367,6 +5367,10 @@ const allowMultipleInstances = parseBoolEnv(
 );
 const shouldUseStartupPortIsolation = (): boolean =>
   isLocalDevRuntime ||
+  allowMultipleInstances ||
+  runtimeChannelForSingleInstance === 'canary' ||
+  (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');
+const shouldSkipStartupPortCleanup = (): boolean =>
   allowMultipleInstances ||
   runtimeChannelForSingleInstance === 'canary' ||
   (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');

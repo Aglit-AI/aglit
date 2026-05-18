@@ -52,6 +52,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || Boolean(pendingAttachment);
+  const sendDisabled = launchingText || !canSendNow;
 
   React.useEffect(() => {
     setLiveDraftValue(draft);
@@ -342,15 +343,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         <button
           type="button"
           onClick={submitWithLiveDraft}
-          disabled={launchingText}
-          className={`aglit-accent-primary-button inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-200 ${
-            launchingText
-              ? 'cursor-not-allowed'
-              : 'ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
+          disabled={sendDisabled}
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all duration-200 ${
+            sendDisabled
+              ? 'cursor-not-allowed border border-slate-600/50 bg-slate-700/70 text-slate-300 opacity-70'
+              : 'aglit-accent-primary-button text-white ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
           }`}
           style={{
-            ...sendButtonStyle,
-            ...((launchingText
+            ...(sendDisabled ? undefined : sendButtonStyle),
+            ...((sendDisabled
               ? undefined
               : {
                   boxShadow:

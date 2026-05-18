@@ -64,6 +64,7 @@ import {
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import type {
   AgentExamplePhrase,
+  EmailTrigger,
   Provider,
   RootAgentContextId,
   SessionConversation,
@@ -156,9 +157,20 @@ const isHomeTaskVisible = (task: Record<string, unknown>): boolean => {
   return source !== 'personalization' && !hasTaskCategory(task, 'personalization');
 };
 
-const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WEEKDAY_LABELS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
 
-const formatTimeOfDay = (timeOfDay: string | undefined): string => {
+const formatTimeOfDay = (
+  timeOfDay: string | undefined,
+  options?: { omitZeroMinutes?: boolean }
+): string => {
   if (!timeOfDay || !/^\d{2}:\d{2}$/.test(timeOfDay)) {
     return 'scheduled time';
   }
@@ -173,7 +185,7 @@ const formatTimeOfDay = (timeOfDay: string | undefined): string => {
   value.setHours(hours, minutes, 0, 0);
   return new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
-    minute: '2-digit',
+    ...(options?.omitZeroMinutes && minutes === 0 ? {} : { minute: '2-digit' }),
   }).format(value);
 };
 
@@ -195,18 +207,20 @@ const isTimeTrigger = (trigger: TaskTrigger): trigger is TimeBasedTrigger =>
   trigger.type === 'time';
 
 const formatTimeTriggerSummary = (trigger: TimeBasedTrigger): string => {
-  const timeLabel = formatTimeOfDay(trigger.timeOfDay);
-  const catchUpLabel = trigger.runOnNextAvailability === true ? ' • catch up on wake' : '';
+  const timeLabel = formatTimeOfDay(trigger.timeOfDay, { omitZeroMinutes: true });
+  const catchUpLabel = trigger.runOnNextAvailability === true ? ' + catch up on wake' : '';
 
   switch (trigger.frequency) {
     case 'once': {
       const dateLabel = formatDateLabel(trigger.startDate);
-      return `Scheduled ${dateLabel ? `${dateLabel} at ` : ''}${timeLabel}${catchUpLabel}`;
+      return dateLabel
+        ? `Runs once on ${dateLabel} at ${timeLabel}${catchUpLabel}.`
+        : `Runs once at ${timeLabel}${catchUpLabel}.`;
     }
     case 'hourly':
-      return `Scheduled hourly${catchUpLabel}`;
+      return `Runs hourly${catchUpLabel}.`;
     case 'daily':
-      return `Scheduled daily at ${timeLabel}${catchUpLabel}`;
+      return `Runs daily at ${timeLabel}${catchUpLabel}.`;
     case 'weekly': {
       const dayLabel =
         Array.isArray(trigger.daysOfWeek) && trigger.daysOfWeek.length > 0
@@ -215,21 +229,71 @@ const formatTimeTriggerSummary = (trigger: TimeBasedTrigger): string => {
               .map(day => WEEKDAY_LABELS[day as keyof typeof WEEKDAY_LABELS])
               .join(', ')
           : 'weekly';
-      return `Scheduled ${dayLabel} at ${timeLabel}${catchUpLabel}`;
+      return dayLabel === 'weekly'
+        ? `Runs weekly at ${timeLabel}${catchUpLabel}.`
+        : `Runs at ${timeLabel} on ${dayLabel}${catchUpLabel}.`;
     }
     case 'monthly':
-      return `Scheduled monthly at ${timeLabel}${catchUpLabel}`;
+      return `Runs monthly at ${timeLabel}${catchUpLabel}.`;
     case 'custom':
       return trigger.cronExpression?.trim()
-        ? `Cron: ${trigger.cronExpression.trim()}${catchUpLabel}`
-        : `Custom schedule${catchUpLabel}`;
+        ? `Runs on cron ${trigger.cronExpression.trim()}${catchUpLabel}.`
+        : `Runs on a custom schedule${catchUpLabel}.`;
     default:
-      return `Scheduled${catchUpLabel}`;
+      return `Runs on a schedule${catchUpLabel}.`;
   }
+};
+
+const readFirstTriggerValue = (...values: unknown[]): string | null => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+    if (Array.isArray(value)) {
+      const match = value.find(entry => typeof entry === 'string' && entry.trim().length > 0);
+      if (typeof match === 'string') {
+        return match.trim();
+      }
+    }
+  }
+  return null;
+};
+
+const formatEmailTriggerSummary = (trigger: EmailTrigger): string => {
+  const routedMailbox = readFirstTriggerValue(
+    trigger.mailbox,
+    trigger.to,
+    trigger.allowedToEmailPatterns
+  );
+  if (routedMailbox) {
+    return `Runs when you email ${routedMailbox}.`;
+  }
+  const sender = readFirstTriggerValue(trigger.from, trigger.allowedFromEmailPatterns);
+  if (sender) {
+    return `Runs when ${sender} emails you.`;
+  }
+  if (typeof trigger.subjectIncludes === 'string' && trigger.subjectIncludes.trim().length > 0) {
+    return `Runs when an email subject includes "${trigger.subjectIncludes.trim()}".`;
+  }
+  if (typeof trigger.query === 'string' && trigger.query.trim().length > 0) {
+    return 'Runs when an email matches its query.';
+  }
+  return 'Runs when an email arrives.';
 };
 
 const formatTaskTriggerSummary = (task: Record<string, unknown>): string | null => {
   const triggers = Array.isArray(task.trigger) ? (task.trigger as TaskTrigger[]) : [];
+  if (triggers.length === 0) {
+    return 'Runs when you click this card.';
+  }
+
+  const emailTrigger = triggers.find(
+    (trigger): trigger is EmailTrigger => trigger?.type === 'email'
+  );
+  if (emailTrigger) {
+    return formatEmailTriggerSummary(emailTrigger);
+  }
+
   const timeTrigger = triggers.find(isTimeTrigger);
   if (timeTrigger) {
     return formatTimeTriggerSummary(timeTrigger);
@@ -242,10 +306,10 @@ const formatTaskTriggerSummary = (task: Record<string, unknown>): string | null 
       ((trigger as { eventType: string }).eventType || '').trim().length > 0
   ) as { eventType: string } | undefined;
   if (webhookTrigger) {
-    return `Webhook: ${webhookTrigger.eventType.trim()}`;
+    return `Runs when ${webhookTrigger.eventType.trim()} fires.`;
   }
 
-  return null;
+  return 'Runs when you click this card.';
 };
 
 const readTaskPreviewString = (
@@ -369,7 +433,7 @@ function HomeTaskCard({
         type="button"
         onClick={() => onLaunchTask(taskId, taskName)}
         disabled={isRunning || isMutatingTask}
-        className="flex w-full items-center gap-2 px-2 py-1.5 pr-8 text-left disabled:cursor-not-allowed disabled:opacity-60 sm:px-2.5"
+        className="flex min-h-[4.25rem] w-full items-center gap-2 px-2 py-2 pr-8 text-left disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-[4.5rem] sm:px-2.5"
         aria-label={launchLabel}
         title={launchTitle}
       >
@@ -398,7 +462,7 @@ function HomeTaskCard({
           ) : null}
           {triggerSummary ? (
             <span
-              className="aglit-accent-text truncate text-[10px] opacity-75"
+              className="aglit-accent-text mt-0.5 truncate text-[10px] opacity-80"
               title={triggerSummary}
             >
               {triggerSummary}

@@ -36,6 +36,7 @@ interface ActiveSessionMetadata {
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
+  awaitingUserMessage?: boolean;
   pausedAction?: SessionPausedAction | null;
   status?: 'active' | 'stopped' | 'ended';
 }
@@ -103,6 +104,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // Use hasPendingApproval from backend SSE data
     hasPendingApproval: session.hasPendingApproval ?? false,
     prewarm: session.prewarm ?? false,
+    awaitingUserMessage: session.awaitingUserMessage ?? false,
     pausedAction: session.pausedAction ?? null,
   };
 };
@@ -183,6 +185,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           isStreaming: metadata?.isStreaming ?? existing?.isStreaming ?? shouldForceActive,
           hasPendingApproval: metadata?.hasPendingApproval ?? existing?.hasPendingApproval ?? false,
           prewarm: metadata?.prewarm ?? existing?.prewarm ?? false,
+          awaitingUserMessage:
+            metadata?.awaitingUserMessage ?? existing?.awaitingUserMessage ?? false,
           pausedAction: metadata?.pausedAction ?? existing?.pausedAction ?? null,
         };
         const nextEnded = { ...state.endedSessions };
@@ -236,6 +240,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               isStreaming: false,
               hasPendingApproval: false,
               prewarm: existing?.prewarm ?? false,
+              awaitingUserMessage: false,
               pausedAction: null,
             },
           },
@@ -262,6 +267,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               ...existing,
               pausedAction: null,
               hasPendingApproval: false,
+              awaitingUserMessage: false,
             },
           },
         };

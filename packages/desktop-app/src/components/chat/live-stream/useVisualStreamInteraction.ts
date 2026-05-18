@@ -247,12 +247,19 @@ export function useVisualStreamInteraction({
   );
 
   const buildDirectInputPayload = useCallback(
-    (payload: Record<string, unknown>) => ({
-      seq: ++directInputSequenceRef.current,
-      sentAt: Date.now(),
-      target: buildDirectInputTarget(),
-      ...payload,
-    }),
+    (payload: Record<string, unknown>) => {
+      const seq = ++directInputSequenceRef.current;
+      const sentAt = Date.now();
+      const type = typeof payload.type === 'string' ? payload.type : 'input';
+      return {
+        seq,
+        sentAt,
+        clientSentAtEpochMs: sentAt,
+        inputDebugId: `${type}-${sentAt.toString(36)}-${seq}`,
+        target: buildDirectInputTarget(),
+        ...payload,
+      };
+    },
     [buildDirectInputTarget]
   );
 

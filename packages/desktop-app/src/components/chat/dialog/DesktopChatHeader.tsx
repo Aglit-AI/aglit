@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 
-import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import type { SessionConversation, ToolApprovalMode, ToolExecutionRecord } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import {
   Brain,
@@ -46,7 +46,6 @@ type DesktopChatHeaderBarProps = {
   allowSessionActions: boolean;
   onAgentClick?: () => void;
   autopilotEnabled?: boolean;
-  onAutopilotToggle?: (enabled: boolean) => void;
   metadataTooltip?: string | null;
   currentSession?: SessionConversation | null;
   initialSession?: SessionConversation | null;
@@ -64,8 +63,8 @@ type DesktopChatHeaderBarProps = {
   terminalDisabled?: boolean;
   onExpand?: () => void;
   showDeveloperControls: boolean;
-  readActionsAutoApproved?: boolean;
-  onToggleReadActionsAutoApprove?: () => void;
+  toolApprovalMode?: ToolApprovalMode;
+  onApprovalModeChange?: (mode: 'read_only' | 'intelligent' | 'approve-all') => void;
   stickyChatWindowEnabled?: boolean;
   onToggleStickyChatWindow?: () => void;
   stickyChatWindowToggleDisabled?: boolean;
@@ -82,7 +81,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   allowSessionActions,
   onAgentClick,
   autopilotEnabled = false,
-  onAutopilotToggle,
   metadataTooltip = null,
   currentSession = null,
   initialSession = null,
@@ -100,8 +98,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   terminalDisabled = false,
   onExpand,
   showDeveloperControls,
-  readActionsAutoApproved = false,
-  onToggleReadActionsAutoApprove,
+  toolApprovalMode = 'intelligent',
+  onApprovalModeChange,
   stickyChatWindowEnabled = false,
   onToggleStickyChatWindow,
   stickyChatWindowToggleDisabled = false,
@@ -116,7 +114,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const avatarSrc = agent?.picture || null;
-  const agentDisplayName = resolvedAgentName?.trim() || 'Assistant';
+  const agentDisplayName =
+    resolvedAgentName?.trim() || agent?.name?.trim() || agent?.id || 'Assistant';
   const showSettingsButton = showDeveloperControls && typeof onOpenSettings === 'function';
   const showMemoryButton = showDeveloperControls && typeof onOpenMemory === 'function';
   const settingsLabel = chatTitle
@@ -187,7 +186,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     agentDescriptionFallback ||
     t('chatHeader.interactiveSession');
   const useCompactSizing = isWindowed;
-  const showAutopilotToggle = typeof onAutopilotToggle === 'function';
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-10 w-10';
   const iconRounding = 'rounded-xl';
   const headerPadding = isWindowed ? 'px-3 py-2' : 'px-4 py-2.5';
@@ -218,17 +216,10 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const showComputerButton = Boolean(onOpenComputer);
   const showAgentMenu =
     typeof onToggleStickyChatWindow === 'function' ||
-    typeof onToggleReadActionsAutoApprove === 'function' ||
+    typeof onApprovalModeChange === 'function' ||
     typeof onOpenPermissionsDialog === 'function' ||
     typeof onOpenIntelligenceDialog === 'function' ||
     typeof onReportIssue === 'function';
-  const autopilotFlareClass = !autopilotEnabled ? 'autopilot-attention-flare' : '';
-  const autopilotEnabledClass = autopilotEnabled ? 'autopilot-enabled-state' : '';
-  const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border ${
-    isWindowed ? 'px-3 py-1.5 text-[11px]' : 'px-2.5 py-1.5 text-[10px]'
-  } font-semibold uppercase tracking-[0.22em] transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${
-    autopilotEnabled ? 'chat-dialog-action-theme text-white' : 'chat-dialog-action-theme text-white'
-  } ${autopilotFlareClass} ${autopilotEnabledClass}`;
   const whiteForegroundStyle = useMemo(
     () =>
       ({
@@ -237,11 +228,12 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
       }) satisfies React.CSSProperties,
     [noDrag]
   );
-  const autopilotSignalClass = `${autopilotEnabled ? 'h-2.5 w-2.5 autopilot-enabled-signal' : 'h-2 w-2'} rounded-full ${
-    autopilotEnabled
-      ? 'bg-cyan-100'
-      : 'bg-slate-500 group-hover:bg-[rgb(var(--aglit-theme-primary-rgb,186_230_253))]'
-  }`;
+  const approvalModeValue =
+    autopilotEnabled || toolApprovalMode === 'none'
+      ? 'approve-all'
+      : toolApprovalMode === 'read_only'
+        ? 'read_only'
+        : 'intelligent';
   const resolvedMetadataTooltip = useMemo(() => {
     if (metadataTooltip) {
       return metadataTooltip;
@@ -450,26 +442,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         </div>
 
         <div className="flex items-center gap-2">
-          {showAutopilotToggle ? (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autopilotEnabled}
-              onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
-              disabled={!allowSessionActions}
-              className={autopilotButtonClass}
-              title={autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')}
-              aria-label={
-                autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
-              }
-              style={whiteForegroundStyle}
-            >
-              <span className="text-white">{t('chatHeader.autopilot')}</span>
-              <span className={autopilotSignalClass} />
-            </button>
-          ) : null}
-
-          {/* Memory button - between Autopilot and Settings */}
+          {/* Memory button */}
           {showMemoryButton ? (
             <button
               type="button"
@@ -590,7 +563,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               ) : null}
             </div>
             {typeof onToggleStickyChatWindow === 'function' ||
-            typeof onToggleReadActionsAutoApprove === 'function' ? (
+            typeof onApprovalModeChange === 'function' ? (
               <div
                 className="mt-1 px-3 py-2"
                 style={{
@@ -627,7 +600,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                       </button>
                     </div>
                   ) : null}
-                  {typeof onToggleReadActionsAutoApprove === 'function' ? (
+                  {typeof onApprovalModeChange === 'function' ? (
                     <div className="chat-dialog-card-theme flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
                       <div className="min-w-0">
                         <div className="truncate text-[10px] font-medium text-slate-200">
@@ -637,25 +610,27 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                           Auto approve low risk actions
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={readActionsAutoApproved}
-                        aria-label="Toggle auto approve low risk actions"
-                        onClick={onToggleReadActionsAutoApprove}
-                        disabled={autopilotEnabled}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
-                          readActionsAutoApproved
-                            ? 'border-emerald-300/60 bg-emerald-400/30'
-                            : 'chat-dialog-chip-theme'
-                        } ${autopilotEnabled ? 'cursor-not-allowed opacity-45' : ''}`}
+                      <select
+                        aria-label="Approval mode"
+                        value={approvalModeValue}
+                        onChange={event =>
+                          onApprovalModeChange(
+                            event.target.value as 'read_only' | 'intelligent' | 'approve-all'
+                          )
+                        }
+                        disabled={!allowSessionActions}
+                        className="min-w-[118px] rounded-md border border-cyan-300/20 bg-slate-950/80 px-2 py-1 text-[10px] font-medium text-slate-100 outline-none transition focus:border-cyan-300/50 focus:ring-2 focus:ring-cyan-300/20 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                            readActionsAutoApproved ? 'translate-x-4' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </button>
+                        <option value="read_only" className="bg-slate-950 text-slate-100">
+                          Read only
+                        </option>
+                        <option value="intelligent" className="bg-slate-950 text-slate-100">
+                          Intelligent
+                        </option>
+                        <option value="approve-all" className="bg-slate-950 text-slate-100">
+                          Autopilot
+                        </option>
+                      </select>
                     </div>
                   ) : null}
                 </div>
@@ -672,6 +647,7 @@ type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperCont
   agentId: string;
   sessionId?: string | null;
   isVoiceMode?: boolean;
+  onAutopilotToggle?: (enabled: boolean) => void;
   /** External handler for opening settings - allows opening before session exists */
   onOpenSettings?: () => void;
   /** External handler for starting an issue-report chat with Lucas */
@@ -725,7 +701,6 @@ export function DesktopChatHeader({
       state.agents.find(candidate => candidate.id === agentId) ??
       findManagedAgentByIdentity(state.agents, agentId)
   );
-  const readActionsAutoApproved = toolApprovalMode === 'intelligent';
   const agentForDialogs: LocalAgent =
     storedAgent ??
     ({
@@ -803,9 +778,29 @@ export function DesktopChatHeader({
   const handleOpenMemory = useCallback(() => {
     setMemoryDialogOpen(true);
   }, []);
-  const handleToggleReadApprovals = useCallback(() => {
-    void setToolApprovalMode(readActionsAutoApproved ? 'all' : 'intelligent');
-  }, [readActionsAutoApproved, setToolApprovalMode]);
+  const handleApprovalModeChange = useCallback(
+    (mode: 'read_only' | 'intelligent' | 'approve-all') => {
+      analyticsService.trackEvent('chat_header_approval_mode_changed', {
+        chat_surface:
+          variant === 'publicChat'
+            ? 'remote_chat'
+            : variant === 'windowed'
+              ? 'desktop_windowed'
+              : 'desktop',
+        chat_mode: isVoiceMode ? 'voice' : 'text',
+        agent_id: agentId || undefined,
+        session_id: sessionId || undefined,
+        approval_mode: mode,
+      });
+      if (mode === 'approve-all') {
+        onAutopilotToggle?.(true);
+        return;
+      }
+      onAutopilotToggle?.(false);
+      void setToolApprovalMode(mode);
+    },
+    [agentId, isVoiceMode, onAutopilotToggle, sessionId, setToolApprovalMode, variant]
+  );
   const supportsStickyChatWindow =
     variant === 'windowed' &&
     typeof window !== 'undefined' &&
@@ -883,11 +878,10 @@ export function DesktopChatHeader({
     <>
       <DesktopChatHeaderBar
         agent={agent}
-        resolvedAgentName={resolvedAgentName}
+        resolvedAgentName={resolvedAgentName ?? agent?.name ?? agentId}
         allowSessionActions={allowSessionActions}
         onAgentClick={onAgentClick}
         autopilotEnabled={autopilotEnabled}
-        onAutopilotToggle={onAutopilotToggle}
         metadataTooltip={metadataTooltip}
         currentSession={currentSession}
         initialSession={initialSession}
@@ -907,8 +901,8 @@ export function DesktopChatHeader({
         terminalDisabled={showLiveStreamControlsInHeader ? terminalDisabled : true}
         onExpand={onExpand}
         showDeveloperControls={developerModeEnabled}
-        readActionsAutoApproved={readActionsAutoApproved}
-        onToggleReadActionsAutoApprove={handleToggleReadApprovals}
+        toolApprovalMode={toolApprovalMode}
+        onApprovalModeChange={handleApprovalModeChange}
         stickyChatWindowEnabled={stickyChatWindowEnabled}
         onToggleStickyChatWindow={
           supportsStickyChatWindow ? handleToggleStickyChatWindow : undefined

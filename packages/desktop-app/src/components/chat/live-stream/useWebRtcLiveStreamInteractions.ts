@@ -45,10 +45,10 @@ type LocalCursorOverlayState = {
 const POINTER_MOVE_THROTTLE_MS = 8;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
-const TOUCH_DOUBLE_TAP_DELAY_MS = 220;
-const TOUCH_DOUBLE_TAP_DISTANCE_PX = 24;
 const TOUCH_DRAG_HOLD_DELAY_MS = 260;
 const TOUCH_DRAG_THRESHOLD_PX = 8;
+const TOUCH_CLICK_DEDUPE_MS = 350;
+const TOUCH_CLICK_DEDUPE_DISTANCE_PX = 16;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 80;
 
 const resolveRemoteDesktopPlatform = (
@@ -133,6 +133,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
   const pendingTouchTapTimerRef = useRef<number | null>(null);
   const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
+  const lastTouchClickRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
   const touchDragHoldTimerRef = useRef<number | null>(null);
   const touchDragStartRef = useRef<{
     x: number;
@@ -690,6 +691,21 @@ export const useWebRtcLiveStreamInteractions = ({
     [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
   );
 
+  const recentlySentTouchClick = (clientX: number, clientY: number): boolean => {
+    const previous = lastTouchClickRef.current;
+    if (!previous) {
+      return false;
+    }
+    return (
+      Date.now() - previous.timestamp <= TOUCH_CLICK_DEDUPE_MS &&
+      Math.hypot(clientX - previous.x, clientY - previous.y) <= TOUCH_CLICK_DEDUPE_DISTANCE_PX
+    );
+  };
+
+  const markTouchClickSent = (clientX: number, clientY: number): void => {
+    lastTouchClickRef.current = { x: clientX, y: clientY, timestamp: Date.now() };
+  };
+
   const clearPendingTouchTap = useCallback(() => {
     if (pendingTouchTapTimerRef.current != null) {
       window.clearTimeout(pendingTouchTapTimerRef.current);
@@ -796,13 +812,15 @@ export const useWebRtcLiveStreamInteractions = ({
         interaction.isReady &&
         target &&
         !pointerDragMovedRef.current &&
-        event.button === 0 &&
-        event.pointerType !== 'touch'
+        event.button === 0
       ) {
         suppressNextClickRef.current = true;
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 350);
+        if (event.pointerType === 'touch') {
+          markTouchClickSent(event.clientX, event.clientY);
+        }
         void interaction.click({
           x: target.x,
           y: target.y,
@@ -1320,32 +1338,10 @@ export const useWebRtcLiveStreamInteractions = ({
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 350);
-        const now = Date.now();
-        const previousTap = pendingTouchTapRef.current;
-        if (
-          previousTap &&
-          now - previousTap.timestamp <= TOUCH_DOUBLE_TAP_DELAY_MS &&
-          Math.hypot(touch.clientX - previousTap.x, touch.clientY - previousTap.y) <=
-            TOUCH_DOUBLE_TAP_DISTANCE_PX
-        ) {
+        if (!recentlySentTouchClick(touch.clientX, touch.clientY)) {
           clearPendingTouchTap();
-          triggerInteractionClick(touch.clientX, touch.clientY, 'double', 'User double tap');
-        } else {
-          clearPendingTouchTap();
-          pendingTouchTapRef.current = {
-            x: touch.clientX,
-            y: touch.clientY,
-            timestamp: now,
-          };
-          pendingTouchTapTimerRef.current = window.setTimeout(() => {
-            const pendingTap = pendingTouchTapRef.current;
-            pendingTouchTapTimerRef.current = null;
-            pendingTouchTapRef.current = null;
-            if (!pendingTap) {
-              return;
-            }
-            triggerInteractionClick(pendingTap.x, pendingTap.y, 'left', 'User tap');
-          }, TOUCH_DOUBLE_TAP_DELAY_MS);
+          markTouchClickSent(touch.clientX, touch.clientY);
+          triggerInteractionClick(touch.clientX, touch.clientY, 'left', 'User tap');
         }
       }
       activeTouchGestureRef.current = null;
