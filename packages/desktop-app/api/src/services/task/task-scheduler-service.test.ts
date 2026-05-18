@@ -7,6 +7,15 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 (globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
 
+jest.mock('sharp', () => {
+  return jest.fn((data?: Buffer) => ({
+    metadata: jest.fn(async () => ({ width: 1, height: 1 })),
+    toFormat: jest.fn(() => ({
+      toBuffer: jest.fn(async () => data ?? Buffer.alloc(0)),
+    })),
+  }));
+});
+
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { TaskSchedulerService } =
   require('./task-scheduler-service') as typeof import('./task-scheduler-service');
