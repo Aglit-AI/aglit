@@ -156,7 +156,6 @@ const isLocalViteAssetPath = (pathname: string): boolean =>
 
 const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
   pathname.startsWith('/remote-access/api/') ||
-  pathname === '/workspaces/home-widgets' ||
   pathname.startsWith('/workspaces/');
 
 const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {

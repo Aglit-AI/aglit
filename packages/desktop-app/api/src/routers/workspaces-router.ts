@@ -52,8 +52,6 @@ const AUTO_REFRESH_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 const AUTO_REFRESH_STATE_KEY = '__auto_refresh_state__';
 const MAX_REFERENCE_ICON_BYTES = 5 * 1024 * 1024;
 const MAX_REFERENCE_BRANDING_ASSET_BYTES = 25 * 1024 * 1024;
-const MAX_WIDGET_DATA_BYTES = 2 * 1024 * 1024;
-const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_REFERENCE_DIFF_BYTES = 512 * 1024;
 const SCOPED_COMPANY_ROLES_CACHE_TTL_MS = 5 * 60 * 1000;
 const SCOPED_COMPANY_ROLES_ERROR_BACKOFF_MS = 2 * 60 * 1000;
@@ -2580,62 +2578,6 @@ function resolveReferenceAssetPath(
   }
 
   return null;
-}
-
-function resolveRuntimeWidgetJsonPath(
-  storageManager: FileStorageManager,
-  dataFilePath: string
-): string | null {
-  const trimmed = dataFilePath.trim();
-  if (!trimmed || trimmed.includes('\0') || UNSAFE_URL_SCHEME_PATTERN.test(trimmed)) {
-    return null;
-  }
-
-  if (!trimmed.toLowerCase().startsWith('runtime://')) {
-    return null;
-  }
-
-  const relativePath = trimmed.slice('runtime://'.length).replace(/^\/+/, '');
-  if (!relativePath || !relativePath.toLowerCase().startsWith('widgets/')) {
-    return null;
-  }
-
-  const candidate = path.resolve(storageManager.userDataPath, relativePath);
-  const allowedRoot = path.resolve(storageManager.userDataPath, 'widgets');
-  if (!isPathWithinRoot(candidate, allowedRoot)) {
-    return null;
-  }
-
-  if (path.extname(candidate).toLowerCase() !== '.json') {
-    return null;
-  }
-
-  return candidate;
-}
-
-function resolveRuntimeWidgetMediaPath(
-  storageManager: FileStorageManager,
-  mediaPath: string
-): string | null {
-  const trimmed = mediaPath.trim();
-  if (!trimmed || trimmed.includes('\0') || UNSAFE_URL_SCHEME_PATTERN.test(trimmed)) {
-    return null;
-  }
-
-  if (!trimmed.toLowerCase().startsWith('runtime://')) {
-    return null;
-  }
-  const relativePath = trimmed.slice('runtime://'.length).replace(/^\/+/, '');
-  if (!relativePath || !relativePath.toLowerCase().startsWith('widgets/')) {
-    return null;
-  }
-
-  const candidate = path.resolve(storageManager.userDataPath, relativePath);
-  const allowedRoot = path.resolve(storageManager.userDataPath, 'widgets');
-  if (!isPathWithinRoot(candidate, allowedRoot)) {
-    return null;
-  }
-  return candidate;
 }
 
 function inferMediaMimeType(filePath: string): string | null {

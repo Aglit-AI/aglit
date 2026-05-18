@@ -854,7 +854,7 @@ export const resolveWorkspaceBrandingUrl = (
     if (typeof window !== 'undefined') {
       const currentHostname = window.location?.hostname?.trim().toLowerCase() || '';
       if (currentHostname.endsWith('.localhost')) {
-        return `${getCurrentLoopbackPublicApiOrigin()}${normalizedPath}`;
+        return `${window.location.origin}${normalizedPath}`;
       }
     }
     return normalizedPath;

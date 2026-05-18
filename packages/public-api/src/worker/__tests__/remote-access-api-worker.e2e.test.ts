@@ -1371,7 +1371,7 @@ describe('Remote chat proxy session sync security', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('/remote-access/user/api/workspaces/home-widgets')) {
+      if (url.includes('/remote-access/user/api/workspaces')) {
         const headers = request?.headers ?? new Headers();
         expect(headers.get('x-aglit-user-email')).toBe('developers@aglit.ai');
         expect(headers.get('cf-access-authenticated-user-email')).toBeNull();
@@ -1383,7 +1383,7 @@ describe('Remote chat proxy session sync security', () => {
         expect(headers.get('x-aglit-worker-identity-timestamp')).toBeTruthy();
         expect(headers.get('x-aglit-worker-identity-nonce')).toBeTruthy();
         expect(headers.get('x-aglit-worker-identity-signature')).toBeTruthy();
-        return new Response(JSON.stringify({ widgets: [] }), {
+        return new Response(JSON.stringify({ references: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -1397,7 +1397,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/user/api/workspaces/home-widgets?deviceId=device-shared',
+        '/remote-access/user/api/workspaces?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -1409,7 +1409,7 @@ describe('Remote chat proxy session sync security', () => {
       );
 
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ widgets: [] });
+      expect(await response.json()).toEqual({ references: [] });
     } finally {
       fetchSpy.mockRestore();
     }

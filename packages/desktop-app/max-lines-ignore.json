@@ -169,7 +169,6 @@
   "api/src/services/tool/first-party-providers/terminal/tools/query-tool.ts",
   "api/src/services/tool/first-party-providers/terminal/tools/query-tool.test.ts",
   "api/src/services/tool/first-party-providers/terminal/tools/terminal-actions.e2e.test.ts",
-  "api/src/services/tool/first-party-providers/system/tools/widget-tool.ts",
   "api/src/services/tool/first-party-providers/system/system-tools.test.ts",
   "api/src/services/tool/first-party-tools-provider-service.ts",
   "api/src/services/tool/action-tools-bundle-auto-update-service.ts",
