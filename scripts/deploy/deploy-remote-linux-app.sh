@@ -7,12 +7,14 @@ usage() {
 Usage:
   scripts/deploy/deploy-remote-linux-app.sh (--host-id <host-id> | --device-id <vm-device-id>) [options]
 
-Deploy a packaged Linux Aglit AI AppImage to a managed QEMU guest under a managed host.
+Deploy a packaged Linux Aglit AI AppImage, or a fast delta, to a managed QEMU guest.
 
 Options:
   --host-id <host-id>             Managed host ID resolved via the shared registry
   --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
   --source-app <path>             Local packaged Linux AppImage
+  --delta-archive <path>          Local fast delta tarball to apply to an existing guest AppDir
+  --unpacked-runtime-only         Treat --delta-archive as a runtime delta; requires prior full install
   --host-app-path <path>          Host-local AppImage path to install from
                                   Default: <host-project-dir>/Apps/<source basename>
   --host-project-dir <path>       Managed Linux project directory on the host
@@ -37,6 +39,7 @@ MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-d
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="${AGLIT_MANAGED_LINUX_SOURCE_APP:-}"
+DELTA_ARCHIVE="${AGLIT_MANAGED_LINUX_DELTA_ARCHIVE:-}"
 HOST_APP_PATH_OVERRIDE="${AGLIT_MANAGED_LINUX_HOST_APP_PATH:-}"
 HOST_PROJECT_DIR="${AGLIT_MANAGED_LINUX_PROJECT_DIR:-~/Projects/aglit-linux}"
 GUEST_APP_PATH="${AGLIT_MANAGED_LINUX_GUEST_APP_PATH:-/home/aglit/Apps/Aglit.AppImage}"
@@ -45,6 +48,7 @@ HOST_GUEST_SSH_KEY_PATH="${AGLIT_MANAGED_LINUX_HOST_GUEST_SSH_KEY_PATH:-}"
 INSTALL_RUNTIME_DEPS="${AGLIT_MANAGED_LINUX_INSTALL_RUNTIME_DEPS:-0}"
 TARGET_DISK_SIZE="${AGLIT_MANAGED_LINUX_DISK_SIZE:-200G}"
 SKIP_ARTIFACT_UPLOAD=0
+UNPACKED_RUNTIME_ONLY=0
 TUNNEL_SYNC_ATTEMPTS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_ATTEMPTS:-12}"
 TUNNEL_SYNC_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_SLEEP_SECONDS:-3}"
 
@@ -61,6 +65,14 @@ while [[ $# -gt 0 ]]; do
     --source-app)
       SOURCE_APP="${2:-}"
       shift 2
+      ;;
+    --delta-archive)
+      DELTA_ARCHIVE="${2:-}"
+      shift 2
+      ;;
+    --unpacked-runtime-only)
+      UNPACKED_RUNTIME_ONLY=1
+      shift
       ;;
     --host-project-dir)
       HOST_PROJECT_DIR="${2:-}"
@@ -106,13 +118,22 @@ if [[ -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; then
   exit 1
 fi
 
-if [[ -z "$SOURCE_APP" ]]; then
-  echo "Set --source-app or AGLIT_MANAGED_LINUX_SOURCE_APP to a packaged Linux AppImage." >&2
+if [[ "$UNPACKED_RUNTIME_ONLY" == "1" && -z "$DELTA_ARCHIVE" ]]; then
+  echo "--unpacked-runtime-only requires --delta-archive." >&2
   exit 1
 fi
 
-if [[ "$SKIP_ARTIFACT_UPLOAD" != "1" && ! -f "$SOURCE_APP" ]]; then
+if [[ -z "$SOURCE_APP" && -z "$DELTA_ARCHIVE" ]]; then
+  echo "Set --source-app/AGLIT_MANAGED_LINUX_SOURCE_APP for full install, or --delta-archive for fast deploy." >&2
+  exit 1
+fi
+
+if [[ -n "$SOURCE_APP" && "$SKIP_ARTIFACT_UPLOAD" != "1" && ! -f "$SOURCE_APP" ]]; then
   echo "Source AppImage not found: $SOURCE_APP" >&2
+  exit 1
+fi
+if [[ -n "$DELTA_ARCHIVE" && ! -f "$DELTA_ARCHIVE" ]]; then
+  echo "Delta archive not found: $DELTA_ARCHIVE" >&2
   exit 1
 fi
 
@@ -269,11 +290,15 @@ echo "Host guest SSH key: $HOST_GUEST_SSH_KEY_PATH"
 
 host_project_q="$(shell_quote "$HOST_PROJECT_DIR")"
 default_host_app_dir="${HOST_PROJECT_DIR%/}/Apps"
-host_app_path="${HOST_APP_PATH_OVERRIDE:-$default_host_app_dir/$(basename "$SOURCE_APP")}"
+host_app_basename="${SOURCE_APP:+$(basename "$SOURCE_APP")}"
+host_app_path="${HOST_APP_PATH_OVERRIDE:-$default_host_app_dir/${host_app_basename:-Aglit.AppImage}}"
 host_app_path="$(resolve_remote_home_path "$host_app_path" "$REMOTE_HOME")"
 host_app_dir="$(dirname "$host_app_path")"
 host_app_dir_q="$(shell_quote "$host_app_dir")"
 host_app_path_q="$(shell_quote "$host_app_path")"
+host_delta_path="${HOST_PROJECT_DIR%/}/artifacts/managed-linux-delta.tar"
+host_delta_path_q="$(shell_quote "$host_delta_path")"
+host_delta_dir_q="$(shell_quote "$(dirname "$host_delta_path")")"
 host_identity_dir="${HOST_PROJECT_DIR%/}/artifacts/managed-device-identity"
 host_identity_path="$host_identity_dir/app-rsa-key.pem"
 host_identity_dir_q="$(shell_quote "$host_identity_dir")"
@@ -300,7 +325,11 @@ fi
 chmod 600 $host_guest_key_path_q
 "
 
-if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
+if [[ -n "$DELTA_ARCHIVE" ]]; then
+  echo "Uploading Linux fast delta to ${SSH_HOST}:${host_delta_path}"
+  run_host_shell "mkdir -p $host_delta_dir_q"
+  scp "$DELTA_ARCHIVE" "${SSH_HOST}:${host_delta_path}"
+elif [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Linux AppImage upload; reusing $host_app_path"
   run_host_shell "test -f $host_app_path_q"
 else
@@ -398,11 +427,14 @@ managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
 guest_app_path_q="$(shell_quote "$GUEST_APP_PATH")"
 install_runtime_deps_q="$(shell_quote "$INSTALL_RUNTIME_DEPS")"
 ssh_port_q="$(shell_quote "$SSH_PORT")"
+delta_mode_q="$(shell_quote "$UNPACKED_RUNTIME_ONLY")"
 run_host_shell "
 set -e
 cd $host_project_q
 env \
-  AGLIT_LINUX_APP_PATH=$host_app_path_q \
+  AGLIT_LINUX_APP_PATH=$([[ -n "$DELTA_ARCHIVE" ]] && printf "''" || printf "%s" "$host_app_path_q") \
+  AGLIT_LINUX_DELTA_ARCHIVE=$([[ -n "$DELTA_ARCHIVE" ]] && printf "%s" "$host_delta_path_q" || printf "''") \
+  AGLIT_LINUX_UNPACKED_RUNTIME_ONLY=$delta_mode_q \
   REMOTE_APP_PATH=$guest_app_path_q \
   AGLIT_MANAGED_DEVICE_ID=$managed_device_id_q \
   AGLIT_MANAGED_DEVICE_NAME=$managed_device_name_q \

@@ -11,6 +11,8 @@ SSH_HOST="${SSH_HOST:-127.0.0.1}"
 SSH_USER="${SSH_USER:-aglit}"
 SSH_TARGET="${SSH_USER}@${SSH_HOST}"
 APP_PATH="${AGLIT_LINUX_APP_PATH:-}"
+DELTA_ARCHIVE="${AGLIT_LINUX_DELTA_ARCHIVE:-}"
+UNPACKED_RUNTIME_ONLY="${AGLIT_LINUX_UNPACKED_RUNTIME_ONLY:-0}"
 REMOTE_APP_PATH="${REMOTE_APP_PATH:-/home/${SSH_USER}/Apps/Aglit.AppImage}"
 REMOTE_APPDIR="${AGLIT_REMOTE_APPDIR:-}"
 REMOTE_LOG_DIR="${REMOTE_LOG_DIR:-/home/${SSH_USER}/artifacts}"
@@ -51,13 +53,17 @@ if [[ -z "${SSH_PORT}" ]]; then
   exit 1
 fi
 
-if [[ -z "${APP_PATH}" && -z "${AGLIT_REMOTE_APP_PATH:-}" ]]; then
-  echo "Set AGLIT_LINUX_APP_PATH to the Linux AppImage to copy, or AGLIT_REMOTE_APP_PATH to use an existing guest path." >&2
+if [[ -z "${APP_PATH}" && -z "${DELTA_ARCHIVE}" && -z "${AGLIT_REMOTE_APP_PATH:-}" ]]; then
+  echo "Set AGLIT_LINUX_APP_PATH for full install, AGLIT_LINUX_DELTA_ARCHIVE for fast deploy, or AGLIT_REMOTE_APP_PATH to use an existing guest path." >&2
   exit 1
 fi
 
 if [[ -n "${APP_PATH}" && ! -f "${APP_PATH}" ]]; then
   echo "File ${APP_PATH} not found." >&2
+  exit 1
+fi
+if [[ -n "${DELTA_ARCHIVE}" && ! -f "${DELTA_ARCHIVE}" ]]; then
+  echo "Delta archive ${DELTA_ARCHIVE} not found." >&2
   exit 1
 fi
 
@@ -188,7 +194,86 @@ EOF
     "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
     bash -c "'mv \"\${REMOTE_APP_PATH}.incoming\" \"\${REMOTE_APP_PATH}\" && chmod +x \"\${REMOTE_APP_PATH}\"'"
 else
-  REMOTE_APP_PATH="${AGLIT_REMOTE_APP_PATH}"
+  if [[ -n "${AGLIT_REMOTE_APP_PATH:-}" ]]; then
+    REMOTE_APP_PATH="${AGLIT_REMOTE_APP_PATH}"
+  fi
+fi
+
+if [[ -n "${DELTA_ARCHIVE}" ]]; then
+  echo "Applying Linux fast delta to existing guest AppDir..."
+  remote_delta_path="/home/${SSH_USER}/artifacts/managed-linux-delta.tar"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"/home/${SSH_USER}/artifacts\""
+  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${DELTA_ARCHIVE}" "${SSH_TARGET}:${remote_delta_path}.incoming"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
+    "$(remote_assign REMOTE_DELTA_PATH "${remote_delta_path}")" \
+    bash <<'EOF'
+set -euo pipefail
+
+app_dir=""
+if [[ -d "${REMOTE_APP_PATH%/*}/squashfs-root/resources" ]]; then
+  app_dir="${REMOTE_APP_PATH%/*}/squashfs-root"
+elif [[ "${REMOTE_APP_PATH}" == */squashfs-root/* ]]; then
+  app_dir="${REMOTE_APP_PATH%%/squashfs-root/*}/squashfs-root"
+fi
+if [[ -z "${app_dir}" || ! -d "${app_dir}/resources" ]]; then
+  echo "Linux fast delta requires an existing extracted AppDir next to the AppImage. Run a full AppImage deploy once first." >&2
+  exit 1
+fi
+
+python3 - <<'PY'
+import os
+import re
+import signal
+import subprocess
+import time
+
+patterns = [
+    re.compile(r"@aglit-aidesktop-app"),
+    re.compile(r"Aglit\.AppImage"),
+    re.compile(r"Aglit\.AI-.*linux.*AppImage"),
+    re.compile(r"/tmp/\.mount_Aglit\."),
+    re.compile(r"app\.asar.*desktop"),
+    re.compile(r"cloudflared tunnel .*--url http://localhost:49118"),
+]
+self_pid = os.getpid()
+parent_pid = os.getppid()
+output = subprocess.check_output(["ps", "-eo", "pid=,args="], text=True)
+pids = []
+for line in output.splitlines():
+    try:
+        pid_text, command = line.strip().split(None, 1)
+        pid = int(pid_text)
+    except ValueError:
+        continue
+    if pid in {self_pid, parent_pid}:
+        continue
+    if any(pattern.search(command) for pattern in patterns):
+        pids.append(pid)
+
+for pid in pids:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+time.sleep(1)
+for pid in pids:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        continue
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+PY
+
+mv "${REMOTE_DELTA_PATH}.incoming" "${REMOTE_DELTA_PATH}"
+tar -xf "${REMOTE_DELTA_PATH}" -C "${app_dir}"
+chmod +x "${app_dir}/@aglit-aidesktop-app" 2>/dev/null || true
+EOF
+  REMOTE_APPDIR="${REMOTE_APP_PATH%/*}/squashfs-root"
+  REMOTE_APP_PATH="${REMOTE_APPDIR}/@aglit-aidesktop-app"
 fi
 
 if [[ -n "${MANAGED_PRIVATE_KEY_PATH}" ]]; then

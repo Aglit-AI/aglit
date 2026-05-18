@@ -379,6 +379,18 @@ const MANAGED_FAST_WINDOWS_RUNTIME_STAGE_DIR = path.join(
   'windows',
   'dist-electron-runtime-stage'
 );
+const MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'linux',
+  'runtime-delta.tar'
+);
+const MANAGED_FAST_LINUX_DELTA_STAGE_DIR = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'linux',
+  'runtime-delta-stage'
+);
 const MANAGED_FAST_PLATFORM_BUILD_ROOT = path.join(DEPLOY_STATE_DIR, 'managed-fast', 'builds');
 
 function resolveDeployLogDir() {
@@ -4436,7 +4448,37 @@ async function prepareManagedFastPayloads({
       preferUnpackedRuntimeOnly,
     });
   }
+  if (platforms.has('linux') && preferUnpackedRuntimeOnly) {
+    payloads.linux = prepareManagedLinuxFastPayload();
+  }
   return payloads;
+}
+
+function prepareManagedLinuxFastPayload() {
+  const startedAt = Date.now();
+  const buildSources = prepareManagedPlatformBuildSources('linux');
+  const stageDir = MANAGED_FAST_LINUX_DELTA_STAGE_DIR;
+  const resourcesDir = path.join(stageDir, 'resources');
+  const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(unpackedDir, { recursive: true });
+  fs.cpSync(buildSources.desktopElectronDist, path.join(unpackedDir, 'dist-electron'), {
+    recursive: true,
+  });
+  if (fs.existsSync(buildSources.desktopUiDist)) {
+    fs.cpSync(buildSources.desktopUiDist, path.join(unpackedDir, 'dist'), { recursive: true });
+  }
+  syncManagedWorkspaceResources(resourcesDir);
+  syncManagedActionToolsResources(resourcesDir);
+  createTarArchive({ sourceDir: stageDir, archivePath: MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH });
+  success(
+    `Prepared managed Linux fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (unpacked-runtime-only)`
+  );
+  return {
+    sourceApp: MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH,
+    mode: 'fast-patch',
+    extraArgs: ['--unpacked-runtime-only'],
+  };
 }
 
 function readManagedDeviceRegistry() {
@@ -4505,6 +4547,9 @@ function resolveManagedLinuxSourceApp() {
 
 function addManagedLinuxPayloadIfNeeded({ payloadsByPlatform, rolloutHosts }) {
   if (!rolloutHosts.some(host => host.platform === 'linux')) {
+    return payloadsByPlatform;
+  }
+  if (payloadsByPlatform?.linux) {
     return payloadsByPlatform;
   }
   const sourceApp = resolveManagedLinuxSourceApp();
@@ -4949,12 +4994,16 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   } else {
     throw new Error(`Managed rollout host is missing both targetDeviceId and hostId.`);
   }
-  parts.push('--source-app', quote(sourceApp));
+  const usesUnpackedRuntimeDelta =
+    Array.isArray(extraArgs) && extraArgs.includes('--unpacked-runtime-only');
+  if (host.platform === 'linux' && mode === 'fast-patch' && usesUnpackedRuntimeDelta) {
+    parts.push('--delta-archive', quote(sourceApp));
+  } else {
+    parts.push('--source-app', quote(sourceApp));
+  }
   if (Array.isArray(extraArgs) && extraArgs.length > 0) {
     parts.push(...extraArgs.map(quote));
   }
-  const usesUnpackedRuntimeDelta =
-    Array.isArray(extraArgs) && extraArgs.includes('--unpacked-runtime-only');
   const canPatchAsar =
     host.platform === 'mac' &&
     fs.existsSync(path.join(sourceApp, 'Contents', 'Resources', 'app.asar'));
@@ -6194,7 +6243,9 @@ async function main() {
         (rolloutHosts.some(host => host.platform !== 'linux') &&
           isManagedFastPathEligible(managedRolloutChangedFiles)) ||
         (managedUnpackedRuntimeOnly &&
-          rolloutHosts.every(host => host.platform === 'mac' || host.platform === 'win'));
+          rolloutHosts.every(
+            host => host.platform === 'mac' || host.platform === 'win' || host.platform === 'linux'
+          ));
 
       if (isDryRun) {
         if (useManagedFastPath) {
