@@ -4,9 +4,6 @@ import {
   type GetWorkspaceReferenceResourcesInput,
   type GetWorkspaceReferenceAssetInput,
   type GetWorkspaceReferenceIconInput,
-  type GetWorkspaceWidgetIconInput,
-  type GetWorkspaceWidgetMediaInput,
-  type ListWorkspaceHomeWidgetsInput,
   type ListWorkspacePackageReferencesInput,
 } from './generated/runtime-api-types';
 const workspaceRuntimeApiClient = createRuntimeApiClient({ context: 'remote' });
@@ -21,9 +18,6 @@ export const buildWorkspacePackageReferencesPath = (
 
 export const buildWorkspacePackageReferencesSyncServerPath = (): string =>
   workspaceRuntimeApiClient.pathFromInput(RuntimeApiEndpoint.SYNC_WORKSPACE_PACKAGE_REFERENCES, {});
-
-export const buildWorkspaceHomeWidgetsPath = (input: ListWorkspaceHomeWidgetsInput = {}): string =>
-  workspaceRuntimeApiClient.urlFromInput(RuntimeApiEndpoint.LIST_WORKSPACE_HOME_WIDGETS, input);
 
 export const buildWorkspaceReferenceResourcesPath = (
   workspaceId: string,
@@ -52,28 +46,4 @@ export const buildWorkspaceReferenceIconPath = (
   workspaceRuntimeApiClient.urlFromInput(RuntimeApiEndpoint.GET_WORKSPACE_REFERENCE_ICON, {
     ...input,
     workspaceId,
-  });
-
-export const buildWorkspaceWidgetIconPath = (
-  workspaceId: string,
-  widgetId: string,
-  input: Omit<GetWorkspaceWidgetIconInput, 'workspaceId' | 'widgetId'> = {}
-): string =>
-  workspaceRuntimeApiClient.urlFromInput(RuntimeApiEndpoint.GET_WORKSPACE_WIDGET_ICON, {
-    ...input,
-    workspaceId,
-    widgetId,
-  });
-
-export const buildWorkspaceWidgetMediaPath = (
-  workspaceId: string,
-  widgetId: string,
-  mediaIndex: string | number,
-  input: Omit<GetWorkspaceWidgetMediaInput, 'workspaceId' | 'widgetId' | 'mediaIndex'> = {}
-): string =>
-  workspaceRuntimeApiClient.urlFromInput(RuntimeApiEndpoint.GET_WORKSPACE_WIDGET_MEDIA, {
-    ...input,
-    workspaceId,
-    widgetId,
-    mediaIndex: String(mediaIndex),
   });

@@ -1067,8 +1067,6 @@ async function runElectronAutomationSmoke(
       hasDiagonalTypeSend: boolean;
       hasCdpClick: boolean;
       hasCdpType: boolean;
-      hasWidgetWrite: boolean;
-      hasWidgetStatusError: boolean;
       usedOpenTab: boolean;
       sawGoogleAnalytics: boolean;
       hasMarkdownResultsTable: boolean;
@@ -1114,8 +1112,6 @@ async function runElectronAutomationSmoke(
       let hasDiagonalTypeSend = false;
       let hasCdpClick = false;
       let hasCdpType = false;
-      let hasWidgetWrite = false;
-      let hasWidgetStatusError = false;
       let usedOpenTab = false;
       let sawGoogleAnalytics = false;
       let hasMarkdownResultsTable = false;
@@ -1211,30 +1207,6 @@ async function runElectronAutomationSmoke(
             hasCheckerboardMessageSend = true;
           }
         }
-
-        if (toolName === 'p1_widget') {
-          const action = String(args?.action || '').toLowerCase();
-          const widgetId = String(args?.widgetId || '').toLowerCase();
-          const data = (args?.data || {}) as Record<string, unknown>;
-          const columns = Array.isArray(data?.columns)
-            ? data.columns.map(value => String(value))
-            : [];
-          if (/"status"\s*:\s*"error"/i.test(contentText)) {
-            hasWidgetStatusError = true;
-          }
-          const hasExpectedColumns =
-            columns.length >= 6 &&
-            columns.some(value => /test case/i.test(value)) &&
-            columns.some(value => /session deep link/i.test(value)) &&
-            columns.some(value => /screenshot/i.test(value));
-          if (
-            (action === 'create' || action === 'update') &&
-            entry?.is_error !== true &&
-            (widgetId.includes('meridian-feature-tests-widget') || hasExpectedColumns)
-          ) {
-            hasWidgetWrite = true;
-          }
-        }
       }
 
       return {
@@ -1243,8 +1215,6 @@ async function runElectronAutomationSmoke(
         hasDiagonalTypeSend,
         hasCdpClick,
         hasCdpType,
-        hasWidgetWrite,
-        hasWidgetStatusError,
         usedOpenTab,
         sawGoogleAnalytics,
         hasMarkdownResultsTable,
@@ -1265,8 +1235,7 @@ async function runElectronAutomationSmoke(
           const evidence = collectMeridianTaskEvidence(entries);
           finalEvidence = evidence;
           if (
-            evidence.hasWidgetWrite &&
-            !evidence.hasWidgetStatusError &&
+            evidence.hasMarkdownResultsTable &&
             !evidence.usedOpenTab &&
             !evidence.sawGoogleAnalytics
           ) {
@@ -1281,8 +1250,7 @@ async function runElectronAutomationSmoke(
 
     if (
       !finalEvidence ||
-      !finalEvidence.hasWidgetWrite ||
-      finalEvidence.hasWidgetStatusError ||
+      !finalEvidence.hasMarkdownResultsTable ||
       finalEvidence.usedOpenTab ||
       finalEvidence.sawGoogleAnalytics
     ) {
@@ -1292,8 +1260,6 @@ async function runElectronAutomationSmoke(
         hasDiagonalTypeSend: false,
         hasCdpClick: false,
         hasCdpType: false,
-        hasWidgetWrite: false,
-        hasWidgetStatusError: false,
         usedOpenTab: false,
         sawGoogleAnalytics: false,
         hasMarkdownResultsTable: false,
@@ -1307,8 +1273,6 @@ async function runElectronAutomationSmoke(
             hasDiagonalTypeSend: evidence.hasDiagonalTypeSend,
             hasCdpClick: evidence.hasCdpClick,
             hasCdpType: evidence.hasCdpType,
-            hasWidgetWrite: evidence.hasWidgetWrite,
-            hasWidgetStatusError: evidence.hasWidgetStatusError,
             hasMarkdownResultsTable: evidence.hasMarkdownResultsTable,
             usedOpenTab: evidence.usedOpenTab,
             sawGoogleAnalytics: evidence.sawGoogleAnalytics,

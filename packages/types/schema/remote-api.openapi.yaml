@@ -1274,39 +1274,6 @@ paths:
                         type: array
                         items:
                           type: string
-  /workspaces/home-widgets:
-    get:
-      operationId: listWorkspaceHomeWidgets
-      summary: List workspace home widgets
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: query
-          required: false
-          schema:
-            type: string
-        - name: includeData
-          in: query
-          required: false
-          schema:
-            type: boolean
-      responses:
-        '200':
-          description: Workspace home widgets payload
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  widgets:
-                    type: array
-                    items:
-                      type: object
-                required:
-                  - success
   /workspaces:
     get:
       operationId: listWorkspacePackageReferences
@@ -3910,61 +3877,6 @@ paths:
           description: Icon binary
           content:
             image/*:
-              schema:
-                type: string
-                format: binary
-  /workspaces/{workspaceId}/widgets/{widgetId}/icon:
-    get:
-      operationId: getWorkspaceWidgetIcon
-      summary: Fetch workspace widget icon
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: widgetId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Widget icon binary
-          content:
-            image/*:
-              schema:
-                type: string
-                format: binary
-  /workspaces/{workspaceId}/widgets/{widgetId}/media/{mediaIndex}:
-    get:
-      operationId: getWorkspaceWidgetMedia
-      summary: Fetch workspace widget media asset
-      tags:
-        - Workspace
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: widgetId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: mediaIndex
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Widget media binary
-          content:
-            application/octet-stream:
               schema:
                 type: string
                 format: binary
