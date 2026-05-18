@@ -4,7 +4,7 @@ import { promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 
-import { type AglitWidgetDataDocument, type AglitWidgetDefinition } from '@aglit-ai/types';
+import { type AglitWidgetDefinition } from '@aglit-ai/types';
 import type { Request, Response } from 'express';
 import { container } from 'tsyringe';
 
@@ -726,36 +726,6 @@ interface ReferenceResourceDigest {
   generatedAt: string;
   selectionHash: string;
   resources: Record<ReferenceResourceSelectionKind, ReferenceDigestResourceEntry[]>;
-}
-
-interface HomeWidgetItem {
-  id: string;
-  name: string;
-  description?: string;
-  primitive: string;
-  icon?: string;
-  iconUrl?: string;
-  dataFilePath: string;
-  updateTaskId?: string;
-  refreshIntervalMinutes?: number;
-  staleAfterMinutes?: number;
-  order?: number;
-  enabled?: boolean;
-  tags?: string[];
-  readOnly: true;
-  managedSource: Record<string, unknown>;
-  managedSourceUrl?: string;
-  data: AglitWidgetDataDocument | null;
-  dataError?: string;
-  media?: Array<{
-    id: string;
-    label?: string;
-    type?: string;
-    url: string;
-    mimeType?: string;
-    description?: string;
-    thumbnailUrl?: string;
-  }>;
 }
 
 export interface WorkspaceRouterDependencies {
@@ -2692,160 +2662,6 @@ function inferMediaMimeType(filePath: string): string | null {
   if (ext === '.csv') return 'text/csv; charset=utf-8';
   if (ext === '.txt') return 'text/plain; charset=utf-8';
   return null;
-}
-
-function normalizeWidgetMediaType(
-  value: unknown
-): 'image' | 'video' | 'audio' | 'file' | 'url' | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (
-    normalized === 'image' ||
-    normalized === 'video' ||
-    normalized === 'audio' ||
-    normalized === 'file' ||
-    normalized === 'url'
-  ) {
-    return normalized;
-  }
-  return undefined;
-}
-
-async function readWidgetDataDocument(
-  storageManager: FileStorageManager,
-  widgetId: string,
-  dataFilePath: string
-): Promise<{ data: AglitWidgetDataDocument | null; error?: string }> {
-  const resolvedPath = resolveRuntimeWidgetJsonPath(storageManager, dataFilePath);
-  if (!resolvedPath) {
-    return { data: null, error: 'Invalid runtime widget data path.' };
-  }
-
-  try {
-    const stat = await fs.stat(resolvedPath);
-    if (!stat.isFile()) {
-      return { data: null, error: 'No data yet.' };
-    }
-    if (stat.size <= 0 || stat.size > MAX_WIDGET_DATA_BYTES) {
-      return { data: null, error: 'Widget data file size is invalid.' };
-    }
-
-    const raw = await fs.readFile(resolvedPath, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') {
-      return { data: null, error: 'Widget data JSON is invalid.' };
-    }
-
-    const schemaVersion =
-      typeof parsed.schemaVersion === 'string' && parsed.schemaVersion.trim().length > 0
-        ? parsed.schemaVersion.trim()
-        : '1';
-    const parsedWidgetId =
-      typeof parsed.widgetId === 'string' && parsed.widgetId.trim().length > 0
-        ? parsed.widgetId.trim()
-        : widgetId;
-    const sessionId =
-      typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0
-        ? parsed.sessionId.trim()
-        : undefined;
-    const updatedAt =
-      typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim().length > 0
-        ? parsed.updatedAt.trim()
-        : new Date(stat.mtimeMs).toISOString();
-    const statusRaw =
-      typeof parsed.status === 'string' && parsed.status.trim().length > 0
-        ? parsed.status.trim().toLowerCase()
-        : 'ok';
-    const status: AglitWidgetDataDocument['status'] =
-      statusRaw === 'ok' ||
-      statusRaw === 'stale' ||
-      statusRaw === 'error' ||
-      statusRaw === 'loading'
-        ? statusRaw
-        : 'ok';
-    const media = Array.isArray(parsed.media)
-      ? parsed.media
-          .map((entry, index) => {
-            const mediaRecord = toRecord(entry);
-            if (!mediaRecord) {
-              return null;
-            }
-            const url =
-              typeof mediaRecord.url === 'string' && mediaRecord.url.trim().length > 0
-                ? mediaRecord.url.trim()
-                : undefined;
-            const runtimePath =
-              typeof mediaRecord.path === 'string' && mediaRecord.path.trim().length > 0
-                ? mediaRecord.path.trim()
-                : undefined;
-            if (!url && !runtimePath) {
-              return null;
-            }
-            if (url && !isHttpUrl(url)) {
-              return null;
-            }
-            return {
-              id:
-                typeof mediaRecord.id === 'string' && mediaRecord.id.trim().length > 0
-                  ? mediaRecord.id.trim()
-                  : `media-${index + 1}`,
-              label:
-                typeof mediaRecord.label === 'string' && mediaRecord.label.trim().length > 0
-                  ? mediaRecord.label.trim()
-                  : undefined,
-              type: normalizeWidgetMediaType(mediaRecord.type),
-              url,
-              path: runtimePath,
-              mimeType:
-                typeof mediaRecord.mimeType === 'string' && mediaRecord.mimeType.trim().length > 0
-                  ? mediaRecord.mimeType.trim()
-                  : undefined,
-              description:
-                typeof mediaRecord.description === 'string' &&
-                mediaRecord.description.trim().length > 0
-                  ? mediaRecord.description.trim()
-                  : undefined,
-              thumbnailUrl:
-                typeof mediaRecord.thumbnailUrl === 'string' &&
-                mediaRecord.thumbnailUrl.trim().length > 0
-                  ? mediaRecord.thumbnailUrl.trim()
-                  : undefined,
-            };
-          })
-          .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-      : undefined;
-
-    return {
-      data: {
-        schemaVersion,
-        widgetId: parsedWidgetId,
-        ...(sessionId ? { sessionId } : {}),
-        updatedAt,
-        status,
-        payload: toRecord(parsed.payload) ?? undefined,
-        error:
-          typeof parsed.error === 'string' && parsed.error.trim().length > 0
-            ? parsed.error.trim()
-            : undefined,
-        media,
-      },
-    };
-  } catch (error) {
-    const errorCode =
-      error && typeof error === 'object' ? (error as NodeJS.ErrnoException).code : undefined;
-    if (errorCode === 'ENOENT') {
-      return {
-        data: null,
-        error: 'No data yet.',
-      };
-    }
-    return {
-      data: null,
-      error: error instanceof Error ? error.message : 'Failed to read widget data JSON.',
-    };
-  }
 }
 
 function resolvePublicApiBaseUrl(): string {
