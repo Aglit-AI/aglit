@@ -548,11 +548,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       : window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
-  const enablePublicDesktopAutostart =
-    enableInlinePublicStreamLayout &&
-    (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
+  const enablePublicDesktopAutostart =
+    shouldUseDesktopSplitLayout &&
+    (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
