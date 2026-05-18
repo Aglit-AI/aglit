@@ -292,6 +292,7 @@ const sanitizeRecoveryScaffoldContent = (value: string): string => {
 
 type ExtractedLLMInfo = {
   providerSettings: ProviderModelSettings;
+  workspaceId?: string;
   agentVersion?: number;
   title?: string | null;
   source?: string;
@@ -1618,6 +1619,7 @@ export class ChatHistoryService {
           nextToolExecutionOffset: 0,
           hasError: false,
           providerSettings: extractedInfo.providerSettings,
+          ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
           hasPendingApproval: false,
           ...(extractedInfo.lastDialogContent
             ? { lastDialogContent: extractedInfo.lastDialogContent }
@@ -2656,6 +2658,7 @@ ${toolsList}
       hasError: allToolExecutions.some(t => t.isError),
       providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
+      ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
       ...(derivedSource ? { source: derivedSource } : {}),
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
@@ -4007,6 +4010,10 @@ ${toolsList}
         ? sessionConfig.source.trim()
         : undefined;
     const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
+    const workspaceId =
+      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
+        ? sessionConfig.workspaceId.trim()
+        : undefined;
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? stripPastedTags(sessionConfig.title).trim()
@@ -4081,6 +4088,7 @@ ${toolsList}
             ...(visionModel ? { visionModel } : {}),
           },
           ...(agentVersion ? { agentVersion } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
           ...(configTitle ? { title: configTitle } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
           ...(configToolIds ? { toolIds: configToolIds } : {}),
@@ -4144,6 +4152,7 @@ ${toolsList}
                   visionProvider,
                   visionModel,
                 },
+                ...(workspaceId ? { workspaceId } : {}),
                 ...(configTitle ? { title: configTitle } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
@@ -4179,6 +4188,7 @@ ${toolsList}
               ...(visionProvider ? { visionProvider } : {}),
               ...(visionModel ? { visionModel } : {}),
             },
+            ...(workspaceId ? { workspaceId } : {}),
             ...(configTitle ? { title: configTitle } : {}),
             ...(configProfiles ? { profiles: configProfiles } : {}),
             ...(configToolIds ? { toolIds: configToolIds } : {}),
@@ -4214,6 +4224,7 @@ ${toolsList}
         ...(visionProvider ? { visionProvider } : {}),
         ...(visionModel ? { visionModel } : {}),
       },
+      ...(workspaceId ? { workspaceId } : {}),
       ...(sessionSource ? { source: sessionSource } : {}),
       ...(remoteAuth ? { remoteAuth } : {}),
       ...(configProfiles ? { profiles: configProfiles } : {}),

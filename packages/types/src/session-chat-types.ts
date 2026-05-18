@@ -225,6 +225,7 @@ export interface SessionRecording {
  * Session-level context information
  */
 export interface SessionContext {
+  workspaceId?: string; // Workspace reference this session was started under
   project?: string; // Working directory/project path
   totalMessages?: number; // Total number of persisted conversation messages
   loadedMessageCount?: number; // Number of messages loaded in the current response window

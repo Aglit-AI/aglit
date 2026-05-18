@@ -2161,6 +2161,7 @@ function AppContent(): React.JSX.Element {
     resolveSelectedWorkspaceId: resolveRemoteOverlayWorkspaceId,
     t,
     chats,
+    agents,
   });
 
   const {

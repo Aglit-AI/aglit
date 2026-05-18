@@ -739,6 +739,14 @@ export function useMobileAgentsAndChats(props: any) {
             id: conv.id,
             agentId: conv.agentId,
             agentName: conv.agentName ?? '',
+            workspaceId: firstNonEmptyString(
+              conv.workspaceId,
+              conv.workspace_id,
+              conv.sessionContext?.workspaceId,
+              conv.sessionContext?.workspace_id,
+              conv.metadata?.workspaceId,
+              conv.metadata?.workspace_id
+            ),
             title: conv.title ?? '',
             lastActivity: conv.lastActivity ?? new Date().toISOString(),
             messageCount: typeof conv.messageCount === 'number' ? conv.messageCount : 0,

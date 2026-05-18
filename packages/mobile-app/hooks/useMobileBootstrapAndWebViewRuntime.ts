@@ -69,6 +69,8 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       }
 
       const accessToken = accessTokenRef.current || '';
+      const publicSessionId = publicSessionIdRef.current || '';
+      const csrfToken = csrfTokenRef.current || '';
       const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : '';
       const signingKeys = signingKeysRef.current;
       const normalizedSigningKeys =
@@ -94,6 +96,16 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       document.cookie =
         'aglit_access_token=' + encodeURIComponent(rawAccessToken) + '; path=/; SameSite=Lax';
     }
+    var publicSessionId = ${JSON.stringify(publicSessionId)};
+    if (publicSessionId && publicSessionId.length > 0) {
+      document.cookie =
+        'aglit_session_id=' + encodeURIComponent(publicSessionId) + '; path=/; SameSite=Lax';
+    }
+    var csrfToken = ${JSON.stringify(csrfToken)};
+    if (csrfToken && csrfToken.length > 0) {
+      document.cookie =
+        'aglit_csrf_token=' + encodeURIComponent(csrfToken) + '; path=/; SameSite=Lax';
+    }
     var userEmail = ${JSON.stringify(normalizedEmail)};
     if (userEmail && userEmail.length > 0) {
       window.__AGLIT_REMOTE_USER_EMAIL__ = userEmail;
@@ -109,6 +121,9 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     var remoteSessionToken = ${JSON.stringify(remoteSessionTokenRef.current)};
     if (remoteSessionToken) {
       window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+      if (window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__ === 'object') {
+        window.__REMOTE_RUNTIME__.authReady = true;
+      }
     }
     var remoteClientId = ${JSON.stringify(clientInstanceIdRef.current)};
     if (remoteClientId) {
@@ -183,9 +198,11 @@ true;
       encryptionKeysRef,
       inferSigningAlgorithm,
       mountedChatTarget,
+      publicSessionIdRef,
       remoteSessionIdRef,
       remoteSessionTokenRef,
       signingKeysRef,
+      csrfTokenRef,
       userEmail,
     ]
   );

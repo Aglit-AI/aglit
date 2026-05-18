@@ -84,6 +84,7 @@ export function useMobileChatOpeners(props: any) {
     resolveSelectedWorkspaceId,
     t,
     chats,
+    agents,
   } = props;
   const setShowApprovalDialog = useApprovalsDialogStateStore(state => state.setShowApprovalDialog);
   const setOpenApproval = useApprovalsDialogStateStore(state => state.setOpenApproval);
@@ -219,6 +220,7 @@ export function useMobileChatOpeners(props: any) {
         queuePendingChatTargetAfterAuth?.({
           agentId: resolvedAgent.agentId,
           title: agent.name,
+          workspaceId: workspaceId ?? undefined,
           examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
           mode,
         });
@@ -308,6 +310,7 @@ export function useMobileChatOpeners(props: any) {
         queuePendingChatTargetAfterAuth?.({
           agentId: resolvedAgent.agentId,
           title: selectedChatLandingAgentName,
+          workspaceId: workspaceId ?? undefined,
           examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
           mode,
         });
@@ -511,6 +514,37 @@ export function useMobileChatOpeners(props: any) {
         conversation.agentId,
         activeRemoteDeviceIdRef.current
       );
+      const matchingAgent = Array.isArray(agents)
+        ? agents.find((agent: any) => {
+            const agentIds = [
+              agent?.id,
+              agent?.agentId,
+              agent?.baseAgentId,
+              agent?.managedSource?.agentId,
+              agent?.managedSource?.resourceId,
+            ];
+            return agentIds.some(
+              candidate =>
+                typeof candidate === 'string' &&
+                candidate.trim().length > 0 &&
+                candidate.trim() === conversation.agentId
+            );
+          })
+        : null;
+      const workspaceId = firstLocalNonEmptyString(
+        conversation.workspaceId,
+        conversation.workspace_id,
+        conversation.sessionContext?.workspaceId,
+        conversation.sessionContext?.workspace_id,
+        conversation.sessionContext?.remoteAuth?.workspaceId,
+        conversation.sessionContext?.remoteAuth?.workspace_id,
+        conversation.metadata?.workspaceId,
+        conversation.metadata?.workspace_id,
+        matchingAgent?.managedSource?.workspaceId,
+        matchingAgent?.workspaceId,
+        matchingAgent?.workspace_id,
+        resolveSelectedWorkspaceId?.()
+      );
       const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
       if (!sessionReady.ok) {
         if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
@@ -521,6 +555,7 @@ export function useMobileChatOpeners(props: any) {
           agentId: resolvedAgent.agentId,
           sessionId: conversation.id,
           title: conversation.title || conversation.agentName,
+          workspaceId: workspaceId ?? undefined,
           mode: 'chat',
         });
         console.log(
@@ -544,17 +579,20 @@ export function useMobileChatOpeners(props: any) {
         agentId: resolvedAgent.agentId,
         sessionId: conversation.id,
         title: conversation.title || conversation.agentName,
+        workspaceId: workspaceId ?? undefined,
         mode: 'chat',
       });
     },
     [
       activeRemoteDeviceIdRef,
+      agents,
       logAppEvent,
       openTwoFactorDialogForDevice,
       queuePendingChatTargetAfterAuth,
       queueActiveChat,
       recoverRemoteSessionForDevice,
       resolveAgentTarget,
+      resolveSelectedWorkspaceId,
       shouldOpenTwoFactorForMissingSession,
       showRemoteSessionRecoveryError,
     ]
