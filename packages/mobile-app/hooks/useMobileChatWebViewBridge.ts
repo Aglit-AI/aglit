@@ -5,6 +5,7 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 
+import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import {
   CONNECTION_LOST,
   MAX_RECONNECT_ATTEMPTS,
@@ -146,7 +147,10 @@ export function useMobileChatWebViewBridge(props: any) {
       const encryptionKeys = encryptionKeysRef.current?.privateKeyBase64
         ? encryptionKeysRef.current
         : null;
-      target.injectJavaScript(`
+      return injectSafeMobileJavaScript(
+        target,
+        `mounted-bridge-repair:${reason}`,
+        `
 (function () {
   try {
     if (typeof window.__aglitMobileBridgeApply === 'function') {
@@ -191,8 +195,8 @@ export function useMobileChatWebViewBridge(props: any) {
   }
 })();
 true;
-      `);
-      return true;
+      `
+      );
     },
     [
       activeWebViewRef,
@@ -301,6 +305,15 @@ true;
         return;
       }
 
+      if (parsed.type === 'mobileInjectedJavaScriptError') {
+        console.warn('[MobileInjectedJavaScriptError]', {
+          label: parsed.label ?? null,
+          message: parsed.message ?? null,
+          stack: parsed.stack ?? null,
+        });
+        return;
+      }
+
       if (parsed.type === 'mobileBridgeApplied') {
         console.log('[mobileBridgeApplied]', {
           surfaceMode: parsed.surfaceMode,
@@ -330,6 +343,7 @@ true;
         console.log('[webViewDocumentState]', {
           hasMainDebug: parsed.hasMainDebug,
           mainDebug: parsed.mainDebug,
+          remoteAuthDebug: parsed.remoteAuthDebug,
           remoteTerminalDebug: parsed.remoteTerminalDebug,
           remoteComputerDebug: parsed.remoteComputerDebug,
           remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug,
@@ -383,7 +397,9 @@ true;
         logAppEvent('camera_permission_requested', { granted });
         if (activeWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
-          activeWebViewRef.current.injectJavaScript(
+          injectSafeMobileJavaScript(
+            activeWebViewRef.current,
+            'camera-permission-response',
             `window.dispatchEvent(new CustomEvent('aglit-native-camera-permission', { detail: ${detailJson} })); true;`
           );
         }
@@ -394,7 +410,9 @@ true;
         logAppEvent('microphone_permission_requested', { granted });
         if (activeWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
-          activeWebViewRef.current.injectJavaScript(
+          injectSafeMobileJavaScript(
+            activeWebViewRef.current,
+            'microphone-permission-response',
             `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
           );
         }
@@ -637,7 +655,9 @@ true;
             signature,
             error: errorMessage,
           });
-          activeWebViewRef.current.injectJavaScript(
+          injectSafeMobileJavaScript(
+            activeWebViewRef.current,
+            'sign-response',
             `window.__AGLIT_HANDLE_SIGN_RESPONSE__ && window.__AGLIT_HANDLE_SIGN_RESPONSE__(${payload}); true;`
           );
         }

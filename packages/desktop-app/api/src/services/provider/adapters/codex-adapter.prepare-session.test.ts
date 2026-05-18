@@ -49,6 +49,36 @@ describe('CodexAdapter prepareSession', () => {
     expect(JSON.parse(fs.readFileSync(sessionAuthPath, 'utf8'))).toEqual({ source: 'app' });
   });
 
+  it('does not seed or keep Codex auth when using the public model proxy', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+    const sessionCodexDir = path.join(workingDirectory, '.codex-home', '.codex');
+
+    fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
+
+    fs.writeFileSync(path.join(appCodexDir, 'auth.json'), '{"source":"app"}', 'utf8');
+    fs.writeFileSync(path.join(sessionCodexDir, 'auth.json'), '{"source":"stale"}', 'utf8');
+    fs.writeFileSync(path.join(appCodexDir, 'version.json'), '{"version":"test"}', 'utf8');
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+      env: {
+        AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
+        AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
+      },
+    });
+
+    expect(fs.existsSync(path.join(sessionCodexDir, 'auth.json'))).toBe(false);
+    expect(fs.existsSync(path.join(sessionCodexDir, 'version.json'))).toBe(true);
+  });
+
   it('does not inherit stale config.toml into the session-scoped Codex home', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');

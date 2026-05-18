@@ -93,9 +93,39 @@ export function MobileNewChatTitleSection({
           <ChevronLeft size={15} color="#94a3b8" strokeWidth={2.2} />
         </TouchableOpacity>
         <View style={styles.chatLandingTitleTextWrap}>
-          <Text style={[styles.chatLandingTitle, chatLandingThemeStyles.title]} numberOfLines={2}>
-            {chatLandingTitleLabel}
-          </Text>
+          <View style={styles.chatLandingTitleInlineRow}>
+            <Text style={[styles.chatLandingTitle, chatLandingThemeStyles.title]} numberOfLines={2}>
+              {chatLandingTitleLabel}
+            </Text>
+            {showDemoDeviceHint ? (
+              <TouchableOpacity
+                style={[styles.chatLandingTitleHintButton, styles.chatLandingTitleHintWarningButton]}
+                onPress={handleDemoHintPress}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Show shared demo device disclaimer"
+                hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+              >
+                <AlertTriangle
+                  size={16}
+                  color="#fbbf24"
+                  strokeWidth={2.2}
+                />
+              </TouchableOpacity>
+            ) : null}
+            {showEmailTriggerHint ? (
+              <TouchableOpacity
+                style={styles.chatLandingTitleHintButton}
+                onPress={handleEmailHintPress}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={`Show email access hint for ${selectedChatLandingAgentName}`}
+                hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+              >
+                <Mail size={16} color="#7dd3fc" strokeWidth={2.2} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
         </View>
         <TouchableOpacity
           style={[
@@ -112,34 +142,6 @@ export function MobileNewChatTitleSection({
           <ChevronRight size={15} color="#94a3b8" strokeWidth={2.2} />
         </TouchableOpacity>
       </View>
-      {showDemoDeviceHint || showEmailTriggerHint ? (
-        <View style={styles.chatLandingHintRow}>
-          {showDemoDeviceHint ? (
-            <TouchableOpacity
-              style={[styles.chatLandingHintButton, styles.chatLandingHintWarningButton]}
-              onPress={handleDemoHintPress}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Show shared demo device disclaimer"
-              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-            >
-              <AlertTriangle size={13} color="#fbbf24" strokeWidth={2.2} />
-            </TouchableOpacity>
-          ) : null}
-          {showEmailTriggerHint ? (
-            <TouchableOpacity
-              style={styles.chatLandingHintButton}
-              onPress={handleEmailHintPress}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel={`Show email access hint for ${selectedChatLandingAgentName}`}
-              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-            >
-              <Mail size={13} color="#7dd3fc" strokeWidth={2.2} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      ) : null}
       <Text style={[styles.chatLandingSubtitle, chatLandingThemeStyles.subtitle]}>
         {chatLandingDescription}
       </Text>

@@ -831,7 +831,38 @@ describe('Multi-device remote access', () => {
     expect(response.status).toBe(200);
     const stored = await tunnelRegistry.get(currentUserId);
     const record = JSON.parse((stored as string) ?? '{}');
-    expect(record.devices[0].tunnelUrl).toBe('https://device-abc123-api.example.aglit.ai');
+    expect(record.devices[0].tunnelUrl).toBeUndefined();
+  });
+
+  it('rejects registering a device id already owned by another user', async () => {
+    await scopedRemoteDevicesRegistry.put(
+      'workspace-device:global:device:device-abc123',
+      JSON.stringify({
+        deviceId: 'device-abc123',
+        deviceName: 'Other Device',
+        enabled: true,
+        ownerUserId: 'other-user',
+        ownerEmail: 'other@example.com',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-abc123',
+          deviceName: 'MacBook-Pro',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(409);
+    const stored = await tunnelRegistry.get(currentUserId);
+    expect(stored).toBeNull();
   });
 
   it('updates an existing device when re-registering with same deviceId', async () => {

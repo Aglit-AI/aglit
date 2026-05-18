@@ -4,9 +4,16 @@ import path from 'path';
 import { TryCloudflareTunnelProvider } from './try-cloudflare-tunnel-provider';
 
 describe('TryCloudflareTunnelProvider', () => {
+  const originalEnv = process.env;
+
   afterEach(() => {
     jest.restoreAllMocks();
+    process.env = originalEnv;
   });
+
+  const withEnv = (env: NodeJS.ProcessEnv) => {
+    process.env = { ...originalEnv, ...env };
+  };
 
   it('prefers an executable unpacked binary over a packed app.asar candidate', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-cloudflared-'));
@@ -40,5 +47,40 @@ describe('TryCloudflareTunnelProvider', () => {
     });
 
     expect((provider as any).resolveBinaryPath({ suppressErrors: false })).toBe(unpackedCandidate);
+  });
+
+  it('derives the named tunnel hostname from the managed device id', () => {
+    withEnv({
+      AGLIT_REMOTE_ACCESS_DEVICE_ID: '17c125cde5b5f413',
+    });
+
+    const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
+
+    expect(provider.getConfiguredTunnelUrl({ localPort: 49118 })).toBe(
+      '17c125cde5b5f413-api.aglit.ai'
+    );
+    expect(provider.isManagedHostname('17c125cde5b5f413-api.aglit.ai')).toBe(true);
+  });
+
+  it('does not derive a hostname from an invalid device id', () => {
+    withEnv({
+      AGLIT_REMOTE_ACCESS_DEVICE_ID: '../bad-device',
+    });
+
+    const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
+
+    expect(provider.getConfiguredTunnelUrl({ localPort: 49118 })).toBeNull();
+  });
+
+  it('uses the connector token supplied by device registration metadata', () => {
+    const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
+
+    expect(
+      (provider as any).resolveTunnelToken({
+        metadata: {
+          cloudflareTunnelToken: 'registration-token',
+        },
+      })
+    ).toBe('registration-token');
   });
 });

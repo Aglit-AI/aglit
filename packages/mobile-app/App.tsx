@@ -230,7 +230,6 @@ import type {
   CompanyRoleRecord,
   MobileChatLandingFeedResponse,
   MobileHomeReferencesResponse,
-  MobileHomeWidgetsResponse,
   MobileManagedSource,
   TaskSummary,
 } from './types/mobileApp';
@@ -257,6 +256,37 @@ const getTaskSequenceAgentId = (task: TaskSummary): string | null => {
     : null;
 };
 
+const getTaskAssociatedAgentId = (task: TaskSummary): string | null => {
+  const record = task as any;
+  const directAgentId =
+    typeof record.agentId === 'string' && record.agentId.trim().length > 0
+      ? record.agentId.trim()
+      : typeof record.agent_id === 'string' && record.agent_id.trim().length > 0
+        ? record.agent_id.trim()
+        : null;
+  return directAgentId ?? getTaskSequenceAgentId(task);
+};
+
+const matchesTaskAgentId = (selectedAgentId: string, taskAgentId: string): boolean => {
+  const normalizedSelectedAgentId = selectedAgentId.trim();
+  const normalizedTaskAgentId = taskAgentId.trim();
+  if (!normalizedSelectedAgentId || !normalizedTaskAgentId) {
+    return false;
+  }
+  if (normalizedSelectedAgentId === normalizedTaskAgentId) {
+    return true;
+  }
+  return (
+    parseCompositeAgentId(normalizedSelectedAgentId).agentId ===
+    parseCompositeAgentId(normalizedTaskAgentId).agentId
+  );
+};
+
+const isTaskAssociatedWithAgent = (task: TaskSummary, selectedAgentId: string): boolean => {
+  const taskAgentId = getTaskAssociatedAgentId(task);
+  return taskAgentId ? matchesTaskAgentId(selectedAgentId, taskAgentId) : false;
+};
+
 const collectEmailTriggerMailboxes = (
   task: TaskSummary,
   selectedAgentId: string,
@@ -265,8 +295,8 @@ const collectEmailTriggerMailboxes = (
   if ((task as any)?.systemTaskKey === 'default-email-router') {
     return [];
   }
-  const taskAgentId = getTaskSequenceAgentId(task);
-  if (taskAgentId && taskAgentId !== selectedAgentId) {
+  const taskAgentId = getTaskAssociatedAgentId(task);
+  if (taskAgentId && !matchesTaskAgentId(selectedAgentId, taskAgentId)) {
     return [];
   }
   const triggers = Array.isArray((task as any)?.trigger) ? ((task as any).trigger as any[]) : [];
@@ -290,6 +320,35 @@ const collectEmailTriggerMailboxes = (
       const rightMatchesAgent = right.toLowerCase().startsWith(`${agentLocalPart}@`);
       return Number(rightMatchesAgent) - Number(leftMatchesAgent);
     });
+};
+
+const collectDeviceAgentEmailMailboxes = (
+  devices: RemoteDesktopDevice[],
+  activeDeviceId: string | null | undefined,
+  selectedAgentId: string
+): string[] => {
+  const normalizedActiveDeviceId = typeof activeDeviceId === 'string' ? activeDeviceId.trim() : '';
+  const candidateDevices = normalizedActiveDeviceId
+    ? devices.filter(device => device.deviceId === normalizedActiveDeviceId)
+    : devices;
+
+  return candidateDevices.flatMap(device =>
+    (device.agentEmailBoxes ?? []).flatMap(box => {
+      const boxAgentId = typeof box.agentId === 'string' ? box.agentId.trim() : '';
+      if (boxAgentId && !matchesTaskAgentId(selectedAgentId, boxAgentId)) {
+        return [];
+      }
+      const emailAlias =
+        typeof box.emailAlias === 'string' && box.emailAlias.trim().length > 0
+          ? box.emailAlias.trim()
+          : null;
+      const actualEmail =
+        typeof box.actualEmail === 'string' && box.actualEmail.trim().length > 0
+          ? box.actualEmail.trim()
+          : null;
+      return emailAlias ? [emailAlias] : actualEmail ? [actualEmail] : [];
+    })
+  );
 };
 
 function AppContent(): React.JSX.Element {
@@ -382,11 +441,6 @@ function AppContent(): React.JSX.Element {
     setTasksLoading,
     runningTaskId,
     setRunningTaskId,
-    homeWidgets,
-    setHomeWidgets,
-    homeWidgetsLoading,
-    setHomeWidgetsLoading,
-    homeWidgetsRefreshInFlightRef,
   } = useHomeResourceState({
     defaultHomeScopeValue: HOME_RESOURCE_SCOPE_ALL_VALUE,
     defaultChatFetchLimit: CHAT_FETCH_LIMIT,
@@ -904,7 +958,6 @@ function AppContent(): React.JSX.Element {
       buildAuthHeaders,
       refreshAccessTokenSafely,
       activeRemoteDeviceIdRef,
-      pinnedRemoteDeviceIdRef,
       remoteSessionByDeviceRef,
       remoteSessionTokenRef,
       remoteSessionIdRef,
@@ -1087,24 +1140,53 @@ function AppContent(): React.JSX.Element {
   });
 
   function resolveRemoteOverlayWorkspaceId(): string | undefined {
+    const knownReferenceIds = new Set(
+      [
+        ...chatLandingAglitOptions
+          .map((option: any) => (typeof option?.id === 'string' ? option.id.trim() : '')),
+        ...availableHomeReferences.map(reference =>
+          typeof reference?.id === 'string' ? reference.id.trim() : ''
+        ),
+      ].filter(value => value.length > 0)
+    );
+    const normalizeCandidate = (value: string | null | undefined): string | null => {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        return null;
+      }
+      if (knownReferenceIds.size > 0 && !knownReferenceIds.has(trimmed)) {
+        return null;
+      }
+      return trimmed;
+    };
     const selectedWorkspaceOption =
-      selectedChatLandingAglit &&
-      selectedChatLandingAglit.kind === 'reference' &&
-      typeof selectedChatLandingAglit.id === 'string'
+      selectedChatLandingAglit && typeof selectedChatLandingAglit.id === 'string'
         ? selectedChatLandingAglit.id
         : null;
+    const explicitWorkspaceId = [
+      selectedWorkspaceOption,
+      typeof activeChat?.workspaceId === 'string' ? activeChat.workspaceId : null,
+      typeof warmingChatTarget?.workspaceId === 'string' ? warmingChatTarget.workspaceId : null,
+      typeof mountedChatTarget?.workspaceId === 'string' ? mountedChatTarget.workspaceId : null,
+      useMobileRemoteSelectionStore.getState().selectedWorkspaceId,
+      typeof selectedWorkspaceIdRef.current === 'string' ? selectedWorkspaceIdRef.current : null,
+      typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
+    ]
+      .map(normalizeCandidate)
+      .find((value): value is string => Boolean(value));
+    if (explicitWorkspaceId) {
+      return explicitWorkspaceId;
+    }
     return (
-      [
-        selectedWorkspaceOption,
-        typeof activeChat?.workspaceId === 'string' ? activeChat.workspaceId : null,
-        typeof warmingChatTarget?.workspaceId === 'string' ? warmingChatTarget.workspaceId : null,
-        typeof mountedChatTarget?.workspaceId === 'string' ? mountedChatTarget.workspaceId : null,
-        useMobileRemoteSelectionStore.getState().selectedWorkspaceId,
-        typeof selectedWorkspaceIdRef.current === 'string' ? selectedWorkspaceIdRef.current : null,
-        typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
-      ]
-        .map(value => (typeof value === 'string' ? value.trim() : ''))
-        .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) || undefined
+      chatLandingAglitOptions
+        .map((option: any) =>
+          typeof option?.id === 'string' && option.id.trim().length > 0 ? option.id.trim() : ''
+        )
+        .find((value: string) => value.length > 0) ||
+      availableHomeReferences
+        .map(reference => (typeof reference?.id === 'string' ? reference.id.trim() : ''))
+        .find(value => value.length > 0) ||
+      undefined
     );
   }
 
@@ -1517,7 +1599,7 @@ function AppContent(): React.JSX.Element {
     defaultWorkspaceId: DEFAULT_CHAT_LANDING_AGLIT_ID,
   });
 
-  const { loadTasks, loadHomeReferences, refreshChatLandingAglits, loadHomeWidgets } =
+  const { loadTasks, loadHomeReferences, refreshChatLandingAglits } =
     useMobileHomeResources({
       hasSession,
       remoteAuthBootstrapReady,
@@ -1539,11 +1621,8 @@ function AppContent(): React.JSX.Element {
       setTasks,
       setTasksLoading,
       setAvailableHomeReferences,
-      setHomeWidgets,
-      setHomeWidgetsLoading,
       setAgentsError,
       setChatsError,
-      homeWidgetsRefreshInFlightRef,
       loadAgents,
       resolveAgentTarget,
       activeRemoteDeviceIdRef,
@@ -1590,7 +1669,6 @@ function AppContent(): React.JSX.Element {
     queueActiveChat,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     suppressAutoTwoFactorDialogRef,
     t,
   });
@@ -1730,12 +1808,10 @@ function AppContent(): React.JSX.Element {
     });
     void loadAgents();
     void loadTasks();
-    void loadHomeWidgets({ silent: true });
   }, [
     activeRemoteDeviceId,
     hasSession,
     loadAgents,
-    loadHomeWidgets,
     loadTasks,
     remoteAuthBootstrapReady,
     selectedChatLandingAglit?.id,
@@ -1818,14 +1894,13 @@ function AppContent(): React.JSX.Element {
     }
     return null;
   }, [chatLandingWorkspaceTheme]);
-  const { displayedAgents, homeTasks, scopedHomeWidgets, chatLandingSortedTasks } =
+  const { displayedAgents, homeTasks, chatLandingSortedTasks } =
     useHomeResourcesScope({
       availableHomeReferences,
       selectedHomeScopeValue,
       setSelectedHomeScopeValue,
       agents,
       tasks,
-      homeWidgets,
       selectedChatLandingAglit,
       selectedChatLandingAgentId,
       buildHomeScopeValueForChatLandingAglit,
@@ -1834,14 +1909,24 @@ function AppContent(): React.JSX.Element {
     });
   const chatLandingEmailTriggerMailboxes = Array.from(
     new Set(
-      chatLandingSortedTasks
-        .flatMap(task =>
+      [
+        ...chatLandingSortedTasks.flatMap(task =>
           collectEmailTriggerMailboxes(
             task,
             selectedChatLandingAgentId,
             selectedChatLandingAgentName
           )
+        ),
+        ...(chatLandingSortedTasks.some(task =>
+          isTaskAssociatedWithAgent(task, selectedChatLandingAgentId)
         )
+          ? collectDeviceAgentEmailMailboxes(
+              effectiveRemoteDevices,
+              activeRemoteDeviceId,
+              selectedChatLandingAgentId
+            )
+          : []),
+      ]
         .map(value => value.trim())
         .filter(Boolean)
     )
@@ -1897,7 +1982,6 @@ function AppContent(): React.JSX.Element {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     setRemoteDevices,
     applyRemoteSessionForDevice,
     applyChallengeTargetFromPayload,
@@ -1972,7 +2056,6 @@ function AppContent(): React.JSX.Element {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     loadChatLandingFeed,
     chatFetchLimit: CHAT_FETCH_LIMIT,
   });
@@ -1991,10 +2074,8 @@ function AppContent(): React.JSX.Element {
       loadChats,
       loadTasks,
       loadHomeReferences,
-      loadHomeWidgets,
       setTasks,
       setAvailableHomeReferences,
-      setHomeWidgets,
       chatFetchLimit: CHAT_FETCH_LIMIT,
       clientInstanceIdRef,
       generateNonce,
@@ -2033,19 +2114,8 @@ function AppContent(): React.JSX.Element {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     chatFetchLimit: CHAT_FETCH_LIMIT,
   });
-
-  const handleOpenHomeWidgetLink = useCallback((url: string) => {
-    const resolved = toAbsoluteUrl(url);
-    if (!resolved) {
-      return;
-    }
-    void Linking.openURL(resolved).catch(error => {
-      console.warn('[home-widgets] Failed to open widget link:', error);
-    });
-  }, []);
 
   const { openAgentChat, openChatLandingAgent, handleSubmitChatLanding } = useMobileChatOpeners({
     remoteSessionByDeviceRef,
@@ -2175,10 +2245,6 @@ function AppContent(): React.JSX.Element {
 
   useHomePageState({
     sectionMaxWidth,
-    scopedHomeWidgets,
-    homeWidgetsLoading,
-    widgetCardWidth,
-    handleOpenHomeWidgetLink,
     homeTasks,
     taskCardWidth,
     agentsSectionTitle,
@@ -2247,12 +2313,10 @@ function AppContent(): React.JSX.Element {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     setAgents,
     setChats,
     setTasks,
     setAvailableHomeReferences,
-    setHomeWidgets,
     setAgentsPage,
     setTotalChatCount,
     setChatFetchLimit,
@@ -2365,7 +2429,7 @@ function AppContent(): React.JSX.Element {
         forceNewChallengeRef.current = false;
 
         const currentDeviceId =
-          activeRemoteDeviceIdRef.current?.trim() || activeRemoteDeviceId?.trim() || '';
+          activeRemoteDeviceId?.trim() || activeRemoteDeviceIdRef.current?.trim() || '';
         const deviceId =
           (typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
             ? requestedDeviceId.trim()
@@ -2384,10 +2448,22 @@ function AppContent(): React.JSX.Element {
           openWorkspaceComputerPicker('computers');
           return;
         }
+        applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
         const resolvedRemoteWorkspaceId =
           (typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
             ? options.workspaceId.trim()
             : '') || resolveRemoteOverlayWorkspaceId();
+        if (!resolvedRemoteWorkspaceId) {
+          pendingRemoteOverlaySurfaceRef.current = {
+            surface,
+            requestedDeviceId: deviceId,
+            workspaceId: null,
+            urlPath: null,
+            queuedAtMs: Date.now(),
+          };
+          openWorkspaceComputerPicker('workspaces');
+          return;
+        }
         const initialSessionIdForDevice =
           remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
         const overlayTarget: ActiveRemoteSurfaceTarget = {
@@ -2409,7 +2485,6 @@ function AppContent(): React.JSX.Element {
                 })
               : buildCanonicalRemoteDeviceViewPath(deviceId, surface)),
         };
-        let openedRemoteSurface = false;
         const openSurfaceNow = (sessionId?: string | null) => {
           pendingRemoteOverlaySurfaceRef.current = null;
           closeChatModal();
@@ -2422,7 +2497,6 @@ function AppContent(): React.JSX.Element {
                 }
               : overlayTarget
           );
-          openedRemoteSurface = true;
         };
         const queuePendingSurfaceAfterAuth = () => {
           pendingRemoteOverlaySurfaceRef.current = {
@@ -2476,9 +2550,6 @@ function AppContent(): React.JSX.Element {
         }
         if (hasStoredSession || canReuseActiveSession) {
           applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
-          openSurfaceNow(
-            remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current
-          );
         }
         if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
           queuePendingSurfaceAfterAuth();
@@ -2521,6 +2592,11 @@ function AppContent(): React.JSX.Element {
             openTwoFactorDialogForDevice(deviceId);
             return;
           }
+          if (!(await waitForUsableCryptoContext())) {
+            queuePendingSurfaceAfterAuth();
+            openTwoFactorDialogForDevice(deviceId);
+            return;
+          }
         }
         if (!accessTokenRef.current && hasSession) {
           void refreshAccessTokenSafely().catch(error => {
@@ -2533,20 +2609,7 @@ function AppContent(): React.JSX.Element {
         }
         const finalizedSessionId =
           remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
-        if (openedRemoteSurface) {
-          if (finalizedSessionId) {
-            setActiveRemoteSurface(currentSurface =>
-              currentSurface?.deviceId === deviceId && currentSurface.surface === surface
-                ? {
-                    ...currentSurface,
-                    sessionId: finalizedSessionId,
-                  }
-                : currentSurface
-            );
-          }
-        } else {
-          openSurfaceNow(finalizedSessionId);
-        }
+        openSurfaceNow(finalizedSessionId);
       } catch (error) {
         pendingRemoteOverlaySurfaceRef.current = null;
         console.warn('[remote-control] Failed to open remote overlay surface', {
@@ -2621,6 +2684,11 @@ function AppContent(): React.JSX.Element {
     if (shouldWaitForWorkspaceContext) {
       return;
     }
+    if (!resolvedWorkspaceId) {
+      pendingRemoteOverlaySurfaceRef.current = null;
+      openWorkspaceComputerPicker('workspaces');
+      return;
+    }
     pendingRemoteOverlaySurfaceRef.current = null;
     const resumedWorkspaceId =
       (typeof pendingSurface.workspaceId === 'string' &&
@@ -2632,8 +2700,8 @@ function AppContent(): React.JSX.Element {
       pendingSurface.requestedDeviceId.trim().length > 0
         ? pendingSurface.requestedDeviceId.trim()
         : '') ||
-      activeRemoteDeviceIdRef.current?.trim() ||
       activeRemoteDeviceId?.trim() ||
+      activeRemoteDeviceIdRef.current?.trim() ||
       pickPreferredRemoteDesktopDeviceId(
         effectiveRemoteDevices,
         remoteSessionByDeviceRef.current
@@ -2703,8 +2771,8 @@ function AppContent(): React.JSX.Element {
     const openScopedRemoteSurfaceFromNav = (surface: 'computer' | 'terminal') => {
       const workspaceId = resolveRemoteOverlayWorkspaceId();
       const deviceId =
-        activeRemoteDeviceIdRef.current?.trim() ||
         activeRemoteDeviceId?.trim() ||
+        activeRemoteDeviceIdRef.current?.trim() ||
         pickPreferredRemoteDesktopDeviceId(
           effectiveRemoteDevices,
           remoteSessionByDeviceRef.current
@@ -2764,9 +2832,7 @@ function AppContent(): React.JSX.Element {
           currentComputerName={currentComputerName}
           isRestoringSession={isRestoringSession}
           onOpenNav={openNavDrawer}
-          onOpenWorkspacePicker={() =>
-            openWorkspaceComputerPicker(activeRemoteDeviceId ? 'workspaces' : 'computers')
-          }
+          onOpenWorkspacePicker={() => openWorkspaceComputerPicker('computers')}
           onOpenAccount={openAccountDrawer}
           accountAccessibilityLabel={t('webApp.appPortal.openAccountSettings')}
           authError={authError}

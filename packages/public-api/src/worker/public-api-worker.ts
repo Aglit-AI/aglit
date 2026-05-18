@@ -20,7 +20,7 @@ import userManagementApp, {
 } from './user-management-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
-import subdomainManagementApp from './subdomain-management-worker';
+import { publicSubdomainManagementApp } from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
 import { createPushNotificationManagementWorker } from './push-notification-management-worker';
 import { createDesktopReleaseWorker } from './desktop-release-worker';
@@ -62,6 +62,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_GMAIL_SEND_CLIENT_ID: string;
   GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
   CLOUDFLARE_ACCOUNT_ID: string;
+  CLOUDFLARE_ZONE_ID?: string;
+  CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
   STRIPE_BUSINESS_PRICE_ID: string;
@@ -301,6 +303,7 @@ app.use('*', async (c, next) => {
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
+app.route('/api/subdomains', publicSubdomainManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/', desktopReleaseApp);
@@ -309,7 +312,6 @@ app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', desktopReleaseApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
-app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);
 app.route('/api/models', modelsApp);
 
@@ -343,6 +345,10 @@ validatePublicApiRouteSpecCoverage({
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[4],
       routes: modelsApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[5],
+      routes: publicSubdomainManagementApp.routes,
     },
   ],
 });

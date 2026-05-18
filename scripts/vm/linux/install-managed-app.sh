@@ -17,11 +17,21 @@ REMOTE_LOG_DIR="${REMOTE_LOG_DIR:-/home/${SSH_USER}/artifacts}"
 MANAGED_DEVICE_ID="${AGLIT_MANAGED_DEVICE_ID:-${AGLIT_REMOTE_ACCESS_DEVICE_ID:-}}"
 MANAGED_DEVICE_NAME="${AGLIT_MANAGED_DEVICE_NAME:-${AGLIT_REMOTE_ACCESS_DEVICE_NAME:-Demo Linux}}"
 MANAGED_PRIVATE_KEY_PATH="${AGLIT_MANAGED_PRIVATE_KEY_PATH:-}"
+GUEST_SSH_KEY_PATH="${AGLIT_LINUX_GUEST_SSH_KEY_PATH:-}"
 APP_ENV_FILE="${AGLIT_LINUX_APP_ENV_FILE:-}"
 REMOTE_APP_ENV_FILE="${AGLIT_LINUX_REMOTE_APP_ENV_FILE:-/home/${SSH_USER}/.config/Aglit AI/managed-env.sh}"
 INSTALL_RUNTIME_DEPS="${AGLIT_LINUX_INSTALL_RUNTIME_DEPS:-1}"
 WAIT_FOR_HEALTH="${AGLIT_LINUX_WAIT_FOR_HEALTH:-1}"
-SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+SSH_OPTS=(
+  -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null
+  -o LogLevel=ERROR
+  -o ConnectTimeout=8
+  -o ConnectionAttempts=1
+)
+if [[ -n "${GUEST_SSH_KEY_PATH}" ]]; then
+  SSH_OPTS=(-i "${GUEST_SSH_KEY_PATH}" -o IdentitiesOnly=yes "${SSH_OPTS[@]}")
+fi
 
 remote_assign() {
   local key="$1"
@@ -67,8 +77,67 @@ wait_for_ssh
 
 if [[ -n "${APP_PATH}" ]]; then
   echo "Copying Linux AppImage to ${SSH_TARGET}:${REMOTE_APP_PATH}..."
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"$(dirname "${REMOTE_APP_PATH}")\" \"${REMOTE_LOG_DIR}\""
-  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${APP_PATH}" "${SSH_TARGET}:${REMOTE_APP_PATH}"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
+    "$(remote_assign REMOTE_LOG_DIR "${REMOTE_LOG_DIR}")" \
+    bash <<'EOF'
+set -euo pipefail
+
+mkdir -p "$(dirname "${REMOTE_APP_PATH}")" "${REMOTE_LOG_DIR}"
+
+python3 - <<'PY'
+import os
+import re
+import signal
+import subprocess
+import time
+
+patterns = [
+    re.compile(r"@aglit-aidesktop-app"),
+    re.compile(r"Aglit\.AppImage"),
+    re.compile(r"Aglit\.AI-.*linux.*AppImage"),
+    re.compile(r"/tmp/\.mount_Aglit\."),
+    re.compile(r"app\.asar.*desktop"),
+    re.compile(r"cloudflared tunnel .*--url http://localhost:49118"),
+]
+self_pid = os.getpid()
+parent_pid = os.getppid()
+output = subprocess.check_output(["ps", "-eo", "pid=,args="], text=True)
+pids = []
+for line in output.splitlines():
+    try:
+        pid_text, command = line.strip().split(None, 1)
+        pid = int(pid_text)
+    except ValueError:
+        continue
+    if pid in {self_pid, parent_pid}:
+        continue
+    if any(pattern.search(command) for pattern in patterns):
+        pids.append(pid)
+
+for pid in pids:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+time.sleep(1)
+for pid in pids:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        continue
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+PY
+
+rm -f "${REMOTE_APP_PATH}.incoming"
+EOF
+  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${APP_PATH}" "${SSH_TARGET}:${REMOTE_APP_PATH}.incoming"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
+    bash -c "'mv \"\${REMOTE_APP_PATH}.incoming\" \"\${REMOTE_APP_PATH}\" && chmod +x \"\${REMOTE_APP_PATH}\"'"
 else
   REMOTE_APP_PATH="${AGLIT_REMOTE_APP_PATH}"
 fi

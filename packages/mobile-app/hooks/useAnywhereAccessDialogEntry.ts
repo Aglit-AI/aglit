@@ -40,6 +40,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
     twoFactorFlowRef,
     openedAnywhereAccessDialogRef,
     autoTwoFactorRequestedRef,
+    pendingSilentTwoFactorRequestRef,
   } = anywhereAccess;
   const setShowAnywhereAccessDialog = useAnywhereAccessStore(
     state => state.setShowAnywhereAccessDialog
@@ -81,17 +82,8 @@ export function useAnywhereAccessDialogEntry(props: any) {
     [pickPreferredRemoteDeviceId]
   );
 
-  const openTwoFactorDialogForDevice = useCallback(
+  const prepareTwoFactorRequestForDevice = useCallback(
     (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
-      console.log('[2FA] Opening Anywhere Access dialog', {
-        source: 'native',
-        requestedDeviceId: deviceId,
-        allowAnyDevice: Boolean(options?.allowAnyDevice),
-        mode: options?.mode ?? 'connect',
-        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
-        pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
-        currentTargetDeviceId: twoFactorTargetDeviceIdRef.current,
-      });
       allowAnyDeviceForTwoFactorRef.current = Boolean(options?.allowAnyDevice);
       twoFactorFlowRef.current = options?.mode ?? 'connect';
       if (deviceId) {
@@ -116,6 +108,35 @@ export function useAnywhereAccessDialogEntry(props: any) {
       setTwoFactorCode('');
       setTwoFactorError(null);
       autoTwoFactorRequestedRef.current = false;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      allowAnyDeviceForTwoFactorRef,
+      applyRemoteSessionForDevice,
+      autoTwoFactorRequestedRef,
+      pickPreferredRemoteDeviceId,
+      pinnedRemoteDeviceIdRef,
+      setTwoFactorChallenge,
+      setTwoFactorCode,
+      setTwoFactorError,
+      twoFactorFlowRef,
+      twoFactorTargetDeviceIdRef,
+    ]
+  );
+
+  const openTwoFactorDialogForDevice = useCallback(
+    (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
+      console.log('[2FA] Opening Anywhere Access dialog', {
+        source: 'native',
+        requestedDeviceId: deviceId,
+        allowAnyDevice: Boolean(options?.allowAnyDevice),
+        mode: options?.mode ?? 'connect',
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+        currentTargetDeviceId: twoFactorTargetDeviceIdRef.current,
+      });
+      pendingSilentTwoFactorRequestRef.current = false;
+      prepareTwoFactorRequestForDevice(deviceId, options);
       logAppEvent('two_factor_dialog_opened', {
         flow: twoFactorFlowRef.current,
         has_target_device: Boolean(deviceId),
@@ -126,17 +147,38 @@ export function useAnywhereAccessDialogEntry(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      allowAnyDeviceForTwoFactorRef,
-      applyRemoteSessionForDevice,
       logAppEvent,
       openedAnywhereAccessDialogRef,
-      pickPreferredRemoteDeviceId,
+      pendingSilentTwoFactorRequestRef,
       pinnedRemoteDeviceIdRef,
+      prepareTwoFactorRequestForDevice,
       setShowAnywhereAccessDialog,
-      setTwoFactorChallenge,
-      setTwoFactorCode,
-      setTwoFactorError,
       twoFactorFlowRef,
+      twoFactorTargetDeviceIdRef,
+    ]
+  );
+
+  const requestTwoFactorChallengeForDevice = useCallback(
+    (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
+      console.log('[2FA] Probing Anywhere Access before showing dialog', {
+        source: 'auto-repair',
+        requestedDeviceId: deviceId,
+        allowAnyDevice: Boolean(options?.allowAnyDevice),
+        mode: options?.mode ?? 'connect',
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+        currentTargetDeviceId: twoFactorTargetDeviceIdRef.current,
+      });
+      prepareTwoFactorRequestForDevice(deviceId, options);
+      pendingSilentTwoFactorRequestRef.current = true;
+      openedAnywhereAccessDialogRef.current = true;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      openedAnywhereAccessDialogRef,
+      pendingSilentTwoFactorRequestRef,
+      pinnedRemoteDeviceIdRef,
+      prepareTwoFactorRequestForDevice,
       twoFactorTargetDeviceIdRef,
     ]
   );
@@ -273,14 +315,13 @@ export function useAnywhereAccessDialogEntry(props: any) {
       !openedAnywhereAccessDialogRef.current &&
       !suppressAutoTwoFactorDialogRef.current
     ) {
-      openedAnywhereAccessDialogRef.current = true;
-      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+      requestTwoFactorChallengeForDevice(null, { allowAnyDevice: true });
     }
   }, [
     needsSetupDialog,
     hasOpenChatTarget,
-    openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
+    requestTwoFactorChallengeForDevice,
     suppressAutoTwoFactorDialogRef,
   ]);
 
@@ -303,14 +344,13 @@ export function useAnywhereAccessDialogEntry(props: any) {
       !openedAnywhereAccessDialogRef.current &&
       !suppressAutoTwoFactorDialogRef.current
     ) {
-      openedAnywhereAccessDialogRef.current = true;
-      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+      requestTwoFactorChallengeForDevice(null, { allowAnyDevice: true });
     }
   }, [
     needsRemoteAuthRepair,
     hasOpenChatTarget,
-    openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
+    requestTwoFactorChallengeForDevice,
     suppressAutoTwoFactorDialogRef,
   ]);
 
@@ -323,13 +363,12 @@ export function useAnywhereAccessDialogEntry(props: any) {
       !suppressAutoTwoFactorDialogRef.current
     ) {
       autoPromptedForNoDevicesRef.current = true;
-      openedAnywhereAccessDialogRef.current = true;
-      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+      requestTwoFactorChallengeForDevice(null, { allowAnyDevice: true });
     }
   }, [
-    openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
     hasOpenChatTarget,
+    requestTwoFactorChallengeForDevice,
     shouldAutoOpenNoDevicesSetup,
     suppressAutoTwoFactorDialogRef,
   ]);

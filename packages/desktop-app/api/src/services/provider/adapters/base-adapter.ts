@@ -47,6 +47,10 @@ export interface HostConfigParams {
   env?: Record<string, string | undefined>;
 }
 
+export interface PrepareSessionContext {
+  env?: Record<string, string | undefined> | NodeJS.ProcessEnv;
+}
+
 export interface StreamEventContext {
   sessionId: string;
   safeWrite: (payload: Record<string, unknown>) => void;
@@ -191,7 +195,8 @@ export interface ProviderAdapter {
     agentId: string,
     sessionId: string,
     sessionPath: string,
-    workingDirectory: string
+    workingDirectory: string,
+    context?: PrepareSessionContext
   ): void;
 
   /**

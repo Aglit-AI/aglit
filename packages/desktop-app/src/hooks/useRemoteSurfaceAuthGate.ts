@@ -252,6 +252,25 @@ export function useRemoteSurfaceAuthGate(
               mobileEmbed,
             });
 
+            if (
+              mobileEmbed &&
+              !hasBootstrapMaterial &&
+              existingRuntimeSessionId &&
+              existingRuntimeSessionToken &&
+              runtimeEncryptionReady &&
+              hasMobileRemoteAuthMaterial()
+            ) {
+              setDebugState({
+                phase: 'ready-from-mobile-runtime-bootstrap',
+                hasSessionId: true,
+                hasSessionToken: true,
+                runtimeEncryptionReady,
+              });
+              setStatus('ready');
+              setRequiresEmail(false);
+              return true;
+            }
+
             if (mobileEmbed) {
               const mobileEncryptionKeyInfo = await getEncryptionKeyInfo().catch(error => {
                 console.warn(

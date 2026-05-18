@@ -80,7 +80,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     chatFetchLimit,
   } = props;
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
@@ -266,7 +265,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       void loadChats?.(chatFetchLimit, { reset: true });
       void loadTasks?.();
       void loadHomeReferences?.();
-      void loadHomeWidgets?.();
     },
     [
       buildHomeScopeValueForChatLandingAglit,
@@ -277,7 +275,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       loadAgents,
       loadChats,
       loadHomeReferences,
-      loadHomeWidgets,
       loadTasks,
       setSelectedWorkspaceId,
       setSelectedHomeScopeValue,

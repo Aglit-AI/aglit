@@ -1,6 +1,5 @@
 import { StorageInterface, StorageConfig } from '@aglit-ai/types';
 import { FileStorageManager } from './file-storage-manager';
-import { CloudflareKVStorage } from './cloudflare-kv-storage';
 import { singleton } from 'tsyringe';
 
 /**
@@ -48,7 +47,9 @@ export class StorageFactory {
       case 'file':
         return new FileStorageManager();
       case 'cloudflare-kv':
-        return new CloudflareKVStorage(finalConfig.config);
+        throw new Error(
+          'Cloudflare KV storage is not available in the desktop app. Use the public API worker for Cloudflare-backed storage.'
+        );
       case 'memory':
         // Could implement MemoryStorage if needed for testing
         throw new Error('Memory storage not yet implemented. Use file storage for development.');

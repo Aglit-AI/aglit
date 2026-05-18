@@ -494,17 +494,28 @@ export function useMobileChatLandingSelection(props: any) {
   );
 
   const selectedChatLandingAgentName = useMemo(
-    () =>
-      firstNonEmptyString(
-        selectedChatLandingAgentSummary?.name,
-        selectedChatLandingAglit.primaryAssistantName,
-        rootAgentName
-      ) ?? rootAgentName,
+    () => {
+      const isPrimaryAssistant = matchesAgentId(
+        selectedChatLandingAgentId,
+        workspacePrimaryAssistantId
+      );
+      return (
+        firstNonEmptyString(
+          isPrimaryAssistant ? selectedChatLandingAglit.primaryAssistantName : undefined,
+          selectedChatLandingAgentSummary?.name,
+          selectedChatLandingAglit.primaryAssistantName,
+          rootAgentName
+        ) ?? rootAgentName
+      );
+    },
     [
       firstNonEmptyString,
+      matchesAgentId,
       rootAgentName,
+      selectedChatLandingAgentId,
       selectedChatLandingAgentSummary,
       selectedChatLandingAglit.primaryAssistantName,
+      workspacePrimaryAssistantId,
     ]
   );
   const fallbackWorkspaceExamplePhrases = useMemo(
@@ -665,10 +676,7 @@ export function useMobileChatLandingSelection(props: any) {
     ) {
       return;
     }
-    void loadChatLandingFeedStable(
-      selectedChatLandingAgentId,
-      selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
-    );
+    void loadChatLandingFeedStable(selectedChatLandingAgentId, selectedChatLandingAglit.id);
   }, [
     hasSession,
     loadChatLandingFeedStable,

@@ -6,13 +6,16 @@
  */
 
 import {
+  DeviceTunnelTokenApiResponse,
   SubdomainRegistration,
   SubdomainRegistrationRequest,
   SubdomainUnregistrationRequest,
 } from '@aglit-ai/types';
-import { Hono } from 'hono';
+import { Context, Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
+import managedDeviceRegistryRaw from './managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -21,6 +24,10 @@ interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
+  CLOUDFLARE_ZONE_ID?: string;
+  CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?: string;
+  REMOTE_ACCESS_SERVER_PORT?: string;
+  DOMAIN_NAME?: string;
   DEBUG?: string;
   RATE_LIMIT_WINDOW_MINUTES?: string;
   MAX_REQUESTS_PER_WINDOW?: string;
@@ -30,34 +37,300 @@ type Variables = {
   managementService: SubdomainManagementService;
 };
 
+type SubdomainManagementHono = Hono<{ Bindings: Env; Variables: Variables }>;
+
 // Create Hono app with type safety
-const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+const app: SubdomainManagementHono = new Hono();
+export const publicSubdomainManagementApp: SubdomainManagementHono = new Hono();
+
+type CloudflareApiResponse<T> = {
+  success: boolean;
+  result?: T;
+  errors?: Array<{ code?: number; message?: string }>;
+};
+
+type CloudflareTunnelResult = {
+  id: string;
+  name: string;
+};
+
+type CloudflareDnsRecordResult = {
+  id: string;
+  name: string;
+  content: string;
+  proxied?: boolean;
+};
+
+type DeviceTunnelBinding = {
+  deviceId: string;
+  publicKey: string;
+  publicKeyFingerprint: string;
+  createdAt: string;
+  lastVerifiedAt: string;
+};
+
+const managedDeviceRegistry = normalizeManagedDeviceRegistry(managedDeviceRegistryRaw);
+
+const normalizeDeviceId = (deviceId: string): string => deviceId.trim().toLowerCase();
+
+const isValidDeviceId = (deviceId: string): boolean =>
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizeDeviceId(deviceId));
+
+const buildDeviceApiHostname = (deviceId: string, domain: string): string =>
+  `${normalizeDeviceId(deviceId)}-api.${domain.trim().toLowerCase()}`;
+
+const getManagedDeviceIdentity = (deviceId: string) =>
+  managedDeviceRegistry.find(entry => normalizeDeviceId(entry.deviceId ?? '') === deviceId)
+    ?.deviceIdentity;
+
+const createErrorResponse = (
+  error: string,
+  message?: string
+): DeviceTunnelTokenApiResponse => ({
+  success: false,
+  error,
+  ...(message ? { message } : {}),
+});
+
+const callCloudflareApi = async <T>(
+  env: Env,
+  path: string,
+  init: RequestInit = {}
+): Promise<T> => {
+  const token = env.CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?.trim();
+  if (!token) {
+    throw new Error('Cloudflare tunnel management token is not configured');
+  }
+
+  const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  });
+  const payload = (await response.json()) as CloudflareApiResponse<T>;
+  if (!response.ok || !payload.success || !payload.result) {
+    const details = payload.errors?.map(error => error.message).filter(Boolean).join('; ');
+    throw new Error(details || `Cloudflare API request failed with ${response.status}`);
+  }
+  return payload.result;
+};
+
+const ensureCloudflareTunnel = async (
+  env: Env,
+  tunnelName: string
+): Promise<CloudflareTunnelResult> => {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (!accountId) {
+    throw new Error('Cloudflare account id is not configured');
+  }
+
+  const list = await callCloudflareApi<CloudflareTunnelResult[]>(
+    env,
+    `/accounts/${accountId}/cfd_tunnel?name=${encodeURIComponent(tunnelName)}&is_deleted=false`
+  );
+  const existing = list.find(tunnel => tunnel.name === tunnelName);
+  if (existing) {
+    return existing;
+  }
+
+  return callCloudflareApi<CloudflareTunnelResult>(env, `/accounts/${accountId}/cfd_tunnel`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: tunnelName,
+      config_src: 'cloudflare',
+    }),
+  });
+};
+
+const ensureCloudflareTunnelConfiguration = async (
+  env: Env,
+  tunnelId: string,
+  hostname: string,
+  localPort: number
+): Promise<void> => {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+  await callCloudflareApi<unknown>(
+    env,
+    `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        config: {
+          ingress: [
+            {
+              hostname,
+              service: `http://localhost:${localPort}`,
+            },
+            {
+              service: 'http_status:404',
+            },
+          ],
+        },
+      }),
+    }
+  );
+};
+
+const ensureCloudflareDnsRecord = async (
+  env: Env,
+  hostname: string,
+  tunnelId: string
+): Promise<void> => {
+  const zoneId = env.CLOUDFLARE_ZONE_ID?.trim();
+  if (!zoneId) {
+    throw new Error('Cloudflare zone id is not configured');
+  }
+  const content = `${tunnelId}.cfargotunnel.com`;
+  const existing = await callCloudflareApi<CloudflareDnsRecordResult[]>(
+    env,
+    `/zones/${zoneId}/dns_records?type=CNAME&name=${encodeURIComponent(hostname)}`
+  );
+  const record = existing.find(item => item.name === hostname);
+  if (!record) {
+    await callCloudflareApi<CloudflareDnsRecordResult>(env, `/zones/${zoneId}/dns_records`, {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'CNAME',
+        name: hostname,
+        content,
+        ttl: 1,
+        proxied: true,
+      }),
+    });
+    return;
+  }
+  if (record.content !== content || record.proxied !== true) {
+    await callCloudflareApi<CloudflareDnsRecordResult>(
+      env,
+      `/zones/${zoneId}/dns_records/${record.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          type: 'CNAME',
+          name: hostname,
+          content,
+          ttl: 1,
+          proxied: true,
+        }),
+      }
+    );
+  }
+};
+
+const getCloudflareTunnelToken = async (env: Env, tunnelId: string): Promise<string> => {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+  return callCloudflareApi<string>(env, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/token`);
+};
+
+const getRequestedLocalPort = (env: Env, localPort: unknown): number => {
+  if (typeof localPort === 'number' && Number.isInteger(localPort) && localPort > 0 && localPort < 65536) {
+    return localPort;
+  }
+  const configured = parseInt(env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
+  return Number.isInteger(configured) && configured > 0 && configured < 65536 ? configured : 49118;
+};
+
+const provisionDeviceTunnel = async (
+  env: Env,
+  requestData: SubdomainRegistrationRequest
+): Promise<DeviceTunnelTokenApiResponse> => {
+  const requestedDeviceId = requestData.deviceTunnel?.deviceId ?? '';
+  const deviceId = normalizeDeviceId(requestedDeviceId);
+  if (!deviceId || !isValidDeviceId(deviceId)) {
+    return createErrorResponse('Bad Request', 'Missing or invalid device id.');
+  }
+
+  const managedIdentity = getManagedDeviceIdentity(deviceId);
+  if (managedIdentity?.publicKey) {
+    const expectedPublicKey = managedIdentity.publicKey.replace(/\r\n/g, '\n').trim();
+    const actualPublicKey = requestData.publicKey.replace(/\r\n/g, '\n').trim();
+    if (actualPublicKey !== expectedPublicKey) {
+      return createErrorResponse('Forbidden', 'Device key does not match registry.');
+    }
+  }
+
+  const bindingKey = `device-tunnel-binding:${deviceId}`;
+  const existingBinding = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelBinding>(bindingKey, 'json');
+  if (
+    existingBinding &&
+    existingBinding.publicKeyFingerprint !== requestData.fingerprint &&
+    !managedIdentity?.publicKey
+  ) {
+    return createErrorResponse('Forbidden', 'Device id is bound to a different key.');
+  }
+
+  const domain = env.DOMAIN_NAME?.trim() || 'aglit.ai';
+  const hostname = buildDeviceApiHostname(deviceId, domain);
+  const tunnelName = `${deviceId}-api`;
+  const localPort = getRequestedLocalPort(env, requestData.deviceTunnel?.localPort);
+  const tunnel = await ensureCloudflareTunnel(env, tunnelName);
+  await ensureCloudflareTunnelConfiguration(env, tunnel.id, hostname, localPort);
+  await ensureCloudflareDnsRecord(env, hostname, tunnel.id);
+  const connectorToken = await getCloudflareTunnelToken(env, tunnel.id);
+
+  await env.SUBDOMAIN_REGISTRY.put(
+    bindingKey,
+    JSON.stringify({
+      deviceId,
+      publicKey: requestData.publicKey,
+      publicKeyFingerprint: requestData.fingerprint,
+      createdAt: existingBinding?.createdAt ?? new Date().toISOString(),
+      lastVerifiedAt: new Date().toISOString(),
+    } satisfies DeviceTunnelBinding)
+  );
+
+  return {
+    success: true,
+    deviceId,
+    tunnelId: tunnel.id,
+    tunnelName,
+    hostname,
+    tunnelUrl: `https://${hostname}`,
+    connectorToken,
+  };
+};
 
 // Initialize services middleware
-app.use('*', async (c, next) => {
-  const storage = new CloudflareKVStorage({
-    namespace: 'SUBDOMAIN_REGISTRY',
-    accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-    // Workers use KV bindings directly; no Cloudflare API token required.
-    apiToken: '',
-    kv: c.env.SUBDOMAIN_REGISTRY,
+const installManagementServiceMiddleware = (target: SubdomainManagementHono): void => {
+  target.use('*', async (c, next) => {
+    const storage = new CloudflareKVStorage({
+      namespace: 'SUBDOMAIN_REGISTRY',
+      accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
+      // Workers use KV bindings directly; no Cloudflare API token required.
+      apiToken: '',
+      kv: c.env.SUBDOMAIN_REGISTRY,
+    });
+    const managementService = new SubdomainManagementService(storage);
+
+    c.set('managementService', managementService);
+
+    await next();
   });
-  const managementService = new SubdomainManagementService(storage);
+};
 
-  c.set('managementService', managementService);
-
-  await next();
-});
+installManagementServiceMiddleware(app);
+installManagementServiceMiddleware(publicSubdomainManagementApp);
 
 // Routes
 
-// POST /register-chat - Register a new chat subdomain
-app.post('/register-chat', async c => {
+const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   try {
     const managementService = c.get('managementService');
     const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
     const result = await managementService.register(requestData);
-    return c.json(result, result.success ? 200 : 400);
+    if (!result.success) {
+      return c.json(result, 400);
+    }
+
+    if (requestData.deviceTunnel) {
+      const deviceTunnelResult = await provisionDeviceTunnel(c.env, requestData);
+      return c.json(deviceTunnelResult, deviceTunnelResult.success ? 200 : 400);
+    }
+
+    return c.json(result, 200);
   } catch (error) {
     console.error('Register chat subdomain error:', error);
     return c.json(
@@ -68,7 +341,14 @@ app.post('/register-chat', async c => {
       500
     );
   }
-});
+};
+
+// POST /register-chat - Register a new chat subdomain
+app.post('/register-chat', handleSubdomainRegistration);
+
+// POST /register-device - Register a signed device and return its scoped named tunnel token
+app.post('/register-device', handleSubdomainRegistration);
+publicSubdomainManagementApp.post('/register-device', handleSubdomainRegistration);
 
 // POST /unregister-chat - Unregister a chat subdomain
 app.post('/unregister-chat', async c => {

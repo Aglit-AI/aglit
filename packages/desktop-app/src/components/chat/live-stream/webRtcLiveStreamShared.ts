@@ -125,6 +125,14 @@ export const summarizeWebRtcSelectedCandidatePairs = async (peer: RTCPeerConnect
   return selectedPairs;
 };
 
+export const formatWebRtcDebugPayload = (payload: unknown): string => {
+  try {
+    return JSON.stringify(payload);
+  } catch {
+    return String(payload);
+  }
+};
+
 export const isChromeAppId = (value: string): boolean =>
   value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
 

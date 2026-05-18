@@ -1931,6 +1931,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const workspaceRoutePrefixes = ['/workspaces', '/workspaces/'];
 
+  const sendRemoteAccessHealth = (_req: any, res: any) => {
+    res.json({
+      status: 'ok',
+      server: 'remote-access',
+      timestamp: new Date().toISOString(),
+    });
+  };
+
+  app.get(`${REMOTE_ACCESS_API_PREFIX}/health`, sendRemoteAccessHealth);
+  app.head(`${REMOTE_ACCESS_API_PREFIX}/health`, (_req, res) => {
+    res.status(200).end();
+  });
+
   // Canonical remote runtime API
   app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
   // Static remote chat pages should render before auth so the login UI can be shown.
@@ -2995,13 +3008,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   // Health check endpoint
-  app.get('/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      server: 'remote-access',
-      timestamp: new Date().toISOString(),
-    });
-  });
+  app.get('/health', sendRemoteAccessHealth);
 
   app.use(
     '/',

@@ -36,7 +36,6 @@ import { UserInformationService } from '../core/services/user-information-servic
 import { AuthorizationService } from '../services/authorization-service';
 import {
   getEmailDomain,
-  hasAglitInternalAdminAccess,
   normalizeCompanyDomain,
   type AuthenticatedScopeUser,
   type MemberRole,
@@ -431,67 +430,6 @@ const getStoredDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
 const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] =>
   getStoredDevices(record).filter(d => d.enabled);
 
-const getPrimaryEnabledDevice = (
-  record: UserTunnelRecord | null | undefined
-): DeviceRegistration | null => {
-  if (!record) {
-    return null;
-  }
-  return getEnabledDevices(record)[0] ?? null;
-};
-
-const getDemoRoutingDeviceIdFromPersonalRecord = (
-  record: UserTunnelRecord | null | undefined
-): string => getPrimaryEnabledDevice(record)?.deviceId?.trim() || '';
-
-const resolveDemoRoutingDeviceId = async (
-  env: Env,
-  authenticatedUser: AuthenticatedContextUser | undefined,
-  scope?: {
-    companyId?: string;
-    organizationId?: string;
-    teamId?: string;
-  }
-): Promise<string> => {
-  const normalizedTeamId = scope?.teamId?.trim() || '';
-  const normalizedOrganizationId = scope?.organizationId?.trim() || '';
-  const normalizedCompanyId = scope?.companyId?.trim() || '';
-  const scopedCandidate = normalizedTeamId
-    ? { scopeType: 'team' as const, scopeId: normalizedTeamId }
-    : normalizedOrganizationId
-      ? { scopeType: 'organization' as const, scopeId: normalizedOrganizationId }
-      : normalizedCompanyId
-        ? { scopeType: 'company' as const, scopeId: normalizedCompanyId }
-        : null;
-
-  if (scopedCandidate) {
-    const scopedDevices = await listScopedRemoteDevicesForScope(env, scopedCandidate);
-    const scopedDeviceId =
-      scopedDevices.find(device => device.enabled !== false)?.deviceId?.trim() || '';
-    if (scopedDeviceId) {
-      return scopedDeviceId;
-    }
-  }
-
-  if (!authenticatedUser?.id) {
-    return '';
-  }
-
-  const tunnelDataStr = await env.USER_TUNNELS.get(authenticatedUser.id, {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
-  if (!tunnelDataStr) {
-    return '';
-  }
-
-  try {
-    return getDemoRoutingDeviceIdFromPersonalRecord(JSON.parse(tunnelDataStr) as UserTunnelRecord);
-  } catch {
-    return '';
-  }
-};
-
 const parseScopedRemoteDeviceKey = (
   key: string
 ): {
@@ -687,6 +625,50 @@ const upsertGlobalRemoteDevice = async (
     JSON.stringify(row)
   );
   await upsertGlobalRemoteDeviceIndexes(env, row);
+};
+
+const assertGlobalRemoteDeviceOwnershipAvailable = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser,
+  deviceId: string
+): Promise<{ ok: true } | { ok: false; status: 409; message: string }> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return { ok: true };
+  }
+
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(deviceId), {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (!raw) {
+    return { ok: true };
+  }
+
+  let existing: ScopedRemoteDeviceListRow | null = null;
+  try {
+    existing = JSON.parse(raw) as ScopedRemoteDeviceListRow;
+  } catch {
+    return { ok: true };
+  }
+
+  const existingOwnerUserId =
+    typeof existing.ownerUserId === 'string' ? existing.ownerUserId.trim() : '';
+  const existingOwnerEmail =
+    typeof existing.ownerEmail === 'string' ? existing.ownerEmail.trim().toLowerCase() : '';
+  const authenticatedEmail = authenticatedUser.email.trim().toLowerCase();
+  const sameOwner =
+    (existingOwnerUserId && existingOwnerUserId === authenticatedUser.id) ||
+    (existingOwnerEmail && existingOwnerEmail === authenticatedEmail);
+
+  if (sameOwner) {
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    status: 409,
+    message: 'A remote access device with this deviceId is already registered to another user',
+  };
 };
 
 const getDeviceSortTimestamp = (device: {
@@ -1256,11 +1238,6 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
 
 const SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
 
-const toHex = (bytes: ArrayBuffer): string =>
-  Array.from(new Uint8Array(bytes))
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('');
-
 const normalizeCompanyName = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -1324,79 +1301,6 @@ const resolveRegisteredCompany = async (
   }
 };
 
-const upsertCompanyAllowlistDomain = async (
-  env: Env,
-  companyDomain: string,
-  actor?: { userId?: string; email?: string },
-  options?: { companyName?: string }
-): Promise<void> => {
-  const normalizedDomain = normalizeCompanyDomain(companyDomain);
-  if (!normalizedDomain) {
-    throw new Error('Invalid company domain.');
-  }
-  const normalizedCompanyName = normalizeCompanyName(options?.companyName);
-
-  const key = getCompanyDirectoryKey(normalizedDomain);
-  const existingRaw = await env.USER_REGISTRY.get(key);
-  const nowIso = new Date().toISOString();
-  if (existingRaw) {
-    try {
-      const existing = JSON.parse(existingRaw) as RegisteredCompanyDomain;
-      const nextRecord: RegisteredCompanyDomain = {
-        ...existing,
-        domain: normalizedDomain,
-        companyId: normalizedDomain,
-        ...(normalizedCompanyName ? { companyName: normalizedCompanyName } : {}),
-        lastSeenAt: nowIso,
-        ...(actor?.userId ? { lastSeenByUserId: actor.userId } : {}),
-        ...(actor?.email ? { lastSeenEmail: actor.email } : {}),
-      };
-      await env.USER_REGISTRY.put(key, JSON.stringify(nextRecord));
-    } catch {
-      const fallbackRecord: RegisteredCompanyDomain = {
-        domain: normalizedDomain,
-        companyId: normalizedDomain,
-        ...(normalizedCompanyName ? { companyName: normalizedCompanyName } : {}),
-        firstSeenAt: nowIso,
-        ...(actor?.userId ? { firstSeenByUserId: actor.userId } : {}),
-        ...(actor?.email ? { firstSeenEmail: actor.email } : {}),
-        lastSeenAt: nowIso,
-        ...(actor?.userId ? { lastSeenByUserId: actor.userId } : {}),
-        ...(actor?.email ? { lastSeenEmail: actor.email } : {}),
-      };
-      await env.USER_REGISTRY.put(key, JSON.stringify(fallbackRecord));
-    }
-    return;
-  }
-
-  const record: RegisteredCompanyDomain = {
-    domain: normalizedDomain,
-    companyId: normalizedDomain,
-    ...(normalizedCompanyName ? { companyName: normalizedCompanyName } : {}),
-    firstSeenAt: nowIso,
-    ...(actor?.userId ? { firstSeenByUserId: actor.userId } : {}),
-    ...(actor?.email ? { firstSeenEmail: actor.email } : {}),
-    lastSeenAt: nowIso,
-    ...(actor?.userId ? { lastSeenByUserId: actor.userId } : {}),
-    ...(actor?.email ? { lastSeenEmail: actor.email } : {}),
-  };
-  await env.USER_REGISTRY.put(key, JSON.stringify(record));
-};
-
-const registerCompanyDomainFromEmail = async (
-  env: Env,
-  email: string,
-  actor?: { userId?: string; email?: string },
-  options?: { companyName?: string }
-): Promise<string> => {
-  const companyDomain = normalizeCompanyDomain(getEmailDomain(email));
-  if (!companyDomain) {
-    throw new Error('A valid email is required to derive company domain.');
-  }
-  await upsertCompanyAllowlistDomain(env, companyDomain, actor, options);
-  return companyDomain;
-};
-
 const isCompanyDomainRegistered = async (env: Env, companyDomain: string): Promise<boolean> => {
   const normalizedDomain = normalizeCompanyDomain(companyDomain);
   if (!normalizedDomain) {
@@ -1407,16 +1311,6 @@ const isCompanyDomainRegistered = async (env: Env, companyDomain: string): Promi
   }
   const existingRaw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
   return typeof existingRaw === 'string' && existingRaw.trim().length > 0;
-};
-
-const assertCompanyDomainAllowed = async (env: Env, companyDomain: string): Promise<void> => {
-  const normalizedDomain = normalizeCompanyDomain(companyDomain);
-  if (!normalizedDomain) {
-    throw new Error('Invalid company domain.');
-  }
-  if (!(await isCompanyDomainRegistered(env, normalizedDomain))) {
-    throw new Error(`Company domain ${normalizedDomain} is not allow-listed.`);
-  }
 };
 
 const listCompanyMembershipsForUser = async (
@@ -2036,29 +1930,6 @@ const loadScopedSharedDeviceByDeviceId = async (
 void loadScopedSharedDeviceForUser;
 void loadCompanyScopedSharedDeviceForEmailDomain;
 void loadScopedSharedDeviceByDeviceId;
-
-const listScopedRemoteDevicesForScope = async (
-  env: Env,
-  scope: {
-    scopeType: 'company' | 'organization' | 'team';
-    scopeId: string;
-  },
-  options?: {
-    includeDisabled?: boolean;
-  }
-): Promise<ScopedRemoteDeviceListRow[]> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return [];
-  }
-
-  const indexedRows = await loadIndexedScopeDevices(env, scope.scopeType, scope.scopeId);
-  if (indexedRows) {
-    return indexedRows
-      .filter(row => options?.includeDisabled || row.enabled !== false)
-      .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
-  }
-  return [];
-};
 
 const scopedRemoteDeviceKey = (
   scopeType: 'company' | 'organization' | 'team',
@@ -5999,7 +5870,8 @@ app.post('/me/devices', requireAuth, async c => {
     }
 
     const body = (await c.req.json()) as Record<string, unknown>;
-    const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+    const deviceId =
+      typeof body.deviceId === 'string' ? body.deviceId.trim().toLowerCase() : '';
     const deviceName = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
 
     if (!deviceId || !deviceName) {
@@ -6019,6 +5891,21 @@ app.post('/me/devices', requireAuth, async c => {
           message: 'deviceId cannot be used as a managed device API hostname',
         },
         400
+      );
+    }
+
+    const ownershipCheck = await assertGlobalRemoteDeviceOwnershipAvailable(
+      c.env,
+      authenticatedUser,
+      deviceId
+    );
+    if (!ownershipCheck.ok) {
+      return c.json(
+        {
+          error: 'Conflict',
+          message: ownershipCheck.message,
+        },
+        ownershipCheck.status
       );
     }
 

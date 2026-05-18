@@ -482,17 +482,37 @@ export function ChatLandingAglitPickerModal({
                                   setPendingComputerName(deviceLabel);
                                   setSwitchingDeviceId(device.deviceId);
                                   setSwitchingSectionSignature(sectionSignature);
-                                  void Promise.resolve(onSelectDevice(device, isLinked)).then(
-                                    didSwitch => {
+                                  onTabChange('workspaces');
+                                  setTimeout(() => {
+                                    setSwitchingDeviceId(current =>
+                                      current === device.deviceId ? null : current
+                                    );
+                                    setSwitchingSectionSignature(current =>
+                                      current === sectionSignature ? '' : current
+                                    );
+                                  }, 250);
+                                  void Promise.resolve(onSelectDevice(device, isLinked))
+                                    .then(didSwitch => {
                                       if (didSwitch === false) {
                                         setPendingComputerName(null);
                                         setSwitchingDeviceId(null);
                                         setSwitchingSectionSignature('');
+                                        onTabChange('computers');
                                         return;
                                       }
-                                      onTabChange('workspaces');
-                                    }
-                                  );
+                                      setSwitchingDeviceId(null);
+                                      setSwitchingSectionSignature('');
+                                    })
+                                    .catch(error => {
+                                      console.warn('[mobileWorkspacePicker] device switch failed', {
+                                        deviceId: device.deviceId,
+                                        message:
+                                          error instanceof Error ? error.message : String(error),
+                                      });
+                                      setPendingComputerName(null);
+                                      setSwitchingDeviceId(null);
+                                      setSwitchingSectionSignature('');
+                                    });
                                 }}
                                 activeOpacity={0.88}
                               >

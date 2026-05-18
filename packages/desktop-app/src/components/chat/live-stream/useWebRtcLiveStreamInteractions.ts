@@ -49,6 +49,7 @@ const TOUCH_DOUBLE_TAP_DELAY_MS = 220;
 const TOUCH_DOUBLE_TAP_DISTANCE_PX = 24;
 const TOUCH_DRAG_HOLD_DELAY_MS = 260;
 const TOUCH_DRAG_THRESHOLD_PX = 8;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 80;
 
 const resolveRemoteDesktopPlatform = (
   remotePlatform: string | null | undefined
@@ -127,6 +128,8 @@ export const useWebRtcLiveStreamInteractions = ({
     screenY: number;
   } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
+  const pendingKeyboardTextRef = useRef('');
+  const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
   const pendingTouchTapTimerRef = useRef<number | null>(null);
   const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
@@ -224,6 +227,35 @@ export const useWebRtcLiveStreamInteractions = ({
     typeof browserInteractionWindowId === 'string' &&
     browserInteractionWindowId.trim().length > 0;
 
+  const flushPendingKeyboardType = useCallback(() => {
+    const text = pendingKeyboardTextRef.current;
+    if (pendingKeyboardTypeTimerRef.current != null) {
+      window.clearTimeout(pendingKeyboardTypeTimerRef.current);
+      pendingKeyboardTypeTimerRef.current = null;
+    }
+    if (!text) {
+      return;
+    }
+    pendingKeyboardTextRef.current = '';
+    if (!interaction.isReady) {
+      return;
+    }
+    void interaction.type({ text });
+  }, [interaction]);
+
+  const queueKeyboardType = useCallback(
+    (text: string) => {
+      pendingKeyboardTextRef.current += text;
+      if (pendingKeyboardTypeTimerRef.current != null) {
+        window.clearTimeout(pendingKeyboardTypeTimerRef.current);
+      }
+      pendingKeyboardTypeTimerRef.current = window.setTimeout(() => {
+        flushPendingKeyboardType();
+      }, KEYBOARD_TYPE_BATCH_DELAY_MS);
+    },
+    [flushPendingKeyboardType]
+  );
+
   useEffect(() => {
     return () => {
       if (trackpadTouchStartTimerRef.current != null) {
@@ -238,10 +270,11 @@ export const useWebRtcLiveStreamInteractions = ({
         window.clearTimeout(touchDragHoldTimerRef.current);
         touchDragHoldTimerRef.current = null;
       }
+      flushPendingKeyboardType();
       pendingTouchTapRef.current = null;
       touchDragStartRef.current = null;
     };
-  }, []);
+  }, [flushPendingKeyboardType]);
 
   useEffect(() => {
     if (isInteractive && interactiveContainerRef.current) {
@@ -1360,10 +1393,11 @@ export const useWebRtcLiveStreamInteractions = ({
       if (touchDragHoldTimerRef.current != null) {
         window.clearTimeout(touchDragHoldTimerRef.current);
       }
+      flushPendingKeyboardType();
       clearPendingTouchTap();
       touchDragStartRef.current = null;
     };
-  }, [clearPendingTouchTap, updateHoverFocus]);
+  }, [clearPendingTouchTap, flushPendingKeyboardType, updateHoverFocus]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1381,6 +1415,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
       if (mappedSpecialKey) {
         event.preventDefault();
+        flushPendingKeyboardType();
         void interaction.key({
           key: mappedSpecialKey,
           reason: 'User key press',
@@ -1393,9 +1428,10 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       } else if (event.key.length === 1) {
         event.preventDefault();
-        void interaction.type({ text: event.key });
+        queueKeyboardType(event.key);
       } else if (event.key === 'Enter') {
         event.preventDefault();
+        flushPendingKeyboardType();
         void interaction.key({
           key: 'enter',
           reason: 'User Enter key press',
@@ -1408,6 +1444,7 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       } else if (event.key === 'Tab') {
         event.preventDefault();
+        flushPendingKeyboardType();
         void interaction.key({
           key: 'tab',
           reason: 'User Tab key press',
@@ -1420,7 +1457,7 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       }
     },
-    [interaction, isInteractive, platformModifierKeys]
+    [flushPendingKeyboardType, interaction, isInteractive, platformModifierKeys, queueKeyboardType]
   );
 
   const handleTypeSubmit = useCallback(() => {

@@ -1310,6 +1310,34 @@ export class AgentManagementService {
     this.agentLearningService = service;
   }
 
+  private getToolApprovalService(): PausedToolService | null {
+    if (this.toolApprovalService) {
+      return this.toolApprovalService;
+    }
+
+    try {
+      const resolved = container.resolve(PausedToolService);
+      if (resolved) {
+        this.toolApprovalService = resolved;
+        return resolved;
+      }
+    } catch {
+      // Fall through to the string token used by the bootstrap path.
+    }
+
+    try {
+      const resolved = container.resolve<PausedToolService>('PausedToolService');
+      if (resolved) {
+        this.toolApprovalService = resolved;
+        return resolved;
+      }
+    } catch {
+      // The caller can continue without approval-resolution behavior.
+    }
+
+    return null;
+  }
+
   private async getCustomToolActionPresentationFromSchema(params: {
     normalizedToolName: string;
     args: Record<string, any>;
@@ -10755,7 +10783,15 @@ try {
     if (!sessionId) {
       return;
     }
-    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    const toolApprovalService = this.getToolApprovalService();
+    if (!toolApprovalService) {
+      console.warn(
+        '⚠️ [AgentManagementService] Tool approval service unavailable; cannot reject pending approvals.',
+        { sessionId }
+      );
+      return;
+    }
+    const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length === 0) {
       return;
     }
@@ -10798,7 +10834,16 @@ try {
       return { handled: false, success: false, error: 'Missing sessionId' };
     }
 
-    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    const toolApprovalService = this.getToolApprovalService();
+    if (!toolApprovalService) {
+      console.warn(
+        '⚠️ [AgentManagementService] Tool approval service unavailable; skipping text approval resolution.',
+        { sessionId }
+      );
+      return { handled: false, success: false };
+    }
+
+    const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length === 0) {
       return { handled: false, success: false };
     }

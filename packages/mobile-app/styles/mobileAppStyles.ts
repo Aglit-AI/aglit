@@ -1072,6 +1072,13 @@ export const mobileAppStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  chatLandingTitleInlineRow: {
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
   chatLandingBottomSection: {
     width: '100%',
     gap: 10,
@@ -1092,6 +1099,7 @@ export const mobileAppStyles = StyleSheet.create({
     lineHeight: 33,
     letterSpacing: -0.6,
     textAlign: 'center',
+    flexShrink: 1,
     fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
   },
   chatLandingAgentSwitchButton: {
@@ -1127,6 +1135,18 @@ export const mobileAppStyles = StyleSheet.create({
   chatLandingHintWarningButton: {
     backgroundColor: 'rgba(245,158,11,0.12)',
     borderColor: 'rgba(251,191,36,0.24)',
+  },
+  chatLandingTitleHintButton: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatLandingTitleHintWarningButton: {
+    transform: [{ translateY: -1 }],
+  },
+  chatLandingHintWarningIcon: {
+    transform: [{ translateY: -1 }],
   },
   chatLandingSubtitle: {
     color: '#94a3b8',

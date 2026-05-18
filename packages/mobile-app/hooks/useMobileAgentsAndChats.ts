@@ -51,8 +51,6 @@ export function useMobileAgentsAndChats(props: any) {
     encryptionKeysRef,
     derivedAesKeyRef,
     forceNewChallengeRef,
-    remoteSessionByDeviceRef,
-    hasStoredRemoteSessionForDevice,
     setAgentsPage,
     setAgents,
     setAgentsLoading,
@@ -263,6 +261,17 @@ export function useMobileAgentsAndChats(props: any) {
             reason: errorBody?.reason ?? null,
             message: errorBody?.message ?? null,
             hasOpenChatTarget,
+          });
+          if (!hasOpenChatTarget) {
+            setAgents([]);
+          }
+          setAgentsError(null);
+          return;
+        }
+        if (response.status === 400 && errorBody?.code === 'AGENT_RESOLUTION_FAILED') {
+          console.info('[loadAgents] No resolvable agent for current device context', {
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            message: errorBody?.message ?? null,
           });
           if (!hasOpenChatTarget) {
             setAgents([]);
@@ -539,11 +548,7 @@ export function useMobileAgentsAndChats(props: any) {
         };
 
         const initialDeviceId = activeRemoteDeviceIdRef.current;
-        const preferredInitialDeviceId = initialDeviceId
-          ? !hasStoredRemoteSessionForDevice(remoteSessionByDeviceRef.current, initialDeviceId)
-            ? selectFallbackRemoteDeviceId(initialDeviceId)
-            : initialDeviceId
-          : selectFallbackRemoteDeviceId(null);
+        const preferredInitialDeviceId = initialDeviceId ?? selectFallbackRemoteDeviceId(null);
         if (preferredInitialDeviceId && preferredInitialDeviceId !== initialDeviceId) {
           applyRemoteSessionForDevice(preferredInitialDeviceId, { reloadWebView: false });
         }
@@ -884,7 +889,6 @@ export function useMobileAgentsAndChats(props: any) {
       effectiveHasActiveRemoteSessionContext,
       bootstrapActiveRemoteSessionContext,
       hasOpenChatTarget,
-      hasStoredRemoteSessionForDevice,
       buildRemoteRuntimeUrl,
       isEncryptionKeyMismatchError,
       isRemoteSessionSetupRequiredError,
@@ -896,7 +900,6 @@ export function useMobileAgentsAndChats(props: any) {
       repairRemoteSessionAuth,
       remoteRequester,
       remoteCredentialResetReasons,
-      remoteSessionByDeviceRef,
       remoteSessionIdRef,
       remoteSessionTokenRef,
       resetRemoteAccessCredentials,

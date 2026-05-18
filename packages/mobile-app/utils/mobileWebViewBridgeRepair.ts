@@ -1,5 +1,7 @@
 import type { MutableRefObject } from 'react';
 
+import { injectSafeMobileJavaScript } from './mobileInjectedJavaScript';
+
 type WebViewRef = MutableRefObject<{
   injectJavaScript?: (script: string) => void;
 } | null>;
@@ -13,7 +15,10 @@ export function injectMobileWebViewBridgeRepair(
     return false;
   }
 
-  target.injectJavaScript(`
+  return injectSafeMobileJavaScript(
+    target,
+    `bridge-repair:${reason}`,
+    `
 (function () {
   try {
     if (typeof window.__aglitMobileBridgeApply === 'function') {
@@ -27,6 +32,6 @@ export function injectMobileWebViewBridgeRepair(
   }
 })();
 true;
-  `);
-  return true;
+  `
+  );
 }

@@ -13,7 +13,6 @@ export interface TryCloudflareTunnelProviderOptions {
   binaryName?: string;
   binaryPathCandidates?: string[];
   tunnelToken?: string;
-  tunnelHostname?: string;
   logger?: {
     log?: LogFn;
     warn?: LogFn;
@@ -31,7 +30,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   private readonly binaryName: string;
   private readonly binaryPathCandidates: string[];
   private readonly tunnelToken: string;
-  private readonly tunnelHostname: string;
 
   constructor(options: TryCloudflareTunnelProviderOptions = {}) {
     this.binaryName = options.binaryName || 'cloudflared';
@@ -39,19 +37,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       options.binaryPathCandidates && options.binaryPathCandidates.length > 0
         ? options.binaryPathCandidates
         : this.getDefaultBinaryPathCandidates();
-    this.tunnelToken =
-      options.tunnelToken ||
-      process.env.AGLIT_MANAGED_CLOUDFLARE_TUNNEL_TOKEN?.trim() ||
-      process.env.AGLIT_CLOUDFLARE_TUNNEL_TOKEN?.trim() ||
-      process.env.CLOUDFLARE_TUNNEL_TOKEN?.trim() ||
-      '';
-    this.tunnelHostname = this.normalizeConfiguredHostname(
-      options.tunnelHostname ||
-        process.env.AGLIT_MANAGED_CLOUDFLARE_TUNNEL_HOSTNAME?.trim() ||
-        process.env.AGLIT_CLOUDFLARE_TUNNEL_HOSTNAME?.trim() ||
-        process.env.AGLIT_REMOTE_ACCESS_TUNNEL_HOSTNAME?.trim() ||
-        ''
-    );
+    this.tunnelToken = options.tunnelToken || '';
   }
 
   public isSupported(): boolean {
@@ -65,11 +51,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public async ensureDependencies(): Promise<boolean> {
     try {
-      if (!this.tunnelToken || !this.tunnelHostname) {
-        throw new Error(
-          'named Cloudflare tunnel requires AGLIT_MANAGED_CLOUDFLARE_TUNNEL_TOKEN and AGLIT_MANAGED_CLOUDFLARE_TUNNEL_HOSTNAME'
-        );
-      }
       const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
       console.debug?.(`Cloudflare named tunnel binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
@@ -84,9 +65,11 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
     const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
-    if (!this.tunnelToken || !this.tunnelHostname) {
+    const tunnelHostname = this.resolveConfiguredHostname(options);
+    const tunnelToken = this.resolveTunnelToken(options);
+    if (!tunnelToken || !tunnelHostname) {
       throw new Error(
-        'Cannot start Cloudflare named tunnel without AGLIT_MANAGED_CLOUDFLARE_TUNNEL_TOKEN and AGLIT_MANAGED_CLOUDFLARE_TUNNEL_HOSTNAME'
+        'Cannot start Cloudflare named tunnel without a per-device connector token and a valid device id'
       );
     }
     const targetUrl = options.targetHost ?? `http://localhost:${this.resolveTargetPort(options)}`;
@@ -99,10 +82,10 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       'http2',
       'run',
       '--token',
-      this.tunnelToken,
+      tunnelToken,
     ];
     console.log(
-      `🌐 [CloudflareNamedTunnel] Spawning named tunnel via ${binaryPath} for ${this.tunnelHostname} (expected origin ${targetUrl}) ${
+      `🌐 [CloudflareNamedTunnel] Spawning named tunnel via ${binaryPath} for ${tunnelHostname} (expected origin ${targetUrl}) ${
         options.agentId ? `(agent ${options.agentId})` : ''
       }`
     );
@@ -154,12 +137,16 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     return rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
 
-  public getConfiguredTunnelUrl(_options: TunnelSpawnOptions): string | null {
-    return this.tunnelHostname || null;
+  public getConfiguredTunnelUrl(options: TunnelSpawnOptions): string | null {
+    return this.resolveConfiguredHostname(options) || null;
   }
 
   public isManagedHostname(hostname: string): boolean {
-    return hostname.toLowerCase() === this.tunnelHostname.toLowerCase();
+    const normalizedHostname = this.normalizeConfiguredHostname(hostname);
+    const domain = this.resolveDeviceApiDomain().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-api\\.${domain}$`).test(
+      normalizedHostname
+    );
   }
 
   public buildTunnelUrl(domain: string): string {
@@ -221,6 +208,49 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     } catch {
       return trimmed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
     }
+  }
+
+  private resolveConfiguredHostname(options: Pick<TunnelSpawnOptions, 'metadata'>): string {
+    const deviceId = this.resolveManagedDeviceId(options);
+    if (!deviceId) {
+      return '';
+    }
+
+    const domain = this.resolveDeviceApiDomain();
+    return `${deviceId}-api.${domain}`;
+  }
+
+  private resolveTunnelToken(options?: Pick<TunnelSpawnOptions, 'metadata'>): string {
+    const metadataToken =
+      'metadata' in (options ?? {}) && typeof options?.metadata?.cloudflareTunnelToken === 'string'
+        ? options.metadata.cloudflareTunnelToken.trim()
+        : '';
+    return metadataToken || this.tunnelToken;
+  }
+
+  private resolveManagedDeviceId(options?: Pick<TunnelSpawnOptions, 'metadata'>): string {
+    const metadataDeviceId =
+      'metadata' in (options ?? {}) && typeof options?.metadata?.deviceId === 'string'
+        ? options.metadata.deviceId.trim()
+        : '';
+    const rawDeviceId =
+      metadataDeviceId ||
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+      '';
+    const deviceId = rawDeviceId.toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) {
+      return '';
+    }
+    return deviceId;
+  }
+
+  private resolveDeviceApiDomain(): string {
+    const rawDomain =
+      process.env.AGLIT_MANAGED_CLOUDFLARE_TUNNEL_DOMAIN?.trim() ||
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_API_DOMAIN?.trim() ||
+      'aglit.ai';
+    return this.normalizeConfiguredHostname(rawDomain) || 'aglit.ai';
   }
 
   private resolveBinaryPath(options: { suppressErrors: boolean }): string {

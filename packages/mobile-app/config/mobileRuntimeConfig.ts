@@ -108,6 +108,7 @@ const RAW_API_BASE_URL = resolvePlatformEnv(
   __DEV__ ? DEFAULT_LOCAL_PUBLIC_API_BASE_URL : 'https://app.aglit.ai/api'
 );
 const localRemoteAccessOriginOverride = getRawEnvOverride('AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN');
+const localAppPublicOriginOverride = getRawEnvOverride('AGLIT_LOCAL_APP_PUBLIC_ORIGIN');
 const RAW_REMOTE_ACCESS_API_URL =
   resolvePlatformEnv('REMOTE_ACCESS_API_URL') ||
   (localRemoteAccessOriginOverride
@@ -183,11 +184,17 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
         parsed.hostname === '::1' ||
         parsed.hostname.endsWith('.localhost');
       if (isLocalHost && (!parsed.port || parsed.port === '8787')) {
-        parsed.port =
-          process.env.EXPO_PUBLIC_REMOTE_SURFACE_PORT ||
-          process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT ||
-          '8788';
-        origin = parsed.toString();
+        const localAppPublicOrigin =
+          resolvePlatformEnv('REMOTE_SURFACE_HOST_URL') || localAppPublicOriginOverride;
+        if (localAppPublicOrigin) {
+          origin = localAppPublicOrigin;
+        } else {
+          parsed.port =
+            process.env.EXPO_PUBLIC_REMOTE_SURFACE_PORT ||
+            process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT ||
+            '8788';
+          origin = parsed.toString();
+        }
       }
     } catch {
       // Keep the derived origin.

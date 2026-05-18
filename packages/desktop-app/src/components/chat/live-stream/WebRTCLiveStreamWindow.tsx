@@ -5,6 +5,11 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { type ToolAnnotation, WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import {
+  AppControlPickerDialog,
+  type AppControlTarget,
+  DESKTOP_CONTROL_APP_ID,
+} from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
@@ -161,6 +166,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     forceWindowChrome = false,
     transparentHeader = false,
     allowFrameFallback: allowFrameFallbackOverride,
+    onOpenStream,
     workspaceId,
   } = props;
   const {
@@ -181,6 +187,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const isPreview = variant === 'preview';
   const [framesVisible, setFramesVisible] = useState(false);
+  const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
@@ -647,6 +654,110 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     });
   }, [pendingModifierLabel, t, typeInput]);
 
+  const handleSelectAppControlTarget = useCallback(
+    async (target: AppControlTarget) => {
+      if (!sessionId || !agentId) {
+        throw new Error('A live session is required to control an app.');
+      }
+
+      if (target.type === 'desktop') {
+        const displayId = desktopDisplayId ?? 1;
+        const result = await p1_desktopTools.desktop(
+          {
+            action: 'view',
+            appId: DESKTOP_CONTROL_APP_ID,
+            display: displayId,
+            streamTransport: 'webrtc',
+            fast: true,
+            visionMode: 'skip',
+          } as any,
+          'UI: Control desktop from live stream app picker',
+          {
+            agentId,
+            hiddenFromConversation: true,
+            sessionId,
+            source: 'user',
+            userHidden: true,
+            userInitiated: true,
+            workspaceId: workspaceId ?? undefined,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to start desktop control.');
+        }
+        const data = result.data as Record<string, unknown> | undefined;
+        const nextStreamId =
+          typeof data?.streamId === 'string' && data.streamId.trim().length > 0
+            ? data.streamId.trim()
+            : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+              ? data.windowId.trim()
+              : `display-${displayId}`;
+        onOpenStream?.(sessionId, nextStreamId, 'desktop_stream_app_control_picker');
+        return;
+      }
+
+      const app = target.app;
+      const windowId = target.window?.id;
+      const windowTitle = target.window?.title;
+      const focusArgs = {
+        action: 'focus',
+        appId: app.appId,
+        appName: app.name,
+        ...(windowId ? { windowId } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+      } as any;
+
+      try {
+        await p1_desktopTools.desktop(focusArgs, 'UI: Focus app from live stream app picker', {
+          agentId,
+          hiddenFromConversation: true,
+          sessionId,
+          source: 'user',
+          userHidden: true,
+          userInitiated: true,
+          workspaceId: workspaceId ?? undefined,
+        });
+      } catch (error) {
+        console.warn('[WebRTCLiveStreamWindow] App focus before control failed:', error);
+      }
+
+      const result = await p1_desktopTools.desktop(
+        {
+          action: 'view',
+          appId: app.appId,
+          appName: app.name,
+          ...(windowId ? { windowId } : {}),
+          streamTransport: 'webrtc',
+        } as any,
+        'UI: Start app WebRTC control from live stream app picker',
+        {
+          agentId,
+          hiddenFromConversation: true,
+          sessionId,
+          source: 'user',
+          userHidden: true,
+          userInitiated: true,
+          workspaceId: workspaceId ?? undefined,
+        }
+      );
+      if (!result.success) {
+        throw new Error(result.error || `Failed to start control for ${app.name}.`);
+      }
+
+      const data = result.data as Record<string, unknown> | undefined;
+      const nextStreamId =
+        typeof data?.streamId === 'string' && data.streamId.trim().length > 0
+          ? data.streamId.trim()
+          : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+            ? data.windowId.trim()
+            : windowId;
+      if (nextStreamId) {
+        onOpenStream?.(sessionId, nextStreamId, 'desktop_stream_app_control_picker');
+      }
+    },
+    [agentId, desktopDisplayId, onOpenStream, sessionId, workspaceId]
+  );
+
   const keyboardActionControl = (
     <WebRtcLiveStreamHeaderControls
       handleFixedKey={handleFixedKey}
@@ -659,6 +770,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       isInteractive={isRtcInteractive}
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
+      onOpenAppPicker={() => setAppControlPickerOpen(true)}
       onToggleFramesVisible={
         canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
       }
@@ -698,65 +810,75 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   }
 
   return (
-    <WebRTCLiveStreamPlayer
-      title={title}
-      browserProfileId={browserProfileId}
-      variant={variant}
-      status={status}
-      showControls={showControls}
-      onClose={onClose}
-      stream={event}
-      rightContent={headerRightContent}
-      onFocus={canFocusWindow ? handleFocusWindow : undefined}
-      onBack={onBack}
-      hideHeaderTitle={transparentHeader && streamType === 'desktop'}
-      className={className}
-      borderless={borderless}
-      forceWindowChrome={forceWindowChrome}
-      transparentHeader={transparentHeader}
-      fitPreviewToContent={fitPreviewToContent}
-      zIndex={zIndex}
-      containerClasses={containerClasses}
-      previewHeight={previewHeight}
-      previewBodyHeight={previewBodyHeight}
-      isPreview={isPreview}
-      isInteractive={isRtcInteractive}
-      interactionBlocked={interactionBlocked}
-      streamType={streamType}
-      interactiveContainerRef={interactiveContainerRef}
-      localCursorOverlay={localCursorOverlay}
-      onClick={isRtcInteractive ? handleClick : undefined}
-      onPointerDown={isRtcInteractive ? handlePointerDown : undefined}
-      onPointerEnter={isRtcInteractive ? handlePointerEnter : undefined}
-      onPointerLeave={isRtcInteractive ? handlePointerLeave : undefined}
-      onPointerMove={isRtcInteractive ? handlePointerMove : undefined}
-      onPointerUp={isRtcInteractive ? handlePointerUp : undefined}
-      onDoubleClick={isRtcInteractive ? handleDoubleClick : undefined}
-      onContextMenu={isRtcInteractive ? handleContextMenu : undefined}
-      onWheel={isRtcInteractive ? handleWheel : undefined}
-      onTouchStart={isRtcInteractive ? handleTouchStart : undefined}
-      onTouchMove={isRtcInteractive ? handleTouchMove : undefined}
-      onTouchEnd={isRtcInteractive ? handleTouchEnd : undefined}
-      onTouchCancel={isRtcInteractive ? handleTouchCancel : undefined}
-      onKeyDown={isRtcInteractive ? handleKeyDown : undefined}
-      webRtcConnected={webRtcConnected}
-      webRtcRemoteStream={webRtcRemoteStream}
-      webRtcBootstrapping={webRtcBootstrapping}
-      webRtcUnavailableMessage={webRtcUnavailableMessage}
-      webRtcVideoRef={webRtcVideoRef}
-      onLoadedMetadata={handleVideoLoadedMetadata}
-      zoom={zoom}
-      allowFrameFallback={allowFrameFallback}
-      lastVisibleFramePath={currentFrame?.path ?? null}
-      latestAnnotationReason={latestAnnotation?.toolReason}
-      showTimeline={showTimeline}
-      visualFrames={auditFrames}
-      onSelectFrame={onChangeStartFrame}
-      onSelectLive={() => onChangeStartFrame?.(null)}
-      formatTimestamp={formatTimestamp}
-      footerText={footerText}
-      showFooter={showFooter}
-      framesVisible={framesVisible}
-    />
+    <>
+      <WebRTCLiveStreamPlayer
+        title={title}
+        browserProfileId={browserProfileId}
+        variant={variant}
+        status={status}
+        showControls={showControls}
+        onClose={onClose}
+        stream={event}
+        rightContent={headerRightContent}
+        onFocus={canFocusWindow ? handleFocusWindow : undefined}
+        onBack={onBack}
+        hideHeaderTitle={transparentHeader && streamType === 'desktop'}
+        className={className}
+        borderless={borderless}
+        forceWindowChrome={forceWindowChrome}
+        transparentHeader={transparentHeader}
+        fitPreviewToContent={fitPreviewToContent}
+        zIndex={zIndex}
+        containerClasses={containerClasses}
+        previewHeight={previewHeight}
+        previewBodyHeight={previewBodyHeight}
+        isPreview={isPreview}
+        isInteractive={isRtcInteractive && !appControlPickerOpen}
+        interactionBlocked={interactionBlocked || appControlPickerOpen}
+        streamType={streamType}
+        interactiveContainerRef={interactiveContainerRef}
+        localCursorOverlay={localCursorOverlay}
+        onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
+        onPointerDown={isRtcInteractive && !appControlPickerOpen ? handlePointerDown : undefined}
+        onPointerEnter={isRtcInteractive && !appControlPickerOpen ? handlePointerEnter : undefined}
+        onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}
+        onPointerMove={isRtcInteractive && !appControlPickerOpen ? handlePointerMove : undefined}
+        onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
+        onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
+        onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}
+        onWheel={isRtcInteractive && !appControlPickerOpen ? handleWheel : undefined}
+        onTouchStart={isRtcInteractive && !appControlPickerOpen ? handleTouchStart : undefined}
+        onTouchMove={isRtcInteractive && !appControlPickerOpen ? handleTouchMove : undefined}
+        onTouchEnd={isRtcInteractive && !appControlPickerOpen ? handleTouchEnd : undefined}
+        onTouchCancel={isRtcInteractive && !appControlPickerOpen ? handleTouchCancel : undefined}
+        onKeyDown={isRtcInteractive && !appControlPickerOpen ? handleKeyDown : undefined}
+        webRtcConnected={webRtcConnected}
+        webRtcRemoteStream={webRtcRemoteStream}
+        webRtcBootstrapping={webRtcBootstrapping}
+        webRtcUnavailableMessage={webRtcUnavailableMessage}
+        webRtcVideoRef={webRtcVideoRef}
+        onLoadedMetadata={handleVideoLoadedMetadata}
+        zoom={zoom}
+        allowFrameFallback={allowFrameFallback}
+        lastVisibleFramePath={currentFrame?.path ?? null}
+        latestAnnotationReason={latestAnnotation?.toolReason}
+        showTimeline={showTimeline}
+        visualFrames={auditFrames}
+        onSelectFrame={onChangeStartFrame}
+        onSelectLive={() => onChangeStartFrame?.(null)}
+        formatTimestamp={formatTimestamp}
+        footerText={footerText}
+        showFooter={showFooter}
+        framesVisible={framesVisible}
+      />
+      <AppControlPickerDialog
+        agentId={agentId}
+        isOpen={appControlPickerOpen}
+        onClose={() => setAppControlPickerOpen(false)}
+        onSelectTarget={handleSelectAppControlTarget}
+        sessionId={sessionId}
+        workspaceId={workspaceId}
+      />
+    </>
   );
 });

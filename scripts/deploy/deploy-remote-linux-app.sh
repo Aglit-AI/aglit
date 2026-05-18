@@ -41,6 +41,7 @@ HOST_APP_PATH_OVERRIDE="${AGLIT_MANAGED_LINUX_HOST_APP_PATH:-}"
 HOST_PROJECT_DIR="${AGLIT_MANAGED_LINUX_PROJECT_DIR:-~/Projects/aglit-linux}"
 GUEST_APP_PATH="${AGLIT_MANAGED_LINUX_GUEST_APP_PATH:-/home/aglit/Apps/Aglit.AppImage}"
 SSH_PORT="${AGLIT_MANAGED_LINUX_SSH_PORT:-2222}"
+HOST_GUEST_SSH_KEY_PATH="${AGLIT_MANAGED_LINUX_HOST_GUEST_SSH_KEY_PATH:-}"
 INSTALL_RUNTIME_DEPS="${AGLIT_MANAGED_LINUX_INSTALL_RUNTIME_DEPS:-0}"
 SKIP_ARTIFACT_UPLOAD=0
 TUNNEL_SYNC_ATTEMPTS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_ATTEMPTS:-12}"
@@ -220,16 +221,24 @@ try {
 
 REMOTE_HOME="$(run_host_shell 'printf %s "$HOME"')"
 HOST_PROJECT_DIR="$(resolve_remote_home_path "$HOST_PROJECT_DIR" "$REMOTE_HOME")"
+HOST_PROJECT_DIR="${HOST_PROJECT_DIR/#${REMOTE_HOME}\/~\//${REMOTE_HOME}\/}"
+if [[ -z "$HOST_GUEST_SSH_KEY_PATH" ]]; then
+  HOST_GUEST_SSH_KEY_PATH="${HOST_PROJECT_DIR%/}/keys/vm-host-ed25519"
+else
+  HOST_GUEST_SSH_KEY_PATH="$(resolve_remote_home_path "$HOST_GUEST_SSH_KEY_PATH" "$REMOTE_HOME")"
+fi
 
 capture_guest_remote_user_access_status() {
-  local project_q ssh_port_q
+  local project_q ssh_port_q guest_key_q
   project_q="$(shell_quote "$HOST_PROJECT_DIR")"
   ssh_port_q="$(shell_quote "$SSH_PORT")"
+  guest_key_q="$(shell_quote "$HOST_GUEST_SSH_KEY_PATH")"
   run_host_shell "
 set -e
 cd $project_q
 guest_port=$ssh_port_q
-ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p \"\$guest_port\" aglit@127.0.0.1 \
+guest_key=$guest_key_q
+ssh -i \"\$guest_key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p \"\$guest_port\" aglit@127.0.0.1 \
   'curl -fsS --max-time 10 http://127.0.0.1:49117/system/remote-user-access'
 " 2>/dev/null || true
 }
@@ -256,6 +265,7 @@ echo "Deploy host: $SSH_HOST"
 echo "Device: ${MANAGED_DEVICE_NAME} [${MANAGED_DEVICE_ID}]"
 echo "Host project dir: $HOST_PROJECT_DIR"
 echo "Guest app path: $GUEST_APP_PATH"
+echo "Host guest SSH key: $HOST_GUEST_SSH_KEY_PATH"
 
 host_project_q="$(shell_quote "$HOST_PROJECT_DIR")"
 default_host_app_dir="${HOST_PROJECT_DIR%/}/Apps"
@@ -268,12 +278,26 @@ host_identity_dir="${HOST_PROJECT_DIR%/}/artifacts/managed-device-identity"
 host_identity_path="$host_identity_dir/app-rsa-key.pem"
 host_identity_dir_q="$(shell_quote "$host_identity_dir")"
 host_identity_path_q="$(shell_quote "$host_identity_path")"
+host_guest_key_path_q="$(shell_quote "$HOST_GUEST_SSH_KEY_PATH")"
+host_guest_key_dir_q="$(shell_quote "$(dirname "$HOST_GUEST_SSH_KEY_PATH")")"
 
 echo "Syncing Linux VM helper scripts to host..."
 COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - scripts/vm/linux | run_host_shell "
 set -e
 mkdir -p $host_project_q
 tar -C $host_project_q -xf -
+chmod +x $host_project_q/scripts/vm/linux/*.sh 2>/dev/null || true
+"
+
+echo "Ensuring host-to-guest Linux SSH key exists..."
+run_host_shell "
+set -e
+umask 077
+mkdir -p $host_guest_key_dir_q
+if [ ! -f $host_guest_key_path_q ]; then
+  ssh-keygen -t ed25519 -N '' -f $host_guest_key_path_q -C 'aglit-linux-host-guest' >/dev/null
+fi
+chmod 600 $host_guest_key_path_q
 "
 
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
@@ -300,22 +324,41 @@ echo "Ensuring Linux VM is running..."
 run_host_shell "
 set -e
 cd $host_project_q
+artifact_dir=\"\$(cd artifacts 2>/dev/null && pwd -P || printf '%s/artifacts' \"\$(pwd -P)\")\"
+disk_path=\"\$artifact_dir/aglit-linux.qcow2\"
 mkdir -p artifacts
 if [ ! -f artifacts/aglit-linux.qcow2 ] || [ ! -f artifacts/seed.iso ]; then
   scripts/vm/linux/create-image.sh
+  artifact_dir=\"\$(cd artifacts && pwd -P)\"
+  disk_path=\"\$artifact_dir/aglit-linux.qcow2\"
 fi
-if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1; then
+ssh_ready() {
+  ssh -i $host_guest_key_path_q \
+    -o IdentitiesOnly=yes \
+    -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR \
+    -o ConnectTimeout=8 \
+    -o ConnectionAttempts=1 \
+    -p '$SSH_PORT' \
+    aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1
+}
+if ssh_ready; then
   exit 0
 fi
-if ! pgrep -f \"\$(pwd)/artifacts/aglit-linux.qcow2\" >/dev/null 2>&1; then
-  if [ -x bin/run-vm ]; then
-    nohup bin/run-vm > artifacts/run-vm.log 2>&1 &
-  else
-    nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT:-5905}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
-  fi
+existing_vm_pids=\"\$(pgrep -f \"\$disk_path\" || true)\"
+if [ -n \"\$existing_vm_pids\" ]; then
+  echo \"Linux VM process exists but SSH is not ready; restarting VM...\" >&2
+  kill \$existing_vm_pids 2>/dev/null || true
+  sleep 5
+fi
+if [ -x bin/run-vm ]; then
+  nohup bin/run-vm > artifacts/run-vm.log 2>&1 &
+else
+  nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT:-5905}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
 fi
 for _ in \$(seq 1 120); do
-  if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1; then
+  if ssh_ready; then
     exit 0
   fi
   sleep 2
@@ -340,6 +383,7 @@ env \
   AGLIT_MANAGED_DEVICE_ID=$managed_device_id_q \
   AGLIT_MANAGED_DEVICE_NAME=$managed_device_name_q \
   AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
+  AGLIT_LINUX_GUEST_SSH_KEY_PATH=$host_guest_key_path_q \
   AGLIT_LINUX_INSTALL_RUNTIME_DEPS=$install_runtime_deps_q \
   AGLIT_LINUX_WAIT_FOR_HEALTH=1 \
   SSH_PORT=$ssh_port_q \

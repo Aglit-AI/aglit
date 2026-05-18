@@ -21,6 +21,7 @@ import {
 } from './useWebRtcLiveStreamViewerHelpers';
 import {
   getWebRtcErrorMessage,
+  formatWebRtcDebugPayload,
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
   isStaleWebRtcSessionFailure,
@@ -44,9 +45,17 @@ const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
+const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
+
+const getWebRtcHandshakeTimeoutMs = (): number => {
+  if (typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true) {
+    return MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS;
+  }
+  return WEBRTC_HANDSHAKE_TIMEOUT_MS;
+};
 
 const withWebRtcTimeout = async <T>(
   request: (signal: AbortSignal) => Promise<T>,
@@ -129,6 +138,10 @@ export const useWebRtcLiveStreamViewer = ({
         step,
         sessionId: sessionId ?? null,
         streamId: streamId ?? null,
+        peerConnectionState: webRtcPeerRef.current?.connectionState ?? null,
+        peerIceConnectionState: webRtcPeerRef.current?.iceConnectionState ?? null,
+        peerIceGatheringState: webRtcPeerRef.current?.iceGatheringState ?? null,
+        peerSignalingState: webRtcPeerRef.current?.signalingState ?? null,
         ...(extra ?? {}),
       };
       const current = ((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}) as Record<
@@ -757,6 +770,11 @@ export const useWebRtcLiveStreamViewer = ({
             streamId,
             webrtcSessionId,
           });
+          recordViewerDebugStep('input-channel-open', {
+            label,
+            kind,
+            webrtcSessionId,
+          });
         };
         channel.onclose = () => {
           if (
@@ -826,6 +844,33 @@ export const useWebRtcLiveStreamViewer = ({
         });
       };
 
+      peer.onicecandidateerror = event => {
+        if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+          return;
+        }
+        console.warn(
+          '[WebRTCLiveStreamWindow] ICE candidate error',
+          formatWebRtcDebugPayload({
+            sessionId,
+            streamId,
+            webrtcSessionId,
+            address: event.address ?? null,
+            port: event.port ?? null,
+            url: event.url ?? null,
+            errorCode: event.errorCode,
+            errorText: event.errorText,
+            iceConnectionState: peer.iceConnectionState,
+            connectionState: peer.connectionState,
+          })
+        );
+        recordViewerDebugStep('ice-candidate-error', {
+          webrtcSessionId,
+          url: event.url ?? null,
+          errorCode: event.errorCode,
+          errorText: event.errorText,
+        });
+      };
+
       peer.oniceconnectionstatechange = () => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
@@ -854,20 +899,28 @@ export const useWebRtcLiveStreamViewer = ({
           webrtcSessionId,
           iceConnectionState: peer.iceConnectionState,
         });
+        recordViewerDebugStep('ice-state-change', {
+          webrtcSessionId,
+          iceConnectionState: peer.iceConnectionState,
+          connectionState: peer.connectionState,
+        });
         if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {
           void summarizeWebRtcSelectedCandidatePairs(peer)
             .then(selectedCandidatePairs => {
-              console.warn('[WebRTCLiveStreamWindow] ICE candidate pair diagnostics', {
-                sessionId,
-                streamId,
-                webrtcSessionId,
-                iceConnectionState: peer.iceConnectionState,
-                connectionState: peer.connectionState,
-                viewerCandidateCount,
-                remoteCandidateCount,
-                pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
-                selectedCandidatePairs,
-              });
+              console.warn(
+                '[WebRTCLiveStreamWindow] ICE candidate pair diagnostics',
+                formatWebRtcDebugPayload({
+                  sessionId,
+                  streamId,
+                  webrtcSessionId,
+                  iceConnectionState: peer.iceConnectionState,
+                  connectionState: peer.connectionState,
+                  viewerCandidateCount,
+                  remoteCandidateCount,
+                  pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
+                  selectedCandidatePairs,
+                })
+              );
             })
             .catch(error => {
               console.warn('[WebRTCLiveStreamWindow] Failed to collect ICE stats', {
@@ -905,6 +958,11 @@ export const useWebRtcLiveStreamViewer = ({
           streamId,
           webrtcSessionId,
           connectionState: peer.connectionState,
+        });
+        recordViewerDebugStep('peer-state-change', {
+          webrtcSessionId,
+          connectionState: peer.connectionState,
+          iceConnectionState: peer.iceConnectionState,
         });
         if (
           peer.connectionState === 'failed' ||
@@ -956,6 +1014,12 @@ export const useWebRtcLiveStreamViewer = ({
         console.log('[WebRTCLiveStreamWindow] Received remote media track', {
           sessionId,
           streamId,
+          webrtcSessionId,
+          trackKind: event.track?.kind ?? null,
+          streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
+          streamTrackCount: stream.getTracks?.().length ?? 0,
+        });
+        recordViewerDebugStep('remote-track', {
           webrtcSessionId,
           trackKind: event.track?.kind ?? null,
           streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
@@ -1093,6 +1157,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
       });
 
+      const handshakeTimeoutMs = getWebRtcHandshakeTimeoutMs();
       webRtcConnectTimeoutRef.current = window.setTimeout(() => {
         if (instanceToken !== webRtcInstanceTokenRef.current) {
           return;
@@ -1115,8 +1180,17 @@ export const useWebRtcLiveStreamViewer = ({
               iceGatheringState: peer.iceGatheringState,
               iceConnectionState: peer.iceConnectionState,
               connectionState: peer.connectionState,
+              handshakeTimeoutMs,
             }
           );
+          recordViewerDebugStep('handshake-timeout', {
+            webrtcSessionId: webRtcSessionIdRef.current,
+            signalingState: peer.signalingState,
+            iceGatheringState: peer.iceGatheringState,
+            iceConnectionState: peer.iceConnectionState,
+            connectionState: peer.connectionState,
+            handshakeTimeoutMs,
+          });
           if (scheduleWebRtcRestart(timeoutError, 'startup')) {
             return;
           }
@@ -1129,7 +1203,7 @@ export const useWebRtcLiveStreamViewer = ({
           }
           void startFrameFallbackForCurrentStream();
         }
-      }, WEBRTC_HANDSHAKE_TIMEOUT_MS);
+      }, handshakeTimeoutMs);
 
       webRtcSinceRef.current = 0;
       let consecutivePollFailures = 0;
@@ -1180,10 +1254,36 @@ export const useWebRtcLiveStreamViewer = ({
               isCurrentWebRtcInstance(instanceToken, peer)
             ) {
               const rawSdp = String((signalEvent as any).payload.sdp);
+              console.log(
+                '[WebRTCLiveStreamWindow] Applying remote WebRTC answer',
+                formatWebRtcDebugPayload({
+                  sessionId,
+                  streamId,
+                  webrtcSessionId,
+                  pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
+                  remoteCandidateCount,
+                  signalingState: peer.signalingState,
+                  iceConnectionState: peer.iceConnectionState,
+                  connectionState: peer.connectionState,
+                })
+              );
               await peer.setRemoteDescription({
                 type: 'answer',
                 sdp: sanitizeRemoteAnswerSdp(rawSdp),
               });
+              console.log(
+                '[WebRTCLiveStreamWindow] Applied remote WebRTC answer',
+                formatWebRtcDebugPayload({
+                  sessionId,
+                  streamId,
+                  webrtcSessionId,
+                  pendingRemoteCandidateCount: pendingRemoteIceCandidates.length,
+                  remoteCandidateCount,
+                  signalingState: peer.signalingState,
+                  iceConnectionState: peer.iceConnectionState,
+                  connectionState: peer.connectionState,
+                })
+              );
               await flushPendingRemoteIceCandidates();
             } else if (
               (signalEvent as any)?.type === 'ice' &&

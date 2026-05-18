@@ -2351,6 +2351,62 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('uses the target tunnel host when proxying local app-host desktop stream starts', async () => {
+    authState.session = {
+      sessionId: 'session-email-3',
+      userId: 'email_user_3',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const env = await createEnvWithRemoteWorkerIdentity();
+    env.ENVIRONMENT = 'production';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      expect(request.url).toBe(
+        'https://device-local-api.aglit.ai/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123'
+      );
+      expect(request.headers.get('x-aglit-proxy-target-host')).toBe('device-local-api.aglit.ai');
+      expect(request.headers.get('x-forwarded-host')).toBe('device-local-api.aglit.ai');
+      expect(request.headers.get('x-aglit-original-host')).toBe('app.localhost:8788');
+      return new Response(JSON.stringify({ success: true, streamTransport: 'webrtc' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'http://app.localhost:8788/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+            'x-original-host': 'app.localhost:8788',
+            'x-forwarded-host': 'app.localhost:8788',
+          },
+          body: JSON.stringify({ displayId: 1 }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        success: true,
+        streamTransport: 'webrtc',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('forwards workspace asset requests through the scoped device owner tunnel', async () => {
     const env = createEnv();
     await seedSharedWorkspaceDevice(env);
@@ -3353,7 +3409,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).not.toContain('18df716c703c4945ae6ba96fd38dae86');
     expect(body).toContain('*@anthropic.com');
     expect(body).toContain(
-      '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fanthropic\\u002fcompany-logo.ico'
+      '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fanthropic\\u002fcompany-logo.png'
     );
   });
 

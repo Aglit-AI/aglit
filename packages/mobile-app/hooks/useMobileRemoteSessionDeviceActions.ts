@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as SecureStore from 'expo-secure-store';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
+import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
 
 type RemoteSessionReuseResult =
@@ -13,6 +14,7 @@ type RemoteSessionReuseResult =
       reason:
         | 'invalid_device'
         | 'request_failed'
+        | 'stale_device'
         | 'unauthenticated'
         | 'two_factor_required'
         | 'missing_session_fields';
@@ -32,10 +34,8 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     setTasks,
     setAvailableHomeReferences,
-    setHomeWidgets,
     chatFetchLimit,
     clientInstanceIdRef,
     generateNonce,
@@ -115,11 +115,9 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
             void loadChats(chatFetchLimit, { reset: true });
             void loadTasks();
             void loadHomeReferences();
-            void loadHomeWidgets();
           } else {
             setTasks([]);
             setAvailableHomeReferences([]);
-            setHomeWidgets([]);
           }
         }
         logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
@@ -147,7 +145,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       loadAgents,
       loadChats,
       loadHomeReferences,
-      loadHomeWidgets,
       loadTasks,
       logAppEvent,
       persistRemoteSessionMap,
@@ -156,7 +153,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       remoteSessionByDeviceRef,
       setAvailableHomeReferences,
       setDeletingRemoteDeviceIds,
-      setHomeWidgets,
       setRemoteDevices,
       setTasks,
     ]
@@ -257,6 +253,27 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           },
         };
         persistRemoteSessionMap(nextMap);
+
+        const currentSelectedDeviceId =
+          useMobileRemoteSelectionStore.getState().selectedDeviceId?.trim() || null;
+        const currentActiveDeviceId = activeRemoteDeviceIdRef.current;
+        const shouldActivateReusedSession =
+          (!currentSelectedDeviceId || currentSelectedDeviceId === trimmedDeviceId) &&
+          (!currentActiveDeviceId ||
+            currentActiveDeviceId === trimmedDeviceId ||
+            currentSelectedDeviceId === trimmedDeviceId);
+        if (!shouldActivateReusedSession) {
+          console.warn('[remote-access] Ignoring stale server session reuse result', {
+            requestedDeviceId: trimmedDeviceId,
+            currentActiveDeviceId,
+            currentSelectedDeviceId,
+          });
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'stale_device',
+          };
+        }
 
         remoteSessionTokenRef.current = sessionToken;
         remoteSessionIdRef.current = sessionId;

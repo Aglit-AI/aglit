@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
 const { execFileSync, spawnSync } = require('child_process');
 const { validateDistAssets } = require('./validate-dist-assets');
 const { validateMainFile } = require('./validate-electron-main-bundle');
@@ -201,10 +202,11 @@ module.exports = async function beforePack(context) {
   const projectRoot = path.join(__dirname, '..', '..', '..');
   const nodePtyLicense = path.join(projectRoot, 'node_modules', 'node-pty', 'LICENSE');
   const packageNodeModules = path.join(__dirname, '..', 'node_modules');
+  const targetArch = normalizeElectronBuilderArch(context.arch) || process.arch;
   pruneNonTargetProviderVariants({
     packageNodeModules,
     targetPlatform: context.electronPlatformName,
-    targetArch: process.arch,
+    targetArch,
   });
 
   if (fs.existsSync(nodePtyLicense)) {
@@ -323,7 +325,11 @@ module.exports = async function beforePack(context) {
   } else {
     warn('  ⚠️  cloudflared not found in root node_modules');
   }
-  ensureBundledCloudflaredBinary({ cloudflaredTarget });
+  await ensureBundledCloudflaredBinary({
+    cloudflaredTarget,
+    targetPlatform: context.electronPlatformName,
+    targetArch,
+  });
   endTimer('copy cloudflared');
 
   // Ensure critical runtime packages are present in local node_modules.
@@ -661,6 +667,20 @@ function pruneNonTargetProviderVariants({ packageNodeModules, targetPlatform, ta
   }
 }
 
+function normalizeElectronBuilderArch(rawArch) {
+  if (typeof rawArch === 'string') {
+    return rawArch;
+  }
+  const archByCode = {
+    0: 'ia32',
+    1: 'x64',
+    2: 'armv7l',
+    3: 'arm64',
+    4: 'universal',
+  };
+  return archByCode[rawArch] || '';
+}
+
 function readPackageIdentity(packageDir) {
   try {
     const packageJsonPath = path.join(packageDir, 'package.json');
@@ -677,17 +697,92 @@ function readPackageIdentity(packageDir) {
   }
 }
 
-function ensureBundledCloudflaredBinary({ cloudflaredTarget }) {
+function resolveCloudflaredReleaseAsset({ targetPlatform, targetArch }) {
+  if (targetPlatform === 'linux') {
+    const linuxAssets = {
+      arm64: 'cloudflared-linux-arm64',
+      armv7l: 'cloudflared-linux-arm',
+      arm: 'cloudflared-linux-arm',
+      x64: 'cloudflared-linux-amd64',
+      ia32: 'cloudflared-linux-386',
+    };
+    return linuxAssets[targetArch] || '';
+  }
+  return '';
+}
+
+function downloadFile(url, destination) {
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      url,
+      {
+        headers: {
+          'user-agent': 'aglit-desktop-packager',
+        },
+      },
+      response => {
+        const redirectCodes = new Set([301, 302, 303, 307, 308]);
+        if (redirectCodes.has(response.statusCode) && response.headers.location) {
+          response.resume();
+          downloadFile(response.headers.location, destination).then(resolve, reject);
+          return;
+        }
+
+        if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
+          response.resume();
+          reject(new Error(`HTTP ${response.statusCode || 'unknown'} from ${url}`));
+          return;
+        }
+
+        const file = fs.createWriteStream(destination);
+        file.on('finish', () => file.close(resolve));
+        file.on('error', error => {
+          fs.unlink(destination, () => reject(error));
+        });
+        response.pipe(file);
+      }
+    );
+    request.on('error', reject);
+  });
+}
+
+function downloadCloudflaredBinary({ binaryPath, targetPlatform, targetArch, version }) {
+  const releaseAsset = resolveCloudflaredReleaseAsset({ targetPlatform, targetArch });
+  if (!releaseAsset) {
+    throw new Error(`Unsupported cloudflared target for packaging: ${targetPlatform}/${targetArch}`);
+  }
+
+  const releaseBase =
+    version === 'latest'
+      ? 'https://github.com/cloudflare/cloudflared/releases/latest/download/'
+      : `https://github.com/cloudflare/cloudflared/releases/download/${version}/`;
+  const url = `${releaseBase}${releaseAsset}`;
+  log(`  📥 Installing cloudflared binary for ${targetPlatform}/${targetArch} (${version})...`);
+  return downloadFile(url, binaryPath).then(() => {
+    if (targetPlatform !== 'win32') {
+      fs.chmodSync(binaryPath, 0o755);
+    }
+  });
+}
+
+function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch }) {
   if (!fs.existsSync(cloudflaredTarget)) {
     warn('  ⚠️  Skipping cloudflared binary install: package directory missing');
     return;
   }
 
-  const binaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const binaryName = targetPlatform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredTarget, 'bin', binaryName);
-  if (fs.existsSync(binaryPath)) {
+  const targetMatchesHost = targetPlatform === process.platform && targetArch === process.arch;
+  const shouldForceTargetBinary = targetPlatform === 'linux' && !targetMatchesHost;
+  if (fs.existsSync(binaryPath) && !shouldForceTargetBinary) {
     log(`  ✅ cloudflared binary already exists: ${binaryName}`);
     return;
+  }
+  if (fs.existsSync(binaryPath) && shouldForceTargetBinary) {
+    fs.rmSync(binaryPath, { force: true });
   }
 
   const installerCliPath = path.join(cloudflaredTarget, 'lib', 'cloudflared.js');
@@ -698,6 +793,17 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget }) {
   }
 
   const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
+  if (shouldForceTargetBinary) {
+    return downloadCloudflaredBinary({
+      binaryPath,
+      targetPlatform,
+      targetArch,
+      version: requestedVersion,
+    }).then(() => {
+      log(`  ✅ Installed cloudflared binary: ${binaryPath}`);
+    });
+  }
+
   log(`  📥 Installing cloudflared binary (${requestedVersion})...`);
   const result = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
     cwd: cloudflaredTarget,

@@ -64,8 +64,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return `
 (function () {
-  const embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
-  const apply = () => {
+  var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
+  var apply = function () {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
@@ -113,14 +113,14 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     // Mobile signing bridge: allow WebView to request signatures from native keys.
     try {
         if (!window.__AGLIT_MOBILE_SIGN_REQUEST__) {
-          const pending = {};
-          let counter = 0;
+          var pending = {};
+          var counter = 0;
           window.__AGLIT_MOBILE_SIGN_REQUEST__ = function (payload) {
-            return new Promise((resolve, reject) => {
-              const id = String(++counter);
+            return new Promise(function(resolve, reject) {
+              var id = String(++counter);
             pending[id] = { resolve, reject };
             try {
-              const bridge = window.ReactNativeWebView;
+              var bridge = window.ReactNativeWebView;
               if (!bridge || typeof bridge.postMessage !== 'function') {
                 reject(new Error('ReactNativeWebView bridge missing'));
                 return;
@@ -143,12 +143,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             if (typeof globalThis !== 'undefined') {
               globalThis.__AGLIT_MOBILE_SIGN_REQUEST__ = window.__AGLIT_MOBILE_SIGN_REQUEST__;
             }
-          } catch {
+          } catch (globalAssignError) {
             // ignore
           }
           window.__AGLIT_HANDLE_SIGN_RESPONSE__ = function (response) {
             try {
-              const entry = pending[response && response.id ? response.id : ''];
+              var entry = pending[response && response.id ? response.id : ''];
               if (!entry) {
               return;
             }
@@ -232,16 +232,15 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var isAndroid = ${JSON.stringify(Platform.OS === 'android')};
       var signingKeys = ${JSON.stringify(normalizedSigningKeysToRestore)};
       if (signingKeys && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
-        const signingAlgorithm =
+        var signingAlgorithm =
           signingKeys.algorithm ||
           (String(signingKeys.publicKeyBase64).indexOf('MIIBIjANBgkq') === 0
             ? 'RSA-SHA256'
             : 'Ed25519');
         if (!isAndroid) {
-          window.__AGLIT_RESTORED_SIGNING_KEYS__ = {
-            ...signingKeys,
-            algorithm: signingAlgorithm,
-          };
+          window.__AGLIT_RESTORED_SIGNING_KEYS__ = Object.assign({}, signingKeys, {
+            algorithm: signingAlgorithm
+          });
         } else {
           // On Android, only pass the public key/algorithm to avoid WebView import issues.
           window.__AGLIT_RESTORED_SIGNING_KEYS__ = {
@@ -465,25 +464,27 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     try {
-      let viewport = document.querySelector('meta[name=\"viewport\"]');
+      var viewport = document.querySelector('meta[name=\"viewport\"]');
       if (!viewport) {
-        const parent = document.head || document.documentElement || document.body;
+        var parent = document.head || document.documentElement || document.body;
         if (parent) {
           viewport = document.createElement('meta');
           viewport.setAttribute('name', 'viewport');
           parent.appendChild(viewport);
         }
       }
-      viewport?.setAttribute(
-        'content',
-        ${JSON.stringify(
-          isRemoteControlSurface
-            ? 'width=device-width, initial-scale=1, viewport-fit=cover'
-            : 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
-        )}
-      );
+      if (viewport) {
+        viewport.setAttribute(
+          'content',
+          ${JSON.stringify(
+            isRemoteControlSurface
+              ? 'width=device-width, initial-scale=1, viewport-fit=cover'
+              : 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+          )}
+        );
+      }
       if (!${JSON.stringify(isRemoteControlSurface)}) {
-        const prevent = event => {
+        var prevent = function(event) {
           if (event && typeof event.preventDefault === 'function') {
             event.preventDefault();
           }
@@ -493,7 +494,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         document.addEventListener('gestureend', prevent, { passive: false });
         document.addEventListener(
           'wheel',
-          event => {
+          function(event) {
             if (event && event.ctrlKey) {
               event.preventDefault();
             }
@@ -532,6 +533,20 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
             return;
           }
+          var videoState = [];
+          try {
+            videoState = Array.prototype.slice.call(document.querySelectorAll('video')).map(function(video) {
+              return {
+                readyState: video.readyState,
+                paused: video.paused,
+                currentTime: video.currentTime,
+                videoWidth: video.videoWidth,
+                videoHeight: video.videoHeight,
+                hasSrcObject: Boolean(video.srcObject),
+                src: video.currentSrc || video.src || ''
+              };
+            });
+          } catch (videoStateError) {}
           var bodyText =
             document && document.body && typeof document.body.innerText === 'string'
               ? document.body.innerText.trim().slice(0, 500)
@@ -543,12 +558,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
               mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
+              remoteAuthDebug: window.__AGLIT_REMOTE_AUTH_DEBUG__ || null,
               remoteTerminalDebug: window.__AGLIT_REMOTE_TERMINAL_DEBUG__ || null,
               remoteComputerDebug: window.__AGLIT_REMOTE_COMPUTER_DEBUG__ || null,
               remoteDesktopWebRtcDebug:
                 window.__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ ||
                 window.__aglitRemoteDesktopWebRtcDebugState ||
                 null,
+              videoState: videoState,
+              visibilityState:
+                document && typeof document.visibilityState === 'string'
+                  ? document.visibilityState
+                  : null,
+              isSecureContext: Boolean(window.isSecureContext),
             })
           );
         } catch (postStateError) {
@@ -558,6 +580,16 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       setTimeout(postDocumentState, 250);
       setTimeout(postDocumentState, 1000);
       setTimeout(postDocumentState, 3000);
+      if (${JSON.stringify(surfaceMode === 'remote-surface' || surfaceMode === 'remote-control')}) {
+        var remoteSurfaceDebugPostCount = 0;
+        var remoteSurfaceDebugPostInterval = setInterval(function() {
+          remoteSurfaceDebugPostCount += 1;
+          postDocumentState();
+          if (remoteSurfaceDebugPostCount >= 20) {
+            clearInterval(remoteSurfaceDebugPostInterval);
+          }
+        }, 2000);
+      }
     } catch (error) {
       console.warn('aglit-mobile-bridge-document-state-setup-error', error);
     }
@@ -580,7 +612,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           ) {
             window.__aglitLastViewport = { w: w, h: h };
           }
-        } catch {}
+        } catch (setViewportSizeError) {}
       };
 
       var ensureViewportStyle = function () {
@@ -608,8 +640,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             '}' +
             '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}';
-          (document.head || document.documentElement)?.appendChild(style);
-        } catch {}
+          var styleParent = document.head || document.documentElement;
+          if (styleParent) {
+            styleParent.appendChild(style);
+          }
+        } catch (ensureViewportStyleError) {}
       };
 
       ensureViewportStyle();

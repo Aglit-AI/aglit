@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import crypto from 'node:crypto';
 import type { SubdomainRegistration } from '@aglit-ai/types';
 import app from '../subdomain-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
@@ -7,6 +8,13 @@ const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
   ENVIRONMENT: 'test',
   CLOUDFLARE_ACCOUNT_ID: 'account',
+  CLOUDFLARE_ZONE_ID: 'zone',
+  CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN: 'management-token',
+  DOMAIN_NAME: 'aglit.ai',
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 describe('Subdomain management worker', () => {
@@ -64,5 +72,108 @@ describe('Subdomain management worker', () => {
     expect(response.status).toBe(400);
     const payload = (await response.json()) as { error?: string };
     expect(payload.error).toBeDefined();
+  });
+
+  it('returns a scoped connector token for a signed device tunnel request', async () => {
+    const env = createEnv();
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const deviceId = 'dev123';
+    const timestamp = Date.now();
+    const signature = crypto
+      .sign(
+        'RSA-SHA256',
+        Buffer.from(publicKey.replace(/\r\n/g, '\n').trim() + timestamp.toString(), 'utf8'),
+        {
+          key: privateKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        }
+      )
+      .toString('hex');
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: [] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ success: true, result: { id: 'tunnel-id', name: 'dev123-api' } }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: { id: 'config-id' } }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: [] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              id: 'record-id',
+              name: 'dev123-api.aglit.ai',
+              content: 'tunnel-id.cfargotunnel.com',
+              proxied: true,
+            },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: 'connector-token' }), { status: 200 })
+      );
+
+    const response = await app.request(
+      '/register-device',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          publicKey,
+          fingerprint: 'fingerprint',
+          allowedAgents: [],
+          signature,
+          timestamp,
+          deviceTunnel: {
+            deviceId,
+            localPort: 49118,
+          },
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success: boolean;
+      hostname: string;
+      tunnelName: string;
+      connectorToken?: string;
+    };
+    expect(payload).toMatchObject({
+      success: true,
+      hostname: 'dev123-api.aglit.ai',
+      tunnelName: 'dev123-api',
+      connectorToken: 'connector-token',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.cloudflare.com/client/v4/accounts/account/cfd_tunnel/tunnel-id/configurations',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining('"service":"http://localhost:49118"'),
+      })
+    );
+    const binding = await env.SUBDOMAIN_REGISTRY.get('device-tunnel-binding:dev123', 'json');
+    expect(binding).toMatchObject({
+      deviceId: 'dev123',
+      publicKeyFingerprint: 'fingerprint',
+    });
   });
 });

@@ -25,6 +25,7 @@ export type AnywhereAccessRuntimeState = {
   allowAnyDeviceForTwoFactorRef: MutableRefObject<boolean>;
   twoFactorFlowRef: MutableRefObject<TwoFactorFlow>;
   autoTwoFactorRequestedRef: MutableRefObject<boolean>;
+  pendingSilentTwoFactorRequestRef: MutableRefObject<boolean>;
   forceNewChallengeRef: MutableRefObject<boolean>;
   authRepairInProgressRef: MutableRefObject<boolean>;
   hadValidSessionRef: MutableRefObject<boolean>;
@@ -55,6 +56,7 @@ export function useAnywhereAccessRuntimeState(): AnywhereAccessRuntimeState {
   const allowAnyDeviceForTwoFactorRef = useRef(false);
   const twoFactorFlowRef = useRef<TwoFactorFlow>('connect');
   const autoTwoFactorRequestedRef = useRef(false);
+  const pendingSilentTwoFactorRequestRef = useRef(false);
   const forceNewChallengeRef = useRef(false);
   const authRepairInProgressRef = useRef(false);
   const hadValidSessionRef = useRef(false);
@@ -81,6 +83,7 @@ export function useAnywhereAccessRuntimeState(): AnywhereAccessRuntimeState {
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
     autoTwoFactorRequestedRef,
+    pendingSilentTwoFactorRequestRef,
     forceNewChallengeRef,
     authRepairInProgressRef,
     hadValidSessionRef,

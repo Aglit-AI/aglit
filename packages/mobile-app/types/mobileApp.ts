@@ -1,8 +1,6 @@
 import type { components } from '@aglit-ai/types';
 import type { ChatModeParam, HomePersonalization, SessionConversation } from '@aglit-ai/types';
 
-import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
-
 export type HomeScopeKind = 'all' | 'team' | 'organization' | 'company';
 
 export type HomeScopeOption = {
@@ -36,12 +34,6 @@ export type AuthPayload = {
 export type AgentSummary = components['schemas']['RemoteAgentSummary'] & {};
 
 export type TaskSummary = components['schemas']['Task'];
-
-export type MobileHomeWidgetsResponse = {
-  success?: boolean;
-  widgets?: MobileHomeWidgetItem[];
-  generatedAt?: string;
-};
 
 export type MobileChatLandingFeedTaskItem = {
   id: string;

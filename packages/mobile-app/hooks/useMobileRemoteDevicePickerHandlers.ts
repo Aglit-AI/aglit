@@ -4,25 +4,17 @@ import { useCallback, useEffect } from 'react';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
 
-const DEVICE_SELECTION_REFRESH_TIMEOUT_MS = 20000;
+const DEVICE_SELECTION_REUSE_TIMEOUT_MS = 4000;
 
 export function useMobileRemoteDevicePickerHandlers(props: any) {
   const {
     logAppEvent,
     suppressAutoTwoFactorDialogRef,
     tryReuseServerSessionForDevice,
-    setAgentsError,
-    setChatsError,
     openTwoFactorDialogForDevice,
     pinnedRemoteDeviceIdRef,
     applyRemoteSessionForDevice,
     deleteRemoteDevice,
-    loadAgents,
-    loadChats,
-    loadTasks,
-    loadHomeReferences,
-    loadHomeWidgets,
-    chatFetchLimit,
     styles,
     devices,
     remoteDevicesLoading,
@@ -67,56 +59,26 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
         });
         return false;
       }
-      const reloadHomeForDevice = async () => {
-        setAgentsError(null);
-        setChatsError(null);
-        const refreshSteps = [
-          ['agents', () => loadAgents?.()],
-          ['chats', () => loadChats?.(chatFetchLimit, { reset: true })],
-          ['tasks', () => loadTasks?.()],
-          ['references', () => loadHomeReferences?.()],
-          ['widgets', () => loadHomeWidgets?.()],
-        ] as const;
-        const runRefreshStep = async (
-          name: string,
-          refresh: () => Promise<unknown> | undefined
-        ) => {
-          let timeoutId: ReturnType<typeof setTimeout> | null = null;
-          try {
-            await Promise.race([
-              Promise.resolve(refresh()),
-              new Promise<never>((_, reject) => {
-                timeoutId = setTimeout(
-                  () => reject(new Error(`${name} refresh timed out`)),
-                  DEVICE_SELECTION_REFRESH_TIMEOUT_MS
-                );
-              }),
-            ]);
-          } finally {
-            if (timeoutId) {
-              clearTimeout(timeoutId);
-            }
-          }
-        };
-        const results = await Promise.allSettled(
-          refreshSteps.map(([name, refresh]) => runRefreshStep(name, refresh))
-        );
-        results.forEach((result, index) => {
-          if (result.status === 'rejected') {
-            console.warn('[remoteDevicePicker] device refresh step failed', {
-              step: refreshSteps[index]?.[0],
-              message:
-                result.reason instanceof Error ? result.reason.message : String(result.reason),
-            });
-          }
-        });
-      };
+      const tryReuseWithTimeout = async () =>
+        Promise.race([
+          tryReuseServerSessionForDevice(device.deviceId),
+          new Promise(resolve => {
+            setTimeout(
+              () =>
+                resolve({
+                  ok: false,
+                  requiresTwoFactor: false,
+                  reason: 'reuse_timeout',
+                }),
+              DEVICE_SELECTION_REUSE_TIMEOUT_MS
+            );
+          }),
+        ]) as ReturnType<typeof tryReuseServerSessionForDevice>;
       if (devicePickerMode === 'add' || !isLinked) {
         suppressAutoTwoFactorDialogRef.current = true;
         try {
-          const reuseResult = await tryReuseServerSessionForDevice(device.deviceId);
+          const reuseResult = await tryReuseWithTimeout();
           if (reuseResult.ok) {
-            await reloadHomeForDevice();
             return true;
           }
           suppressAutoTwoFactorDialogRef.current = false;
@@ -133,9 +95,16 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       suppressAutoTwoFactorDialogRef.current = true;
       try {
         pinnedRemoteDeviceIdRef.current = device.deviceId;
-        const reuseResult = await tryReuseServerSessionForDevice(device.deviceId);
+        applyRemoteSessionForDevice(device.deviceId, { reloadWebView: false });
+        const reuseResult = await tryReuseWithTimeout();
         if (reuseResult.ok) {
-          await reloadHomeForDevice();
+          return true;
+        }
+        if (reuseResult.reason === 'reuse_timeout' || reuseResult.requiresTwoFactor === false) {
+          console.info('[remoteDevicePicker] continuing with local session after reuse miss', {
+            deviceId: device.deviceId,
+            reason: reuseResult.reason,
+          });
           return true;
         }
         suppressAutoTwoFactorDialogRef.current = false;
@@ -150,18 +119,11 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       }
     },
     [
-      chatFetchLimit,
       devicePickerMode,
-      loadAgents,
-      loadChats,
-      loadHomeReferences,
-      loadHomeWidgets,
-      loadTasks,
       logAppEvent,
       openTwoFactorDialogForDevice,
       pinnedRemoteDeviceIdRef,
-      setAgentsError,
-      setChatsError,
+      applyRemoteSessionForDevice,
       setShowChatLandingAglitPicker,
       setShowDevicePicker,
       setUnavailableDeviceDialog,

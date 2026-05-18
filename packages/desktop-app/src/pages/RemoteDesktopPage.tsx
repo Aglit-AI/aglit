@@ -264,6 +264,48 @@ export function RemoteDesktopPage() {
   ]);
 
   useEffect(() => {
+    if (!isMobileEmbed || typeof window === 'undefined') {
+      return;
+    }
+    if (!mobileBridgeReady) {
+      return;
+    }
+    const authBlocked =
+      effectiveRequiresTwoFactor ||
+      effectiveRequiresEmail ||
+      (!effectiveAuthReady && effectiveAuthStatus === 'error');
+    if (!authBlocked) {
+      return;
+    }
+
+    setStarting(false);
+    const reason = effectiveRequiresTwoFactor
+      ? 'challenge_required'
+      : effectiveRequiresEmail
+        ? 'missing_session'
+        : 'invalid_session';
+    window.dispatchEvent(
+      new CustomEvent('remoteSessionAuthRequired', {
+        detail: {
+          reason,
+          source: 'remote-desktop-auth-gate',
+          requiresTwoFactor: effectiveRequiresTwoFactor,
+          requiresEmail: effectiveRequiresEmail,
+          message: effectiveAuthError ?? null,
+        },
+      })
+    );
+  }, [
+    effectiveAuthError,
+    effectiveAuthReady,
+    effectiveAuthStatus,
+    effectiveRequiresEmail,
+    effectiveRequiresTwoFactor,
+    isMobileEmbed,
+    mobileBridgeReady,
+  ]);
+
+  useEffect(() => {
     const remoteApiBasePath = REMOTE_API_PREFIX;
     applyRemoteRuntimeWindowState({
       apiBasePath: remoteApiBasePath,
@@ -378,8 +420,8 @@ export function RemoteDesktopPage() {
   const activeStreamHasFrames = activeStreamFrameCount > 0;
   const desktopStreamViewportLargeEnough =
     !isMobileEmbed ||
-    (viewportSize.width >= MIN_DESKTOP_STREAM_VIEWPORT_WIDTH &&
-      viewportSize.height >= MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT);
+    (Math.max(viewportSize.width, viewportSize.height) >= MIN_DESKTOP_STREAM_VIEWPORT_WIDTH &&
+      Math.min(viewportSize.width, viewportSize.height) >= MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -958,6 +1000,38 @@ export function RemoteDesktopPage() {
           title="Preparing secure remote session..."
           message="Restoring mobile signing keys before the desktop stream starts."
           busy
+          showBack={isMobileEmbed}
+        />
+      );
+    }
+
+    if (
+      isMobileEmbed &&
+      (effectiveRequiresTwoFactor ||
+        effectiveRequiresEmail ||
+        (!effectiveAuthReady && effectiveAuthStatus === 'error'))
+    ) {
+      const statusMessage =
+        effectiveAuthStatus === 'error'
+          ? effectiveAuthError || 'Unable to verify remote access.'
+          : 'Restoring mobile signing keys before the desktop stream starts.';
+      return (
+        <RemoteSurfaceStatusScreen
+          title={
+            effectiveAuthStatus === 'error'
+              ? 'Remote access unavailable'
+              : 'Verifying secure remote session...'
+          }
+          message={statusMessage}
+          busy={effectiveAuthStatus !== 'error'}
+          actionLabel={effectiveAuthStatus === 'error' ? 'Retry' : undefined}
+          onAction={
+            effectiveAuthStatus === 'error'
+              ? () => {
+                  void refreshAuthGate({ silent: true });
+                }
+              : undefined
+          }
           showBack={isMobileEmbed}
         />
       );

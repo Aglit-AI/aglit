@@ -27,7 +27,6 @@ import {
   Container as ContainerIcon,
   Earth,
   Home,
-  LayoutGrid,
   LogOut,
   Monitor,
   Plus,
@@ -999,14 +998,6 @@ export const Sidebar = memo(function Sidebar({
       Icon: Wrench,
       active: isToolsSectionActive,
       title: toolsAndSkillsLabel,
-    },
-    {
-      key: 'widgets',
-      view: 'widgets',
-      label: t('home.widgets.title'),
-      Icon: LayoutGrid,
-      active: isActiveView('widgets'),
-      title: t('home.widgets.subtitle'),
     },
   ];
   const visiblePrimaryPillItems = primaryPillItems.filter(item => {

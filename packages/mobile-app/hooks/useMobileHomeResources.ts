@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo } from 'react';
 import {
   buildWorkspaceReferenceIconPath,
   createRuntimeApiClient,
-  RuntimeApiEndpoint,
 } from '@aglit-ai/types';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
-import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
@@ -22,15 +21,6 @@ type WorkspaceResourcesResponse = {
   resources?: {
     tasks?: Array<{ id?: string }>;
   };
-};
-
-const isExpectedHomeWidgetBootstrapError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return (
-    message.includes('We couldn’t reach the remote tunnel for this agent') ||
-    message.includes("We couldn't reach the remote tunnel for this agent") ||
-    message.includes('may still be starting up')
-  );
 };
 
 const toTrimmedString = (value: unknown): string | undefined => {
@@ -256,11 +246,8 @@ export function useMobileHomeResources(props: any) {
     setTasks,
     setTasksLoading,
     setAvailableHomeReferences,
-    setHomeWidgets,
-    setHomeWidgetsLoading,
     setAgentsError,
     setChatsError,
-    homeWidgetsRefreshInFlightRef,
     loadAgents,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
@@ -752,128 +739,9 @@ export function useMobileHomeResources(props: any) {
     setChatLandingAglitRefreshing,
   ]);
 
-  const loadHomeWidgets = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
-        setHomeWidgets([]);
-        setHomeWidgetsLoading(false);
-        return;
-      }
-      if (showAnywhereAccessDialog) {
-        return;
-      }
-      const silent = options?.silent === true;
-      if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-        if (!silent) {
-          setHomeWidgetsLoading(false);
-        }
-        return;
-      }
-      if (homeWidgetsRefreshInFlightRef.current) {
-        return;
-      }
-
-      homeWidgetsRefreshInFlightRef.current = true;
-
-      if (!silent) {
-        setHomeWidgetsLoading(true);
-      }
-      try {
-        const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
-        const widgetsUrl = remoteRuntimeClient.url(
-          RuntimeApiEndpoint.LIST_WORKSPACE_HOME_WIDGETS,
-          {},
-          {
-            query: {
-              agentId: resolvedAgent.baseAgentId,
-              ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
-            },
-          }
-        );
-        const response = await remoteRequester.request(widgetsUrl, {
-          method: 'GET',
-          extraHeaders: {
-            'Cache-Control': 'no-cache',
-          },
-        });
-
-        if (!response.ok) {
-          const errorPayload = (await parseRemoteJsonResponse(response.clone()).catch(
-            () => null
-          )) as Record<string, unknown> | null;
-          const error = new Error(
-            (typeof errorPayload?.message === 'string' ? errorPayload.message : null) ||
-              (typeof errorPayload?.error === 'string' ? errorPayload.error : null) ||
-              `Widget request failed (${response.status})`
-          ) as Error & { status?: number; body?: unknown };
-          error.status = response.status;
-          error.body = errorPayload;
-          throw error;
-        }
-
-        const data = await parseRemoteJsonResponse(response);
-        const nextWidgets = Array.isArray(data?.widgets) ? data.widgets : [];
-        clearDesktopUnreachableIfHealthy();
-        if (__DEV__) {
-          const primitiveCounts = nextWidgets.reduce((acc: Record<string, number>, widget: any) => {
-            const primitive = typeof widget?.primitive === 'string' ? widget.primitive : 'unknown';
-            acc[primitive] = (acc[primitive] ?? 0) + 1;
-            return acc;
-          }, {});
-          console.log('[home-widgets] Loaded widgets', {
-            count: nextWidgets.length,
-            primitiveCounts,
-          });
-        }
-        setHomeWidgets(nextWidgets);
-      } catch (error) {
-        if (__DEV__ && !isExpectedHomeWidgetBootstrapError(error)) {
-          console.warn('Failed to load home widgets', error);
-        }
-        const reason = getRemoteSessionErrorReason(error);
-        const needsKeyReset =
-          (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
-          isEncryptionKeyMismatchError(error);
-        if (needsKeyReset) {
-          const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
-          if (!repaired) {
-            resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
-          }
-        }
-      } finally {
-        if (!silent) {
-          setHomeWidgetsLoading(false);
-        }
-        homeWidgetsRefreshInFlightRef.current = false;
-      }
-    },
-    [
-      activeRemoteDeviceIdRef,
-      parseRemoteJsonResponse,
-      clearDesktopUnreachableIfHealthy,
-      getRemoteSessionErrorReason,
-      hasSession,
-      effectiveRemoteAuthBootstrapReady,
-      effectiveHasActiveRemoteSessionContext,
-      homeWidgetsRefreshInFlightRef,
-      isEncryptionKeyMismatchError,
-      remoteRequester,
-      remoteRuntimeClient,
-      remoteCredentialResetReasons,
-      repairRemoteSessionAuth,
-      resetRemoteAccessCredentials,
-      resolveAgentTarget,
-      rootAgentId,
-      setHomeWidgets,
-      setHomeWidgetsLoading,
-      showAnywhereAccessDialog,
-    ]
-  );
-
   return {
     loadTasks,
     loadHomeReferences,
     refreshChatLandingAglits,
-    loadHomeWidgets,
   };
 }

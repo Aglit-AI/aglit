@@ -1972,12 +1972,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
         if (trimmedQuery.length > 0) {
           if (typeof maybeAgentService.resolvePendingApprovalFromUserMessage === 'function') {
-            const resolution = await maybeAgentService.resolvePendingApprovalFromUserMessage({
-              sessionId,
-              message: trimmedQuery,
-              unknownIntentBehavior: 'ignore',
-            });
-            if (resolution.handled) {
+            let resolution:
+              | Awaited<ReturnType<NonNullable<typeof maybeAgentService.resolvePendingApprovalFromUserMessage>>>
+              | null = null;
+            try {
+              resolution = await maybeAgentService.resolvePendingApprovalFromUserMessage({
+                sessionId,
+                message: trimmedQuery,
+                unknownIntentBehavior: 'ignore',
+              });
+            } catch (approvalResolutionError) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Text approval preflight failed; continuing normal chat stream:',
+                approvalResolutionError
+              );
+            }
+            if (resolution?.handled) {
               // Ensure rejection text is always available to the model on the next tool/result turn.
               // Some approval-resolution paths can stop the current stream before the queued
               // rejection reason is consumed, so we defensively re-queue it here when needed.

@@ -197,7 +197,9 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
             agentId: resolvedAgent.baseAgentId,
           },
         };
-        const query: Record<string, string> = {};
+        const query: Record<string, string> = {
+          agentId: resolvedAgent.baseAgentId,
+        };
         if (resolvedAgent.deviceId) {
           query.deviceId = resolvedAgent.deviceId;
         }

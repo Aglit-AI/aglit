@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { Platform } from 'react-native';
 
 import type { ActiveChatTarget } from '../types/mobileApp';
+import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
 type UseMobileWebViewRecoveryProps = {
@@ -56,11 +57,7 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
       } catch (e) {}
       true;
     `;
-    try {
-      chatWebViewRef.current &&
-        chatWebViewRef.current.injectJavaScript &&
-        chatWebViewRef.current.injectJavaScript(js);
-    } catch {}
+    injectSafeMobileJavaScript(chatWebViewRef.current, 'orientation-reflow', js);
   }, [activeChat?.agentId, activeChat?.sessionId, chatWebViewRef, windowWidth, windowHeight]);
 
   useEffect(() => {

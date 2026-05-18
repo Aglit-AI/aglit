@@ -12,6 +12,7 @@ import {
   type RemoteSessionRecord,
 } from '../remote-access/deviceSessionSelection';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 const LIST_REMOTE_DEVICES_ROUTE = '/users/me/devices' satisfies PublicApiRoutePath;
 
@@ -58,6 +59,33 @@ const normalizeDeviceSpecs = (value: unknown): RemoteDesktopDevice['specs'] => {
   return Object.keys(specs).length > 0 ? specs : undefined;
 };
 
+const normalizeAgentEmailBoxes = (value: unknown): RemoteDesktopDevice['agentEmailBoxes'] => {
+  const boxes = Array.isArray(value)
+    ? value
+        .map(entry => {
+          if (!entry || typeof entry !== 'object') {
+            return null;
+          }
+          const record = entry as Record<string, unknown>;
+          const agentId = normalizeString(record.agentId);
+          const actualEmail = normalizeString(record.actualEmail);
+          const emailAlias = normalizeString(record.emailAlias);
+          if (!agentId && !actualEmail && !emailAlias) {
+            return null;
+          }
+          return {
+            ...(agentId ? { agentId } : {}),
+            ...(actualEmail ? { actualEmail } : {}),
+            ...(emailAlias ? { emailAlias } : {}),
+          };
+        })
+        .filter((entry): entry is NonNullable<RemoteDesktopDevice['agentEmailBoxes']>[number] =>
+          Boolean(entry)
+        )
+    : [];
+  return boxes.length > 0 ? boxes : undefined;
+};
+
 const normalizeRemoteDesktopDevice = (
   device: PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined
 ): RemoteDesktopDevice | null => {
@@ -74,6 +102,9 @@ const normalizeRemoteDesktopDevice = (
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    agentEmailBoxes: normalizeAgentEmailBoxes(
+      (device as { agentEmailBoxes?: unknown } | null | undefined)?.agentEmailBoxes
+    ),
     platform,
     enabled: device?.enabled !== false,
     isHealthy:
@@ -125,7 +156,6 @@ export function useMobileRemoteDevices(props: any) {
     buildAuthHeaders,
     refreshAccessTokenSafely,
     activeRemoteDeviceIdRef,
-    pinnedRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     remoteSessionTokenRef,
     remoteSessionIdRef,
@@ -190,42 +220,43 @@ export function useMobileRemoteDevices(props: any) {
         persistRemoteSessionMap(prunedSessionMap);
       }
 
-      const existingActive = activeRemoteDeviceIdRef.current;
-      const pinnedDeviceId = pinnedRemoteDeviceIdRef.current;
-      if (pinnedDeviceId && !availableDeviceIds.has(pinnedDeviceId)) {
-        pinnedRemoteDeviceIdRef.current = null;
+      const selectedDeviceId =
+        useMobileRemoteSelectionStore.getState().selectedDeviceId?.trim() || null;
+      if (selectedDeviceId && !availableDeviceIds.has(selectedDeviceId)) {
+        useMobileRemoteSelectionStore.getState().setSelectedDeviceId(null);
       }
-      const effectivePinnedDeviceId = pinnedRemoteDeviceIdRef.current;
+      const effectiveSelectedDeviceId =
+        useMobileRemoteSelectionStore.getState().selectedDeviceId?.trim() || null;
+      const existingActive = activeRemoteDeviceIdRef.current;
       const hasExistingActive = existingActive
         ? devices.some(device => device.deviceId === existingActive)
         : false;
-      const hasPinnedDevice = effectivePinnedDeviceId
-        ? devices.some(device => device.deviceId === effectivePinnedDeviceId)
+      const hasSelectedDevice = effectiveSelectedDeviceId
+        ? devices.some(device => device.deviceId === effectiveSelectedDeviceId)
         : false;
-      const existingActiveHasSession = hasStoredRemoteSessionForDevice(
-        prunedSessionMap,
-        existingActive
-      );
       const preferredDeviceId = pickPreferredRemoteDesktopDeviceId(
         devices,
         prunedSessionMap,
-        effectivePinnedDeviceId ?? null
-      );
-      const preferredDeviceHasSession = hasStoredRemoteSessionForDevice(
-        prunedSessionMap,
-        preferredDeviceId
+        effectiveSelectedDeviceId ?? null
       );
       const firstAvailableDeviceId = devices[0]?.deviceId ?? null;
-      const nextActiveDeviceId = hasPinnedDevice
-        ? effectivePinnedDeviceId
-        : (preferredDeviceId ??
-          (hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
-            ? existingActive
-            : (firstAvailableDeviceId ?? null)));
+      const nextActiveDeviceId = hasSelectedDevice
+        ? effectiveSelectedDeviceId
+        : hasExistingActive
+          ? existingActive
+          : (preferredDeviceId ?? firstAvailableDeviceId ?? null);
+      const latestActiveDeviceId = activeRemoteDeviceIdRef.current;
+      const latestActiveDeviceIsAvailable = latestActiveDeviceId
+        ? availableDeviceIds.has(latestActiveDeviceId)
+        : false;
+      const resolvedNextActiveDeviceId =
+        latestActiveDeviceIsAvailable && latestActiveDeviceId !== existingActive
+          ? latestActiveDeviceId
+          : nextActiveDeviceId;
 
       const legacySessionForNextActiveDevice =
-        nextActiveDeviceId &&
-        !prunedSessionMap[nextActiveDeviceId] &&
+        resolvedNextActiveDeviceId &&
+        !prunedSessionMap[resolvedNextActiveDeviceId] &&
         remoteSessionTokenRef.current &&
         remoteSessionIdRef.current
           ? {
@@ -234,29 +265,29 @@ export function useMobileRemoteDevices(props: any) {
               ...(encryptionKeysRef.current?.serverPublicKeyBase64
                 ? { serverPublicKey: encryptionKeysRef.current.serverPublicKeyBase64 }
                 : {}),
-            }
+          }
           : null;
 
-      if (nextActiveDeviceId && legacySessionForNextActiveDevice) {
+      if (resolvedNextActiveDeviceId && legacySessionForNextActiveDevice) {
         persistRemoteSessionMap({
           ...prunedSessionMap,
-          [nextActiveDeviceId]: legacySessionForNextActiveDevice,
+          [resolvedNextActiveDeviceId]: legacySessionForNextActiveDevice,
         });
       }
 
-      if (nextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
-        applyRemoteSessionForDevice(nextActiveDeviceId, { reloadWebView: false });
+      if (resolvedNextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
+        applyRemoteSessionForDevice(resolvedNextActiveDeviceId, { reloadWebView: false });
       }
 
       if (
-        nextActiveDeviceId &&
-        !prunedSessionMap[nextActiveDeviceId] &&
+        resolvedNextActiveDeviceId &&
+        !prunedSessionMap[resolvedNextActiveDeviceId] &&
         remoteSessionTokenRef.current &&
         remoteSessionIdRef.current
       ) {
         const nextMap = {
           ...prunedSessionMap,
-          [nextActiveDeviceId]: {
+          [resolvedNextActiveDeviceId]: {
             sessionId: remoteSessionIdRef.current,
             sessionToken: remoteSessionTokenRef.current,
             ...(encryptionKeysRef.current?.serverPublicKeyBase64
@@ -279,7 +310,6 @@ export function useMobileRemoteDevices(props: any) {
     encryptionKeysRef,
     hasSession,
     persistRemoteSessionMap,
-    pinnedRemoteDeviceIdRef,
     publicApiClient,
     refreshAccessTokenSafely,
     remoteAuthBootstrapReady,

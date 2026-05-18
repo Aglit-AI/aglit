@@ -1,15 +1,13 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { container } from 'tsyringe';
 
 import { BrowserService } from '../browser/browser-automation-service';
 import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
+import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
 
-const execFileAsync = promisify(execFile);
 const userActionWriteQueues = new Map<string, Promise<void>>();
 const pendingUserActionBatches = new Map<
   string,
@@ -335,188 +333,6 @@ const persistWebRtcUserActionBestEffort = (
       error,
     });
   }
-};
-
-const getBundledRuntimeNodePath = (): string | null => {
-  if (process.platform !== 'darwin') {
-    return null;
-  }
-  const candidateRoots = new Set<string>();
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath.trim().length > 0) {
-    candidateRoots.add(process.resourcesPath.trim());
-  }
-  if (typeof process.execPath === 'string' && process.execPath.trim().length > 0) {
-    candidateRoots.add(path.resolve(process.execPath.trim(), '..', '..', 'Resources'));
-  }
-  for (const root of candidateRoots) {
-    const candidate = path.join(root, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-};
-
-const runDesktopJxa = async (script: string, timeoutMs: number): Promise<void> => {
-  const scriptPath = path.join(
-    os.tmpdir(),
-    `aglit-webrtc-desktop-${Date.now()}-${Math.random()}.jxa`
-  );
-  try {
-    fs.writeFileSync(scriptPath, script, 'utf8');
-    const bundledRuntimeNodePath = getBundledRuntimeNodePath();
-    if (bundledRuntimeNodePath) {
-      await execFileAsync(
-        bundledRuntimeNodePath,
-        [
-          '-e',
-          [
-            "const { execFileSync } = require('child_process');",
-            "execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', process.argv[1]], { stdio: 'inherit' });",
-          ].join(' '),
-          scriptPath,
-        ],
-        {
-          timeout: timeoutMs,
-        }
-      );
-      return;
-    }
-    await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', scriptPath], {
-      timeout: timeoutMs,
-    });
-  } finally {
-    try {
-      fs.unlinkSync(scriptPath);
-    } catch {
-      // ignore cleanup failures
-    }
-  }
-};
-
-const dispatchDesktopMoveViaJxa = async (x: number, y: number): Promise<void> => {
-  await runDesktopJxa(
-    `
-ObjC.import('CoreGraphics');
-const point = $.CGPointMake(${x}, ${y});
-const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-if (!eventSource) {
-  throw new Error('Unable to create mouse event source');
-}
-$.CGWarpMouseCursorPosition(point);
-$.CGAssociateMouseAndMouseCursorPosition(true);
-const moveEvent = $.CGEventCreateMouseEvent(
-  eventSource,
-  $.kCGEventMouseMoved,
-  point,
-  $.kCGMouseButtonLeft
-);
-if (!moveEvent) {
-  throw new Error('Failed to create mouse move event');
-}
-$.CGEventPost($.kCGHIDEventTap, moveEvent);
-`,
-    3000
-  );
-};
-
-const dispatchDesktopClickViaJxa = async (
-  x: number,
-  y: number,
-  clickType: 'left' | 'right' | 'double'
-): Promise<void> => {
-  const isRight = clickType === 'right';
-  const clickCount = clickType === 'double' ? 2 : 1;
-  await runDesktopJxa(
-    `
-ObjC.import('CoreGraphics');
-ObjC.import('Foundation');
-const point = $.CGPointMake(${x}, ${y});
-const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-if (!eventSource) {
-  throw new Error('Unable to create mouse event source');
-}
-function sleepSeconds(sec) {
-  if (!sec || sec <= 0) return;
-  $.NSThread.sleepForTimeInterval(sec);
-}
-$.CGWarpMouseCursorPosition(point);
-sleepSeconds(0.03);
-const moveEvent = $.CGEventCreateMouseEvent(
-  eventSource,
-  $.kCGEventMouseMoved,
-  point,
-  ${isRight ? '$.kCGMouseButtonRight' : '$.kCGMouseButtonLeft'}
-);
-if (moveEvent) {
-  $.CGEventPost($.kCGHIDEventTap, moveEvent);
-}
-const mouseButton = ${isRight ? '$.kCGMouseButtonRight' : '$.kCGMouseButtonLeft'};
-const downType = ${isRight ? '$.kCGEventRightMouseDown' : '$.kCGEventLeftMouseDown'};
-const upType = ${isRight ? '$.kCGEventRightMouseUp' : '$.kCGEventLeftMouseUp'};
-for (let i = 0; i < ${clickCount}; i++) {
-  const clickState = i + 1;
-  const mouseDown = $.CGEventCreateMouseEvent(eventSource, downType, point, mouseButton);
-  const mouseUp = $.CGEventCreateMouseEvent(eventSource, upType, point, mouseButton);
-  if (!mouseDown || !mouseUp) {
-    throw new Error('Failed to create mouse click event');
-  }
-  $.CGEventSetIntegerValueField(mouseDown, $.kCGMouseEventClickState, clickState);
-  $.CGEventSetIntegerValueField(mouseUp, $.kCGMouseEventClickState, clickState);
-  $.CGEventPost($.kCGHIDEventTap, mouseDown);
-  sleepSeconds(0.03);
-  $.CGEventPost($.kCGHIDEventTap, mouseUp);
-  if (i < ${clickCount} - 1) {
-    sleepSeconds(0.05);
-  }
-}
-`,
-    5000
-  );
-};
-
-const dispatchDesktopDragViaJxa = async (
-  fromX: number,
-  fromY: number,
-  toX: number,
-  toY: number
-): Promise<void> => {
-  await runDesktopJxa(
-    `
-ObjC.import('CoreGraphics');
-ObjC.import('Foundation');
-const startPoint = $.CGPointMake(${fromX}, ${fromY});
-const endPoint = $.CGPointMake(${toX}, ${toY});
-const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-if (!eventSource) {
-  throw new Error('Unable to create mouse event source');
-}
-function sleepSeconds(sec) {
-  if (!sec || sec <= 0) return;
-  $.NSThread.sleepForTimeInterval(sec);
-}
-$.CGWarpMouseCursorPosition(startPoint);
-sleepSeconds(0.03);
-const downEvent = $.CGEventCreateMouseEvent(eventSource, $.kCGEventLeftMouseDown, startPoint, $.kCGMouseButtonLeft);
-if (!downEvent) {
-  throw new Error('Failed to create mouse down event');
-}
-$.CGEventPost($.kCGHIDEventTap, downEvent);
-sleepSeconds(0.03);
-const dragEvent = $.CGEventCreateMouseEvent(eventSource, $.kCGEventLeftMouseDragged, endPoint, $.kCGMouseButtonLeft);
-if (!dragEvent) {
-  throw new Error('Failed to create drag event');
-}
-$.CGEventPost($.kCGHIDEventTap, dragEvent);
-sleepSeconds(0.03);
-const upEvent = $.CGEventCreateMouseEvent(eventSource, $.kCGEventLeftMouseUp, endPoint, $.kCGMouseButtonLeft);
-if (!upEvent) {
-  throw new Error('Failed to create mouse up event');
-}
-$.CGEventPost($.kCGHIDEventTap, upEvent);
-`,
-    5000
-  );
 };
 
 const ensureDesktopWebRtcAutomationReady = async (): Promise<void> => {
@@ -949,7 +765,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       input: { x: message.x, y: message.y },
       resolvedPoint: point,
     });
-    await dispatchDesktopMoveViaJxa(point.x, point.y);
+    await dispatchMacWebRtcInput({ type: 'move', x: point.x, y: point.y });
     return true;
   }
 
@@ -961,7 +777,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
       resolvedPoint: point,
     });
-    await dispatchDesktopClickViaJxa(point.x, point.y, message.clickType ?? 'left');
+    await dispatchMacWebRtcInput({
+      type: 'click',
+      x: point.x,
+      y: point.y,
+      clickType: message.clickType ?? 'left',
+    });
     return true;
   }
 
@@ -988,7 +809,36 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       resolvedStartPoint: startPoint,
       resolvedEndPoint: endPoint,
     });
-    await dispatchDesktopDragViaJxa(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
+    await dispatchMacWebRtcInput({
+      type: 'drag',
+      fromX: startPoint.x,
+      fromY: startPoint.y,
+      toX: endPoint.x,
+      toY: endPoint.y,
+    });
+    return true;
+  }
+
+  if (message.type === 'scroll') {
+    await dispatchMacWebRtcInput({
+      type: 'scroll',
+      deltaX: message.deltaX ?? 0,
+      deltaY: message.deltaY ?? 0,
+    });
+    return true;
+  }
+
+  if (message.type === 'type') {
+    await dispatchMacWebRtcInput({ type: 'type', text: message.text });
+    return true;
+  }
+
+  if (message.type === 'key') {
+    await dispatchMacWebRtcInput({
+      type: 'key',
+      key: message.key,
+      modifiers: message.modifiers,
+    });
     return true;
   }
 

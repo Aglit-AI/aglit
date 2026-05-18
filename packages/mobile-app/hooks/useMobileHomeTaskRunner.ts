@@ -2,7 +2,6 @@ import { useCallback, useEffect, type MutableRefObject } from 'react';
 import { Alert } from 'react-native';
 import type { MobileAnalyticsParams } from '../analytics';
 import type { TypedTFunction } from '../i18n';
-import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import type { ActiveChatTarget } from '../types/mobileApp';
@@ -34,7 +33,6 @@ type UseMobileHomeTaskRunnerProps = {
   queueActiveChat: (target: ActiveChatTarget) => void;
   loadTasks: () => Promise<void> | void;
   loadHomeReferences: () => Promise<void> | void;
-  loadHomeWidgets: () => Promise<void> | void;
   suppressAutoTwoFactorDialogRef: MutableRefObject<boolean>;
   t: TypedTFunction;
 };
@@ -239,7 +237,6 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
     queueActiveChat,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     suppressAutoTwoFactorDialogRef,
     t,
   } = props;
@@ -251,10 +248,8 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
   const runTaskFromHome = useCallback(
     async (task: TaskRecord) => {
       const selectedWorkspaceId =
-        toTrimmedString(selectedRemoteWorkspaceId) === DEFAULT_CHAT_LANDING_AGLIT_ID
-          ? null
-          : (toTrimmedString(selectedRemoteWorkspaceId) ??
-            toTrimmedString(selectedWorkspaceIdRef.current));
+        toTrimmedString(selectedRemoteWorkspaceId) ??
+        toTrimmedString(selectedWorkspaceIdRef.current);
       const taskToolWorkspaceArgs = selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {};
       console.log('[mobile task launch] enter runTaskFromHome', {
         tappedTaskId: task.id,
@@ -392,7 +387,6 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
         setRunningTaskId((current: string | null) => (current === task.id ? null : current));
         void loadTasks();
         void loadHomeReferences();
-        void loadHomeWidgets();
       }
     },
     [
@@ -403,7 +397,6 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
       extractTaskRunSessionId,
       isRestoringSession,
       loadHomeReferences,
-      loadHomeWidgets,
       loadTasks,
       logAppEvent,
       queueActiveChat,

@@ -12,7 +12,6 @@ import { HomePersonalizationPanel } from '@/components/chat/dialog/HomePersonali
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatDialogWorkspaceBrandingScope, ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAgentCard } from '@/components/home/HomeAgentCard';
-import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
@@ -606,13 +605,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     return Boolean((window as any).electronAPI?.avatarMode?.enable);
   }, []);
 
-  const homeWidgetScopeFilter = useMemo(
-    () =>
-      isDefaultSelectedWorkspace
-        ? { kind: 'default' as const }
-        : { kind: 'reference' as const, scopeId: selectedWorkspace.id },
-    [isDefaultSelectedWorkspace, selectedWorkspace.id]
-  );
   const primaryAssistantId = useMemo(() => {
     const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
       selectedWorkspace.primaryAssistantAgentId
@@ -1669,8 +1661,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               />
             </div>
           ) : null}
-
-          <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
 
           {homeTaskEntries.length > 0 && (
             <section className="mb-3 sm:mb-4">

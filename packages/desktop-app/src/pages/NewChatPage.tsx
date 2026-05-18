@@ -160,6 +160,38 @@ const getTaskSequenceAgentId = (task: UITask): string | null => {
     : null;
 };
 
+const getTaskAssociatedAgentId = (task: UITask): string | null => {
+  const record = task as any;
+  const directAgentId =
+    typeof record.agentId === 'string' && record.agentId.trim().length > 0
+      ? record.agentId.trim()
+      : typeof record.agent_id === 'string' && record.agent_id.trim().length > 0
+        ? record.agent_id.trim()
+        : null;
+  return directAgentId ?? getTaskSequenceAgentId(task);
+};
+
+const toBaseAgentId = (agentId: string): string => {
+  const trimmed = agentId.trim();
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex === trimmed.length - 1) {
+    return trimmed;
+  }
+  return trimmed.slice(0, atIndex);
+};
+
+const matchesTaskAgentId = (selectedAgentId: string, taskAgentId: string): boolean => {
+  const normalizedSelectedAgentId = selectedAgentId.trim();
+  const normalizedTaskAgentId = taskAgentId.trim();
+  if (!normalizedSelectedAgentId || !normalizedTaskAgentId) {
+    return false;
+  }
+  if (normalizedSelectedAgentId === normalizedTaskAgentId) {
+    return true;
+  }
+  return toBaseAgentId(normalizedSelectedAgentId) === toBaseAgentId(normalizedTaskAgentId);
+};
+
 const collectEmailTriggerMailboxes = (
   task: UITask,
   selectedAgentId: string,
@@ -168,8 +200,8 @@ const collectEmailTriggerMailboxes = (
   if (task.systemTaskKey === 'default-email-router') {
     return [];
   }
-  const taskAgentId = getTaskSequenceAgentId(task);
-  if (taskAgentId && taskAgentId !== selectedAgentId) {
+  const taskAgentId = getTaskAssociatedAgentId(task);
+  if (taskAgentId && !matchesTaskAgentId(selectedAgentId, taskAgentId)) {
     return [];
   }
   const triggers = Array.isArray(task.trigger) ? task.trigger : [];

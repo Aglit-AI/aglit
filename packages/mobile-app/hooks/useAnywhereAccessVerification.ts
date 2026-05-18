@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { decideConnectFlowWithoutSessionPayload } from './anywhereAccessDecision';
+import type { RemoteTwoFactorChallenge } from '../stores/anywhere-access-store';
 import {
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
@@ -140,7 +141,6 @@ export function useAnywhereAccessVerification(props: any) {
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
     setRemoteDevices,
     applyRemoteSessionForDevice,
     applyChallengeTargetFromPayload,
@@ -176,6 +176,7 @@ export function useAnywhereAccessVerification(props: any) {
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
     autoTwoFactorRequestedRef,
+    pendingSilentTwoFactorRequestRef,
     openedAnywhereAccessDialogRef,
     remoteSessionTokenRef,
     remoteSessionIdRef,
@@ -235,6 +236,7 @@ export function useAnywhereAccessVerification(props: any) {
       setChatsError(null);
       openedAnywhereAccessDialogRef.current = false;
       allowAnyDeviceForTwoFactorRef.current = false;
+      pendingSilentTwoFactorRequestRef.current = false;
       twoFactorFlowRef.current = 'connect';
       forceNewChallengeRef.current = false;
       autoTwoFactorRequestedRef.current = false;
@@ -272,7 +274,6 @@ export function useAnywhereAccessVerification(props: any) {
       }
       void loadTasks();
       void loadHomeReferences();
-      void loadHomeWidgets();
     },
     [
       activeRemoteDeviceIdRef,
@@ -284,10 +285,10 @@ export function useAnywhereAccessVerification(props: any) {
       loadAgents,
       loadChats,
       loadHomeReferences,
-      loadHomeWidgets,
       loadTasks,
       logAppEvent,
       openedAnywhereAccessDialogRef,
+      pendingSilentTwoFactorRequestRef,
       applyRemoteSessionForDevice,
       pickPreferredRemoteDeviceId,
       reconnectAttemptRef,
@@ -313,6 +314,7 @@ export function useAnywhereAccessVerification(props: any) {
     setShowAnywhereAccessDialog(false);
     openedAnywhereAccessDialogRef.current = false;
     allowAnyDeviceForTwoFactorRef.current = false;
+    pendingSilentTwoFactorRequestRef.current = false;
     autoTwoFactorRequestedRef.current = false;
     forceNewChallengeRef.current = false;
     setTwoFactorChallenge(null);
@@ -329,12 +331,39 @@ export function useAnywhereAccessVerification(props: any) {
     forceNewChallengeRef,
     hasSession,
     openedAnywhereAccessDialogRef,
+    pendingSilentTwoFactorRequestRef,
     setShowAnywhereAccessDialog,
     setTwoFactorChallenge,
     setTwoFactorCode,
     setTwoFactorError,
     twoFactorTargetDeviceIdRef,
   ]);
+
+  const revealAnywhereAccessDialog = useCallback(() => {
+    const store = useAnywhereAccessStore.getState();
+    if (!store.showAnywhereAccessDialog) {
+      store.setShowAnywhereAccessDialog(true);
+    }
+    openedAnywhereAccessDialogRef.current = true;
+  }, [openedAnywhereAccessDialogRef]);
+
+  const setVisibleTwoFactorChallenge = useCallback(
+    (challenge: RemoteTwoFactorChallenge) => {
+      revealAnywhereAccessDialog();
+      pendingSilentTwoFactorRequestRef.current = false;
+      setTwoFactorChallenge(challenge);
+    },
+    [pendingSilentTwoFactorRequestRef, revealAnywhereAccessDialog, setTwoFactorChallenge]
+  );
+
+  const setVisibleTwoFactorError = useCallback(
+    (message: string) => {
+      revealAnywhereAccessDialog();
+      pendingSilentTwoFactorRequestRef.current = false;
+      setTwoFactorError(message);
+    },
+    [pendingSilentTwoFactorRequestRef, revealAnywhereAccessDialog, setTwoFactorError]
+  );
 
   const retryChallengeProbeAfterCredentialReset = useCallback(
     async (
@@ -370,7 +399,7 @@ export function useAnywhereAccessVerification(props: any) {
         }
         const retryErrorPayload = await retryResponse.json().catch(() => null);
         applyChallengeTargetFromPayload(retryErrorPayload, `${source}:retry`);
-        setTwoFactorError(
+        setVisibleTwoFactorError(
           retryErrorPayload?.message || 'Unable to start verification. Please try again.'
         );
         return { ok: false, handled: true };
@@ -386,7 +415,7 @@ export function useAnywhereAccessVerification(props: any) {
       requestRemoteAuthStatus,
       resetRemoteAccessCredentials,
       resolveRemoteOverlayWorkspaceId,
-      setTwoFactorError,
+      setVisibleTwoFactorError,
     ]
   );
 
@@ -759,7 +788,7 @@ export function useAnywhereAccessVerification(props: any) {
             if (retried.ok) {
               const resetPayload = retried.payload;
               if (resetPayload?.challenge) {
-                setTwoFactorChallenge(resetPayload.challenge);
+                setVisibleTwoFactorChallenge(resetPayload.challenge);
                 logAppEvent('two_factor_challenge_received', {
                   flow: twoFactorFlowRef.current,
                   source: 'reset-retry',
@@ -772,7 +801,7 @@ export function useAnywhereAccessVerification(props: any) {
                 }
                 return true;
               }
-              setTwoFactorError('Unable to start verification. Please try again.');
+              setVisibleTwoFactorError('Unable to start verification. Please try again.');
               return false;
             }
             if (retried.handled) {
@@ -782,7 +811,7 @@ export function useAnywhereAccessVerification(props: any) {
             return false;
           }
           const resetErrorPayload = await resetResponse.json().catch(() => null);
-          setTwoFactorError(
+          setVisibleTwoFactorError(
             resetErrorPayload?.message || 'Unable to start verification. Please try again.'
           );
           return false;
@@ -791,7 +820,7 @@ export function useAnywhereAccessVerification(props: any) {
         const resetPayload = await resetResponse.json().catch(() => null);
         applyChallengeTargetFromPayload(resetPayload, 'requestTwoFactorChallengeReset');
         if (resetPayload?.challenge) {
-          setTwoFactorChallenge(resetPayload.challenge);
+          setVisibleTwoFactorChallenge(resetPayload.challenge);
           logAppEvent('two_factor_challenge_received', {
             flow: twoFactorFlowRef.current,
             source: 'reset',
@@ -805,7 +834,7 @@ export function useAnywhereAccessVerification(props: any) {
           return true;
         }
 
-        setTwoFactorError('Unable to start verification. Please try again.');
+        setVisibleTwoFactorError('Unable to start verification. Please try again.');
         return false;
       };
 
@@ -833,7 +862,7 @@ export function useAnywhereAccessVerification(props: any) {
         } else {
           const errorPayload = await response.json().catch(() => null);
           applyChallengeTargetFromPayload(errorPayload, 'requestTwoFactorChallengeError');
-          setTwoFactorError(
+          setVisibleTwoFactorError(
             errorPayload?.message || 'Unable to start verification. Please try again.'
           );
           return;
@@ -890,7 +919,7 @@ export function useAnywhereAccessVerification(props: any) {
               if (forcedChallengeCreated) {
                 return;
               }
-              setTwoFactorError(
+              setVisibleTwoFactorError(
                 'Verification code required for this computer. Please send a new code.'
               );
               return;
@@ -992,7 +1021,7 @@ export function useAnywhereAccessVerification(props: any) {
           }
 
           if (authSatisfiedWithoutChallenge) {
-            setTwoFactorError(
+            setVisibleTwoFactorError(
               'Verification code required for this computer. Please send a new code.'
             );
             return;
@@ -1094,7 +1123,7 @@ export function useAnywhereAccessVerification(props: any) {
               console.warn(
                 '[2FA] Authenticated connect-flow response had session payload but no usable local encryption context'
               );
-              setTwoFactorError(
+              setVisibleTwoFactorError(
                 'Secure desktop session could not be restored. Please request a new verification code.'
               );
               return;
@@ -1164,7 +1193,7 @@ export function useAnywhereAccessVerification(props: any) {
             if (await requestResetChallenge()) {
               return;
             }
-            setTwoFactorError(
+            setVisibleTwoFactorError(
               'Verification code required for this computer. Please send a new code.'
             );
             return;
@@ -1189,10 +1218,16 @@ export function useAnywhereAccessVerification(props: any) {
                 targetDeviceId,
               }
             );
+            pendingSilentTwoFactorRequestRef.current = false;
+            if (!useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
+              openedAnywhereAccessDialogRef.current = false;
+              allowAnyDeviceForTwoFactorRef.current = false;
+              autoTwoFactorRequestedRef.current = false;
+            }
             return;
           }
 
-          setTwoFactorError(
+          setVisibleTwoFactorError(
             'Verification code required for this computer. Please send a new code.'
           );
           return;
@@ -1227,7 +1262,7 @@ export function useAnywhereAccessVerification(props: any) {
       }
 
       if (payload?.requiresTwoFactor && payload?.challenge) {
-        setTwoFactorChallenge(payload.challenge);
+        setVisibleTwoFactorChallenge(payload.challenge);
         logAppEvent('two_factor_challenge_received', {
           flow: twoFactorFlowRef.current,
           source: 'primary',
@@ -1243,11 +1278,13 @@ export function useAnywhereAccessVerification(props: any) {
         if (await requestResetChallenge()) {
           return;
         }
-        setTwoFactorError('Unable to start verification. Please request a new code.');
+        setVisibleTwoFactorError('Unable to start verification. Please request a new code.');
         return;
       }
 
-      setTwoFactorError('Unable to connect to desktop. Make sure Anywhere Access is enabled.');
+      setVisibleTwoFactorError(
+        'Unable to connect to desktop. Make sure Anywhere Access is enabled.'
+      );
     } catch (error) {
       console.warn('[2FA] Failed to request challenge:', error);
       logAppEvent('two_factor_challenge_failed', {
@@ -1255,9 +1292,9 @@ export function useAnywhereAccessVerification(props: any) {
         reason: error instanceof Error ? error.name : 'unknown',
       });
       if (error instanceof Error && error.name === 'AbortError') {
-        setTwoFactorError('Connection timed out. Check your desktop app and try again.');
+        setVisibleTwoFactorError('Connection timed out. Check your desktop app and try again.');
       } else {
-        setTwoFactorError('Failed to connect. Check your desktop app and try again.');
+        setVisibleTwoFactorError('Failed to connect. Check your desktop app and try again.');
       }
     } finally {
       setIsTwoFactorLoading(false);
@@ -1279,6 +1316,7 @@ export function useAnywhereAccessVerification(props: any) {
     logAppEvent,
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
+    pendingSilentTwoFactorRequestRef,
     pinnedRemoteDeviceIdRef,
     REMOTE_ACCESS_API_URL,
     remoteSessionByDeviceRef,
@@ -1287,6 +1325,8 @@ export function useAnywhereAccessVerification(props: any) {
     resolveRemoteOverlayWorkspaceId,
     retryChallengeProbeAfterCredentialReset,
     setIsTwoFactorLoading,
+    setVisibleTwoFactorChallenge,
+    setVisibleTwoFactorError,
     setTwoFactorChallenge,
     setTwoFactorDeviceLabel,
     setTwoFactorError,
@@ -1777,6 +1817,27 @@ export function useAnywhereAccessVerification(props: any) {
   ]);
 
   useEffect(() => {
+    const shouldRequestSilently =
+      pendingSilentTwoFactorRequestRef.current &&
+      !autoTwoFactorRequestedRef.current &&
+      !twoFactorChallenge &&
+      !isTwoFactorLoading &&
+      !twoFactorError;
+
+    if (shouldRequestSilently) {
+      autoTwoFactorRequestedRef.current = true;
+      void requestTwoFactorChallenge();
+    }
+  }, [
+    autoTwoFactorRequestedRef,
+    isTwoFactorLoading,
+    pendingSilentTwoFactorRequestRef,
+    requestTwoFactorChallenge,
+    twoFactorChallenge,
+    twoFactorError,
+  ]);
+
+  useEffect(() => {
     const shouldRequest =
       showAnywhereAccessDialog &&
       !autoTwoFactorRequestedRef.current &&
@@ -1791,7 +1852,7 @@ export function useAnywhereAccessVerification(props: any) {
       void requestTwoFactorChallenge();
     }
 
-    if (!showAnywhereAccessDialog) {
+    if (!showAnywhereAccessDialog && !pendingSilentTwoFactorRequestRef.current) {
       autoTwoFactorRequestedRef.current = false;
     }
   }, [
@@ -1800,6 +1861,7 @@ export function useAnywhereAccessVerification(props: any) {
     isDialogForDesktopUnreachable,
     isTwoFactorLoading,
     twoFactorError,
+    pendingSilentTwoFactorRequestRef,
     requestTwoFactorChallenge,
     showAnywhereAccessDialog,
     twoFactorChallenge,

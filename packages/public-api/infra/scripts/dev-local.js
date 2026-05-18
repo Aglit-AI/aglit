@@ -104,6 +104,8 @@ const SECRET_VARS = [
   'X_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
+  'CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN',
+  'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
   'AGLIT_DATADOG_API_KEY',
   'APNS_KEY',
   'APNS_KEY_ID',
@@ -128,6 +130,9 @@ const ENV_OVERRIDES = [
   'AGLIT_DATADOG_SITE',
   'AGLIT_DATADOG_SERVICE',
   'AGLIT_DATADOG_ENV',
+  'CLOUDFLARE_ZONE_ID',
+  'AGLIT_CLOUDFLARE_TURN_KEY_ID',
+  'AGLIT_CLOUDFLARE_TURN_TTL_SECONDS',
   'STRIPE_PRO_PRICE_ID',
   'STRIPE_BUSINESS_PRICE_ID',
   'STRIPE_ENTERPRISE_PRICE_ID',
@@ -136,7 +141,7 @@ const ENV_OVERRIDES = [
 // Non-secret vars to override for local dev (hardcoded values)
 const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
-  DOMAIN_NAME: 'localhost',
+  DOMAIN_NAME: 'aglit.ai',
   REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
   MODEL_WORKER_BASE_URL:
     process.env.MODEL_WORKER_BASE_URL ||
@@ -961,6 +966,7 @@ function loadEnvironment() {
         '.env.development',
         `.env.${PLATFORM_SUFFIX}`,
         '.env',
+        '.env.local',
       ];
   const loadedFiles = [];
   for (const envFile of envFiles) {

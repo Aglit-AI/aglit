@@ -503,8 +503,13 @@ const resolveDeviceTunnelUrl = (
 const resolveDeviceTunnelOrigin = (
   device: Pick<DeviceRegistration, 'deviceId'> | null | undefined,
   env: RemoteChatEnv
-): { origin: string | null; reason?: string } =>
-  normalizeTunnelOrigin(resolveDeviceTunnelUrl(device?.deviceId, env), env);
+): { origin: string | null; reason?: string } => {
+  const origin = buildDeterministicDeviceApiOrigin(device?.deviceId, env);
+  if (!origin) {
+    return { origin: null, reason: 'invalid_device_api_origin' };
+  }
+  return { origin };
+};
 
 const remoteDeviceIdsMatch = (
   candidateDeviceId: string | null | undefined,
@@ -3207,7 +3212,7 @@ const deviceRegistrationForLog = (
   if (!device) {
     return null;
   }
-  const tunnel = tunnelOriginForLog(resolveDeviceTunnelUrl(device.deviceId, env), env);
+  const tunnel = resolveDeviceTunnelOrigin(device, env);
   return {
     deviceId: device.deviceId,
     deviceName: device.deviceName,
@@ -3215,7 +3220,7 @@ const deviceRegistrationForLog = (
     managedByRegistry: device.managedByRegistry === true,
     enabled: device.enabled !== false,
     tunnelOrigin: tunnel.origin,
-    tunnelInvalidReason: tunnel.invalidReason,
+    tunnelInvalidReason: tunnel.origin ? null : (tunnel.reason ?? 'invalid'),
     registeredAt: device.registeredAt,
     lastUpdated: device.lastUpdated,
     lastSeen: device.lastSeen ?? null,
@@ -3229,7 +3234,7 @@ const scopedDeviceForLog = (
   if (!device) {
     return null;
   }
-  const tunnel = tunnelOriginForLog(resolveDeviceTunnelUrl(device.deviceId, env), env);
+  const tunnel = resolveDeviceTunnelOrigin(device, env);
   return {
     deviceId: device.deviceId,
     deviceName: device.deviceName ?? null,
@@ -3244,7 +3249,7 @@ const scopedDeviceForLog = (
     organizationId: device.organizationId ?? null,
     teamId: device.teamId ?? null,
     tunnelOrigin: tunnel.origin,
-    tunnelInvalidReason: tunnel.invalidReason,
+    tunnelInvalidReason: tunnel.origin ? null : (tunnel.reason ?? 'invalid'),
     registeredAt: device.registeredAt ?? null,
     lastUpdated: device.lastUpdated ?? null,
     lastSeen: device.lastSeen ?? null,
@@ -5091,26 +5096,6 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     };
   }
 
-  const deterministicDevice = buildDeterministicDeviceRegistration(env, requestedDeviceId);
-  if (deterministicDevice) {
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
-      branch: 'deterministic_device_api',
-      requestedDeviceId,
-      viewerUserId: userId,
-      viewerEmail: maskEmailForLog(viewerEmail),
-      viewerEmailDomain: emailDomainForLog(viewerEmail),
-      selectedDevice: deviceRegistrationForLog(deterministicDevice, env),
-    });
-    return {
-      tunnelInfo: {
-        userId,
-        devices: [deterministicDevice],
-      },
-      ownerUserId: userId,
-      sharedDevice: null,
-    };
-  }
-
   const directTunnelInfo = await getTunnelRegistration(c, userId);
   const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
     env,
@@ -5140,26 +5125,12 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     : null;
   const scopedSharedDeviceRegistration =
     sharedDevice && normalizedSharedTunnelOrigin && requestedDeviceId
-      ? {
+      ? scopedRemoteDeviceToDeviceRegistration({
+          ...sharedDevice,
           deviceId: requestedDeviceId,
-          deviceName:
-            typeof sharedDevice.deviceName === 'string' && sharedDevice.deviceName.trim()
-              ? sharedDevice.deviceName.trim()
-              : 'Shared Desktop',
-          enabled: sharedDevice.enabled !== false,
-          registeredAt:
-            typeof sharedDevice.registeredAt === 'string' && sharedDevice.registeredAt.trim()
-              ? sharedDevice.registeredAt.trim()
-              : new Date().toISOString(),
-          lastUpdated:
-            typeof sharedDevice.lastUpdated === 'string' && sharedDevice.lastUpdated.trim()
-              ? sharedDevice.lastUpdated.trim()
-              : new Date().toISOString(),
-          ...(typeof sharedDevice.lastSeen === 'string' && sharedDevice.lastSeen.trim()
-            ? { lastSeen: sharedDevice.lastSeen.trim() }
-            : {}),
-        }
+        })
       : null;
+  const deterministicDevice = buildDeterministicDeviceRegistration(env, requestedDeviceId);
   console.log('[RemoteChatProxy] Requested device tunnel candidates', {
     requestedDeviceId,
     viewerUserId: userId,
@@ -5172,6 +5143,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     sharedOwnerUserId: sharedOwnerUserId || null,
     globalOwnerUserId: globalOwnerUserId || null,
     hasScopedSharedDeviceRegistration: Boolean(scopedSharedDeviceRegistration),
+    deterministicDevice: deviceRegistrationForLog(deterministicDevice, env),
   });
   if (directPinnedDevice && (!sharedOwnerUserId || sharedOwnerUserId === userId)) {
     console.log('[RemoteChatProxy] Requested device tunnel selection', {
@@ -5183,6 +5155,25 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     });
     return {
       tunnelInfo: directTunnelInfo,
+      ownerUserId: userId,
+      sharedDevice: null,
+    };
+  }
+
+  if (!directPinnedDevice && !sharedDevice && deterministicDevice) {
+    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      branch: 'deterministic_device_api',
+      requestedDeviceId,
+      viewerUserId: userId,
+      viewerEmail: maskEmailForLog(viewerEmail),
+      viewerEmailDomain: emailDomainForLog(viewerEmail),
+      selectedDevice: deviceRegistrationForLog(deterministicDevice, env),
+    });
+    return {
+      tunnelInfo: {
+        userId,
+        devices: [deterministicDevice],
+      },
       ownerUserId: userId,
       sharedDevice: null,
     };
@@ -6374,7 +6365,7 @@ const createProxiedRequest = async (
     original.headers.get('x-original-host') ||
     original.headers.get('x-forwarded-host') ||
     originalUrl.host;
-  const effectiveProxyHost = preservedForwardedHost || targetUrlObj.host;
+  const effectiveProxyHost = targetUrlObj.host;
 
   headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, effectiveProxyHost);
   headers.set('x-forwarded-host', effectiveProxyHost);

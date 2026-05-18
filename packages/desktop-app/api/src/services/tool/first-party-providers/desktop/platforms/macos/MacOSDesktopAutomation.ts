@@ -28,6 +28,7 @@ const execAsync = promisify(exec);
 
 type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 type SwiftStatement = string;
+const MACOS_SWIFT_INPUT_TIMEOUT_MS = 30_000;
 
 /**
  * macOS desktop automation implemented purely with AppleScript/CoreGraphics.
@@ -113,7 +114,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return; // FIX: Return void
     }
     try {
-      await this.runSwift(buildTypingStatements(text, delayMs), 5000 + text.length * 10);
+      await this.runSwift(
+        buildTypingStatements(text, delayMs),
+        Math.max(MACOS_SWIFT_INPUT_TIMEOUT_MS, 5000 + text.length * 10)
+      );
       return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Type failed for text "${text}":`, error);
@@ -130,7 +134,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     await this.prewarmForDirectInput('sendKey');
     try {
       // Swift compilation can take 3-5 seconds on first run, use longer timeout
-      const result = await this.runSwift(buildKeyPressStatements(keyCode, modifiers), 8000);
+      const result = await this.runSwift(
+        buildKeyPressStatements(keyCode, modifiers),
+        MACOS_SWIFT_INPUT_TIMEOUT_MS
+      );
       if (!result.includes('OK')) {
         throw new Error(`sendKey did not complete successfully: ${result}`);
       }
@@ -151,7 +158,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     try {
       const result = await this.runSwift(
         buildKeyEventStatements(keyCode, direction, modifiers),
-        5000
+        MACOS_SWIFT_INPUT_TIMEOUT_MS
       );
       if (!result.includes('OK')) {
         throw new Error(`keyEvent did not complete successfully: ${result}`);
@@ -189,7 +196,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('scroll');
     try {
-      await this.runSwift(buildScrollStatements(amount, direction), 3000);
+      await this.runSwift(buildScrollStatements(amount, direction), MACOS_SWIFT_INPUT_TIMEOUT_MS);
     } catch (error) {
       console.error(
         `❌ [MacOSDesktopAutomation] Scroll failed (amount: ${amount}, direction: ${direction}):`,
@@ -206,7 +213,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('touchpadExpand');
     try {
-      await this.runSwift(buildTouchpadExpandStatements(x, y), 3000);
+      await this.runSwift(buildTouchpadExpandStatements(x, y), MACOS_SWIFT_INPUT_TIMEOUT_MS);
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Touchpad expand failed at ${x},${y}:`, error);
       throw error;
@@ -220,7 +227,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('drag');
     try {
-      await this.runSwift(buildDragStatements(fromX, fromY, toX, toY), 5000);
+      await this.runSwift(
+        buildDragStatements(fromX, fromY, toX, toY),
+        MACOS_SWIFT_INPUT_TIMEOUT_MS
+      );
     } catch (error) {
       console.error(
         `❌ [MacOSDesktopAutomation] Drag failed from ${fromX},${fromY} to ${toX},${toY}:`,

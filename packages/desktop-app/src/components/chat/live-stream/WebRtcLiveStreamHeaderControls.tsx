@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useEffect, useMemo, useRef } from 'react';
 
-import { Clipboard, Hand, History, Keyboard, Mouse, Search, Shield } from 'lucide-react';
+import { AppWindow, Clipboard, Hand, History, Keyboard, Mouse, Search, Shield } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
@@ -18,6 +18,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   isInteractive: boolean;
   isPreview: boolean;
   modifierPanelRows: Array<{ key: string; label: string }>;
+  onOpenAppPicker?: () => void;
   onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
@@ -46,6 +47,7 @@ export function WebRtcLiveStreamHeaderControls({
   isInteractive,
   isPreview,
   modifierPanelRows,
+  onOpenAppPicker,
   onToggleFramesVisible,
   pendingModifier,
   pendingModifierLabel,
@@ -176,6 +178,20 @@ export function WebRtcLiveStreamHeaderControls({
           {pointerMode === 'touch'
             ? renderActionContent('Touch', <Hand className="h-4 w-4" />)
             : renderActionContent('Trackpad', <Mouse className="h-4 w-4" />)}
+        </button>
+        <button
+          type="button"
+          disabled={!canUseInteractiveActions}
+          onClick={() => {
+            setShowSensitiveTypePanel(false);
+            setShowTypePanel(false);
+            onOpenAppPicker?.();
+          }}
+          className={interactiveActionButtonClass}
+          title="Select app to control"
+          aria-label="Select app to control"
+        >
+          {renderActionContent('App', <AppWindow className="h-4 w-4" />)}
         </button>
         <button
           type="button"

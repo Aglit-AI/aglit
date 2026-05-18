@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
@@ -167,8 +168,11 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
 true;
       `;
 
-      chatWebViewRef.current.injectJavaScript(runtimeUpdateScript);
-      return true;
+      return injectSafeMobileJavaScript(
+        chatWebViewRef.current,
+        `bridge-runtime-sync:${reason}`,
+        runtimeUpdateScript
+      );
     },
     [
       accessTokenRef,
@@ -214,8 +218,11 @@ true;
 true;
       `;
 
-      chatWebViewRef.current.injectJavaScript(runtimeUpdateScript);
-      return true;
+      return injectSafeMobileJavaScript(
+        chatWebViewRef.current,
+        `app-state-sync:${reason}`,
+        runtimeUpdateScript
+      );
     },
     [chatWebViewRef, mountedChatTarget]
   );

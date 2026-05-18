@@ -291,11 +291,11 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, and webhook/socket config.';
+    return 'Unified automation task management. Use this directly when the user asks to create, list, update, delete, clone, run, schedule, or manage reusable tasks/automations inside Aglit. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, and webhook/socket config.';
   }
 
   get shortDescription(): string {
-    return 'Manage automation tasks and webhook/socket config';
+    return 'Create and manage reusable tasks';
   }
 
   get categories(): string[] {

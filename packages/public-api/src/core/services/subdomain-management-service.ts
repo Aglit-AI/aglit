@@ -56,6 +56,7 @@ export class SubdomainManagementService {
   async register(request: SubdomainRegistrationRequest): Promise<APIResponse> {
     try {
       this.log(`Registering subdomain for public key fingerprint: ${request.fingerprint}`);
+      const registrationScope = request.deviceTunnel?.deviceId || request.agentId;
 
       // Validate required fields
       if (
@@ -63,10 +64,10 @@ export class SubdomainManagementService {
         !request.fingerprint ||
         !request.signature ||
         !request.timestamp ||
-        !request.agentId
+        !registrationScope
       ) {
         return this.createErrorResponse(
-          'Missing required fields (publicKey, fingerprint, agentId, signature, timestamp)',
+          'Missing required fields (publicKey, fingerprint, agentId or deviceTunnel.deviceId, signature, timestamp)',
           400
         );
       }
@@ -89,7 +90,7 @@ export class SubdomainManagementService {
       }
 
       // Derive subdomain hash from public key
-      const subdomainHash = await this.generateSubdomainHash(request.publicKey, request.agentId);
+      const subdomainHash = await this.generateSubdomainHash(request.publicKey, registrationScope);
 
       // Check if subdomain already exists - if so, we'll update it instead of creating new
       const existing = await this.storage.get<SubdomainRegistration>(

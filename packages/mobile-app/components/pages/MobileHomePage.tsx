@@ -9,7 +9,6 @@ import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileHomeAgentsSection } from '../home/MobileHomeAgentsSection';
 import { MobileHomeBuildSection } from '../home/MobileHomeBuildSection';
 import { MobileHomeTasksSection } from '../home/MobileHomeTasksSection';
-import { MobileHomeWidgetsSection } from '../home/MobileHomeWidgetsSection';
 import { VoiceBarsIcon } from '../icons/VoiceBarsIcon';
 import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
@@ -22,10 +21,6 @@ export function MobileHomePage() {
 
   const {
     sectionMaxWidth,
-    scopedHomeWidgets,
-    homeWidgetsLoading,
-    widgetCardWidth,
-    handleOpenHomeWidgetLink,
     homeTasks,
     taskCardWidth,
     agentsSectionTitle,
@@ -70,14 +65,6 @@ export function MobileHomePage() {
           onPress={() => openTwoFactorDialogForDevice(null, { allowAnyDevice: true })}
         />
       ) : null}
-
-      <MobileHomeWidgetsSection
-        widgets={scopedHomeWidgets}
-        isLoading={homeWidgetsLoading}
-        maxWidth={sectionMaxWidth}
-        cardWidth={widgetCardWidth}
-        onOpenLink={handleOpenHomeWidgetLink}
-      />
 
       <MobileHomeTasksSection
         styles={styles}

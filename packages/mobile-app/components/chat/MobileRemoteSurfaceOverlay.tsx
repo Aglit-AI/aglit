@@ -5,6 +5,7 @@ import { WebView } from 'react-native-webview';
 import { OrientationLockModule } from '../../config/mobileAppConstants';
 import { parseMobileRemoteSurfaceNavigationTarget } from '../../lib/mobileRemoteRoutes';
 import type { ActiveRemoteSurfaceTarget } from '../../types/mobileApp';
+import { injectSafeMobileJavaScript } from '../../utils/mobileInjectedJavaScript';
 
 type CachedRemoteSurfaceEntry = {
   key: string;
@@ -102,32 +103,69 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
 
   useEffect(() => {
     if (!activeRemoteSurface || !remoteSurfaceSource || !remoteSurfaceTargetKey) {
+      setCachedEntries([]);
+      setReadyByTargetKey({});
       return;
     }
     const sourceFingerprint = getSourceFingerprint(remoteSurfaceSource);
-    setCachedEntries(current => {
-      const nextEntry: CachedRemoteSurfaceEntry = {
-        key: remoteSurfaceTargetKey,
-        target: activeRemoteSurface,
-        source: remoteSurfaceSource,
-        sourceFingerprint,
-        bridgeScript: remoteSurfaceBridgeScript,
-      };
-      const withoutCurrent = current.filter(entry => entry.key !== remoteSurfaceTargetKey);
-      const sameDeviceEntries = withoutCurrent.filter(
-        entry =>
-          entry.target.surface !== activeRemoteSurface.surface ||
-          entry.target.deviceId !== activeRemoteSurface.deviceId
-      );
-      return [...sameDeviceEntries, nextEntry].slice(-4);
+    const nextEntry: CachedRemoteSurfaceEntry = {
+      key: remoteSurfaceTargetKey,
+      target: activeRemoteSurface,
+      source: remoteSurfaceSource,
+      sourceFingerprint,
+      bridgeScript: remoteSurfaceBridgeScript,
+    };
+    setCachedEntries([nextEntry]);
+    setReadyByTargetKey(current => {
+      const isCurrentTargetReady = Boolean(current[remoteSurfaceTargetKey]);
+      return isCurrentTargetReady ? { [remoteSurfaceTargetKey]: true } : {};
     });
   }, [activeRemoteSurface, remoteSurfaceBridgeScript, remoteSurfaceSource, remoteSurfaceTargetKey]);
+
+  const entriesToRender =
+    remoteSurfaceTargetKey && !cachedEntries.some(entry => entry.key === remoteSurfaceTargetKey)
+      ? [
+          ...(activeRemoteSurface && remoteSurfaceSource
+            ? [
+                {
+                  key: remoteSurfaceTargetKey,
+                  target: activeRemoteSurface,
+                  source: remoteSurfaceSource,
+                  sourceFingerprint: getSourceFingerprint(remoteSurfaceSource),
+                  bridgeScript: remoteSurfaceBridgeScript,
+                },
+              ]
+            : []),
+        ]
+      : cachedEntries;
+
+  useEffect(() => {
+    if (!remoteSurfaceTargetKey) {
+      return;
+    }
+    setCachedEntries(current =>
+      current.length === 1 && current[0]?.key === remoteSurfaceTargetKey
+        ? current
+        : current.filter(entry => entry.key === remoteSurfaceTargetKey)
+    );
+  }, [remoteSurfaceTargetKey]);
 
   useEffect(() => {
     if (remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) {
       onSetRemoteSurfaceReady(true);
     }
   }, [onSetRemoteSurfaceReady, readyByTargetKey, remoteSurfaceTargetKey]);
+
+  useEffect(() => {
+    if (!activeRemoteSurface || !remoteSurfaceWebViewRef.current?.injectJavaScript) {
+      return;
+    }
+    injectSafeMobileJavaScript(
+      remoteSurfaceWebViewRef.current,
+      'remote-surface-bridge-refresh',
+      remoteSurfaceBridgeScript
+    );
+  }, [activeRemoteSurface, remoteSurfaceBridgeScript, remoteSurfaceWebViewRef]);
 
   useEffect(() => {
     const previousState = previousAppLifecycleStateRef.current;
@@ -174,9 +212,11 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
 })();
 true;
     `;
-    try {
-      remoteSurfaceWebViewRef.current.injectJavaScript(runtimeUpdateScript);
-    } catch {}
+    injectSafeMobileJavaScript(
+      remoteSurfaceWebViewRef.current,
+      'remote-surface-app-state-change',
+      runtimeUpdateScript
+    );
   }, [activeRemoteSurface, appLifecycleState, remoteSurfaceWebViewRef]);
 
   useEffect(() => {
@@ -241,6 +281,20 @@ true;
             parsed.remoteComputerDebug && typeof parsed.remoteComputerDebug === 'object'
               ? parsed.remoteComputerDebug
               : null;
+          if (parsed.remoteDesktopWebRtcDebug || parsed.videoState) {
+            const debugPayload = {
+              remoteComputerDebug,
+              remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug ?? null,
+              videoState: parsed.videoState ?? [],
+              visibilityState: parsed.visibilityState ?? null,
+              isSecureContext: parsed.isSecureContext ?? null,
+            };
+            try {
+              console.log('[remoteSurfaceComputerDebug]', JSON.stringify(debugPayload));
+            } catch {
+              console.log('[remoteSurfaceComputerDebug]', debugPayload);
+            }
+          }
           const hydratedFrameCount =
             remoteComputerDebug && typeof remoteComputerDebug.hydratedFrameCount === 'number'
               ? remoteComputerDebug.hydratedFrameCount
@@ -249,7 +303,7 @@ true;
             text
           );
           const hasDesktopStatus =
-            /desktop page is ready|connecting desktop stream|waiting for desktop frames/i.test(
+            /desktop page is ready|connecting desktop stream|waiting for desktop frames|starting desktop stream|verifying secure remote session|remote access unavailable/i.test(
               text
             );
           if (hydratedFrameCount > 0 || hasDesktopControls || hasDesktopStatus) {
@@ -264,23 +318,6 @@ true;
       onHandleWebViewMessage(event);
     }
   };
-  const entriesToRender =
-    remoteSurfaceTargetKey && !cachedEntries.some(entry => entry.key === remoteSurfaceTargetKey)
-      ? [
-          ...cachedEntries,
-          ...(activeRemoteSurface && remoteSurfaceSource
-            ? [
-                {
-                  key: remoteSurfaceTargetKey,
-                  target: activeRemoteSurface,
-                  source: remoteSurfaceSource,
-                  sourceFingerprint: getSourceFingerprint(remoteSurfaceSource),
-                  bridgeScript: remoteSurfaceBridgeScript,
-                },
-              ]
-            : []),
-        ]
-      : cachedEntries;
   const isActiveTargetReady =
     Boolean(remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) ||
     remoteSurfaceReady;

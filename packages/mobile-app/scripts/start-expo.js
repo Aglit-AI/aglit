@@ -1126,6 +1126,9 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
 
   const chatHostOrigin = publicOrigin;
   const remoteAccessApiUrl = `${publicOrigin.replace(/\/+$/, '')}/remote-access/api`;
+  const remoteSurfaceHostUrl =
+    rootEnv.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
+    `http://app.localhost:${rootEnv.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
 
   const publicApiUrlKeys = [
     'EXPO_PUBLIC_API_BASE_URL',
@@ -1162,6 +1165,13 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
     'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS',
     'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS',
   ];
+  const remoteSurfaceHostUrlKeys = [
+    'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL',
+    'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS',
+    'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID',
+    'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS',
+    'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS',
+  ];
 
   publicApiUrlKeys.forEach(key => {
     process.env[key] = publicApiBaseUrl;
@@ -1179,6 +1189,9 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   });
   remoteAccessApiUrlKeys.forEach(key => {
     process.env[key] = remoteAccessApiUrl;
+  });
+  remoteSurfaceHostUrlKeys.forEach(key => {
+    process.env[key] = remoteSurfaceHostUrl;
   });
 }
 

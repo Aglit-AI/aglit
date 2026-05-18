@@ -7,7 +7,6 @@ import type {
 } from 'react-native';
 import { areShallowEqual } from './page-state-store-utils';
 
-import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
 import type { AgentSummary, TaskSummary } from '../types/mobileApp';
 
 export type HomeBuildShortcutItem = {
@@ -24,10 +23,6 @@ export type HomeBuildShortcutItem = {
 
 export type HomePageViewState = {
   sectionMaxWidth: number;
-  scopedHomeWidgets: MobileHomeWidgetItem[];
-  homeWidgetsLoading: boolean;
-  widgetCardWidth: number;
-  handleOpenHomeWidgetLink: (url: string) => void;
   homeTasks: TaskSummary[];
   taskCardWidth: number | `${number}%`;
   agentsSectionTitle: string;

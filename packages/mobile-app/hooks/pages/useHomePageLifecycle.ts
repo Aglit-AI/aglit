@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 
 import type { MobileAnalyticsParams } from '../../analytics';
-import type { MobileHomeWidgetItem } from '../../components/home/MobileHomeWidgetsSection';
 import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
 import { useMobileHomeRefreshStore } from '../../stores/mobile-home-refresh-store';
 import { useMobileRemoteAuthStore } from '../../stores/mobile-remote-auth-store';
@@ -32,12 +31,10 @@ export type UseHomePageLifecycleProps = {
   loadChats: (limit?: number, options?: LoadChatsOptions) => Promise<void>;
   loadTasks: () => Promise<void>;
   loadHomeReferences: () => Promise<void>;
-  loadHomeWidgets: () => Promise<void>;
   setAgents: (agents: AgentSummary[]) => void;
   setChats: (chats: ConversationSummary[]) => void;
   setTasks: (tasks: TaskSummary[]) => void;
   setAvailableHomeReferences: (references: HomeTrackedReference[]) => void;
-  setHomeWidgets: (widgets: MobileHomeWidgetItem[]) => void;
   setAgentsPage: (page: number) => void;
   setTotalChatCount: (count: number) => void;
   setChatFetchLimit: (limit: number) => void;
@@ -62,12 +59,10 @@ export function useHomePageLifecycle({
   loadChats,
   loadTasks,
   loadHomeReferences,
-  loadHomeWidgets,
   setAgents,
   setChats,
   setTasks,
   setAvailableHomeReferences,
-  setHomeWidgets,
   setAgentsPage,
   setTotalChatCount,
   setChatFetchLimit,
@@ -95,7 +90,6 @@ export function useHomePageLifecycle({
     loadChats,
     loadTasks,
     loadHomeReferences,
-    loadHomeWidgets,
   });
   const setRefreshing = useMobileHomeRefreshStore(state => state.setRefreshing);
   const setRefreshHandler = useMobileHomeRefreshStore(state => state.setRefreshHandler);
@@ -108,9 +102,8 @@ export function useHomePageLifecycle({
       loadChats,
       loadTasks,
       loadHomeReferences,
-      loadHomeWidgets,
     };
-  }, [loadAgents, loadChats, loadHomeReferences, loadHomeWidgets, loadTasks]);
+  }, [loadAgents, loadChats, loadHomeReferences, loadTasks]);
 
   useEffect(() => {
     if (!hasSession) {
@@ -118,7 +111,6 @@ export function useHomePageLifecycle({
       setChats([]);
       setTasks([]);
       setAvailableHomeReferences([]);
-      setHomeWidgets([]);
       setAgentsPage(0);
       setTotalChatCount(0);
       setChatFetchLimit(chatFetchLimitDefault);
@@ -152,7 +144,6 @@ export function useHomePageLifecycle({
       loadChats: runLoadChats,
       loadTasks: runLoadTasks,
       loadHomeReferences: runLoadHomeReferences,
-      loadHomeWidgets: runLoadHomeWidgets,
     } = homeResourceLoadersRef.current;
     if (resolvedActiveDeviceId && !effectiveHasActiveRemoteSessionContext) {
       void runLoadHomeReferences();
@@ -164,7 +155,6 @@ export function useHomePageLifecycle({
     }
     void runLoadTasks();
     void runLoadHomeReferences();
-    void runLoadHomeWidgets();
   }, [
     activeRemoteDeviceId,
     activeRemoteDeviceIdRef,
@@ -180,7 +170,6 @@ export function useHomePageLifecycle({
     setAvailableHomeReferences,
     setChatFetchLimit,
     setChats,
-    setHomeWidgets,
     setTasks,
     setTotalChatCount,
   ]);
@@ -229,9 +218,6 @@ export function useHomePageLifecycle({
           loadHomeReferences().catch(err => {
             console.warn('[handlePullToRefresh] loadHomeReferences failed:', err);
           }),
-          loadHomeWidgets().catch(err => {
-            console.warn('[handlePullToRefresh] loadHomeWidgets failed:', err);
-          }),
         ]),
         timeout,
       ]).catch(err => {
@@ -249,7 +235,6 @@ export function useHomePageLifecycle({
     loadAgents,
     loadChats,
     loadHomeReferences,
-    loadHomeWidgets,
     loadTasks,
     logAppEvent,
     showAnywhereAccessDialog,

@@ -1,6 +1,11 @@
 export type RemoteDesktopDevice = {
   deviceId: string;
   deviceName: string;
+  agentEmailBoxes?: Array<{
+    agentId?: string;
+    actualEmail?: string;
+    emailAlias?: string;
+  }>;
   platform?: 'mac' | 'win' | 'linux';
   enabled?: boolean;
   isHealthy?: boolean;

@@ -1,5 +1,9 @@
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
-import type { LiveStream } from '@aglit-ai/types';
+import type {
+  DeviceTunnelTokenApiResponse,
+  DeviceTunnelTokenResponse,
+  LiveStream,
+} from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
@@ -269,6 +273,13 @@ export interface RemoteAccessMapping {
   defaultVoiceMode?: boolean;
 }
 
+type RegisteredRemoteAccessDeviceInfo = {
+  deviceId: string;
+  deviceName: string;
+  platform: RegisteredDevicePlatform;
+  specs: RegisteredDeviceSpecs;
+};
+
 export interface AgentRouterInfo {
   agentId: string;
   oauthRouter: any; // OAuth router for MCP authentication
@@ -314,6 +325,21 @@ const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
 const TUNNEL_HEALTH_CHECK_TIMEOUT_MS = 12_000;
+const MANAGED_TUNNEL_ORIGIN_HEALTH_PATH = '/remote-access/api/health';
+const CLOUDFLARE_ORIGIN_FAILURE_STATUSES = new Set([
+  502,
+  503,
+  504,
+  520,
+  521,
+  522,
+  523,
+  524,
+  525,
+  526,
+  530,
+  1033,
+]);
 const USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES = 3;
 const readPositiveIntegerEnv = (name: string, fallback: number): number => {
   const raw = process.env[name]?.trim();
@@ -586,8 +612,10 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessFailureCount = 0;
   private userRemoteAccessPendingReachabilityVerification = false;
   private userRemoteAccessPendingVerificationTimer: NodeJS.Timeout | null = null;
+  private userRemoteAccessRecoveryTimer: NodeJS.Timeout | null = null;
   private userTunnelCooldownUntil: number | null = null;
   private userRemoteAccessTunnelStartupPromise: Promise<TunnelInfo> | null = null;
+  private intentionallyStoppedUserTunnelPids: Set<number> = new Set();
   private startupRuntimeRecoveryApplied = false;
 
   // Tracks whether this specific desktop instance should expose public/user tunnels.
@@ -710,6 +738,9 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private isTransientTunnelStartupError(error: unknown): boolean {
+    if (error instanceof RegistrationError && error.isTemporary) {
+      return true;
+    }
     if (this.isRateLimitedError(error)) {
       return true;
     }
@@ -718,6 +749,8 @@ export class RemoteAccessService extends EventEmitter {
     return (
       lower.includes('startup timeout') ||
       lower.includes('tunnel startup failed') ||
+      lower.includes('verification service unreachable') ||
+      lower.includes('operation was aborted due to timeout') ||
       lower.includes('origin unreachable')
     );
   }
@@ -791,12 +824,7 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async getRegisteredDeviceInfo(): Promise<{
-    deviceId: string;
-    deviceName: string;
-    platform: RegisteredDevicePlatform;
-    specs: RegisteredDeviceSpecs;
-  }> {
+  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const systemSettingsService = await this.resolveSystemSettingsService();
     const managedOverrides = getManagedRemoteAccessDeviceOverrides();
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
@@ -1304,6 +1332,44 @@ export class RemoteAccessService extends EventEmitter {
       clearTimeout(this.userRemoteAccessPendingVerificationTimer);
       this.userRemoteAccessPendingVerificationTimer = null;
     }
+  }
+
+  private clearUserTunnelRecoveryTimer(): void {
+    if (this.userRemoteAccessRecoveryTimer) {
+      clearTimeout(this.userRemoteAccessRecoveryTimer);
+      this.userRemoteAccessRecoveryTimer = null;
+    }
+  }
+
+  private scheduleUserRemoteAccessConnectorRecovery(reason: string, delayMs = 1000): void {
+    if (!this.remoteInfraConfig.features.tunnelsEnabled || !this.userRemoteAccessUserId) {
+      return;
+    }
+
+    if (this.userRemoteAccessRecoveryTimer) {
+      verboseLog(
+        `⏳ [UserRemoteAccess] Connector recovery already scheduled; latest reason: ${reason}`
+      );
+      return;
+    }
+
+    this.clearUserTunnelCooldown();
+    this.userRemoteAccessPendingReachabilityVerification = true;
+    this.schedulePendingUserTunnelVerification();
+
+    this.userRemoteAccessRecoveryTimer = setTimeout(() => {
+      this.userRemoteAccessRecoveryTimer = null;
+
+      if (!this.userRemoteAccessUserId) {
+        return;
+      }
+
+      this.log(`🔁 [UserRemoteAccess] Recovering named tunnel connector after: ${reason}`);
+      void this.monitorUserRemoteAccessTunnel().catch(error => {
+        console.error('❌ [UserRemoteAccess] Connector recovery failed:', error);
+      });
+    }, delayMs);
+    this.userRemoteAccessRecoveryTimer.unref?.();
   }
 
   private schedulePendingUserTunnelVerification(): void {
@@ -4581,6 +4647,54 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Call a signed public endpoint that authenticates the device proof in the payload
+   * rather than requiring a user session.
+   */
+  private async callUnauthenticatedManagementService<T>(
+    endpoint: string,
+    payload: Record<string, unknown>
+  ): Promise<T> {
+    const fetch = await getFetch();
+    const url = `${this.managementServiceUrl}/${endpoint}`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'aglit-ai-desktop/1.0.0',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unknown fetch error while contacting service';
+      throw new RegistrationError(`Verification service unreachable: ${message}`, true);
+    }
+
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+
+    if (!response.ok) {
+      const errorRecord = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+      const message =
+        typeof errorRecord.message === 'string'
+          ? errorRecord.message
+          : typeof errorRecord.error === 'string'
+            ? errorRecord.error
+            : `Verification service returned ${response.status}`;
+      throw new RegistrationError(message, response.status >= 500);
+    }
+
+    return parsed as T;
+  }
+
+  /**
    * Call verification service with rate limiting detection and backoff
    */
   private async callManagementService<T>(
@@ -6081,21 +6195,24 @@ export class RemoteAccessService extends EventEmitter {
 
   private async checkTunnelReachability(tunnelUrl: string, agentId?: string): Promise<boolean> {
     const normalizedUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
-    const healthUrl = new URL(
-      '/health',
-      normalizedUrl.endsWith('/') ? normalizedUrl : `${normalizedUrl}/`
-    );
+    const baseUrl = normalizedUrl.endsWith('/') ? normalizedUrl : `${normalizedUrl}/`;
 
     let hostname = '';
     try {
-      hostname = healthUrl.hostname;
+      hostname = new URL(baseUrl).hostname;
     } catch {
       hostname = this.normalizeTunnelHostname(tunnelUrl);
     }
 
+    const isManagedTunnelHostname = this.isManagedTunnelHostname(hostname);
+    const healthPath =
+      isManagedTunnelHostname && agentId === USER_REMOTE_ACCESS_AGENT_ID
+        ? MANAGED_TUNNEL_ORIGIN_HEALTH_PATH
+        : '/health';
+    const healthUrl = new URL(healthPath, baseUrl);
     let skipNetworkCheck = false;
 
-    if (this.isManagedTunnelHostname(hostname)) {
+    if (isManagedTunnelHostname) {
       // Only skip health check if we verified the tunnel very recently (within last 30 seconds)
       // This prevents reusing stale/dead tunnels
       const HEALTH_CHECK_INTERVAL_MS = 30000; // 30 seconds
@@ -6165,9 +6282,8 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    const hostOnlyUrl = new URL(normalizedUrl);
     verboseLog(
-      `🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()} and host ${hostOnlyUrl.origin}`
+      `🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()}`
     );
 
     const controller = new AbortController();
@@ -6180,10 +6296,9 @@ export class RemoteAccessService extends EventEmitter {
       });
       clearTimeout(timeoutId);
 
-      // HTTP 530 means Cloudflare can't reach the origin (cloudflared process is dead)
-      // HTTP 1033 is another Cloudflare error indicating tunnel connection issues
-      // These specifically indicate the tunnel is NOT working even though DNS resolves
-      if (response.status === 530 || response.status === 1033) {
+      // Cloudflare origin/tunnel errors mean DNS and the worker can resolve the hostname,
+      // but the connector or desktop origin is not reachable.
+      if (CLOUDFLARE_ORIGIN_FAILURE_STATUSES.has(response.status)) {
         verboseLog(
           `❌ [Reachability] Tunnel ${tunnelUrl} returned ${response.status} - origin unreachable (cloudflared not connected)`
         );
@@ -6245,6 +6360,38 @@ export class RemoteAccessService extends EventEmitter {
   ): Promise<TunnelInfo | null> {
     const storedState = await this.loadUserTunnelState(userId);
     if (!storedState?.tunnelUrl) {
+      return null;
+    }
+
+    const tunnelProvider = this.tunnelProvider;
+    const registeredDevice = await this.getRegisteredDeviceInfo().catch(() => null);
+    const expectedTunnelUrl =
+      registeredDevice && tunnelProvider?.getConfiguredTunnelUrl
+        ? tunnelProvider.getConfiguredTunnelUrl({
+            localPort: desiredPort,
+            metadata: {
+              deviceId: registeredDevice.deviceId,
+              deviceName: registeredDevice.deviceName,
+            },
+          })
+        : null;
+    if (
+      tunnelProvider &&
+      expectedTunnelUrl &&
+      tunnelProvider.normalizeUrl(storedState.tunnelUrl) !==
+        tunnelProvider.normalizeUrl(expectedTunnelUrl)
+    ) {
+      if (storedState.pid) {
+        try {
+          process.kill(storedState.pid, 'SIGTERM');
+        } catch {
+          // Process already dead or permission denied
+        }
+      }
+      await this.clearUserTunnelState(userId);
+      verboseLog(
+        `❌ [UserRemoteAccess] Stored tunnel ${storedState.tunnelUrl} does not match derived device URL ${expectedTunnelUrl}; provisioning new tunnel`
+      );
       return null;
     }
 
@@ -6434,10 +6581,12 @@ export class RemoteAccessService extends EventEmitter {
 
   private async startUserRemoteAccessTunnelProcess(userId: string): Promise<TunnelInfo> {
     const provider = this.getTunnelProviderOrThrow();
+    const registeredDevice = await this.getRegisteredDeviceInfo();
     const dependenciesReady = await provider.ensureDependencies();
     if (!dependenciesReady) {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
+    const deviceTunnel = await this.requestUserRemoteAccessTunnelToken(registeredDevice);
 
     const localPort = this.tunnelConfig.localPort;
     const normalizedUserId = userId || this.userRemoteAccessUserId || null;
@@ -6454,7 +6603,13 @@ export class RemoteAccessService extends EventEmitter {
 
       const tunnelOptions = {
         localPort,
-        metadata: { purpose: 'user-remote-access', userId: normalizedUserId ?? undefined },
+        metadata: {
+          purpose: 'user-remote-access',
+          userId: normalizedUserId ?? undefined,
+          deviceId: registeredDevice.deviceId,
+          deviceName: registeredDevice.deviceName,
+          cloudflareTunnelToken: deviceTunnel.connectorToken,
+        },
       };
       const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.(tunnelOptions) ?? null;
       const tunnelProcess = provider.spawnTunnel(tunnelOptions);
@@ -6485,6 +6640,7 @@ export class RemoteAccessService extends EventEmitter {
       };
 
       let urlFound = false;
+      let startupSettled = false;
 
       const handleUrlFound = async (rawUrl: string) => {
         if (urlFound) return;
@@ -6529,20 +6685,32 @@ export class RemoteAccessService extends EventEmitter {
             USER_REMOTE_ACCESS_AGENT_ID
           );
           if (!isReachable) {
+            this.userRemoteAccessPendingReachabilityVerification = true;
+            this.schedulePendingUserTunnelVerification();
             console.warn(
-              `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} not yet reachable - Cloudflare edge propagation may take up to 60 seconds`
+              `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} not yet reachable; scheduling connector verification`
             );
+          } else {
+            this.userRemoteAccessPendingReachabilityVerification = false;
+            this.clearPendingUserTunnelVerification();
           }
         } catch {
+          this.userRemoteAccessPendingReachabilityVerification = true;
+          this.schedulePendingUserTunnelVerification();
           console.warn(
-            `⚠️ [UserRemoteAccess] Could not verify tunnel reachability - Cloudflare edge propagation may take up to 60 seconds`
+            `⚠️ [UserRemoteAccess] Could not verify tunnel reachability; scheduling connector verification`
           );
+        }
+
+        if (startupSettled) {
+          return;
         }
 
         verboseLog(
           `✅ [UserRemoteAccess] ${provider.displayName} tunnel active: ${normalizedTunnelUrl}`
         );
         this.emit('tunnel-started', tunnelInfo);
+        startupSettled = true;
         resolve(tunnelInfo);
       };
 
@@ -6575,6 +6743,10 @@ export class RemoteAccessService extends EventEmitter {
 
       tunnelProcess.on('exit', (code, signal) => {
         this.log(`🛑 [UserRemoteAccess] Tunnel process exited: code=${code}, signal=${signal}`);
+        clearTimeout(timeoutId);
+        const pid = tunnelProcess.pid;
+        const intentionallyStopped =
+          typeof pid === 'number' && this.intentionallyStoppedUserTunnelPids.delete(pid);
 
         if (this.userRemoteAccessTunnel?.info) {
           this.userRemoteAccessTunnel.info.status = 'inactive';
@@ -6586,6 +6758,21 @@ export class RemoteAccessService extends EventEmitter {
         }
 
         this.userRemoteAccessTunnel = null;
+
+        if (normalizedUserId) {
+          void this.clearUserTunnelState(normalizedUserId);
+        }
+
+        if (!startupSettled) {
+          startupSettled = true;
+          reject(new Error('User remote access tunnel exited before startup completed'));
+        }
+
+        if (!intentionallyStopped) {
+          this.scheduleUserRemoteAccessConnectorRecovery(
+            `cloudflared exited (code=${code}, signal=${signal})`
+          );
+        }
       });
 
       tunnelProcess.on('error', error => {
@@ -6596,7 +6783,8 @@ export class RemoteAccessService extends EventEmitter {
         }
         void this.cleanupUserRemoteAccessTunnel();
 
-        if (!urlFound) {
+        if (!startupSettled && !urlFound) {
+          startupSettled = true;
           reject(error);
         }
       });
@@ -6614,6 +6802,11 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const { process: tunnelProcess, info } = entry;
+    const pid = tunnelProcess?.pid;
+    if (typeof pid === 'number' && Number.isFinite(pid)) {
+      this.intentionallyStoppedUserTunnelPids.add(pid);
+      this.recentlyCreatedTunnels.delete(pid);
+    }
 
     if (tunnelProcess && !tunnelProcess.killed) {
       try {
@@ -6623,11 +6816,6 @@ export class RemoteAccessService extends EventEmitter {
           `⚠️ [UserRemoteAccess] Could not terminate tunnel process ${tunnelProcess.pid}: ${error}`
         );
       }
-    }
-
-    const pid = tunnelProcess?.pid;
-    if (typeof pid === 'number' && Number.isFinite(pid)) {
-      this.recentlyCreatedTunnels.delete(pid);
     }
 
     if (info) {
@@ -6670,6 +6858,7 @@ export class RemoteAccessService extends EventEmitter {
       this.userRemoteAccessHeartbeat = null;
       verboseLog('🛑 [Heartbeat] Stopped user remote access heartbeat');
     }
+    this.clearUserTunnelRecoveryTimer();
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
@@ -6827,7 +7016,15 @@ export class RemoteAccessService extends EventEmitter {
             '❌ [UserRemoteAccess] Failed to restart user remote access tunnel:',
             error
           );
-          await this.clearBrokenUserRemoteAccessRegistration(userId);
+          if (this.isTransientTunnelStartupError(error)) {
+            this.userRemoteAccessPendingReachabilityVerification = true;
+            this.scheduleUserRemoteAccessConnectorRecovery(
+              `tunnel restart failed temporarily (${error instanceof Error ? error.message : 'unknown error'})`,
+              USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS
+            );
+          } else {
+            await this.clearBrokenUserRemoteAccessRegistration(userId);
+          }
           if (this.isRateLimitedError(error)) {
             this.setUserTunnelCooldown(2 * 60 * 1000);
           }
@@ -7113,7 +7310,14 @@ export class RemoteAccessService extends EventEmitter {
           );
           this.userRemoteAccessUserId = userId;
           this.startUserRemoteAccessHeartbeat();
-          void this.clearBrokenUserRemoteAccessRegistration(userId);
+          if (this.isTransientTunnelStartupError(tunnelError)) {
+            this.scheduleUserRemoteAccessConnectorRecovery(
+              `initial tunnel setup failed temporarily (${tunnelError instanceof Error ? tunnelError.message : 'unknown error'})`,
+              USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS
+            );
+          } else {
+            void this.clearBrokenUserRemoteAccessRegistration(userId);
+          }
         }
       } else {
         // Disable remote access - cleanup tunnels
@@ -7226,11 +7430,60 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Request a Cloudflare connector token for this device's derived API hostname.
+   * This is intentionally unauthenticated user-wise: the public API verifies the
+   * app private key signature and binds it to the device id.
+   */
+  private async requestUserRemoteAccessTunnelToken(
+    registeredDevice: RegisteredRemoteAccessDeviceInfo
+  ): Promise<DeviceTunnelTokenResponse> {
+    const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+    const timestamp = Date.now();
+    const signature = RSAOperations.signForSubdomainRegistration(
+      appRSAKeypair.publicKey,
+      timestamp,
+      appRSAKeypair.privateKey
+    ).signature;
+
+    const response = await this.callUnauthenticatedManagementService<DeviceTunnelTokenApiResponse>(
+      'subdomains/register-device',
+      {
+        publicKey: appRSAKeypair.publicKey,
+        fingerprint: appRSAKeypair.fingerprint,
+        allowedAgents: [],
+        signature,
+        timestamp,
+        deviceTunnel: {
+          deviceId: registeredDevice.deviceId,
+          deviceName: registeredDevice.deviceName,
+          localPort: this.tunnelConfig.localPort,
+        },
+        mcpServerInfo: {
+          localPort: this.tunnelConfig.localPort,
+          tunnelUrl: '',
+          tunnelStartedAt: new Date().toISOString(),
+          tunnelStatus: 'active',
+        },
+      }
+    );
+
+    if (!response.success) {
+      throw new RegistrationError(response.message || response.error, true);
+    }
+
+    return response;
+  }
+
+  /**
    * Register this remote access device with the public API. The public API derives
    * the managed device API URL from deviceId instead of accepting a tunnel URL.
    */
-  private async registerUserRemoteAccessWithAPI(_userId: string): Promise<void> {
-    const { deviceId, deviceName, platform, specs } = await this.getRegisteredDeviceInfo();
+  private async registerUserRemoteAccessWithAPI(
+    _userId: string,
+    registeredDevice?: RegisteredRemoteAccessDeviceInfo
+  ): Promise<void> {
+    const { deviceId, deviceName, platform, specs } =
+      registeredDevice ?? (await this.getRegisteredDeviceInfo());
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
@@ -7248,16 +7501,17 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const response = await this.callManagementService<{
         success: boolean;
-        deviceId?: string;
         totalDevices?: number;
-      }>('users/me/devices', registrationPayload);
+      }>(
+        'users/me/devices',
+        registrationPayload
+      );
 
       if (response.success) {
         this.log(
           `✅ Successfully registered device with public API (total devices: ${response.totalDevices ?? 'unknown'})`
         );
         this.userRemoteAccessRegistrationAt = Date.now();
-        return;
       }
     } catch (error) {
       if (

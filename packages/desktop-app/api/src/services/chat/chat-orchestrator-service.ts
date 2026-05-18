@@ -3740,7 +3740,7 @@ export class ChatOrchestratorService {
     hostEnv.CLAUDE_DISABLE_TUI = '1';
 
     const endPrepareSession = timeStart(`adapter.prepareSession (${provider})`);
-    adapter.prepareSession(agentId, sessionId, sessionPath, cwd);
+    adapter.prepareSession(agentId, sessionId, sessionPath, cwd, { env: baseEnv });
     endPrepareSession();
 
     const configEnv: Record<string, string> = {};

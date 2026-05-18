@@ -1,6 +1,5 @@
 import { useEffect, useMemo } from 'react';
 
-import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
 import {
   hasManagedScopeIdentity,
   matchesChatLandingAglitScope,
@@ -24,7 +23,6 @@ type UseHomeResourcesScopeProps = {
   setSelectedHomeScopeValue: (value: string) => void;
   agents: AgentSummary[];
   tasks: TaskSummary[];
-  homeWidgets: MobileHomeWidgetItem[];
   selectedChatLandingAglit: ChatLandingAglitOption;
   selectedChatLandingAgentId: string;
   buildHomeScopeValueForChatLandingAglit: (option: ChatLandingAglitOption) => string;
@@ -52,7 +50,6 @@ export function useHomeResourcesScope({
   setSelectedHomeScopeValue,
   agents,
   tasks,
-  homeWidgets,
   selectedChatLandingAglit,
   selectedChatLandingAgentId,
   buildHomeScopeValueForChatLandingAglit,
@@ -61,7 +58,6 @@ export function useHomeResourcesScope({
 }: UseHomeResourcesScopeProps): {
   displayedAgents: AgentSummary[];
   homeTasks: TaskSummary[];
-  scopedHomeWidgets: MobileHomeWidgetItem[];
   chatLandingSortedTasks: TaskSummary[];
 } {
   const normalizedSelectedChatLandingAglit = useMemo<ChatLandingAglitOption>(() => {
@@ -260,15 +256,6 @@ export function useHomeResourcesScope({
     tasks,
   ]);
 
-  const scopedHomeWidgets = useMemo<MobileHomeWidgetItem[]>(() => {
-    if (selectedHomeScope.kind === 'all') {
-      return homeWidgets;
-    }
-    return homeWidgets.filter(widget =>
-      scopeMatchesManagedSource(toManagedScopeSource(widget.managedSource))
-    );
-  }, [homeWidgets, selectedHomeScope.kind]);
-
   const homeTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
     return [...scopedTasks].sort((a, b) => {
@@ -329,7 +316,6 @@ export function useHomeResourcesScope({
   return {
     displayedAgents,
     homeTasks,
-    scopedHomeWidgets,
     chatLandingSortedTasks,
   };
 }

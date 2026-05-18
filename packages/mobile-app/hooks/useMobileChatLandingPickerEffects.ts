@@ -63,19 +63,13 @@ export function useMobileChatLandingPickerEffects(props: any) {
     if (!hasSession || !hasActiveChatLandingPersonalizationRun) {
       if (chatLandingPersonalizationWasRunningRef.current) {
         chatLandingPersonalizationWasRunningRef.current = false;
-        void loadChatLandingFeed(
-          selectedChatLandingAgentId,
-          selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
-        );
+        void loadChatLandingFeed(selectedChatLandingAgentId, selectedChatLandingAglit.id);
       }
       return;
     }
     chatLandingPersonalizationWasRunningRef.current = true;
     const interval = setInterval(() => {
-      void loadChatLandingFeed(
-        selectedChatLandingAgentId,
-        selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
-      );
+      void loadChatLandingFeed(selectedChatLandingAgentId, selectedChatLandingAglit.id);
     }, 12000);
     return () => clearInterval(interval);
   }, [

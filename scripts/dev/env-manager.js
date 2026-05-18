@@ -1058,6 +1058,7 @@ function syncWrangler(environment) {
     'STRIPE_WEBHOOK_SECRET',
     'APPLE_PRIVATE_KEY',
     'APNS_KEY',
+    'CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN',
   ];
 
   const publicApiDir = path.join(ROOT_DIR, 'packages', 'public-api');

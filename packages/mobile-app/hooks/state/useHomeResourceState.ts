@@ -6,7 +6,6 @@ import type {
   HomeTrackedReference,
   TaskSummary,
 } from '../../types/mobileApp';
-import type { MobileHomeWidgetItem } from '../../components/home/MobileHomeWidgetsSection';
 import { useMobileChatHistoryStateStore } from '../../stores/mobile-chat-history-state-store';
 
 type UseHomeResourceStateProps = {
@@ -43,10 +42,6 @@ export function useHomeResourceState({
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
-
-  const [homeWidgets, setHomeWidgets] = useState<MobileHomeWidgetItem[]>([]);
-  const [homeWidgetsLoading, setHomeWidgetsLoading] = useState(false);
-  const homeWidgetsRefreshInFlightRef = useRef(false);
 
   useEffect(() => {
     setChatHistoryDrawerInputState({
@@ -101,10 +96,5 @@ export function useHomeResourceState({
     setTasksLoading,
     runningTaskId,
     setRunningTaskId,
-    homeWidgets,
-    setHomeWidgets,
-    homeWidgetsLoading,
-    setHomeWidgetsLoading,
-    homeWidgetsRefreshInFlightRef,
   };
 }

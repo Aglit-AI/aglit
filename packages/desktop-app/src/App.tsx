@@ -71,7 +71,6 @@ import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { SkillsPage } from './pages/skills/SkillsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
-import { WidgetsPage } from './pages/widgets/WidgetsPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
@@ -3064,11 +3063,6 @@ function AppShell({
                     {effectiveView === 'security-sessions' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <SecuritySessionsPage />
-                      </div>
-                    )}
-                    {effectiveView === 'widgets' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <WidgetsPage />
                       </div>
                     )}
                     {effectiveView === 'apps' && (

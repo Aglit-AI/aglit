@@ -10,6 +10,7 @@ import {
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   type WebRtcInputMessage,
+  formatWebRtcDebugPayload,
   isWebRtcInputMessage,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
@@ -97,6 +98,7 @@ type ActiveWebRtcHostConnection = {
   lastHostEventAt: number;
   pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string } | null;
   moveDispatchTimer: number | null;
+  moveDispatchInFlight: boolean;
   reliableInputQueue: Promise<void>;
 };
 
@@ -519,16 +521,20 @@ export function RemoteDesktopWebRtcHostProvider({
   );
 
   const scheduleMoveDispatch = useCallback((connection: ActiveWebRtcHostConnection) => {
-    if (connection.moveDispatchTimer != null) {
+    if (connection.moveDispatchTimer != null || connection.moveDispatchInFlight) {
       return;
     }
     connection.moveDispatchTimer = window.setTimeout(() => {
       connection.moveDispatchTimer = null;
+      if (connection.moveDispatchInFlight) {
+        return;
+      }
       const pending = connection.pendingMoveMessage;
       connection.pendingMoveMessage = null;
       if (!pending) {
         return;
       }
+      connection.moveDispatchInFlight = true;
       void dispatchWebRtcInputMessage(pending.message, pending.sessionId, connection.agentId)
         .then(() => {
           console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
@@ -545,6 +551,12 @@ export function RemoteDesktopWebRtcHostProvider({
             webrtcSessionId: connection.request.webrtcSessionId,
             error,
           });
+        })
+        .finally(() => {
+          connection.moveDispatchInFlight = false;
+          if (connection.pendingMoveMessage) {
+            scheduleMoveDispatch(connection);
+          }
         });
     }, 16);
   }, []);
@@ -1006,6 +1018,7 @@ export function RemoteDesktopWebRtcHostProvider({
           lastHostEventAt: 0,
           pendingMoveMessage: null,
           moveDispatchTimer: null,
+          moveDispatchInFlight: false,
           reliableInputQueue: Promise.resolve(),
         };
         activeHostsRef.current.set(request.webrtcSessionId, connection);
@@ -1071,6 +1084,24 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         };
 
+        peer.onicecandidateerror = event => {
+          console.warn(
+            '[RemoteDesktopWebRtcHost] ICE candidate error',
+            formatWebRtcDebugPayload({
+              sessionId: currentSessionId,
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+              address: event.address ?? null,
+              port: event.port ?? null,
+              url: event.url ?? null,
+              errorCode: event.errorCode,
+              errorText: event.errorText,
+              iceConnectionState: peer.iceConnectionState,
+              connectionState: peer.connectionState,
+            })
+          );
+        };
+
         peer.oniceconnectionstatechange = () => {
           if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
             console.log('[RemoteDesktopWebRtcHost] ICE connection state changed', {
@@ -1082,17 +1113,20 @@ export function RemoteDesktopWebRtcHostProvider({
           if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {
             void summarizeWebRtcSelectedCandidatePairs(peer)
               .then(selectedCandidatePairs => {
-                console.warn('[RemoteDesktopWebRtcHost] ICE candidate pair diagnostics', {
-                  sessionId: currentSessionId,
-                  streamId: request.streamId,
-                  webrtcSessionId: request.webrtcSessionId,
-                  iceConnectionState: peer.iceConnectionState,
-                  connectionState: peer.connectionState,
-                  hostCandidateCount,
-                  viewerCandidateCount,
-                  pendingViewerCandidateCount: pendingViewerIceCandidates.length,
-                  selectedCandidatePairs,
-                });
+                console.warn(
+                  '[RemoteDesktopWebRtcHost] ICE candidate pair diagnostics',
+                  formatWebRtcDebugPayload({
+                    sessionId: currentSessionId,
+                    streamId: request.streamId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    iceConnectionState: peer.iceConnectionState,
+                    connectionState: peer.connectionState,
+                    hostCandidateCount,
+                    viewerCandidateCount,
+                    pendingViewerCandidateCount: pendingViewerIceCandidates.length,
+                    selectedCandidatePairs,
+                  })
+                );
               })
               .catch(error => {
                 console.warn('[RemoteDesktopWebRtcHost] Failed to collect ICE stats', {

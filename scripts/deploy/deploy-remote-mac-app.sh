@@ -56,6 +56,7 @@ HOST_LOCAL_MODE=0
 GUEST_SIGN_TIMEOUT_SECONDS=900
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
+VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -388,7 +389,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q python3 -' \
+  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_VM_DISPLAY=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -399,7 +400,8 @@ remote_env_cmd="$(
     "$SIGN_STAGED_APP" \
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
-    "$DELTA_UNPACKED_RUNTIME_ONLY"
+    "$DELTA_UNPACKED_RUNTIME_ONLY" \
+    "$VM_DISPLAY"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
@@ -414,6 +416,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_SIGN_IDENTITY="$SIGN_IDENTITY" \
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
+    HOST_FANOUT_VM_DISPLAY="$VM_DISPLAY" \
     python3 - <<'PY'
 import base64
 import json
@@ -437,6 +440,7 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
+vm_display = os.environ.get('HOST_FANOUT_VM_DISPLAY', '1280x800px').strip()
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -759,6 +763,26 @@ def tart_get(vm_name):
     result = run([tart, 'get', vm_name, '--format', 'json'])
     return json.loads(result.stdout.decode('utf-8'))
 
+def wait_until_vm_stopped(vm_name, timeout_s=60):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        info = tart_get(vm_name)
+        if info.get('Running') is not True:
+            return
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
+
+def ensure_vm_display(vm_name):
+    if not vm_display:
+        return
+    info = tart_get(vm_name)
+    if str(info.get('Display') or '').strip().lower() == vm_display.lower():
+        return
+    if info.get('Running') is True:
+        run([tart, 'stop', vm_name], timeout=60)
+        wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+
 def reserve_tcp_port():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(('0.0.0.0', 0))
@@ -882,6 +906,7 @@ def start_http_payload_server():
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
 def ensure_vm_running(vm_name):
+    ensure_vm_display(vm_name)
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
@@ -889,16 +914,9 @@ def ensure_vm_running(vm_name):
             return
         except Exception:
             run([tart, 'stop', vm_name], timeout=60)
-            deadline = time.time() + 60
-            while time.time() < deadline:
-                info = tart_get(vm_name)
-                if info.get('Running') is not True:
-                    break
-                time.sleep(2)
-            else:
-                raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
+            wait_until_vm_stopped(vm_name)
     subprocess.Popen(
-        [tart, 'run', '--no-graphics', vm_name],
+        [tart, 'run', vm_name],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -1251,7 +1269,7 @@ with open(plist_path, 'wb') as handle:
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
 managed_app_path={q(app_path)}
-seed_screen_capture_tcc_db() {{
+seed_managed_tcc_db() {{
   tcc_db="$1"
   [ -f "$tcc_db" ] || return 0
   [ -w "$tcc_db" ] || return 0
@@ -1261,17 +1279,19 @@ seed_screen_capture_tcc_db() {{
   renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
   gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
   screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('kTCCServiceScreenCapture','$client',0,2,4,1,0,cast(strftime('%s','now') as integer));" || true
-  done
-  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
-    [ -e "$client" ] || continue
-    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('kTCCServiceScreenCapture','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
+    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$client',0,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+    done
+    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
+      [ -e "$client" ] || continue
+      escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+    done
   done
 }}
-seed_screen_capture_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
-seed_screen_capture_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
+seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
+seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
 killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
@@ -1478,6 +1498,7 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
+vm_display = os.environ.get('HOST_FANOUT_VM_DISPLAY', '1280x800px').strip()
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -1801,6 +1822,26 @@ def tart_get(vm_name):
     result = run([tart, 'get', vm_name, '--format', 'json'])
     return json.loads(result.stdout.decode('utf-8'))
 
+def wait_until_vm_stopped(vm_name, timeout_s=60):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        info = tart_get(vm_name)
+        if info.get('Running') is not True:
+            return
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
+
+def ensure_vm_display(vm_name):
+    if not vm_display:
+        return
+    info = tart_get(vm_name)
+    if str(info.get('Display') or '').strip().lower() == vm_display.lower():
+        return
+    if info.get('Running') is True:
+        run([tart, 'stop', vm_name], timeout=60)
+        wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+
 def reserve_tcp_port():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(('0.0.0.0', 0))
@@ -1924,6 +1965,7 @@ def start_http_payload_server():
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
 def ensure_vm_running(vm_name):
+    ensure_vm_display(vm_name)
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
@@ -1931,16 +1973,9 @@ def ensure_vm_running(vm_name):
             return
         except Exception:
             run([tart, 'stop', vm_name], timeout=60)
-            deadline = time.time() + 60
-            while time.time() < deadline:
-                info = tart_get(vm_name)
-                if info.get('Running') is not True:
-                    break
-                time.sleep(2)
-            else:
-                raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
+            wait_until_vm_stopped(vm_name)
     subprocess.Popen(
-        [tart, 'run', '--no-graphics', vm_name],
+        [tart, 'run', vm_name],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -2279,6 +2314,31 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
+managed_app_path={q(app_path)}
+seed_managed_tcc_db() {{
+  tcc_db="$1"
+  [ -f "$tcc_db" ] || return 0
+  [ -w "$tcc_db" ] || return 0
+  sqlite_bin="$(command -v sqlite3 || true)"
+  [ -n "$sqlite_bin" ] || return 0
+  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
+  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
+  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
+  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
+    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$client',0,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+    done
+    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
+      [ -e "$client" ] || continue
+      escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+    done
+  done
+}}
+seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
+seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
+killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
 launchctl kickstart -k "gui/$uid/$label" || true
