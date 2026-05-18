@@ -45,6 +45,7 @@ export type RemoteDesktopDevice = {
   deviceId: string;
   deviceName: string;
   enabled?: boolean;
+  isHealthy?: boolean;
   shared?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   scopeType?: 'company' | 'organization' | 'team';

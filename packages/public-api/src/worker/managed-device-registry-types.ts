@@ -34,12 +34,22 @@ export type ManagedRegistryEmailTaskTriggers = {
   enabled?: boolean;
 };
 
+export type ManagedRegistryDeviceSpecs = {
+  architecture?: string;
+  osVersion?: string;
+  cpuModel?: string;
+  cpuCores?: number;
+  memoryGb?: number;
+  storageGb?: number;
+};
+
 export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
   dns?: string;
   tags?: string[];
   platform: ManagedRegistryPlatform;
+  specs?: ManagedRegistryDeviceSpecs;
   remoteAccess?: ManagedRegistryRemoteAccess;
   rolloutEnabled?: boolean;
   emailTaskTriggers?: ManagedRegistryEmailTaskTriggers;
@@ -76,6 +86,9 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
     dns: normalizeOptionalString(record.dns) || undefined,
     tags: normalizeStringArray(record.tags),
     platform,
+    ...(record.specs && typeof record.specs === 'object'
+      ? { specs: record.specs as ManagedRegistryDeviceSpecs }
+      : {}),
     ...(record.remoteAccess && typeof record.remoteAccess === 'object'
       ? { remoteAccess: record.remoteAccess as ManagedRegistryRemoteAccess }
       : {}),

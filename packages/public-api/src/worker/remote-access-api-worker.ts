@@ -3,7 +3,10 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '@aglit-ai/public-api-client';
+import {
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
+  PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER,
+} from '@aglit-ai/public-api-client';
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_ERRORS,
@@ -74,6 +77,20 @@ const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
     .filter(entry => typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0)
     .map(entry => [entry.deviceId!.trim(), entry])
 );
+
+const resolveDeviceDisplayName = (
+  deviceId: string | null | undefined,
+  ...candidates: Array<string | null | undefined>
+): string => {
+  for (const candidate of candidates) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed) {
+      return trimmed;
+    }
+  }
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  return normalizedDeviceId || 'unknown-device';
+};
 
 /**
  * User tunnel registration from KV.
@@ -528,10 +545,11 @@ const remoteDeviceIdsMatch = (
   );
 };
 
-const resolveManagedRegistryDeviceName = (
+const resolveManagedRegistryDeviceMetadata = (
   deviceId: string | null | undefined,
   managedByRegistry: boolean | null | undefined
-): string | null => {
+): Pick<DeviceRegistration, 'deviceName'> &
+  Partial<Pick<DeviceRegistration, 'platform' | 'specs'>> | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   if (!normalizedDeviceId) {
     return null;
@@ -540,9 +558,18 @@ const resolveManagedRegistryDeviceName = (
   if (!entry && managedByRegistry !== true) {
     return null;
   }
-  return typeof entry?.deviceName === 'string' && entry.deviceName.trim().length > 0
-    ? entry.deviceName.trim()
-    : null;
+  const deviceName =
+    typeof entry?.deviceName === 'string' && entry.deviceName.trim().length > 0
+      ? entry.deviceName.trim()
+      : null;
+  if (!deviceName) {
+    return null;
+  }
+  return {
+    deviceName,
+    ...(entry?.platform ? { platform: entry.platform } : {}),
+    ...(entry?.specs ? { specs: entry.specs } : {}),
+  };
 };
 
 const loadManagedRegistryDeviceForViewer = (
@@ -981,19 +1008,24 @@ const scopedRemoteDeviceToDeviceRegistration = (
   if (!isScopedRemoteDeviceRecord(device) || device.enabled === false) {
     return null;
   }
+  const registryMetadata = resolveManagedRegistryDeviceMetadata(
+    device.deviceId,
+    device.managedByRegistry
+  );
   return {
     deviceId: device.deviceId,
-    deviceName:
-      resolveManagedRegistryDeviceName(device.deviceId, device.managedByRegistry) ??
-      device.deviceName ??
-      'Shared Desktop',
+    deviceName: resolveDeviceDisplayName(device.deviceId, registryMetadata?.deviceName, device.deviceName),
     enabled: true,
     registeredAt: device.registeredAt || '',
     lastUpdated: device.lastUpdated || '',
     ...(device.lastSeen ? { lastSeen: device.lastSeen } : {}),
     ...(device.managedByRegistry === true ? { managedByRegistry: true } : {}),
-    ...(device.platform ? { platform: device.platform } : {}),
-    ...(device.specs ? { specs: device.specs } : {}),
+    ...(registryMetadata?.platform ?? device.platform
+      ? { platform: registryMetadata?.platform ?? device.platform }
+      : {}),
+    ...(registryMetadata?.specs ?? device.specs
+      ? { specs: registryMetadata?.specs ?? device.specs }
+      : {}),
   };
 };
 
@@ -1009,7 +1041,7 @@ const buildDeterministicDeviceRegistration = (
   const now = new Date().toISOString();
   return {
     deviceId: normalizedDeviceId,
-    deviceName: overrides.deviceName ?? 'Remote Desktop',
+    deviceName: resolveDeviceDisplayName(normalizedDeviceId, overrides.deviceName),
     enabled: overrides.enabled ?? true,
     registeredAt: overrides.registeredAt ?? now,
     lastUpdated: overrides.lastUpdated ?? now,
@@ -1017,6 +1049,18 @@ const buildDeterministicDeviceRegistration = (
     ...(overrides.managedByRegistry === true ? { managedByRegistry: true } : {}),
     ...(overrides.platform ? { platform: overrides.platform } : {}),
     ...(overrides.specs ? { specs: overrides.specs } : {}),
+  };
+};
+
+const resolveDeterministicDeviceOverrides = (
+  deviceId: string | null | undefined,
+  fallback?: string
+): Partial<DeviceRegistration> => {
+  const registryMetadata = resolveManagedRegistryDeviceMetadata(deviceId, true);
+  return {
+    deviceName: resolveDeviceDisplayName(deviceId, registryMetadata?.deviceName, fallback),
+    ...(registryMetadata?.platform ? { platform: registryMetadata.platform } : {}),
+    ...(registryMetadata?.specs ? { specs: registryMetadata.specs } : {}),
   };
 };
 
@@ -4726,6 +4770,35 @@ const resolveAuthenticatedUser = async (
     }
   }
 
+  const publicSessionHeader =
+    c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ??
+    c.req.header('X-Aglit-Public-Chat-Session') ??
+    null;
+  const publicSessionId =
+    typeof publicSessionHeader === 'string' && publicSessionHeader.trim().length > 0
+      ? publicSessionHeader.trim()
+      : null;
+  if (publicSessionId) {
+    const csrfHeader = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
+    try {
+      const session = await authService.validateSession(publicSessionId);
+      if (session?.email && authService.validateCsrfToken(session.csrfToken, csrfHeader)) {
+        return {
+          email: session.email.toLowerCase(),
+          id: session.userId || `session_${publicSessionId.substring(0, 8)}`,
+          source: 'session',
+        };
+      }
+      console.warn('[RemoteChatProxy] Public session header auth failed', {
+        hasSession: Boolean(session),
+        hasEmail: Boolean(session?.email),
+        hasCsrfHeader: Boolean(csrfHeader),
+      });
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Public session header validation failed', error);
+    }
+  }
+
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
   const cookieAccessToken = parseCookieValue(cookieHeader, ACCESS_TOKEN_COOKIE);
@@ -5281,11 +5354,10 @@ const resolveTunnelRegistrationForRequestedDevice = async (
           devices: [
             {
               deviceId: globalDeviceRegistration.deviceId,
-              deviceName:
-                typeof globalDeviceRegistration.deviceName === 'string' &&
-                globalDeviceRegistration.deviceName.trim()
-                  ? globalDeviceRegistration.deviceName.trim()
-                  : 'Remote Desktop',
+              deviceName: resolveDeviceDisplayName(
+                globalDeviceRegistration.deviceId,
+                globalDeviceRegistration.deviceName
+              ),
               enabled: globalDeviceRegistration.enabled !== false,
               registeredAt,
               lastUpdated,
@@ -5413,9 +5485,11 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
 
   const deterministicDevice =
     requestedDeviceId && effectiveRequestedDeviceId === requestedDeviceId.trim()
-      ? buildDeterministicDeviceRegistration(getRemoteEnv(c), effectiveRequestedDeviceId, {
-          deviceName: 'Shared Desktop',
-        })
+      ? buildDeterministicDeviceRegistration(
+          getRemoteEnv(c),
+          effectiveRequestedDeviceId,
+          resolveDeterministicDeviceOverrides(effectiveRequestedDeviceId)
+        )
       : null;
   if (deterministicDevice) {
     console.log('[RemoteChatProxy] Anonymous workspace tunnel selection', {
@@ -5536,14 +5610,19 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
       };
     }
 
-    const normalizedSharedDevicePlatform = normalizeDevicePlatform(effectiveSharedDevice.platform);
+    const registryMetadata = resolveManagedRegistryDeviceMetadata(
+      effectiveRequestedDeviceId,
+      effectiveSharedDevice.managedByRegistry
+    );
+    const normalizedSharedDevicePlatform =
+      registryMetadata?.platform ?? normalizeDevicePlatform(effectiveSharedDevice.platform);
     const scopedDeviceRegistration: DeviceRegistration = {
       deviceId: effectiveRequestedDeviceId,
-      deviceName:
-        typeof effectiveSharedDevice.deviceName === 'string' &&
-        effectiveSharedDevice.deviceName.trim()
-          ? effectiveSharedDevice.deviceName.trim()
-          : 'Shared Desktop',
+      deviceName: resolveDeviceDisplayName(
+        effectiveRequestedDeviceId,
+        registryMetadata?.deviceName,
+        effectiveSharedDevice.deviceName
+      ),
       enabled: effectiveSharedDevice.enabled !== false,
       registeredAt:
         typeof effectiveSharedDevice.registeredAt === 'string' &&
@@ -5561,7 +5640,9 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
         : {}),
       ...(effectiveSharedDevice.managedByRegistry === true ? { managedByRegistry: true } : {}),
       ...(normalizedSharedDevicePlatform ? { platform: normalizedSharedDevicePlatform } : {}),
-      ...(effectiveSharedDevice.specs ? { specs: effectiveSharedDevice.specs } : {}),
+      ...(registryMetadata?.specs ?? effectiveSharedDevice.specs
+        ? { specs: registryMetadata?.specs ?? effectiveSharedDevice.specs }
+        : {}),
     };
     const ownerTunnelUrl = resolveDeviceTunnelUrl(ownerPinnedDevice?.deviceId, getRemoteEnv(c));
     const preferScopedTunnel =
@@ -6756,9 +6837,11 @@ const serveRemoteAccessPageEntry = async (
   if (isScopedAccessRoute && workspaceId && exposeScopedIds) {
     const requestedDeviceId = normalizeRequestedRemoteDeviceId(trimOptionalString(deviceId));
     const deterministicRequestedDevice = requestedDeviceId
-      ? buildDeterministicDeviceRegistration(getRemoteEnv(c), requestedDeviceId, {
-          deviceName: 'Shared Desktop',
-        })
+      ? buildDeterministicDeviceRegistration(
+          getRemoteEnv(c),
+          requestedDeviceId,
+          resolveDeterministicDeviceOverrides(requestedDeviceId)
+        )
       : null;
     let availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedDevice
       ? [deterministicRequestedDevice]
@@ -8170,9 +8253,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const deterministicRequestedAuthDevice =
       hasScopedAccessContext && requestedDeviceId
-        ? buildDeterministicDeviceRegistration(env, requestedDeviceId, {
-            deviceName: 'Shared Desktop',
-          })
+        ? buildDeterministicDeviceRegistration(
+            env,
+            requestedDeviceId,
+            resolveDeterministicDeviceOverrides(requestedDeviceId)
+          )
         : null;
     const availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedAuthDevice
       ? [deterministicRequestedAuthDevice]
@@ -9659,7 +9744,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         response = await executeFetch();
       }
 
-      if (response.status === 502 || response.status === 503 || response.status === 504) {
+      if (isTransientTunnelStatus(response.status)) {
         if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(
             '[RemoteChatProxy] Upstream returned',

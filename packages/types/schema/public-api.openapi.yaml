@@ -1497,6 +1497,8 @@ components:
           type: string
         enabled:
           type: boolean
+        isHealthy:
+          type: boolean
         shared:
           type: boolean
         registrationType:

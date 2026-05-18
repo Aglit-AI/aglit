@@ -1419,6 +1419,37 @@ describe('Multi-device remote access', () => {
     expect(json.totalDevices).toBeGreaterThanOrEqual(2);
   });
 
+  it('includes managed registry devices allowed by email pattern in GET /me/devices', async () => {
+    const env = createEnv();
+
+    currentUserId = 'email-user-demo-viewer';
+    currentUserEmail = 'allen@aglit.ai';
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{ deviceId: string; deviceName: string; shared: boolean }>;
+      totalDevices: number;
+    };
+
+    expect(json.success).toBe(true);
+    expect(json.devices.map(device => device.deviceId)).toEqual(
+      expect.arrayContaining(['6ff440cb793a8849', '7ff0961a4b103a28'])
+    );
+    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(true);
+    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.shared).toBe(true);
+    expect(json.totalDevices).toBeGreaterThanOrEqual(2);
+  });
+
   it('migrates legacy single-device record to multi-device format', async () => {
     // Set up legacy single-device record
     await tunnelRegistry.put(

@@ -1222,6 +1222,35 @@ const buildDeterministicDeviceApiOrigin = (
   return `https://${normalizedDeviceId}-api.${domain}`;
 };
 
+const MANAGED_DEVICE_HEALTH_CHECK_TIMEOUT_MS = 2500;
+
+const checkManagedDeviceHealth = async (
+  env: Pick<Env, 'DOMAIN_NAME'>,
+  deviceId: string
+): Promise<boolean> => {
+  const origin = buildDeterministicDeviceApiOrigin(deviceId, env);
+  if (!origin) {
+    return false;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), MANAGED_DEVICE_HEALTH_CHECK_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${origin}/remote-access/api/health`, {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
     return null;
@@ -1237,6 +1266,7 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
 };
 
 const SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
+const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
 
 const normalizeCompanyName = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -1770,12 +1800,32 @@ const listManagedRegistryDevicesForUser = (
   registeredAt?: string;
   lastUpdated?: string;
   lastSeen?: string;
+  isHealthy?: boolean;
 }> => {
   const normalizedUserId = authenticatedUser?.id?.trim() || '';
   const normalizedEmail = authenticatedUser?.email?.trim().toLowerCase() || '';
   if (!normalizedUserId && !normalizedEmail) {
     return [];
   }
+
+  const isAllowedByExactEmailPattern = (patterns: unknown): boolean => {
+    if (!normalizedEmail || !Array.isArray(patterns)) {
+      return false;
+    }
+    return patterns.some(pattern => {
+      if (typeof pattern !== 'string') {
+        return false;
+      }
+      const normalizedPattern = pattern.trim().toLowerCase();
+      if (!normalizedPattern) {
+        return false;
+      }
+      if (normalizedPattern.startsWith('*@')) {
+        return false;
+      }
+      return normalizedEmail === normalizedPattern;
+    });
+  };
 
   return MANAGED_DEVICE_REGISTRY.flatMap(device => {
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
@@ -1792,7 +1842,23 @@ const listManagedRegistryDevicesForUser = (
         (ownerUserId === normalizedUserId || registeredByUserId === normalizedUserId)) ||
       (normalizedEmail &&
         (ownerEmail === normalizedEmail || registeredByEmail === normalizedEmail));
-    if (!matchesUser || device.remoteAccess?.enabled === false) {
+    const matchesAllowedDeviceEmail = isAllowedByExactEmailPattern(
+      device.remoteAccessAllowedEmailPatterns
+    );
+    const matchesAllowedWorkspaceEmail = (device.workspaces ?? []).some(workspace => {
+      const workspaceRecord = workspace as {
+        remoteAccessAllowedEmailPatterns?: unknown;
+        remoteAccessAllowedEmailPatternsOverride?: unknown;
+      };
+      return (
+        isAllowedByExactEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatterns) ||
+        isAllowedByExactEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatternsOverride)
+      );
+    });
+    if (
+      (!matchesUser && !matchesAllowedDeviceEmail && !matchesAllowedWorkspaceEmail) ||
+      device.remoteAccess?.enabled === false
+    ) {
       return [];
     }
 
@@ -1808,6 +1874,9 @@ const listManagedRegistryDevicesForUser = (
           ? { organizationId: device.remoteAccess.organizationId }
           : {}),
         ...(device.remoteAccess?.teamId ? { teamId: device.remoteAccess.teamId } : {}),
+        ...(normalizeRegisteredDeviceSpecs(device.specs)
+          ? { specs: normalizeRegisteredDeviceSpecs(device.specs) }
+          : {}),
         tags: [
           'device:managed',
           ...(device.remoteAccess?.scopeType ? [`scope:${device.remoteAccess.scopeType}`] : []),
@@ -1819,7 +1888,7 @@ const listManagedRegistryDevicesForUser = (
             : []),
         ],
         enabled: true,
-        shared: device.remoteAccess?.scopeType ? true : false,
+        shared: !matchesUser,
         registrationType: 'managed',
       },
     ];
@@ -2485,6 +2554,60 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
           source: 'session',
         },
         { sessionId, csrfToken: session.csrfToken }
+      );
+
+      await next();
+      return;
+    }
+  }
+
+  const publicSessionHeader =
+    c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ??
+    c.req.header('X-Aglit-Public-Chat-Session') ??
+    null;
+  const publicSessionId =
+    typeof publicSessionHeader === 'string' && publicSessionHeader.trim().length > 0
+      ? publicSessionHeader.trim()
+      : null;
+  if (publicSessionId && !hasBearerToken) {
+    const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
+    const session = await authService.validateSession(publicSessionId);
+    if (session) {
+      if (!authService.validateCsrfToken(session.csrfToken, headerToken)) {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Invalid CSRF token',
+          },
+          403
+        );
+      }
+
+      let userProfile: User | null = null;
+      try {
+        const { user } = await userService.getUser(session.userId);
+        userProfile = user;
+      } catch (error) {
+        console.warn('[UserManagement] Failed to load user profile for public session header:', error);
+      }
+
+      const authenticatedUser = {
+        id: session.userId,
+        userId: userProfile?.userId ?? session.userId,
+        email: session.email,
+        firstName: userProfile?.firstName ?? '',
+        lastName: userProfile?.lastName ?? '',
+        picture: userProfile?.picture,
+      } satisfies AuthenticatedContextUser;
+      setAuthenticatedContext(
+        c,
+        {
+          actor: authenticatedUser,
+          subject: authenticatedUser,
+          isImpersonating: false,
+          source: 'session',
+        },
+        { sessionId: publicSessionId, csrfToken: session.csrfToken }
       );
 
       await next();
@@ -6132,6 +6255,7 @@ app.get('/me/devices', requireAuth, async c => {
         registeredAt?: string;
         lastUpdated?: string;
         lastSeen?: string;
+        isHealthy?: boolean;
       }
     >();
 
@@ -6181,11 +6305,40 @@ app.get('/me/devices', requireAuth, async c => {
       });
     }
 
+    const managedDeviceHealthCheckedAt = new Date().toISOString();
+    const managedDeviceHealth = new Map<string, boolean>(
+      await Promise.all(
+        managedDevices.map(async device => [
+          device.deviceId,
+          await checkManagedDeviceHealth(c.env, device.deviceId),
+        ] as const)
+      )
+    );
+
     for (const device of managedDevices) {
-      if (visibleDevices.has(device.deviceId)) {
+      const existing = visibleDevices.get(device.deviceId);
+      const isHealthy = managedDeviceHealth.get(device.deviceId);
+      const healthyTimestamp = isHealthy === true ? managedDeviceHealthCheckedAt : undefined;
+      if (existing) {
+        visibleDevices.set(device.deviceId, {
+          ...existing,
+          deviceName: device.deviceName || existing.deviceName,
+          platform: device.platform ?? existing.platform,
+          specs: device.specs ?? existing.specs,
+          registrationType: 'managed',
+          tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
+          ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
+          lastUpdated: healthyTimestamp ?? existing.lastUpdated,
+          lastSeen: healthyTimestamp ?? existing.lastSeen,
+        });
         continue;
       }
-      visibleDevices.set(device.deviceId, device);
+      visibleDevices.set(device.deviceId, {
+        ...device,
+        ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
+        lastUpdated: healthyTimestamp ?? device.lastUpdated,
+        lastSeen: healthyTimestamp ?? device.lastSeen,
+      });
     }
 
     const devices = Array.from(visibleDevices.values()).sort(
@@ -6212,6 +6365,7 @@ app.get('/me/devices', requireAuth, async c => {
         registeredAt: d.registeredAt,
         lastUpdated: d.lastUpdated,
         lastSeen: d.lastSeen,
+        isHealthy: d.isHealthy,
       })),
       totalDevices: devices.length,
     });

@@ -1612,6 +1612,122 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('authenticates remote API requests with mobile public session headers and CSRF', async () => {
+    authState.session = {
+      sessionId: 'session-email-3',
+      userId: 'email_user_3',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (request.url.includes('/remote-access/api/chats?')) {
+        return new Response(
+          JSON.stringify({
+            summaries: [
+              {
+                id: 'session-1',
+                agentId: 'root-agent',
+                title: 'Workspace session',
+              },
+            ],
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        '/remote-access/api/chats?deviceId=device-shared&workspaceId=workspace123&limit=10&offset=0',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'x-aglit-public-chat-session': 'session-email-3',
+            'X-AGLIT-CSRF': 'csrf-token',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        summaries: [
+          {
+            id: 'session-1',
+            agentId: 'root-agent',
+            title: 'Workspace session',
+          },
+        ],
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('rejects mobile public session headers without CSRF', async () => {
+    authState.session = {
+      sessionId: 'session-email-3',
+      userId: 'email_user_3',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = false;
+
+    const env = createEnv();
+    const app = createApp();
+
+    const response = await app.request(
+      '/remote-access/api/agents?deviceId=device-shared',
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'x-aglit-public-chat-session': 'session-email-3',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(401);
+  });
+
   it('serves builtin vanity workspace logos without routing through the workspace icon proxy', async () => {
     const env = createProdEnv();
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -3295,6 +3411,51 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).not.toContain('"device-shared"');
     expect(body).not.toContain('aglit-remote-device-id');
     expect(body).not.toContain("searchParams.set('workspaceId'");
+  });
+
+  it('uses managed registry device names for authenticated scoped page bootstrap', async () => {
+    authState.session = {
+      sessionId: 'session-aglit-linux',
+      userId: 'email_user_aglit_linux',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-page</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://aglit.aglit.ai/devices/17c125cde5b5f413/workspaces/5c380cb04542b8c3a1d56ae108cd7c7d/chats',
+      {
+        method: 'GET',
+        headers: {
+          cookie: 'aglit_session_id=session-aglit-linux',
+          'X-AGLIT-CSRF': 'csrf-token',
+        },
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('workspace-page');
+    expect(body).toContain('"selectedDeviceName":"Demo Linux"');
+    expect(body).not.toContain('"selectedDeviceName":"Shared Desktop"');
   });
 
   it('keeps explicit workspace route params when host resolution points at a different workspace', async () => {
