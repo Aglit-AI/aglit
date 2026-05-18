@@ -41,6 +41,11 @@ const getRemoteRuntimeClient = () =>
     context: 'remote',
   });
 
+const deleteRemoteSessionTokenHeaders = (headers: Record<string, string>): void => {
+  delete headers['X-Aglit-Remote-Session'];
+  delete headers['x-aglit-remote-session'];
+};
+
 const requestRemoteAuthStatus = async (
   targetDeviceId: string | null,
   targetWorkspaceId: string | null,
@@ -761,6 +766,7 @@ export function useAnywhereAccessVerification(props: any) {
         ? null
         : (targetDeviceToken ??
           (allowActiveDeviceTokenFallback ? remoteSessionTokenRef.current : null));
+      deleteRemoteSessionTokenHeaders(headers);
       if (existingToken) {
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
@@ -769,7 +775,7 @@ export function useAnywhereAccessVerification(props: any) {
           ...headers,
           'X-Aglit-Force-Challenge-Reset': '1',
         };
-        delete (resetHeaders as any)['X-Aglit-Remote-Session'];
+        deleteRemoteSessionTokenHeaders(resetHeaders);
 
         const resetResponse = await requestRemoteAuthStatusWithTimeout(targetDeviceId ?? null, {
           headers: resetHeaders,
@@ -1433,11 +1439,15 @@ export function useAnywhereAccessVerification(props: any) {
       };
 
       const response = await requestRemoteAuthenticate(targetDeviceId, workspaceId, {
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-          ...buildAuthHeaders(body),
-        },
+        headers: (() => {
+          const verifyHeaders = {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...buildAuthHeaders(body),
+          };
+          deleteRemoteSessionTokenHeaders(verifyHeaders);
+          return verifyHeaders;
+        })(),
         body,
         credentials: 'include',
       });

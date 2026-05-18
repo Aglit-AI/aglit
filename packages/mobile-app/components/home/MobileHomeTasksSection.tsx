@@ -6,6 +6,7 @@ import { useMobileTaskRunner } from '../../hooks/useMobileTaskRunner';
 import type { TypedTFunction } from '../../i18n';
 import { mobileAppStyles } from '../../styles/mobileAppStyles';
 import type { TaskSummary } from '../../types/mobileApp';
+import { formatMobileTaskTriggerHint } from '../../utils/taskTriggerHint';
 
 type MobileHomeTasksSectionProps = {
   styles: typeof mobileAppStyles;
@@ -67,11 +68,17 @@ export function MobileHomeTasksSection({
             const disableLaunch =
               isRestoringSession || tasksLoading || Boolean(runningTaskId) || !runTask;
             const taskLogoUri = resolveTaskLogoUri(task);
+            const triggerHint = formatMobileTaskTriggerHint(task);
             return (
               <View key={task.id} style={[styles.homeTaskCard, { width: taskCardWidth }]}>
-                <Text style={styles.homeTaskTitle} numberOfLines={1} ellipsizeMode="tail">
-                  {taskName}
-                </Text>
+                <View style={styles.homeTaskTextWrap}>
+                  <Text style={styles.homeTaskTitle} numberOfLines={1} ellipsizeMode="tail">
+                    {taskName}
+                  </Text>
+                  <Text style={styles.homeTaskTriggerHint} numberOfLines={1} ellipsizeMode="tail">
+                    {triggerHint}
+                  </Text>
+                </View>
                 <TouchableOpacity
                   style={[
                     styles.homeTaskRunButton,

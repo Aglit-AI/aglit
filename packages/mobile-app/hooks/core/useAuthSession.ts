@@ -450,7 +450,7 @@ export function useAuthSession(props: any) {
       const response = await Promise.race([fetchPromise, timeout]);
 
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 400 || response.status === 401 || response.status === 403) {
           if (!hasMatchingAuthContext()) {
             console.warn('[auth] Ignoring stale refresh auth failure after auth context changed', {
               providerAtStart,

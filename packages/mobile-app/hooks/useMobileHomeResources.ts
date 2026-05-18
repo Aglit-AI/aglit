@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import {
+  RuntimeApiEndpoint,
   buildWorkspaceReferenceIconPath,
   createRuntimeApiClient,
 } from '@aglit-ai/types';

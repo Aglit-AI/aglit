@@ -35,7 +35,7 @@ import {
 } from './chatLandingSuggestions';
 
 const CARD_WIDTH = 232;
-const CARD_HEIGHT = 60;
+const CARD_HEIGHT = 72;
 const TALL_CARD_WIDTH = 224;
 const TALL_CARD_HEIGHT = 88;
 const CARD_GAP = 10;
@@ -430,9 +430,14 @@ const MobileChatLandingSuggestionCard = ({
               )}
             </View>
             <View style={styles.compactTextWrap}>
-              <Text style={styles.compactTitle} numberOfLines={2}>
+              <Text style={styles.compactTitle} numberOfLines={item.description ? 1 : 2}>
                 {item.title}
               </Text>
+              {item.description ? (
+                <Text style={styles.compactSubtitle} numberOfLines={1}>
+                  {item.description}
+                </Text>
+              ) : null}
             </View>
           </View>
         </View>
@@ -465,9 +470,14 @@ const MobileChatLandingSuggestionCard = ({
               )}
             </View>
             <View style={styles.compactTextWrap}>
-              <Text style={styles.compactTitle} numberOfLines={2}>
+              <Text style={styles.compactTitle} numberOfLines={item.description ? 1 : 2}>
                 {item.title}
               </Text>
+              {item.description ? (
+                <Text style={styles.compactSubtitle} numberOfLines={1}>
+                  {item.description}
+                </Text>
+              ) : null}
             </View>
           </View>
         </View>
@@ -496,9 +506,14 @@ const MobileChatLandingSuggestionCard = ({
               ) : null}
             </View>
             <View style={styles.compactTextWrap}>
-              <Text style={styles.compactTitle} numberOfLines={2}>
+              <Text style={styles.compactTitle} numberOfLines={item.description ? 1 : 2}>
                 {item.title}
               </Text>
+              {item.description ? (
+                <Text style={styles.compactSubtitle} numberOfLines={1}>
+                  {item.description}
+                </Text>
+              ) : null}
             </View>
           </View>
         </View>
@@ -1082,9 +1097,10 @@ const styles = StyleSheet.create({
     textShadowRadius: 4,
   },
   compactSubtitle: {
-    marginTop: 2,
-    color: 'rgba(191,219,254,0.86)',
-    fontSize: 10,
+    marginTop: 3,
+    color: 'rgba(125,211,252,0.88)',
+    fontSize: 10.5,
+    fontWeight: '600',
     lineHeight: 14,
   },
   defaultCard: {

@@ -287,8 +287,12 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       setShowDevicePicker(false);
       setChatLandingPickerTab(tab);
       setShowChatLandingAglitPicker(true);
+      if (tab === 'workspaces') {
+        void refreshChatLandingAglits?.();
+      }
     },
     [
+      refreshChatLandingAglits,
       setChatLandingPickerTab,
       setDevicePickerMode,
       setShowChatLandingAglitPicker,

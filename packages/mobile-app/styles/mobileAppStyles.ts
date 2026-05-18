@@ -1083,7 +1083,7 @@ export const mobileAppStyles = StyleSheet.create({
     width: '100%',
     gap: 10,
   },
-  chatLandingMusicWidgetWrap: {
+  chatLandingMusicTileWrap: {
     alignSelf: 'flex-end',
     width: '100%',
     maxWidth: 214,
@@ -1221,6 +1221,18 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatLandingPrimaryButtonDisabled: {
     opacity: 0.7,
+  },
+  chatLandingPrimaryButtonInactive: {
+    marginLeft: 'auto',
+    width: 36,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.28)',
+    backgroundColor: 'rgba(30,41,59,0.72)',
   },
   chatLandingPrimaryButtonGradient: {
     width: '100%',
@@ -2035,7 +2047,7 @@ export const mobileAppStyles = StyleSheet.create({
   },
   homeTaskCard: {
     flexShrink: 0,
-    minHeight: 44,
+    minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -2044,7 +2056,7 @@ export const mobileAppStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(186,230,253,0.18)',
     backgroundColor: 'rgba(7,18,34,0.54)',
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 12,
     shadowColor: '#7dd3fc',
     shadowOpacity: 0.1,
@@ -2052,8 +2064,12 @@ export const mobileAppStyles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     elevation: 4,
   },
-  homeTaskTitle: {
+  homeTaskTextWrap: {
     flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  homeTaskTitle: {
     color: '#f8fafc',
     fontSize: 12.5,
     fontWeight: '700',
@@ -2061,6 +2077,13 @@ export const mobileAppStyles = StyleSheet.create({
     textShadowColor: 'rgba(2,6,23,0.55)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 6,
+  },
+  homeTaskTriggerHint: {
+    color: '#7dd3fc',
+    fontSize: 10.5,
+    fontWeight: '600',
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+    opacity: 0.82,
   },
   homeTaskRunButton: {
     width: 28,

@@ -39,6 +39,9 @@ export function MobileChatLandingComposer({
   onSubmit,
   VoiceIconComponent,
 }: MobileChatLandingComposerProps) {
+  const canSubmit = draft.trim().length > 0;
+  const sendDisabled = submitting || !canSubmit;
+
   return (
     <View style={[styles.chatLandingComposerCard, themeStyles.composer]}>
       <TextInput
@@ -77,15 +80,19 @@ export function MobileChatLandingComposer({
         </TouchableOpacity>
         <TouchableOpacity
           style={[
-            styles.chatLandingPrimaryButton,
-            submitting && styles.chatLandingPrimaryButtonDisabled,
+            canSubmit
+              ? styles.chatLandingPrimaryButton
+              : styles.chatLandingPrimaryButtonInactive,
+            sendDisabled && styles.chatLandingPrimaryButtonDisabled,
           ]}
           onPress={onSubmit}
           activeOpacity={0.9}
-          disabled={submitting}
+          disabled={sendDisabled}
         >
           {submitting ? (
             <ActivityIndicator size="small" color="#eff6ff" />
+          ) : !canSubmit ? (
+            <Send size={13} color="#cbd5e1" strokeWidth={2.2} />
           ) : (
             <LinearGradient
               colors={themeStyles.gradientColors}

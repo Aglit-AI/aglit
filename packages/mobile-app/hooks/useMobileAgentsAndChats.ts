@@ -127,7 +127,7 @@ export function useMobileAgentsAndChats(props: any) {
       if (!activeRemoteDeviceIdRef.current || effectiveHasActiveRemoteSessionContext) {
         return true;
       }
-      console.warn(`[${source}] remote session context missing; bootstrapping`, {
+      console.log(`[${source}] remote session context missing; bootstrapping`, {
         activeDeviceId: activeRemoteDeviceIdRef.current,
       });
       const bootstrapKeys = useAnywhereAccessStore.getState().dialogBindings.bootstrapKeys;
@@ -141,7 +141,7 @@ export function useMobileAgentsAndChats(props: any) {
         }),
       ]);
       if (!bootstrapped) {
-        console.warn(`[${source}] remote session context bootstrap did not complete`, {
+        console.log(`[${source}] remote session context bootstrap did not complete`, {
           activeDeviceId: activeRemoteDeviceIdRef.current,
         });
       }

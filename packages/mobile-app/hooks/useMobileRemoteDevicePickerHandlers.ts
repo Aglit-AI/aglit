@@ -19,6 +19,11 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
     devices,
     remoteDevicesLoading,
     linkedDeviceIds,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    chatFetchLimit,
   } = props;
   const setShowDevicePicker = useRemoteDevicePickerStateStore(state => state.setShowDevicePicker);
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
@@ -32,6 +37,15 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
   const setChatLandingPickerDialogData = useChatLandingPickerStateStore(
     state => state.setDialogData
   );
+
+  const refreshResourcesForSelectedDevice = useCallback(() => {
+    setTimeout(() => {
+      void loadAgents?.();
+      void loadChats?.(chatFetchLimit, { reset: true });
+      void loadTasks?.();
+      void loadHomeReferences?.();
+    }, 250);
+  }, [chatFetchLimit, loadAgents, loadChats, loadHomeReferences, loadTasks]);
 
   const handleDevicePickerPress = useCallback(
     async (device: any, isLinked: boolean): Promise<boolean> => {
@@ -79,6 +93,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
         try {
           const reuseResult = await tryReuseWithTimeout();
           if (reuseResult.ok) {
+            refreshResourcesForSelectedDevice();
             return true;
           }
           suppressAutoTwoFactorDialogRef.current = false;
@@ -98,6 +113,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
         applyRemoteSessionForDevice(device.deviceId, { reloadWebView: false });
         const reuseResult = await tryReuseWithTimeout();
         if (reuseResult.ok) {
+          refreshResourcesForSelectedDevice();
           return true;
         }
         if (reuseResult.reason === 'reuse_timeout' || reuseResult.requiresTwoFactor === false) {
@@ -105,6 +121,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
             deviceId: device.deviceId,
             reason: reuseResult.reason,
           });
+          refreshResourcesForSelectedDevice();
           return true;
         }
         suppressAutoTwoFactorDialogRef.current = false;
@@ -128,6 +145,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       setShowDevicePicker,
       setUnavailableDeviceDialog,
       suppressAutoTwoFactorDialogRef,
+      refreshResourcesForSelectedDevice,
       tryReuseServerSessionForDevice,
     ]
   );

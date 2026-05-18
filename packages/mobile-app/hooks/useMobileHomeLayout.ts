@@ -18,7 +18,6 @@ type UseMobileHomeLayoutResult<TAgent> = {
   handleAgentsPagerMomentumEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   buildCardSize: number;
   taskCardWidth: number;
-  widgetCardWidth: number;
 };
 
 export function useMobileHomeLayout<TAgent>(
@@ -121,11 +120,6 @@ export function useMobileHomeLayout<TAgent>(
     [buildCardSize]
   );
 
-  const widgetCardWidth = useMemo(
-    () => Math.max(200, Math.min(Math.round(buildCardSize * 1.2), 300)),
-    [buildCardSize]
-  );
-
   return {
     agentPages,
     sectionMaxWidth,
@@ -135,6 +129,5 @@ export function useMobileHomeLayout<TAgent>(
     handleAgentsPagerMomentumEnd,
     buildCardSize,
     taskCardWidth,
-    widgetCardWidth,
   };
 }

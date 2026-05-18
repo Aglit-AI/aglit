@@ -984,6 +984,13 @@ function AppContent(): React.JSX.Element {
       return true;
     }
     const storedSession = remoteSessionByDevice[activeDeviceId];
+    const hasRemoteSessionIdentifiers = Boolean(
+      (storedSession?.sessionId && storedSession?.sessionToken) ||
+        (remoteSessionIdRef.current && remoteSessionTokenRef.current)
+    );
+    if (activeRemoteDeviceShared) {
+      return hasRemoteSessionIdentifiers;
+    }
     const hasUsableRemoteCredentials = Boolean(
       remoteSessionIdRef.current &&
       remoteSessionTokenRef.current &&
@@ -995,7 +1002,12 @@ function AppContent(): React.JSX.Element {
     return Boolean(
       storedSession?.sessionId && storedSession?.sessionToken && hasUsableRemoteCredentials
     );
-  }, [activeRemoteDeviceId, remoteSessionByDevice, remoteSessionCookieResetKey]);
+  }, [
+    activeRemoteDeviceId,
+    activeRemoteDeviceShared,
+    remoteSessionByDevice,
+    remoteSessionCookieResetKey,
+  ]);
   useEffect(() => {
     setHasActiveRemoteSessionContext(derivedHasActiveRemoteSessionContext);
   }, [derivedHasActiveRemoteSessionContext, setHasActiveRemoteSessionContext]);
@@ -1152,6 +1164,9 @@ function AppContent(): React.JSX.Element {
     const normalizeCandidate = (value: string | null | undefined): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
       if (!trimmed) {
+        return null;
+      }
+      if (trimmed === DEFAULT_CHAT_LANDING_AGLIT_ID) {
         return null;
       }
       if (knownReferenceIds.size > 0 && !knownReferenceIds.has(trimmed)) {
@@ -1940,7 +1955,6 @@ function AppContent(): React.JSX.Element {
     handleAgentsPagerMomentumEnd,
     buildCardSize,
     taskCardWidth,
-    widgetCardWidth,
   } = useMobileHomeLayout({
     windowWidth,
     agentsPage,

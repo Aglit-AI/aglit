@@ -476,32 +476,26 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (viewport) {
         viewport.setAttribute(
           'content',
-          ${JSON.stringify(
-            isRemoteControlSurface
-              ? 'width=device-width, initial-scale=1, viewport-fit=cover'
-              : 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
-          )}
+          'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
         );
       }
-      if (!${JSON.stringify(isRemoteControlSurface)}) {
-        var prevent = function(event) {
-          if (event && typeof event.preventDefault === 'function') {
+      var prevent = function(event) {
+        if (event && typeof event.preventDefault === 'function') {
+          event.preventDefault();
+        }
+      };
+      document.addEventListener('gesturestart', prevent, { passive: false });
+      document.addEventListener('gesturechange', prevent, { passive: false });
+      document.addEventListener('gestureend', prevent, { passive: false });
+      document.addEventListener(
+        'wheel',
+        function(event) {
+          if (event && event.ctrlKey) {
             event.preventDefault();
           }
-        };
-        document.addEventListener('gesturestart', prevent, { passive: false });
-        document.addEventListener('gesturechange', prevent, { passive: false });
-        document.addEventListener('gestureend', prevent, { passive: false });
-        document.addEventListener(
-          'wheel',
-          function(event) {
-            if (event && event.ctrlKey) {
-              event.preventDefault();
-            }
-          },
-          { passive: false }
-        );
-      }
+        },
+        { passive: false }
+      );
     } catch (error) {
       console.warn('aglit-mobile-bridge-disable-zoom-error', error);
     }

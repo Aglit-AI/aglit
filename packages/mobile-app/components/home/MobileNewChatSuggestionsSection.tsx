@@ -73,7 +73,7 @@ export function MobileNewChatSuggestionsSection({
             }}
           />
           {chatLandingPrimaryMusicPreview ? (
-            <View style={styles.chatLandingMusicWidgetWrap}>
+            <View style={styles.chatLandingMusicTileWrap}>
               <MobileHomeMusicPlayer
                 preview={chatLandingPrimaryMusicPreview}
                 playlist={chatLandingMusicPreviews}

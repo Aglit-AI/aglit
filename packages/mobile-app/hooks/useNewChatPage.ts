@@ -13,6 +13,7 @@ import {
 import { useChatLandingSuggestions } from '../components/home/useChatLandingSuggestions';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
+import { formatMobileTaskTriggerHint } from '../utils/taskTriggerHint';
 import { useMobileChatLandingBackgroundSelection } from './useMobileChatLandingBackgroundSelection';
 import { useMobileChatLandingMediaAssets } from './useMobileChatLandingMediaAssets';
 import { useMobileChatLandingPickerEffects } from './useMobileChatLandingPickerEffects';
@@ -342,7 +343,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
           typeof task.title === 'string' && task.title.trim().length > 0
             ? task.title.trim()
             : t('mobileApp.tasks.untitledTask'),
-        description: task.description,
+        description: matchedTask
+          ? formatMobileTaskTriggerHint(matchedTask as never)
+          : 'Runs when you tap this card.',
         icon: ClipboardCheck,
         imageUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
         thumbUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
@@ -371,7 +374,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
       itemsById.set(`task-${task.id}`, {
         id: `task-${task.id}`,
         title: taskName,
-        description: preview.subtitle || task.description,
+        description: formatMobileTaskTriggerHint(task as never),
         icon: ClipboardCheck,
         imageUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
         thumbUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),

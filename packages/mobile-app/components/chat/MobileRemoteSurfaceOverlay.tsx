@@ -323,21 +323,10 @@ true;
     remoteSurfaceReady;
   const shouldShowVisibleOverlay = Boolean(activeRemoteSurface);
   const isActiveComputerSurface = activeRemoteSurface?.surface === 'computer';
-  const shouldForceLandscapePresentation =
-    isActiveComputerSurface && chatViewportWidth < windowHeight;
-  const remoteSurfaceContentStyle = shouldForceLandscapePresentation
-    ? {
-        position: 'absolute' as const,
-        width: windowHeight,
-        height: chatViewportWidth,
-        left: (chatViewportWidth - windowHeight) / 2,
-        top: (windowHeight - chatViewportWidth) / 2,
-        transform: [{ rotate: '90deg' }],
-      }
-    : {
-        width: chatViewportWidth,
-        height: isActiveComputerSurface ? windowHeight : chatViewportHeight,
-      };
+  const remoteSurfaceContentStyle = {
+    width: chatViewportWidth,
+    height: isActiveComputerSurface ? windowHeight : chatViewportHeight,
+  };
   const shouldShowNativeBackButton = shouldShowVisibleOverlay && !isActiveComputerSurface;
   const shouldShowReconnectOverlay =
     shouldShowVisibleOverlay &&
@@ -400,7 +389,7 @@ true;
               mediaCapturePermissionGrantType="grant"
               sharedCookiesEnabled
               cacheEnabled
-              scrollEnabled
+              scrollEnabled={entry.target.surface !== 'computer'}
               bounces={false}
               originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
               allowUniversalAccessFromFileURLs
@@ -413,7 +402,10 @@ true;
               automaticallyAdjustContentInsets={false}
               showsHorizontalScrollIndicator={false}
               showsVerticalScrollIndicator={false}
+              scalesPageToFit={entry.target.surface !== 'computer'}
               textZoom={100}
+              setBuiltInZoomControls={entry.target.surface !== 'computer'}
+              setDisplayZoomControls={false}
               pullToRefreshEnabled={false}
               allowsBackForwardNavigationGestures={false}
               onShouldStartLoadWithRequest={request => {

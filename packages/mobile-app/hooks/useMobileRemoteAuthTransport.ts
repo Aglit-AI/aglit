@@ -470,14 +470,18 @@ export function useMobileRemoteAuthTransport(props: any) {
   const prepareRemoteSessionRequest = useCallback(
     (
       body: unknown,
-      options?: { encrypt?: boolean }
+      options?: { encrypt?: boolean; remoteSessionToken?: string | null }
     ): { headers: Record<string, string>; jsonBody: unknown } => {
+      const remoteSessionToken =
+        options && Object.prototype.hasOwnProperty.call(options, 'remoteSessionToken')
+          ? (options.remoteSessionToken ?? null)
+          : remoteSessionTokenRef.current;
       if (options?.encrypt) {
         try {
           return prepareEncryptedRemoteSessionRequest(body, {
             signing: signingKeysRef.current,
             encryption: encryptionKeysRef.current,
-            remoteSessionToken: remoteSessionTokenRef.current,
+            remoteSessionToken,
             bearerToken: spoofTokenRef.current || accessTokenRef.current,
             headers: {
               ...buildBearerAuthHeaders(),
@@ -499,7 +503,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       try {
         return prepareSignedRemoteSessionRequest(body ?? {}, {
           signing: signingKeysRef.current,
-          remoteSessionToken: remoteSessionTokenRef.current,
+          remoteSessionToken,
           bearerToken: spoofTokenRef.current || accessTokenRef.current,
           headers: {
             ...buildBearerAuthHeaders(),
@@ -522,7 +526,7 @@ export function useMobileRemoteAuthTransport(props: any) {
               ...buildRemoteAccessMetadataHeaders(),
             },
             bearerToken: spoofTokenRef.current || accessTokenRef.current,
-            remoteSessionToken: remoteSessionTokenRef.current,
+            remoteSessionToken,
             payload: body,
           }),
           jsonBody: body ?? {},

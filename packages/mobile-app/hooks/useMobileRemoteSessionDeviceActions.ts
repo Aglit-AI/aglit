@@ -198,6 +198,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           ),
           {
             method: 'GET',
+            remoteSessionToken: targetDeviceToken ?? null,
             extraHeaders: headers,
           }
         );
