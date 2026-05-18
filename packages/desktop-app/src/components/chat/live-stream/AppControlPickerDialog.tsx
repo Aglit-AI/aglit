@@ -54,67 +54,69 @@ const normalizeApplications = (value: unknown): AppControlApplicationInfo[] => {
     return [];
   }
 
-  return value
-    .map(item => {
-      if (!item || typeof item !== 'object') {
-        return null;
-      }
-      const record = item as Record<string, unknown>;
-      const appId = typeof record.appId === 'string' ? record.appId.trim() : '';
-      const name = typeof record.name === 'string' ? record.name.trim() : appId;
-      if (!appId || !name) {
-        return null;
-      }
-      const windows = Array.isArray(record.windows)
-        ? record.windows
-            .map(window => {
-              if (!window || typeof window !== 'object') {
-                return null;
-              }
-              const windowRecord = window as Record<string, unknown>;
-              const idValue = windowRecord.id ?? windowRecord.windowId ?? windowRecord.windowNumber;
-              const id =
-                typeof idValue === 'string'
-                  ? idValue.trim()
-                  : typeof idValue === 'number' && Number.isFinite(idValue)
-                    ? String(idValue)
-                    : '';
-              if (!id) {
-                return null;
-              }
-              const title =
-                typeof windowRecord.title === 'string'
-                  ? windowRecord.title
-                  : typeof windowRecord.windowTitle === 'string'
-                    ? windowRecord.windowTitle
-                    : '';
-              return {
-                id,
-                title,
-                bounds:
-                  windowRecord.bounds && typeof windowRecord.bounds === 'object'
-                    ? (windowRecord.bounds as AppControlWindowInfo['bounds'])
-                    : undefined,
-                isFrontmost:
-                  typeof windowRecord.isFrontmost === 'boolean'
-                    ? windowRecord.isFrontmost
-                    : typeof windowRecord.frontmost === 'boolean'
-                      ? windowRecord.frontmost
-                      : undefined,
-              };
-            })
-            .filter((window): window is AppControlWindowInfo => Boolean(window))
-        : [];
+  const applications: AppControlApplicationInfo[] = [];
 
-      return {
-        name,
-        appId,
-        frontmost: typeof record.frontmost === 'boolean' ? record.frontmost : undefined,
-        icon: typeof record.icon === 'string' ? record.icon : null,
-        windows,
-      };
-    })
-    .filter((app): app is AppControlApplicationInfo => Boolean(app));
+  value.forEach(item => {
+    if (!item || typeof item !== 'object') {
+      return;
+    }
+    const record = item as Record<string, unknown>;
+    const appId = typeof record.appId === 'string' ? record.appId.trim() : '';
+    const name = typeof record.name === 'string' ? record.name.trim() : appId;
+    if (!appId || !name) {
+      return;
+    }
+
+    const windows: AppControlWindowInfo[] = [];
+    if (Array.isArray(record.windows)) {
+      record.windows.forEach(window => {
+        if (!window || typeof window !== 'object') {
+          return;
+        }
+        const windowRecord = window as Record<string, unknown>;
+        const idValue = windowRecord.id ?? windowRecord.windowId ?? windowRecord.windowNumber;
+        const id =
+          typeof idValue === 'string'
+            ? idValue.trim()
+            : typeof idValue === 'number' && Number.isFinite(idValue)
+              ? String(idValue)
+              : '';
+        if (!id) {
+          return;
+        }
+        const title =
+          typeof windowRecord.title === 'string'
+            ? windowRecord.title
+            : typeof windowRecord.windowTitle === 'string'
+              ? windowRecord.windowTitle
+              : '';
+        windows.push({
+          id,
+          title,
+          bounds:
+            windowRecord.bounds && typeof windowRecord.bounds === 'object'
+              ? (windowRecord.bounds as AppControlWindowInfo['bounds'])
+              : undefined,
+          isFrontmost:
+            typeof windowRecord.isFrontmost === 'boolean'
+              ? windowRecord.isFrontmost
+              : typeof windowRecord.frontmost === 'boolean'
+                ? windowRecord.frontmost
+                : undefined,
+        });
+      });
+    }
+
+    applications.push({
+      name,
+      appId,
+      frontmost: typeof record.frontmost === 'boolean' ? record.frontmost : undefined,
+      icon: typeof record.icon === 'string' ? record.icon : null,
+      windows,
+    });
+  });
+
+  return applications;
 };
 
 export const AppControlPickerDialog = memo(function AppControlPickerDialog({
