@@ -11,14 +11,14 @@ export interface GeneratedPublicApiRoutes {
   };
   '/companies/join-requests/:requestId/approve': {
     input: {
-      requestId: string;
-    };
+  "requestId": string;
+};
     output: components['schemas']['GenericObject'];
   };
   '/companies/join-requests/:requestId/reject': {
     input: {
-      requestId: string;
-    };
+  "requestId": string;
+};
     output: components['schemas']['GenericObject'];
   };
   '/companies/join-requests/pending': {
@@ -38,28 +38,22 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/models/:proxyPath': {
-    input:
-      | {
-          proxyPath: string;
-        }
-      | {
-          proxyPath: string;
-        }
-      | ({
-          proxyPath: string;
-        } & components['schemas']['GenericObject'])
-      | ({
-          proxyPath: string;
-        } & components['schemas']['GenericObject'])
-      | ({
-          proxyPath: string;
-        } & components['schemas']['GenericObject']);
-    output:
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject'];
+    input: {
+  "proxyPath": string;
+} | {
+  "proxyPath": string;
+} | {
+  "proxyPath": string;
+} & components['schemas']['GenericObject'] | {
+  "proxyPath": string;
+} & components['schemas']['GenericObject'] | {
+  "proxyPath": string;
+} & components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'] | components['schemas']['GenericObject'] | components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
+  };
+  '/subdomains/register-device': {
+    input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
+    output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
   };
   '/subscriptions/cancel': {
     input: {};
@@ -87,10 +81,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/users/me': {
     input: {} | {} | {};
-    output:
-      | components['schemas']['GenericObject']
-      | components['schemas']['PublicApiUserResponse']
-      | components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'] | components['schemas']['GenericObject'];
   };
   '/users/me/delete-account': {
     input: {};
@@ -102,43 +93,41 @@ export interface GeneratedPublicApiRoutes {
   };
   '/users/me/desktop/releases/:platform': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-    };
+  "platform": "mac" | "win" | "linux";
+};
     output: components['schemas']['PublicApiDesktopReleaseMetadataResponse'];
   };
   '/users/me/desktop/releases/:platform/assets/:assetName': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-      assetName: string;
-    };
+  "platform": "mac" | "win" | "linux";
+  "assetName": string;
+};
     output: unknown;
   };
   '/users/me/desktop/releases/:platform/latest-mac.yml': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-    };
+  "platform": "mac" | "win" | "linux";
+};
     output: unknown;
   };
   '/users/me/desktop/releases/:platform/latest.yml': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-    };
+  "platform": "mac" | "win" | "linux";
+};
     output: unknown;
   };
   '/users/me/devices': {
     input: {} | components['schemas']['GenericObject'];
-    output:
-      | components['schemas']['PublicApiRemoteDesktopDeviceListResponse']
-      | components['schemas']['GenericObject'];
+    output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };
   '/users/me/devices/:deviceId': {
     input: {
-      deviceId: string;
-    };
+  "deviceId": string;
+};
     output: {
-      success: boolean;
-      remainingDevices: number;
-    };
+  "success": boolean;
+  "remainingDevices": number;
+};
   };
   '/users/me/logout': {
     input: {};
@@ -150,8 +139,8 @@ export interface GeneratedPublicApiRoutes {
   };
   '/users/me/push/devices/:deviceId': {
     input: {
-      deviceId: string;
-    };
+  "deviceId": string;
+};
     output: components['schemas']['GenericObject'];
   };
   '/users/me/push/diagnostic': {
@@ -165,12 +154,12 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/session-transfer': {
     input: {};
     output: {
-      sessionId: string;
-      csrfToken: string;
-      accessToken?: unknown;
-      refreshToken?: unknown;
-      accessTokenExpiresAt?: unknown;
-    };
+  "sessionId": string;
+  "csrfToken": string;
+  "accessToken"?: unknown;
+  "refreshToken"?: unknown;
+  "accessTokenExpiresAt"?: unknown;
+};
   };
   '/users/oauth/meta/exchange': {
     input: {};
@@ -186,8 +175,8 @@ export interface GeneratedPublicApiRoutes {
   };
   '/users/oauth/x/request-token': {
     input: {
-      callbackUrl: string;
-    };
+  "callbackUrl": string;
+};
     output: components['schemas']['PublicApiXRequestTokenResponse'];
   };
   '/users/refresh-token': {
@@ -220,33 +209,33 @@ export interface GeneratedPublicApiRoutes {
   };
   '/me/desktop/releases/:platform': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-    };
+  "platform": "mac" | "win" | "linux";
+};
     output: components['schemas']['PublicApiDesktopReleaseMetadataResponse'];
   };
   '/me/desktop/releases/:platform/assets/:assetName': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-      assetName: string;
-    };
+  "platform": "mac" | "win" | "linux";
+  "assetName": string;
+};
     output: unknown;
   };
   '/me/desktop/releases/:platform/latest-mac.yml': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-    };
+  "platform": "mac" | "win" | "linux";
+};
     output: unknown;
   };
   '/me/desktop/releases/:platform/latest.yml': {
     input: {
-      platform: 'mac' | 'win' | 'linux';
-    };
+  "platform": "mac" | "win" | "linux";
+};
     output: unknown;
   };
   '/me/devices/:deviceId': {
     input: {
-      deviceId: string;
-    };
+  "deviceId": string;
+};
     output: components['schemas']['GenericObject'];
   };
   '/me/logout': {
@@ -259,8 +248,8 @@ export interface GeneratedPublicApiRoutes {
   };
   '/me/push/devices/:deviceId': {
     input: {
-      deviceId: string;
-    };
+  "deviceId": string;
+};
     output: components['schemas']['GenericObject'];
   };
   '/me/push/diagnostic': {
@@ -274,12 +263,12 @@ export interface GeneratedPublicApiRoutes {
   '/me/session-transfer': {
     input: {};
     output: {
-      sessionId: string;
-      csrfToken: string;
-      accessToken?: unknown;
-      refreshToken?: unknown;
-      accessTokenExpiresAt?: unknown;
-    };
+  "sessionId": string;
+  "csrfToken": string;
+  "accessToken"?: unknown;
+  "refreshToken"?: unknown;
+  "accessTokenExpiresAt"?: unknown;
+};
   };
 }
 
@@ -295,364 +284,371 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   '/companies/join-options': {
     pathTemplate: '/companies/join-options',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/companies/join-requests': {
     pathTemplate: '/companies/join-requests',
     method: 'GET',
-    methods: ['GET', 'POST'],
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/companies/join-requests/:requestId/approve': {
     pathTemplate: '/companies/join-requests/:requestId/approve',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/companies/join-requests/:requestId/reject': {
     pathTemplate: '/companies/join-requests/:requestId/reject',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/companies/join-requests/pending': {
     pathTemplate: '/companies/join-requests/pending',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/companies/me/roles': {
     pathTemplate: '/companies/me/roles',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/companies/members': {
     pathTemplate: '/companies/members',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/demo-requests': {
     pathTemplate: '/demo-requests',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/models/:proxyPath': {
     pathTemplate: '/models/:proxyPath',
     method: 'GET',
-    methods: ['DELETE', 'GET', 'PATCH', 'POST', 'PUT'],
+    methods: ["DELETE","GET","PATCH","POST","PUT"],
+    target: 'api',
+    responseKind: 'json',
+  },
+  '/subdomains/register-device': {
+    pathTemplate: '/subdomains/register-device',
+    method: 'POST',
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/subscriptions/cancel': {
     pathTemplate: '/subscriptions/cancel',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/subscriptions/checkout': {
     pathTemplate: '/subscriptions/checkout',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/subscriptions/receipts': {
     pathTemplate: '/subscriptions/receipts',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/subscriptions/status': {
     pathTemplate: '/subscriptions/status',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/subscriptions/upgrade': {
     pathTemplate: '/subscriptions/upgrade',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/create-with-oauth': {
     pathTemplate: '/users/create-with-oauth',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me': {
     pathTemplate: '/users/me',
     method: 'GET',
-    methods: ['DELETE', 'GET', 'PUT'],
+    methods: ["DELETE","GET","PUT"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/delete-account': {
     pathTemplate: '/users/me/delete-account',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/demo-eligibility': {
     pathTemplate: '/users/me/demo-eligibility',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/desktop/releases/:platform': {
     pathTemplate: '/users/me/desktop/releases/:platform',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/desktop/releases/:platform/assets/:assetName': {
     pathTemplate: '/users/me/desktop/releases/:platform/assets/:assetName',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'arrayBuffer',
   },
   '/users/me/desktop/releases/:platform/latest-mac.yml': {
     pathTemplate: '/users/me/desktop/releases/:platform/latest-mac.yml',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/desktop/releases/:platform/latest.yml': {
     pathTemplate: '/users/me/desktop/releases/:platform/latest.yml',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/devices': {
     pathTemplate: '/users/me/devices',
     method: 'GET',
-    methods: ['GET', 'POST'],
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/devices/:deviceId': {
     pathTemplate: '/users/me/devices/:deviceId',
     method: 'DELETE',
-    methods: ['DELETE'],
+    methods: ["DELETE"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/logout': {
     pathTemplate: '/users/me/logout',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/push/devices': {
     pathTemplate: '/users/me/push/devices',
     method: 'GET',
-    methods: ['GET', 'POST'],
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/push/devices/:deviceId': {
     pathTemplate: '/users/me/push/devices/:deviceId',
     method: 'DELETE',
-    methods: ['DELETE'],
+    methods: ["DELETE"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/push/diagnostic': {
     pathTemplate: '/users/me/push/diagnostic',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/push/send': {
     pathTemplate: '/users/me/push/send',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/session-transfer': {
     pathTemplate: '/users/me/session-transfer',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/oauth/meta/exchange': {
     pathTemplate: '/users/oauth/meta/exchange',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/oauth/microsoft/client-config': {
     pathTemplate: '/users/oauth/microsoft/client-config',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/oauth/x/client-config': {
     pathTemplate: '/users/oauth/x/client-config',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/oauth/x/request-token': {
     pathTemplate: '/users/oauth/x/request-token',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/refresh-token': {
     pathTemplate: '/users/refresh-token',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/telemetry': {
     pathTemplate: '/users/telemetry',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
   },
   '/auth/email/demo-eligibility': {
     pathTemplate: '/auth/email/demo-eligibility',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/auth/email/request-code': {
     pathTemplate: '/auth/email/request-code',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/auth/email/verify-code': {
     pathTemplate: '/auth/email/verify-code',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/delete-account': {
     pathTemplate: '/me/delete-account',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/demo-eligibility': {
     pathTemplate: '/me/demo-eligibility',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/desktop/releases/:platform': {
     pathTemplate: '/me/desktop/releases/:platform',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/desktop/releases/:platform/assets/:assetName': {
     pathTemplate: '/me/desktop/releases/:platform/assets/:assetName',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'root',
     responseKind: 'arrayBuffer',
   },
   '/me/desktop/releases/:platform/latest-mac.yml': {
     pathTemplate: '/me/desktop/releases/:platform/latest-mac.yml',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/desktop/releases/:platform/latest.yml': {
     pathTemplate: '/me/desktop/releases/:platform/latest.yml',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/devices/:deviceId': {
     pathTemplate: '/me/devices/:deviceId',
     method: 'DELETE',
-    methods: ['DELETE'],
+    methods: ["DELETE"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/logout': {
     pathTemplate: '/me/logout',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/push/devices': {
     pathTemplate: '/me/push/devices',
     method: 'GET',
-    methods: ['GET', 'POST'],
+    methods: ["GET","POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/push/devices/:deviceId': {
     pathTemplate: '/me/push/devices/:deviceId',
     method: 'DELETE',
-    methods: ['DELETE'],
+    methods: ["DELETE"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/push/diagnostic': {
     pathTemplate: '/me/push/diagnostic',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/push/send': {
     pathTemplate: '/me/push/send',
     method: 'POST',
-    methods: ['POST'],
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/session-transfer': {
     pathTemplate: '/me/session-transfer',
     method: 'GET',
-    methods: ['GET'],
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
   },

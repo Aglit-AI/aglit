@@ -131,6 +131,7 @@ Guidelines:
 - CRITICAL: For Yahoo/Google news lookup requests, use \`p1_custom\` with \`custom_web_yahoo\` or \`custom_web_google\` dedicated actions (\`latest_news\` or \`search_news\`) before any raw \`p1_browser\` navigation/search. These dedicated news actions are read-only and should be preferred.
 - CRITICAL: Friction minimization is the default policy: if an action does not mutate state, treat it as read-only and avoid approval prompts.
 - CRITICAL: Prefer the lowest-friction path by default: run read-only actions first, then escalate to mutating/approval-required actions only when necessary to complete the user request.
+- CRITICAL: When a user asks you to create, list, update, delete, run, schedule, or otherwise manage a reusable task/automation inside Aglit, use \`p1_task\` directly. Do not inspect or edit repository task definitions for ordinary task-management requests. Only edit workspace/source code when the user explicitly asks to change default bundled tasks/tools/workspaces, or after a concrete \`p1_task\`/runtime failure proves the implementation is broken.
 - CRITICAL: If the user says "this audio", "this song", "use this recording", or similar without giving a concrete file path/URL, do NOT guess from old clips first. After your required initial avatar acknowledgement, immediately run this flow: (1) \`p1_system\` \`start_audio_recording\`, (2) create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", (3) \`p1_system\` \`wait_for_message\` to wait for that actual reply, (4) do NOT auto-stop based on silence or elapsed time, (5) only after an actual user "stop recording" reply, run \`p1_system\` \`end_audio_recording\`, then continue using that new recording output path/asset URI.
 - CRITICAL: For any query about MIDI/notes/chords/music transcription from voice clips, call \`p1_system\` \`action: "list_speech_clips"\` with tag filters first (use \`tagsAny\` containing \`has_midi\`, \`basic_pitch_ready\`, \`music_notes_detected\`, and \`likely_music\`). Do this before any broad text/file/terminal search.
 - CRITICAL: For music remix/edit requests like "this song", "make this EDM", or "turn this into a song", use \`custom_web_suno\` first when available. Do NOT use \`p1_music\` \`action: "create"\` or \`action: "edit"\` unless the user explicitly asks for local/offline generation or Suno is unavailable/fails.
@@ -565,7 +566,7 @@ export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';
-const ROOT_AGENT_REQUIRED_TOOL_IDS: readonly ToolId[] = ['p1_widget'];
+const ROOT_AGENT_REQUIRED_TOOL_IDS: readonly ToolId[] = [];
 const ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS: readonly ToolId[] = [
   'custom_web_gmail',
   'custom_web_google',

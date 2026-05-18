@@ -12,7 +12,7 @@ function run(): void {
   const { resources } = manifest;
 
   assert(resources.agents.length === 4, 'Expected exactly 4 managed agents.');
-  assert(resources.tasks.length === 11, 'Expected exactly 11 managed tasks.');
+  assert(resources.tasks.length === 10, 'Expected exactly 10 managed tasks.');
 
   const browserIds = new Set([
     ...resources.browserProfiles.map(profile => profile.id),
@@ -45,12 +45,12 @@ function run(): void {
     'Lucas engineering agent should inherit from the root agent.'
   );
   assert(
-    manifest.primaryAssistantAgentId === 'aglit-lucas-agent',
-    'Manifest should define aglit-lucas-agent as the primary assistant.'
+    manifest.primaryAssistantAgentId === 'aglit-agle-agent',
+    'Manifest should define aglit-agle-agent as the primary assistant.'
   );
   assert(
-    manifest.primaryAssistantName === 'Lucas',
-    'Manifest should define Lucas as the primary assistant.'
+    manifest.primaryAssistantName === 'Agle',
+    'Manifest should define Agle as the primary assistant.'
   );
   assert(
     /codebase location|aglit-ai/i.test(lucasAgent.description ?? ''),
@@ -136,8 +136,7 @@ function run(): void {
     'aglit-marketing-video-on-demand',
     'aglit-branding-assets-rollout-on-demand',
     'aglit-session-workflow-mining-on-demand',
-    'aglit-dwight-email-trigger',
-    'aglit-gilfoyle-email-trigger',
+    'aglit-agle-email-trigger',
   ]);
   const expectedTaskAgentById: Record<string, string> = {
     'aglit-designer-on-demand': 'aglit-lucas-agent',
@@ -149,8 +148,7 @@ function run(): void {
     'aglit-marketing-video-on-demand': 'root-agent',
     'aglit-branding-assets-rollout-on-demand': 'aglit-lucas-agent',
     'aglit-session-workflow-mining-on-demand': 'aglit-lucas-agent',
-    'aglit-dwight-email-trigger': 'aglit-dwight-agent',
-    'aglit-gilfoyle-email-trigger': 'aglit-gilfoyle-agent',
+    'aglit-agle-email-trigger': 'aglit-agle-agent',
   };
 
   for (const taskTemplate of resources.tasks) {

@@ -15,6 +15,7 @@ x-aglit-public-api-client:
     - /api/users/
     - /api/companies/
     - /api/models/
+    - /api/subdomains/
     - /api/subscriptions/
   includeExact:
     - /api/demo-requests
@@ -392,6 +393,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/subdomains/register-device:
+    post:
+      operationId: post_api_subdomains_register_device
+      summary: POST /api/subdomains/register-device
+      description: Register a signed remote access device and return its scoped named tunnel connector token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiDeviceTunnelRegistrationRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiDeviceTunnelTokenResponse'
   /api/users/auth/email/demo-eligibility:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
@@ -1404,6 +1423,68 @@ components:
     GenericObject:
       type: object
       additionalProperties: true
+    PublicApiDeviceTunnelTokenResponse:
+      type: object
+      required:
+        - success
+        - deviceId
+        - tunnelId
+        - tunnelName
+        - hostname
+        - tunnelUrl
+        - connectorToken
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+        deviceId:
+          type: string
+        tunnelId:
+          type: string
+        tunnelName:
+          type: string
+        hostname:
+          type: string
+        tunnelUrl:
+          type: string
+        connectorToken:
+          type: string
+    PublicApiDeviceTunnelRegistrationRequest:
+      type: object
+      required:
+        - publicKey
+        - fingerprint
+        - signature
+        - timestamp
+        - deviceTunnel
+      properties:
+        publicKey:
+          type: string
+        fingerprint:
+          type: string
+        signature:
+          type: string
+        timestamp:
+          type: number
+        allowedAgents:
+          type: array
+          items:
+            type: string
+        deviceTunnel:
+          type: object
+          required:
+            - deviceId
+          properties:
+            deviceId:
+              type: string
+            deviceName:
+              type: string
+            localPort:
+              type: number
+        mcpServerInfo:
+          type: object
+          additionalProperties: true
     PublicApiRemoteDesktopDevice:
       type: object
       required:
@@ -1448,6 +1529,10 @@ components:
           type: string
         lastSeen:
           type: string
+        agentEmailBoxes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicApiAgentEmailBox'
         platform:
           type: string
           enum:
@@ -1457,6 +1542,15 @@ components:
         specs:
           type: object
           additionalProperties: true
+    PublicApiAgentEmailBox:
+      type: object
+      properties:
+        agentId:
+          type: string
+        actualEmail:
+          type: string
+        emailAlias:
+          type: string
     PublicApiRemoteDesktopDeviceListResponse:
       type: object
       required:
@@ -1654,118 +1748,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PublicApiDesktopReleaseAsset'
-    PublicApiWorkspaceConnectionInfo:
-      type: object
-      required:
-        - workspaceId
-        - protocol
-        - url
-        - token
-        - expiresAt
-      properties:
-        workspaceId:
-          type: string
-        protocol:
-          type: string
-          nullable: true
-        url:
-          type: string
-          nullable: true
-        token:
-          type: string
-          nullable: true
-        expiresAt:
-          type: string
-          nullable: true
-        agentApiBaseUrl:
-          type: string
-          nullable: true
-    PublicApiPhysicalDeviceWorkspaceRoutingTarget:
-      type: object
-      required:
-        - targetType
-        - deviceId
-        - backingType
-        - workspaceId
-        - hostId
-        - vmExternalId
-        - state
-        - connectionInfo
-      properties:
-        targetType:
-          type: string
-          enum:
-            - physical_device
-        deviceId:
-          type: string
-          nullable: true
-        backingType:
-          type: string
-          nullable: true
-        scopeType:
-          type: string
-          nullable: true
-        scopeId:
-          type: string
-          nullable: true
-        workspaceId:
-          type: string
-          nullable: true
-        hostId:
-          type: string
-          nullable: true
-        vmExternalId:
-          type: string
-          nullable: true
-        state:
-          type: string
-          nullable: true
-        connectionInfo:
-          allOf:
-            - $ref: '#/components/schemas/PublicApiWorkspaceConnectionInfo'
-          nullable: true
-    PublicApiPersistentWorkspaceSummary:
-      type: object
-      properties:
-        workspaceId:
-          type: string
-        state:
-          type: string
-    PublicApiPersistentWorkspaceEnsureResponse:
-      type: object
-      required:
-        - success
-        - companyId
-        - allocated
-        - started
-        - routingTarget
-      properties:
-        success:
-          type: boolean
-          enum:
-            - true
-        companyId:
-          type: string
-        allocated:
-          type: boolean
-        started:
-          type: boolean
-        workspace:
-          allOf:
-            - $ref: '#/components/schemas/PublicApiPersistentWorkspaceSummary'
-          nullable: true
-        routingTarget:
-          $ref: '#/components/schemas/PublicApiPhysicalDeviceWorkspaceRoutingTarget'
-        accessToken:
-          type: string
-          nullable: true
-        refreshToken:
-          type: string
-          nullable: true
-        accessTokenExpiresAt:
-          type: string
-          nullable: true
-      additionalProperties: true
     PublicApiRefreshTokenRequest:
       type: object
       required:

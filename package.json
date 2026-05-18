@@ -19,6 +19,7 @@
     "@dimforge/rapier3d-compat": "^0.12.0",
     "@electron/asar": "^3.2.0",
     "@excalidraw/excalidraw": "^0.18.0",
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@fontsource/dancing-script": "^5.2.8",
     "@fontsource/manrope": "^5.2.8",
     "@fontsource/parisienne": "^5.2.8",
@@ -72,6 +73,7 @@
     "mermaid": "^11.12.0",
     "mime": "^4.1.0",
     "multer": "^2.0.2",
+    "node-forge": "^1.4.0",
     "node-pty": "^1.0.0",
     "openai": "^4.104.0",
     "opensheetmusicdisplay": "^1.9.5",
@@ -117,5 +119,8 @@
   },
   "overrides": {
     "chalk": "4.1.2"
+  },
+  "devDependencies": {
+    "nx": "22.7.1"
   }
 }

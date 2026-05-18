@@ -35,28 +35,15 @@ const WORKSPACE_OVERRIDES = {
   },
 };
 
-const MANUAL_NON_ENTERPRISE_COMPANIES = [
-  {
-    companyId: 'anthropic.com',
-    companyName: 'Anthropic',
-    vanitySubdomains: ['anthropic'],
-  },
-];
-
-const MANUAL_NON_ENTERPRISE_WORKSPACES = [
-  {
-    workspaceKey: 'anthropic-aglit-workspace',
-    workspaceId: '18df716c703c4945ae6ba96fd38dae86',
-    vanitySubdomains: ['anthropic'],
-    slug: 'anthropic-aglit',
-    displayName: 'Anthropic',
-    companyId: 'anthropic.com',
-    companyName: 'Anthropic',
-  },
-];
-
-
 const STANDALONE_WORKSPACES = [
+  {
+    packageDirName: 'anthropic-aglit-workspace',
+    fallbackSlug: 'anthropic-aglit',
+    aliasHints: ['anthropic'],
+    vanitySubdomains: ['anthropic'],
+    workspaceId: 'ea79a2fd0f1c4f80b9af64189c3a7483',
+    includeBootstrapResources: true,
+  },
   {
     packageDirName: 'aglit-workspace',
     fallbackSlug: 'aglit-workspace',
@@ -488,12 +475,6 @@ const main = async () => {
   const companyEntries = [];
   const workspaceIdByVanityToken = {};
 
-  for (const companyEntry of MANUAL_NON_ENTERPRISE_COMPANIES) {
-    const withBundledLogo = await withBundledCompanyLogo(companyEntry);
-    const { vanitySubdomains, ...generatedCompanyEntry } = withBundledLogo;
-    companyEntries.push(generatedCompanyEntry);
-  }
-
   for (const workspaceDirName of workspaceDirNames) {
     const resolved = await buildWorkspaceEntry(workspaceDirName);
     if (!resolved) {
@@ -523,19 +504,6 @@ const main = async () => {
         );
       }
       workspaceIdByVanityToken[token] = resolved.workspaceEntry.workspaceId;
-    }
-  }
-
-  for (const workspaceEntry of MANUAL_NON_ENTERPRISE_WORKSPACES) {
-    const resolvedWorkspaceEntry = await withBundledCompanyLogo(workspaceEntry);
-    workspaceEntries.push(resolvedWorkspaceEntry);
-    for (const token of resolvedWorkspaceEntry.vanitySubdomains) {
-      if (workspaceIdByVanityToken[token] && workspaceIdByVanityToken[token] !== resolvedWorkspaceEntry.workspaceId) {
-        throw new Error(
-          `Duplicate vanity token "${token}" for ${resolvedWorkspaceEntry.workspaceId} and ${workspaceIdByVanityToken[token]}`
-        );
-      }
-      workspaceIdByVanityToken[token] = resolvedWorkspaceEntry.workspaceId;
     }
   }
 

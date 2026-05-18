@@ -1,22 +1,11 @@
 import type { AglitTaskTemplate } from '@aglit-ai/template-workspace';
 import { createOnDemandCreateChatTask } from '@aglit-ai/template-workspace';
 
-const WIDGET_OUTPUT_LOCATION_INSTRUCTIONS = `Persist widget data ONLY via p1_widget.
-
-Do not write JSON files directly.
-
-Always:
-1. Call p1_widget action=list.
-2. Find the target by originalId and prefer the returned managed id as widgetId.
-3. If the managed id is not available, originalId is acceptable for widgetId.
-4. Use action=create when data is missing and action=update when it exists.
-5. You may omit sessionId; p1_widget can use the current chat session automatically.`;
-
 const TASK_RELIABILITY_INSTRUCTIONS = `Reliability policy:
 1. Do not stop after the first tool failure.
 2. Retry each blocked metric at most 2 times with short waits (2-4s).
 3. Continue with remaining metrics even when one metric is blocked.
-4. Finish only after all required widget writes are completed.`;
+4. Finish only after the requested summary and tables are complete.`;
 
 const TOOL_FAILURE_RECOVERY_INSTRUCTIONS = `Tool-failure recovery policy:
 1. If a custom_web_* tool returns error/needsUserAction/blocked before data extraction completes, do not stop there.
@@ -27,20 +16,9 @@ const TOOL_FAILURE_RECOVERY_INSTRUCTIONS = `Tool-failure recovery policy:
 6. Do not reuse windowId/tabId from a pending or failed browser execution; acquire fresh tab/window targets for each retry.
 7. Ignore browser response boilerplate that says to read frame images first; continue directly with query_dom/execute_javascript extraction.`;
 
-const FAILURE_PRESERVATION_INSTRUCTIONS = `Failure-handling policy for widget writes:
-1. For each target widget, call p1_widget action=get before writing failure state.
-2. Treat existing payload as "usable data" only when it includes non-empty chart/table fields (series points, bars, or rows).
-3. If existing payload is only an error/reason object (for example payload.reason "No data yet"), treat it as NOT usable data.
-4. If usable data exists, do NOT replace it with empty points/rows.
-5. In that case, use action=update with status="stale", set error to the concrete blocker reason, and omit payload so previous data stays visible.
-6. If usable data does not exist, write a fresh payload from current extraction (or partial-data fallback). If no data can be extracted, use status="error" with payload.reason "No data yet".
-7. Never carry forward Datadog/Cloudflare-only reason text in Google Analytics widget payload details.
-`;
-
 const FINAL_COMPLETION_INSTRUCTIONS = `Completion policy:
-1. After all five widgets are written, send a concise final confirmation message.
-2. The message must list each target widget originalId and the final status written (ok/stale/error).
-3. Do not end silently without this completion confirmation.`;
+1. Send a concise final confirmation message after the requested tables are complete.
+2. Do not end silently without this completion confirmation.`;
 
 const DEMO_MAILBOX = 'allen@aglit.ai';
 
@@ -305,20 +283,7 @@ ${TASK_RELIABILITY_INSTRUCTIONS}
 
 ${TOOL_FAILURE_RECOVERY_INSTRUCTIONS}
 
-${WIDGET_OUTPUT_LOCATION_INSTRUCTIONS}
-
-${FAILURE_PRESERVATION_INSTRUCTIONS}
-
-Update this widget via p1_widget:
-1. call action=list and find item where originalId is "aglit-cloudflare-errors-table-widget"
-2. prefer that item's id as widgetId in create/update (originalId is acceptable if needed)
-3. create/update with:
-   - payload shape:
-     {
-       "columns": ["Error", "Count", "Route", "Status", "Colo"],
-       "rows": [["<error>", <count>, "<route>", "<status>", "<colo>"], ...]
-     }
-If Cloudflare data is unavailable after retries, preserve existing non-empty payload as status "stale" + error reason; only write status "error" with payload.reason "No data yet" when no prior usable payload exists.`,
+If Cloudflare data is unavailable after retries, include a clear unavailable/source note in the final table.`,
             },
             metadata: {
               taskExecution: {
@@ -386,24 +351,12 @@ ${TASK_RELIABILITY_INSTRUCTIONS}
 
 ${TOOL_FAILURE_RECOVERY_INSTRUCTIONS}
 
-${WIDGET_OUTPUT_LOCATION_INSTRUCTIONS}
-
-${FAILURE_PRESERVATION_INSTRUCTIONS}
-
 ${FINAL_COMPLETION_INSTRUCTIONS}
-
-Write all five widgets every run (resolve by originalId via p1_widget list):
-1. aglit-cumsum-downloads-24h-widget
-2. aglit-cumsum-creates-24h-widget
-3. aglit-cumsum-tools-used-24h-widget
-4. aglit-total-errors-24h-widget
-5. aglit-provider-breakdown-widget
 
 Data rules:
 1. Prefer real Last-2-days hourly/cumulative points.
 2. If only a total is available, write one point using a real date label and status "stale".
-3. If a metric remains unavailable after retries, preserve existing non-empty payload as status "stale" + error.
-4. If no usable payload exists, write status "error" with payload.reason "No data yet".`,
+3. If a metric remains unavailable after retries, include a clear unavailable/source note.`,
             },
             timeoutMs: 720000,
             metadata: {
@@ -513,39 +466,19 @@ Return:
 4. Any session clusters that looked useful but were too noisy to codify safely.`,
   }),
   createRegisteredCompanyEmailTask({
-    id: 'aglit-dwight-email-trigger',
-    name: 'Dwight Email Trigger',
+    id: 'aglit-agle-email-trigger',
+    name: 'Agle Email Trigger',
     description:
-      'Handle registered-company inbound sales email for Dwight using the demoaglit monitored mailbox.',
-    agentId: 'aglit-dwight-agent',
-    mailbox: 'dwight@aglit.ai',
-    categories: ['aglit', 'sales', 'email', 'customer'],
-    message: `Handle this inbound sales email end-to-end.
+      'Handle registered-company inbound Aglit product and engineering email for Agle using the demoaglit monitored mailbox.',
+    agentId: 'aglit-agle-agent',
+    mailbox: 'agle@aglit.ai',
+    categories: ['aglit', 'engineering', 'product', 'email'],
+    message: `Handle this inbound Aglit product or engineering email end-to-end.
 
 Requirements:
-1. Answer the request clearly and in a customer-facing tone.
-2. Qualify the buyer's use case, deployment model, and procurement path when relevant.
-3. State pricing and commercial terms directly when the customer is asking for them.
-4. When security posture or managed-device isolation comes up, explain that managed deployments can run the app inside a guest VM so compromise of the guest still leaves additional work before an attacker reaches the host.
-5. Describe the VM as an extra isolation layer, not as a perfect security boundary.
-6. If the thread needs a longer artifact, generate a polished Google Doc, Sheet, or Slide and share it before replying.
-7. Send the final response back on the same email thread via respond_to_user exactly once.`,
-  }),
-  createRegisteredCompanyEmailTask({
-    id: 'aglit-gilfoyle-email-trigger',
-    name: 'Gilfoyle Email Trigger',
-    description:
-      'Handle registered-company inbound security and architecture email for Gilfoyle using the demoaglit monitored mailbox.',
-    agentId: 'aglit-gilfoyle-agent',
-    mailbox: 'gilfoyle@aglit.ai',
-    categories: ['aglit', 'security', 'architecture', 'email', 'customer'],
-    message: `Handle this inbound security or architecture email end-to-end.
-
-Requirements:
-1. Answer using exact technical detail when the implementation is known.
-2. Distinguish between current implementation, operational controls, and future recommendations.
-3. If the request needs repo verification, inspect the Aglit codebase before replying.
-4. If a longer artifact helps, generate a polished Google Doc or Sheet and share it before replying.
-5. Send the final response back on the same email thread via respond_to_user exactly once.`,
+1. Answer with direct product and implementation context from the Aglit codebase when relevant.
+2. If the request implies code changes, inspect the repo before proposing or making them.
+3. If the thread needs a longer artifact, generate a polished Google Doc, Sheet, or Slide and share it before replying.
+4. Send the final response back on the same email thread via respond_to_user exactly once.`,
   }),
 ];

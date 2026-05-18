@@ -164,6 +164,14 @@ function extractPinnedWorkspaceId(text) {
 
 function collectWorkspaceEmailManifests() {
   const manifests = new Map();
+  const generatedWorkspaces = fs.existsSync(GENERATED_WORKSPACES_PATH)
+    ? readJson(GENERATED_WORKSPACES_PATH).workspaces || []
+    : [];
+  const generatedBySlug = new Map(
+    Object.values(generatedWorkspaces)
+      .filter(workspace => workspace?.slug)
+      .map(workspace => [workspace.slug, workspace])
+  );
   const manifestFiles = walkFiles(
     ENTERPRISE_WORKSPACES_DIR,
     filePath => path.basename(filePath) === 'manifest.ts'
@@ -175,11 +183,15 @@ function collectWorkspaceEmailManifests() {
       continue;
     }
 
-    const workspaceId = extractPinnedWorkspaceId(text) || extractStringLiteral(text, 'workspaceId');
+    const slug = extractStringLiteral(text, 'slug') || path.basename(path.dirname(manifestPath));
+    const generatedWorkspace = generatedBySlug.get(slug);
+    const workspaceId =
+      extractPinnedWorkspaceId(text) ||
+      extractStringLiteral(text, 'workspaceId') ||
+      generatedWorkspace?.workspaceId;
     const primaryAssistantName = extractStringLiteral(text, 'primaryAssistantName');
     const companyId = extractStringLiteral(text, 'companyId');
     const companyName = extractStringLiteral(text, 'companyName') || companyId;
-    const slug = extractStringLiteral(text, 'slug') || path.basename(path.dirname(manifestPath));
 
     if (!workspaceId || !primaryAssistantName || !companyId) {
       continue;
@@ -195,9 +207,8 @@ function collectWorkspaceEmailManifests() {
     });
   }
 
-  if (fs.existsSync(GENERATED_WORKSPACES_PATH)) {
-    const generated = readJson(GENERATED_WORKSPACES_PATH);
-    for (const workspace of Object.values(generated.workspaces || {})) {
+  if (generatedWorkspaces.length > 0) {
+    for (const workspace of Object.values(generatedWorkspaces)) {
       const hasGeneratedEmailTrigger = (workspace.bootstrapResources?.tasks || []).some(task =>
         String(task?.id || '').endsWith('-email-trigger')
       );

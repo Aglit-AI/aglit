@@ -22,10 +22,10 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',
-  primaryAssistantAgentId: 'aglit-lucas-agent',
-  primaryAssistantName: 'Lucas',
-  primaryAssistantShortDescription: AGLIT_LUCAS_AGENT.shortDescription,
-  primaryAssistantExamplePhrases: AGLIT_LUCAS_AGENT.examplePhrases
+  primaryAssistantAgentId: 'aglit-agle-agent',
+  primaryAssistantName: 'Agle',
+  primaryAssistantShortDescription: AGLIT_AGLE_AGENT.shortDescription,
+  primaryAssistantExamplePhrases: AGLIT_AGLE_AGENT.examplePhrases
     ?.map(example => example.phrase)
     .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   conventions: AGLIT_AGLIT_CONVENTIONS,

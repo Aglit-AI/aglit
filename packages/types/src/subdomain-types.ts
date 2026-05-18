@@ -65,8 +65,13 @@ export type SubdomainRegistrationRequest = {
   fingerprint: string;
   signature: string;
   timestamp: number;
-  agentId: string;
+  agentId?: string;
   allowedAgents?: string[];
+  deviceTunnel?: {
+    deviceId: string;
+    deviceName?: string;
+    localPort?: number;
+  };
   mcpServerInfo?: {
     localPort?: number;
     tunnelUrl?: string;
@@ -97,3 +102,23 @@ export type SubdomainStatus = {
   lastVerified?: string;
   accessCount?: number;
 };
+
+export type DeviceTunnelTokenResponse = {
+  success: true;
+  deviceId: string;
+  tunnelId: string;
+  tunnelName: string;
+  hostname: string;
+  tunnelUrl: string;
+  connectorToken: string;
+};
+
+export type DeviceTunnelTokenErrorResponse = {
+  success: false;
+  error: string;
+  message?: string;
+};
+
+export type DeviceTunnelTokenApiResponse =
+  | DeviceTunnelTokenResponse
+  | DeviceTunnelTokenErrorResponse;
