@@ -767,4 +767,54 @@ describe('ChatHistoryService', () => {
       )}/host-file?path=${encodeURIComponent(hostFilePreviewPath)}`
     );
   });
+
+  it('normalizes absolute chat message attachment paths into host-file session asset URLs', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-absolute-attachment';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const attachmentPath = path.join(os.tmpdir(), 'aglit-chat-attachment.jpg');
+    fs.writeFileSync(attachmentPath, 'image', 'utf-8');
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'edit this image',
+      timestamp: '2026-03-11T12:00:00.000Z',
+      metadata: {
+        attachments: [
+          {
+            name: 'source.jpg',
+            path: attachmentPath,
+            mimeType: 'image/jpeg',
+            size: 5,
+          },
+        ],
+      },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+
+    expect(conversation?.messages[0]?.attachments).toEqual([
+      {
+        name: 'source.jpg',
+        mimeType: 'image/jpeg',
+        size: 5,
+        sessionAssetUri: toExpectedHostFilePreviewUri(agentId, sessionId, attachmentPath),
+        relativePath: undefined,
+        url: undefined,
+      },
+    ]);
+  });
 });

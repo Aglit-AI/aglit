@@ -138,7 +138,7 @@ const resolveTaskAutoApproveDefault = (task: Task): boolean => {
   const taskExecution = isRecord(metadata?.taskExecution) ? metadata.taskExecution : null;
   return typeof taskExecution?.autoApproveTools === 'boolean'
     ? taskExecution.autoApproveTools
-    : true;
+    : false;
 };
 
 const truncateLabel = (value: string, maxLength: number): string =>

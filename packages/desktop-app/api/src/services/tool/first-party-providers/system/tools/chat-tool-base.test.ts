@@ -1,5 +1,9 @@
 /// <reference types="jest" />
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSession: jest.fn().mockResolvedValue(true),
   ChatOrchestratorService: class {},
@@ -51,6 +55,18 @@ class TestChatInvocationTool extends ChatInvocationTool {
   }): Promise<string> {
     return this.invokeProvider(params);
   }
+
+  public async processAttachmentsForTest(attachments: any[], sessionPath: string) {
+    return this.processAttachments(attachments, sessionPath);
+  }
+
+  public buildAttachmentSectionForTest(attachments: any[]) {
+    return this.buildAttachmentSection(attachments);
+  }
+
+  public getFirstImageAttachmentForTest(attachments: any[]) {
+    return this.getFirstImageAttachment(attachments);
+  }
 }
 
 describe('ChatInvocationTool.invokeProvider', () => {
@@ -100,5 +116,25 @@ describe('ChatInvocationTool.invokeProvider', () => {
         provider: 'codex',
       })
     ).resolves.toBe('MANUAL_OK');
+  });
+
+  it('describes binary attachments by file path instead of embedding base64', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-tool-'));
+    const imagePath = path.join(tmpRoot, 'source.jpg');
+    fs.writeFileSync(imagePath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+    const tool = new TestChatInvocationTool();
+    const attachments = await tool.processAttachmentsForTest(
+      [{ path: imagePath, label: 'source.jpg', mimeType: 'image/jpeg' }],
+      tmpRoot
+    );
+    const section = tool.buildAttachmentSectionForTest(attachments).join('\n');
+
+    expect(section).toContain(`Local file path: ${imagePath}`);
+    expect(section).not.toContain('Base64 Data:');
+    expect(tool.getFirstImageAttachmentForTest(attachments)).toEqual({
+      path: imagePath,
+      mimeType: 'image/jpeg',
+    });
   });
 });

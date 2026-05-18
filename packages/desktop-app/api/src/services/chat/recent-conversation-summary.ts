@@ -3,6 +3,13 @@ import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 type ActiveSessionState = {
   status?: 'active' | 'stopped' | 'ended';
   hasPendingApproval?: boolean;
+  awaitingUserMessage?: boolean;
+};
+
+type SerializedActiveSessionState = {
+  status: 'active' | 'stopped' | 'ended';
+  hasPendingApproval: boolean;
+  awaitingUserMessage: boolean;
 };
 
 export interface RecentConversationSummaryPayload {
@@ -17,6 +24,7 @@ export interface RecentConversationSummaryPayload {
   toolExecutionCount: number;
   hasErrors: boolean;
   hasPendingApproval: boolean;
+  pausedAction?: unknown;
   preview?: string;
   status: 'active' | 'paused' | 'completed';
   sessionContext?: Record<string, unknown>;
@@ -34,12 +42,10 @@ export const buildActiveSessionStateMap = (
     sessionId?: string | null;
     status?: 'active' | 'stopped' | 'ended';
     hasPendingApproval?: boolean;
+    awaitingUserMessage?: boolean;
   }>
-): Map<string, { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }> => {
-  const activeSessionMap = new Map<
-    string,
-    { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
-  >();
+): Map<string, SerializedActiveSessionState> => {
+  const activeSessionMap = new Map<string, SerializedActiveSessionState>();
 
   for (const session of activeSessions) {
     if (!session.sessionId) {
@@ -48,6 +54,7 @@ export const buildActiveSessionStateMap = (
     activeSessionMap.set(session.sessionId, {
       status: session.status ?? 'active',
       hasPendingApproval: session.hasPendingApproval ?? false,
+      awaitingUserMessage: session.awaitingUserMessage ?? false,
     });
   }
 
@@ -77,6 +84,8 @@ export const serializeRecentConversationSummary = (
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active') {
     status = activeEntry.hasPendingApproval ? 'paused' : 'active';
+  } else if (sessionContext?.awaitingUserMessage === true) {
+    status = 'paused';
   }
 
   return {
@@ -92,7 +101,8 @@ export const serializeRecentConversationSummary = (
     messageCount:
       typeof fullConversation.messageCount === 'number'
         ? fullConversation.messageCount
-        : 'messages' in fullConversation && Array.isArray((conversation as SessionConversation).messages)
+        : 'messages' in fullConversation &&
+            Array.isArray((conversation as SessionConversation).messages)
           ? (conversation as SessionConversation).messages.length
           : 0,
     toolExecutionCount:
@@ -104,6 +114,7 @@ export const serializeRecentConversationSummary = (
           : 0,
     hasErrors: fullConversation.hasErrors === true,
     hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
+    ...(fullConversation.pausedAction ? { pausedAction: fullConversation.pausedAction } : {}),
     ...(typeof fullConversation.preview === 'string'
       ? { preview: fullConversation.preview }
       : {}),
@@ -114,7 +125,7 @@ export const serializeRecentConversationSummary = (
 
 export const serializeRecentConversationSummaries = (
   conversations: Array<SessionConversation | ConversationSummary>,
-  activeSessionMap: Map<string, { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }>
+  activeSessionMap: Map<string, SerializedActiveSessionState>
 ): RecentConversationSummaryPayload[] =>
   conversations.map(conversation =>
     serializeRecentConversationSummary(conversation, activeSessionMap.get(conversation.id))

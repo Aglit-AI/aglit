@@ -765,7 +765,9 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       input: { x: message.x, y: message.y },
       resolvedPoint: point,
     });
-    await dispatchMacWebRtcInput({ type: 'move', x: point.x, y: point.y });
+    await dispatchMacWebRtcInput({ type: 'move', x: point.x, y: point.y }, undefined, {
+      waitForResponse: false,
+    });
     return true;
   }
 
@@ -777,12 +779,16 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
       resolvedPoint: point,
     });
-    await dispatchMacWebRtcInput({
-      type: 'click',
-      x: point.x,
-      y: point.y,
-      clickType: message.clickType ?? 'left',
-    });
+    await dispatchMacWebRtcInput(
+      {
+        type: 'click',
+        x: point.x,
+        y: point.y,
+        clickType: message.clickType ?? 'left',
+      },
+      undefined,
+      { waitForResponse: false }
+    );
     return true;
   }
 
@@ -809,36 +815,50 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       resolvedStartPoint: startPoint,
       resolvedEndPoint: endPoint,
     });
-    await dispatchMacWebRtcInput({
-      type: 'drag',
-      fromX: startPoint.x,
-      fromY: startPoint.y,
-      toX: endPoint.x,
-      toY: endPoint.y,
-    });
+    await dispatchMacWebRtcInput(
+      {
+        type: 'drag',
+        fromX: startPoint.x,
+        fromY: startPoint.y,
+        toX: endPoint.x,
+        toY: endPoint.y,
+      },
+      undefined,
+      { waitForResponse: false }
+    );
     return true;
   }
 
   if (message.type === 'scroll') {
-    await dispatchMacWebRtcInput({
-      type: 'scroll',
-      deltaX: message.deltaX ?? 0,
-      deltaY: message.deltaY ?? 0,
-    });
+    await dispatchMacWebRtcInput(
+      {
+        type: 'scroll',
+        deltaX: message.deltaX ?? 0,
+        deltaY: message.deltaY ?? 0,
+      },
+      undefined,
+      { waitForResponse: false }
+    );
     return true;
   }
 
   if (message.type === 'type') {
-    await dispatchMacWebRtcInput({ type: 'type', text: message.text });
+    await dispatchMacWebRtcInput({ type: 'type', text: message.text }, undefined, {
+      waitForResponse: false,
+    });
     return true;
   }
 
   if (message.type === 'key') {
-    await dispatchMacWebRtcInput({
-      type: 'key',
-      key: message.key,
-      modifiers: message.modifiers,
-    });
+    await dispatchMacWebRtcInput(
+      {
+        type: 'key',
+        key: message.key,
+        modifiers: message.modifiers,
+      },
+      undefined,
+      { waitForResponse: false }
+    );
     return true;
   }
 

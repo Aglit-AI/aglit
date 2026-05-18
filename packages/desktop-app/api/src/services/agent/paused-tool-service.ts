@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -71,6 +71,7 @@ export class PausedToolService {
   private activePollerCounts = new Map<string, number>();
   // Track only pollers that own execution of the originally-paused tool call.
   private executionOwnerPollerCounts = new Map<string, number>();
+  private emailApprovalNotificationsSent = new Set<string>();
   // Promise that resolves when storage loading is complete
   private storageLoadedPromise: Promise<void>;
 
@@ -642,6 +643,49 @@ export class PausedToolService {
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
     }
+    if (approvalEntry.pausedType !== 'manual') {
+      void this.notifyEmailRelayPendingApproval(approvalEntry);
+    }
+  }
+
+  private async notifyEmailRelayPendingApproval(entry: PendingApprovalEntry): Promise<void> {
+    if (
+      entry.status !== 'pending' ||
+      !entry.sessionId ||
+      this.emailApprovalNotificationsSent.has(entry.id)
+    ) {
+      return;
+    }
+    this.emailApprovalNotificationsSent.add(entry.id);
+    try {
+      const { TaskEmailRelayService } = await import('../task/task-email-relay-service');
+      const emailRelayService = container.resolve(TaskEmailRelayService);
+      const result = await emailRelayService.postToolApprovalRequest(entry.sessionId, {
+        id: entry.id,
+        agentId: entry.agentId,
+        toolName: entry.toolName,
+        presentation: entry.presentation,
+        ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
+        ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
+        ...(entry.previewPayload ? { previewPayload: entry.previewPayload } : {}),
+        ...(entry.preview ? { preview: entry.preview } : {}),
+      });
+      if (!result.sent && result.reason && result.reason !== 'no_target') {
+        console.warn('⚠️ [PausedToolService] Failed to email pending approval:', {
+          id: entry.id.slice(0, 8),
+          sessionId: entry.sessionId,
+          reason: result.reason,
+          statusCode: result.statusCode,
+          error: result.error,
+        });
+      }
+    } catch (error) {
+      console.warn('⚠️ [PausedToolService] Failed to notify email relay for pending approval:', {
+        id: entry.id.slice(0, 8),
+        sessionId: entry.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   registerUserInputRequest(entry: PendingApprovalEntry): void {
@@ -683,6 +727,10 @@ export class PausedToolService {
         parsed.request && typeof parsed.request === 'object'
           ? (parsed.request as Record<string, any>)
           : null;
+      const requestArguments =
+        request?.arguments && typeof request.arguments === 'object'
+          ? (request.arguments as Record<string, any>)
+          : null;
       const response =
         parsed.response && typeof parsed.response === 'object'
           ? (parsed.response as Record<string, any>)
@@ -692,10 +740,17 @@ export class PausedToolService {
       const metadataStatus = typeof metadata?.status === 'string' ? metadata.status : null;
       const approvalStatus =
         typeof metadata?.approvalStatus === 'string' ? metadata.approvalStatus : null;
+      const isPersistedManualWait =
+        response === null &&
+        metadata?.isExecuting === true &&
+        request?.toolName === 'p1_system' &&
+        requestArguments?.action === 'wait_for_message' &&
+        Array.isArray(requestArguments.actions);
       const isStillPending =
         responseStatus === 'pending_approval' ||
         metadataStatus === 'pending' ||
-        approvalStatus === 'pending';
+        approvalStatus === 'pending' ||
+        isPersistedManualWait;
       if (!isStillPending) {
         return null;
       }
@@ -711,7 +766,9 @@ export class PausedToolService {
       const requestedAt =
         typeof metadata?.requestedAt === 'string' && metadata.requestedAt.trim().length > 0
           ? metadata.requestedAt
-          : null;
+          : typeof parsed.timestamp === 'string' && parsed.timestamp.trim().length > 0
+            ? parsed.timestamp
+            : null;
       const sessionPath = path.dirname(path.dirname(toolUseFilePath));
       const sessionId = path.basename(sessionPath);
 
@@ -723,6 +780,38 @@ export class PausedToolService {
         metadata?.presentation && typeof metadata.presentation === 'object'
           ? (metadata.presentation as Record<string, any>)
           : metadata;
+      const manualActions =
+        isPersistedManualWait && Array.isArray(requestArguments?.actions)
+          ? requestArguments.actions
+              .map((action: unknown): ManualActionChoice | null => {
+                if (!action || typeof action !== 'object' || Array.isArray(action)) {
+                  return null;
+                }
+                const record = action as Record<string, unknown>;
+                const id = this.normalizeNonEmptyString(record.id);
+                const label = this.normalizeNonEmptyString(record.label);
+                if (!id || !label) {
+                  return null;
+                }
+                return {
+                  id,
+                  label,
+                  ...(record.payload && typeof record.payload === 'object'
+                    ? { payload: record.payload as Record<string, any> }
+                    : {}),
+                };
+              })
+              .filter((action): action is ManualActionChoice => action !== null)
+          : [];
+      const manualSummary =
+        isPersistedManualWait && typeof requestArguments?.summary === 'string'
+          ? requestArguments.summary.trim()
+          : '';
+      const manualDetails =
+        isPersistedManualWait && typeof requestArguments?.details === 'string'
+          ? requestArguments.details.trim()
+          : '';
+
       const entry: PendingApprovalEntry = {
         id: toolExecutionId,
         agentId,
@@ -747,14 +836,20 @@ export class PausedToolService {
           appId: typeof presentationSource?.appId === 'string' ? presentationSource.appId : null,
         },
         arguments:
-          request?.arguments && typeof request.arguments === 'object'
-            ? (request.arguments as Record<string, any>)
-            : {},
+          requestArguments && typeof requestArguments === 'object' ? requestArguments : {},
         sessionId,
         sessionPath,
         requestedAt,
         status: 'pending',
-        ...(typeof metadata?.message === 'string' ? { message: metadata.message } : {}),
+        ...(isPersistedManualWait
+          ? {
+              pausedType: 'manual' as const,
+              manualActions,
+              message: manualDetails || manualSummary || metadata?.message,
+            }
+          : typeof metadata?.message === 'string'
+            ? { message: metadata.message }
+            : {}),
         ...(typeof metadata?.approvalRequest === 'string'
           ? { approvalRequest: metadata.approvalRequest }
           : {}),

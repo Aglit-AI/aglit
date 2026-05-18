@@ -402,13 +402,26 @@ export const dispatchMacWebRtcInput = async (
   command: MacWebRtcInputCommand,
   timeoutMs: number = command.type === 'type'
     ? MAC_INPUT_WORKER_TYPE_TIMEOUT_MS
-    : MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS
+    : MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS,
+  options: { waitForResponse?: boolean } = {}
 ): Promise<void> => {
   await startWorker();
   if (!worker || worker.killed || !worker.stdin.writable) {
     throw new Error('macOS input worker is not writable');
   }
   const id = `input-${Date.now()}-${++nextRequestId}`;
+  if (options.waitForResponse === false) {
+    await new Promise<void>((resolve, reject) => {
+      worker!.stdin.write(`${JSON.stringify({ id, ...command })}\n`, error => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
+      });
+    });
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingRequests.delete(id);

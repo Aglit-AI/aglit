@@ -223,6 +223,27 @@ export const buildAglitFailoverThought = (options: {
   return 'Aglit hit a provider error and is retrying with another provider.';
 };
 
+export const buildAglitFailoverThoughtMetadata = (providerEventType?: string | null) => ({
+  provider: 'aglit',
+  mode: 'one-shot',
+  messageType: 'thought',
+  isReasoning: true,
+  providerRetrying: true,
+  retryProviderEventType:
+    providerEventType === 'provider_quota_exceeded' ? 'provider_quota_exceeded' : 'provider_error',
+});
+
+export const shouldUseAglitPublicModelProxyForAttempt = (options: {
+  invocationProvider: Provider | undefined;
+  aglitModelProxyEnv: Record<string, string> | null;
+  aglitRoutedAttempt: boolean;
+  currentRouteCandidate?: AglitResolvedCandidate;
+}): boolean =>
+  options.invocationProvider === 'codex' &&
+  Boolean(options.aglitModelProxyEnv) &&
+  options.aglitRoutedAttempt &&
+  options.currentRouteCandidate?.transport === 'public-model-proxy';
+
 export const buildAglitExhaustedMessage = (providerEventType?: string | null): string => {
   if (providerEventType === 'provider_quota_exceeded') {
     return 'Aglit could not complete the request because every available routed provider hit quota or capacity limits.';
@@ -662,6 +683,32 @@ const persistRequestAttachments = async (params: {
   }
 
   return { attachments: persisted, imageAttachment };
+};
+
+const normalizeRequestImageAttachment = (
+  value: unknown
+): { path: string; mimeType: string } | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const rawPath = typeof record.path === 'string' ? record.path.trim() : '';
+  const mimeType =
+    typeof record.mimeType === 'string' && record.mimeType.trim().length > 0
+      ? record.mimeType.trim()
+      : 'image/*';
+  if (!rawPath || !path.isAbsolute(rawPath) || !mimeType.toLowerCase().startsWith('image/')) {
+    return undefined;
+  }
+  try {
+    const stats = fs.statSync(rawPath);
+    if (!stats.isFile() || stats.size <= 0 || stats.size > MAX_REQUEST_ATTACHMENT_BYTES) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return { path: rawPath, mimeType };
 };
 
 export interface ProviderRequestHandlerDependencies {
@@ -1531,6 +1578,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         model: requestBodyModel, // Model override from request body
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
         attachments: requestAttachments,
+        imageAttachment: requestBodyImageAttachment,
       } = req.body ?? {};
       const remoteUserAccessToken =
         typeof (req as any).remoteUserAccessToken === 'string'
@@ -2435,7 +2483,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (sessionAutoApproveTools === true) {
           additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
         }
-        if (invocationProvider === 'codex' && aglitModelProxyEnv) {
+        const currentRouteCandidate = aglitRoutedAttempt
+          ? aglitRouteCandidates[aglitRouteCandidateIndex]
+          : undefined;
+        if (
+          shouldUseAglitPublicModelProxyForAttempt({
+            invocationProvider,
+            aglitModelProxyEnv,
+            aglitRoutedAttempt,
+            currentRouteCandidate,
+          }) &&
+          aglitModelProxyEnv
+        ) {
           Object.assign(additionalEnv, aglitModelProxyEnv);
         }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
@@ -3706,6 +3765,9 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           return;
         }
       }
+      if (!requestImageAttachment) {
+        requestImageAttachment = normalizeRequestImageAttachment(requestBodyImageAttachment);
+      }
 
       // Check if conversation history exists
       const hasConversationHistory = hasSessionTimelineEntries(sessionPath);
@@ -4013,10 +4075,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           if (wasSessionFinalized(actualSessionId)) {
             return;
           }
-          const providerEventType =
-            options.providerEventType === 'provider_quota_exceeded'
-              ? 'provider_quota_exceeded'
-              : 'provider_error';
+          const retryMetadata = buildAglitFailoverThoughtMetadata(options.providerEventType);
           if (!hidden) {
             try {
               appendSessionTimelineEntry(sessionPath, {
@@ -4024,13 +4083,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 content: thought,
                 timestamp: new Date().toISOString(),
                 ...(isPrewarmInvocation ? { hidden: true } : {}),
-                metadata: {
-                  provider: 'aglit',
-                  mode: 'one-shot',
-                  messageType: 'thought',
-                  isReasoning: true,
-                  providerEventType,
-                },
+                metadata: retryMetadata,
               });
             } catch (error) {
               console.warn(
@@ -4046,11 +4099,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               content: thought,
               timestamp: new Date(),
               isReasoning: true,
-              metadata: {
-                provider: 'aglit',
-                messageType: 'thought',
-                providerEventType,
-              },
+              metadata: retryMetadata,
             },
           });
         };
@@ -4058,6 +4107,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           providerEventType?: string | null;
           code?: number | null;
           signal?: NodeJS.Signals | null;
+          idleTimeoutTriggered?: boolean;
         }): boolean => {
           if (!hasRemainingAglitFailoverCandidates()) {
             return false;
@@ -4069,7 +4119,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             return false;
           }
           const userInitiatedStop =
-            options.code === 143 || options.signal === 'SIGTERM' || options.signal === 'SIGINT';
+            !options.idleTimeoutTriggered &&
+            (options.code === 143 || options.signal === 'SIGTERM' || options.signal === 'SIGINT');
           if (userInitiatedStop) {
             return false;
           }
@@ -4875,6 +4926,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     providerEventType: providerEventPayload?.type ?? null,
                     code,
                     signal,
+                    idleTimeoutTriggered: providerIdleTimeoutTriggered,
                   }) &&
                   advanceAglitRouteCandidate()
                 ) {

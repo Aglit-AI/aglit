@@ -238,9 +238,11 @@ async function startDevServer() {
     return;
   }
 
-  // Watch for changes in API src and default-workspace
+  // Watch for changes in API src and optionally default-workspace.
+  const watchDefaultWorkspace = process.env.AGLIT_API_WATCH_DEFAULT_WORKSPACE !== '0';
   const isWindows = process.platform === 'win32';
-  const watcher = chokidar.watch([API_SRC_DIR, DEFAULT_WORKSPACE_SRC_DIR], {
+  const watchRoots = watchDefaultWorkspace ? [API_SRC_DIR, DEFAULT_WORKSPACE_SRC_DIR] : [API_SRC_DIR];
+  const watcher = chokidar.watch(watchRoots, {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
     persistent: true,
     // Native file watching is unreliable on Windows; fall back to polling
@@ -270,7 +272,11 @@ async function startDevServer() {
     }, 100);
   });
 
-  console.log('[HMR Dev] ✅ Ready - edit api/src/* or default-workspace/src/* for fast reload');
+  console.log(
+    watchDefaultWorkspace
+      ? '[HMR Dev] ✅ Ready - edit api/src/* or default-workspace/src/* for fast reload'
+      : '[HMR Dev] ✅ Ready - edit api/src/* for fast reload'
+  );
 }
 
 async function loadApp(isInitial: boolean = false) {

@@ -12,10 +12,14 @@
  */
 
 import { Request, Response } from 'express';
-import { SessionHistoryQuery, ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import { SessionHistoryQuery } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import {
+  buildActiveSessionStateMap,
+  serializeRecentConversationSummaries,
+} from '../services/chat/recent-conversation-summary';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -229,78 +233,13 @@ export function createPublicApiRouter(
       const result = await sessionsService.getRecentConversations(query);
 
       // Get active sessions (SSOT for status and hasPendingApproval)
-      const activeSessions = getActiveProviderInvocations();
-      const activeSessionMap = new Map<
-        string,
-        { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
-      >();
-      for (const session of activeSessions) {
-        if (session.sessionId) {
-          activeSessionMap.set(session.sessionId, {
-            status: session.status ?? 'active',
-            hasPendingApproval: session.hasPendingApproval ?? false,
-          });
-        }
-      }
+      const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
 
       // Transform conversations to include status field
       const conversations = result.conversations || [];
-      const conversationsWithStatus: ConversationSummary[] = conversations.map(
-        (conv: SessionConversation | ConversationSummary) => {
-          const fullConv = conv as any;
-          const sessionContext = fullConv?.sessionContext as Record<string, unknown> | undefined;
-          const lastMessageActivityRaw =
-            (fullConv?.lastMessageActivity as unknown) ?? sessionContext?.lastMessageActivity;
-          const lastMessageActivity =
-            typeof lastMessageActivityRaw === 'number'
-              ? new Date(lastMessageActivityRaw)
-              : typeof lastMessageActivityRaw === 'string'
-                ? new Date(lastMessageActivityRaw)
-                : lastMessageActivityRaw instanceof Date
-                  ? lastMessageActivityRaw
-                  : undefined;
-          // hasPendingApproval from active sessions (SSOT), not from disk
-          const activeEntry = activeSessionMap.get(conv.id);
-          const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
-
-          // Determine status based on active sessions
-          let status: 'active' | 'paused' | 'completed' = 'completed';
-          if (activeEntry?.status === 'active') {
-            status = hasPendingApproval ? 'paused' : 'active';
-          }
-
-          // Build summary with status
-          const summary: ConversationSummary = {
-            id: conv.id,
-            agentId: conv.agentId,
-            agentName: conv.agentName,
-            title: conv.title,
-            lastActivity: conv.lastActivity,
-            ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())
-              ? { lastMessageActivity }
-              : {}),
-            messageCount:
-              'messageCount' in conv
-                ? conv.messageCount
-                : 'messages' in conv
-                  ? (conv as SessionConversation).messages?.length || 0
-                  : 0,
-            toolExecutionCount:
-              'toolExecutionCount' in conv
-                ? conv.toolExecutionCount
-                : 'toolExecutions' in conv
-                  ? (conv as SessionConversation).toolExecutions?.length || 0
-                  : 0,
-            hasErrors: 'hasErrors' in conv ? conv.hasErrors : false,
-            hasPendingApproval,
-            pausedAction: conv.pausedAction,
-            preview: 'preview' in conv ? conv.preview : undefined,
-            status,
-            sessionContext: fullConv?.sessionContext,
-          };
-
-          return summary;
-        }
+      const conversationsWithStatus = serializeRecentConversationSummaries(
+        conversations,
+        activeSessionMap
       );
 
       res.json({

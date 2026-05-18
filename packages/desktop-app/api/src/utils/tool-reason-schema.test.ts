@@ -26,6 +26,27 @@ describe('tool reason schema helpers', () => {
     });
   });
 
+  it('can require risk score for intelligent approval descriptors', () => {
+    const schema = addFrameworkParamsToSchema(
+      {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+        },
+        required: ['action'],
+      },
+      {
+        requiredParams: ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],
+        includeApprovalRequest: false,
+      }
+    );
+
+    expect(schema.required).toEqual(
+      expect.arrayContaining(['action', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'])
+    );
+    expect(schema.properties.x_aglit_ai_approval_request).toBeUndefined();
+  });
+
   it('adds optional risk score alongside optional reason', () => {
     const schema = addOptionalReasonToSchema({
       type: 'object',

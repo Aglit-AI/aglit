@@ -147,6 +147,8 @@ export interface ActiveSessionSnapshot {
   hasErrors?: boolean;
   /** Prewarm invocation awaiting its first user message */
   prewarm?: boolean;
+  /** Whether the session is paused awaiting the next user message */
+  awaitingUserMessage?: boolean;
   /** Whether the session is paused awaiting user input */
   pausedByUser?: boolean;
 }

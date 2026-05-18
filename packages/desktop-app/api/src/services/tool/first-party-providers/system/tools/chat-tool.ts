@@ -823,6 +823,7 @@ export class ChatTool extends ChatInvocationTool {
       sessionPath
     );
     const prompt = this.buildCreatePrompt(message, attachments, normalizedSessionContext);
+    const imageAttachment = this.getFirstImageAttachment(attachments);
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     this.appendConversationEntry(
@@ -834,6 +835,9 @@ export class ChatTool extends ChatInvocationTool {
           provider: providerForSession,
           source: this.id,
           attachments: attachmentMetadata,
+          imageAttachment: imageAttachment
+            ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+            : undefined,
         },
       },
       {
@@ -861,6 +865,7 @@ export class ChatTool extends ChatInvocationTool {
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
+            imageAttachment,
           });
           return success;
         },
@@ -923,6 +928,7 @@ export class ChatTool extends ChatInvocationTool {
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
+            imageAttachment,
           });
           return success;
         },
@@ -975,6 +981,7 @@ export class ChatTool extends ChatInvocationTool {
       model: modelForSession,
       agentConfig,
       context,
+      imageAttachment,
     });
 
     const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
@@ -1052,8 +1059,9 @@ export class ChatTool extends ChatInvocationTool {
     const historyBlock = formatConversationHistory(filteredHistory);
     const prompt = this.buildFollowUpPrompt(historyBlock, message, attachments);
 
-    // Process image attachment if provided
-    let imageAttachment: { path: string; mimeType: string } | undefined;
+    // Process image attachment if provided explicitly, otherwise use the first image attachment.
+    let imageAttachment: { path: string; mimeType: string } | undefined =
+      this.getFirstImageAttachment(attachments);
     if (args.image_attachment?.path) {
       const imagePath = args.image_attachment.path;
       const mimeType =
@@ -1158,6 +1166,7 @@ export class ChatTool extends ChatInvocationTool {
         provider,
         agentConfig,
         context,
+        imageAttachment,
       });
 
       return {
@@ -2789,6 +2798,7 @@ export class ChatTool extends ChatInvocationTool {
     model?: string | null;
     agentConfig?: AgentConfig | null;
     context?: ToolExecutionContext;
+    imageAttachment?: { path: string; mimeType: string };
   }): void {
     void (async () => {
       try {
@@ -2801,6 +2811,7 @@ export class ChatTool extends ChatInvocationTool {
           requestScopedPublicApiToken: params.context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
+          imageAttachment: params.imageAttachment,
         });
         if (!success) {
           throw new Error('invokeSession returned false');

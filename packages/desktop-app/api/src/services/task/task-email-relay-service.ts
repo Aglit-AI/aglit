@@ -3,7 +3,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import { buildAglitEmailLogoHtml, type EmailTrigger } from '@aglit-ai/types';
+import {
+  buildAglitEmailLogoHtml,
+  type EmailTrigger,
+  type ToolPresentation,
+} from '@aglit-ai/types';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
@@ -165,6 +169,17 @@ export interface EmailPostResult {
   reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error';
   statusCode?: number;
   error?: string;
+}
+
+export interface ToolApprovalEmailRequest {
+  id: string;
+  agentId: string;
+  toolName: string;
+  presentation: ToolPresentation;
+  approvalRequest?: string;
+  riskScore?: number;
+  previewPayload?: Record<string, unknown>;
+  preview?: Record<string, unknown>;
 }
 
 type EmailTriggerAllowPolicy =
@@ -687,6 +702,101 @@ function replaceLocalMarkdownImages(markdown: string): string {
     const label = alt?.trim() ? alt.trim() : 'Image';
     return `[${label}](${src})`;
   });
+}
+
+function truncateEmailPreviewText(value: string, maxLength = 280): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength - 1).trimEnd()}...`;
+}
+
+function summarizeApprovalPreviewPayload(value: unknown): string | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const title =
+    toNonEmptyString(value.title) ??
+    toNonEmptyString(value.label) ??
+    toNonEmptyString(value.name) ??
+    toNonEmptyString(value.summary);
+  const description =
+    toNonEmptyString(value.description) ??
+    toNonEmptyString(value.body) ??
+    toNonEmptyString(value.text) ??
+    toNonEmptyString(value.message);
+  if (title && description) {
+    return truncateEmailPreviewText(`${title}: ${description}`);
+  }
+  if (title) {
+    return truncateEmailPreviewText(title);
+  }
+  if (description) {
+    return truncateEmailPreviewText(description);
+  }
+  if (isRecord(value.asset)) {
+    return (
+      toNonEmptyString(value.asset.label) ??
+      toNonEmptyString(value.asset.name) ??
+      'A visual preview is available in the approval review.'
+    );
+  }
+  if (Array.isArray(value.fields)) {
+    const fieldSummaries = value.fields
+      .filter(isRecord)
+      .map(field => {
+        const fieldLabel = toNonEmptyString(field.label) ?? toNonEmptyString(field.name);
+        const fieldValue = toNonEmptyString(field.value) ?? toNonEmptyString(field.text);
+        if (fieldLabel && fieldValue) {
+          return `${fieldLabel}: ${fieldValue}`;
+        }
+        return fieldLabel ?? fieldValue ?? null;
+      })
+      .filter((entry): entry is string => Boolean(entry))
+      .slice(0, 3);
+    if (fieldSummaries.length > 0) {
+      return truncateEmailPreviewText(fieldSummaries.join(' | '));
+    }
+  }
+  return null;
+}
+
+function buildToolApprovalEmailMarkdown(input: ToolApprovalEmailRequest): string {
+  const toolLabel =
+    toNonEmptyString(input.presentation.displayName) ??
+    toNonEmptyString(input.presentation.resolvedToolId) ??
+    toNonEmptyString(input.toolName) ??
+    'Tool';
+  const actionLabel = toNonEmptyString(input.presentation.actionLabel);
+  const approvalRequest = toNonEmptyString(input.approvalRequest);
+  const previewSummary = summarizeApprovalPreviewPayload(input.previewPayload ?? input.preview);
+
+  const lines = [
+    'Aglit needs your approval before it can continue this email task.',
+    '',
+    `**Action:** ${actionLabel ?? toolLabel}`,
+    `**Tool:** ${toolLabel}`,
+  ];
+
+  if (typeof input.riskScore === 'number' && Number.isFinite(input.riskScore)) {
+    lines.push(`**Risk score:** ${Math.round(input.riskScore)}/100`);
+  }
+
+  if (approvalRequest) {
+    lines.push('', approvalRequest);
+  }
+
+  if (previewSummary) {
+    lines.push('', `**Preview:** ${previewSummary}`);
+  }
+
+  lines.push(
+    '',
+    'Open the review link below to inspect the same approval preview shown in Aglit, then approve or reject the action.'
+  );
+
+  return lines.join('\n');
 }
 
 function escapeHtml(value: string): string {
@@ -2045,6 +2155,35 @@ export class TaskEmailRelayService {
       return { sent: false, reason: 'no_target' };
     }
     return this.postMessage(target, markdown, options);
+  }
+
+  public async postToolApprovalRequest(
+    sessionId: string,
+    request: ToolApprovalEmailRequest
+  ): Promise<EmailPostResult> {
+    const target = this.getSessionRelayTarget(sessionId);
+    if (!target) {
+      return { sent: false, reason: 'no_target' };
+    }
+
+    const trimmedAgentId = toNonEmptyString(request.agentId);
+    const workspaceLink = trimmedAgentId
+      ? await this.createWorkspaceLink(trimmedAgentId, { runtimePath: true }).catch(() => null)
+      : null;
+    const auditLink = trimmedAgentId
+      ? await this.createAuditLink(trimmedAgentId, sessionId, {
+          workspaceUrl: workspaceLink,
+        }).catch(() => null)
+      : null;
+
+    return this.postMessage(target, buildToolApprovalEmailMarkdown(request), {
+      auditLink,
+      auditLinkLabel: 'Review approval',
+      workspaceLink,
+      agentName:
+        resolveEmailAgentLabelFromAddress(target.replyMailboxEmail ?? target.toEmail) ??
+        request.presentation.displayName,
+    });
   }
 
   public async postMessage(

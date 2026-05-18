@@ -1175,6 +1175,54 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(true);
   });
 
+  it('uses intelligent risk scores before legacy requires_approval overrides', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const fileTool = {
+      id: 'p1_file',
+      name: 'p1_file',
+      isReadOnly: false,
+    } as ProviderTool;
+    const agentConfig = {
+      id: 'root-agent',
+      toolIdToAgentSpecificToolContext: {
+        p1_file: { requires_approval: true },
+      },
+    };
+
+    expect(
+      service.toolRequiresApproval(agentConfig, fileTool, 'p1_file', 'intelligent', {
+        action: 'view',
+        file_path: __filename,
+        x_aglit_ai_risk_score: 10,
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, fileTool, 'p1_file', 'intelligent', {
+        action: 'delete',
+        file_path: __filename,
+        x_aglit_ai_risk_score: 90,
+      })
+    ).toBe(true);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, fileTool, 'p1_file', 'intelligent', {
+        action: 'view',
+        file_path: __filename,
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, fileTool, 'p1_file', 'intelligent', {
+        action: 'view',
+        file_path: __filename,
+        requires_approval: true,
+        x_aglit_ai_risk_score: 10,
+      })
+    ).toBe(false);
+  });
+
   it('does not infer legacy execute_tools child shape with top-level child args', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

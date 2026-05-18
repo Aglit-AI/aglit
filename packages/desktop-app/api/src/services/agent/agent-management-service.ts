@@ -4798,8 +4798,16 @@ try {
       const neverRequiresApproval =
         autoApproveSessionScopedFileRead ||
         this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation);
-      const dynamicRequiresApproval = !neverRequiresApproval && args.requires_approval === true;
-      let requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
+      const dynamicRequiresApproval =
+        toolApprovalMode !== 'intelligent' &&
+        !neverRequiresApproval &&
+        args.requires_approval === true;
+      let requiresApproval =
+        toolApprovalMode === 'intelligent'
+          ? !neverRequiresApproval &&
+            normalizedToolRiskScore !== null &&
+            normalizedToolRiskScore > 75
+          : staticRequiresApproval || dynamicRequiresApproval;
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
@@ -8880,15 +8888,10 @@ try {
       requestedToolName
     );
 
-    // Explicit agent-level overrides take highest precedence
-    if (override?.requires_approval === true) {
-      return true;
-    }
+    // Explicit approval-free overrides take highest precedence. These are used for safe
+    // control-plane tools and should remain quiet even when global approval modes change.
     if (override?.requires_approval === false) {
       return false;
-    }
-    if (defaultOverride?.requires_approval === true) {
-      return true;
     }
     if (defaultOverride?.requires_approval === false) {
       return false;
@@ -8910,29 +8913,27 @@ try {
     if (toolApprovalMode === 'none') {
       return false;
     }
+
+    if (toolApprovalMode === 'intelligent') {
+      const riskScore = this.extractToolRiskScore(args);
+      return riskScore !== null && riskScore > 75;
+    }
+
+    // Explicit approval-required overrides still apply when no per-call intelligent
+    // score is available, and in "all"/"read_only" compatibility modes.
+    if (override?.requires_approval === true) {
+      return true;
+    }
+    if (defaultOverride?.requires_approval === true) {
+      return true;
+    }
+
     if (toolApprovalMode === 'all') {
       return true;
     }
 
     const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
     const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
-
-    if (toolApprovalMode === 'intelligent') {
-      const riskScore = this.extractToolRiskScore(args);
-      if (riskScore !== null) {
-        return riskScore > 75;
-      }
-      if (this.isCustomInvokeReadOnlyAction(args)) {
-        return false;
-      }
-      if (overrideAutoExecute !== undefined) {
-        return overrideAutoExecute === false;
-      }
-      if (toolAutoExecute !== undefined) {
-        return toolAutoExecute === false;
-      }
-      return true;
-    }
 
     if (this.isCustomInvokeReadOnlyAction(args)) {
       return false;

@@ -119,6 +119,27 @@ const getRequiredGoogleScopeKey = (requiredScopes: string[]): GoogleScopeKey =>
 const normalizeGoogleSessionEmail = (email: string | undefined | null): string =>
   typeof email === 'string' ? email.trim().toLowerCase() : '';
 
+const isPermanentRefreshAuthFailure = (status: number, body: string): boolean => {
+  if (status === 400 || status === 401 || status === 403) {
+    return true;
+  }
+  const normalizedBody = body.toLowerCase();
+  return normalizedBody.includes('invalid_grant') || normalizedBody.includes('invalid refresh');
+};
+
+const deactivateOAuthSession = (session: UserOAuthSession): UserOAuthSession => ({
+  ...session,
+  tokens: {
+    ...session.tokens,
+    refreshToken: undefined,
+  },
+  session: {
+    ...session.session,
+    isActive: false,
+    lastActivity: new Date().toISOString(),
+  },
+});
+
 const verifyGoogleTokenScopes = async (
   accessToken: string
 ): Promise<{ ok: true; scopes: string[] } | { ok: false; status: number; error: string }> => {
@@ -1193,9 +1214,24 @@ export class UserOAuthRouter {
             responseBody = '';
           }
 
-          // Keep local session data on refresh failures. We have seen transient backend/provider
-          // failures return 401 even when user session data is still valid, and auto-deleting the
-          // session forces an unnecessary logout.
+          if (isPermanentRefreshAuthFailure(refreshResponse.status, responseBody)) {
+            const deactivatedSession = deactivateOAuthSession(session);
+            if (this.unifiedStorage) {
+              this.unifiedStorage = OAuthStorageHelper.addSession(
+                this.unifiedStorage,
+                deactivatedSession
+              );
+              await this.persistUnifiedStorage();
+            }
+            console.warn('⚠️ [UserOAuth] Refresh token is invalid; deactivated local session', {
+              status: refreshResponse.status,
+              hasBody: responseBody.length > 0,
+            });
+            return deactivatedSession;
+          }
+
+          // Keep local session data on transient refresh failures. We have seen backend/provider
+          // outages fail refresh without invalidating the user's local session.
           console.warn('⚠️ [UserOAuth] Access token refresh failed; preserving local session', {
             status: refreshResponse.status,
             hasBody: responseBody.length > 0,
@@ -3425,6 +3461,16 @@ export class UserOAuthRouter {
         }
 
         if (!newAccessToken) {
+          if (!refreshResponse.ok) {
+            const responseBody = await refreshResponse.text().catch(() => '');
+            if (isPermanentRefreshAuthFailure(refreshResponse.status, responseBody)) {
+              const updatedStorage = OAuthStorageHelper.addSession(
+                unifiedStorage,
+                deactivateOAuthSession(sessionToRefresh)
+              );
+              await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
+            }
+          }
           return null;
         }
 
@@ -3500,6 +3546,16 @@ export class UserOAuthRouter {
     }
 
     if (!newAccessToken) {
+      if (!refreshResponse.ok) {
+        const responseBody = await refreshResponse.text().catch(() => '');
+        if (isPermanentRefreshAuthFailure(refreshResponse.status, responseBody)) {
+          const updatedStorage = OAuthStorageHelper.addSession(
+            unifiedStorage,
+            deactivateOAuthSession(sessionToRefresh)
+          );
+          await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
+        }
+      }
       return null;
     }
 

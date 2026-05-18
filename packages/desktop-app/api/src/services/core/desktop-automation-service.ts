@@ -1553,6 +1553,7 @@ export class DesktopService {
       this.streamLastActivity.set(key, Date.now());
       this.desktopStreamCaptureTargets.set(key, captureTarget);
       this.desktopStreamLabels.set(key, label);
+      await this.stopDesktopCaptureForStream(key);
       this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
       console.log(
         `[DesktopService] Reusing active interactive WebRTC transport for ${streamId} (${label})`
@@ -1623,24 +1624,23 @@ export class DesktopService {
           await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
         }
 
-        // Stop any existing capture loop before starting a new one.
-        // Even for WebRTC we keep a low-rate frame loop alive as a recovery path:
-        // mobile/WebView viewers can negotiate signaling successfully but still fail
-        // to surface a usable remote video track. In that case, the stored frames
-        // are the only audit/debug surface left, so do not leave the stream with
-        // zero visual fallback.
+        // Stop any existing frame capture loop before changing transport. WebRTC
+        // owns live video through the peer connection; frame fallback is only for
+        // dead/history surfaces and should not run beside an active live stream.
         const stopCaptureStartedAt = Date.now();
         await this.stopDesktopCaptureForStream(key);
         const stopDesktopCaptureMs = Date.now() - stopCaptureStartedAt;
 
         const restartFallbackCaptureStartedAt = Date.now();
-        void this.startDesktopStreamCaptureLoop({
-          agentId,
-          sessionId,
-          streamId,
-          streamType,
-          label,
-        });
+        if (requestedTransport !== 'webrtc') {
+          void this.startDesktopStreamCaptureLoop({
+            agentId,
+            sessionId,
+            streamId,
+            streamType,
+            label,
+          });
+        }
         const restartFallbackCaptureKickoffMs = Date.now() - restartFallbackCaptureStartedAt;
 
         // Enable interactive mode for faster frame broadcasts
@@ -1660,7 +1660,7 @@ export class DesktopService {
 
         if (requestedTransport === 'webrtc') {
           console.log(
-            `✅ [DesktopService] Started interactive WebRTC transport for ${streamId} with fallback capture loop`
+            `✅ [DesktopService] Started interactive WebRTC transport for ${streamId}`
           );
           return { success: true };
         }
@@ -2529,7 +2529,11 @@ export class DesktopService {
     return (
       /window not found/i.test(message) ||
       /could not create image from window/i.test(message) ||
-      /screencapture(?:[^A-Za-z]+)failed/i.test(message)
+      /screencapture(?:[^A-Za-z]+)failed/i.test(message) ||
+      /screen capture helper exited before becoming ready/i.test(message) ||
+      /screen capture helper failed to become ready/i.test(message) ||
+      /screencapturekit helper not available/i.test(message) ||
+      /capture timed out/i.test(message)
     );
   }
 

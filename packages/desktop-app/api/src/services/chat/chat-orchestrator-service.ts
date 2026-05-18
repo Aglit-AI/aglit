@@ -54,6 +54,7 @@ import {
   isHiddenAgentId,
   isHiddenSessionId,
   Provider,
+  SessionMessageAttachment,
   SessionPausedAction,
   resolveProviderModelSelection,
   TerminalSecuritySettings,
@@ -183,6 +184,8 @@ interface ProviderInvocationRegistryEntry {
   hiddenUntilUserMessage?: boolean;
   /** Prewarm invocation awaiting its first user message */
   prewarm?: boolean;
+  /** Session is intentionally paused inside p1_system wait_for_message */
+  awaitingUserMessage?: boolean;
   /** Session paused by user stop action */
   pausedByUser?: boolean;
   /** Pause reason for session (e.g. awaiting_user_message) */
@@ -463,7 +466,12 @@ const sweepFinalizationGuard = (): void => {
     if (entry.status && entry.status !== 'active') {
       continue;
     }
-    if (entry.pausedByUser || entry.hasPendingApproval || entry.hiddenUntilUserMessage) {
+    if (
+      entry.pausedByUser ||
+      entry.hasPendingApproval ||
+      entry.hiddenUntilUserMessage ||
+      entry.awaitingUserMessage
+    ) {
       continue;
     }
     const sessionId = entry.sessionId;
@@ -1149,8 +1157,8 @@ export function pauseSessionById(sessionId: string, options?: { reason?: string 
     if (entry.sessionId !== sessionId) {
       continue;
     }
-    // Any wait-for-user state should be treated as non-active in session UI/state.
-    entry.status = 'stopped';
+    entry.status = isAwaitingUserMessage ? 'active' : 'stopped';
+    entry.awaitingUserMessage = isAwaitingUserMessage;
     entry.pausedByUser = isAwaitingUserMessage ? false : true;
     entry.pauseReason = isAwaitingUserMessage ? undefined : reason;
     entry.pausedAt = isAwaitingUserMessage ? undefined : Date.now();
@@ -1637,6 +1645,7 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       title: entry.title,
       provider: entry.provider,
       prewarm: entry.prewarm,
+      awaitingUserMessage: entry.awaitingUserMessage ?? false,
       hasPendingApproval: entry.hasPendingApproval ?? false,
       pausedAction: entry.pausedAction ?? null,
       pausedByUser: entry.pausedByUser ?? false,
@@ -3163,7 +3172,70 @@ function getLatestRenderableAssistantMessage(agentId: string, sessionId: string)
 
 const MAX_RECOVERY_USER_REQUEST_CHARS = 16000;
 
-function getLatestUserMessageForRecovery(agentId: string, sessionId: string): string | null {
+interface RecoveryUserRequest {
+  content: string;
+  imageAttachment?: {
+    path: string;
+    mimeType: string;
+  };
+}
+
+function resolveRecoveryImageAttachment(
+  agentId: string,
+  sessionId: string,
+  entryMetadata: Record<string, unknown> | undefined
+): RecoveryUserRequest['imageAttachment'] {
+  const rawAttachments = entryMetadata?.attachments;
+  if (!Array.isArray(rawAttachments)) {
+    return undefined;
+  }
+  const sessionPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId
+  );
+
+  for (const raw of rawAttachments) {
+    if (!raw || typeof raw !== 'object') {
+      continue;
+    }
+    const attachment = raw as Partial<SessionMessageAttachment> & { path?: unknown };
+    const mimeType =
+      typeof attachment.mimeType === 'string' && attachment.mimeType.trim().length > 0
+        ? attachment.mimeType.trim()
+        : '';
+    if (!mimeType.toLowerCase().startsWith('image/')) {
+      continue;
+    }
+    const rawPath =
+      typeof attachment.path === 'string' && attachment.path.trim().length > 0
+        ? attachment.path.trim()
+        : typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
+          ? attachment.relativePath.trim()
+          : '';
+    if (!rawPath) {
+      continue;
+    }
+    const absolutePath = path.isAbsolute(rawPath) ? rawPath : path.join(sessionPath, rawPath);
+    try {
+      const stats = fs.statSync(absolutePath);
+      if (stats.isFile() && stats.size > 0) {
+        return { path: absolutePath, mimeType };
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return undefined;
+}
+
+function getLatestUserRequestForRecovery(
+  agentId: string,
+  sessionId: string
+): RecoveryUserRequest | null {
   try {
     const history = loadConversationHistory({ agentId, sessionId, limit: 40 });
     for (let index = history.length - 1; index >= 0; index -= 1) {
@@ -3175,10 +3247,15 @@ function getLatestUserMessageForRecovery(agentId: string, sessionId: string): st
       if (!trimmed) {
         continue;
       }
+      const imageAttachment = resolveRecoveryImageAttachment(agentId, sessionId, entry.metadata);
+      const content =
+        trimmed.length <= MAX_RECOVERY_USER_REQUEST_CHARS
+          ? trimmed
+          : `${trimmed.slice(0, MAX_RECOVERY_USER_REQUEST_CHARS).trimEnd()}\n\n[truncated]`;
       if (trimmed.length <= MAX_RECOVERY_USER_REQUEST_CHARS) {
-        return trimmed;
+        return { content, ...(imageAttachment ? { imageAttachment } : {}) };
       }
-      return `${trimmed.slice(0, MAX_RECOVERY_USER_REQUEST_CHARS).trimEnd()}\n\n[truncated]`;
+      return { content, ...(imageAttachment ? { imageAttachment } : {}) };
     }
   } catch (error) {
     console.warn(
@@ -4041,10 +4118,14 @@ export class ChatOrchestratorService {
             `If you need more information, use p1_system request_clarification.\n` +
             `${unresolvedMessage ?? ''}`.trim()
           : '';
-        const latestUserRequest = getLatestUserMessageForRecovery(agentId, sessionId);
+        const latestUserRequest = getLatestUserRequestForRecovery(agentId, sessionId);
+        const latestUserAttachmentReminder = latestUserRequest?.imageAttachment
+          ? `\n\nThe latest user request included an image attachment, and it has been reattached to this run. Use it as primary visual context.`
+          : '';
         const latestUserRequestReminder = latestUserRequest
-          ? `\n\nLatest user request from this session:\n\n${latestUserRequest}\n\n` +
-            `Resume that request now. Do not ask what to work on unless this request is genuinely impossible to understand.`
+          ? `\n\nLatest user request from this session:\n\n${latestUserRequest.content}\n\n` +
+            `Resume that request now. Do not ask what to work on unless this request is genuinely impossible to understand.` +
+            latestUserAttachmentReminder
           : '';
 
         // Restart with a continuation prompt that includes conversation history
@@ -4097,6 +4178,7 @@ export class ChatOrchestratorService {
               suppressUserMessageLog: true,
               recordUserMessage: false,
               isRecoverySession: true,
+              imageAttachment: latestUserRequest?.imageAttachment,
             });
 
             if (!success) {

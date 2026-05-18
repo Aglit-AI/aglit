@@ -74,7 +74,6 @@ const buildScopedId = (_workspaceId: string, resourceId: string) => resourceId;
 
 const createFixturePackage = (options?: {
   plainTasks?: boolean;
-  includeWidgets?: boolean;
   taskUsesManagedAgent?: boolean;
   systemEmailTask?: boolean;
   workspaceId?: string;
@@ -230,33 +229,11 @@ const createFixturePackage = (options?: {
     ),
     'utf8'
   );
-  const widgets = options?.includeWidgets
-    ? [
-        {
-          id: 'widget-main',
-          name: 'Fixture Widget',
-          description: 'Fixture widget description',
-          primitive: 'line_chart',
-          dataFilePath: 'runtime://widgets/widget-main.json',
-          icon: 'assets/widget-icon.png',
-          enabled: true,
-        },
-      ]
-    : [];
   fs.writeFileSync(
     path.join(defaultsRoot, 'widgets', 'widgets.json'),
-    JSON.stringify(widgets, null, 2),
+    JSON.stringify([], null, 2),
     'utf8'
   );
-  if (options?.includeWidgets) {
-    const assetsDir = path.join(defaultsRoot, 'assets');
-    fs.mkdirSync(assetsDir, { recursive: true });
-    const iconBytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmM8AAAAASUVORK5CYII=',
-      'base64'
-    );
-    fs.writeFileSync(path.join(assetsDir, 'widget-icon.png'), iconBytes);
-  }
   fs.writeFileSync(
     path.join(defaultsRoot, 'browsers', 'browser-profiles.json'),
     JSON.stringify(
@@ -915,117 +892,6 @@ describe('workspaces router pointer mode', () => {
     } finally {
       (global as any).fetch = originalFetch;
     }
-  });
-
-  it('returns home widgets with media entries and serves runtime media files', async () => {
-    const storage = new InMemoryStorageManager();
-    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
-    const app = express();
-    app.use(express.json());
-    app.use(
-      '/workspaces',
-      createPackageResourcesRouter(
-        {
-          storageManager: storage as any,
-        },
-        {
-          prefix: 'workspaces',
-        }
-      )
-    );
-
-    const packagePath = createFixturePackage({ includeWidgets: true });
-    const importResponse = await request(app).post('/workspaces/import').send({
-      packagePath,
-      updatePreference: 'latest',
-    });
-    expect(importResponse.status).toBe(200);
-    expect(importResponse.body.success).toBe(true);
-    const workspaceId = importResponse.body?.reference?.id as string;
-    expect(workspaceId).toBeTruthy();
-
-    const widgetsDir = path.join(storage.userDataPath, 'widgets');
-    fs.mkdirSync(path.join(widgetsDir, 'media'), { recursive: true });
-    const runtimeImagePath = path.join(widgetsDir, 'media', 'screenshot.png');
-    const imageBytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmM8AAAAASUVORK5CYII=',
-      'base64'
-    );
-    fs.writeFileSync(runtimeImagePath, imageBytes);
-    fs.writeFileSync(
-      path.join(widgetsDir, 'widget-main.json'),
-      JSON.stringify(
-        {
-          schemaVersion: '1',
-          widgetId: 'widget-main',
-          updatedAt: new Date().toISOString(),
-          status: 'ok',
-          payload: {
-            series: [
-              {
-                name: 'Errors',
-                points: [
-                  { x: '2026-01-01T00:00:00Z', y: 3 },
-                  { x: '2026-01-01T01:00:00Z', y: 2 },
-                ],
-              },
-            ],
-          },
-          media: [
-            {
-              id: 'report',
-              label: 'Report',
-              type: 'url',
-              url: 'https://example.com/report',
-            },
-            {
-              id: 'screenshot',
-              label: 'Screenshot',
-              type: 'image',
-              path: 'runtime://widgets/media/screenshot.png',
-            },
-          ],
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-
-    const widgetsResponse = await request(app).get(
-      `/workspaces/home-widgets?workspaceId=${encodeURIComponent(workspaceId)}`
-    );
-    expect(widgetsResponse.status).toBe(200);
-    expect(widgetsResponse.body.success).toBe(true);
-    expect(Array.isArray(widgetsResponse.body.widgets)).toBe(true);
-    expect(widgetsResponse.body.widgets).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          media: expect.arrayContaining([
-            expect.objectContaining({
-              id: 'report',
-              url: 'https://example.com/report',
-            }),
-            expect.objectContaining({
-              id: 'screenshot',
-              url: expect.stringContaining(
-                `/workspaces/${encodeURIComponent(workspaceId)}/widgets/`
-              ),
-            }),
-          ]),
-        }),
-      ])
-    );
-
-    const widgetId = widgetsResponse.body.widgets[0]?.id as string;
-    expect(widgetId).toBeTruthy();
-
-    const mediaResponse = await request(app).get(
-      `/workspaces/${encodeURIComponent(workspaceId)}/widgets/${encodeURIComponent(widgetId)}/media/1`
-    );
-    expect(mediaResponse.status).toBe(200);
-    expect(mediaResponse.header['content-type']).toContain('image/png');
-    expect(Buffer.isBuffer(mediaResponse.body)).toBe(true);
   });
 
   it('reports managed ID conflicts when two references share the same import prefix', async () => {

@@ -11,7 +11,9 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 import {
   buildAglitExhaustedMessage,
   buildAglitFailoverThought,
+  buildAglitFailoverThoughtMetadata,
   containsRecoveryScaffold,
+  shouldUseAglitPublicModelProxyForAttempt,
 } from './provider-request-handler';
 
 describe('containsRecoveryScaffold', () => {
@@ -49,6 +51,78 @@ describe('buildAglitFailoverThought', () => {
         providerEventType: 'provider_quota_exceeded',
       })
     ).toBe('Aglit hit a provider limit and is retrying with another provider.');
+  });
+});
+
+describe('buildAglitFailoverThoughtMetadata', () => {
+  it('marks intermediate failovers as retries instead of provider errors', () => {
+    expect(buildAglitFailoverThoughtMetadata('provider_error')).toEqual({
+      provider: 'aglit',
+      mode: 'one-shot',
+      messageType: 'thought',
+      isReasoning: true,
+      providerRetrying: true,
+      retryProviderEventType: 'provider_error',
+    });
+  });
+
+  it('preserves the retry reason without surfacing an exhausted quota event', () => {
+    expect(buildAglitFailoverThoughtMetadata('provider_quota_exceeded')).toEqual({
+      provider: 'aglit',
+      mode: 'one-shot',
+      messageType: 'thought',
+      isReasoning: true,
+      providerRetrying: true,
+      retryProviderEventType: 'provider_quota_exceeded',
+    });
+  });
+});
+
+describe('shouldUseAglitPublicModelProxyForAttempt', () => {
+  const proxyEnv = {
+    AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
+    AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
+    AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:9/api/models/v1',
+  };
+
+  it('uses proxy env only for the active public-model-proxy candidate', () => {
+    expect(
+      shouldUseAglitPublicModelProxyForAttempt({
+        invocationProvider: 'codex',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: true,
+        currentRouteCandidate: {
+          provider: 'codex',
+          model: 'gpt-5.5',
+          transport: 'public-model-proxy',
+        },
+      })
+    ).toBe(true);
+  });
+
+  it('does not leak proxy env into local Aglit fallback attempts', () => {
+    expect(
+      shouldUseAglitPublicModelProxyForAttempt({
+        invocationProvider: 'codex',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: true,
+        currentRouteCandidate: {
+          provider: 'codex',
+          model: 'gpt-5.5',
+          transport: 'local',
+        },
+      })
+    ).toBe(false);
+  });
+
+  it('does not use proxy env for direct non-routed Codex recovery attempts', () => {
+    expect(
+      shouldUseAglitPublicModelProxyForAttempt({
+        invocationProvider: 'codex',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: false,
+      })
+    ).toBe(false);
   });
 });
 

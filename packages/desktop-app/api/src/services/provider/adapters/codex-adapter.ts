@@ -32,6 +32,40 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
+function seedDirectoryFromSources(name: string, sources: string[], targetParent: string): void {
+  const target = path.join(targetParent, name);
+  let copied = false;
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(`⚠️ [CodexAdapter] Failed to clear stale session ${name}/ at ${target}:`, error);
+  }
+
+  for (const sourceDir of sources) {
+    const source = path.join(sourceDir, name);
+    try {
+      if (fs.existsSync(source) && fs.lstatSync(source).isDirectory()) {
+        fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+        fs.cpSync(source, target, { recursive: true, force: true });
+        copied = true;
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [CodexAdapter] Failed to seed ${name}/ from ${sourceDir} into session HOME:`,
+        error
+      );
+    }
+  }
+
+  if (!copied) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`⚠️ [CodexAdapter] Failed to remove stale session ${name}/ at ${target}:`, error);
+    }
+  }
+}
+
 const shouldHideShellWarning = (): boolean => {
   const raw = process.env.AGLIT_HIDE_DIRECT_SHELL_MESSAGE;
   if (!raw) {
@@ -42,6 +76,154 @@ const shouldHideShellWarning = (): boolean => {
 };
 
 const stripNullBytes = (value: string): string => value.replace(/\u0000/g, '');
+
+const GENERATED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+
+function collectGeneratedImageArtifacts(
+  sessionPath: string,
+  options?: { sinceMs?: number }
+): string[] {
+  const generatedImagesDir = path.join(sessionPath, '.codex-home', '.codex', 'generated_images');
+  const sinceMs = options?.sinceMs ?? 0;
+  const artifacts: Array<{ filePath: string; mtimeMs: number }> = [];
+  const stack = [generatedImagesDir];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) {
+      continue;
+    }
+
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const entryPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(entryPath);
+        continue;
+      }
+      if (
+        !entry.isFile() ||
+        !GENERATED_IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
+      ) {
+        continue;
+      }
+      try {
+        const stat = fs.statSync(entryPath);
+        if (stat.mtimeMs + 1000 < sinceMs) {
+          continue;
+        }
+        artifacts.push({ filePath: entryPath, mtimeMs: stat.mtimeMs });
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return artifacts
+    .sort(
+      (left, right) => right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath)
+    )
+    .map(artifact => artifact.filePath);
+}
+
+function stageGeneratedImageForSessionAssets(params: {
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+  filePath: string;
+}): string {
+  const generatedImagesRoot = path.join(
+    params.sessionPath,
+    '.codex-home',
+    '.codex',
+    'generated_images'
+  );
+  const relativeGeneratedPath = path.relative(generatedImagesRoot, params.filePath);
+  const safeRelativePath =
+    !relativeGeneratedPath.startsWith('..') && !path.isAbsolute(relativeGeneratedPath)
+      ? relativeGeneratedPath
+      : path.basename(params.filePath);
+  const publicRelativePath = path.join('generated-images', 'codex', safeRelativePath);
+  const publicPath = path.join(params.sessionPath, publicRelativePath);
+
+  try {
+    fs.mkdirSync(path.dirname(publicPath), { recursive: true });
+    fs.copyFileSync(params.filePath, publicPath);
+  } catch (error) {
+    console.warn('⚠️ [CodexAdapter] Failed to stage generated image for session assets:', error);
+    return params.filePath.replace(/\s+/g, '%20').replace(/\)/g, '%29');
+  }
+
+  const encodedRelative = publicRelativePath
+    .split(path.sep)
+    .filter(Boolean)
+    .map(segment => encodeURIComponent(segment))
+    .join('/');
+  return `/session-assets/${encodeURIComponent(params.agentId)}/${encodeURIComponent(
+    params.sessionId
+  )}/${encodedRelative}`;
+}
+
+function buildGeneratedImageAssistantResponse(
+  context: AdapterInvocationContext,
+  sinceMs: number
+): string | null {
+  const { agentId, sessionId, sessionPath } = context;
+  const artifacts = collectGeneratedImageArtifacts(sessionPath, { sinceMs });
+  if (artifacts.length === 0) {
+    return null;
+  }
+
+  const imageLinks = artifacts
+    .slice(0, 4)
+    .map((filePath, index) => {
+      const markdownUrl = stageGeneratedImageForSessionAssets({
+        agentId,
+        sessionId,
+        sessionPath,
+        filePath,
+      });
+      return `![Generated image ${index + 1}](${markdownUrl})`;
+    })
+    .join('\n\n');
+  return `Done. I generated the image${artifacts.length === 1 ? '' : 's'}:\n\n${imageLinks}`;
+}
+
+function replaceGeneratedImageAttachmentLinks(
+  content: string,
+  context: AdapterInvocationContext,
+  sinceMs: number
+): string {
+  if (!content || !/attachment:\/\//i.test(content)) {
+    return content;
+  }
+  const artifacts = collectGeneratedImageArtifacts(context.sessionPath, { sinceMs });
+  if (artifacts.length === 0) {
+    return content;
+  }
+
+  let artifactIndex = 0;
+  return content.replace(/(!\[[^\]]*\]\()attachment:\/\/[^)\s]+(\))/gi, (match, prefix, suffix) => {
+    const artifact = artifacts[Math.min(artifactIndex, artifacts.length - 1)];
+    artifactIndex += 1;
+    if (!artifact) {
+      return match;
+    }
+    const markdownUrl = stageGeneratedImageForSessionAssets({
+      agentId: context.agentId,
+      sessionId: context.sessionId,
+      sessionPath: context.sessionPath,
+      filePath: artifact,
+    });
+    return `${prefix}${markdownUrl}${suffix}`;
+  });
+}
 
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
@@ -599,6 +781,7 @@ trust_level = "trusted"
       const seedFiles = usePublicModelProxy
         ? ['models_cache.json', 'version.json']
         : ['auth.json', 'models_cache.json', 'version.json'];
+      const seedDirectories = ['skills', 'vendor_imports'];
       if (usePublicModelProxy) {
         for (const authPath of [
           path.join(sessionCodexDir, 'auth.json'),
@@ -636,6 +819,10 @@ trust_level = "trusted"
             );
           }
         }
+      }
+
+      for (const dirName of seedDirectories) {
+        seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
       }
 
       for (const staleConfigPath of [
@@ -750,6 +937,7 @@ class CodexInvocationRuntime {
   private lastAssistantMessageText: string | null = null;
   private appendedOutputLength = 0;
   private reasoningSegments: Array<{ start: number; end: number }> = [];
+  private invocationStartedAtMs = Date.now();
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
@@ -757,6 +945,7 @@ class CodexInvocationRuntime {
     const { verboseLog, runtimeState, sessionPath } = this.context;
     const combinedPrompt = payload.prompt ?? '';
 
+    this.invocationStartedAtMs = Date.now();
     this.hasEmittedAssistantMessage = false;
     this.hasSpecificTurnFailureMessage = false;
     this.lastAssistantMessageText = null;
@@ -1223,20 +1412,25 @@ class CodexInvocationRuntime {
           return { handled: true };
         }
         this.hasEmittedAssistantMessage = true;
-        this.lastAssistantMessageText = item.text;
-        logAssistantMessage(item.text);
+        const finalText = replaceGeneratedImageAttachmentLinks(
+          item.text,
+          this.context,
+          this.invocationStartedAtMs
+        );
+        this.lastAssistantMessageText = finalText;
+        logAssistantMessage(finalText);
         safeWrite({
           type: 'session_finalized',
-          finalMessage: item.text,
+          finalMessage: finalText,
           hiddenFromConversation: false,
           timestamp: new Date().toISOString(),
         });
-        this.appendStreamingOutput(item.text + '\n');
+        this.appendStreamingOutput(finalText + '\n');
         safeWrite({
           type: 'message_added',
           message: {
             role: 'assistant',
-            content: item.text,
+            content: finalText,
             timestamp: new Date(),
           },
         });
@@ -1270,16 +1464,36 @@ class CodexInvocationRuntime {
 
     const lastAssistantMessage = this.lastAssistantMessageText?.trim();
     if (lastAssistantMessage) {
-      return { assistantResponse: lastAssistantMessage };
+      return {
+        assistantResponse: replaceGeneratedImageAttachmentLinks(
+          lastAssistantMessage,
+          this.context,
+          this.invocationStartedAtMs
+        ),
+      };
     }
 
     const assistantOutput = this.context.getAssistantOutput();
     if (!assistantOutput || !assistantOutput.trim()) {
+      const generatedImageResponse = buildGeneratedImageAssistantResponse(
+        this.context,
+        this.invocationStartedAtMs
+      );
+      if (generatedImageResponse) {
+        return { assistantResponse: generatedImageResponse };
+      }
       return undefined;
     }
 
     const adjustedOutput = this.stripReasoningFromOutput(assistantOutput);
     if (!adjustedOutput.trim()) {
+      const generatedImageResponse = buildGeneratedImageAssistantResponse(
+        this.context,
+        this.invocationStartedAtMs
+      );
+      if (generatedImageResponse) {
+        return { assistantResponse: generatedImageResponse };
+      }
       this.context.verboseLog(
         'ℹ️ [CodexAdapter] Skipping fallback assistant response because only reasoning text was emitted.'
       );
@@ -1288,11 +1502,16 @@ class CodexInvocationRuntime {
 
     const finalMessage = extractFinalCodexMessage(adjustedOutput);
     if (finalMessage) {
+      const preparedFinalMessage = replaceGeneratedImageAttachmentLinks(
+        finalMessage,
+        this.context,
+        this.invocationStartedAtMs
+      );
       const finalForEvent = stripAnsi(finalMessage).replace(/[\s\u00A0]+$/, '');
       if (finalForEvent.trim()) {
         this.context.safeWrite({ type: 'output', data: `${finalForEvent}\n` });
       }
-      return { assistantResponse: finalMessage };
+      return { assistantResponse: preparedFinalMessage };
     }
 
     return undefined;

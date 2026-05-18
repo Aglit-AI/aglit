@@ -558,6 +558,27 @@ const normalizeToolsResponseForMcp = (response: any): any[] => {
   return [...standardTools, ...customTools];
 };
 
+type ToolApprovalMode = 'all' | 'read_only' | 'intelligent' | 'none';
+
+const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
+  try {
+    const settingsUrl = resolveTargetUrl('/system/settings');
+    const settingsResponse = await makeHttpRequest(settingsUrl.toString());
+    const mode = settingsResponse?.settings?.toolApprovalMode;
+    if (mode === 'all' || mode === 'read_only' || mode === 'intelligent' || mode === 'none') {
+      return mode;
+    }
+  } catch (error) {
+    process.stderr.write(
+      `⚠️ [MCP Stdio] Failed to read tool approval mode; defaulting to intelligent: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+  }
+
+  return 'intelligent';
+};
+
 const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
   const toolsUrlBase = resolveTargetUrl('/user/tools');
   toolsUrlBase.searchParams.set('minimalSchema', 'true');
@@ -848,6 +869,10 @@ function setupMCPHandlers(server: Server) {
         }
       }
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`);
+      const toolApprovalMode = await getToolApprovalModeForMcp();
+      process.stderr.write(
+        `🛡️  [MCP Stdio] Tool approval mode for descriptors: ${toolApprovalMode}\n`
+      );
 
       const tools = toolIds.map((stableId: string, index: number) => {
         // Type context as Partial<AgentToolContext> for proper property access
@@ -869,7 +894,8 @@ function setupMCPHandlers(server: Server) {
         const requiresApprovalFlag =
           context?.requires_approval === true &&
           !shouldDisableMcpDescriptorApprovalForTool(stableId);
-        const effectiveRequiresApproval = requiresApprovalFlag && useDesktopApprovals;
+        const effectiveRequiresApproval =
+          requiresApprovalFlag && useDesktopApprovals && toolApprovalMode === 'all';
         toolRequiresApprovalMap.set(sanitizedName, effectiveRequiresApproval);
         if (effectiveRequiresApproval) {
           process.stderr.write(
@@ -918,8 +944,12 @@ function setupMCPHandlers(server: Server) {
                 : undefined,
           includeApprovalRequest: effectiveRequiresApproval,
           requiredParams: effectiveRequiresApproval
-            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
-            : ['x_aglit_ai_tool_reason'],
+            ? [
+                'x_aglit_ai_tool_reason',
+                'x_aglit_ai_risk_score',
+                'x_aglit_ai_approval_request',
+              ]
+            : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],
         });
         // Removed per-tool logging to reduce overhead
 

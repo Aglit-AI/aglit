@@ -222,12 +222,33 @@ export abstract class ChatInvocationTool extends BaseTool {
     const blocks = attachments.map((attachment, index) => {
       const header = `Attachment ${index + 1}: ${attachment.label} (${attachment.mimeType ?? 'unknown type'}, ${attachment.sizeLabel})`;
       const body = attachment.isBinary
-        ? `Base64 Data:\n${attachment.base64}`
+        ? [
+            `Local file path: ${attachment.resolvedPath}`,
+            'Use the attachment file directly; do not rely on an inline base64 copy.',
+          ].join('\n')
         : `Contents:\n\n\u0060\u0060\u0060\n${attachment.textContent ?? ''}\n\u0060\u0060\u0060`;
       return `${header}\n${body}`;
     });
 
     return ['Attachments:', blocks.join('\n\n')];
+  }
+
+  protected getFirstImageAttachment(
+    attachments: ProcessedAttachment[]
+  ): { path: string; mimeType: string } | undefined {
+    const imageAttachment = attachments.find(
+      attachment =>
+        attachment.isBinary &&
+        typeof attachment.mimeType === 'string' &&
+        attachment.mimeType.toLowerCase().startsWith('image/')
+    );
+    if (!imageAttachment?.mimeType) {
+      return undefined;
+    }
+    return {
+      path: imageAttachment.resolvedPath,
+      mimeType: imageAttachment.mimeType,
+    };
   }
 
   protected buildAttachmentMetadata(attachments: ProcessedAttachment[]): Record<string, unknown>[] {

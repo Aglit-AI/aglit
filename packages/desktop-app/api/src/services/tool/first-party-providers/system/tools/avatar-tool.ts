@@ -1202,80 +1202,100 @@ export class AvatarTool extends BaseTool {
           // Don't stream if force_file is set (UI-initiated calls like intro phrases need file-based TTS)
           const canStreamTTS =
             !output_path && !force_file && Boolean(voiceSessionId && hasVoiceSession);
+          const shouldGenerateFileTts = Boolean(output_path || force_file);
+          const shouldSynthesizeAudio = canStreamTTS || shouldGenerateFileTts;
           console.log('[AvatarTool] TTS check:', {
             sessionId: voiceSessionId,
             output_path: !!output_path,
             force_file: !!force_file,
             hasVoiceSession,
             canStreamTTS,
+            shouldSynthesizeAudio,
           });
 
-          // Get custom TTS settings from agent first, then fall back to system settings
-          // IMPORTANT: Only use system's custom TTS if agent has NO ttsProvider set at all.
-          // If agent explicitly has ttsProvider (even if not 'custom'), don't inherit system's custom endpoint.
-          try {
-            let providerSettings = null;
-            let agentHasTTSProvider = false;
+          const textAnimations = addLeadingSpeakAnimation(
+            parseActionMarkers(processedText),
+            speakAnimation,
+            estimatedSpeechDurationSec
+          );
+          const textEmotions = speakEmotion
+            ? [{ name: speakEmotion, position: 0, intensity: 1 }]
+            : undefined;
 
-            // Check agent-level settings first
-            if (context?.agentId) {
-              const agentService = container.resolve(AgentManagementService);
-              const agent = await agentService.getAgent(context.agentId);
-              console.log('[AvatarTool] Agent TTS config:', {
-                agentId: context.agentId,
-                ttsProvider: agent?.providerSettings?.ttsProvider ?? 'not set',
-                hasProviderSettings: !!agent?.providerSettings,
-              });
-              // Check if agent has any TTS provider setting (custom, kokoro, or otherwise)
-              if (agent?.providerSettings?.ttsProvider) {
-                agentHasTTSProvider = true;
-                if (agent.providerSettings.ttsProvider === 'custom') {
-                  providerSettings = agent.providerSettings;
+          if (!shouldSynthesizeAudio) {
+            ttsResult = {
+              path: 'text-only',
+              animations: textAnimations.length > 0 ? textAnimations : undefined,
+              emotions: textEmotions,
+            };
+          } else {
+            // Get custom TTS settings from agent first, then fall back to system settings
+            // IMPORTANT: Only use system's custom TTS if agent has NO ttsProvider set at all.
+            // If agent explicitly has ttsProvider (even if not 'custom'), don't inherit system's custom endpoint.
+            try {
+              let providerSettings = null;
+              let agentHasTTSProvider = false;
+
+              // Check agent-level settings first
+              if (context?.agentId) {
+                const agentService = container.resolve(AgentManagementService);
+                const agent = await agentService.getAgent(context.agentId);
+                console.log('[AvatarTool] Agent TTS config:', {
+                  agentId: context.agentId,
+                  ttsProvider: agent?.providerSettings?.ttsProvider ?? 'not set',
+                  hasProviderSettings: !!agent?.providerSettings,
+                });
+                // Check if agent has any TTS provider setting (custom, kokoro, or otherwise)
+                if (agent?.providerSettings?.ttsProvider) {
+                  agentHasTTSProvider = true;
+                  if (agent.providerSettings.ttsProvider === 'custom') {
+                    providerSettings = agent.providerSettings;
+                  }
+                  // If agent has ttsProvider but it's not 'custom', don't use custom TTS
                 }
-                // If agent has ttsProvider but it's not 'custom', don't use custom TTS
               }
-            }
 
-            // Only fall back to system settings if agent doesn't have ANY ttsProvider set
-            // This prevents root agent (which uses default Kokoro) from inheriting system's custom endpoint
-            if (!providerSettings && !agentHasTTSProvider) {
-              const systemSettingsService = container.resolve(SystemSettingsService);
-              const systemSettings = await systemSettingsService.getSettings();
-              if (systemSettings.providerSettings?.ttsProvider === 'custom') {
-                providerSettings = systemSettings.providerSettings;
-              }
-            }
-
-            if (providerSettings?.ttsProvider === 'custom' && providerSettings?.ttsEndpointId) {
-              const customEndpoint = findCustomEndpoint(
-                providerSettings.customEndpoints,
-                providerSettings.ttsEndpointId
-              );
-
-              if (customEndpoint && endpointSupportsTTS(customEndpoint)) {
-                console.log('[AvatarTool] 🎤 Using custom TTS endpoint:', customEndpoint.name);
-                try {
-                  const customResult = await speakWithCustomEndpoint(
-                    customEndpoint,
-                    processedText,
-                    ttsVoice,
-                    providerSettings.ttsModel,
-                    ttsSpeed,
-                    ttsLang,
-                    outputPath
-                  );
-                  ttsResult = { path: customResult.path, durationMs: customResult.durationMs };
-                } catch (customErr) {
-                  console.error('[AvatarTool] ❌ Custom TTS error:', customErr);
-                  console.log('[AvatarTool] 📢 Falling back to Kokoro TTS');
-                  // Fall through to Kokoro
+              // Only fall back to system settings if agent doesn't have ANY ttsProvider set
+              // This prevents root agent (which uses default Kokoro) from inheriting system's custom endpoint
+              if (!providerSettings && !agentHasTTSProvider) {
+                const systemSettingsService = container.resolve(SystemSettingsService);
+                const systemSettings = await systemSettingsService.getSettings();
+                if (systemSettings.providerSettings?.ttsProvider === 'custom') {
+                  providerSettings = systemSettings.providerSettings;
                 }
-              } else {
-                console.warn('[AvatarTool] Custom TTS endpoint not found or lacks TTS capability');
               }
+
+              if (providerSettings?.ttsProvider === 'custom' && providerSettings?.ttsEndpointId) {
+                const customEndpoint = findCustomEndpoint(
+                  providerSettings.customEndpoints,
+                  providerSettings.ttsEndpointId
+                );
+
+                if (customEndpoint && endpointSupportsTTS(customEndpoint)) {
+                  console.log('[AvatarTool] 🎤 Using custom TTS endpoint:', customEndpoint.name);
+                  try {
+                    const customResult = await speakWithCustomEndpoint(
+                      customEndpoint,
+                      processedText,
+                      ttsVoice,
+                      providerSettings.ttsModel,
+                      ttsSpeed,
+                      ttsLang,
+                      outputPath
+                    );
+                    ttsResult = { path: customResult.path, durationMs: customResult.durationMs };
+                  } catch (customErr) {
+                    console.error('[AvatarTool] ❌ Custom TTS error:', customErr);
+                    console.log('[AvatarTool] 📢 Falling back to Kokoro TTS');
+                    // Fall through to Kokoro
+                  }
+                } else {
+                  console.warn('[AvatarTool] Custom TTS endpoint not found or lacks TTS capability');
+                }
+              }
+            } catch (err) {
+              console.warn('[AvatarTool] Error checking custom TTS settings:', err);
             }
-          } catch (err) {
-            console.warn('[AvatarTool] Error checking custom TTS settings:', err);
           }
 
           // Fall back to Kokoro TTS if custom endpoint not used or failed
@@ -1296,23 +1316,14 @@ export class AvatarTool extends BaseTool {
               console.log(
                 '[AvatarTool] 🔊 Voice session active; streaming handled by provider events'
               );
-              // Parse animations from text BEFORE streaming (independent of TTS generation)
-              // ${action:wave}, ${action:nod:loop}, etc.
-              const animations = addLeadingSpeakAnimation(
-                parseActionMarkers(processedText),
-                speakAnimation,
-                estimatedSpeechDurationSec
-              );
 
               // Mark as streamed; VoiceWebSocketService will speak on tool_start events.
               streamed = true;
               ttsResult = {
                 path: 'streamed',
                 durationMs: undefined,
-                animations: animations.length > 0 ? animations : undefined,
-                emotions: speakEmotion
-                  ? [{ name: speakEmotion, position: 0, intensity: 1 }]
-                  : undefined,
+                animations: textAnimations.length > 0 ? textAnimations : undefined,
+                emotions: textEmotions,
               };
             } else if (!ttsResult) {
               // Non-voice session: generate audio file with sentence splitting for lower latency
@@ -1351,17 +1362,11 @@ export class AvatarTool extends BaseTool {
                   }
                 | { kind: 'timeout' };
 
-              // Parse animations from original text even when TTS degrades so the UI remains consistent.
-              const animations = addLeadingSpeakAnimation(
-                parseActionMarkers(processedText),
-                speakAnimation,
-                estimatedSpeechDurationSec
-              );
               console.log('[AvatarTool] 🎬 Parsed animations from text:', {
                 processedTextPreview: processedText.slice(0, 100),
                 hasActionMarker: processedText.includes('${action:'),
-                animations,
-                animationsLength: animations.length,
+                animations: textAnimations,
+                animationsLength: textAnimations.length,
               });
 
               if (splitOutcome.kind === 'timeout') {
@@ -1372,10 +1377,8 @@ export class AvatarTool extends BaseTool {
                   ttsRecoveredFromTimeout = true;
                   ttsResult = {
                     path: outputPath,
-                    animations: animations.length > 0 ? animations : undefined,
-                    emotions: speakEmotion
-                      ? [{ name: speakEmotion, position: 0, intensity: 1 }]
-                      : undefined,
+                    animations: textAnimations.length > 0 ? textAnimations : undefined,
+                    emotions: textEmotions,
                   };
                 } else {
                   ttsDegradedReason = `File TTS timed out after ${fileTtsTimeoutMs}ms`;
@@ -1384,10 +1387,8 @@ export class AvatarTool extends BaseTool {
                   );
                   ttsResult = {
                     path: 'degraded-no-audio',
-                    animations: animations.length > 0 ? animations : undefined,
-                    emotions: speakEmotion
-                      ? [{ name: speakEmotion, position: 0, intensity: 1 }]
-                      : undefined,
+                    animations: textAnimations.length > 0 ? textAnimations : undefined,
+                    emotions: textEmotions,
                   };
                 }
               } else {
@@ -1401,10 +1402,8 @@ export class AvatarTool extends BaseTool {
 
                 ttsResult = {
                   path: outputPath,
-                  animations: animations.length > 0 ? animations : undefined,
-                  emotions: speakEmotion
-                    ? [{ name: speakEmotion, position: 0, intensity: 1 }]
-                    : undefined,
+                  animations: textAnimations.length > 0 ? textAnimations : undefined,
+                  emotions: textEmotions,
                 };
               }
             }
@@ -1417,7 +1416,13 @@ export class AvatarTool extends BaseTool {
             });
           }
 
-          console.log('[AvatarTool] ✅ TTS generated successfully, audioPath:', audioPath);
+          const audioSkipped = ttsResult?.path === 'text-only';
+          console.log(
+            audioSkipped
+              ? '[AvatarTool] ✅ Text-mode avatar acknowledgement completed without audio'
+              : '[AvatarTool] ✅ TTS generated successfully, audioPath:',
+            audioSkipped ? { sessionId: voiceSessionId } : audioPath
+          );
           // Strip namespace markers for display (${action:wave}, etc. shouldn't show in UI)
           const displayText = stripNamespaceMarkers(processedText);
           const preview =
@@ -1442,7 +1447,10 @@ export class AvatarTool extends BaseTool {
             resultData.ttsTimeoutMs = getAvatarFileTtsTimeoutMs();
           }
           if (!streamed) {
-            if (!ttsDegradedReason) {
+            if (audioSkipped) {
+              resultData.audioSkipped = true;
+              resultData.audioSkipReason = 'text_mode';
+            } else if (!ttsDegradedReason) {
               resultData.audioPath = audioPath;
             }
             // Emit speak event with audioPath for non-streaming TTS so client can play it
@@ -1455,7 +1463,7 @@ export class AvatarTool extends BaseTool {
                 payload: {
                   action: 'speak',
                   text: displayText,
-                  ...(ttsDegradedReason ? {} : { audioPath }),
+                  ...(ttsDegradedReason || audioSkipped ? {} : { audioPath }),
                   animations: ttsResult?.animations,
                   emotions: ttsResult?.emotions,
                   phonemes: ttsResult?.phonemes,

@@ -447,6 +447,41 @@ describe('AvatarTool', () => {
   });
 
   describe('speak action motion params', () => {
+    it('skips audio generation for text-mode speak acknowledgements', async () => {
+      const {
+        generateSpeechWithSentenceSplitting,
+      } = require('../../../../voice/voice-tts-service');
+      const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
+      const { voiceWebSocketService } = require('../../../../voice/voice-websocket-service');
+
+      voiceWebSocketService.hasVoiceSession.mockReturnValue(false);
+      generateSpeechWithSentenceSplitting.mockClear();
+
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'I will ask before viewing that file.',
+          speak_action: 'nod',
+          speak_emotion: 'neutral',
+        },
+        { sessionId: 'text-mode-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(generateSpeechWithSentenceSplitting).not.toHaveBeenCalled();
+      const meta = (result as any)._meta;
+      expect(meta?.result?.text).toBe('I will ask before viewing that file.');
+      expect(meta?.result?.audioSkipped).toBe(true);
+      expect(meta?.result?.audioSkipReason).toBe('text_mode');
+      expect(meta?.result?.audioPath).toBeUndefined();
+
+      const speakEvents = emitEventToSession.mock.calls
+        .map((call: any[]) => call?.[1])
+        .filter((event: any) => event?.payload?.action === 'speak');
+      expect(speakEvents.length).toBeGreaterThan(0);
+      expect(speakEvents.some((event: any) => event?.payload?.audioPath)).toBe(false);
+    });
+
     it('recovers when file TTS times out after writing audio', async () => {
       const {
         generateSpeechWithSentenceSplitting,

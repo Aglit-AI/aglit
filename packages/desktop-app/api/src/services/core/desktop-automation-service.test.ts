@@ -62,6 +62,21 @@ describe('DesktopService recording persistence and janitor', () => {
     return service;
   };
 
+  it('treats failed ScreenCaptureKit helper startup as a stream-stopping capture error', () => {
+    const service = createService();
+
+    expect(
+      (service as any).shouldStopStreamAfterError(
+        new Error('Screen capture helper exited before becoming ready')
+      )
+    ).toBe(true);
+    expect(
+      (service as any).shouldStopStreamAfterError(
+        new Error('Screen capture helper failed to become ready within 5000ms')
+      )
+    ).toBe(true);
+  });
+
   it('stops and clears persisted recordings on startup reconciliation', async () => {
     const service = createService();
     const registryDir = path.join(tempRoot, 'desktop-recordings');

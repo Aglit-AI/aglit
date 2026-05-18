@@ -25,6 +25,7 @@ import { container } from 'tsyringe';
 
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { executeTool } from '@aglit-ai/sdk';
 import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext, ExtendedJSONSchema } from '@aglit-ai/types';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
@@ -49,6 +50,22 @@ const originalToAlias = new Map<string, string>();
 const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
   return schema as AnyObjectSchema;
 };
+
+type ToolApprovalMode = 'all' | 'read_only' | 'intelligent' | 'none';
+
+async function getToolApprovalModeForMcpSse(): Promise<ToolApprovalMode> {
+  try {
+    const settingsService = container.resolve(SystemSettingsService);
+    const mode = await settingsService.getToolApprovalMode();
+    if (mode === 'all' || mode === 'read_only' || mode === 'intelligent' || mode === 'none') {
+      return mode;
+    }
+  } catch (error) {
+    console.warn('[MCP-SSE] Failed to read tool approval mode; defaulting to intelligent', error);
+  }
+
+  return 'intelligent';
+}
 
 function sanitizeToolName(name: string): string {
   // Replace invalid characters with underscores
@@ -180,6 +197,7 @@ function setupMCPHandlers(
       // Fetch tool metadata
       const allTools = await toolsProviderService.getAllProviderTools();
       const toolIdLookup = new Set(toolIds);
+      const toolApprovalMode = await getToolApprovalModeForMcpSse();
 
       const tools = toolIds.map((stableId: string) => {
         const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
@@ -204,7 +222,7 @@ function setupMCPHandlers(
         const requiresApprovalFlag =
           context?.requires_approval === true &&
           !shouldDisableMcpDescriptorApprovalForTool(stableId);
-        const effectiveRequiresApproval = requiresApprovalFlag;
+        const effectiveRequiresApproval = requiresApprovalFlag && toolApprovalMode === 'all';
         toolRequiresApprovalMap.set(sanitizedName, effectiveRequiresApproval);
 
         const fallbackDescription =
@@ -249,8 +267,12 @@ function setupMCPHandlers(
                 : undefined,
           includeApprovalRequest: effectiveRequiresApproval,
           requiredParams: effectiveRequiresApproval
-            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
-            : ['x_aglit_ai_tool_reason'],
+            ? [
+                'x_aglit_ai_tool_reason',
+                'x_aglit_ai_risk_score',
+                'x_aglit_ai_approval_request',
+              ]
+            : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],
         });
 
         return {

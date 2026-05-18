@@ -1541,6 +1541,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const result = await initializeAgentSession(
       {
         agentId: normalizedAgentId,
+        workspaceId,
         provider,
         model,
         context,

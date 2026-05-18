@@ -16,6 +16,9 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('phrased as a direct permission question aligned with the action');
     expect(prompt).toContain('Can I search Google for OpenClaw feedback?');
     expect(prompt).toContain('For safe actions like p1_avatar speak and p1_system respond_to_user');
+    expect(prompt).toContain(
+      'If the user explicitly asked you to get approval before performing an action, score that action as high risk (76-100)'
+    );
   });
 
   it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {

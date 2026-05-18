@@ -114,6 +114,97 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(false);
   });
 
+  it('seeds native Codex skills and vendor imports into the session-scoped Codex home', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+
+    fs.mkdirSync(path.join(appCodexDir, 'skills', '.system', 'test-imagegen'), {
+      recursive: true,
+      mode: 0o700,
+    });
+    fs.mkdirSync(path.join(appCodexDir, 'vendor_imports', 'skills'), {
+      recursive: true,
+      mode: 0o700,
+    });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+
+    fs.writeFileSync(
+      path.join(appCodexDir, 'skills', '.system', 'test-imagegen', 'SKILL.md'),
+      'Use image generation.\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(appCodexDir, 'vendor_imports', 'skills', 'skills-curated-cache.json'),
+      '{"skills":[]}\n',
+      'utf8'
+    );
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    expect(
+      fs.readFileSync(
+        path.join(
+          workingDirectory,
+          '.codex-home',
+          '.codex',
+          'skills',
+          '.system',
+          'test-imagegen',
+          'SKILL.md'
+        ),
+        'utf8'
+      )
+    ).toBe('Use image generation.\n');
+    expect(
+      fs.existsSync(
+        path.join(
+          workingDirectory,
+          '.codex-home',
+          '.codex',
+          'vendor_imports',
+          'skills',
+          'skills-curated-cache.json'
+        )
+      )
+    ).toBe(true);
+  });
+
+  it('replaces stale native Codex skill directories with the host source', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+    const staleSkillDir = path.join(
+      workingDirectory,
+      '.codex-home',
+      '.codex',
+      'skills',
+      '.system',
+      'old-skill'
+    );
+
+    fs.mkdirSync(path.join(appCodexDir, 'skills'), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(staleSkillDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(staleSkillDir, 'SKILL.md'), 'stale\n', 'utf8');
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    expect(fs.existsSync(staleSkillDir)).toBe(false);
+    expect(fs.existsSync(path.join(workingDirectory, '.codex-home', '.codex', 'skills'))).toBe(true);
+  });
+
   it('forces unified_exec and view_image off when --aglit-disable-tools is set', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--aglit-disable-tools'], 'hello');
@@ -523,6 +614,88 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(adapter.handleProcessExit(context)).toEqual({
       assistantResponse: 'The Berlin Wall fell in 1989.',
+    });
+  });
+
+  it('returns generated image artifacts as the final response when Codex exits without text', () => {
+    const adapter = new CodexAdapter();
+    const generatedImagePath = path.join(
+      tempRoot,
+      '.codex-home',
+      '.codex',
+      'generated_images',
+      'run-1',
+      'edited.png'
+    );
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite: jest.fn(),
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    expect(adapter.handleProcessExit(context)).toBeUndefined();
+    fs.mkdirSync(path.dirname(generatedImagePath), { recursive: true });
+    fs.writeFileSync(generatedImagePath, 'png-bytes');
+
+    expect(adapter.handleProcessExit(context)).toEqual({
+      assistantResponse:
+        'Done. I generated the image:\n\n' +
+        '![Generated image 1](/session-assets/agent-test/session-test/generated-images/codex/run-1/edited.png)',
+    });
+    expect(
+      fs.readFileSync(path.join(tempRoot, 'generated-images', 'codex', 'run-1', 'edited.png'), 'utf8')
+    ).toBe('png-bytes');
+  });
+
+  it('rewrites Codex attachment image links to session asset URLs', () => {
+    const adapter = new CodexAdapter();
+    const generatedImagePath = path.join(
+      tempRoot,
+      '.codex-home',
+      '.codex',
+      'generated_images',
+      'run-2',
+      'edited.png'
+    );
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite: jest.fn(),
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    fs.mkdirSync(path.dirname(generatedImagePath), { recursive: true });
+    fs.writeFileSync(generatedImagePath, 'png-bytes');
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          type: 'agent_message',
+          text: '![Edited photo](attachment://generated-image.png)',
+        },
+      },
+      context
+    );
+
+    expect(adapter.handleProcessExit(context)).toEqual({
+      assistantResponse:
+        '![Edited photo](/session-assets/agent-test/session-test/generated-images/codex/run-2/edited.png)',
     });
   });
 

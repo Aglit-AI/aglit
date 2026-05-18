@@ -252,6 +252,22 @@ const resolvePreviewCandidateToLocalPath = (
   return undefined;
 };
 
+const buildSessionHostFileUri = (
+  sessionPath: string,
+  absolutePath: string
+): string | undefined => {
+  if (!path.isAbsolute(absolutePath)) {
+    return undefined;
+  }
+  const sessionIdentity = resolveSessionIdentityFromSessionPath(sessionPath);
+  if (!sessionIdentity) {
+    return undefined;
+  }
+  return `/session-assets/${encodeURIComponent(sessionIdentity.agentId)}/${encodeURIComponent(
+    sessionIdentity.sessionId
+  )}/host-file?path=${encodeURIComponent(absolutePath)}`;
+};
+
 const sanitizeRecoveryScaffoldContent = (value: string): string => {
   if (!value) {
     return value;
@@ -3302,17 +3318,22 @@ ${toolsList}
               typeof record.sessionAssetUri === 'string' && record.sessionAssetUri.trim().length > 0
                 ? record.sessionAssetUri.trim()
                 : undefined;
-            const relativePath =
+            const rawPath =
               typeof record.path === 'string' && record.path.trim().length > 0
                 ? record.path.trim()
                 : typeof record.relativePath === 'string' && record.relativePath.trim().length > 0
                   ? record.relativePath.trim()
                   : undefined;
+            const hostFileSessionAssetUri =
+              rawPath && path.isAbsolute(rawPath)
+                ? buildSessionHostFileUri(sessionPath, rawPath)
+                : undefined;
+            const relativePath = rawPath && !path.isAbsolute(rawPath) ? rawPath : undefined;
             const url =
               typeof record.url === 'string' && record.url.trim().length > 0
                 ? record.url.trim()
                 : undefined;
-            if (!sessionAssetUri && !relativePath && !url) {
+            if (!sessionAssetUri && !hostFileSessionAssetUri && !relativePath && !url) {
               return;
             }
             const mimeType =
@@ -3327,7 +3348,7 @@ ${toolsList}
               name,
               mimeType,
               size,
-              sessionAssetUri,
+              sessionAssetUri: sessionAssetUri ?? hostFileSessionAssetUri,
               relativePath,
               url,
             });
