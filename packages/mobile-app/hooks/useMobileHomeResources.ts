@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import {
   RuntimeApiEndpoint,
-  buildWorkspaceReferenceIconPath,
   createRuntimeApiClient,
 } from '@aglit-ai/types';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
@@ -51,44 +50,13 @@ const readTaskPreviewMediaUrl = (task: Record<string, unknown>): string | undefi
   );
 };
 
-const extractTaskWorkspaceId = (task: Record<string, unknown>): string | null => {
-  const managedSource = asRecord(task.managedSource);
-  const directWorkspaceId = toTrimmedString(managedSource?.workspaceId);
-  if (directWorkspaceId) {
-    return directWorkspaceId;
-  }
-
-  const sourceUrl =
-    toTrimmedString(task.managedSourceUrl) || toTrimmedString(managedSource?.sourceUrl);
-  if (!sourceUrl) {
-    return null;
-  }
-
-  try {
-    const url = new URL(sourceUrl);
-    return toTrimmedString(url.searchParams.get('workspaceId')) ?? null;
-  } catch {
-    return null;
-  }
-};
-
 const resolveMobileTaskImageUrl = (
   task: Record<string, unknown>,
   remoteRuntimeBaseUrl: string,
-  selectedWorkspaceId: string | null,
   activeDeviceId: string | null,
-  rootAgentId: string | null | undefined
 ): string | undefined => {
   const previewUrl = readTaskPreviewMediaUrl(task);
-  const workspaceId = extractTaskWorkspaceId(task) ?? selectedWorkspaceId;
-  const normalizedRootAgentId = rootAgentId?.trim() || '';
-  const rawUrl =
-    previewUrl ||
-    (workspaceId
-      ? buildWorkspaceReferenceIconPath(workspaceId, {
-          ...(normalizedRootAgentId ? { agentId: normalizedRootAgentId } : {}),
-        })
-      : '');
+  const rawUrl = previewUrl ?? '';
   const trimmedUrl = rawUrl.trim();
   if (!trimmedUrl) {
     return undefined;
@@ -408,9 +376,7 @@ export function useMobileHomeResources(props: any) {
           const imageUrl = resolveMobileTaskImageUrl(
             task,
             remoteRuntimeBaseUrl,
-            resolvedWorkspaceId,
-            activeDeviceId,
-            rootAgentId
+            activeDeviceId
           );
           return imageUrl ? { ...task, imageUrl } : task;
         })
