@@ -26,7 +26,6 @@ import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
-import { AgentManagementService } from '../agent/agent-management-service';
 import { TaskEmailRelayService, type EmailInboundMessage } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
@@ -889,8 +888,23 @@ export class TaskSchedulerService {
       return false;
     }
 
-    let agentManagementService: AgentManagementService;
+    let agentManagementService: {
+      resolvePendingApprovalFromUserMessage(args: {
+        sessionId: string;
+        message: string;
+        unknownIntentBehavior?: 'reject' | 'ignore';
+      }): Promise<{
+        handled: boolean;
+        success: boolean;
+        action?: 'approve' | 'reject';
+        toolExecutionId?: string;
+        reason?: string;
+        intentSource?: string;
+        error?: string;
+      }>;
+    };
     try {
+      const { AgentManagementService } = await import('../agent/agent-management-service');
       agentManagementService = container.resolve(AgentManagementService);
     } catch {
       return false;
