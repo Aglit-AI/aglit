@@ -1,10 +1,13 @@
 import { useCallback, useMemo } from 'react';
 
-import { REMOTE_SURFACE_HOST_URL } from '../config/mobileRuntimeConfig';
+import {
+  APP_DOMAIN,
+  REMOTE_ACCESS_API_URL,
+  REMOTE_SURFACE_HOST_URL,
+} from '../config/mobileRuntimeConfig';
 import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '../crypto';
 import {
   isProtectedSessionAssetUrl,
-  resolveChatLandingSuggestionImageUrl,
   resolveRemoteProtectedAssetUrl,
   resolveSessionAssetAgentIdFromUrl,
 } from '../lib/mobilePreviewHelpers';
@@ -20,15 +23,41 @@ type UsePreviewAssetsProps = {
   previewDebug: (message: string, details?: Record<string, unknown>) => void;
 };
 
-const isWorkspaceReferenceIconUrl = (value: string | null | undefined): boolean => {
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    return false;
+const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+const buildDeviceApiOrigin = (deviceId: string | null | undefined): string | null => {
+  const normalizedDeviceId =
+    typeof deviceId === 'string' ? deviceId.trim().toLowerCase() : '';
+  if (!normalizedDeviceId || !DEVICE_API_LABEL_PATTERN.test(normalizedDeviceId)) {
+    return null;
+  }
+  const domain = APP_DOMAIN.trim().toLowerCase() || 'aglit.ai';
+  return `https://${normalizedDeviceId}-api.${domain}`;
+};
+
+const resolveDeviceApiProtectedAssetUrl = (
+  value: string | null | undefined,
+  deviceId: string | null | undefined
+): string | null => {
+  const resolved = resolveRemoteProtectedAssetUrl(value);
+  if (!resolved || !isProtectedSessionAssetUrl(resolved)) {
+    return resolved;
+  }
+  const deviceApiOrigin = buildDeviceApiOrigin(deviceId);
+  if (!deviceApiOrigin) {
+    return resolved;
   }
   try {
-    const url = new URL(value, REMOTE_SURFACE_HOST_URL);
-    return /\/workspaces\/[^/]+\/icon$/i.test(url.pathname);
+    const parsed = new URL(resolved, REMOTE_ACCESS_API_URL);
+    if (!/^\/remote-access\/api(?:\/|$)/i.test(parsed.pathname)) {
+      return resolved;
+    }
+    const rebased = new URL(parsed.pathname, deviceApiOrigin);
+    rebased.search = parsed.search;
+    rebased.hash = parsed.hash;
+    return rebased.toString();
   } catch {
-    return false;
+    return resolved;
   }
 };
 
@@ -56,12 +85,8 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
 
   const resolveChatLandingProtectedAssetCacheKey = useCallback(
     (value?: string | null): string | null => {
-      const normalized = resolveChatLandingSuggestionImageUrl(value ?? undefined);
-      if (
-        !normalized ||
-        isWorkspaceReferenceIconUrl(normalized) ||
-        !isProtectedSessionAssetUrl(normalized)
-      ) {
+      const normalized = resolveDeviceApiProtectedAssetUrl(value ?? undefined, activeRemoteDeviceId);
+      if (!normalized || !isProtectedSessionAssetUrl(normalized)) {
         return null;
       }
 
@@ -87,12 +112,12 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
         return normalized;
       }
     },
-    []
+    [activeRemoteDeviceId]
   );
 
   const resolveChatLandingRenderableAssetUrl = useCallback(
     (value?: string | null): string | undefined => {
-      const normalized = resolveChatLandingSuggestionImageUrl(value ?? undefined);
+      const normalized = resolveDeviceApiProtectedAssetUrl(value ?? undefined, activeRemoteDeviceId);
       if (!normalized) {
         return undefined;
       }
@@ -117,7 +142,7 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
         return urlWithDeviceId;
       }
     },
-    [appendRemoteAccessDeviceId]
+    [activeRemoteDeviceId, appendRemoteAccessDeviceId]
   );
 
   const fetchChatPreviewDataUrl = useCallback(
@@ -125,13 +150,9 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
       if (!previewUrl) {
         return null;
       }
-      if (isWorkspaceReferenceIconUrl(previewUrl)) {
-        return null;
-      }
-
       const previewUrlWithDevice = (() => {
         try {
-          const parsed = new URL(previewUrl, REMOTE_SURFACE_HOST_URL);
+          const parsed = new URL(previewUrl, REMOTE_ACCESS_API_URL);
           if (parsed.searchParams.has('deviceId')) {
             return parsed.toString();
           }

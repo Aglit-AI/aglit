@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { ImageSourcePropType } from 'react-native';
 import { ActivityIndicator, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 
@@ -41,7 +41,6 @@ export function MobileHomeTasksSection({
   taskIconRequestHeaders,
 }: MobileHomeTasksSectionProps) {
   const { runTask, runningTaskId, isRestoringSession, tasksLoading } = useMobileTaskRunner();
-  const [failedTaskIconUris, setFailedTaskIconUris] = useState<Set<string>>(() => new Set());
   const taskIconHeaders = useMemo(
     () => (Object.keys(taskIconRequestHeaders).length > 0 ? taskIconRequestHeaders : undefined),
     [taskIconRequestHeaders]
@@ -79,7 +78,7 @@ export function MobileHomeTasksSection({
               isRestoringSession || tasksLoading || Boolean(runningTaskId) || !runTask;
             const taskLogoUri = resolveTaskLogoUri(task);
             const taskLogoSource: ImageSourcePropType | undefined =
-              taskLogoUri && !failedTaskIconUris.has(taskLogoUri)
+              taskLogoUri
                 ? buildProtectedAssetImageSource(taskLogoUri, taskIconHeaders)
                 : undefined;
             const triggerHint = formatMobileTaskTriggerHint(task);
@@ -116,16 +115,6 @@ export function MobileHomeTasksSection({
                     <Image
                       source={taskLogoSource}
                       style={styles.homeTaskRunButtonLogo}
-                      onError={() => {
-                        setFailedTaskIconUris(current => {
-                          if (!taskLogoUri || current.has(taskLogoUri)) {
-                            return current;
-                          }
-                          const next = new Set(current);
-                          next.add(taskLogoUri);
-                          return next;
-                        });
-                      }}
                     />
                   ) : (
                     <ClipboardCheck size={14} color="#bae6fd" strokeWidth={2.3} />
