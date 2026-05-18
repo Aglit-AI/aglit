@@ -26,6 +26,35 @@ const STALE_TWO_FACTOR_CHALLENGE_REASONS = new Set([
   'challenge_revoked',
   'already_verified',
 ]);
+const DESKTOP_UNAVAILABLE_REASONS = new Set([
+  'desktop_unreachable',
+  'desktop_unavailable',
+  'connection_lost',
+  'tunnel_unreachable',
+]);
+
+const isDesktopUnavailableResponse = (payload: any, status?: number): boolean => {
+  const reason =
+    typeof payload?.reason === 'string'
+      ? payload.reason.trim().toLowerCase()
+      : typeof payload?.code === 'string'
+        ? payload.code.trim().toLowerCase()
+        : '';
+  const message =
+    typeof payload?.message === 'string'
+      ? payload.message.trim().toLowerCase()
+      : typeof payload?.error === 'string'
+        ? payload.error.trim().toLowerCase()
+        : '';
+
+  return (
+    (typeof status === 'number' && status >= 500) ||
+    DESKTOP_UNAVAILABLE_REASONS.has(reason) ||
+    message.includes('offline') ||
+    message.includes('unreachable') ||
+    message.includes('connection lost')
+  );
+};
 
 const getRemoteRuntimeBaseUrl = (): string => {
   try {
@@ -532,6 +561,22 @@ export function useAnywhereAccessVerification(props: any) {
         });
         const retryPayload = await retryResponse.json().catch(() => null);
         if (!retryResponse.ok) {
+          if (isDesktopUnavailableResponse(retryPayload, retryResponse.status)) {
+            console.info('[2FA] Silent key bootstrap skipped because desktop is unavailable', {
+              source,
+              status: retryResponse.status,
+              payloadReason: retryPayload?.reason,
+              payloadMessage: retryPayload?.message,
+              targetDeviceId,
+            });
+            suppressAutoTwoFactorDialogRef.current = true;
+            forceNewChallengeRef.current = false;
+            if (targetDeviceId === activeRemoteDeviceIdRef.current) {
+              setAgentsError(DESKTOP_UNREACHABLE);
+              setChatsError(DESKTOP_UNREACHABLE);
+            }
+            return false;
+          }
           console.warn('[2FA] Silent key bootstrap failed after auth refresh', {
             source,
             status: retryResponse.status,
@@ -552,6 +597,22 @@ export function useAnywhereAccessVerification(props: any) {
         !payload?.sessionId ||
         !payload?.sessionToken
       ) {
+        if (isDesktopUnavailableResponse(payload, response.status)) {
+          console.info('[2FA] Silent key bootstrap skipped because desktop is unavailable', {
+            source,
+            status: response.status,
+            payloadReason: payload?.reason,
+            payloadMessage: payload?.message,
+            targetDeviceId,
+          });
+          suppressAutoTwoFactorDialogRef.current = true;
+          forceNewChallengeRef.current = false;
+          if (targetDeviceId === activeRemoteDeviceIdRef.current) {
+            setAgentsError(DESKTOP_UNREACHABLE);
+            setChatsError(DESKTOP_UNREACHABLE);
+          }
+          return false;
+        }
         console.warn('[2FA] Silent key bootstrap failed', {
           source,
           status: response.status,
@@ -632,6 +693,7 @@ export function useAnywhereAccessVerification(props: any) {
     },
     [
       applyRemoteSessionForDevice,
+      activeRemoteDeviceIdRef,
       buildAuthHeaders,
       buildDefaultDeviceLabel,
       deriveAESKey,
@@ -656,6 +718,9 @@ export function useAnywhereAccessVerification(props: any) {
       sharedKeychainModule,
       signingKeysRef,
       SIGNING_KEYS_STORAGE_KEY,
+      suppressAutoTwoFactorDialogRef,
+      setAgentsError,
+      setChatsError,
       twoFactorDeviceLabel,
       ENCRYPTION_KEYS_STORAGE_KEY,
     ]
@@ -1058,6 +1123,11 @@ export function useAnywhereAccessVerification(props: any) {
         );
         const hasReusableActiveSession = Boolean(activeSessionId && activeSessionToken);
         const hasServerSessionPayload = Boolean(serverSessionId && serverSessionToken);
+        const hasDesktopUnavailableState =
+          agentsError === DESKTOP_UNREACHABLE ||
+          agentsError === CONNECTION_LOST ||
+          chatsError === DESKTOP_UNREACHABLE ||
+          chatsError === CONNECTION_LOST;
 
         if (authSatisfiedWithoutChallenge && hasServerSessionPayload) {
           remoteSessionIdRef.current = serverSessionId;
@@ -1141,7 +1211,24 @@ export function useAnywhereAccessVerification(props: any) {
         }
 
         if (authSatisfiedWithoutChallenge && !serverSessionId) {
-          console.warn('[2FA] Authenticated response missing session payload', {
+          if (hasDesktopUnavailableState) {
+            console.info(
+              '[2FA] Authenticated response omitted session payload while desktop is unavailable; keeping auth UI closed',
+              {
+                targetDeviceId,
+              }
+            );
+            suppressAutoTwoFactorDialogRef.current = true;
+            forceNewChallengeRef.current = false;
+            pendingSilentTwoFactorRequestRef.current = false;
+            openedAnywhereAccessDialogRef.current = false;
+            allowAnyDeviceForTwoFactorRef.current = false;
+            autoTwoFactorRequestedRef.current = false;
+            setShowAnywhereAccessDialog(false);
+            return;
+          }
+
+          console.info('[2FA] Authenticated response missing session payload', {
             targetDeviceId,
             hasReusableActiveSession,
             hasLinkedTargetSession,
@@ -1307,12 +1394,14 @@ export function useAnywhereAccessVerification(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
+    agentsError,
     allowAnyDeviceForTwoFactorRef,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
     bootstrapRemoteSessionKeys,
     buildDefaultDeviceLabel,
     buildAuthHeaders,
+    chatsError,
     deriveAESKey,
     derivedAesKeyRef,
     encryptionKeysRef,
@@ -1323,6 +1412,7 @@ export function useAnywhereAccessVerification(props: any) {
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
     pendingSilentTwoFactorRequestRef,
+    openedAnywhereAccessDialogRef,
     pinnedRemoteDeviceIdRef,
     REMOTE_ACCESS_API_URL,
     remoteSessionByDeviceRef,
@@ -1331,6 +1421,7 @@ export function useAnywhereAccessVerification(props: any) {
     resolveRemoteOverlayWorkspaceId,
     retryChallengeProbeAfterCredentialReset,
     setIsTwoFactorLoading,
+    setShowAnywhereAccessDialog,
     setVisibleTwoFactorChallenge,
     setVisibleTwoFactorError,
     setTwoFactorChallenge,
@@ -1342,6 +1433,8 @@ export function useAnywhereAccessVerification(props: any) {
     twoFactorFlowRef,
     TWO_FACTOR_REQUEST_TIMEOUT_MS,
     twoFactorTargetDeviceIdRef,
+    suppressAutoTwoFactorDialogRef,
+    autoTwoFactorRequestedRef,
     handleAnywhereAccessComplete,
     handleExpiredSession,
   ]);
@@ -1722,10 +1815,15 @@ export function useAnywhereAccessVerification(props: any) {
     agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
 
   const handleDialogBootstrapKeysImpl = useCallback(async () => {
+    const activeDeviceId =
+      typeof activeRemoteDeviceIdRef.current === 'string' &&
+      activeRemoteDeviceIdRef.current.trim().length > 0
+        ? activeRemoteDeviceIdRef.current.trim()
+        : null;
     const targetDeviceId =
       twoFactorTargetDeviceIdRef.current ??
+      activeDeviceId ??
       pinnedRemoteDeviceIdRef.current ??
-      activeRemoteDeviceIdRef.current ??
       pickPreferredRemoteDeviceId(null);
     return bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'dialog-bootstrap');
   }, [
@@ -1738,10 +1836,15 @@ export function useAnywhereAccessVerification(props: any) {
 
   const handleDialogRepairSessionAuthImpl = useCallback(
     async (reason?: string) => {
+      const activeDeviceId =
+        typeof activeRemoteDeviceIdRef.current === 'string' &&
+        activeRemoteDeviceIdRef.current.trim().length > 0
+          ? activeRemoteDeviceIdRef.current.trim()
+          : null;
       const targetDeviceId =
         twoFactorTargetDeviceIdRef.current ??
+        activeDeviceId ??
         pinnedRemoteDeviceIdRef.current ??
-        activeRemoteDeviceIdRef.current ??
         pickPreferredRemoteDeviceId(null);
 
       resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
@@ -1756,18 +1859,28 @@ export function useAnywhereAccessVerification(props: any) {
         return true;
       }
 
+      if (
+        reason === DESKTOP_UNREACHABLE ||
+        reason === CONNECTION_LOST ||
+        agentsError === DESKTOP_UNREACHABLE ||
+        chatsError === DESKTOP_UNREACHABLE
+      ) {
+        suppressAutoTwoFactorDialogRef.current = true;
+        return false;
+      }
+
       suppressAutoTwoFactorDialogRef.current = false;
-      setShowAnywhereAccessDialog(true);
       return false;
     },
     [
       activeRemoteDeviceIdRef,
       applyRemoteSessionForDevice,
       bootstrapRemoteSessionKeys,
+      agentsError,
+      chatsError,
       pickPreferredRemoteDeviceId,
       pinnedRemoteDeviceIdRef,
       resetRemoteAccessCredentials,
-      setShowAnywhereAccessDialog,
       suppressAutoTwoFactorDialogRef,
       twoFactorTargetDeviceIdRef,
     ]

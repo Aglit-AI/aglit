@@ -1,4 +1,5 @@
 import { registerRootComponent } from 'expo';
+import { LogBox } from 'react-native';
 
 import App from './App';
 import { initMobileDatadog, trackMobileError } from './datadog';
@@ -6,6 +7,14 @@ import { initMobileDatadog, trackMobileError } from './datadog';
 import './i18n';
 
 initMobileDatadog();
+
+if (__DEV__) {
+  LogBox.ignoreLogs([
+    'The app is running using the Legacy Architecture.',
+    'has a shadow set but cannot calculate shadow efficiently',
+    'SafeAreaView has been deprecated',
+  ]);
+}
 
 if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
   const originalHandler = ErrorUtils.getGlobalHandler?.();

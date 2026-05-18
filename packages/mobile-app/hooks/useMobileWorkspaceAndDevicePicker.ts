@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { InteractionManager, type ImageSourcePropType } from 'react-native';
-import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
+import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 import type { ChatLandingAglitOption } from '../types/mobileApp';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
@@ -21,13 +21,22 @@ const normalizeMobileDeviceName = (value: string | null | undefined): string | n
   return trimmed;
 };
 
+const normalizeWorkspaceBrandingAssetPath = (value: string): string | null => {
+  const normalized = value
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/^assets[/\\]+/i, '')
+    .trim();
+  return normalized.length > 0 ? normalized : null;
+};
+
 const resolveChatLandingWorkspaceLogoUri = (
   option: ChatLandingAglitOption,
   remoteAccessApiUrl: string,
   activeRemoteDeviceId: string | null,
   appendRemoteAccessDeviceId: (url: string, deviceId?: string | null) => string,
   rootAgentId?: string | null
-): string | null => {
+): { uri: string; requiresAuthHeaders: boolean } | null => {
   if (option.kind !== 'reference') {
     return null;
   }
@@ -38,7 +47,34 @@ const resolveChatLandingWorkspaceLogoUri = (
     if (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('/')) {
       try {
         const resolvedLogoUrl = new URL(rawLogo, remoteAccessOrigin).toString();
-        return appendRemoteAccessDeviceId(resolvedLogoUrl, activeRemoteDeviceId);
+        const resolved = new URL(resolvedLogoUrl);
+        const remoteOrigin = new URL(remoteAccessOrigin).origin;
+        const isProtectedRemoteLogo =
+          resolved.origin === remoteOrigin &&
+          /\/(?:remote-access\/api\/)?workspaces\/[^/]+\/icon$/i.test(resolved.pathname);
+        return {
+          uri: isProtectedRemoteLogo
+            ? appendRemoteAccessDeviceId(resolvedLogoUrl, activeRemoteDeviceId)
+            : resolvedLogoUrl,
+          requiresAuthHeaders: isProtectedRemoteLogo,
+        };
+      } catch {
+        // Fall through to the generated workspace icon URL.
+      }
+    }
+    const normalizedAssetPath = normalizeWorkspaceBrandingAssetPath(rawLogo);
+    if (normalizedAssetPath) {
+      try {
+        const assetPath = buildWorkspaceReferenceAssetPath(option.id, normalizedAssetPath, {
+          ...(rootAgentId?.trim() ? { agentId: rootAgentId.trim() } : {}),
+        });
+        return {
+          uri: appendRemoteAccessDeviceId(
+            new URL(assetPath, remoteAccessOrigin).toString(),
+            activeRemoteDeviceId
+          ),
+          requiresAuthHeaders: true,
+        };
       } catch {
         // Fall through to the generated workspace icon URL.
       }
@@ -51,7 +87,10 @@ const resolveChatLandingWorkspaceLogoUri = (
   });
   const iconUrl = `${remoteAccessOrigin}${iconPath}`;
 
-  return appendRemoteAccessDeviceId(iconUrl, activeRemoteDeviceId);
+  return {
+    uri: appendRemoteAccessDeviceId(iconUrl, activeRemoteDeviceId),
+    requiresAuthHeaders: true,
+  };
 };
 
 export function useMobileWorkspaceAndDevicePicker(props: any) {
@@ -103,9 +142,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     }
     return linked;
   }, [remoteSessionByDevice]);
-  const fallbackActiveDeviceName = useMemo(() => {
-    return 'Desktop';
-  }, []);
   const activeRemoteDeviceName = useMemo(() => {
     const activeId = activeRemoteDeviceId?.trim();
     if (!activeId) {
@@ -114,8 +150,8 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     const activeDevice = remoteDevices.find(
       (device: RemoteDesktopDevice) => device.deviceId === activeId
     );
-    return normalizeMobileDeviceName(activeDevice?.deviceName) ?? fallbackActiveDeviceName;
-  }, [activeRemoteDeviceId, fallbackActiveDeviceName, remoteDevices]);
+    return normalizeMobileDeviceName(activeDevice?.deviceName) ?? activeId;
+  }, [activeRemoteDeviceId, remoteDevices]);
   const unifiedRemoteDevices = useMemo(() => {
     const byId = new Map<string, RemoteDesktopDevice>();
 
@@ -123,23 +159,14 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       if (device?.deviceId) {
         byId.set(device.deviceId, {
           ...device,
-          deviceName: normalizeMobileDeviceName(device.deviceName) ?? 'Desktop',
+          deviceName: normalizeMobileDeviceName(device.deviceName) ?? device.deviceId,
         });
       }
     }
 
-    const activeId = activeRemoteDeviceId?.trim();
     const orderedDevices = Array.from(byId.values());
-    if (!activeId) {
-      return orderedDevices;
-    }
-
-    return orderedDevices.sort((left, right) => {
-      if (left.deviceId === activeId) return -1;
-      if (right.deviceId === activeId) return 1;
-      return 0;
-    });
-  }, [activeRemoteDeviceId, remoteDevices]);
+    return orderedDevices;
+  }, [remoteDevices]);
   const unlinkedRemoteDevices = useMemo(
     () => unifiedRemoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
     [remoteSessionByDevice, unifiedRemoteDevices]
@@ -164,19 +191,19 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
             if (showAnywhereAccessDialog) {
               return null;
             }
-            const uri = resolveChatLandingWorkspaceLogoUri(
+            const logo = resolveChatLandingWorkspaceLogoUri(
               option,
               remoteAccessApiUrl,
               activeRemoteDeviceId,
               appendRemoteAccessDeviceId,
               rootAgentId
             );
-            if (!uri) {
+            if (!logo) {
               return null;
             }
             return {
-              uri,
-              headers: chatLandingPreviewImageHeaders,
+              uri: logo.uri,
+              ...(logo.requiresAuthHeaders ? { headers: chatLandingPreviewImageHeaders } : {}),
             } as ImageSourcePropType;
           })(),
         })),
@@ -192,7 +219,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       showAnywhereAccessDialog,
     ]
   );
-  const chatLandingTopBarLogoUri = useMemo(
+  const chatLandingTopBarLogo = useMemo(
     () =>
       resolveChatLandingWorkspaceLogoUri(
         selectedChatLandingAglit,
@@ -214,14 +241,16 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     if (showAnywhereAccessDialog) {
       return require('../assets/icon-trimmed.png');
     }
-    if (!chatLandingTopBarLogoUri) {
+    if (!chatLandingTopBarLogo) {
       return require('../assets/icon-trimmed.png');
     }
     return {
-      uri: chatLandingTopBarLogoUri,
-      headers: chatLandingPreviewImageHeaders,
+      uri: chatLandingTopBarLogo.uri,
+      ...(chatLandingTopBarLogo.requiresAuthHeaders
+        ? { headers: chatLandingPreviewImageHeaders }
+        : {}),
     };
-  }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogoUri, showAnywhereAccessDialog]);
+  }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogo, showAnywhereAccessDialog]);
   const selectedWorkspaceScopeLabel =
     typeof selectedChatLandingAglit?.scopeLabel === 'string'
       ? selectedChatLandingAglit.scopeLabel.trim().toLowerCase()
@@ -236,7 +265,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       : '';
   const chatLandingTopBarUsesPersonalIcon =
     !showAnywhereAccessDialog &&
-    !chatLandingTopBarLogoUri &&
+    !chatLandingTopBarLogo?.uri &&
     (selectedChatLandingAglit?.kind === 'default' ||
       selectedWorkspaceScopeLabel === 'personal' ||
       selectedWorkspaceLabel === 'personal workspace' ||
@@ -340,7 +369,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     linkedDeviceIds,
     currentComputerName,
     chatLandingPickerSections,
-    chatLandingTopBarLogoUri,
+    chatLandingTopBarLogoUri: chatLandingTopBarLogo?.uri ?? null,
     chatLandingTopBarLogoSource,
     chatLandingTopBarUsesPersonalIcon,
     handleSelectChatLandingAglit,

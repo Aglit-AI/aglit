@@ -20,6 +20,30 @@ type RemoteSessionReuseResult =
         | 'missing_session_fields';
     };
 
+const readChallengeDeviceId = (payload: Record<string, unknown> | null): string | null => {
+  if (!payload) {
+    return null;
+  }
+  const direct =
+    typeof payload._challengeDeviceId === 'string'
+      ? payload._challengeDeviceId
+      : typeof payload.challengeDeviceId === 'string'
+        ? payload.challengeDeviceId
+        : '';
+  const challenge =
+    payload.challenge && typeof payload.challenge === 'object'
+      ? (payload.challenge as Record<string, unknown>)
+      : null;
+  const nested =
+    typeof challenge?.deviceId === 'string'
+      ? challenge.deviceId
+      : typeof challenge?._challengeDeviceId === 'string'
+        ? challenge._challengeDeviceId
+        : '';
+  const deviceId = (direct || nested).trim();
+  return deviceId.length > 0 ? deviceId : null;
+};
+
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
     logAppEvent,
@@ -213,6 +237,38 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
         const payload = (await parseRemoteJsonResponse(response.clone()).catch(
           () => null
         )) as Record<string, unknown> | null;
+        const currentSelectedDeviceId =
+          useMobileRemoteSelectionStore.getState().selectedDeviceId?.trim() || null;
+        const currentActiveDeviceId = activeRemoteDeviceIdRef.current;
+        const reuseCallStillTargetsCurrentDevice =
+          (!currentSelectedDeviceId || currentSelectedDeviceId === trimmedDeviceId) &&
+          (!currentActiveDeviceId ||
+            currentActiveDeviceId === trimmedDeviceId ||
+            currentSelectedDeviceId === trimmedDeviceId);
+        if (!reuseCallStillTargetsCurrentDevice) {
+          console.warn('[remote-access] Ignoring stale server session reuse payload', {
+            requestedDeviceId: trimmedDeviceId,
+            currentActiveDeviceId,
+            currentSelectedDeviceId,
+          });
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'stale_device',
+          };
+        }
+        const challengeDeviceId = readChallengeDeviceId(payload);
+        if (challengeDeviceId && challengeDeviceId !== trimmedDeviceId) {
+          console.warn('[remote-access] Ignoring stale server session reuse payload', {
+            requestedDeviceId: trimmedDeviceId,
+            challengeDeviceId,
+          });
+          return {
+            ok: false,
+            requiresTwoFactor: false,
+            reason: 'stale_device',
+          };
+        }
         applyChallengeTargetFromPayload(payload, 'tryReuseServerSessionForDevice');
         if (payload?.requiresTwoFactor === true) {
           return {
@@ -254,27 +310,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           },
         };
         persistRemoteSessionMap(nextMap);
-
-        const currentSelectedDeviceId =
-          useMobileRemoteSelectionStore.getState().selectedDeviceId?.trim() || null;
-        const currentActiveDeviceId = activeRemoteDeviceIdRef.current;
-        const shouldActivateReusedSession =
-          (!currentSelectedDeviceId || currentSelectedDeviceId === trimmedDeviceId) &&
-          (!currentActiveDeviceId ||
-            currentActiveDeviceId === trimmedDeviceId ||
-            currentSelectedDeviceId === trimmedDeviceId);
-        if (!shouldActivateReusedSession) {
-          console.warn('[remote-access] Ignoring stale server session reuse result', {
-            requestedDeviceId: trimmedDeviceId,
-            currentActiveDeviceId,
-            currentSelectedDeviceId,
-          });
-          return {
-            ok: false,
-            requiresTwoFactor: false,
-            reason: 'stale_device',
-          };
-        }
 
         remoteSessionTokenRef.current = sessionToken;
         remoteSessionIdRef.current = sessionId;

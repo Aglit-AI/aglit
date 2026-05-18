@@ -20,6 +20,18 @@ type UsePreviewAssetsProps = {
   previewDebug: (message: string, details?: Record<string, unknown>) => void;
 };
 
+const isWorkspaceReferenceIconUrl = (value: string | null | undefined): boolean => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return false;
+  }
+  try {
+    const url = new URL(value, REMOTE_SURFACE_HOST_URL);
+    return /\/workspaces\/[^/]+\/icon$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+};
+
 export function usePreviewAssets(props: UsePreviewAssetsProps) {
   const {
     activeRemoteDeviceId,
@@ -45,7 +57,11 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
   const resolveChatLandingProtectedAssetCacheKey = useCallback(
     (value?: string | null): string | null => {
       const normalized = resolveChatLandingSuggestionImageUrl(value ?? undefined);
-      if (!normalized || !isProtectedSessionAssetUrl(normalized)) {
+      if (
+        !normalized ||
+        isWorkspaceReferenceIconUrl(normalized) ||
+        !isProtectedSessionAssetUrl(normalized)
+      ) {
         return null;
       }
 
@@ -107,6 +123,9 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
   const fetchChatPreviewDataUrl = useCallback(
     async (previewUrl: string): Promise<string | null> => {
       if (!previewUrl) {
+        return null;
+      }
+      if (isWorkspaceReferenceIconUrl(previewUrl)) {
         return null;
       }
 

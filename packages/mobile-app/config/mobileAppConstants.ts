@@ -39,6 +39,7 @@ interface SharedKeychainModuleInterface {
 
 interface OrientationLockModuleInterface {
   lockLandscape(): Promise<boolean>;
+  lockPortrait?: () => Promise<boolean>;
   unlockAll(): Promise<boolean>;
 }
 
@@ -79,6 +80,7 @@ export const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
 export const ROOT_AGENT_ID = 'root-agent';
 export const ROOT_AGENT_NAME = 'Lucas';
 export const DEFAULT_CHAT_LANDING_AGLIT_ID = '__default__';
+export const DEFAULT_REMOTE_WORKSPACE_ID = 'default';
 export const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
 export const DESKTOP_BODY_FONT_FAMILY = 'Manrope';
 export const DESKTOP_CHAT_TITLE_FONT_FAMILY = DESKTOP_TITLE_FONT_FAMILY;

@@ -136,6 +136,16 @@ export function useMobileRemoteSurfaceOverlayState({
       ...buildCookieBackedRemoteSurfaceHeaders(publicSessionIdRef.current, csrfTokenRef.current),
       ...buildAuthHeaders(),
     };
+    if (__DEV__) {
+      console.log('[remote-surface] resolved source', {
+        uri,
+        deviceId: activeRemoteSurface.deviceId ?? null,
+        workspaceId: activeRemoteSurface.workspaceId ?? null,
+        surface: activeRemoteSurface.surface,
+        hasCookieHeader: Boolean(authHeaders.Cookie),
+        hasAuthorizationHeader: Boolean(authHeaders.Authorization || authHeaders.authorization),
+      });
+    }
     return Object.keys(authHeaders).length > 0 ? { uri, headers: authHeaders } : { uri };
   }, [
     accessTokenVersion,

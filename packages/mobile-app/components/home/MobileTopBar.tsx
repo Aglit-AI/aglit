@@ -1,5 +1,6 @@
 import type { ImageSourcePropType } from 'react-native';
 import { Image, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
 
 import { ChevronDown, Menu, User, UserCircle2 } from 'lucide-react-native';
 
@@ -32,6 +33,21 @@ export function MobileTopBar({
   onOpenAccount,
   accountAccessibilityLabel,
 }: MobileTopBarProps) {
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
+  const logoSourceKey = useMemo(() => {
+    if (typeof logoSource === 'number') {
+      return `asset:${logoSource}`;
+    }
+    if (logoSource && typeof logoSource === 'object' && 'uri' in logoSource) {
+      return `uri:${String(logoSource.uri ?? '')}`;
+    }
+    return 'unknown';
+  }, [logoSource]);
+
+  useEffect(() => {
+    setLogoLoadFailed(false);
+  }, [logoSourceKey]);
+
   const formatMiddleTruncatedComputerName = (value: string | null): string | null => {
     const trimmed = value?.trim();
     if (!trimmed) {
@@ -51,6 +67,9 @@ export function MobileTopBar({
   };
 
   const topBarComputerName = formatMiddleTruncatedComputerName(currentComputerName);
+  const resolvedLogoSource = logoLoadFailed
+    ? require('../../assets/icon-trimmed.png')
+    : logoSource;
 
   return (
     <View style={styles.topBar}>
@@ -76,12 +95,15 @@ export function MobileTopBar({
             </View>
           ) : (
             <Image
-              source={logoSource}
+              source={resolvedLogoSource}
               style={[
                 styles.topBarAglitSelectorLogo,
-                logoUsesWorkspaceIcon ? styles.topBarAglitSelectorLogoImage : null,
+                logoUsesWorkspaceIcon && !logoLoadFailed
+                  ? styles.topBarAglitSelectorLogoImage
+                  : null,
               ]}
               resizeMode="contain"
+              onError={() => setLogoLoadFailed(true)}
             />
           )}
           <View style={styles.topBarAglitSelectorText}>

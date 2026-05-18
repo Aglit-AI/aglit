@@ -18,10 +18,10 @@ const LIST_REMOTE_DEVICES_ROUTE = '/users/me/devices' satisfies PublicApiRoutePa
 
 const normalizeDeviceName = (deviceName: string | null | undefined, deviceId: string): string => {
   const normalizedName = typeof deviceName === 'string' ? deviceName.trim() : '';
-  if (normalizedName.length > 0 && normalizedName !== deviceId) {
+  if (normalizedName.length > 0) {
     return normalizedName;
   }
-  return 'Desktop';
+  return deviceId;
 };
 
 const normalizePositiveNumber = (value: unknown): number | undefined => {
@@ -34,6 +34,44 @@ const normalizeString = (value: unknown): string | undefined => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   return trimmed.length > 0 ? trimmed : undefined;
 };
+
+const getDemoDeviceOrder = (
+  device: Pick<RemoteDesktopDevice, 'deviceName' | 'platform'>
+): number => {
+  const normalizedName = device.deviceName.trim().toLowerCase();
+  if (
+    normalizedName === 'demo mac' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'mac')
+  ) {
+    return 0;
+  }
+  if (
+    normalizedName === 'demo windows' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'win')
+  ) {
+    return 1;
+  }
+  if (
+    normalizedName === 'demo linux' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'linux')
+  ) {
+    return 2;
+  }
+  return Number.POSITIVE_INFINITY;
+};
+
+const orderDemoDevicesFirst = (devices: RemoteDesktopDevice[]): RemoteDesktopDevice[] =>
+  devices
+    .map((device, index) => ({ device, index }))
+    .sort((left, right) => {
+      const leftOrder = getDemoDeviceOrder(left.device);
+      const rightOrder = getDemoDeviceOrder(right.device);
+      if (leftOrder !== rightOrder) {
+        return leftOrder - rightOrder;
+      }
+      return left.index - right.index;
+    })
+    .map(entry => entry.device);
 
 const normalizeDeviceSpecs = (value: unknown): RemoteDesktopDevice['specs'] => {
   if (!value || typeof value !== 'object') {
@@ -143,9 +181,11 @@ const normalizeRemoteDesktopDevice = (
 const normalizeRemoteDesktopDevices = (
   devices: Array<PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined>
 ): RemoteDesktopDevice[] =>
-  devices
-    .map(normalizeRemoteDesktopDevice)
-    .filter((device): device is RemoteDesktopDevice => Boolean(device));
+  orderDemoDevicesFirst(
+    devices
+      .map(normalizeRemoteDesktopDevice)
+      .filter((device): device is RemoteDesktopDevice => Boolean(device))
+  );
 
 export function useMobileRemoteDevices(props: any) {
   const {
@@ -188,7 +228,23 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const fetchDevices = () => publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {});
+      const fetchDevices = () => {
+        const authHeaders = buildAuthHeaders();
+        if (__DEV__) {
+          console.log('[remote-access] loading devices auth state', {
+            hasCookieHeader: Boolean(authHeaders.Cookie || authHeaders.cookie),
+            hasCsrfHeader: Boolean(authHeaders['X-AGLIT-CSRF'] || authHeaders['x-aglit-csrf']),
+            hasAuthorizationHeader: Boolean(
+              authHeaders.Authorization || authHeaders.authorization
+            ),
+            hasPublicSessionHeader: Boolean(
+              authHeaders['x-aglit-public-chat-session'] ||
+                authHeaders['X-Aglit-Public-Chat-Session']
+            ),
+          });
+        }
+        return publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {}, { headers: authHeaders });
+      };
       let payload: PublicApiDeviceListResponse;
       try {
         payload = (await fetchDevices()) as PublicApiDeviceListResponse;

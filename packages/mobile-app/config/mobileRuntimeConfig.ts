@@ -103,9 +103,13 @@ const getRawEnvOverride = (key: string): string | undefined => {
 const DEFAULT_LOCAL_PUBLIC_API_BASE_URL = `${
   getRawEnvOverride('AGLIT_LOCAL_PUBLIC_API_ORIGIN') ?? getLocalPublicApiOrigin('localhost')
 }/api`;
+const RAW_ENVIRONMENT = resolvePlatformEnv('ENVIRONMENT');
+const IS_PRODUCTION_ENVIRONMENT = RAW_ENVIRONMENT.trim().toLowerCase() === 'production';
 const RAW_API_BASE_URL = resolvePlatformEnv(
   'API_BASE_URL',
-  __DEV__ ? DEFAULT_LOCAL_PUBLIC_API_BASE_URL : 'https://app.aglit.ai/api'
+  __DEV__ && !IS_PRODUCTION_ENVIRONMENT
+    ? DEFAULT_LOCAL_PUBLIC_API_BASE_URL
+    : 'https://app.aglit.ai/api'
 );
 const localRemoteAccessOriginOverride = getRawEnvOverride('AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN');
 const localAppPublicOriginOverride = getRawEnvOverride('AGLIT_LOCAL_APP_PUBLIC_ORIGIN');
@@ -174,7 +178,7 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
     // Use the app host fallback.
   }
 
-  if (__DEV__) {
+  if (__DEV__ && !IS_PRODUCTION_ENVIRONMENT) {
     try {
       const parsed = new URL(origin);
       const isLocalHost =

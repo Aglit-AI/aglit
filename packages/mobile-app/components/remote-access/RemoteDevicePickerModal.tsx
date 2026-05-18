@@ -17,6 +17,7 @@ import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
+const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 export type RemoteDevicePickerEntry = {
   deviceId: string;
@@ -31,6 +32,7 @@ export type RemoteDevicePickerEntry = {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
+  tags?: string[];
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;
@@ -43,6 +45,9 @@ export type RemoteDevicePickerEntry = {
     storageGb?: number;
   };
 };
+
+const isManagedDevice = (device: RemoteDevicePickerEntry): boolean =>
+  device.registrationType === 'managed' || device.tags?.includes('device:managed') === true;
 
 const renderDevicePlatformIcon = (platform: RemoteDevicePickerEntry['platform'], color: string) => {
   return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
@@ -73,9 +78,21 @@ const formatDeviceLastSeen = (value: string | undefined): string | null => {
   })}`;
 };
 
-const toDeviceStatusLine = (device: RemoteDevicePickerEntry, isLinked: boolean): string => {
+const isDeviceOffline = (device: RemoteDevicePickerEntry): boolean => {
   if (device.enabled === false || device.isHealthy === false) {
-    return formatDeviceLastSeen(device.lastSeen) || 'Unavailable';
+    return true;
+  }
+  if (device.isHealthy === true || isManagedDevice(device) || typeof device.lastSeen !== 'string') {
+    return false;
+  }
+  const timestamp = Date.parse(device.lastSeen);
+  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
+};
+
+const toDeviceStatusLine = (device: RemoteDevicePickerEntry, isLinked: boolean): string => {
+  if (isDeviceOffline(device)) {
+    const lastSeen = formatDeviceLastSeen(device.lastSeen);
+    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
   }
   return formatDeviceLastSeen(device.lastSeen) || (isLinked ? 'Connected' : 'Not connected yet');
 };
@@ -255,7 +272,7 @@ const DeviceSwipeRow = ({
               <View style={styles.devicePickerPlatformIcon}>
                 {renderDevicePlatformIcon(
                   device.platform,
-                  device.enabled === false || device.isHealthy === false ? '#fca5a5' : '#7dd3fc'
+                  isDeviceOffline(device) ? '#94a3b8' : '#7dd3fc'
                 )}
               </View>
               <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>

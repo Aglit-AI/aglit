@@ -4,6 +4,9 @@ import { WebView } from 'react-native-webview';
 
 import { OrientationLockModule } from '../../config/mobileAppConstants';
 import { parseMobileRemoteSurfaceNavigationTarget } from '../../lib/mobileRemoteRoutes';
+import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
+import { useChatLandingPickerStateStore } from '../../stores/chat-landing-picker-state-store';
+import { useRemoteDevicePickerStateStore } from '../../stores/remote-device-picker-state-store';
 import type { ActiveRemoteSurfaceTarget } from '../../types/mobileApp';
 import { injectSafeMobileJavaScript } from '../../utils/mobileInjectedJavaScript';
 
@@ -64,24 +67,45 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     height: '100%' as const,
     backgroundColor: '#020617',
   };
+  const chatLandingPickerVisible = useChatLandingPickerStateStore(
+    state => state.showChatLandingAglitPicker
+  );
+  const remoteDevicePickerVisible = useRemoteDevicePickerStateStore(state => state.showDevicePicker);
+  const unavailableDeviceDialogVisible = useRemoteDevicePickerStateStore(
+    state => state.unavailableDeviceDialog.visible
+  );
+  const anywhereAccessDialogVisible = useAnywhereAccessStore(
+    state => state.showAnywhereAccessDialog
+  );
+  const modalIsCoveringComputerSurface =
+    chatLandingPickerVisible ||
+    remoteDevicePickerVisible ||
+    unavailableDeviceDialogVisible ||
+    anywhereAccessDialogVisible;
 
   useEffect(() => {
     const orientationLockModule = OrientationLockModule;
     if (
       !orientationLockModule ||
-      typeof orientationLockModule.unlockAll !== 'function' ||
       typeof orientationLockModule.lockLandscape !== 'function'
     ) {
       return;
     }
-    if (activeRemoteSurface?.surface === 'computer') {
+    const restorePortrait = () => {
+      if (typeof orientationLockModule.lockPortrait === 'function') {
+        void orientationLockModule.lockPortrait().catch(() => {});
+        return;
+      }
+      void orientationLockModule.unlockAll().catch(() => {});
+    };
+    if (activeRemoteSurface?.surface === 'computer' && !modalIsCoveringComputerSurface) {
       void orientationLockModule.lockLandscape().catch(() => {});
       return () => {
-        void orientationLockModule.unlockAll().catch(() => {});
+        restorePortrait();
       };
     }
-    void orientationLockModule.unlockAll().catch(() => {});
-  }, [activeRemoteSurface?.surface]);
+    restorePortrait();
+  }, [activeRemoteSurface?.surface, modalIsCoveringComputerSurface]);
 
   const [cachedEntries, setCachedEntries] = useState<CachedRemoteSurfaceEntry[]>([]);
   const [readyByTargetKey, setReadyByTargetKey] = useState<Record<string, boolean>>({});
@@ -220,6 +244,46 @@ true;
   }, [activeRemoteSurface, appLifecycleState, remoteSurfaceWebViewRef]);
 
   useEffect(() => {
+    if (
+      activeRemoteSurface?.surface !== 'computer' ||
+      !remoteSurfaceWebViewRef.current?.injectJavaScript
+    ) {
+      return;
+    }
+    const reflowScript = `
+(function () {
+  try {
+    var width = ${JSON.stringify(chatViewportWidth)};
+    var height = ${JSON.stringify(chatViewportHeight)};
+    window.__AGLIT_MOBILE_SURFACE_VIEWPORT__ = { width: width, height: height };
+    var root = document.documentElement;
+    if (root && root.style) {
+      root.style.setProperty('--aglit-native-surface-width', width + 'px');
+      root.style.setProperty('--aglit-native-surface-height', height + 'px');
+    }
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('orientationchange'));
+    }
+  } catch (error) {
+    console.warn('aglit-mobile-remote-surface-reflow-error', error);
+  }
+})();
+true;
+    `;
+    injectSafeMobileJavaScript(
+      remoteSurfaceWebViewRef.current,
+      'remote-surface-viewport-reflow',
+      reflowScript
+    );
+  }, [
+    activeRemoteSurface?.surface,
+    chatViewportHeight,
+    chatViewportWidth,
+    remoteSurfaceWebViewRef,
+  ]);
+
+  useEffect(() => {
     return () => {
       if (reconnectOverlayTimeoutRef.current) {
         clearTimeout(reconnectOverlayTimeoutRef.current);
@@ -325,7 +389,7 @@ true;
   const isActiveComputerSurface = activeRemoteSurface?.surface === 'computer';
   const remoteSurfaceContentStyle = {
     width: chatViewportWidth,
-    height: isActiveComputerSurface ? windowHeight : chatViewportHeight,
+    height: chatViewportHeight,
   };
   const shouldShowNativeBackButton = shouldShowVisibleOverlay && !isActiveComputerSurface;
   const shouldShowReconnectOverlay =

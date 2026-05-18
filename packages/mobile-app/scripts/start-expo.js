@@ -1086,6 +1086,49 @@ function replaceUrlPort(rawUrl, port) {
   }
 }
 
+function setEnvDefault(key, value) {
+  if (!process.env[key] || process.env[key].trim().length === 0) {
+    process.env[key] = value;
+  }
+}
+
+function applyProductionEndpointDefaults() {
+  const apiBaseUrl = 'https://app.aglit.ai/api';
+  const appHostUrl = 'https://app.aglit.ai';
+  const remoteAccessApiUrl = 'https://app.aglit.ai/remote-access/api';
+  const oauthCallbackUrl = 'https://app.aglit.ai/oauth/callback';
+  const endpointDefaults = {
+    EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_IOS: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_ANDROID: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_MACOS: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_WINDOWS: apiBaseUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL: appHostUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_IOS: appHostUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_ANDROID: appHostUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_MACOS: appHostUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS: appHostUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_IOS: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL: appHostUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS: appHostUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID: appHostUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS: appHostUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS: appHostUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_IOS: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_ANDROID: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_MACOS: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_WINDOWS: oauthCallbackUrl,
+    EXPO_PUBLIC_ENVIRONMENT: 'production',
+  };
+
+  Object.entries(endpointDefaults).forEach(([key, value]) => setEnvDefault(key, value));
+}
+
 function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   if (useProductionEnv) {
     return;
@@ -1273,6 +1316,7 @@ if (useProdEnv) {
   if (loadEnvFile(platformEnv, { override: true })) {
     console.log(`[mobile-app] Loaded environment overrides from ${platformEnv}`);
   }
+  applyProductionEndpointDefaults();
 } else {
   if (loadEnvFile('.env.development')) {
     console.log('[mobile-app] Loaded environment from .env.development');

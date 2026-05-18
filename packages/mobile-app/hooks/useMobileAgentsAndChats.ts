@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
@@ -7,6 +7,27 @@ import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 const REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS = 15000;
+const DESKTOP_UNREACHABLE_ERROR_TOKENS = [
+  'tunnel_unreachable',
+  'device_not_found',
+  'desktop device is offline',
+  'offline or unreachable',
+  'anywhere_access_disabled',
+] as const;
+
+const isDesktopUnreachablePayload = (
+  status: number,
+  payload: Record<string, any> | null | undefined
+): boolean => {
+  if (status < 500 && status !== 404) {
+    return false;
+  }
+  const text = [payload?.code, payload?.reason, payload?.error, payload?.message]
+    .filter(value => typeof value === 'string' && value.trim().length > 0)
+    .join(' ')
+    .toLowerCase();
+  return DESKTOP_UNREACHABLE_ERROR_TOKENS.some(token => text.includes(token));
+};
 
 export function useMobileAgentsAndChats(props: any) {
   const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
@@ -69,6 +90,7 @@ export function useMobileAgentsAndChats(props: any) {
     hasOpenChatTarget,
     defaultWorkspaceId,
   } = props;
+  const chatsLengthRef = useRef(Array.isArray(chats) ? chats.length : 0);
   const effectiveRemoteAuthBootstrapReady =
     storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
   const effectiveHasActiveRemoteSessionContext =
@@ -122,6 +144,10 @@ export function useMobileAgentsAndChats(props: any) {
       remoteRuntimeClient,
     ]
   );
+
+  useEffect(() => {
+    chatsLengthRef.current = Array.isArray(chats) ? chats.length : 0;
+  }, [chats]);
   const bootstrapActiveRemoteSessionContext = useCallback(
     async (source: string): Promise<boolean> => {
       if (!activeRemoteDeviceIdRef.current || effectiveHasActiveRemoteSessionContext) {
@@ -280,15 +306,27 @@ export function useMobileAgentsAndChats(props: any) {
           return;
         }
         if (response.status >= 500) {
-          console.warn('[loadAgents] Marking desktop unreachable after server error', {
-            status: response.status,
-            statusText: response.statusText,
-            activeDeviceId: activeRemoteDeviceIdRef.current,
-            reason: errorBody?.reason ?? null,
-            message: errorBody?.message ?? null,
-          });
-          setAgents([]);
-          setAgentsError(desktopUnreachable);
+          const desktopUnreachableResponse = isDesktopUnreachablePayload(
+            response.status,
+            errorBody
+          );
+          const logServerError = desktopUnreachableResponse ? console.warn : console.info;
+          logServerError(
+            desktopUnreachableResponse
+              ? '[loadAgents] Marking desktop unreachable after server error'
+              : '[loadAgents] Leaving desktop status unchanged after transient server error',
+            {
+              status: response.status,
+              statusText: response.statusText,
+              activeDeviceId: activeRemoteDeviceIdRef.current,
+              reason: errorBody?.reason ?? null,
+              message: errorBody?.message ?? null,
+            }
+          );
+          if (desktopUnreachableResponse) {
+            setAgents([]);
+            setAgentsError(desktopUnreachable);
+          }
           return;
         }
         if (!errorBody) {
@@ -452,7 +490,7 @@ export function useMobileAgentsAndChats(props: any) {
       const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
       const incremental = options.incremental === true;
       const reset = options.reset === true;
-      const existingChatCount = incremental && !reset ? chats.length : 0;
+      const existingChatCount = incremental && !reset ? chatsLengthRef.current : 0;
       const requestOffset = existingChatCount;
       const requestLimit =
         incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
@@ -460,6 +498,7 @@ export function useMobileAgentsAndChats(props: any) {
       if (chatFetchInFlightRef.current) {
         return;
       }
+      chatFetchInFlightRef.current = true;
       if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
         const bootstrapped = await bootstrapActiveRemoteSessionContext('loadChats');
         if (!bootstrapped) {
@@ -470,7 +509,6 @@ export function useMobileAgentsAndChats(props: any) {
         }
       }
 
-      chatFetchInFlightRef.current = true;
       logAppEvent('chat_list_load_started', {
         fetch_limit: effectiveLimit,
         request_limit: requestLimit,
@@ -499,15 +537,6 @@ export function useMobileAgentsAndChats(props: any) {
             deviceId: deviceIdOverride,
           };
           const chatsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_CHATS, chatsInput);
-          if (__DEV__) {
-            console.log('[loadChats] requesting chats list', {
-              activeDeviceId: activeRemoteDeviceIdRef.current,
-              deviceId: deviceIdOverride,
-              url: chatsUrl,
-              limit: requestLimit,
-              offset: requestOffset,
-            });
-          }
 
           const attempts = 3;
           let response: Response | null = null;
@@ -618,16 +647,26 @@ export function useMobileAgentsAndChats(props: any) {
             return;
           }
           if (response.status >= 500) {
-            console.warn('[loadChats] Marking desktop unreachable after server error', {
-              status: response.status,
-              statusText: response.statusText,
-              activeDeviceId: activeRemoteDeviceIdRef.current,
-              attemptedDeviceId,
-              reason: errorBody?.reason ?? null,
-              message: errorBody?.message ?? null,
-              incremental,
-            });
-            if (!incremental) {
+            const desktopUnreachableResponse = isDesktopUnreachablePayload(
+              response.status,
+              errorBody
+            );
+            const logServerError = desktopUnreachableResponse ? console.warn : console.info;
+            logServerError(
+              desktopUnreachableResponse
+                ? '[loadChats] Marking desktop unreachable after server error'
+                : '[loadChats] Leaving desktop status unchanged after transient server error',
+              {
+                status: response.status,
+                statusText: response.statusText,
+                activeDeviceId: activeRemoteDeviceIdRef.current,
+                attemptedDeviceId,
+                reason: errorBody?.reason ?? null,
+                message: errorBody?.message ?? null,
+                incremental,
+              }
+            );
+            if (!incremental && desktopUnreachableResponse) {
               setChats([]);
               setTotalChatCount(0);
               setChatsError(desktopUnreachable);
@@ -660,16 +699,6 @@ export function useMobileAgentsAndChats(props: any) {
           summaries?: any[];
           totalCount?: number;
         };
-
-        console.info('[loadChats] success', {
-          activeDeviceId: activeRemoteDeviceIdRef.current,
-          attemptedDeviceId,
-          incremental,
-          requestLimit,
-          requestOffset,
-          totalCount: typeof data?.totalCount === 'number' ? data.totalCount : null,
-          keys: Object.keys(data ?? {}),
-        });
 
         const listRaw: any[] = Array.isArray(data?.conversations)
           ? data.conversations
@@ -877,7 +906,6 @@ export function useMobileAgentsAndChats(props: any) {
       chatFetchInFlightRef,
       chatFetchLimit,
       chatFetchLimitDefault,
-      chats.length,
       desktopUnreachable,
       deviceSetupRequired,
       firstNonEmptyString,

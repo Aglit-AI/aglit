@@ -96,9 +96,9 @@ export function useAnywhereAccessDialogEntry(props: any) {
         twoFactorTargetDeviceIdRef.current = null;
         if (allowAnyDeviceForTwoFactorRef.current) {
           const fallbackDeviceId =
+            activeRemoteDeviceIdRef.current ||
             pickPreferredRemoteDeviceId(null) ||
-            pinnedRemoteDeviceIdRef.current ||
-            activeRemoteDeviceIdRef.current;
+            pinnedRemoteDeviceIdRef.current;
           if (fallbackDeviceId) {
             twoFactorTargetDeviceIdRef.current = fallbackDeviceId;
           }
@@ -232,9 +232,12 @@ export function useAnywhereAccessDialogEntry(props: any) {
       const explicitPinnedTarget =
         twoFactorTargetDeviceIdRef.current ?? pinnedRemoteDeviceIdRef.current ?? null;
       if (explicitPinnedTarget && explicitPinnedTarget !== target.deviceId) {
-        console.warn(
-          `[2FA] Ignoring mismatched challenge device ${target.deviceId} from ${context}; keeping explicit target ${explicitPinnedTarget}`
-        );
+        const message = `[2FA] Ignoring mismatched challenge device ${target.deviceId} from ${context}; keeping explicit target ${explicitPinnedTarget}`;
+        if (context === 'tryReuseServerSessionForDevice') {
+          console.info(message);
+        } else {
+          console.warn(message);
+        }
         return;
       }
       if (twoFactorTargetDeviceIdRef.current !== target.deviceId) {
@@ -265,10 +268,13 @@ export function useAnywhereAccessDialogEntry(props: any) {
 
   const needsSetupDialog =
     agentsError === deviceSetupRequired ||
-    agentsError === desktopUnreachable ||
     agentsError === connectionLost ||
     chatsError === deviceSetupRequired ||
+    chatsError === connectionLost;
+  const hasDesktopUnavailableError =
+    agentsError === desktopUnreachable ||
     chatsError === desktopUnreachable ||
+    agentsError === connectionLost ||
     chatsError === connectionLost;
   const hasAnyRemoteAuthArtifact =
     Boolean(remoteSessionTokenRef.current) ||
@@ -291,6 +297,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
     hasSession &&
     !isRestoringSession &&
     hasKnownRemoteDeviceContext &&
+    !hasDesktopUnavailableError &&
     !hasCompleteRemoteAuthState &&
     selectedMainSection === 'chat';
   const shouldAutoOpenNoDevicesSetup =

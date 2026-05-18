@@ -51,6 +51,7 @@ type PickerDevice = {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
+  tags?: string[];
   lastSeen?: string;
   lastUpdated?: string;
   specs?: {
@@ -62,6 +63,8 @@ type PickerDevice = {
     storageGb?: number;
   };
 };
+
+const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 const renderDevicePlatformIcon = (platform: PickerDevice['platform'], color: string) => {
   return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
@@ -111,9 +114,26 @@ const formatDeviceHardwareLine = (device: PickerDevice): string | null => {
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
-const toDeviceStatusLine = (device: PickerDevice, isLinked: boolean): string => {
+const isDeviceOffline = (device: PickerDevice): boolean => {
   if (device.enabled === false || device.isHealthy === false) {
-    return formatDeviceLastSeen(device.lastSeen) || 'Unavailable';
+    return true;
+  }
+  if (
+    device.isHealthy === true ||
+    device.registrationType === 'managed' ||
+    device.tags?.includes('device:managed') === true ||
+    typeof device.lastSeen !== 'string'
+  ) {
+    return false;
+  }
+  const timestamp = Date.parse(device.lastSeen);
+  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
+};
+
+const toDeviceStatusLine = (device: PickerDevice, isLinked: boolean): string => {
+  if (isDeviceOffline(device)) {
+    const lastSeen = formatDeviceLastSeen(device.lastSeen);
+    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
   }
   return formatDeviceLastSeen(device.lastSeen) || (isLinked ? 'Connected' : 'Not connected yet');
 };
@@ -524,8 +544,8 @@ export function ChatLandingAglitPickerModal({
                                 >
                                   {renderDevicePlatformIcon(
                                     device.platform,
-                                    device.enabled === false || device.isHealthy === false
-                                      ? '#fca5a5'
+                                    isDeviceOffline(device)
+                                      ? '#94a3b8'
                                       : isSelected
                                         ? '#e0f2fe'
                                         : '#7dd3fc'

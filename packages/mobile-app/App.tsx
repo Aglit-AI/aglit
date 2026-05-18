@@ -61,6 +61,7 @@ import {
   CLIENT_INSTANCE_STORAGE_KEY,
   CSRF_TOKEN_STORAGE_KEY,
   DEFAULT_CHAT_LANDING_AGLIT_ID,
+  DEFAULT_REMOTE_WORKSPACE_ID,
   DESKTOP_BODY_FONT_FAMILY,
   DESKTOP_CHAT_TITLE_FONT_FAMILY,
   DESKTOP_TITLE_FONT_FAMILY,
@@ -1201,7 +1202,7 @@ function AppContent(): React.JSX.Element {
       availableHomeReferences
         .map(reference => (typeof reference?.id === 'string' ? reference.id.trim() : ''))
         .find(value => value.length > 0) ||
-      undefined
+      DEFAULT_REMOTE_WORKSPACE_ID
     );
   }
 
@@ -2384,12 +2385,12 @@ function AppContent(): React.JSX.Element {
   const dialogs = (
     <>
       <MobileChatHistoryDrawer />
-      <MobileChatLandingPickerDialog landscapeOnly={activeRemoteSurface?.surface === 'computer'} />
+      <MobileChatLandingPickerDialog />
       <MobileAccountSettingsDrawer />
       <MobileStopAllConfirmDialog />
-      <MobileRemoteDevicePickerDialog landscapeOnly={activeRemoteSurface?.surface === 'computer'} />
+      <MobileRemoteDevicePickerDialog />
       <MobileApprovalsDialog />
-      <MobileAnywhereAccessDialog landscapeOnly={activeRemoteSurface?.surface === 'computer'} />
+      <MobileAnywhereAccessDialog />
       <MobileInfoWebDialog />
     </>
   );
