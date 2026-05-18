@@ -341,6 +341,12 @@ else
       rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
       cp -R "$bundled_workspace_resources" "$source_runtime_root/__aglit_bundled_workspaces"
     fi
+    bundled_action_tools_resources="$SOURCE_APP/Contents/Resources/action-tools"
+    if [[ -d "$bundled_action_tools_resources" ]]; then
+      runtime_delta_entries+=(__aglit_action_tools)
+      rm -rf "$source_runtime_root/__aglit_action_tools"
+      cp -R "$bundled_action_tools_resources" "$source_runtime_root/__aglit_action_tools"
+    fi
     tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | \
       ssh "$TAILSCALE_HOST" "
         set -e
@@ -360,9 +366,14 @@ else
           rm -rf \"\$target_resources/workspaces\"
           mv \"\$incoming_dir/__aglit_bundled_workspaces\" \"\$target_resources/workspaces\"
         fi
+        if [ -d \"\$incoming_dir/__aglit_action_tools\" ]; then
+          rm -rf \"\$target_resources/action-tools\"
+          mv \"\$incoming_dir/__aglit_action_tools\" \"\$target_resources/action-tools\"
+        fi
         rmdir \"\$incoming_dir\" || true
       "
     rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
+    rm -rf "$source_runtime_root/__aglit_action_tools"
     while IFS= read -r framework_lib; do
       [[ -n "$framework_lib" ]] || continue
       rsync -a --inplace --itemize-changes \
@@ -835,6 +846,19 @@ def build_http_payload():
             shutil.rmtree(temp_workspace_entry)
         shutil.copytree(bundled_workspaces, temp_workspace_entry)
         runtime_entries.append('__aglit_bundled_workspaces')
+    bundled_action_tools = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+        'action-tools',
+    )
+    temp_action_tools_entry = os.path.join(host_runtime_root, '__aglit_action_tools')
+    if os.path.isdir(bundled_action_tools):
+        if os.path.exists(temp_action_tools_entry):
+            shutil.rmtree(temp_action_tools_entry)
+        shutil.copytree(bundled_action_tools, temp_action_tools_entry)
+        runtime_entries.append('__aglit_action_tools')
     run(
         [
             'tar',
@@ -848,6 +872,8 @@ def build_http_payload():
     )
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
+    if os.path.isdir(temp_action_tools_entry):
+        shutil.rmtree(temp_action_tools_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -1086,6 +1112,10 @@ fi
 if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
   rm -rf "$target_resources_dir/workspaces"
   mv "$temp_unpack_root/__aglit_bundled_workspaces" "$target_resources_dir/workspaces"
+fi
+if [ -d "$temp_unpack_root/__aglit_action_tools" ]; then
+  rm -rf "$target_resources_dir/action-tools"
+  mv "$temp_unpack_root/__aglit_action_tools" "$target_resources_dir/action-tools"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
@@ -1894,6 +1924,19 @@ def build_http_payload():
             shutil.rmtree(temp_workspace_entry)
         shutil.copytree(bundled_workspaces, temp_workspace_entry)
         runtime_entries.append('__aglit_bundled_workspaces')
+    bundled_action_tools = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+        'action-tools',
+    )
+    temp_action_tools_entry = os.path.join(host_runtime_root, '__aglit_action_tools')
+    if os.path.isdir(bundled_action_tools):
+        if os.path.exists(temp_action_tools_entry):
+            shutil.rmtree(temp_action_tools_entry)
+        shutil.copytree(bundled_action_tools, temp_action_tools_entry)
+        runtime_entries.append('__aglit_action_tools')
     run(
         [
             'tar',
@@ -1907,6 +1950,8 @@ def build_http_payload():
     )
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
+    if os.path.isdir(temp_action_tools_entry):
+        shutil.rmtree(temp_action_tools_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -2145,6 +2190,10 @@ fi
 if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
   rm -rf "$target_resources_dir/workspaces"
   mv "$temp_unpack_root/__aglit_bundled_workspaces" "$target_resources_dir/workspaces"
+fi
+if [ -d "$temp_unpack_root/__aglit_action_tools" ]; then
+  rm -rf "$target_resources_dir/action-tools"
+  mv "$temp_unpack_root/__aglit_action_tools" "$target_resources_dir/action-tools"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"

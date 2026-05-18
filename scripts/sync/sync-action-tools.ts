@@ -455,6 +455,9 @@ const transpileTsToJs = (
   outputPath: string,
   options?: { rewriteWebSdkImports?: boolean }
 ) => {
+  if (!fs.existsSync(inputPath)) {
+    return;
+  }
   const source = fs.readFileSync(inputPath, 'utf-8');
   const hasShebang = source.startsWith('#!');
   const shebang = hasShebang ? source.split('\n')[0] : '';
@@ -493,7 +496,15 @@ const transpileTsToJs = (
 
   const output = hasShebang ? `${shebang}\n${outputText}` : outputText;
   ensureDir(path.dirname(outputPath));
-  fs.writeFileSync(outputPath, output, 'utf-8');
+  try {
+    fs.writeFileSync(outputPath, output, 'utf-8');
+  } catch (error: any) {
+    if (error?.code !== 'ENOENT') {
+      throw error;
+    }
+    ensureDir(path.dirname(outputPath));
+    fs.writeFileSync(outputPath, output, 'utf-8');
+  }
 };
 
 const transpileToolSupportTsFiles = (toolDir: string) => {
@@ -516,6 +527,7 @@ const transpileToolSupportTsFiles = (toolDir: string) => {
       if (entry.name === 'main.ts') continue;
       if (entry.name.endsWith('.d.ts')) continue;
       if (/\.(e2e\.)?test\.ts$/i.test(entry.name)) continue;
+      if (!fs.existsSync(fullPath)) continue;
 
       const outputPath = fullPath.replace(/\.ts$/, '.js');
       transpileTsToJs(fullPath, outputPath, { rewriteWebSdkImports: true });
@@ -559,6 +571,15 @@ const stripTypeScriptArtifacts = (rootDir: string) => {
       fs.rmSync(fullPath, { force: true });
     }
   }
+};
+
+const writeEsmPackageJson = (targetDir: string) => {
+  ensureDir(targetDir);
+  fs.writeFileSync(
+    path.join(targetDir, 'package.json'),
+    `${JSON.stringify({ type: 'module' }, null, 2)}\n`,
+    'utf-8'
+  );
 };
 
 const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
@@ -1042,6 +1063,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     ...(oauthProviderId ? { oauthProviderId } : {}),
   });
 
+  writeEsmPackageJson(distToolDir);
   fs.writeFileSync(path.join(distToolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');
 
   const mainPath = path.join(srcToolDir, 'main.ts');
@@ -1069,6 +1091,7 @@ const run = () => {
       fs.rmSync(pkg.distToolsRoot, { recursive: true, force: true });
     }
     ensureDir(pkg.distToolsRoot);
+    writeEsmPackageJson(pkg.distToolsRoot);
     ensureWebToolsRuntimeBridge(pkg);
 
     syncToolsSharedModules(pkg);

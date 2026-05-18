@@ -55,6 +55,7 @@ type ManagedRegistryWorkspaceEntry = {
   companyName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
+  remoteAccessAllowedEmailPatternsOverride?: string[];
 };
 
 type ManagedRegistryVmEntry = {
@@ -110,6 +111,9 @@ const normalizeAllowedEmailPatterns = (value: unknown): string[] => {
     : [];
   return Array.from(new Set(patterns));
 };
+
+const mergeAllowedEmailPatterns = (...values: unknown[]): string[] =>
+  Array.from(new Set(values.flatMap(value => normalizeAllowedEmailPatterns(value))));
 
 const readJson = <T,>(filePath: string): T => JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
 
@@ -269,10 +273,13 @@ const resolveRegistryTargets = (
       companyName,
       displayName,
       companyLogoUrl: toNonEmptyString(entry.companyLogoUrl) ?? baseTarget.companyLogoUrl,
-      remoteAccessAllowedEmailPatterns:
+      remoteAccessAllowedEmailPatterns: mergeAllowedEmailPatterns(
+        baseTarget.remoteAccessAllowedEmailPatterns,
         entry.remoteAccessAllowedEmailPatterns !== undefined
-          ? normalizeAllowedEmailPatterns(entry.remoteAccessAllowedEmailPatterns)
-          : baseTarget.remoteAccessAllowedEmailPatterns,
+          ? entry.remoteAccessAllowedEmailPatterns
+          : [],
+        entry.remoteAccessAllowedEmailPatternsOverride
+      ),
       aliases: Array.from(
         new Set([
           ...baseTarget.aliases,
