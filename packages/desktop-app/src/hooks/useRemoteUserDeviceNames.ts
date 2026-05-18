@@ -11,14 +11,6 @@ type PublicApiClientLike = {
   ) => Promise<Record<string, unknown> | PublicApiDeviceListResponse | null>;
 };
 
-const shouldSkipVanityRemoteUserDevicesFetch = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const hostname = window.location.hostname.trim().toLowerCase();
-  return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
-};
-
 const readTrimmedString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -78,9 +70,6 @@ export function useRemoteUserDeviceNames({
   );
 
   const refreshRemoteUserDeviceNames = useCallback(async () => {
-    if (shouldSkipVanityRemoteUserDevicesFetch()) {
-      return;
-    }
     try {
       const response = (await client.invoke(
         '/users/me/devices',

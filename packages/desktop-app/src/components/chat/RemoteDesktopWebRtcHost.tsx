@@ -1147,6 +1147,7 @@ export function RemoteDesktopWebRtcHostProvider({
         let displayStream: MediaStream | null = null;
         let mediaCleanup: (() => void) | null = null;
         let abortHostFromCapture: (() => void) | null = null;
+        let hostAnswerSubmitted = false;
 
         if (canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
@@ -1337,9 +1338,11 @@ export function RemoteDesktopWebRtcHostProvider({
                 webrtcSessionId: request.webrtcSessionId,
                 streamId: request.streamId,
                 consecutiveCaptureFailures,
+                hostAnswerSubmitted,
                 error,
               });
               if (
+                hostAnswerSubmitted &&
                 !terminalCaptureFailureReported &&
                 (failurePayload ||
                   consecutiveCaptureFailures >= HOST_CAPTURE_FAILURE_ABORT_THRESHOLD)
@@ -1879,6 +1882,7 @@ export function RemoteDesktopWebRtcHostProvider({
                     }
                   );
                 }
+                hostAnswerSubmitted = true;
                 console.log('[RemoteDesktopWebRtcHost] Host answer submitted', {
                   sessionId: currentSessionId,
                   webrtcSessionId: request.webrtcSessionId,

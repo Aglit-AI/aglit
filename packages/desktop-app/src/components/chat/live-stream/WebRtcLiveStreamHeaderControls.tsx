@@ -83,7 +83,7 @@ export function WebRtcLiveStreamHeaderControls({
     return coarsePointer || noHover || touchPoints > 0;
   }, []);
   const panelActionButtonClass = isTouchLayout
-    ? 'stream-window-icon-button-plain rounded-full px-2.5 py-1.5 text-xs font-semibold'
+    ? 'rounded-md border border-slate-400/45 bg-slate-700/95 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-600/95'
     : 'stream-window-control-button rounded px-2 py-1 text-xs';
   const typePanelInputClass = `aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-slate-100 outline-none ${
     isTouchLayout ? 'text-base leading-6' : 'text-xs'
@@ -158,13 +158,13 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const actionButtonClass =
-    'stream-window-icon-button-plain flex min-h-11 min-w-[3.75rem] shrink-0 items-center justify-center rounded-full bg-white/[0.06] px-2 py-2 text-[10px] font-semibold text-slate-300 hover:bg-white/[0.09] hover:text-slate-100';
+    'flex min-h-11 w-full min-w-[4.25rem] shrink-0 items-center justify-center rounded-md border-0 bg-transparent px-2 py-2 text-[10px] font-semibold text-white hover:bg-white/10 hover:text-white';
   const interactiveActionButtonClass = `${actionButtonClass} disabled:cursor-not-allowed disabled:opacity-45`;
   const canUseInteractiveActions = isInteractive;
 
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
     <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
-      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-slate-300">
+      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">
         {label}
       </span>
       {icon}
@@ -173,7 +173,7 @@ export function WebRtcLiveStreamHeaderControls({
 
   return (
     <div className="relative min-w-0 pr-1">
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none">
+      <div className="flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-stretch overflow-y-auto scrollbar-none">
         <button
           type="button"
           disabled={!canUseInteractiveActions}
@@ -188,7 +188,7 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
-          disabled={!canUseAppPicker}
+          disabled={!canUseInteractiveActions || !canUseAppPicker}
           onClick={() => {
             setShowSensitiveTypePanel(false);
             setShowTypePanel(false);

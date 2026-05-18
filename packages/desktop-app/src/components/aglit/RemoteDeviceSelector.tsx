@@ -2,12 +2,19 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Apple, ChevronDown, LaptopMinimal, Monitor, MonitorSmartphone } from 'lucide-react';
+import {
+  ChevronDown,
+  Cpu,
+  HardDrive,
+  MemoryStick,
+  MonitorSmartphone,
+} from 'lucide-react';
 
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
   deviceName: string;
   platform?: 'mac' | 'win' | 'linux';
+  enabled?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   shared?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
@@ -27,6 +34,8 @@ export interface RemoteHeaderDeviceOption {
   isHealthy?: boolean;
   lastSeen?: string;
 }
+
+const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 interface RemoteDeviceSelectorProps {
   devices: readonly RemoteHeaderDeviceOption[];
@@ -61,7 +70,7 @@ const getDeviceScopeSectionKey = (device: RemoteHeaderDeviceOption): DeviceScope
   return 'personal';
 };
 
-const DevicePlatformIcon = ({
+const DevicePlatformBrandIcon = ({
   platform,
   className,
 }: {
@@ -69,15 +78,103 @@ const DevicePlatformIcon = ({
   className?: string;
 }) => {
   if (platform === 'mac') {
-    return <Apple className={className} aria-hidden="true" />;
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
+        <path d="M16.4 2.2c.1 1.1-.3 2.1-1 2.9-.8.9-1.9 1.5-3 1.4-.1-1.1.3-2.1 1-2.9.8-.9 1.9-1.5 3-1.4z" />
+        <path d="M20.1 17.3c-.4.9-.7 1.3-1.2 2.1-.8 1.2-1.9 2.7-3.2 2.7-1.2 0-1.5-.8-3.1-.8s-2 .8-3.1.8c-1.4 0-2.4-1.3-3.2-2.5-2.2-3.3-2.4-7.2-1.1-9.3.9-1.5 2.4-2.4 3.8-2.4 1.5 0 2.4.8 3.6.8s1.9-.8 3.6-.8c1.3 0 2.7.7 3.6 2-3.2 1.8-2.7 6.3.4 7.4z" />
+      </svg>
+    );
   }
   if (platform === 'win') {
-    return <Monitor className={className} aria-hidden="true" />;
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
+        <path d="M3 5.1 10.7 4v7.3H3V5.1zm8.6-1.2L21 2.6v8.7h-9.4V3.9zM3 12.4h7.7v7.3L3 18.6v-6.2zm8.6 0H21v8.7l-9.4-1.3v-7.4z" />
+      </svg>
+    );
   }
   if (platform === 'linux') {
-    return <LaptopMinimal className={className} aria-hidden="true" />;
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
+        <path d="M12 2.2c-2.1 0-3.8 1.8-3.8 4.1 0 1.1.2 2.1.6 3-.9 1.2-1.4 2.9-1.4 4.8v1.1L5 18.7c-.5.7-.3 1.7.4 2.1.7.5 1.6.3 2.1-.4l1.2-1.8c.9.6 2 .9 3.3.9s2.4-.3 3.3-.9l1.2 1.8c.5.7 1.4.9 2.1.4.7-.5.9-1.4.4-2.1l-2.4-3.5v-1.1c0-1.9-.5-3.6-1.4-4.8.4-.9.6-1.9.6-3 0-2.3-1.7-4.1-3.8-4.1zm-1.4 4.4c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm2.8 0c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm-3.5 7.9h4.2c-.2 1-1 1.7-2.1 1.7s-1.9-.7-2.1-1.7z" />
+      </svg>
+    );
   }
   return <MonitorSmartphone className={className} aria-hidden="true" />;
+};
+
+const formatDeviceSpecsLine = (device: RemoteHeaderDeviceOption): string | null => {
+  const parts: string[] = [];
+  const osLabel =
+    device.platform === 'mac' ? 'macOS' : device.platform === 'win' ? 'Windows' : 'Linux';
+  const osVersion = device.specs?.osVersion?.trim();
+  if (device.platform) {
+    parts.push(osVersion ? `${osLabel} ${osVersion}` : osLabel);
+  }
+  if (device.specs?.architecture) {
+    parts.push(device.specs.architecture);
+  }
+  return parts.length > 0 ? parts.join(' • ') : null;
+};
+
+const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | null => {
+  const parts: string[] = [];
+  if (typeof device.specs?.memoryGb === 'number' && device.specs.memoryGb > 0) {
+    parts.push(`${device.specs.memoryGb} GB RAM`);
+  }
+  if (typeof device.specs?.storageGb === 'number' && device.specs.storageGb > 0) {
+    parts.push(`${device.specs.storageGb} GB storage`);
+  }
+  if (typeof device.specs?.cpuCores === 'number' && device.specs.cpuCores > 0) {
+    parts.push(`${device.specs.cpuCores} CPU cores`);
+  }
+  return parts.length > 0 ? parts.join(' • ') : null;
+};
+
+const formatDeviceLastSeen = (value: string | undefined): string | null => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) {
+    return null;
+  }
+  const diffMinutes = Math.max(0, Math.round((Date.now() - timestamp) / 60000));
+  if (diffMinutes < 2) {
+    return 'Seen just now';
+  }
+  if (diffMinutes < 60) {
+    return `Seen ${diffMinutes}m ago`;
+  }
+  const diffHours = Math.round(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `Seen ${diffHours}h ago`;
+  }
+  return `Seen ${new Date(timestamp).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  })}`;
+};
+
+const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
+  if (device.enabled === false || device.isHealthy === false) {
+    return true;
+  }
+  if (device.isHealthy === true || typeof device.lastSeen !== 'string') {
+    return false;
+  }
+  const timestamp = Date.parse(device.lastSeen);
+  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
+};
+
+const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
+  if (isDeviceOffline(device)) {
+    const lastSeen = formatDeviceLastSeen(device.lastSeen);
+    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
+  }
+  if (device.isHealthy === true) {
+    return formatDeviceLastSeen(device.lastSeen) || 'Available now';
+  }
+  return formatDeviceLastSeen(device.lastSeen) || 'Status unknown';
 };
 
 export function RemoteDeviceSelector({
@@ -167,7 +264,7 @@ export function RemoteDeviceSelector({
         aria-expanded={isSingleton ? false : isOpen}
         aria-label="Select computer"
       >
-        <DevicePlatformIcon
+        <DevicePlatformBrandIcon
           platform={selectedDevice.platform}
           className="h-[18px] w-[18px] shrink-0 text-white"
         />
@@ -188,7 +285,7 @@ export function RemoteDeviceSelector({
       </button>
 
       {isOpen && !isSingleton ? (
-        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(28rem,calc(100vh-7rem))] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
           <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
           <div className="relative px-2 pb-2 pt-1">
             <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
@@ -198,7 +295,7 @@ export function RemoteDeviceSelector({
               Choose which computer backs this workspace session.
             </p>
           </div>
-          <div className="relative max-h-[24rem] overflow-y-auto pr-1">
+          <div className="relative min-h-0 overflow-y-auto overscroll-contain pr-1">
             {deviceSections.map(section => (
               <section key={section.key} className="pb-2 last:pb-0">
                 <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
@@ -221,7 +318,7 @@ export function RemoteDeviceSelector({
                             : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
                         }`}
                       >
-                        <DevicePlatformIcon
+                        <DevicePlatformBrandIcon
                           platform={device.platform}
                           className="h-5 w-5 shrink-0 text-slate-100"
                         />
@@ -231,6 +328,40 @@ export function RemoteDeviceSelector({
                           </span>
                           <span className="block truncate text-[13px] font-semibold text-slate-50">
                             {toDeviceLabel(device)}
+                          </span>
+                          {formatDeviceSpecsLine(device) ? (
+                            <span className="block truncate text-[11px] text-slate-200/80">
+                              {formatDeviceSpecsLine(device)}
+                            </span>
+                          ) : null}
+                          {formatDeviceHardwareLine(device) ? (
+                            <span className="mt-0.5 flex items-center gap-3 text-[11px] text-slate-300/72">
+                              {typeof device.specs?.memoryGb === 'number' ? (
+                                <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                  <MemoryStick size={12} className="shrink-0 text-sky-300/80" />
+                                  <span className="truncate">{device.specs.memoryGb} GB</span>
+                                </span>
+                              ) : null}
+                              {typeof device.specs?.storageGb === 'number' ? (
+                                <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                  <HardDrive size={12} className="shrink-0 text-sky-300/80" />
+                                  <span className="truncate">{device.specs.storageGb} GB</span>
+                                </span>
+                              ) : null}
+                              {typeof device.specs?.cpuCores === 'number' ? (
+                                <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                  <Cpu size={12} className="shrink-0 text-sky-300/80" />
+                                  <span className="truncate">{device.specs.cpuCores} cores</span>
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : null}
+                          <span
+                            className={`block truncate text-[11px] ${
+                              isDeviceOffline(device) ? 'text-slate-300/75' : 'text-slate-300/70'
+                            }`}
+                          >
+                            {toDeviceMetaLine(device)}
                           </span>
                         </span>
                       </button>

@@ -728,7 +728,9 @@ export function RemoteDesktopPage() {
               ? result.streamId.trim()
               : 'display-1';
           setStreamId(nextStreamId);
-          await hydrateDesktopStream(resolvedSessionId, liveStreamStateAgentId);
+          void hydrateDesktopStream(resolvedSessionId, liveStreamStateAgentId).catch(error => {
+            console.warn('[RemoteComputerPage] Failed to hydrate desktop stream after start:', error);
+          });
         };
 
         try {

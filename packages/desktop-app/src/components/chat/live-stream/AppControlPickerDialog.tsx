@@ -6,6 +6,8 @@ import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { AppWindow, ChevronDown, Loader2, Monitor, MousePointer2, RefreshCw } from 'lucide-react';
 
 import { typedApi } from '../../../api/desktop-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_desktopTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 
@@ -56,6 +58,18 @@ const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: 
       window.setTimeout(() => reject(new Error(message)), timeoutMs);
     }),
   ]);
+
+const fetchRunningApplications = async (): Promise<{ applications?: unknown }> => {
+  if (getRemoteRuntime().enabled) {
+    return getRuntimeAPI().fetchJson<{ applications?: unknown }>(
+      'GET',
+      '/desktop-sessions/running-applications',
+      undefined,
+      { cache: 'no-store' }
+    );
+  }
+  return typedApi.get('/desktop-sessions/running-applications');
+};
 
 const normalizeApplications = (value: unknown): AppControlApplicationInfo[] => {
   if (!Array.isArray(value)) {
@@ -149,7 +163,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       let nextApplications: AppControlApplicationInfo[] = [];
       try {
         const response = await withTimeout(
-          typedApi.get('/desktop-sessions/running-applications'),
+          fetchRunningApplications(),
           2500,
           'Timed out loading local applications.'
         );

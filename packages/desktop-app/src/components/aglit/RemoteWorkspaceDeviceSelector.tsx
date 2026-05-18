@@ -5,14 +5,12 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  Apple,
   Check,
   ChevronDown,
   ChevronRight,
+  Cpu,
   HardDrive,
-  LaptopMinimal,
   MemoryStick,
-  Monitor,
   MonitorSmartphone,
   RefreshCw,
   User,
@@ -48,6 +46,8 @@ type DeviceSection = {
   label: string;
   options: readonly RemoteHeaderDeviceOption[];
 };
+
+const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
@@ -184,12 +184,24 @@ const formatDeviceLastSeen = (value: string | undefined): string | null => {
   return `Seen ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 };
 
+const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
+  if (device.enabled === false || device.isHealthy === false) {
+    return true;
+  }
+  if (device.isHealthy === true || typeof device.lastSeen !== 'string') {
+    return false;
+  }
+  const timestamp = Date.parse(device.lastSeen);
+  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
+};
+
 const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
+  if (isDeviceOffline(device)) {
+    const lastSeen = formatDeviceLastSeen(device.lastSeen);
+    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
+  }
   if (device.isHealthy === true) {
     return formatDeviceLastSeen(device.lastSeen) || 'Available now';
-  }
-  if (device.isHealthy === false) {
-    return formatDeviceLastSeen(device.lastSeen) || 'Offline';
   }
   return formatDeviceLastSeen(device.lastSeen) || 'Status unknown';
 };
@@ -202,6 +214,9 @@ const formatDeviceSpecsLine = (device: RemoteHeaderDeviceOption): string | null 
   if (device.platform) {
     parts.push(osVersion ? `${osLabel} ${osVersion}` : osLabel);
   }
+  if (device.specs?.architecture) {
+    parts.push(device.specs.architecture);
+  }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
@@ -212,6 +227,9 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
   }
   if (typeof device.specs?.storageGb === 'number' && device.specs.storageGb > 0) {
     parts.push(`${device.specs.storageGb} GB storage`);
+  }
+  if (typeof device.specs?.cpuCores === 'number' && device.specs.cpuCores > 0) {
+    parts.push(`${device.specs.cpuCores} CPU cores`);
   }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
@@ -238,7 +256,7 @@ const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey
 const canDeleteDevice = (device: RemoteHeaderDeviceOption): boolean =>
   device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
 
-const DevicePlatformIcon = ({
+const DevicePlatformBrandIcon = ({
   platform,
   className,
 }: {
@@ -246,13 +264,26 @@ const DevicePlatformIcon = ({
   className?: string;
 }) => {
   if (platform === 'mac') {
-    return <Apple className={className} aria-hidden="true" />;
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
+        <path d="M16.4 2.2c.1 1.1-.3 2.1-1 2.9-.8.9-1.9 1.5-3 1.4-.1-1.1.3-2.1 1-2.9.8-.9 1.9-1.5 3-1.4z" />
+        <path d="M20.1 17.3c-.4.9-.7 1.3-1.2 2.1-.8 1.2-1.9 2.7-3.2 2.7-1.2 0-1.5-.8-3.1-.8s-2 .8-3.1.8c-1.4 0-2.4-1.3-3.2-2.5-2.2-3.3-2.4-7.2-1.1-9.3.9-1.5 2.4-2.4 3.8-2.4 1.5 0 2.4.8 3.6.8s1.9-.8 3.6-.8c1.3 0 2.7.7 3.6 2-3.2 1.8-2.7 6.3.4 7.4z" />
+      </svg>
+    );
   }
   if (platform === 'win') {
-    return <Monitor className={className} aria-hidden="true" />;
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
+        <path d="M3 5.1 10.7 4v7.3H3V5.1zm8.6-1.2L21 2.6v8.7h-9.4V3.9zM3 12.4h7.7v7.3L3 18.6v-6.2zm8.6 0H21v8.7l-9.4-1.3v-7.4z" />
+      </svg>
+    );
   }
   if (platform === 'linux') {
-    return <LaptopMinimal className={className} aria-hidden="true" />;
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
+        <path d="M12 2.2c-2.1 0-3.8 1.8-3.8 4.1 0 1.1.2 2.1.6 3-.9 1.2-1.4 2.9-1.4 4.8v1.1L5 18.7c-.5.7-.3 1.7.4 2.1.7.5 1.6.3 2.1-.4l1.2-1.8c.9.6 2 .9 3.3.9s2.4-.3 3.3-.9l1.2 1.8c.5.7 1.4.9 2.1.4.7-.5.9-1.4.4-2.1l-2.4-3.5v-1.1c0-1.9-.5-3.6-1.4-4.8.4-.9.6-1.9.6-3 0-2.3-1.7-4.1-3.8-4.1zm-1.4 4.4c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm2.8 0c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm-3.5 7.9h4.2c-.2 1-1 1.7-2.1 1.7s-1.9-.7-2.1-1.7z" />
+      </svg>
+    );
   }
   return <MonitorSmartphone className={className} aria-hidden="true" />;
 };
@@ -273,9 +304,9 @@ const getDeviceHealthClasses = (
   }
   if (isHealthy === false) {
     return {
-      icon: 'text-rose-300/90',
-      badge: 'bg-rose-400/12 text-rose-200/90',
-      ring: 'ring-rose-300/15',
+      icon: 'text-slate-300/80',
+      badge: 'bg-slate-400/12 text-slate-200/90',
+      ring: 'ring-white/10',
     };
   }
   return {
@@ -435,7 +466,7 @@ export function RemoteWorkspaceDeviceSelector({
       </button>
 
       {isOpen ? (
-        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[22rem] max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[22rem] max-w-[min(22rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
           <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
           <div className="relative px-2 pb-2 pt-1">
             <div className="flex items-center justify-between gap-3">
@@ -493,7 +524,7 @@ export function RemoteWorkspaceDeviceSelector({
                 : 'Choose the workspace for the selected computer.'}
             </p>
           </div>
-          <div className="relative max-h-[26rem] overflow-y-auto pr-1">
+          <div className="relative min-h-0 overflow-y-auto overscroll-contain pr-1">
             {activePanel === 'device' && normalizedDevices.length > 0 ? (
               <section className="pb-2">
                 {deviceSections.map(section => (
@@ -541,7 +572,7 @@ export function RemoteWorkspaceDeviceSelector({
                               <span
                                 className={`inline-grid h-10 w-10 shrink-0 place-items-center rounded-full ${healthClasses.badge} ring-1 ${healthClasses.ring}`}
                               >
-                                <DevicePlatformIcon
+                                <DevicePlatformBrandIcon
                                   platform={device.platform}
                                   className="h-[18px] w-[18px] text-slate-100"
                                 />
@@ -577,6 +608,14 @@ export function RemoteWorkspaceDeviceSelector({
                                         <HardDrive size={12} className="shrink-0 text-sky-300/80" />
                                         <span className="truncate">
                                           {device.specs.storageGb} GB
+                                        </span>
+                                      </span>
+                                    ) : null}
+                                    {typeof device.specs?.cpuCores === 'number' ? (
+                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                        <Cpu size={12} className="shrink-0 text-sky-300/80" />
+                                        <span className="truncate">
+                                          {device.specs.cpuCores} cores
                                         </span>
                                       </span>
                                     ) : null}

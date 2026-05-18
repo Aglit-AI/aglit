@@ -263,7 +263,7 @@ describe('CustomToolRequest', () => {
       <CustomToolRequest
         args={{
           action: 'invoke',
-          x_aglit_tool_name: 'custom_meridian_app',
+          x_aglit_tool_name: 'custom_web_meridian',
           payload: {
             action: 'view',
             windowId: '978',
@@ -298,7 +298,7 @@ describe('CustomToolRequest', () => {
       <CustomToolRequest
         args={{
           action: 'invoke',
-          x_aglit_tool_name: 'custom_meridian_app',
+          x_aglit_tool_name: 'custom_web_meridian',
           payload: {
             action: 'view',
             windowId: '978',
@@ -364,14 +364,14 @@ describe('CustomToolRequest', () => {
   it('renders a fallback image preview for view requests without explicit preview assets', async () => {
     const args = {
       action: 'invoke',
-      x_aglit_tool_name: 'custom_meridian_app',
+      x_aglit_tool_name: 'custom_web_meridian',
       payload: {
         action: 'view',
         windowId: 'meridian-main',
       },
     } as const;
     const meta = {
-      resolvedToolId: 'custom_meridian_app',
+      resolvedToolId: 'custom_web_meridian',
       sessionId: 'session-view-1',
     } as const;
 

@@ -98,11 +98,6 @@ type WebRTCLiveStreamPlayerProps = {
 const isMobileClient = (): boolean =>
   typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
 
-const getInitialDesktopDockPosition = (): { x: number; y: number } => ({
-  x: 16,
-  y: isMobileClient() ? 56 : 16,
-});
-
 const toPositiveNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 
@@ -181,7 +176,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const { t } = useTypedTranslation();
   const mobileClient = isMobileClient();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
-  const [desktopDockExpanded, setDesktopDockExpanded] = useState(() => !isMobileClient());
+  const [desktopDockExpanded, setDesktopDockExpanded] = useState(true);
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
@@ -191,7 +186,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     height: number;
   } | null>(null);
   const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
-  const [desktopDockPosition, setDesktopDockPosition] = useState(getInitialDesktopDockPosition);
+  const [desktopDockPosition, setDesktopDockPosition] = useState<{ x: number; y: number } | null>(
+    null
+  );
   const webRtcBackgroundVideoRef = useRef<HTMLVideoElement | null>(null);
   const desktopDockDragRef = useRef<{
     pointerId: number;
@@ -199,14 +196,45 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     startPointerY: number;
     startDockX: number;
     startDockY: number;
+    dockWidth: number;
+    dockHeight: number;
   } | null>(null);
 
   useEffect(() => {
     if (!hideWindowChrome) {
       return;
     }
-    setDesktopDockExpanded(!mobileClient);
-  }, [hideWindowChrome, mobileClient, stream.sessionId, stream.streamId]);
+    setDesktopDockExpanded(true);
+    setDesktopDockPosition(null);
+  }, [hideWindowChrome, stream.sessionId, stream.streamId]);
+
+  const handleDesktopDockPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return;
+    }
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest('[data-dock-action="true"]')) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    desktopDockDragRef.current = {
+      pointerId: event.pointerId,
+      startPointerX: event.clientX,
+      startPointerY: event.clientY,
+      startDockX: rect.left,
+      startDockY: rect.top,
+      dockWidth: rect.width,
+      dockHeight: rect.height,
+    };
+    setDesktopDockPosition({ x: rect.left, y: rect.top });
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture can fail if the rail unmounts mid-drag.
+    }
+  }, []);
 
   const metadataSurfaceSize = useMemo(() => {
     if (streamType !== 'desktop') {
@@ -528,94 +556,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     </div>
   ) : null;
 
-  const floatingDesktopControls = useMemo(() => {
-    if (!hideWindowChrome || !showControls) {
-      return null;
-    }
-    const dockStyle = { left: `${desktopDockPosition.x}px`, top: `${desktopDockPosition.y}px` };
-    return (
-      <div className="absolute z-40 pointer-events-auto" style={dockStyle}>
-        <div className="flex items-stretch gap-2 rounded-[1.4rem] border border-white/12 bg-slate-950/72 px-2 py-2 text-slate-300 shadow-2xl backdrop-blur-xl">
-          <button
-            type="button"
-            className="flex cursor-grab touch-none items-center justify-center rounded-xl px-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200 active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-            aria-label="Move stream controls"
-            onPointerDown={event => {
-              event.preventDefault();
-              event.stopPropagation();
-              desktopDockDragRef.current = {
-                pointerId: event.pointerId,
-                startPointerX: event.clientX,
-                startPointerY: event.clientY,
-                startDockX: desktopDockPosition.x,
-                startDockY: desktopDockPosition.y,
-              };
-              try {
-                event.currentTarget.setPointerCapture(event.pointerId);
-              } catch {
-                // Pointer capture can fail if the handle unmounts mid-drag.
-              }
-            }}
-          >
-            <GripVertical className="h-5 w-3.5" strokeWidth={2} />
-          </button>
-          <div className="flex flex-col items-start gap-2">
-            <div className="flex items-center gap-1">
-              {onBack ? (
-                <button
-                  type="button"
-                  data-dock-action="true"
-                  onClick={onBack}
-                  className="inline-flex min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-xl bg-white/[0.05] px-1.5 py-1 text-slate-200 transition hover:bg-white/[0.09] hover:text-white focus-visible:outline-none"
-                  aria-label={t('chatHeader.goBack')}
-                >
-                  <span className="text-[10px] font-semibold leading-none tracking-normal text-slate-400">
-                    Back
-                  </span>
-                  <span className="text-2xl leading-none">‹</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                data-dock-action="true"
-                onClick={() => setDesktopDockExpanded(current => !current)}
-                className="inline-flex min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl bg-white/[0.05] px-1.5 py-1 text-slate-200 transition hover:bg-white/[0.09] hover:text-white focus-visible:outline-none"
-                aria-expanded={desktopDockExpanded}
-                aria-label={desktopDockExpanded ? 'Collapse controls menu' : 'Open controls menu'}
-              >
-                <span className="text-[10px] font-semibold leading-none tracking-normal text-slate-400">
-                  {desktopDockExpanded ? 'Collapse' : 'Expand'}
-                </span>
-                {desktopDockExpanded ? (
-                  <Minimize2 className="h-4 w-4" />
-                ) : (
-                  <Maximize2 className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-            {desktopDockExpanded ? (
-              <div
-                data-dock-action="true"
-                className="flex w-full flex-col items-stretch gap-1 border-t border-white/10 pt-2"
-              >
-                {rightContent}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </div>
-    );
-  }, [
-    desktopDockPosition.x,
-    desktopDockPosition.y,
-    desktopDockExpanded,
-    hideWindowChrome,
-    onBack,
-    rightContent,
-    showControls,
-    t,
-  ]);
-
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
@@ -629,8 +569,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       event.preventDefault();
       const nextX = dragState.startDockX + event.clientX - dragState.startPointerX;
       const nextY = dragState.startDockY + event.clientY - dragState.startPointerY;
-      const maxX = Math.max(8, window.innerWidth - 88);
-      const maxY = Math.max(8, window.innerHeight - 88);
+      const maxX = Math.max(8, window.innerWidth - dragState.dockWidth - 8);
+      const maxY = Math.max(8, window.innerHeight - dragState.dockHeight - 8);
       setDesktopDockPosition({
         x: Math.min(Math.max(8, nextX), maxX),
         y: Math.min(Math.max(8, nextY), maxY),
@@ -655,6 +595,97 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, []);
+
+  const floatingDesktopControls = useMemo(() => {
+    if (!hideWindowChrome || !showControls) {
+      return null;
+    }
+    const dockPositionStyle = desktopDockPosition
+      ? { left: `${desktopDockPosition.x}px`, top: `${desktopDockPosition.y}px` }
+      : undefined;
+    const dockPositionClassName = desktopDockPosition
+      ? 'left-0 top-0'
+      : 'right-3 top-[max(3.5rem,env(safe-area-inset-top))]';
+    return (
+      <>
+        {onBack ? (
+          <button
+            type="button"
+            data-dock-action="true"
+            onClick={onBack}
+            className="pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/86 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80"
+            aria-label={t('chatHeader.goBack')}
+          >
+            <span className="text-3xl leading-none">‹</span>
+          </button>
+        ) : null}
+        <div
+          className={`pointer-events-auto absolute z-40 max-h-[calc(100%-4.5rem)] cursor-grab touch-none active:cursor-grabbing ${dockPositionClassName}`}
+          style={dockPositionStyle}
+          onPointerDown={handleDesktopDockPointerDown}
+        >
+          <div
+            className="flex max-h-[inherit] w-[5.75rem] flex-col items-stretch overflow-hidden rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+            style={{
+              background: 'rgba(30, 41, 59, 0.9)',
+              border: '1px solid rgba(15, 23, 42, 0.5)',
+              boxShadow:
+                '0 14px 34px rgba(15, 23, 42, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.22) inset',
+              color: '#ffffff',
+            }}
+          >
+            <div className="flex min-h-0 flex-col items-stretch">
+              <div
+                className="flex h-4 items-center justify-center text-white/55"
+                aria-label="Drag stream controls"
+              >
+                <GripVertical className="h-3.5 w-3.5" strokeWidth={2} />
+              </div>
+              <div className="flex flex-col items-stretch border-b border-slate-400/25 pb-1">
+                <button
+                  type="button"
+                  data-dock-action="true"
+                  onClick={() => setDesktopDockExpanded(current => !current)}
+                  className="inline-flex min-h-11 w-full min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-white transition hover:bg-white/10 focus-visible:outline-none"
+                  style={{
+                    color: '#ffffff',
+                  }}
+                  aria-expanded={desktopDockExpanded}
+                  aria-label={desktopDockExpanded ? 'Collapse controls menu' : 'Open controls menu'}
+                >
+                  <span className="text-[10px] font-semibold leading-none tracking-normal text-white">
+                    {desktopDockExpanded ? 'Collapse' : 'Expand'}
+                  </span>
+                  {desktopDockExpanded ? (
+                    <Minimize2 className="h-4 w-4" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+              {desktopDockExpanded && rightContent ? (
+                <div
+                  data-dock-action="true"
+                  className="flex min-h-0 w-full flex-col items-stretch overflow-y-auto pt-1 scrollbar-none"
+                >
+                  {rightContent}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }, [
+    desktopDockPosition,
+    desktopDockExpanded,
+    handleDesktopDockPointerDown,
+    hideWindowChrome,
+    onBack,
+    rightContent,
+    showControls,
+    t,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

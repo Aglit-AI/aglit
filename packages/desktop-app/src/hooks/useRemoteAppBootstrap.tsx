@@ -420,11 +420,7 @@ const readInjectedRemoteWorkspaceBootstrap = (): RemoteWorkspaceBootstrapPayload
 };
 
 const normalizeRemoteHeaderDeviceName = (value: string): string => {
-  const trimmed = value.trim();
-  if (trimmed.toLowerCase().includes('linux')) {
-    return 'Linux';
-  }
-  return trimmed;
+  return value.trim();
 };
 
 type RemoteWorkspaceReferenceEntry = {
@@ -454,10 +450,6 @@ const resolveCanonicalWorkspaceReferenceId = (
   return rawId;
 };
 
-const toRemoteHeaderDeviceLabel = (deviceId: string): string => {
-  return deviceId.trim();
-};
-
 const getRemoteHeaderDeviceTimestamp = (device: {
   lastSeen?: string;
   isHealthy?: boolean;
@@ -468,6 +460,49 @@ const getRemoteHeaderDeviceTimestamp = (device: {
   const parsed = Date.parse(device.lastSeen);
   return Number.isFinite(parsed) ? parsed : 0;
 };
+
+const getDemoDeviceOrder = (
+  device: Pick<RemoteHeaderDeviceOption, 'deviceName' | 'platform'>
+): number => {
+  const normalizedName =
+    typeof device.deviceName === 'string' ? device.deviceName.trim().toLowerCase() : '';
+  if (
+    normalizedName === 'demo mac' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'mac')
+  ) {
+    return 0;
+  }
+  if (
+    normalizedName === 'demo windows' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'win')
+  ) {
+    return 1;
+  }
+  if (
+    normalizedName === 'demo linux' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'linux')
+  ) {
+    return 2;
+  }
+  return Number.POSITIVE_INFINITY;
+};
+
+const orderDemoDevicesFirst = <
+  T extends Pick<RemoteHeaderDeviceOption, 'deviceName' | 'platform'>,
+>(
+  devices: T[]
+): T[] =>
+  devices
+    .map((device, index) => ({ device, index }))
+    .sort((left, right) => {
+      const leftOrder = getDemoDeviceOrder(left.device);
+      const rightOrder = getDemoDeviceOrder(right.device);
+      if (leftOrder !== rightOrder) {
+        return leftOrder - rightOrder;
+      }
+      return left.index - right.index;
+    })
+    .map(entry => entry.device);
 
 const normalizeRemoteHeaderDevices = (
   payload: any,
@@ -493,11 +528,7 @@ const normalizeRemoteHeaderDevices = (
           ? normalizeRemoteHeaderDeviceName((entry as { deviceName: string }).deviceName)
           : '';
       const userDeviceName = readTrimmedString(userDeviceNameById[deviceId]) || '';
-      const deviceName = firstMeaningfulLabel(
-        userDeviceName,
-        remoteDeviceName,
-        toRemoteHeaderDeviceLabel(deviceId)
-      );
+      const deviceName = firstMeaningfulLabel(userDeviceName, remoteDeviceName);
       if (!deviceName) {
         return null;
       }
@@ -544,6 +575,9 @@ const normalizeRemoteHeaderDevices = (
         deviceName,
         ...(platform ? { platform } : {}),
         ...(specs ? { specs } : {}),
+        ...(typeof (entry as { enabled?: unknown }).enabled === 'boolean'
+          ? { enabled: (entry as { enabled: boolean }).enabled }
+          : {}),
         ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
         ...(lastSeen ? { lastSeen } : {}),
         ...((entry as { shared?: unknown }).shared === true ? { shared: true } : {}),
@@ -591,55 +625,53 @@ const normalizeRemoteHeaderDevices = (
   );
   const deduped = Array.from(dedupedById.values());
 
-  return [...deduped].sort((left, right) => {
-    const leftHealthy = left.isHealthy === true;
-    const rightHealthy = right.isHealthy === true;
-    if (leftHealthy !== rightHealthy) {
-      return leftHealthy ? -1 : 1;
-    }
-    return getRemoteHeaderDeviceTimestamp(right) - getRemoteHeaderDeviceTimestamp(left);
-  });
+  return orderDemoDevicesFirst(deduped);
 };
 
 const normalizeRemoteHeaderDevicesFromUserDeviceList = (
   payload: PublicApiDeviceListResponse | null | undefined
 ): RemoteHeaderDeviceOption[] => {
   const devices = Array.isArray(payload?.devices) ? payload.devices : [];
-  return devices
-    .map((device): RemoteHeaderDeviceOption | null => {
-      if (!device || typeof device !== 'object') {
-        return null;
-      }
-      const deviceId =
-        typeof device.deviceId === 'string'
-          ? getPublicRemoteDeviceId(device.deviceId.trim())
-          : null;
-      const deviceName =
-        typeof device.deviceName === 'string'
-          ? normalizeRemoteHeaderDeviceName(device.deviceName)
-          : '';
-      if (!deviceId || !deviceName) {
-        return null;
-      }
-      return {
-        deviceId,
-        deviceName,
-        ...(device.shared === true ? { shared: true } : {}),
-        ...(device.registrationType ? { registrationType: device.registrationType } : {}),
-        ...(device.scopeType ? { scopeType: device.scopeType } : {}),
-        ...(device.scopeId ? { scopeId: device.scopeId } : {}),
-        ...(device.companyId ? { companyId: device.companyId } : {}),
-        ...(device.organizationId ? { organizationId: device.organizationId } : {}),
-        ...(device.teamId ? { teamId: device.teamId } : {}),
-        ...(Array.isArray(device.tags) && device.tags.length > 0 ? { tags: device.tags } : {}),
-        ...(device.platform ? { platform: device.platform } : {}),
-        ...(device.specs ? { specs: device.specs as RemoteHeaderDeviceOption['specs'] } : {}),
-        ...(typeof device.lastSeen === 'string' && device.lastSeen.trim()
-          ? { lastSeen: device.lastSeen.trim() }
-          : {}),
-      } satisfies RemoteHeaderDeviceOption;
-    })
-    .filter((device): device is RemoteHeaderDeviceOption => device !== null);
+  return orderDemoDevicesFirst(
+    devices
+      .map((device): RemoteHeaderDeviceOption | null => {
+        if (!device || typeof device !== 'object') {
+          return null;
+        }
+        const deviceId =
+          typeof device.deviceId === 'string'
+            ? getPublicRemoteDeviceId(device.deviceId.trim())
+            : null;
+        const deviceName =
+          typeof device.deviceName === 'string'
+            ? normalizeRemoteHeaderDeviceName(device.deviceName)
+            : '';
+        if (!deviceId || !deviceName) {
+          return null;
+        }
+        const rawIsHealthy = (device as unknown as { isHealthy?: unknown }).isHealthy;
+        return {
+          deviceId,
+          deviceName,
+          ...(device.shared === true ? { shared: true } : {}),
+          ...(device.registrationType ? { registrationType: device.registrationType } : {}),
+          ...(device.scopeType ? { scopeType: device.scopeType } : {}),
+          ...(device.scopeId ? { scopeId: device.scopeId } : {}),
+          ...(device.companyId ? { companyId: device.companyId } : {}),
+          ...(device.organizationId ? { organizationId: device.organizationId } : {}),
+          ...(device.teamId ? { teamId: device.teamId } : {}),
+          ...(Array.isArray(device.tags) && device.tags.length > 0 ? { tags: device.tags } : {}),
+          ...(device.platform ? { platform: device.platform } : {}),
+          ...(device.specs ? { specs: device.specs as RemoteHeaderDeviceOption['specs'] } : {}),
+          ...(typeof device.enabled === 'boolean' ? { enabled: device.enabled } : {}),
+          ...(typeof rawIsHealthy === 'boolean' ? { isHealthy: rawIsHealthy } : {}),
+          ...(typeof device.lastSeen === 'string' && device.lastSeen.trim()
+            ? { lastSeen: device.lastSeen.trim() }
+            : {}),
+        } satisfies RemoteHeaderDeviceOption;
+      })
+      .filter((device): device is RemoteHeaderDeviceOption => device !== null)
+  );
 };
 
 const getRemoteHeaderDeviceIdFromPayload = (
@@ -663,34 +695,14 @@ const getRemoteHeaderDeviceIdFromPayload = (
   return normalizedDevices[0]?.deviceId ?? null;
 };
 
-const ensureSelectedRemoteHeaderDevice = (
-  devices: readonly RemoteHeaderDeviceOption[],
-  selectedDeviceId: string | null
-): RemoteHeaderDeviceOption[] => {
-  const normalizedSelectedDeviceId = selectedDeviceId?.trim() || '';
-  if (!normalizedSelectedDeviceId) {
-    return [...devices];
-  }
-  if (devices.some(device => device.deviceId === normalizedSelectedDeviceId)) {
-    return [...devices];
-  }
-  return [
-    {
-      deviceId: normalizedSelectedDeviceId,
-      deviceName: toRemoteHeaderDeviceLabel(normalizedSelectedDeviceId),
-    },
-    ...devices,
-  ];
-};
-
-const loadRemoteWorkspaceReferenceIds = async (deviceId: string): Promise<string[]> => {
+const loadRemoteWorkspaceReferenceIds = async (deviceId: string): Promise<string[] | null> => {
   if (typeof window === 'undefined') {
-    return [];
+    return null;
   }
 
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
   if (!normalizedDeviceId) {
-    return [];
+    return null;
   }
 
   const searchParams = new URLSearchParams();
@@ -733,12 +745,15 @@ const loadRemoteWorkspaceReferenceIds = async (deviceId: string): Promise<string
     console.warn('[RemoteSurface] loadRemoteWorkspaceReferenceIds failed', {
       deviceId: normalizedDeviceId,
     });
-    return [];
+    return null;
   }
 };
 
 const loadFirstRemoteWorkspaceReferenceId = async (deviceId: string): Promise<string | null> => {
   const referenceIds = await loadRemoteWorkspaceReferenceIds(deviceId);
+  if (!referenceIds) {
+    return null;
+  }
   return referenceIds[0] ?? null;
 };
 
@@ -762,9 +777,7 @@ const loadLocalRemoteDevDevice = async (): Promise<RemoteHeaderDeviceOption | nu
     const status = payload?.status;
     const enabled = status?.enabled !== false;
     const deviceId = getPublicRemoteDeviceId(readTrimmedString(status?.deviceId) || '');
-    const deviceName = normalizeRemoteHeaderDeviceName(
-      readTrimmedString(status?.deviceName) || 'This device'
-    );
+    const deviceName = normalizeRemoteHeaderDeviceName(readTrimmedString(status?.deviceName) || '');
     if (!enabled || !deviceId || !deviceName) {
       return null;
     }
@@ -1389,12 +1402,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     if (localRemoteDevHost && effectiveDeviceId && !workspaceReferenceId) {
-      const localWorkspaceReferenceIds = await loadRemoteWorkspaceReferenceIds(effectiveDeviceId);
-      const canonicalWorkspaceId = localWorkspaceReferenceIds[0] ?? null;
-      if (
-        canonicalWorkspaceId &&
-        !localWorkspaceReferenceIds.includes(workspaceReferenceId || '')
-      ) {
+      const canonicalWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
+      if (canonicalWorkspaceId) {
         const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: effectiveDeviceId,
@@ -1717,6 +1726,24 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           authenticatedEmail: payload?.authenticatedEmail,
           fetchedUserEmail,
         });
+        await loadRemoteUserDeviceList(publicApiClient)
+          .then(devicesResponse => {
+            const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+            if (userDevices.length === 0) {
+              return;
+            }
+            setRemoteHeaderDevices(userDevices);
+            const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+            const selectedUserDevice = authenticatedDeviceId
+              ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+              : null;
+            setRemoteHeaderSelectedDeviceId(
+              selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
+            );
+          })
+          .catch(error => {
+            console.warn('[RemoteSurface] Failed to refresh authenticated user device list', error);
+          });
         await refreshRemoteUserDeviceNames();
         setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
         setAuthenticatedAccountLabel(accountState.label);
@@ -1858,12 +1885,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [remoteResolvedContext]);
 
   const effectiveRemoteHeaderDevices = useMemo(
-    () =>
-      ensureSelectedRemoteHeaderDevice(
-        applyRemoteUserDeviceNames(remoteHeaderDevices, remoteUserDeviceNameById),
-        remoteHeaderSelectedDeviceId || deviceId
-      ),
-    [deviceId, remoteHeaderDevices, remoteHeaderSelectedDeviceId, remoteUserDeviceNameById]
+    () => applyRemoteUserDeviceNames(remoteHeaderDevices, remoteUserDeviceNameById),
+    [remoteHeaderDevices, remoteUserDeviceNameById]
   );
   const effectiveRemoteHeaderSelectedDeviceId =
     remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;

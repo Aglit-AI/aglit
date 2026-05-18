@@ -1394,6 +1394,25 @@ export const useWebRtcLiveStreamViewer = ({
               eventTypes: events.map(event =>
                 typeof (event as any)?.type === 'string' ? (event as any).type : 'unknown'
               ),
+              hostErrors: events
+                .filter(event => (event as any)?.type === 'error')
+                .map(event => {
+                  const payload = (event as any)?.payload;
+                  if (!payload || typeof payload !== 'object') {
+                    return { message: null, code: null, recoverable: null };
+                  }
+                  return {
+                    message:
+                      typeof (payload as any).message === 'string'
+                        ? (payload as any).message
+                        : null,
+                    code: typeof (payload as any).code === 'string' ? (payload as any).code : null,
+                    recoverable:
+                      typeof (payload as any).recoverable === 'boolean'
+                        ? (payload as any).recoverable
+                        : null,
+                  };
+                }),
             });
           }
           for (const signalEvent of events) {
@@ -1501,7 +1520,7 @@ export const useWebRtcLiveStreamViewer = ({
               shouldScheduleNextPoll = false;
               webRtcStartingRef.current = false;
               setWebRtcBootstrapping(false);
-              if (payload?.recoverable !== false) {
+              if (payload?.recoverable === true) {
                 const hostError = new Error(message);
                 if (scheduleWebRtcRestart(hostError, 'poll')) {
                   return;

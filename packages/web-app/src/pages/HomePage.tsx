@@ -355,8 +355,7 @@ const selectPreferredWorkspaceReference = (
 };
 
 const selectRemoteDeviceCandidates = (
-  devices: RemoteDesktopDevice[] | null | undefined,
-  pinnedDeviceId?: string | null
+  devices: RemoteDesktopDevice[] | null | undefined
 ): RemoteDesktopDevice[] => {
   if (!Array.isArray(devices) || devices.length === 0) {
     return [];
@@ -364,19 +363,44 @@ const selectRemoteDeviceCandidates = (
 
   const enabledDevices = devices.filter(device => device.enabled !== false);
   const candidates = enabledDevices.length > 0 ? enabledDevices : devices;
-  const normalizedPinnedDeviceId = pinnedDeviceId?.trim() || '';
-  if (!normalizedPinnedDeviceId) {
-    return candidates;
-  }
 
-  return [...candidates].sort((left, right) => {
-    const leftPinned = left.deviceId?.trim() === normalizedPinnedDeviceId;
-    const rightPinned = right.deviceId?.trim() === normalizedPinnedDeviceId;
-    if (leftPinned === rightPinned) {
-      return 0;
-    }
-    return leftPinned ? -1 : 1;
-  });
+  return candidates
+    .map((device, index) => ({ device, index }))
+    .sort((left, right) => {
+      const leftOrder = getDemoDeviceOrder(left.device);
+      const rightOrder = getDemoDeviceOrder(right.device);
+      if (leftOrder !== rightOrder) {
+        return leftOrder - rightOrder;
+      }
+      return left.index - right.index;
+    })
+    .map(entry => entry.device);
+};
+
+const getDemoDeviceOrder = (
+  device: Pick<RemoteDesktopDevice, 'deviceName' | 'platform'>
+): number => {
+  const normalizedName =
+    typeof device.deviceName === 'string' ? device.deviceName.trim().toLowerCase() : '';
+  if (
+    normalizedName === 'demo mac' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'mac')
+  ) {
+    return 0;
+  }
+  if (
+    normalizedName === 'demo windows' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'win')
+  ) {
+    return 1;
+  }
+  if (
+    normalizedName === 'demo linux' ||
+    (normalizedName.startsWith('demo ') && device.platform === 'linux')
+  ) {
+    return 2;
+  }
+  return Number.POSITIVE_INFINITY;
 };
 
 const loadRemoteWorkspaceReferences = async (
@@ -1541,7 +1565,7 @@ function MarketingHomePage() {
         {}
       )) as PublicApiDeviceListResponse | null;
       const pinnedDeviceId = getPinnedRemoteDeviceId();
-      const remoteDeviceCandidates = selectRemoteDeviceCandidates(devicesPayload?.devices, pinnedDeviceId);
+      const remoteDeviceCandidates = selectRemoteDeviceCandidates(devicesPayload?.devices);
       let demoDeviceId = '';
       let fallbackRemoteReferences: EffectiveAglitsPayload['effectiveReferences'] = [];
       for (const candidate of remoteDeviceCandidates) {

@@ -153,7 +153,7 @@ describe('liveStreamStore stream targeting', () => {
       windowId: '978',
     });
 
-    const match = findStreamForToolPreview('custom_meridian_app', streams, hints);
+    const match = findStreamForToolPreview('custom_web_meridian', streams, hints);
     expect(match).toBeNull();
   });
 });
