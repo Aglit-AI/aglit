@@ -23,6 +23,7 @@ export function MobileHomePage() {
     sectionMaxWidth,
     homeTasks,
     taskCardWidth,
+    taskIconRequestHeaders,
     agentsSectionTitle,
     agentsLoading,
     agentsError,
@@ -72,6 +73,7 @@ export function MobileHomePage() {
         sectionMaxWidth={sectionMaxWidth}
         homeTasks={homeTasks}
         taskCardWidth={taskCardWidth}
+        taskIconRequestHeaders={taskIconRequestHeaders}
       />
 
       <MobileHomeAgentsSection

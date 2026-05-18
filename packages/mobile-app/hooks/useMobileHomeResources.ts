@@ -341,52 +341,59 @@ export function useMobileHomeResources(props: any) {
           ? currentSelection
           : null;
 
-      let workspaceTaskIds: Set<string> | null = null;
-      if (resolvedWorkspaceId) {
-        try {
-          const resourcesUrl = remoteRuntimeClient.url(
-            RuntimeApiEndpoint.GET_WORKSPACE_REFERENCE_RESOURCES,
-            { workspaceId: resolvedWorkspaceId },
-            {
-              query: activeRemoteDeviceIdRef.current
-                ? { deviceId: activeRemoteDeviceIdRef.current }
-                : undefined,
+      const workspaceTaskIdsPromise = resolvedWorkspaceId
+        ? (async (): Promise<Set<string> | null> => {
+            try {
+              const resourcesUrl = remoteRuntimeClient.url(
+                RuntimeApiEndpoint.GET_WORKSPACE_REFERENCE_RESOURCES,
+                { workspaceId: resolvedWorkspaceId },
+                {
+                  query: activeRemoteDeviceIdRef.current
+                    ? { deviceId: activeRemoteDeviceIdRef.current }
+                    : undefined,
+                }
+              );
+              const resourcesResponse = await remoteRequester.request(resourcesUrl, {
+                method: 'GET',
+                extraHeaders: {
+                  'Cache-Control': 'no-cache',
+                },
+              });
+              if (resourcesResponse.ok) {
+                const resourcesPayload = (await parseRemoteJsonResponse(
+                  resourcesResponse
+                )) as WorkspaceResourcesResponse | null;
+                const taskEntries = Array.isArray(resourcesPayload?.resources?.tasks)
+                  ? resourcesPayload.resources.tasks
+                  : [];
+                return new Set(
+                  taskEntries
+                    .map(entry => (typeof entry?.id === 'string' ? entry.id.trim() : ''))
+                    .filter(Boolean)
+                );
+              }
+              return null;
+            } catch (error) {
+              console.warn('[mobile tasks] Failed to load workspace task resources', {
+                workspaceId: resolvedWorkspaceId,
+                error,
+              });
+              return null;
             }
-          );
-          const resourcesResponse = await remoteRequester.request(resourcesUrl, {
-            method: 'GET',
-            extraHeaders: {
-              'Cache-Control': 'no-cache',
-            },
-          });
-          if (resourcesResponse.ok) {
-            const resourcesPayload = (await parseRemoteJsonResponse(
-              resourcesResponse
-            )) as WorkspaceResourcesResponse | null;
-            const taskEntries = Array.isArray(resourcesPayload?.resources?.tasks)
-              ? resourcesPayload.resources.tasks
-              : [];
-            workspaceTaskIds = new Set(
-              taskEntries
-                .map(entry => (typeof entry?.id === 'string' ? entry.id.trim() : ''))
-                .filter(Boolean)
-            );
-          }
-        } catch (error) {
-          console.warn('[mobile tasks] Failed to load workspace task resources', {
-            workspaceId: resolvedWorkspaceId,
-            error,
-          });
-        }
-      }
+        })()
+        : Promise.resolve(null);
 
-      const result = await executeTaskTool(
+      const taskListPromise = executeTaskTool(
         {
           action: 'list',
           ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
         },
         'UI: List mobile home tasks'
       );
+      const [workspaceTaskIds, result] = await Promise.all([
+        workspaceTaskIdsPromise,
+        taskListPromise,
+      ]);
       const fetchedTasks = Array.isArray(result.tasks) ? result.tasks : [];
       const nextTasks =
         resolvedWorkspaceId && workspaceTaskIds

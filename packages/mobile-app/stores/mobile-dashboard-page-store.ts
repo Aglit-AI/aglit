@@ -25,6 +25,7 @@ export type HomePageViewState = {
   sectionMaxWidth: number;
   homeTasks: TaskSummary[];
   taskCardWidth: number | `${number}%`;
+  taskIconRequestHeaders: Record<string, string>;
   agentsSectionTitle: string;
   agentsLoading: boolean;
   agentsError: string | null;

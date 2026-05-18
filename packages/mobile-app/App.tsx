@@ -2262,6 +2262,7 @@ function AppContent(): React.JSX.Element {
     sectionMaxWidth,
     homeTasks,
     taskCardWidth,
+    taskIconRequestHeaders: chatLandingPreviewImageHeaders,
     agentsSectionTitle,
     agentsLoading,
     agentsError,
