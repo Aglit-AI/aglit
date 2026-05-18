@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -118,7 +119,49 @@ const kvPut = (binding, key, value) => {
     console.log(`[dry-run] put ${binding} ${key}`);
     return;
   }
-  runWrangler(['kv', 'key', 'put', '--binding', binding, '--remote', key, value]);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-kv-put-'));
+  const payloadPath = path.join(tmpDir, 'payload.json');
+  try {
+    fs.writeFileSync(payloadPath, value, 'utf8');
+    let lastError = null;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        runWrangler([
+          'kv',
+          'key',
+          'put',
+          '--binding',
+          binding,
+          '--remote',
+          key,
+          '--path',
+          payloadPath,
+        ]);
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        const killed =
+          Boolean(error && typeof error === 'object' && error.signal === 'SIGKILL') ||
+          (error instanceof Error && error.message.includes('SIGKILL'));
+        if (!killed || attempt === maxAttempts) {
+          throw error;
+        }
+        const delayMs = attempt * 700;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+      }
+    }
+    if (lastError) {
+      throw lastError;
+    }
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // Best effort temp cleanup.
+    }
+  }
   kvGetCache.set(`${binding}:${key}`, value);
   for (const cacheKey of kvListCache.keys()) {
     if (cacheKey.startsWith(`${binding}:`)) {
@@ -381,11 +424,21 @@ const normalizeManagedWorkspaceEntry = entry => {
         .map(value => normalizeOptionalString(value))
         .filter(Boolean)
     : [];
-  const remoteAccessAllowedEmailPatterns = Array.isArray(record.remoteAccessAllowedEmailPatterns)
+  const workspaceAllowedEmailPatterns = Array.isArray(record.remoteAccessAllowedEmailPatterns)
     ? record.remoteAccessAllowedEmailPatterns
         .map(value => normalizeOptionalString(value).toLowerCase())
         .filter(Boolean)
     : [];
+  const workspaceAllowedEmailPatternsOverride = Array.isArray(
+    record.remoteAccessAllowedEmailPatternsOverride
+  )
+    ? record.remoteAccessAllowedEmailPatternsOverride
+        .map(value => normalizeOptionalString(value).toLowerCase())
+        .filter(Boolean)
+    : [];
+  const remoteAccessAllowedEmailPatterns = Array.from(
+    new Set([...workspaceAllowedEmailPatterns, ...workspaceAllowedEmailPatternsOverride])
+  );
   return {
     slug,
     ...(workspaceId ? { workspaceId } : {}),

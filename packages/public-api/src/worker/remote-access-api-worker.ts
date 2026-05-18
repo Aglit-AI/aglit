@@ -1905,6 +1905,7 @@ const loadWorkspaceBootstrapResourcesForPublicRequest = async (
       const response = await fetch(targetUrl, {
         method: 'GET',
         headers,
+        signal: AbortSignal.timeout(5000),
       });
       const bodyText = await response.text().catch(() => '');
 
@@ -3735,6 +3736,12 @@ const isLoopbackHostname = (hostname: string): boolean => {
 const isLocalDevRemoteSurfaceRequest = (request: Request, _env: RemoteChatEnv): boolean => {
   const url = new URL(request.url);
   if (isLoopbackHostname(url.hostname)) {
+    return true;
+  }
+
+  const host = request.headers.get('host') || request.headers.get('Host') || '';
+  const hostHostname = host.replace(/:\d+$/, '').trim().toLowerCase();
+  if (hostHostname.length > 0 && isLoopbackHostname(hostHostname)) {
     return true;
   }
 
@@ -5975,19 +5982,32 @@ const fetchCloudflareTurnIceServers = async (
   }
   const ttlSeconds = Number.parseInt(env.AGLIT_CLOUDFLARE_TURN_TTL_SECONDS || '', 10);
   const ttl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 3600;
-  const response = await fetch(
-    `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
-      keyId
-    )}/credentials/generate-ice-servers`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ ttl }),
-    }
-  );
+  const abortController = new AbortController();
+  const timeoutId = setTimeout(() => abortController.abort(), 2500);
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
+        keyId
+      )}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl }),
+        signal: abortController.signal,
+      }
+    );
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Timed out generating Cloudflare TURN credentials', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
   if (!response.ok) {
     const body = await response.text().catch(() => '');
     console.warn('[RemoteChatProxy] Failed to generate Cloudflare TURN credentials', {
@@ -6661,8 +6681,21 @@ const serveRemoteAccessPageEntry = async (
   }
   if (isScopedAccessRoute && workspaceId) {
     try {
+      const workspaceBootstrapUrl = new URL(url.toString());
+      if (isDev && isLocalDevRequest) {
+        const localPublicApiOrigin = getLocalPublicApiOrigin(localPublicApiHostname);
+        const localPublicApiUrl = new URL(localPublicApiOrigin);
+        workspaceBootstrapUrl.protocol = localPublicApiUrl.protocol;
+        workspaceBootstrapUrl.host = localPublicApiUrl.host;
+      }
+      console.info('[RemoteChatProxy] Loading workspace bootstrap resources for page entry', {
+        workspaceId,
+        deviceId,
+        origin: workspaceBootstrapUrl.origin,
+        isLocalDevRequest,
+      });
       const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
-        url,
+        workspaceBootstrapUrl,
         workspaceId,
         {
           companyId: trimOptionalString(publishedWorkspaceAccessPayload?.companyId),

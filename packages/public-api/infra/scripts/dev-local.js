@@ -145,7 +145,7 @@ const LOCAL_OVERRIDES = {
   REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
   MODEL_WORKER_BASE_URL:
     process.env.MODEL_WORKER_BASE_URL ||
-    `http://127.0.0.1:${process.env.REMOTE_ACCESS_SERVER_PORT || process.env.MODEL_PROXY_PORT || '49218'}`,
+    `http://127.0.0.1:${process.env.MODEL_PROXY_PORT || '49280'}`,
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||

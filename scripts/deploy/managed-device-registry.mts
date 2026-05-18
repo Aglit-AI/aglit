@@ -13,6 +13,7 @@ type ManagedRegistryWorkspace = {
   companyId?: string;
   companyName?: string;
   remoteAccessAllowedEmailPatterns?: string[];
+  remoteAccessAllowedEmailPatternsOverride?: string[];
 };
 
 type ManagedRegistryDeviceIdentity = {
