@@ -32,7 +32,7 @@ describe('CustomTool describe ranking', () => {
   });
 
   it('fails closed when custom tools are disabled', async () => {
-    delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
+    process.env.AGLIT_ENABLE_CUSTOM_TOOLS = '0';
     const tool = buildTool([]);
 
     const result = await tool.execute({ action: 'describe', search: 'google' });
