@@ -424,6 +424,13 @@ export function useAuthSession(props: any) {
       return;
     }
     const providerAtStart = oauthProviderRef.current;
+    if (providerAtStart === 'email') {
+      refreshTokenRef.current = null;
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      setHasSession(Boolean(publicSessionIdRef.current));
+      setIsRestoringSession(false);
+      return;
+    }
     const userEmailAtStart = userEmail ?? undefined;
     const hasMatchingAuthContext = (): boolean =>
       refreshTokenRef.current === refreshToken && oauthProviderRef.current === providerAtStart;
@@ -521,6 +528,7 @@ export function useAuthSession(props: any) {
     refreshTokenRef,
     refreshAccessTokenRef,
     scheduleRefresh,
+    setHasSession,
     setIsRestoringSession,
     userEmail,
   ]);

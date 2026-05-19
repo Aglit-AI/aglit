@@ -131,6 +131,8 @@ export function useMobileRemoteSurfaceOverlayState({
       workspaceId: activeRemoteSurface.workspaceId,
       surface: activeRemoteSurface.surface,
       urlPath: activeRemoteSurface.urlPath,
+      sessionId: activeRemoteSurface.sessionId,
+      agentId: activeRemoteSurface.agentId,
     });
     const authHeaders = {
       ...buildCookieBackedRemoteSurfaceHeaders(publicSessionIdRef.current, csrfTokenRef.current),
@@ -151,6 +153,8 @@ export function useMobileRemoteSurfaceOverlayState({
     accessTokenVersion,
     activeRemoteSurface?.deviceId,
     activeRemoteSurface?.reloadNonce,
+    activeRemoteSurface?.agentId,
+    activeRemoteSurface?.sessionId,
     activeRemoteSurface?.surface,
     activeRemoteSurface?.urlPath,
     activeRemoteSurface?.workspaceId,

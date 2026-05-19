@@ -570,7 +570,6 @@ export function useAnywhereAccessVerification(props: any) {
               targetDeviceId,
             });
             suppressAutoTwoFactorDialogRef.current = true;
-            forceNewChallengeRef.current = false;
             if (targetDeviceId === activeRemoteDeviceIdRef.current) {
               setAgentsError(DESKTOP_UNREACHABLE);
               setChatsError(DESKTOP_UNREACHABLE);
@@ -606,7 +605,6 @@ export function useAnywhereAccessVerification(props: any) {
             targetDeviceId,
           });
           suppressAutoTwoFactorDialogRef.current = true;
-          forceNewChallengeRef.current = false;
           if (targetDeviceId === activeRemoteDeviceIdRef.current) {
             setAgentsError(DESKTOP_UNREACHABLE);
             setChatsError(DESKTOP_UNREACHABLE);
@@ -1219,7 +1217,6 @@ export function useAnywhereAccessVerification(props: any) {
               }
             );
             suppressAutoTwoFactorDialogRef.current = true;
-            forceNewChallengeRef.current = false;
             pendingSilentTwoFactorRequestRef.current = false;
             openedAnywhereAccessDialogRef.current = false;
             allowAnyDeviceForTwoFactorRef.current = false;

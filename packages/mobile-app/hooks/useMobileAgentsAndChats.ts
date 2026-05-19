@@ -114,6 +114,61 @@ export function useMobileAgentsAndChats(props: any) {
     ) => remoteRuntimeClient.url(endpoint, {}, { query }),
     [remoteRuntimeClient]
   );
+  const parseOkRemoteJsonResponseWithRepair = useCallback(
+    async <T,>(
+      response: Response,
+      retryRequest: () => Promise<Response>,
+      source: string
+    ): Promise<{ response: Response; data: T }> => {
+      try {
+        return {
+          response,
+          data: (await parseRemoteJsonResponse(response.clone())) as T,
+        };
+      } catch (error) {
+        const reason = getRemoteSessionErrorReason(error);
+        const repairable =
+          (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
+          isEncryptionKeyMismatchError(error);
+        if (!repairable) {
+          throw error;
+        }
+
+        console.warn(`[${source}] Remote response parse failed; attempting session repair`, {
+          reason,
+        });
+        const repaired = await repairRemoteSessionAuth(reason ?? 'remote_session_required');
+        if (!repaired) {
+          throw error;
+        }
+
+        const retryResponse = await retryRequest();
+        if (!retryResponse.ok) {
+          const errorBody = await parseRemoteJsonResponse(retryResponse.clone()).catch(() => null);
+          const retryError = new Error(
+            (errorBody as any)?.message ||
+              (errorBody as any)?.error ||
+              `HTTP ${retryResponse.status}: ${retryResponse.statusText}`
+          ) as Error & { status: number; body: unknown };
+          retryError.status = retryResponse.status;
+          retryError.body = errorBody;
+          throw retryError;
+        }
+
+        return {
+          response: retryResponse,
+          data: (await parseRemoteJsonResponse(retryResponse.clone())) as T,
+        };
+      }
+    },
+    [
+      getRemoteSessionErrorReason,
+      isEncryptionKeyMismatchError,
+      parseRemoteJsonResponse,
+      remoteCredentialResetReasons,
+      repairRemoteSessionAuth,
+    ]
+  );
   const resolveAgentListWorkspaceId = useCallback(() => {
     const reservedDefaultId =
       typeof defaultWorkspaceId === 'string' ? defaultWorkspaceId.trim() : '';
@@ -344,11 +399,17 @@ export function useMobileAgentsAndChats(props: any) {
         throw error;
       }
 
-      const data = (await parseRemoteJsonResponse(response.clone())) as {
+      const parsedAgentsResponse = await parseOkRemoteJsonResponseWithRepair<{
         agents?: any[];
         publishedAgents?: any[];
         availableAgents?: any[];
-      };
+      }>(
+        response,
+        () => fetchAgentsWithDevice(attemptedDeviceId),
+        'loadAgents'
+      );
+      response = parsedAgentsResponse.response;
+      const data = parsedAgentsResponse.data;
 
       console.info('[loadAgents] success', {
         activeDeviceId: activeRemoteDeviceIdRef.current,
@@ -453,6 +514,7 @@ export function useMobileAgentsAndChats(props: any) {
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
     parseRemoteJsonResponse,
+    parseOkRemoteJsonResponseWithRepair,
     parseCompositeAgentId,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
@@ -694,11 +756,17 @@ export function useMobileAgentsAndChats(props: any) {
           throw error;
         }
 
-        const data = (await parseRemoteJsonResponse(response.clone())) as {
+        const parsedChatsResponse = await parseOkRemoteJsonResponseWithRepair<{
           conversations?: any[];
           summaries?: any[];
           totalCount?: number;
-        };
+        }>(
+          response,
+          () => withTimeout(fetchChatsWithDevice(attemptedDeviceId)),
+          'loadChats'
+        );
+        response = parsedChatsResponse.response;
+        const data = parsedChatsResponse.data;
 
         const listRaw: any[] = Array.isArray(data?.conversations)
           ? data.conversations
@@ -930,6 +998,7 @@ export function useMobileAgentsAndChats(props: any) {
       isRemoteSessionSetupRequiredError,
       logAppEvent,
       parseRemoteJsonResponse,
+      parseOkRemoteJsonResponseWithRepair,
       previewDebug,
       prepareRemoteSessionRequest,
       refreshAccessTokenSafely,

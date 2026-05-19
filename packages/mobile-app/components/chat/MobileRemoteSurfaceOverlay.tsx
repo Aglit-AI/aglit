@@ -386,11 +386,17 @@ true;
     Boolean(remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) ||
     remoteSurfaceReady;
   const shouldShowVisibleOverlay = Boolean(activeRemoteSurface);
+  const shouldShowNativeTerminalHeader =
+    shouldShowVisibleOverlay && activeRemoteSurface?.surface === 'terminal';
+  const terminalHeaderTopInset =
+    shouldShowNativeTerminalHeader && Platform.OS === 'ios' ? 50 : 0;
+  const terminalHeaderHeight = shouldShowNativeTerminalHeader
+    ? terminalHeaderTopInset + 46
+    : 0;
   const remoteSurfaceContentStyle = {
     width: chatViewportWidth,
     height: chatViewportHeight,
   };
-  const shouldShowNativeCloseButton = shouldShowVisibleOverlay;
   const shouldShowReconnectOverlay =
     shouldShowVisibleOverlay &&
     showLifecycleReconnectOverlay &&
@@ -438,6 +444,11 @@ true;
                   right: 0,
                   bottom: 0,
                   left: 0,
+                  ...(entry.target.surface === 'terminal'
+                    ? {
+                        top: terminalHeaderHeight,
+                      }
+                    : null),
                   opacity: isActiveEntry && (isEntryReady || usesEmbeddedBackChrome) ? 1 : 0,
                   zIndex: isActiveEntry ? 2 : 1,
                 },
@@ -568,7 +579,10 @@ true;
             pointerEvents="none"
             style={{
               position: 'absolute',
-              top: 0,
+              top:
+                activeRemoteSurface?.surface === 'terminal'
+                  ? terminalHeaderHeight
+                  : 0,
               right: 0,
               bottom: 0,
               left: 0,
@@ -582,7 +596,12 @@ true;
             pointerEvents="none"
             style={{
               position: 'absolute',
-              top: Platform.OS === 'ios' ? 18 : 14,
+              top:
+                activeRemoteSurface?.surface === 'terminal'
+                  ? terminalHeaderHeight + 10
+                  : Platform.OS === 'ios'
+                    ? 18
+                    : 14,
               alignSelf: 'center',
               zIndex: 45,
               paddingHorizontal: 14,
@@ -598,26 +617,35 @@ true;
             </Text>
           </View>
         ) : null}
-        {shouldShowNativeCloseButton ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              activeRemoteSurface?.surface === 'terminal' ? 'Close terminal' : 'Close desktop'
-            }
-            hitSlop={12}
-            onPress={onCloseRemoteSurface}
+        {shouldShowNativeTerminalHeader ? (
+          <View
             style={[
-              styles.remoteOverlayBackButton,
+              styles.remoteOverlayHeader,
               {
                 position: 'absolute',
-                top: Platform.OS === 'ios' ? 54 : 20,
-                left: 18,
-                zIndex: 50,
+                top: 0,
+                right: 0,
+                left: 0,
+                height: terminalHeaderHeight,
+                paddingTop: terminalHeaderTopInset,
+                zIndex: 55,
               },
             ]}
           >
-            <Text style={{ color: '#f8fafc', fontSize: 24, fontWeight: '800' }}>×</Text>
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back from terminal"
+              hitSlop={12}
+              onPress={onCloseRemoteSurface}
+              style={styles.remoteOverlayBackButton}
+            >
+              <Text style={{ color: '#f8fafc', fontSize: 28, fontWeight: '700' }}>‹</Text>
+            </Pressable>
+            <Text numberOfLines={1} style={styles.remoteOverlayTitle}>
+              Terminal
+            </Text>
+            <View style={styles.remoteOverlayHeaderSpacer} />
+          </View>
         ) : null}
       </View>
     </View>

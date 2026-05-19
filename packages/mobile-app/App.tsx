@@ -985,13 +985,6 @@ function AppContent(): React.JSX.Element {
       return true;
     }
     const storedSession = remoteSessionByDevice[activeDeviceId];
-    const hasRemoteSessionIdentifiers = Boolean(
-      (storedSession?.sessionId && storedSession?.sessionToken) ||
-        (remoteSessionIdRef.current && remoteSessionTokenRef.current)
-    );
-    if (activeRemoteDeviceShared) {
-      return hasRemoteSessionIdentifiers;
-    }
     const hasUsableRemoteCredentials = Boolean(
       remoteSessionIdRef.current &&
       remoteSessionTokenRef.current &&
@@ -1005,7 +998,6 @@ function AppContent(): React.JSX.Element {
     );
   }, [
     activeRemoteDeviceId,
-    activeRemoteDeviceShared,
     remoteSessionByDevice,
     remoteSessionCookieResetKey,
   ]);
@@ -2466,10 +2458,28 @@ function AppContent(): React.JSX.Element {
           return;
         }
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+        const currentChatTarget = activeChat ?? mountedChatTarget ?? warmingChatTarget;
+        const currentChatSessionId =
+          typeof currentChatTarget?.sessionId === 'string' &&
+          currentChatTarget.sessionId.trim().length > 0
+            ? currentChatTarget.sessionId.trim()
+            : null;
+        const currentChatAgentId =
+          typeof currentChatTarget?.agentId === 'string' &&
+          currentChatTarget.agentId.trim().length > 0
+            ? currentChatTarget.agentId.trim()
+            : ROOT_AGENT_ID;
+        const currentChatWorkspaceId =
+          typeof currentChatTarget?.workspaceId === 'string' &&
+          currentChatTarget.workspaceId.trim().length > 0
+            ? currentChatTarget.workspaceId.trim()
+            : null;
         const resolvedRemoteWorkspaceId =
           (typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
             ? options.workspaceId.trim()
-            : '') || resolveRemoteOverlayWorkspaceId();
+            : '') ||
+          currentChatWorkspaceId ||
+          resolveRemoteOverlayWorkspaceId();
         if (!resolvedRemoteWorkspaceId) {
           pendingRemoteOverlaySurfaceRef.current = {
             surface,
@@ -2481,15 +2491,13 @@ function AppContent(): React.JSX.Element {
           openWorkspaceComputerPicker('workspaces');
           return;
         }
-        const initialSessionIdForDevice =
-          remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
         const overlayTarget: ActiveRemoteSurfaceTarget = {
-          agentId: ROOT_AGENT_ID,
+          agentId: currentChatAgentId,
           title: surface === 'computer' ? 'Desktop' : 'Terminal',
           surface,
           deviceId,
           workspaceId: resolvedRemoteWorkspaceId,
-          sessionId: initialSessionIdForDevice ?? undefined,
+          sessionId: undefined,
           urlPath:
             (typeof options?.urlPath === 'string' && options.urlPath.trim().length > 0
               ? options.urlPath.trim()
@@ -2504,7 +2512,6 @@ function AppContent(): React.JSX.Element {
         };
         const openSurfaceNow = (sessionId?: string | null) => {
           pendingRemoteOverlaySurfaceRef.current = null;
-          closeChatModal();
           setRemoteSurfaceReady(false);
           setActiveRemoteSurface(
             sessionId && overlayTarget.sessionId !== sessionId
@@ -2553,8 +2560,11 @@ function AppContent(): React.JSX.Element {
         };
         const canReuseActiveSession =
           activeRemoteDeviceIdRef.current === deviceId &&
+          Boolean(remoteSessionIdRef.current) &&
           Boolean(remoteSessionTokenRef.current) &&
-          Boolean(signingKeysRef.current);
+          Boolean(signingKeysRef.current?.privateKeyBase64) &&
+          Boolean(encryptionKeysRef.current?.privateKeyBase64) &&
+          Boolean(encryptionKeysRef.current?.serverPublicKeyBase64);
         if (canReuseActiveSession && remoteSessionIdRef.current && remoteSessionTokenRef.current) {
           persistRemoteSessionMap({
             ...remoteSessionByDeviceRef.current,
@@ -2578,43 +2588,6 @@ function AppContent(): React.JSX.Element {
           openTwoFactorDialogForDevice(deviceId);
           return;
         }
-        if (hasStoredSession || canReuseActiveSession) {
-          const reuseResult = await Promise.race([
-            tryReuseServerSessionForDevice(deviceId),
-            new Promise(resolve => {
-              setTimeout(
-                () =>
-                  resolve({
-                    ok: false,
-                    requiresTwoFactor: false,
-                    reason: 'reuse_timeout',
-                  }),
-                2500
-              );
-            }),
-          ]);
-          if ((reuseResult as any).reason === 'reuse_timeout') {
-            console.warn('[remote-control] Timed out reusing server session; opening surface', {
-              surface,
-              deviceId,
-            });
-          }
-          if (
-            !(reuseResult as any).ok &&
-            ((reuseResult as any).requiresTwoFactor ||
-              (reuseResult as any).reason === 'unauthenticated' ||
-              (reuseResult as any).reason === 'missing_session_fields')
-          ) {
-            queuePendingSurfaceAfterAuth();
-            openTwoFactorDialogForDevice(deviceId);
-            return;
-          }
-          if (!(await waitForUsableCryptoContext())) {
-            queuePendingSurfaceAfterAuth();
-            openTwoFactorDialogForDevice(deviceId);
-            return;
-          }
-        }
         if (!accessTokenRef.current && hasSession) {
           void refreshAccessTokenSafely().catch(error => {
             console.warn('[remote-control] Failed to refresh access token before opening surface', {
@@ -2624,9 +2597,7 @@ function AppContent(): React.JSX.Element {
             });
           });
         }
-        const finalizedSessionId =
-          remoteSessionByDeviceRef.current[deviceId]?.sessionId ?? remoteSessionIdRef.current;
-        openSurfaceNow(finalizedSessionId);
+        openSurfaceNow(currentChatSessionId);
       } catch (error) {
         pendingRemoteOverlaySurfaceRef.current = null;
         console.warn('[remote-control] Failed to open remote overlay surface', {
@@ -2641,17 +2612,18 @@ function AppContent(): React.JSX.Element {
       accessTokenRef,
       activeRemoteDeviceId,
       activeRemoteDeviceIdRef,
+      activeChat,
       availableHomeReferences.length,
       applyRemoteSessionForDevice,
       cancelPendingChatSchedule,
       cancelWarmChatOpen,
-      closeChatModal,
       encryptionKeysRef,
       effectiveRemoteDevices,
       forceNewChallengeRef,
       hadValidSessionRef,
       hasStoredRemoteSessionForDevice,
       isRestoringSession,
+      mountedChatTarget,
       openTwoFactorDialogForDevice,
       persistRemoteSessionMap,
       openWorkspaceComputerPicker,
@@ -2665,8 +2637,8 @@ function AppContent(): React.JSX.Element {
       setChatsError,
       signingKeysRef,
       setShowNavDrawer,
-      tryReuseServerSessionForDevice,
       hasSession,
+      warmingChatTarget,
       resolveRemoteOverlayWorkspaceId,
     ]
   );

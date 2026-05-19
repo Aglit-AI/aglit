@@ -536,7 +536,16 @@ true;
         }
         const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
 
-        if (storedRefreshToken) {
+        const storedProviderUsesOAuthRefresh =
+          storedProvider === 'google' ||
+          storedProvider === 'apple' ||
+          storedProvider === 'facebook' ||
+          storedProvider === 'x';
+        if (storedRefreshToken && storedProvider === 'email') {
+          refreshTokenRef.current = null;
+          await SecureStore.deleteItemAsync(refreshTokenStorageKey);
+        }
+        if (storedRefreshToken && storedProviderUsesOAuthRefresh) {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
           setAuthError(null);
@@ -613,10 +622,10 @@ true;
           const hasRecoverableLocalSessionState = () =>
             Boolean(
               hadValidSessionRef.current ||
-              remoteSessionTokenRef.current ||
-              remoteSessionIdRef.current ||
-              signingKeysRef.current?.privateKeyBase64 ||
-              encryptionKeysRef.current?.privateKeyBase64
+                remoteSessionTokenRef.current ||
+                remoteSessionIdRef.current ||
+                signingKeysRef.current?.privateKeyBase64 ||
+                encryptionKeysRef.current?.privateKeyBase64
             );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
