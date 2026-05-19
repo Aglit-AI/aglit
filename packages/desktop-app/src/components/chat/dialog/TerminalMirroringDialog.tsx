@@ -20,6 +20,7 @@ type TerminalMirroringDialogProps = {
   targetSessionId: string | null;
   ensureSessionId?: () => Promise<string | null>;
   agentId: string | null;
+  workspaceId?: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
   executeTool: <TToolId extends TypedToolId, TArgs extends ToolInput<TToolId>>(
@@ -36,6 +37,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   targetSessionId,
   ensureSessionId,
   agentId,
+  workspaceId,
   allowSessionActions,
   showInfo,
   executeTool,
@@ -77,13 +79,17 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       setResolvedSessionId(sessionId);
     }
 
+    const shouldResolveWorkspaceAgent =
+      typeof workspaceId === 'string' && workspaceId.trim().length > 0;
+
     const result = await executeTool({
       toolName: 'p1_terminal',
       args: {
         action: 'open',
       },
-      agentId: agentId ?? undefined,
+      agentId: shouldResolveWorkspaceAgent ? undefined : (agentId ?? undefined),
       sessionId,
+      workspaceId: shouldResolveWorkspaceAgent ? workspaceId.trim() : undefined,
       x_aglit_ai_tool_reason: 'UI: Open terminal stream',
       userInitiated: true,
     });
@@ -113,7 +119,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     };
     terminalSessionRef.current = descriptor;
     return descriptor;
-  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, t]);
+  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, t, workspaceId]);
 
   const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
     setTerminalStatus(status);
@@ -199,7 +205,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             onMouseDown={event => event.stopPropagation()}
             onPointerDown={event => event.stopPropagation()}
             className="absolute right-3 top-3 z-50 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-slate-950/72 text-slate-200 shadow-lg backdrop-blur transition hover:border-white/25 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
-            aria-label={t('dialogs.closeDialog')}
+            title="Close terminal"
+            aria-label="Close terminal"
           >
             <X className="h-4 w-4" />
           </button>

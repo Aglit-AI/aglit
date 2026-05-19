@@ -6,6 +6,7 @@ import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { X } from 'lucide-react';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { canRenderDesktopFramePreview } from '../live-stream/liveStreamSurfaceEligibility';
@@ -53,6 +54,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(targetSessionId);
   const [startingDesktop, setStartingDesktop] = useState(false);
   const [desktopStartStatus, setDesktopStartStatus] = useState<string | null>(null);
+  const isMobileEmbeddedDialog = isPublicLayout && detectMobileEmbed();
   const desktopPlaceholderStream = useMemo(() => {
     const targetSession = resolvedSessionId ?? targetSessionId ?? null;
     const hasVisualFrame = (stream: LiveStream): boolean =>
@@ -198,20 +200,36 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       onClick={onClose}
       onMouseDown={onClose}
     >
-      <button
-        type="button"
-        onClick={event => {
-          event.stopPropagation();
-          onClose();
-        }}
-        onMouseDown={event => event.stopPropagation()}
-        onPointerDown={event => event.stopPropagation()}
-        className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-        style={{ zIndex: 999 }}
-        aria-label={t('dialogs.closeDialog')}
-      >
-        <X className="h-4 w-4" />
-      </button>
+      {isMobileEmbeddedDialog ? (
+        <button
+          type="button"
+          onClick={event => {
+            event.stopPropagation();
+            onClose();
+          }}
+          onMouseDown={event => event.stopPropagation()}
+          onPointerDown={event => event.stopPropagation()}
+          className="absolute left-[calc(env(safe-area-inset-left)+1rem)] top-[calc(env(safe-area-inset-top)+0.75rem)] z-[999] rounded-full border border-slate-700/70 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+        >
+          Back
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={event => {
+            event.stopPropagation();
+            onClose();
+          }}
+          onMouseDown={event => event.stopPropagation()}
+          onPointerDown={event => event.stopPropagation()}
+          className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+          style={{ zIndex: 999 }}
+          title="Close desktop"
+          aria-label="Close desktop"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
       <div
         className={`relative w-full ${
           useUniversalWindowedSizing

@@ -760,7 +760,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [agentId, desktopDisplayId, onOpenStream, sessionId, workspaceId]
   );
 
-  const keyboardActionControl = (
+  const renderKeyboardActionControl = (panelPlacement: 'header' | 'dock-left') => (
     <WebRtcLiveStreamHeaderControls
       handleFixedKey={handleFixedKey}
       handlePlatformShortcut={handlePlatformShortcut}
@@ -778,6 +778,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       }
       pendingModifier={pendingModifier}
       pendingModifierLabel={pendingModifierLabel}
+      panelPlacement={panelPlacement}
       pointerMode={pointerMode}
       sendPreviewLabel={sendPreviewLabel}
       sensitiveTypeInput={sensitiveTypeInput}
@@ -793,7 +794,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     />
   );
 
-  const headerRightContent = keyboardActionControl;
+  const headerRightContent = renderKeyboardActionControl('header');
+  const floatingRightContent = renderKeyboardActionControl('dock-left');
 
   const containerClasses = isPreview
     ? `stream-window-shell ${
@@ -822,6 +824,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onClose={onClose}
         stream={event}
         rightContent={headerRightContent}
+        floatingRightContent={floatingRightContent}
         onFocus={canFocusWindow ? handleFocusWindow : undefined}
         onBack={onBack}
         hideHeaderTitle={transparentHeader && streamType === 'desktop'}

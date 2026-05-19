@@ -52,6 +52,7 @@ import {
 } from '../../../utils/aglitWorkspace';
 import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
@@ -5636,6 +5637,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const publicStreamPaneCloseLabel = isTerminalVisibleInPublicPane
     ? 'Close terminal'
     : 'Close desktop';
+  const isMobileEmbeddedPublicChat = isPublicLayout && detectMobileEmbed();
   const handleClosePublicStreamPane = useCallback(() => {
     setIsSplitStreamPaneCollapsed(true);
     if (isTerminalVisibleInPublicPane) {
@@ -5645,7 +5647,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     closeLiveStreamWithTracking();
   }, [closeLiveStreamWithTracking, isTerminalVisibleInPublicPane, setTerminalDialogOpen]);
 
-  const closePublicStreamPaneButton = (
+  const handlePublicChatBack = useCallback(() => {
+    if (shouldUseDesktopSplitLayout) {
+      handleClosePublicStreamPane();
+      return;
+    }
+    onBack?.();
+  }, [handleClosePublicStreamPane, onBack, shouldUseDesktopSplitLayout]);
+
+  const closePublicStreamPaneButton = isMobileEmbeddedPublicChat ? null : (
     <button
       type="button"
       onClick={event => {
@@ -5752,7 +5762,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       initialSession={initialSession ?? null}
       variant={windowed ? 'windowed' : headerVariant}
       suppressBorder={suppressHeaderBorder}
-      onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
+      onBack={
+        !windowed && isPublicLayout
+          ? isMobileEmbeddedPublicChat
+            ? handlePublicChatBack
+            : (onBack ?? undefined)
+          : undefined
+      }
       chatTitle={sessionTitle}
       onExpand={!windowed && hasElectronOverlay ? openOverlay : undefined}
       onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}

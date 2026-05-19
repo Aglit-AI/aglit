@@ -20,6 +20,10 @@ import {
   type UseWebRtcLiveStreamViewerOptions,
 } from './useWebRtcLiveStreamViewerHelpers';
 import {
+  isMobileWebRtcClient,
+  shouldTerminateWebRtcSessionOnStop,
+} from './webRtcLiveStreamViewerStopPolicy';
+import {
   getWebRtcErrorMessage,
   formatWebRtcDebugPayload,
   isHardWebRtcPollingFailure,
@@ -40,30 +44,13 @@ import {
 
 const ACTIVE_RECONNECT_INTERVAL_MS = 1_500;
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
-const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 8_000;
+const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 20_000;
 const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
-const MOBILE_WEBRTC_TERMINATING_STOP_REASONS = new Set([
-  'frame-fallback-enabled',
-  'handshake-timeout',
-  'host-error',
-  'peer-connection-failed',
-  'poll-failure',
-  'startup-error',
-  'viewer-disabled',
-  'viewer-inactive',
-  'viewer-target-changed',
-  'viewer-target-cleared',
-  'viewer-unmount',
-]);
-
-const isMobileWebRtcClient = (): boolean =>
-  typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
-
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
 
@@ -76,21 +63,6 @@ const getWebRtcHandshakeTimeoutMs = (): number => {
 
 const getWebRtcSignalingPollMs = (): number =>
   isMobileWebRtcClient() ? MOBILE_WEBRTC_SIGNALING_POLL_MS : WEBRTC_SIGNALING_POLL_MS;
-
-const shouldTerminateWebRtcSessionOnStop = (
-  reason: string,
-  explicitTerminate: boolean | undefined
-): boolean => {
-  if (explicitTerminate === true) {
-    return true;
-  }
-  if (explicitTerminate === false || !isMobileWebRtcClient()) {
-    return false;
-  }
-  return (
-    MOBILE_WEBRTC_TERMINATING_STOP_REASONS.has(reason) || reason.startsWith('soft-retry-')
-  );
-};
 
 const getIceServerUrls = (server: RTCIceServer): string[] => {
   if (typeof server.urls === 'string') {
@@ -456,9 +428,8 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcSessionIdRef.current = null;
       webRtcSinceRef.current = 0;
       viewerStartAttemptKeyRef.current = null;
-      // The browser/web path can rerender or reconnect without the underlying host
-      // actually disappearing. Only delete the server-side signaling session when
-      // explicitly requested; otherwise let TTL/heartbeat cleanup own session lifetime.
+      // Browser viewers can rerender during healthy reconnects, so soft retries keep
+      // their signaling session. Hard stops delete it so the desktop host can stop capture.
       const cleanupAgentId =
         typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
       if (shouldTerminateRemoteSession && sessionId && nextSessionId && cleanupAgentId) {

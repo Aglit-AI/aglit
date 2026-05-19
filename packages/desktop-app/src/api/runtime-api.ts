@@ -967,12 +967,12 @@ const makeRequest = async <T>(
     ) {
       window.dispatchEvent(
         new CustomEvent('remoteSessionAuthRequired', {
-          detail: { source: 'runtime-api', reason: 'no_encryption_key' },
+          detail: { source: 'runtime-api', reason: 'client_key_mismatch' },
         })
       );
       const authError = new Error('Encryption key missing or invalid - please re-authenticate');
       (authError as any).status = 401;
-      (authError as any).body = { reason: 'no_encryption_key' };
+      (authError as any).body = { reason: 'client_key_mismatch' };
       throw authError;
     }
     throw parseError;
@@ -1029,6 +1029,13 @@ const makeRequest = async <T>(
         remoteDecryptRecoveryAttempted: true,
       });
     }
+    if (isRemoteDecryptFailure && remoteDecryptRecoveryAttempted && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('remoteSessionAuthRequired', {
+          detail: { source: 'runtime-api', reason: 'client_key_mismatch' },
+        })
+      );
+    }
 
     // Check if the error message contains an encrypted payload (key mismatch)
     if (
@@ -1041,7 +1048,7 @@ const makeRequest = async <T>(
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'runtime-api', reason: 'no_encryption_key' },
+            detail: { source: 'runtime-api', reason: 'client_key_mismatch' },
           })
         );
       }

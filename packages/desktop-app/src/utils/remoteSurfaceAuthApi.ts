@@ -69,6 +69,8 @@ export const buildRemoteSurfaceAuthHeaders = (
     if (existingRemoteSessionToken && !headers['X-Aglit-Remote-Session']) {
       headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
     }
+  } else if (!headers['X-Aglit-Remote-Session']) {
+    headers['X-Aglit-Remote-Session'] = '';
   }
 
   return headers;

@@ -2489,7 +2489,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (
       existingSessionToken.length > 0 &&
       existingEncryptionKey &&
-      (isRemoteAccessAuthReady() || existingSessionId.length > 0)
+      isRemoteAccessAuthReady()
     ) {
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse', {
         authReady: isRemoteAccessAuthReady(),

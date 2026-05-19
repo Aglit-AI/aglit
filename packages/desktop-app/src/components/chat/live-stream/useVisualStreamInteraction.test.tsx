@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { getContainedMediaContentRect } from './mediaContentRect';
 import { useVisualStreamInteraction } from './useVisualStreamInteraction';
 
 const executeToolMock = jest.fn();
@@ -127,5 +128,45 @@ describe('useVisualStreamInteraction', () => {
       })
     );
     expect(executeToolMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('getContainedMediaContentRect', () => {
+  it('removes horizontal letterboxing for contained mobile video', () => {
+    const rect = getContainedMediaContentRect(
+      {
+        left: 0,
+        top: 0,
+        right: 1200,
+        bottom: 600,
+        width: 1200,
+        height: 600,
+      },
+      { width: 800, height: 600 }
+    );
+
+    expect(rect.left).toBe(200);
+    expect(rect.right).toBe(1000);
+    expect(rect.width).toBe(800);
+    expect(rect.height).toBe(600);
+  });
+
+  it('removes vertical letterboxing for contained mobile video', () => {
+    const rect = getContainedMediaContentRect(
+      {
+        left: 0,
+        top: 0,
+        right: 600,
+        bottom: 1200,
+        width: 600,
+        height: 1200,
+      },
+      { width: 600, height: 300 }
+    );
+
+    expect(rect.left).toBe(0);
+    expect(rect.top).toBe(450);
+    expect(rect.width).toBe(600);
+    expect(rect.height).toBe(300);
   });
 });

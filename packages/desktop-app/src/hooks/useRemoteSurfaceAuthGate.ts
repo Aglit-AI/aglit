@@ -52,8 +52,31 @@ const REMOTE_SESSION_SETUP_REASONS = new Set([
   'no_signing_key',
 ]);
 
+const REMOTE_SURFACE_AUTH_REQUEST_TIMEOUT_MS = 8000;
+
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const withRemoteSurfaceAuthTimeout = async <T,>(
+  promise: Promise<T>,
+  label: string
+): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error(`${label} timed out. Please retry.`));
+        }, REMOTE_SURFACE_AUTH_REQUEST_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+  }
+};
 
 const buildRemoteAuthErrorMessage = (payload: RemoteSurfaceAuthPayload | null): string => {
   const message = readTrimmedString(payload?.message) ?? readTrimmedString(payload?.error);
@@ -91,6 +114,19 @@ const buildRemoteSurfaceSetupKey = (
   clientInstanceId: string | null
 ): string => `${workspaceId ?? ''}:${deviceId ?? ''}:${clientInstanceId ?? ''}`;
 
+const hasReadyMobileRuntimeBootstrap = (): boolean => {
+  if (typeof window === 'undefined' || !detectMobileEmbed()) {
+    return false;
+  }
+  const runtime = getRemoteRuntime();
+  return (
+    runtime.authReady &&
+    Boolean(readTrimmedString(getRemoteSessionId())) &&
+    Boolean(readTrimmedString(getRemoteSessionToken())) &&
+    hasMobileRemoteAuthMaterial()
+  );
+};
+
 export function useRemoteSurfaceAuthGate(
   enabled: boolean,
   routeContext?: {
@@ -102,11 +138,29 @@ export function useRemoteSurfaceAuthGate(
   const [error, setError] = useState<string | null>(null);
   const [requiresEmail, setRequiresEmail] = useState(false);
   const authCheckInFlightRef = useRef<Promise<boolean> | null>(null);
+  const authCheckInFlightForceValidateRef = useRef(false);
 
   const runAuthCheck = useCallback(
-    async (runOptions?: { silent?: boolean }): Promise<boolean> => {
-      if (authCheckInFlightRef.current) {
+    async (runOptions?: {
+      silent?: boolean;
+      forceValidateMobileBootstrap?: boolean;
+    }): Promise<boolean> => {
+      const forceValidateMobileBootstrap = runOptions?.forceValidateMobileBootstrap === true;
+      if (authCheckInFlightRef.current && !forceValidateMobileBootstrap) {
         return authCheckInFlightRef.current;
+      }
+      if (
+        authCheckInFlightRef.current &&
+        forceValidateMobileBootstrap &&
+        authCheckInFlightForceValidateRef.current
+      ) {
+        return authCheckInFlightRef.current;
+      }
+      if (authCheckInFlightRef.current && hasReadyMobileRuntimeBootstrap()) {
+        setStatus('ready');
+        setError(null);
+        setRequiresEmail(false);
+        return true;
       }
 
       const authPromise = (async (): Promise<boolean> => {
@@ -158,7 +212,7 @@ export function useRemoteSurfaceAuthGate(
             Boolean(existingRuntimeSessionId) &&
             Boolean(existingRuntimeSessionToken) &&
             runtimeEncryptionReady;
-          if (mobileEmbed && hasRuntimeBootstrap) {
+          if (mobileEmbed && hasRuntimeBootstrap && !forceValidateMobileBootstrap) {
             setDebugState({
               phase: 'ready-from-mobile-runtime-bootstrap-precheck',
               runtimeAuthReady: runtime.authReady,
@@ -199,23 +253,31 @@ export function useRemoteSurfaceAuthGate(
             readTrimmedString(routeContext?.deviceId) ?? readTrimmedString(remoteScope.deviceId);
           const clientInstanceId = getRemoteSessionClientId();
           const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
-            const result = await checkRemoteSurfaceAuth({
-              workspaceId,
-              deviceId,
-              includeRemoteSessionToken,
-            });
+            const result = await withRemoteSurfaceAuthTimeout(
+              checkRemoteSurfaceAuth({
+                workspaceId,
+                deviceId,
+                includeRemoteSessionToken,
+              }),
+              'Remote auth check'
+            );
             return result;
           };
 
-          let existingToken = getRemoteSessionToken();
+          const includeInitialRemoteSessionToken = !forceValidateMobileBootstrap;
+          let existingToken = includeInitialRemoteSessionToken ? getRemoteSessionToken() : null;
           setDebugState({
             phase: 'check-auth:start',
             workspaceId,
             deviceId,
             hasExistingToken: Boolean(existingToken),
+            includeRemoteSessionToken: includeInitialRemoteSessionToken,
+            forceValidateMobileBootstrap,
             clientInstanceId,
           });
-          let { ok, status, payload } = await runCheckAuthRequest(true);
+          let { ok, status, payload } = await runCheckAuthRequest(
+            includeInitialRemoteSessionToken
+          );
           setDebugState({
             phase: 'check-auth:done',
             ok,
@@ -267,6 +329,7 @@ export function useRemoteSurfaceAuthGate(
 
             if (
               mobileEmbed &&
+              !forceValidateMobileBootstrap &&
               !hasBootstrapMaterial &&
               existingRuntimeSessionId &&
               existingRuntimeSessionToken &&
@@ -294,19 +357,34 @@ export function useRemoteSurfaceAuthGate(
               });
 
               if (mobileEncryptionKeyInfo?.publicKeyBase64) {
-                const authenticateResult = await authenticateRemoteSurface({
+                setDebugState({
+                  phase: 'mobile-authenticate:start',
                   workspaceId,
                   deviceId,
-                  includeRemoteSessionToken: false,
-                  body: {
-                    clientInstanceId,
-                    encryptionPublicKey: mobileEncryptionKeyInfo.publicKeyBase64,
-                    encryptionKeyAlgorithm: 'ECDH-P256',
-                    ...(workspaceId ? { workspaceId } : {}),
-                    ...(deviceId ? { deviceId } : {}),
-                  },
+                  hasEncryptionPublicKey: true,
                 });
+                const authenticateResult = await withRemoteSurfaceAuthTimeout(
+                  authenticateRemoteSurface({
+                    workspaceId,
+                    deviceId,
+                    includeRemoteSessionToken: false,
+                    body: {
+                      clientInstanceId,
+                      encryptionPublicKey: mobileEncryptionKeyInfo.publicKeyBase64,
+                      encryptionKeyAlgorithm: 'ECDH-P256',
+                      ...(workspaceId ? { workspaceId } : {}),
+                      ...(deviceId ? { deviceId } : {}),
+                    },
+                  }),
+                  'Remote mobile auth binding'
+                );
                 const authenticatePayload = authenticateResult.payload;
+                setDebugState({
+                  phase: 'mobile-authenticate:done',
+                  authenticateOk: authenticateResult.ok,
+                  authenticateStatus: authenticateResult.status,
+                  authenticatePayload,
+                });
 
                 if (authenticateResult.ok && authenticatePayload?.authenticated === true) {
                   const authenticatedBootstrap = await applyRemoteSessionBootstrapPayload(
@@ -635,16 +713,41 @@ export function useRemoteSurfaceAuthGate(
       })();
 
       authCheckInFlightRef.current = authPromise;
+      authCheckInFlightForceValidateRef.current = forceValidateMobileBootstrap;
       try {
         return await authPromise;
       } finally {
         if (authCheckInFlightRef.current === authPromise) {
           authCheckInFlightRef.current = null;
+          authCheckInFlightForceValidateRef.current = false;
         }
       }
     },
     [enabled, routeContext?.deviceId, routeContext?.workspaceId]
   );
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined' || !detectMobileEmbed()) {
+      return;
+    }
+
+    const handleMobileRuntimeUpdated = () => {
+      if (hasReadyMobileRuntimeBootstrap()) {
+        setStatus('ready');
+        setError(null);
+        setRequiresEmail(false);
+        return;
+      }
+      void runAuthCheck({ silent: true });
+    };
+
+    window.addEventListener('aglitMobileBridgeReady', handleMobileRuntimeUpdated);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileRuntimeUpdated);
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleMobileRuntimeUpdated);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileRuntimeUpdated);
+    };
+  }, [enabled, runAuthCheck]);
 
   useEffect(() => {
     if (!enabled) {

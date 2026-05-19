@@ -1,5 +1,11 @@
 /* eslint-disable max-lines */
-import type { KeyboardEvent, MouseEvent, PointerEvent, TouchEvent, WheelEvent } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent,
+  PointerEvent,
+  TouchEvent,
+  WheelEvent,
+} from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
@@ -7,6 +13,10 @@ import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
+import {
+  type MediaContentRect,
+  getContainedMediaContentRect,
+} from './mediaContentRect';
 import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
 import {
   type ActiveTouchGestureState,
@@ -312,6 +322,65 @@ export const useWebRtcLiveStreamInteractions = ({
     );
   }, [webRtcVideoRef]);
 
+  const getMediaNaturalSize = useCallback(
+    (media: Element): { width: number; height: number } => {
+      if (media instanceof HTMLVideoElement) {
+        return {
+          width: media.videoWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+          height:
+            media.videoHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+        };
+      }
+      if (media instanceof HTMLImageElement) {
+        return {
+          width:
+            media.naturalWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+          height:
+            media.naturalHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+        };
+      }
+      return {
+        width: frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+        height: frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+      };
+    },
+    [
+      currentFrame?.captureHeight,
+      currentFrame?.captureWidth,
+      frameImageNaturalSize.height,
+      frameImageNaturalSize.width,
+    ]
+  );
+
+  const getMediaContentRect = useCallback(
+    (media: Element): MediaContentRect | null => {
+      const rect = media.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return null;
+      }
+      const rawRect = {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      };
+      const objectFit =
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(media).objectFit
+          : '';
+      if (objectFit === 'fill') {
+        return rawRect;
+      }
+      return getContainedMediaContentRect(
+        rawRect,
+        getMediaNaturalSize(media)
+      );
+    },
+    [getMediaNaturalSize]
+  );
+
   const updateLocalCursorOverlay = useCallback(
     (
       clientX: number,
@@ -324,7 +393,7 @@ export const useWebRtcLiveStreamInteractions = ({
     ) => {
       const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
       const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
-      const mediaRect = media?.getBoundingClientRect();
+      const mediaRect = media ? getMediaContentRect(media) : null;
       if (!containerRect || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
         return;
       }
@@ -340,7 +409,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
       }));
     },
-    [webRtcVideoRef]
+    [getMediaContentRect, webRtcVideoRef]
   );
 
   const hideLocalCursorOverlay = useCallback(() => {
@@ -395,8 +464,8 @@ export const useWebRtcLiveStreamInteractions = ({
         return null;
       }
 
-      const rect = media.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) {
+      const rect = getMediaContentRect(media);
+      if (!rect || rect.width === 0 || rect.height === 0) {
         return null;
       }
 
@@ -406,18 +475,9 @@ export const useWebRtcLiveStreamInteractions = ({
         return null;
       }
 
-      const intrinsicWidth =
-        media instanceof HTMLVideoElement
-          ? media.videoWidth
-          : media instanceof HTMLImageElement
-            ? media.naturalWidth
-            : 0;
-      const intrinsicHeight =
-        media instanceof HTMLVideoElement
-          ? media.videoHeight
-          : media instanceof HTMLImageElement
-            ? media.naturalHeight
-            : 0;
+      const intrinsicSize = getMediaNaturalSize(media);
+      const intrinsicWidth = intrinsicSize.width;
+      const intrinsicHeight = intrinsicSize.height;
       const naturalWidth =
         intrinsicWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || rect.width;
       const naturalHeight =
@@ -560,6 +620,8 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame,
       frameImageNaturalSize.height,
       frameImageNaturalSize.width,
+      getMediaContentRect,
+      getMediaNaturalSize,
       streamType,
       webRtcVideoRef,
     ]
@@ -838,7 +900,10 @@ export const useWebRtcLiveStreamInteractions = ({
       const video = webRtcVideoRef.current;
       const stillInside = video
         ? (() => {
-            const rect = video.getBoundingClientRect();
+            const rect = getMediaContentRect(video);
+            if (!rect) {
+              return false;
+            }
             return (
               event.clientX >= rect.left &&
               event.clientX <= rect.right &&
@@ -866,6 +931,7 @@ export const useWebRtcLiveStreamInteractions = ({
       resolveInteractionPoints,
       updateLocalCursorOverlay,
       updateHoverFocus,
+      getMediaContentRect,
       webRtcVideoRef,
     ]
   );
@@ -1395,9 +1461,12 @@ export const useWebRtcLiveStreamInteractions = ({
     };
   }, [clearPendingTouchTap, flushPendingKeyboardType, updateHoverFocus]);
 
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
+  const processKeyboardEvent = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
       if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      if (event.defaultPrevented) {
         return;
       }
       if (!hoverFocusedRef.current && pointerCaptureRef.current == null) {
@@ -1455,6 +1524,28 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [flushPendingKeyboardType, interaction, isInteractive, platformModifierKeys, queueKeyboardType]
   );
+
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      processKeyboardEvent(event);
+    },
+    [processKeyboardEvent]
+  );
+
+  useEffect(() => {
+    if (!isInteractive) {
+      return;
+    }
+
+    const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
+      processKeyboardEvent(event);
+    };
+
+    document.addEventListener('keydown', handleDocumentKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', handleDocumentKeyDown, true);
+    };
+  }, [isInteractive, processKeyboardEvent]);
 
   const handleTypeSubmit = useCallback(() => {
     const value = typeInput;

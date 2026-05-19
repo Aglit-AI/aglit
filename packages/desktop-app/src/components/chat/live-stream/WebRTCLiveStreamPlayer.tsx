@@ -19,7 +19,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { GripVertical, Loader2, Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
+import { GripHorizontal, Loader2, Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
 
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -36,6 +36,7 @@ type WebRTCLiveStreamPlayerProps = {
   onClose?: () => void;
   stream: LiveStream;
   rightContent?: ReactNode;
+  floatingRightContent?: ReactNode;
   onFocus?: () => void;
   onBack?: () => void;
   hideHeaderTitle?: boolean;
@@ -122,6 +123,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onClose,
   stream,
   rightContent,
+  floatingRightContent,
   onFocus,
   onBack,
   hideHeaderTitle = false,
@@ -212,7 +214,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (event.button !== 0) {
       return;
     }
-    const target = event.target instanceof HTMLElement ? event.target : null;
+    const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('[data-dock-action="true"]')) {
       return;
     }
@@ -625,7 +627,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           onPointerDown={handleDesktopDockPointerDown}
         >
           <div
-            className="flex max-h-[inherit] w-[5.75rem] flex-col items-stretch overflow-hidden rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+            className="flex max-h-[inherit] w-[5.75rem] flex-col items-stretch overflow-visible rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
             style={{
               background: 'rgba(30, 41, 59, 0.9)',
               border: '1px solid rgba(15, 23, 42, 0.5)',
@@ -634,12 +636,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               color: '#ffffff',
             }}
           >
-            <div className="flex min-h-0 flex-col items-stretch">
+            <div className="flex min-h-0 flex-col items-stretch overflow-visible">
               <div
                 className="flex h-4 items-center justify-center text-white/55"
                 aria-label="Drag stream controls"
               >
-                <GripVertical className="h-3.5 w-3.5" strokeWidth={2} />
+                <GripHorizontal className="h-3.5 w-3.5" strokeWidth={2} />
               </div>
               <div className="flex flex-col items-stretch border-b border-slate-400/25 pb-1">
                 <button
@@ -663,12 +665,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   )}
                 </button>
               </div>
-              {desktopDockExpanded && rightContent ? (
+              {desktopDockExpanded && (floatingRightContent ?? rightContent) ? (
                 <div
                   data-dock-action="true"
-                  className="flex min-h-0 w-full flex-col items-stretch overflow-y-auto pt-1 scrollbar-none"
+                  className="relative flex min-h-0 w-full flex-col items-stretch overflow-visible pt-1"
                 >
-                  {rightContent}
+                  {floatingRightContent ?? rightContent}
                 </div>
               ) : null}
             </div>
@@ -682,6 +684,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     handleDesktopDockPointerDown,
     hideWindowChrome,
     onBack,
+    floatingRightContent,
     rightContent,
     showControls,
     t,

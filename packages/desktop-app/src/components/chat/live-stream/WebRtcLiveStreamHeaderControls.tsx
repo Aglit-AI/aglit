@@ -22,6 +22,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
+  panelPlacement?: 'header' | 'dock-left';
   pointerMode: 'touch' | 'trackpad';
   sendPreviewLabel: string;
   sensitiveTypeInput: string;
@@ -51,6 +52,7 @@ export function WebRtcLiveStreamHeaderControls({
   onToggleFramesVisible,
   pendingModifier,
   pendingModifierLabel,
+  panelPlacement = 'header',
   pointerMode,
   sendPreviewLabel,
   sensitiveTypeInput,
@@ -88,6 +90,23 @@ export function WebRtcLiveStreamHeaderControls({
   const typePanelInputClass = `aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-slate-100 outline-none ${
     isTouchLayout ? 'text-base leading-6' : 'text-xs'
   }`;
+  const panelPositionClass =
+    panelPlacement === 'dock-left'
+      ? 'right-[calc(100%+0.5rem)] top-0'
+      : 'right-0 top-11';
+  const dockLeftTouchPanelWidthClass = 'w-[min(20rem,calc(100vw-7.25rem))]';
+  const sensitiveTypePanelWidthClass =
+    panelPlacement === 'dock-left' && isTouchLayout
+      ? dockLeftTouchPanelWidthClass
+      : isTouchLayout
+        ? 'w-[min(24rem,calc(100vw-1.5rem))]'
+        : 'w-[20rem]';
+  const typePanelWidthClass =
+    panelPlacement === 'dock-left' && isTouchLayout
+      ? dockLeftTouchPanelWidthClass
+      : isTouchLayout
+        ? 'w-[min(28rem,calc(100vw-1.5rem))]'
+        : 'w-[24rem]';
 
   useEffect(() => {
     if (!isInteractive) {
@@ -259,8 +278,8 @@ export function WebRtcLiveStreamHeaderControls({
       </div>
       {showSensitiveTypePanel ? (
         <div
-          className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${
-            isTouchLayout ? 'w-[min(24rem,calc(100vw-1.5rem))]' : 'w-[20rem]'
+          className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
+            sensitiveTypePanelWidthClass
           }`}
         >
           <div className="mb-2 text-[11px] text-slate-300">Type sensitive text</div>
@@ -309,8 +328,8 @@ export function WebRtcLiveStreamHeaderControls({
       ) : null}
       {showTypePanel ? (
         <div
-          className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${
-            isTouchLayout ? 'w-[min(28rem,calc(100vw-1.5rem))]' : 'w-[24rem]'
+          className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
+            typePanelWidthClass
           }`}
         >
           <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">

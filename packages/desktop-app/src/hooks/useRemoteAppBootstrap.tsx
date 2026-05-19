@@ -909,7 +909,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     view: routeView,
   });
   const workspaceReferenceId =
-    isCanonicalDeviceSurface && detectMobileEmbed()
+    isCanonicalDeviceSurface && detectMobileEmbed() && !routeWorkspaceId
       ? null
       : (routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
   const explicitRouteAgentId = normalizeExplicitNonRootAgentId(routeAgentId);
@@ -1422,6 +1422,30 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowTwoFactorPage(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
+      setIsInitializing(false);
+      return;
+    }
+
+    if (
+      isMobileEmbed &&
+      mobileBridgeReady &&
+      mobileAuthBootstrapReady &&
+      hasMobileRemoteAuthMaterial() &&
+      getRemoteSessionId() &&
+      getRemoteSessionToken()
+    ) {
+      lastAuthenticatedScopeRef.current = {
+        workspaceId: workspaceReferenceId ?? null,
+        deviceId: effectiveDeviceId ?? null,
+      };
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
+      setError(null);
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
+      setIsAuthenticated(true);
+      setRemoteRuntimeAuthReady(true);
       setIsInitializing(false);
       return;
     }
