@@ -620,9 +620,75 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       return
     }
 
-    & cmd.exe /d /c "rmdir /s /q `"$Path`"" | Out-Null
+    for ($attempt = 1; $attempt -le 6; $attempt++) {
+      try {
+        & attrib.exe -R -S -H "$Path\*" /S /D 2>$null | Out-Null
+      } catch {}
+      try {
+        & cmd.exe /d /c "rmdir /s /q `"$Path`"" | Out-Null
+      } catch {}
+      if (-not (Test-Path -LiteralPath $Path)) {
+        return
+      }
+      try {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+      } catch {
+        if ($attempt -ge 6) {
+          $sampleChildren = @(
+            Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+              Select-Object -First 8 |
+              ForEach-Object { $_.FullName }
+          )
+          throw "Unable to remove managed directory '$Path' after $attempt attempts: $($_.Exception.Message). Remaining children: $($sampleChildren -join '; ')"
+        }
+      }
+      if (-not (Test-Path -LiteralPath $Path)) {
+        return
+      }
+      [System.GC]::Collect()
+      [System.GC]::WaitForPendingFinalizers()
+      Start-Sleep -Milliseconds ([Math]::Min(1500, 250 * $attempt))
+    }
+
     if (Test-Path -LiteralPath $Path) {
-      Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+      $sampleChildren = @(
+        Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+          Select-Object -First 8 |
+          ForEach-Object { $_.FullName }
+      )
+      throw "Unable to remove managed directory '$Path'. Remaining children: $($sampleChildren -join '; ')"
+    }
+  }
+
+  function Move-ManagedDirectoryReplacingTarget {
+    param(
+      [string]$Source,
+      [string]$Destination,
+      [string]$Description = 'managed directory'
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Source) -or -not (Test-Path -LiteralPath $Source)) {
+      throw "Unable to replace $Description because the incoming source is missing: $Source"
+    }
+
+    $destinationParent = Split-Path -Parent $Destination
+    if (-not (Test-Path -LiteralPath $destinationParent)) {
+      New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
+    }
+
+    Remove-DirectoryRobust -Path $Destination
+    if (Test-Path -LiteralPath $Destination) {
+      throw "Unable to replace $Description because the destination still exists after removal: $Destination"
+    }
+
+    try {
+      Move-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+    } catch {
+      throw "Unable to replace $Description at '$Destination' from '$Source': $($_.Exception.Message)"
+    }
+
+    if (-not (Test-Path -LiteralPath $Destination)) {
+      throw "Unable to replace $Description because the destination was not created: $Destination"
     }
   }
 
@@ -897,11 +963,10 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     }
 
     $targetWorkspaces = Join-Path $appResourcesDir 'workspaces'
-    Remove-DirectoryRobust -Path $targetWorkspaces
-    if (-not (Test-Path -LiteralPath $appResourcesDir)) {
-      New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
-    }
-    Move-Item -LiteralPath $incomingWorkspaces -Destination $targetWorkspaces -Force
+    Move-ManagedDirectoryReplacingTarget `
+      -Source $incomingWorkspaces `
+      -Destination $targetWorkspaces `
+      -Description 'workspace resources'
   }
 
   function Grant-RuntimeAppAccess {
@@ -1478,7 +1543,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $scheduledTaskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
   $scheduledTaskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $runtimeUserName
   $scheduledTaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
-  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger $scheduledTaskTrigger -Settings $scheduledTaskSettings -User $runtimeUserName -Force | Out-Null
+  $scheduledTaskPrincipal = New-ScheduledTaskPrincipal -UserId $runtimeUserName -LogonType Interactive -RunLevel Highest
+  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger $scheduledTaskTrigger -Settings $scheduledTaskSettings -Principal $scheduledTaskPrincipal -Force | Out-Null
   $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'
   if (Test-Path -LiteralPath $bridgePath) {
     Remove-Item -LiteralPath $bridgePath -Force
@@ -1498,6 +1564,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     Where-Object { $_.Path -eq $exePath } |
     Sort-Object StartTime -Descending |
     Select-Object -First 1
+  $explorerSessionIds = @(
+    Get-Process -Name explorer -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty SessionId
+  )
+  $launchSessionId = if ($launchProcess) { [int]$launchProcess.SessionId } else { $null }
 
   $health = $null
   $healthDeadline = (Get-Date).AddSeconds([Math]::Max(300, $launchWaitSeconds + 120))
@@ -1510,6 +1581,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       Start-Sleep -Seconds 2
     }
   } while ((Get-Date) -lt $healthDeadline)
+
+  if ($launchProcess -and $null -ne $launchSessionId -and -not ($explorerSessionIds -contains $launchSessionId)) {
+    throw "Aglit AI launched outside an interactive Explorer desktop session. pid=$($launchProcess.Id) sessionId=$launchSessionId explorerSessionIds=$($explorerSessionIds -join ',')"
+  }
 
   $managedRemoteAccessUpdate = $null
   $remoteUserAccessStatus = $null
@@ -1625,7 +1700,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     launch = [ordered]@{
       method = 'scheduled-task'
       pid = $(if ($launchProcess) { $launchProcess.Id } else { $null })
-      sessionId = $(if ($launchProcess) { $launchProcess.SessionId } else { $null })
+      sessionId = $launchSessionId
+      explorerSessionIds = $explorerSessionIds
       hasExited = $false
       exitCode = $null
     }

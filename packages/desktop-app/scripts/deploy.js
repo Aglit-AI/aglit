@@ -74,15 +74,46 @@ const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@aglit-ai', 'sdk', 'package.json'),
   path.join('@aglit-ai', 'types', 'package.json'),
   path.join('@openai', 'codex', 'package.json'),
+  path.join('@openai', 'codex-win32-x64', 'package.json'),
+  path.join(
+    '@openai',
+    'codex-win32-x64',
+    'vendor',
+    'x86_64-pc-windows-msvc',
+    'codex',
+    'codex.exe'
+  ),
   path.join('debug', 'package.json'),
 ];
+const MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE = '@openai/codex-win32-x64';
 const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
   ...new Set([
     '@openai/codex',
+    MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE,
     '@aglit-ai/types',
     '@aglit-ai/sdk',
     'debug',
   ]),
+];
+const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
+const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;
+const MANAGED_LINUX_UNPACKED_ROOT_ENTRY_PACKAGES = [
+  '@openai/codex',
+  MANAGED_LINUX_CODEX_NATIVE_PACKAGE,
+];
+const MANAGED_LINUX_REQUIRED_UNPACKED_ROOT_FILES = [
+  path.join('@openai', 'codex', 'package.json'),
+  path.join('@openai', `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'package.json'),
+  path.join(
+    '@openai',
+    `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`,
+    'vendor',
+    MANAGED_LINUX_TARGET_ARCH === 'arm64'
+      ? 'aarch64-unknown-linux-musl'
+      : 'x86_64-unknown-linux-musl',
+    'codex',
+    'codex'
+  ),
 ];
 
 const resolveReleaseRepo = () => {
@@ -279,9 +310,15 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/types/',
   ],
   'build-electron': [
+    'packages/desktop-app/api/',
     'packages/desktop-app/electron/',
     'packages/desktop-app/tsconfig.electron.json',
+    'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/build-electron-main.js',
+    'packages/default-workspace/',
+    'packages/enterprise-workspace/',
+    'packages/public-api-client/',
+    'packages/crypto/',
     'packages/types/',
   ],
   'prepare-runtime': [
@@ -383,7 +420,7 @@ const MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH = path.join(
   DEPLOY_STATE_DIR,
   'managed-fast',
   'linux',
-  'runtime-delta.tar'
+  'runtime-delta.tar.gz'
 );
 const MANAGED_FAST_LINUX_DELTA_STAGE_DIR = path.join(
   DEPLOY_STATE_DIR,
@@ -3622,6 +3659,7 @@ function createTarArchive({ sourceDir, archivePath, gzip = false }) {
   fs.rmSync(archivePath, { force: true });
   const tarExecutable = resolveTarExecutable();
   const tarArgs = [
+    '--no-xattrs',
     '--exclude',
     '.DS_Store',
     '--exclude',
@@ -4073,6 +4111,132 @@ function resolveInstalledPackageDirFromPaths(packageName, fromDirs) {
   return null;
 }
 
+function resolveOptionalDependencySpecFromInstalledPackages(packageName, fromDirs) {
+  const visitedPackageJsonPaths = new Set();
+  const stack = [];
+
+  for (const fromDir of fromDirs) {
+    const nodeModulesRoot = path.join(fromDir, 'node_modules');
+    if (fs.existsSync(nodeModulesRoot)) {
+      stack.push(nodeModulesRoot);
+    }
+  }
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const entryPath = path.join(current, entry.name);
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      if (entry.name.startsWith('.')) {
+        continue;
+      }
+      if (entry.name.startsWith('@')) {
+        stack.push(entryPath);
+        continue;
+      }
+
+      const packageJsonPath = path.join(entryPath, 'package.json');
+      if (visitedPackageJsonPaths.has(packageJsonPath) || !fs.existsSync(packageJsonPath)) {
+        continue;
+      }
+      visitedPackageJsonPaths.add(packageJsonPath);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+        const optionalDeps =
+          parsed.optionalDependencies && typeof parsed.optionalDependencies === 'object'
+            ? parsed.optionalDependencies
+            : null;
+        const spec = optionalDeps?.[packageName];
+        if (typeof spec === 'string' && spec.trim()) {
+          return spec.trim();
+        }
+      } catch {
+        // Try the next installed package.
+      }
+    }
+  }
+
+  return null;
+}
+
+function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
+  const npmTarget = spec.startsWith('npm:') ? spec.slice('npm:'.length) : spec;
+  if (!npmTarget) {
+    throw new Error(`Cannot materialize ${packageName}: empty npm spec`);
+  }
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-package-'));
+  tempRoots.push(tempRoot);
+  const packResult = spawnSync('npm', ['pack', npmTarget, '--pack-destination', tempRoot], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (packResult.status !== 0) {
+    throw new Error(
+      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.stderr || packResult.stdout}`
+    );
+  }
+
+  const tarballName = packResult.stdout
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .pop();
+  if (!tarballName) {
+    throw new Error(`npm pack did not report a tarball for ${packageName} (${npmTarget})`);
+  }
+
+  const tarballPath = path.isAbsolute(tarballName)
+    ? tarballName
+    : path.join(tempRoot, tarballName);
+  if (!fs.existsSync(tarballPath)) {
+    throw new Error(`Downloaded runtime package tarball not found: ${tarballPath}`);
+  }
+
+  const extractDir = path.join(tempRoot, 'package');
+  fs.mkdirSync(extractDir, { recursive: true });
+  const tarResult = spawnSync(
+    resolveTarExecutable(),
+    ['-xzf', tarballPath, '-C', extractDir, '--strip-components', '1'],
+    {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  );
+  if (tarResult.status !== 0) {
+    throw new Error(
+      `Failed to extract runtime package ${packageName} (${npmTarget}):\n${tarResult.stderr || tarResult.stdout}`
+    );
+  }
+  return extractDir;
+}
+
+function resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots }) {
+  const installed = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
+  if (installed) {
+    return installed;
+  }
+
+  const optionalSpec = resolveOptionalDependencySpecFromInstalledPackages(packageName, searchRoots);
+  if (!optionalSpec) {
+    return null;
+  }
+
+  log(`Downloading target runtime optional package ${packageName} (${optionalSpec})...`);
+  return materializeNpmPackageFromSpec({ packageName, spec: optionalSpec, tempRoots });
+}
+
 function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot }) {
   const targetDir = path.join(nodeModulesRoot, ...packageName.split('/'));
   fs.rmSync(targetDir, { recursive: true, force: true });
@@ -4186,6 +4350,7 @@ function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
 function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
   const closure = collectProviderRuntimeDependencyClosure({
     nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
     entryPackages: MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES,
@@ -4198,35 +4363,45 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   const installedPackages = new Map();
   const missingRequired = [];
 
-  for (const packageName of packagesToCopy) {
-    const sourceDir = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
-    if (!sourceDir) {
-      continue;
+  try {
+    for (const packageName of packagesToCopy) {
+      const sourceDir = resolveRuntimePackageSourceDir({
+        packageName,
+        searchRoots,
+        tempRoots,
+      });
+      if (!sourceDir) {
+        continue;
+      }
+      installedPackages.set(packageName, sourceDir);
     }
-    installedPackages.set(packageName, sourceDir);
-  }
 
-  for (const packageName of MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES) {
-    if (!installedPackages.has(packageName)) {
-      missingRequired.push(packageName);
+    for (const packageName of MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES) {
+      if (!installedPackages.has(packageName)) {
+        missingRequired.push(packageName);
+      }
     }
-  }
 
-  if (missingRequired.length > 0) {
-    throw new Error(
-      `Managed Windows unpacked root dependency copy missing required package(s): ${missingRequired.join(', ')}`
-    );
-  }
+    if (missingRequired.length > 0) {
+      throw new Error(
+        `Managed Windows unpacked root dependency copy missing required package(s): ${missingRequired.join(', ')}`
+      );
+    }
 
-  fs.rmSync(nodeModulesRoot, { recursive: true, force: true });
-  for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
-    a[0].localeCompare(b[0])
-  )) {
-    copyPackageToNodeModules({
-      packageName,
-      sourceDir,
-      nodeModulesRoot,
-    });
+    fs.rmSync(nodeModulesRoot, { recursive: true, force: true });
+    for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    )) {
+      copyPackageToNodeModules({
+        packageName,
+        sourceDir,
+        nodeModulesRoot,
+      });
+    }
+  } finally {
+    for (const tempRoot of tempRoots) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   }
   log(
     `Copied ${installedPackages.size} managed Windows unpacked root package(s) into app.asar.unpacked/node_modules.`
@@ -4241,6 +4416,64 @@ function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   if (missing.length > 0) {
     throw new Error(
       `Managed Windows unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
+    );
+  }
+}
+
+function copyManagedLinuxUnpackedRootNodeModules(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
+  const installedPackages = new Map();
+  const missingRequired = [];
+
+  try {
+    for (const packageName of MANAGED_LINUX_UNPACKED_ROOT_ENTRY_PACKAGES) {
+      const sourceDir = resolveRuntimePackageSourceDir({
+        packageName,
+        searchRoots,
+        tempRoots,
+      });
+      if (!sourceDir) {
+        missingRequired.push(packageName);
+        continue;
+      }
+      installedPackages.set(packageName, sourceDir);
+    }
+
+    if (missingRequired.length > 0) {
+      throw new Error(
+        `Managed Linux unpacked root dependency copy missing required package(s): ${missingRequired.join(', ')}`
+      );
+    }
+
+    for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    )) {
+      copyPackageToNodeModules({
+        packageName,
+        sourceDir,
+        nodeModulesRoot,
+      });
+    }
+    log(
+      `Copied ${installedPackages.size} managed Linux unpacked root package(s) into app.asar.unpacked/node_modules.`
+    );
+  } finally {
+    for (const tempRoot of tempRoots) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+}
+
+function validateManagedLinuxUnpackedRootNodeModules(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const missing = MANAGED_LINUX_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
+    return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
+  });
+  if (missing.length > 0) {
+    throw new Error(
+      `Managed Linux unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
     );
   }
 }
@@ -4468,9 +4701,15 @@ function prepareManagedLinuxFastPayload() {
   if (fs.existsSync(buildSources.desktopUiDist)) {
     fs.cpSync(buildSources.desktopUiDist, path.join(unpackedDir, 'dist'), { recursive: true });
   }
+  copyManagedLinuxUnpackedRootNodeModules(unpackedDir);
+  validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
   syncManagedActionToolsResources(resourcesDir);
-  createTarArchive({ sourceDir: stageDir, archivePath: MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH });
+  createTarArchive({
+    sourceDir: stageDir,
+    archivePath: MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH,
+    gzip: true,
+  });
   success(
     `Prepared managed Linux fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (unpacked-runtime-only)`
   );

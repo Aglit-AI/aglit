@@ -221,6 +221,22 @@ if [[ -z "${app_dir}" || ! -d "${app_dir}/resources" ]]; then
   exit 1
 fi
 
+app_parent="$(dirname "${app_dir}")"
+app_base="$(basename "${app_dir}")"
+next_dir="${app_parent}/${app_base}.next"
+previous_dir="${app_parent}/${app_base}.previous"
+
+mv "${REMOTE_DELTA_PATH}.incoming" "${REMOTE_DELTA_PATH}"
+rm -rf "${next_dir}"
+mkdir -p "${next_dir}"
+echo "Staging Linux fast delta in ${next_dir} while current app keeps running..."
+if ! cp -a --reflink=auto "${app_dir}/." "${next_dir}/" 2>/dev/null; then
+  cp -a "${app_dir}/." "${next_dir}/"
+fi
+tar -xf "${REMOTE_DELTA_PATH}" -C "${next_dir}"
+chmod +x "${next_dir}/@aglit-aidesktop-app" 2>/dev/null || true
+
+echo "Swapping staged Linux AppDir into place..."
 python3 - <<'PY'
 import os
 import re
@@ -268,9 +284,10 @@ for pid in pids:
         pass
 PY
 
-mv "${REMOTE_DELTA_PATH}.incoming" "${REMOTE_DELTA_PATH}"
-tar -xf "${REMOTE_DELTA_PATH}" -C "${app_dir}"
-chmod +x "${app_dir}/@aglit-aidesktop-app" 2>/dev/null || true
+rm -rf "${previous_dir}"
+mv "${app_dir}" "${previous_dir}"
+mv "${next_dir}" "${app_dir}"
+rm -rf "${previous_dir}"
 EOF
   REMOTE_APPDIR="${REMOTE_APP_PATH%/*}/squashfs-root"
   REMOTE_APP_PATH="${REMOTE_APPDIR}/@aglit-aidesktop-app"
@@ -322,11 +339,15 @@ USERS_PATH="${CONFIG_DIR}/users.json"
 APP_ENV_PATH="${REMOTE_APP_ENV_FILE:-}"
 STDOUT_LOG="${LOG_DIR}/aglit-linux-managed.out.log"
 STDERR_LOG="${LOG_DIR}/aglit-linux-managed.err.log"
+RUNTIME_NODE_PATH=""
 
 mkdir -p "$(dirname "${APP}")" "${LOG_DIR}" "${CONFIG_DIR}"
 chmod +x "${APP}"
 if [[ -z "${APPDIR_VALUE}" && "${APP}" == */squashfs-root/* ]]; then
   APPDIR_VALUE="${APP%%/squashfs-root/*}/squashfs-root"
+fi
+if [[ -n "${APPDIR_VALUE}" ]]; then
+  RUNTIME_NODE_PATH="${APPDIR_VALUE}/resources/app.asar.unpacked/dist-electron/runtime/node"
 fi
 
 if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ]]; then
@@ -351,6 +372,38 @@ if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ]]; then
     xdg-utils \
     curl
 fi
+
+repair_linux_node_runtime() {
+  if [[ -z "${RUNTIME_NODE_PATH}" ]]; then
+    return 0
+  fi
+  if [[ -x "${RUNTIME_NODE_PATH}" ]] && "${RUNTIME_NODE_PATH}" --version >/dev/null 2>&1; then
+    return 0
+  fi
+
+  local system_node=""
+  for candidate in node /usr/local/bin/node /usr/bin/node; do
+    if command -v "${candidate}" >/dev/null 2>&1; then
+      system_node="$(command -v "${candidate}")"
+      break
+    elif [[ -x "${candidate}" ]]; then
+      system_node="${candidate}"
+      break
+    fi
+  done
+  if [[ -z "${system_node}" ]]; then
+    echo "Bundled Linux Node runtime is missing or invalid, and no system node is available." >&2
+    return 1
+  fi
+
+  echo "Repairing Linux bundled Node runtime from ${system_node}..."
+  mkdir -p "$(dirname "${RUNTIME_NODE_PATH}")"
+  rm -f "${RUNTIME_NODE_PATH}"
+  cp "${system_node}" "${RUNTIME_NODE_PATH}"
+  chmod 755 "${RUNTIME_NODE_PATH}"
+}
+
+repair_linux_node_runtime
 
 if [[ -n "${MANAGED_DEVICE_ID}" ]]; then
   python3 - "${SETTINGS_PATH}" "${USERS_PATH}" "${MANAGED_DEVICE_ID}" "${MANAGED_DEVICE_NAME}" <<'PY'

@@ -76,14 +76,14 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
   }
 
   $launchMethod = $null
-  if (Test-Path -LiteralPath $runnerPath) {
-    $launchMethod = 'startup-runner'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runnerPath
-  } elseif (Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue) {
+  if (Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue) {
     $launchMethod = 'scheduled-task'
     Start-ScheduledTask -TaskName 'Aglit AI Prod Startup'
+  } elseif (Test-Path -LiteralPath $runnerPath) {
+    $launchMethod = 'startup-runner-direct-fallback'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runnerPath
   } elseif (Test-Path -LiteralPath $cmdPath) {
-    $launchMethod = 'startup-cmd'
+    $launchMethod = 'startup-cmd-direct-fallback'
     & cmd.exe /d /c $cmdPath
   } else {
     throw "No managed Windows startup launcher found under $startupDir"
@@ -106,6 +106,10 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
     taskInfo = $taskInfo
     appProcesses = @(Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
       Select-Object Id, StartTime, SessionId, Path)
+    explorerSessionIds = @(
+      Get-Process -Name explorer -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty SessionId
+    )
     cloudflaredProcesses = @(Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue |
       Select-Object Id, StartTime, SessionId, Path)
     ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |

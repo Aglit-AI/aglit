@@ -331,14 +331,14 @@ chmod 600 $host_guest_key_path_q
 if [[ -n "$DELTA_ARCHIVE" ]]; then
   echo "Uploading Linux fast delta to ${SSH_HOST}:${host_delta_path}"
   run_host_shell "mkdir -p $host_delta_dir_q"
-  scp "$DELTA_ARCHIVE" "${SSH_HOST}:${host_delta_path}"
+  scp -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$DELTA_ARCHIVE" "${SSH_HOST}:${host_delta_path}"
 elif [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Linux AppImage upload; reusing $host_app_path"
   run_host_shell "test -f $host_app_path_q"
 else
   echo "Uploading Linux AppImage to ${SSH_HOST}:${host_app_path}"
   run_host_shell "mkdir -p $host_app_dir_q"
-  scp "$SOURCE_APP" "${SSH_HOST}:${host_app_path}"
+  scp -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$SOURCE_APP" "${SSH_HOST}:${host_app_path}"
 fi
 
 if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
