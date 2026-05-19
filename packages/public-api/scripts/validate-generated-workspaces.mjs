@@ -19,13 +19,13 @@ if (!aglitWorkspace) {
   fail('Missing generated vanity workspace entry for aglit.');
 }
 
-if (aglitWorkspace.primaryAssistantName !== 'Lucas') {
-  fail(`Aglit workspace primaryAssistantName must be Lucas, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`);
+if (aglitWorkspace.primaryAssistantName !== 'Agle') {
+  fail(`Aglit workspace primaryAssistantName must be Agle, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`);
 }
 
-if (aglitWorkspace.primaryAssistantAgentId !== 'aglit-lucas-agent') {
+if (aglitWorkspace.primaryAssistantAgentId !== 'aglit-agle-agent') {
   fail(
-    `Aglit workspace primaryAssistantAgentId must be aglit-lucas-agent, got ${JSON.stringify(aglitWorkspace.primaryAssistantAgentId)}.`
+    `Aglit workspace primaryAssistantAgentId must be aglit-agle-agent, got ${JSON.stringify(aglitWorkspace.primaryAssistantAgentId)}.`
   );
 }
 
@@ -42,6 +42,10 @@ if (taskEntries.length === 0) {
 const agentEntries = Array.isArray(bootstrapResources.agents) ? bootstrapResources.agents : [];
 if (!agentEntries.some(entry => entry && entry.name === 'Lucas')) {
   fail('Aglit workspace bootstrap agents must include Lucas.');
+}
+
+if (!agentEntries.some(entry => entry && entry.name === 'Agle')) {
+  fail('Aglit workspace bootstrap agents must include Agle.');
 }
 
 if (!anthropicWorkspace) {

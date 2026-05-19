@@ -6410,7 +6410,7 @@ const createProxiedRequest = async (
     ? null
     : user?.accessToken?.trim() || null;
   const scopedModelProxyToken =
-    suppressUserAuthHeaders && (workerIdentityEmail || workerIdentityDeviceId)
+    workerIdentityEmail || workerIdentityDeviceId
       ? await createModelProxyAuthToken({
           secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
           email: workerIdentityEmail,
