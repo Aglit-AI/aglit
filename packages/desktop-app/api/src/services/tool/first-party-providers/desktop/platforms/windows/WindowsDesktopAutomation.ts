@@ -1169,11 +1169,78 @@ $Result | ConvertTo-Json -Compress
 
   async getDisplays(): Promise<DisplayInfo[]> {
     try {
+      const screenDisplays = await this.runPowerShellJsonWithoutUser32<
+        Array<{
+          id?: string;
+          resolution?: string;
+          primary?: boolean;
+          bounds?: {
+            x?: number;
+            y?: number;
+            width?: number;
+            height?: number;
+          };
+        }>
+      >(String.raw`
+Add-Type -AssemblyName System.Windows.Forms
+$screens = @([System.Windows.Forms.Screen]::AllScreens | Sort-Object @{Expression = { -not $_.Primary }}, DeviceName)
+$result = New-Object System.Collections.Generic.List[object]
+for ($index = 0; $index -lt $screens.Count; $index++) {
+  $screen = $screens[$index]
+  $bounds = $screen.Bounds
+  $ordinal = $index + 1
+  $result.Add([pscustomobject]@{
+    id = [string]$ordinal
+    resolution = ("{0}x{1}" -f [int]$bounds.Width, [int]$bounds.Height)
+    primary = [bool]$screen.Primary
+    bounds = [pscustomobject]@{
+      x = [int]$bounds.X
+      y = [int]$bounds.Y
+      width = [int]$bounds.Width
+      height = [int]$bounds.Height
+    }
+  }) | Out-Null
+}
+ConvertTo-Json -InputObject @($result.ToArray()) -Depth 5 -Compress
+`);
+      const normalizedDisplays = Array.isArray(screenDisplays)
+        ? screenDisplays
+            .map((display, index): DisplayInfo | null => {
+              const bounds = display?.bounds;
+              const width = Number(bounds?.width);
+              const height = Number(bounds?.height);
+              if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+                return null;
+              }
+              const x = Number(bounds?.x);
+              const y = Number(bounds?.y);
+              return {
+                id:
+                  typeof display.id === 'string' && display.id.trim().length > 0
+                    ? display.id.trim()
+                    : String(index + 1),
+                resolution:
+                  typeof display.resolution === 'string' && display.resolution.trim().length > 0
+                    ? display.resolution.trim()
+                    : `${Math.round(width)}x${Math.round(height)}`,
+                primary: Boolean(display.primary),
+                bounds: {
+                  x: Number.isFinite(x) ? Math.round(x) : 0,
+                  y: Number.isFinite(y) ? Math.round(y) : 0,
+                  width: Math.round(width),
+                  height: Math.round(height),
+                },
+              };
+            })
+            .filter((display): display is DisplayInfo => display !== null)
+        : [];
+      if (normalizedDisplays.length > 0) {
+        return normalizedDisplays;
+      }
+
       const robot = await this.getRobot();
       const screenSize = robot.getScreenSize();
 
-      // RobotJS only returns primary screen size
-      // For multi-monitor support, we'd need Win32 API
       return [
         {
           id: '1',
@@ -1199,6 +1266,78 @@ $Result | ConvertTo-Json -Compress
         },
       ];
     }
+  }
+
+  async getAvailabilityStatus(): Promise<{
+    available: boolean;
+    reason?:
+      | 'permission_denied'
+      | 'permission_unknown'
+      | 'not_implemented'
+      | 'platform_unsupported';
+    message?: string;
+  }> {
+    if (process.platform !== 'win32') {
+      return {
+        available: false,
+        reason: 'platform_unsupported',
+        message: 'Windows desktop automation is only available on Windows.',
+      };
+    }
+
+    try {
+      await this.getRobot();
+    } catch (error) {
+      return {
+        available: false,
+        reason: 'not_implemented',
+        message: `RobotJS is not available for Windows desktop automation: ${(error as Error).message}`,
+      };
+    }
+
+    const session = await this.runPowerShellJsonWithoutUser32<{
+      sessionId?: number;
+      userInteractive?: boolean;
+      hasExplorerInSession?: boolean;
+    }>(
+      String.raw`
+$process = Get-Process -Id $PID
+$sessionId = [int]$process.SessionId
+$explorerInSession = @(
+  Get-Process -Name explorer -ErrorAction SilentlyContinue |
+    Where-Object { $_.SessionId -eq $sessionId } |
+    Select-Object -First 1
+).Count -gt 0
+[pscustomobject]@{
+  sessionId = $sessionId
+  userInteractive = [bool][Environment]::UserInteractive
+  hasExplorerInSession = [bool]$explorerInSession
+} | ConvertTo-Json -Compress
+`,
+      5000
+    );
+    const sessionId =
+      typeof session?.sessionId === 'number' && Number.isFinite(session.sessionId)
+        ? session.sessionId
+        : null;
+    if (sessionId !== null && sessionId <= 0) {
+      return {
+        available: false,
+        reason: 'permission_denied',
+        message:
+          'Windows desktop automation is running outside the interactive desktop session. Launch Aglit AI from the logged-in Windows desktop, not PowerShell Direct, SSH, or session 0.',
+      };
+    }
+    if (session?.hasExplorerInSession === false) {
+      return {
+        available: false,
+        reason: 'permission_denied',
+        message:
+          'Windows desktop automation is not attached to a logged-in Explorer desktop session. Restart the managed app through the interactive Windows startup task after the runtime user is logged in.',
+      };
+    }
+
+    return { available: true };
   }
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {

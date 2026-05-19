@@ -2391,6 +2391,21 @@ export class DesktopService {
       captureError = error;
       console.warn('⚠️  [DesktopService] Failed to capture live stream frame:', error);
       if (this.shouldStopStreamAfterError(error)) {
+        if (this.shouldFailStreamFastForCaptureError(error)) {
+          console.warn(
+            `⚠️ [DesktopService] Capture infrastructure unavailable for stream ${params.streamId}; stopping stream to avoid retry storm.`
+          );
+          await this.stopDesktopStream(
+            params.agentId,
+            params.sessionId,
+            params.streamId,
+            'error',
+            params.label,
+            params.streamType
+          );
+          this.streamErrorCounts.delete(key);
+          return;
+        }
         const recovered = await this.tryRecoverCaptureTarget({
           ...params,
           key,
@@ -2416,7 +2431,7 @@ export class DesktopService {
           return;
         }
         console.warn(
-          `⚠️ [DesktopService] Capture error for stream ${params.streamId} (attempt ${consecutiveErrors}/${DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS}). Will retry before forcing Chrome restart.`
+          `⚠️ [DesktopService] Capture error for stream ${params.streamId} (attempt ${consecutiveErrors}/${DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS}). Retrying before stopping stream.`
         );
         scheduleNextRun();
         return;
@@ -2534,6 +2549,27 @@ export class DesktopService {
       /screen capture helper failed to become ready/i.test(message) ||
       /screencapturekit helper not available/i.test(message) ||
       /capture timed out/i.test(message)
+    );
+  }
+
+  private shouldFailStreamFastForCaptureError(error: unknown): boolean {
+    if (!error) {
+      return false;
+    }
+    const message =
+      typeof (error as any)?.message === 'string'
+        ? (error as any).message
+        : typeof error === 'string'
+          ? error
+          : '';
+    if (!message) {
+      return false;
+    }
+    return (
+      /screen capture helper exited before becoming ready/i.test(message) ||
+      /screen capture helper failed to become ready/i.test(message) ||
+      /screencapturekit helper not available/i.test(message) ||
+      /desktopCapturer not available/i.test(message)
     );
   }
 

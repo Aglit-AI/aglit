@@ -355,6 +355,10 @@ const USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS = readPositiveIntegerEnv(
 );
 const USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS =
   readPositiveIntegerEnv('AGLIT_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS', 10_000);
+const USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS',
+  60_000
+);
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === '1' ||
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === 'true';
@@ -362,6 +366,19 @@ const BENIGN_TUNNEL_STARTUP_ERROR_SNIPPETS = [
   'Cannot determine default origin certificate path',
   'No file cert.pem',
 ];
+const TUNNEL_UNREACHABLE_NETWORK_ERROR_CODES = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EHOSTDOWN',
+  'EHOSTUNREACH',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
 
 const shallowObjectEqual = (
   a: Record<string, unknown> | null | undefined,
@@ -1121,8 +1138,10 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
+    let userId: string | null = null;
+    let shouldKeepRetrying = false;
     try {
-      const userId = await this.resolveUserRemoteAccessOwnerId();
+      userId = await this.resolveUserRemoteAccessOwnerId();
       if (!userId) {
         this.agentTunnelProvisioningAllowed = false;
         return;
@@ -1130,6 +1149,7 @@ export class RemoteAccessService extends EventEmitter {
 
       const isEnabled = await this.getUserRemoteAccessSetting(userId);
       const hasAnywhereAccess = await this.anyUserHasAnywhereAccessEnabled();
+      shouldKeepRetrying = isEnabled || hasAnywhereAccess;
       this.agentTunnelProvisioningAllowed = isEnabled || hasAnywhereAccess;
       if (!isEnabled && !hasAnywhereAccess) {
         verboseLog(
@@ -1143,7 +1163,16 @@ export class RemoteAccessService extends EventEmitter {
       await this.enableUserRemoteAccess(userId);
       this.agentTunnelProvisioningAllowed = true;
     } catch (error) {
-      this.agentTunnelProvisioningAllowed = false;
+      this.agentTunnelProvisioningAllowed = shouldKeepRetrying;
+      if (userId && shouldKeepRetrying) {
+        this.userRemoteAccessUserId = userId;
+        this.userRemoteAccessPendingReachabilityVerification = true;
+        this.startUserRemoteAccessHeartbeat();
+        this.scheduleUserRemoteAccessConnectorRecovery(
+          `user remote access ensure failed (${error instanceof Error ? error.message : 'unknown error'})`,
+          USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
+        );
+      }
       this.log(
         `⚠️ [RemoteAccess] Failed to ensure user remote access: ${
           error instanceof Error ? error.message : error
@@ -1392,7 +1421,10 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private scheduleUserRemoteAccessConnectorRecovery(reason: string, delayMs = 1000): void {
+  private scheduleUserRemoteAccessConnectorRecovery(
+    reason: string,
+    delayMs = USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
+  ): void {
     if (!this.remoteInfraConfig.features.tunnelsEnabled || !this.userRemoteAccessUserId) {
       return;
     }
@@ -1417,9 +1449,18 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       this.log(`🔁 [UserRemoteAccess] Recovering named tunnel connector after: ${reason}`);
-      void this.monitorUserRemoteAccessTunnel().catch(error => {
-        console.error('❌ [UserRemoteAccess] Connector recovery failed:', error);
-      });
+      void this.monitorUserRemoteAccessTunnel()
+        .catch(error => {
+          console.error('❌ [UserRemoteAccess] Connector recovery failed:', error);
+        })
+        .finally(() => {
+          if (this.userRemoteAccessPendingReachabilityVerification && this.userRemoteAccessUserId) {
+            this.scheduleUserRemoteAccessConnectorRecovery(
+              `pending verification still unresolved after recovery attempt (${reason})`,
+              USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
+            );
+          }
+        });
     }, delayMs);
     this.userRemoteAccessRecoveryTimer.unref?.();
   }
@@ -6421,14 +6462,21 @@ export class RemoteAccessService extends EventEmitter {
       clearTimeout(timeoutId);
       const elapsedMs = Date.now() - startedAt;
       // Node's native fetch puts the underlying error code in error.cause.code
-      const errorCode = error.cause?.code;
-      // Only fail on NXDOMAIN or connection refused errors - these indicate the tunnel is actually down
-      if (
-        errorCode === 'ENOTFOUND' ||
-        errorCode === 'ECONNREFUSED' ||
-        error.message?.includes('NXDOMAIN') ||
-        error.message?.includes('not found')
-      ) {
+      const errorCode =
+        typeof error.cause?.code === 'string'
+          ? error.cause.code
+          : typeof error.cause?.cause?.code === 'string'
+            ? error.cause.cause.code
+            : undefined;
+      const errorMessage = typeof error.message === 'string' ? error.message : '';
+      const isNetworkUnreachable =
+        (errorCode && TUNNEL_UNREACHABLE_NETWORK_ERROR_CODES.has(errorCode)) ||
+        errorMessage.includes('NXDOMAIN') ||
+        errorMessage.includes('not found') ||
+        errorMessage.includes('getaddrinfo') ||
+        errorMessage.includes('fetch failed');
+
+      if (isNetworkUnreachable) {
         console.warn(
           `❌ [Reachability] Tunnel ${tunnelUrl} failed after ${elapsedMs}ms with ${errorCode || error.name || 'network-error'}`
         );
@@ -6445,7 +6493,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // For timeouts and other network errors, also treat as unreachable
-      if (error.name === 'AbortError' || errorCode === 'ETIMEDOUT') {
+      if (error.name === 'AbortError') {
         console.warn(`❌ [Reachability] Tunnel ${tunnelUrl} timed out after ${elapsedMs}ms`);
         if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
           this.logUserTunnelDiagnostics('health-timeout', {
@@ -6453,6 +6501,22 @@ export class RemoteAccessService extends EventEmitter {
             elapsedMs,
             errorCode,
             errorName: error.name,
+          });
+        }
+        return false;
+      }
+
+      if (isManagedTunnelHostname) {
+        console.warn(
+          `❌ [Reachability] Managed tunnel ${tunnelUrl} health check failed after ${elapsedMs}ms with ${errorCode || error.name || 'network-error'}; treating as unreachable`
+        );
+        if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+          this.logUserTunnelDiagnostics('health-managed-network-failure', {
+            healthUrl: healthUrl.toString(),
+            elapsedMs,
+            errorCode,
+            errorName: error.name,
+            errorMessage,
           });
         }
         return false;
@@ -7153,7 +7217,7 @@ export class RemoteAccessService extends EventEmitter {
             this.userRemoteAccessPendingReachabilityVerification = true;
             this.scheduleUserRemoteAccessConnectorRecovery(
               `tunnel restart failed temporarily (${error instanceof Error ? error.message : 'unknown error'})`,
-              USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS
+              USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
             );
           } else {
             await this.clearBrokenUserRemoteAccessRegistration(userId);
@@ -7454,11 +7518,15 @@ export class RemoteAccessService extends EventEmitter {
             `⚠️ Failed to setup tunnel for user remote access: ${tunnelError instanceof Error ? tunnelError.message : 'Unknown error'}`
           );
           this.userRemoteAccessUserId = userId;
+          const isTransientSetupFailure = this.isTransientTunnelStartupError(tunnelError);
+          if (isTransientSetupFailure) {
+            this.userRemoteAccessPendingReachabilityVerification = true;
+          }
           this.startUserRemoteAccessHeartbeat();
-          if (this.isTransientTunnelStartupError(tunnelError)) {
+          if (isTransientSetupFailure) {
             this.scheduleUserRemoteAccessConnectorRecovery(
               `initial tunnel setup failed temporarily (${tunnelError instanceof Error ? tunnelError.message : 'unknown error'})`,
-              USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS
+              USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
             );
           } else {
             void this.clearBrokenUserRemoteAccessRegistration(userId);
@@ -7530,10 +7598,11 @@ export class RemoteAccessService extends EventEmitter {
       tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
       this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.log(
-        `❌ Failed to initialize user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+        `❌ Failed to initialize user remote access tunnel: ${errorMessage}`
       );
-      throw new TunnelError('Failed to enable user remote access');
+      throw new TunnelError(`Failed to enable user remote access: ${errorMessage}`, userId);
     }
     const tunnelUrl = tunnelInfo.url;
     const needsRegistration = true;

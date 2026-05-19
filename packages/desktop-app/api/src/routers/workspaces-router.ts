@@ -154,10 +154,60 @@ const extractTaskWorkspaceId = (task: Record<string, unknown>): string | null =>
   }
 };
 
-const resolveTaskRailImageUrl = (task: Record<string, unknown>): string | undefined => {
+const isReferenceRelativeAssetPath = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (
+    trimmed.startsWith('/') ||
+    UNSAFE_URL_SCHEME_PATTERN.test(trimmed) ||
+    isHttpUrl(trimmed) ||
+    trimmed.startsWith('data:')
+  ) {
+    return false;
+  }
+  return true;
+};
+
+const buildWorkspaceReferenceAssetUrl = (
+  workspaceId: string | undefined,
+  assetPath: string | undefined
+): string | undefined => {
+  const normalizedWorkspaceId = workspaceId?.trim();
+  const normalizedAssetPath = assetPath?.trim();
+  if (
+    !normalizedWorkspaceId ||
+    !normalizedAssetPath ||
+    !isReferenceRelativeAssetPath(normalizedAssetPath)
+  ) {
+    return undefined;
+  }
+  const encodedAssetPath = normalizedAssetPath
+    .split('/')
+    .filter(segment => segment.length > 0)
+    .map(segment => encodeURIComponent(segment))
+    .join('/');
+  return `/remote-access/api/workspaces/${encodeURIComponent(normalizedWorkspaceId)}/assets/${encodedAssetPath}`;
+};
+
+const resolveTaskRailImageUrl = (
+  task: Record<string, unknown>,
+  source?: { workspaceId?: string; companyLogoUrl?: string }
+): string | undefined => {
   const preview = extractTaskPreviewMetadata(task);
   if (preview.imageUrl) {
     return preview.imageUrl;
+  }
+  const sourceLogoUrl =
+    typeof source?.companyLogoUrl === 'string' && source.companyLogoUrl.trim().length > 0
+      ? source.companyLogoUrl.trim()
+      : undefined;
+  if (sourceLogoUrl) {
+    if (isReferenceRelativeAssetPath(sourceLogoUrl)) {
+      return buildWorkspaceReferenceAssetUrl(source?.workspaceId ?? undefined, sourceLogoUrl);
+    }
+    return sourceLogoUrl;
   }
   const taskWorkspaceId = extractTaskWorkspaceId(task);
   if (taskWorkspaceId) {
@@ -2963,23 +3013,15 @@ async function loadReferenceForRequest(
 ): Promise<PackageReferenceRecord | null> {
   await seedCodeWorkspaceReferencesIfEmpty(storageManager);
   const requestedWorkspaceId = workspaceId.trim();
-  let existing = await storageManager.get<PackageReferenceRecord>(
-    PACKAGE_TRACKING_DATABASE,
-    `${REFERENCE_KEY_PREFIX}${requestedWorkspaceId}`
-  );
-  if (!existing) {
-    const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
-    for (const key of keys) {
-      const candidate = await storageManager.get<PackageReferenceRecord>(
-        PACKAGE_TRACKING_DATABASE,
-        key
-      );
+  const findMatchingReference = async (
+    references: PackageReferenceRecord[]
+  ): Promise<PackageReferenceRecord | null> => {
+    for (const candidate of references) {
       if (!candidate || !isCodeWorkspaceReference(candidate)) {
         continue;
       }
       if (candidate.id.trim() === requestedWorkspaceId) {
-        existing = candidate;
-        break;
+        return candidate;
       }
       const context = await loadPackageContextFromReference(storageManager, candidate);
       if (!context) {
@@ -2987,10 +3029,32 @@ async function loadReferenceForRequest(
       }
       const resolvedWorkspaceId = resolvePinnedWorkspaceIdFromManifest(context.manifest);
       if (resolvedWorkspaceId && resolvedWorkspaceId.trim() === requestedWorkspaceId) {
-        existing = candidate;
-        break;
+        return candidate;
       }
     }
+    return null;
+  };
+
+  let existing = await storageManager.get<PackageReferenceRecord>(
+    PACKAGE_TRACKING_DATABASE,
+    `${REFERENCE_KEY_PREFIX}${requestedWorkspaceId}`
+  );
+  if (!existing || !isCodeWorkspaceReference(existing)) {
+    const effectiveReferences = (await listEffectivePackageReferences(
+      storageManager
+    )) as unknown as PackageReferenceRecord[];
+    existing = await findMatchingReference(effectiveReferences);
+  }
+  if (!existing) {
+    const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+    const storedReferences = (
+      await Promise.all(
+        keys.map(key =>
+          storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key)
+        )
+      )
+    ).filter((candidate): candidate is PackageReferenceRecord => !!candidate);
+    existing = await findMatchingReference(storedReferences);
   }
   if (!existing) {
     return null;
@@ -6292,7 +6356,7 @@ export function createWorkspaceRouter(
         const task = entry.task;
         const taskRecord = task as unknown as Record<string, unknown>;
         const preview = extractTaskPreviewMetadata(taskRecord);
-        const imageUrl = resolveTaskRailImageUrl(taskRecord);
+        const imageUrl = resolveTaskRailImageUrl(taskRecord, entry.source);
         const taskName =
           preview.title || (typeof task.name === 'string' && task.name.trim().length > 0)
             ? preview.title || task.name.trim()

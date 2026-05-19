@@ -9,6 +9,7 @@ import {
   resolveProviderModelSelection,
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
+import { normalizeCodexCompatibleModel } from './codex-model-compat';
 
 const AUTO_ROUTE_MODEL_IDS = new Set(['', 'smart-auto']);
 
@@ -83,11 +84,11 @@ const resolveCandidateModel = (
     const matchedCandidate = candidates.find(candidate =>
       visionModels.has(candidate.toLowerCase())
     );
-    return matchedCandidate ?? null;
+    return normalizeCodexCompatibleModel(provider, matchedCandidate ?? null);
   }
 
   if (!requestedModel) {
-    return resolveProviderModelSelection(provider, null) ?? null;
+    return normalizeCodexCompatibleModel(provider, resolveProviderModelSelection(provider, null));
   }
 
   const providerModelIds = new Set(
@@ -97,7 +98,7 @@ const resolveCandidateModel = (
   const matchedCandidate = candidates.find(candidate =>
     providerModelIds.has(candidate.toLowerCase())
   );
-  return matchedCandidate ?? null;
+  return normalizeCodexCompatibleModel(provider, matchedCandidate ?? null);
 };
 
 export const resolveAglitProviderCandidates = (

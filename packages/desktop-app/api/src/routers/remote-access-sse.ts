@@ -44,6 +44,9 @@ export const applyRemoteSseHeaders = (req: RemoteAccessRequest, res: Response): 
   if (!req.encryptionKey) {
     return;
   }
+  if (res.headersSent) {
+    return;
+  }
   res.setHeader(ENCRYPTED_HEADER, '1');
   ensureExposedHeaders(res, [ENCRYPTED_HEADER]);
 };

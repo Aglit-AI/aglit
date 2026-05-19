@@ -24,6 +24,7 @@ import {
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
+import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 import { PathManager } from '../../utils/path-manager';
@@ -237,16 +238,17 @@ export const buildAglitFailoverThoughtMetadata = (providerEventType?: string | n
     providerEventType === 'provider_quota_exceeded' ? 'provider_quota_exceeded' : 'provider_error',
 });
 
-export const shouldUseAglitPublicModelProxyForAttempt = (options: {
+export const shouldUseAglitModelProviderForAttempt = (options: {
   invocationProvider: Provider | undefined;
   aglitModelProxyEnv: Record<string, string> | null;
   aglitRoutedAttempt: boolean;
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean =>
   options.invocationProvider === 'codex' &&
-  Boolean(options.aglitModelProxyEnv) &&
-  options.aglitRoutedAttempt &&
-  options.currentRouteCandidate?.transport === 'public-model-proxy';
+  Boolean(options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) &&
+  ((options.aglitRoutedAttempt &&
+    options.currentRouteCandidate?.transport === 'public-model-proxy') ||
+    (!options.aglitRoutedAttempt && !options.currentRouteCandidate));
 
 export const buildAglitExhaustedMessage = (providerEventType?: string | null): string => {
   if (providerEventType === 'provider_quota_exceeded') {
@@ -425,6 +427,27 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
     fs.appendFileSync(
       '/tmp/aglit-proxy-debug.log',
       `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
+      'utf8'
+    );
+  } catch {}
+};
+
+const appendSessionProviderDebugLog = (
+  sessionPath: string | null | undefined,
+  event: string,
+  payload: Record<string, unknown>
+) => {
+  if (!sessionPath) {
+    return;
+  }
+  try {
+    fs.appendFileSync(
+      path.join(sessionPath, 'provider-routing-debug.jsonl'),
+      `${JSON.stringify({
+        timestamp: new Date().toISOString(),
+        event,
+        ...payload,
+      })}\n`,
       'utf8'
     );
   } catch {}
@@ -2490,16 +2513,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const currentRouteCandidate = aglitRoutedAttempt
           ? aglitRouteCandidates[aglitRouteCandidateIndex]
           : undefined;
+        const directCodexModelProxyEnv =
+          !aglitRoutedAttempt &&
+          typeof requestScopedModelProxyToken === 'string' &&
+          requestScopedModelProxyToken.trim().length > 0
+            ? {
+                AGLIT_PUBLIC_API_ACCESS_TOKEN: requestScopedModelProxyToken.trim(),
+                AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
+              }
+            : null;
+        const modelProviderEnvForAttempt = aglitModelProxyEnv ?? directCodexModelProxyEnv;
         if (
-          shouldUseAglitPublicModelProxyForAttempt({
+          shouldUseAglitModelProviderForAttempt({
             invocationProvider,
-            aglitModelProxyEnv,
+            aglitModelProxyEnv: modelProviderEnvForAttempt,
             aglitRoutedAttempt,
             currentRouteCandidate,
           }) &&
-          aglitModelProxyEnv
+          modelProviderEnvForAttempt
         ) {
-          Object.assign(additionalEnv, aglitModelProxyEnv);
+          Object.assign(additionalEnv, modelProviderEnvForAttempt);
         }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
       };
@@ -2963,6 +2996,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         'sessions',
         actualSessionId,
       ]);
+      appendSessionProviderDebugLog(sessionPath, 'provider_request_token', {
+        agentId,
+        sessionId: actualSessionId,
+        requestBodyProvider,
+        hasModelProxyToken: Boolean(requestScopedModelProxyToken),
+        hasUserToken: Boolean(requestScopedUserToken),
+        hasPublicApiToken: Boolean(requestScopedPublicApiToken),
+        isRemoteAccessProviderRequest,
+      });
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
       let sessionPersistedProvider: Provider | undefined;
@@ -3216,7 +3258,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `ℹ️ [ProviderInvocationRouter] Resolved chat model ${effectiveModelForAgent ?? '<default>'} -> ${preferredResolvedChatModel}`
         );
       }
-      effectiveModelForAgent = preferredResolvedChatModel ?? null;
+      effectiveModelForAgent = normalizeCodexCompatibleModel(
+        effectiveProviderForAgent,
+        preferredResolvedChatModel ?? null
+      );
       const selectedProviderForSession = effectiveProviderForAgent;
       const selectedModelForSession = effectiveModelForAgent;
 
@@ -3277,12 +3322,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         if (publicModelProxyCandidateIndex >= 0 && aglitPublicModelProxyToken) {
           aglitModelProxyEnv = {
-            AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
             AGLIT_PUBLIC_API_ACCESS_TOKEN: aglitPublicModelProxyToken,
             AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
           };
         }
         appendAglitProxyDebugLog('aglit_route_resolution', {
+          agentId,
+          sessionId: actualSessionId,
+          effectiveProviderForAgent,
+          effectiveModelForAgent,
+          hasPublicModelProxyToken: Boolean(aglitPublicModelProxyToken),
+          hasModelProxyEnv: Boolean(aglitModelProxyEnv),
+          candidateCount: aglitRouteCandidates.length,
+          candidateTransports: aglitRouteCandidates.map(candidate => candidate.transport),
+        });
+        appendSessionProviderDebugLog(sessionPath, 'aglit_route_resolution', {
           agentId,
           sessionId: actualSessionId,
           effectiveProviderForAgent,
@@ -4182,8 +4236,17 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             invocationModel,
             hasModelProxyEnv: Boolean(aglitModelProxyEnv),
             hasAdditionalModelProxyEnv: Boolean(
-              additionalEnvForAttempt?.AGLIT_USE_PUBLIC_MODEL_PROXY === '1' &&
-                additionalEnvForAttempt.AGLIT_PUBLIC_API_ACCESS_TOKEN
+              additionalEnvForAttempt?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
+            ),
+          });
+          appendSessionProviderDebugLog(sessionPath, 'provider_start_invocation', {
+            agentId,
+            sessionId: actualSessionId,
+            invocationProvider,
+            invocationModel,
+            hasModelProxyEnv: Boolean(aglitModelProxyEnv),
+            hasAdditionalModelProxyEnv: Boolean(
+              additionalEnvForAttempt?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
             ),
           });
           const invocationWorkingDirectory = sessionConfigWorkingDirectory

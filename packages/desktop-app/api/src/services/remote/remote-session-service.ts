@@ -231,15 +231,41 @@ export class RemoteSessionService {
         continue;
       }
       if (sameDeviceFingerprint && sameEncryptionIdentity) {
+        const reusedToken = this.generateSessionToken();
+        session.tokenHash = this.hash(reusedToken);
+        session.lastAccessedAt = nowIso;
+        session.expiresAt = this.calculateSessionExpiry();
+        if (validatedSigningKey) {
+          session.signingPublicKey = validatedSigningKey;
+          session.signingKeyAlgorithm = validatedKeyAlgorithm;
+        }
+        if (!session.encryptionServerPublicKey || !session.encryptionServerPrivateKey) {
+          session.encryptionServerPublicKey = serverEncryptionKeys.publicKey;
+          session.encryptionServerPrivateKey = serverEncryptionKeys.privateKey;
+          session.encryptionKeyAlgorithm = encryptionKeyAlgorithm;
+          this.clearEncryptionKeyForSession(session.sessionId);
+        }
+        this.markDirty();
+        await this.persistState();
+        this.emitSummaryUpdate();
         console.log('[RemoteSessionService] Preserving prior session for same device identity', {
           userEmail: normalizedEmail,
           sessionId: session.sessionId,
           signingKeyMatches: sameSigningIdentity,
         });
-        continue;
+        return {
+          success: true,
+          sessionToken: reusedToken,
+          session: this.toClientSession(session),
+          signingKeyRegistered: Boolean(session.signingPublicKey),
+          encryptionKeyRegistered: true,
+          serverEncryptionPublicKey: session.encryptionServerPublicKey,
+        };
       }
       session.status = 'revoked';
       session.revokedAt = nowIso;
+      this.clearNoncesForSession(session.sessionId);
+      this.clearEncryptionKeyForSession(session.sessionId);
     }
     if (validatedSigningKey) {
       console.log('[RemoteSessionService] Revoked prior sessions for signing identity', {

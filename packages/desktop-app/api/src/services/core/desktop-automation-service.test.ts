@@ -77,6 +77,24 @@ describe('DesktopService recording persistence and janitor', () => {
     ).toBe(true);
   });
 
+  it('fails streams fast for unavailable capture infrastructure', () => {
+    const service = createService();
+
+    expect(
+      (service as any).shouldFailStreamFastForCaptureError(
+        new Error('Screen capture helper exited before becoming ready')
+      )
+    ).toBe(true);
+    expect(
+      (service as any).shouldFailStreamFastForCaptureError(
+        new Error('desktopCapturer not available')
+      )
+    ).toBe(true);
+    expect(
+      (service as any).shouldFailStreamFastForCaptureError(new Error('window not found: 1234'))
+    ).toBe(false);
+  });
+
   it('stops and clears persisted recordings on startup reconciliation', async () => {
     const service = createService();
     const registryDir = path.join(tempRoot, 'desktop-recordings');

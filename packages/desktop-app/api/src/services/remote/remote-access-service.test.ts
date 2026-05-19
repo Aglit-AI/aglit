@@ -10,12 +10,17 @@ import * as path from 'path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
-(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
-(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
-(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+(globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+  ReadableStream;
+(globalThis as unknown as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
 
-const { PUBLIC_CHAT_EMAIL_SESSION_TTL_MS, PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } =
+const remoteAccessModule =
   require('./remote-access-service') as typeof import('./remote-access-service');
+const { PUBLIC_CHAT_EMAIL_SESSION_TTL_MS, PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } =
+  remoteAccessModule;
+type RemoteAccessServiceInstance = InstanceType<typeof remoteAccessModule.RemoteAccessService>;
 
 const previousRemoteAccessSkipAutoInit = process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT;
 
@@ -195,7 +200,7 @@ class HeartbeatTestUtils {
 
 describe('checkTunnelReachability', () => {
   let storageManager: any;
-  let remoteAccessService: RemoteAccessService;
+  let remoteAccessService: RemoteAccessServiceInstance;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
@@ -288,11 +293,37 @@ describe('checkTunnelReachability', () => {
 
     expect(result).toBe(false);
   });
+
+  test('returns false when managed tunnel health check hits a transient network outage', async () => {
+    const networkError = new TypeError('fetch failed') as any;
+    networkError.cause = { code: 'EAI_AGAIN' };
+    jest.spyOn(global as any, 'fetch').mockRejectedValue(networkError);
+
+    const result = await (remoteAccessService as any).checkTunnelReachability(
+      'https://17c125cde5b5f413-api.aglit.ai',
+      '__user_remote_access__'
+    );
+
+    expect(result).toBe(false);
+  });
+
+  test('returns false for unknown fetch failures on managed tunnel health checks', async () => {
+    const networkError = new TypeError('socket disconnected') as any;
+    networkError.cause = { code: 'SOME_UNKNOWN_SOCKET_ERROR' };
+    jest.spyOn(global as any, 'fetch').mockRejectedValue(networkError);
+
+    const result = await (remoteAccessService as any).checkTunnelReachability(
+      'https://17c125cde5b5f413-api.aglit.ai',
+      '__user_remote_access__'
+    );
+
+    expect(result).toBe(false);
+  });
 });
 
 describe('getUserRemoteAccessSetting', () => {
   let storageManager: any;
-  let remoteAccessService: RemoteAccessService;
+  let remoteAccessService: RemoteAccessServiceInstance;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
@@ -312,9 +343,11 @@ describe('getUserRemoteAccessSetting', () => {
       id: 'default-user',
       enableAnywhereAccess: true,
     });
-    (remoteAccessService as any).resolveSystemSettingsService = jest.fn().mockResolvedValue({
-      isAnywhereAccessEnabled: jest.fn().mockResolvedValue(false),
-    });
+    (remoteAccessService as any).resolveSystemSettingsService = jest
+      .fn<() => Promise<{ isAnywhereAccessEnabled: () => Promise<boolean> }>>()
+      .mockResolvedValue({
+        isAnywhereAccessEnabled: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      });
 
     await expect(remoteAccessService.getUserRemoteAccessSetting('default-user')).resolves.toBe(
       false
@@ -326,9 +359,11 @@ describe('getUserRemoteAccessSetting', () => {
       id: 'google_123',
       enableAnywhereAccess: true,
     });
-    (remoteAccessService as any).resolveSystemSettingsService = jest.fn().mockResolvedValue({
-      isAnywhereAccessEnabled: jest.fn().mockResolvedValue(false),
-    });
+    (remoteAccessService as any).resolveSystemSettingsService = jest
+      .fn<() => Promise<{ isAnywhereAccessEnabled: () => Promise<boolean> }>>()
+      .mockResolvedValue({
+        isAnywhereAccessEnabled: jest.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      });
 
     await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(false);
   });
@@ -337,9 +372,11 @@ describe('getUserRemoteAccessSetting', () => {
     const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
     try {
       process.env.AGLIT_MANAGED_DEVICE = '1';
-      (remoteAccessService as any).resolveSystemSettingsService = jest.fn().mockResolvedValue({
-        isAnywhereAccessEnabled: jest.fn().mockResolvedValue(true),
-      });
+      (remoteAccessService as any).resolveSystemSettingsService = jest
+        .fn<() => Promise<{ isAnywhereAccessEnabled: () => Promise<boolean> }>>()
+        .mockResolvedValue({
+          isAnywhereAccessEnabled: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
+        });
 
       await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(true);
     } finally {
@@ -354,7 +391,7 @@ describe('getUserRemoteAccessSetting', () => {
 
 describe('public chat session TTLs', () => {
   let storageManager: any;
-  let remoteAccessService: RemoteAccessService;
+  let remoteAccessService: RemoteAccessServiceInstance;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
@@ -453,7 +490,7 @@ describe('public chat session TTLs', () => {
 
 describe('extractTunnelUrlFromOutput', () => {
   let storageManager: any;
-  let remoteAccessService: RemoteAccessService;
+  let remoteAccessService: RemoteAccessServiceInstance;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
@@ -509,7 +546,7 @@ describe('extractTunnelUrlFromOutput', () => {
 
 describe('Worker mode gating', () => {
   let storageManager: any;
-  let remoteAccessService: RemoteAccessService;
+  let remoteAccessService: RemoteAccessServiceInstance;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
@@ -583,7 +620,7 @@ describe('Worker mode gating', () => {
 
 describe('User remote access tunnel restoration', () => {
   let storageManager: any;
-  let remoteAccessService: RemoteAccessService;
+  let remoteAccessService: RemoteAccessServiceInstance;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
@@ -799,6 +836,61 @@ describe('User remote access tunnel restoration', () => {
 
     const storedState = await storageManager.get('remote-access/user-tunnels', userId);
     expect(storedState?.tunnelUrl).toBe(freshUrl);
+  });
+
+  test('keeps retry loop armed when startup fails while anywhere access is enabled', async () => {
+    const userId = 'test-user';
+    const remoteAccessServiceAny = remoteAccessService as any;
+
+    remoteAccessServiceAny.resolveUserRemoteAccessOwnerId = jest
+      .fn<() => Promise<string>>()
+      .mockResolvedValue(userId);
+    remoteAccessServiceAny.getUserRemoteAccessSetting = jest
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValue(true);
+    remoteAccessServiceAny.anyUserHasAnywhereAccessEnabled = jest
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValue(false);
+    remoteAccessServiceAny.enableUserRemoteAccess = jest
+      .fn<() => Promise<string>>()
+      .mockRejectedValue(new Error('Verification service unreachable: network offline'));
+    const heartbeatSpy = jest
+      .spyOn(remoteAccessServiceAny, 'startUserRemoteAccessHeartbeat')
+      .mockImplementation(() => undefined);
+    const recoverySpy = jest
+      .spyOn(remoteAccessServiceAny, 'scheduleUserRemoteAccessConnectorRecovery')
+      .mockImplementation(() => undefined);
+
+    await remoteAccessServiceAny.doEnsureUserRemoteAccessForOwner();
+
+    expect(remoteAccessServiceAny.agentTunnelProvisioningAllowed).toBe(true);
+    expect(remoteAccessServiceAny.userRemoteAccessUserId).toBe(userId);
+    expect(remoteAccessServiceAny.userRemoteAccessPendingReachabilityVerification).toBe(true);
+    expect(heartbeatSpy).toHaveBeenCalledTimes(1);
+    expect(recoverySpy).toHaveBeenCalledWith(
+      expect.stringContaining('user remote access ensure failed'),
+      60_000
+    );
+  });
+
+  test('re-arms connector recovery every minute while verification remains pending', async () => {
+    jest.useFakeTimers();
+    const remoteAccessServiceAny = remoteAccessService as any;
+
+    remoteAccessServiceAny.userRemoteAccessUserId = 'test-user';
+    remoteAccessServiceAny.userRemoteAccessPendingReachabilityVerification = true;
+    const monitorSpy = jest
+      .spyOn(remoteAccessServiceAny, 'monitorUserRemoteAccessTunnel')
+      .mockResolvedValue(undefined);
+
+    remoteAccessServiceAny.scheduleUserRemoteAccessConnectorRecovery('network outage');
+
+    expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();
+
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(monitorSpy).toHaveBeenCalledTimes(1);
+    expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();
   });
 
 });

@@ -70,7 +70,6 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
       env: {
-        AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
       },
     });
@@ -333,7 +332,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('"--use-desktop-approvals"');
   });
 
-  it('configures Codex to use the Aglit public model proxy when enabled', () => {
+  it('configures Codex to use the Aglit model provider when a public API token is present', () => {
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -342,7 +341,6 @@ describe('CodexAdapter prepareSession', () => {
       commandPath: '/tmp/mcp-stdio-server.js',
       projectPath: '/tmp/project',
       env: {
-        AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
         AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
       },
@@ -367,7 +365,6 @@ describe('CodexAdapter prepareSession', () => {
       commandPath: '/tmp/mcp-stdio-server.js',
       projectPath: '/tmp/project',
       env: {
-        AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
         AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
       },
     });

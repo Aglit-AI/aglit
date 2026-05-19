@@ -1960,15 +1960,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const label = `Desktop #${resolvedDisplayId}`;
       const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
 
-      await desktopService.ensureDesktopStreamStarted({
-        agentId: resolvedAgentId,
-        sessionId,
-        streamId,
-        label,
-        streamType: 'desktop',
-        captureTarget,
-        alwaysOn: true,
-      });
+      if (streamTransport !== 'webrtc') {
+        await desktopService.ensureDesktopStreamStarted({
+          agentId: resolvedAgentId,
+          sessionId,
+          streamId,
+          label,
+          streamType: 'desktop',
+          captureTarget,
+          alwaysOn: true,
+        });
+      }
 
       const interactiveResult = await desktopService.startInteractiveCapture({
         agentId: resolvedAgentId,

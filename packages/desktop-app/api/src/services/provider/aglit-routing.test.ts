@@ -47,6 +47,27 @@ describe('Aglit provider routing', () => {
     ]);
   });
 
+  it('normalizes unsupported managed Codex model aliases for proxy and local candidates', () => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      availableProviders: new Set<AglitRouteTarget>(['codex']),
+      requestedModel: 'gpt-5.5',
+      publicModelProxyAvailable: true,
+    });
+
+    expect(candidates).toEqual([
+      {
+        provider: 'codex',
+        model: 'gpt-5.4',
+        transport: 'public-model-proxy',
+      },
+      {
+        provider: 'codex',
+        model: 'gpt-5.4',
+        transport: 'local',
+      },
+    ]);
+  });
+
   it('falls back to local CLI candidates when public proxy is unavailable', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       availableProviders: new Set<AglitRouteTarget>(['claude', 'gemini']),

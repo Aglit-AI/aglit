@@ -13,7 +13,7 @@ import {
   buildAglitFailoverThought,
   buildAglitFailoverThoughtMetadata,
   containsRecoveryScaffold,
-  shouldUseAglitPublicModelProxyForAttempt,
+  shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 
 describe('containsRecoveryScaffold', () => {
@@ -78,16 +78,15 @@ describe('buildAglitFailoverThoughtMetadata', () => {
   });
 });
 
-describe('shouldUseAglitPublicModelProxyForAttempt', () => {
+describe('shouldUseAglitModelProviderForAttempt', () => {
   const proxyEnv = {
-    AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
     AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:9/api/models/v1',
   };
 
   it('uses proxy env only for the active public-model-proxy candidate', () => {
     expect(
-      shouldUseAglitPublicModelProxyForAttempt({
+      shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
         aglitModelProxyEnv: proxyEnv,
         aglitRoutedAttempt: true,
@@ -102,7 +101,7 @@ describe('shouldUseAglitPublicModelProxyForAttempt', () => {
 
   it('does not leak proxy env into local Aglit fallback attempts', () => {
     expect(
-      shouldUseAglitPublicModelProxyForAttempt({
+      shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
         aglitModelProxyEnv: proxyEnv,
         aglitRoutedAttempt: true,
@@ -115,11 +114,21 @@ describe('shouldUseAglitPublicModelProxyForAttempt', () => {
     ).toBe(false);
   });
 
-  it('does not use proxy env for direct non-routed Codex recovery attempts', () => {
+  it('uses model provider env for direct Codex recovery attempts with an explicit scoped token', () => {
     expect(
-      shouldUseAglitPublicModelProxyForAttempt({
+      shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
         aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: false,
+      })
+    ).toBe(true);
+  });
+
+  it('does not use model provider env for direct Codex attempts without an explicit scoped token', () => {
+    expect(
+      shouldUseAglitModelProviderForAttempt({
+        invocationProvider: 'codex',
+        aglitModelProxyEnv: null,
         aglitRoutedAttempt: false,
       })
     ).toBe(false);

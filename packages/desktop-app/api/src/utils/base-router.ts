@@ -93,6 +93,26 @@ export class BaseRouter {
         this.router[expressMethod](path, ...middlewares, async (req: Request, res: Response) => {
           try {
             this.applyCorsHeaders(req, res);
+            const remoteEncryptionKey = (req as Request & { encryptionKey?: unknown })
+              .encryptionKey;
+            if (remoteEncryptionKey) {
+              res.setHeader('X-Aglit-Encrypted', '1');
+              const exposedHeaders = res.getHeader('Access-Control-Expose-Headers');
+              const exposedHeaderValues =
+                typeof exposedHeaders === 'string'
+                  ? exposedHeaders
+                      .split(',')
+                      .map(value => value.trim())
+                      .filter(Boolean)
+                  : [];
+              const exposesEncryptedHeader = exposedHeaderValues.some(
+                value => value.toLowerCase() === 'x-aglit-encrypted'
+              );
+              if (!exposesEncryptedHeader) {
+                exposedHeaderValues.push('X-Aglit-Encrypted');
+                res.setHeader('Access-Control-Expose-Headers', exposedHeaderValues.join(', '));
+              }
+            }
             // Set up SSE headers BEFORE any other response operations
             res.setHeader('Content-Type', 'text/event-stream');
             res.setHeader('Cache-Control', 'no-cache, no-transform');

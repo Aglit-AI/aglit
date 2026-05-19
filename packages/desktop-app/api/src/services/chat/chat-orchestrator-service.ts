@@ -3750,6 +3750,7 @@ export class ChatOrchestratorService {
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
     };
+    delete invocationEnv.AGLIT_USE_PUBLIC_MODEL_PROXY;
 
     const appNodeModules = path.join(appPath, 'node_modules');
     if (!invocationEnv.NODE_PATH && fsExistsSync(appNodeModules)) {
@@ -3792,6 +3793,7 @@ export class ChatOrchestratorService {
       PWD: cwd,
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
     };
+    delete hostEnv.AGLIT_USE_PUBLIC_MODEL_PROXY;
 
     const nodeBinaryDir = path.dirname(nodeExecutable);
     if (nodeBinaryDir && nodeBinaryDir.length > 0) {
@@ -3860,11 +3862,7 @@ export class ChatOrchestratorService {
         configEnv[key] = value;
       }
     }
-    for (const key of [
-      'AGLIT_USE_PUBLIC_MODEL_PROXY',
-      'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL',
-      'AGLIT_PUBLIC_API_ACCESS_TOKEN',
-    ]) {
+    for (const key of ['AGLIT_PUBLIC_MODEL_PROXY_BASE_URL', 'AGLIT_PUBLIC_API_ACCESS_TOKEN']) {
       const value = baseEnv[key];
       if (typeof value === 'string' && value.trim().length > 0) {
         configEnv[key] = value;
@@ -4214,6 +4212,10 @@ export class ChatOrchestratorService {
               recordUserMessage: false,
               isRecoverySession: true,
               imageAttachment: latestUserRequest?.imageAttachment,
+              requestScopedPublicApiToken:
+                typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
+                  ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
+                  : null,
             });
 
             if (!success) {
@@ -5043,10 +5045,8 @@ export class ChatOrchestratorService {
       }
     }
 
-    const publicModelProxyRequested = base.AGLIT_USE_PUBLIC_MODEL_PROXY === '1';
-    const publicModelProxyToken = base.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-    if (!publicModelProxyRequested || !publicModelProxyToken) {
-      delete base.AGLIT_USE_PUBLIC_MODEL_PROXY;
+    const invocationModelProviderToken = additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+    if (!invocationModelProviderToken) {
       delete base.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
       delete base.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     }

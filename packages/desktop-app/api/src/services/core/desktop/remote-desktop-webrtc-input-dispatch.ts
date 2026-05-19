@@ -336,15 +336,15 @@ const persistWebRtcUserActionBestEffort = (
 };
 
 const ensureDesktopWebRtcAutomationReady = async (): Promise<void> => {
-  if (process.platform !== 'darwin') {
-    return;
-  }
   const desktopService = getDesktopService();
   const availability = await desktopService.getAvailabilityStatus();
   if (availability.available) {
     return;
   }
-  if (availability.reason === 'permission_denied' || availability.reason === 'permission_unknown') {
+  if (
+    process.platform === 'darwin' &&
+    (availability.reason === 'permission_denied' || availability.reason === 'permission_unknown')
+  ) {
     const now = Date.now();
     if (now - lastDesktopWebRtcPermissionRequestAt >= 10_000) {
       lastDesktopWebRtcPermissionRequestAt = now;
@@ -589,9 +589,14 @@ export const dispatchWebRtcInput = async (
     await ensureDesktopWebRtcAutomationReady();
   } catch (error) {
     console.warn(
-      '[remote-desktop-webrtc-input] proceeding despite desktop automation readiness check failure',
+      process.platform === 'darwin'
+        ? '[remote-desktop-webrtc-input] proceeding despite desktop automation readiness check failure'
+        : '[remote-desktop-webrtc-input] desktop automation readiness check failed',
       error
     );
+    if (process.platform !== 'darwin') {
+      throw error;
+    }
   }
   const desktopService = getDesktopService();
 
