@@ -176,7 +176,8 @@ const codexCliModelArgument = (model: string | null): string[] => {
   if (!model || model === 'codex') {
     return [];
   }
-  return ['--model', model];
+  const normalizedModel = model === 'gpt-5.5' ? 'gpt-5.4' : model;
+  return ['--model', normalizedModel];
 };
 
 const codexEventErrorMessage = (event: Record<string, unknown>): string | null => {
@@ -525,6 +526,7 @@ const handleCodexResponsesRequest = async (
 const handleCodexModelsRequest = (res: ServerResponse) => {
   const modelIds = [
     'codex',
+    'gpt-5.5',
     'gpt-5.4',
     'gpt-5.3-codex',
     'gpt-5.3-codex-spark',
