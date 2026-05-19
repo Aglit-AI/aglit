@@ -204,7 +204,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
-  it('uses agentId query scope only for scoped remote SSE stream URLs', () => {
+  it('does not agent-filter active sessions but keeps session events scoped', () => {
     window.history.replaceState(
       {},
       '',
@@ -216,7 +216,7 @@ describe('RuntimeAPI remote routing', () => {
     const sessionUrl = api.getSessionEventsStreamUrl('session_demo_123', 'workspace-agent-1');
 
     expect(String(activeUrl)).toContain('/remote-access/api/chats/active');
-    expect(String(activeUrl)).toContain('agentId=workspace-agent-1');
+    expect(String(activeUrl)).not.toContain('agentId=');
     expect(String(activeUrl)).toContain('workspaceId=ws_demo_123');
     expect(String(activeUrl)).toContain('deviceId=device_demo_123');
 

@@ -5233,6 +5233,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setUserMessageSentCounter(prev => prev + 1);
     clearPendingAttachment(attachmentSessionId);
 
+    if (
+      !isVoiceMode &&
+      !shouldShowTransientVoiceUserMessage &&
+      trimmedMessage &&
+      attachmentPayloads.length === 0
+    ) {
+      const optimisticSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
+      if (optimisticSessionId) {
+        appendQueuedMessageLocally(trimmedMessage, optimisticSessionId);
+      }
+    }
+
     setLocalSendPending(true);
     try {
       if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {

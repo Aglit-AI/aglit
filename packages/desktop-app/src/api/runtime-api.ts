@@ -1910,16 +1910,12 @@ export class RuntimeAPI {
    * Get the URL for the active sessions SSE stream.
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
-  getActiveSessionsStreamUrl(agentId?: string | null): string {
-    const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+  getActiveSessionsStreamUrl(_agentId?: string | null): string {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM);
-    const scopedBasePath = targetAgentId
-      ? appendQueryParamIfMissing(basePath, 'agentId', targetAgentId)
-      : basePath;
     const path =
       this.context === 'remote' && hasRemoteAccessContext()
-        ? appendWorkspaceIdIfProvided(scopedBasePath, getScopedAglitReferenceId())
-        : scopedBasePath;
+        ? appendWorkspaceIdIfProvided(basePath, getScopedAglitReferenceId())
+        : basePath;
     return buildUrlForContext(this.context, path);
   }
 

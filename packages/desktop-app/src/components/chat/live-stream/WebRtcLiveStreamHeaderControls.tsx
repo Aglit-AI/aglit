@@ -1,8 +1,8 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 
-import { AppWindow, Clipboard, Hand, History, Keyboard, Mouse, Search, Shield } from 'lucide-react';
+import { AppWindow, Clipboard, Hand, History, Keyboard, Mouse, Search } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
@@ -12,7 +12,6 @@ type WebRtcLiveStreamHeaderControlsProps = {
   handlePlatformShortcut: (shortcut: 'secure-attention') => void;
   handleReturnKeySubmit: () => void;
   handleSearchShortcut: () => void;
-  handleSensitiveTypeSubmit: (submitWithReturn?: boolean) => void;
   handleTypeSubmit: () => void;
   framesVisible?: boolean;
   isInteractive: boolean;
@@ -25,13 +24,9 @@ type WebRtcLiveStreamHeaderControlsProps = {
   panelPlacement?: 'header' | 'dock-left';
   pointerMode: 'touch' | 'trackpad';
   sendPreviewLabel: string;
-  sensitiveTypeInput: string;
   setPointerMode: React.Dispatch<React.SetStateAction<'touch' | 'trackpad'>>;
-  setShowSensitiveTypePanel: React.Dispatch<React.SetStateAction<boolean>>;
-  setSensitiveTypeInput: React.Dispatch<React.SetStateAction<string>>;
   setShowTypePanel: React.Dispatch<React.SetStateAction<boolean>>;
   setTypeInput: React.Dispatch<React.SetStateAction<string>>;
-  showSensitiveTypePanel: boolean;
   showTypePanel: boolean;
   typeInput: string;
   typeInputRef: React.MutableRefObject<HTMLInputElement | null>;
@@ -42,7 +37,6 @@ export function WebRtcLiveStreamHeaderControls({
   handlePlatformShortcut,
   handleReturnKeySubmit,
   handleSearchShortcut,
-  handleSensitiveTypeSubmit,
   handleTypeSubmit,
   framesVisible = false,
   isInteractive,
@@ -55,19 +49,14 @@ export function WebRtcLiveStreamHeaderControls({
   panelPlacement = 'header',
   pointerMode,
   sendPreviewLabel,
-  sensitiveTypeInput,
   setPointerMode,
-  setShowSensitiveTypePanel,
-  setSensitiveTypeInput,
   setShowTypePanel,
   setTypeInput,
-  showSensitiveTypePanel,
   showTypePanel,
   typeInput,
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
   const { t } = useTypedTranslation();
-  const sensitiveTypeInputRef = useRef<HTMLInputElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
   const isTouchLayout = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -95,12 +84,6 @@ export function WebRtcLiveStreamHeaderControls({
       ? 'right-[calc(100%+0.5rem)] top-0'
       : 'right-0 top-11';
   const dockLeftTouchPanelWidthClass = 'w-[min(20rem,calc(100vw-7.25rem))]';
-  const sensitiveTypePanelWidthClass =
-    panelPlacement === 'dock-left' && isTouchLayout
-      ? dockLeftTouchPanelWidthClass
-      : isTouchLayout
-        ? 'w-[min(24rem,calc(100vw-1.5rem))]'
-        : 'w-[20rem]';
   const typePanelWidthClass =
     panelPlacement === 'dock-left' && isTouchLayout
       ? dockLeftTouchPanelWidthClass
@@ -111,11 +94,10 @@ export function WebRtcLiveStreamHeaderControls({
   useEffect(() => {
     if (!isInteractive) {
       setShowTypePanel(false);
-      setShowSensitiveTypePanel(false);
       return;
     }
     return undefined;
-  }, [isInteractive, setShowSensitiveTypePanel, setShowTypePanel]);
+  }, [isInteractive, setShowTypePanel]);
 
   useEffect(() => {
     if (!showTypePanel) {
@@ -132,28 +114,13 @@ export function WebRtcLiveStreamHeaderControls({
     };
   }, [isTouchLayout, showTypePanel, typeInputRef]);
 
-  useEffect(() => {
-    if (!showSensitiveTypePanel) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      sensitiveTypeInputRef.current?.focus({ preventScroll: true });
-      if (!isTouchLayout) {
-        sensitiveTypeInputRef.current?.select();
-      }
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [isTouchLayout, showSensitiveTypePanel]);
-
   const canUseAppPicker = Boolean(onOpenAppPicker);
 
   if (isPreview || (!isInteractive && !onToggleFramesVisible && !canUseAppPicker)) {
     return undefined;
   }
 
-  const handlePasteIntoTypeInput = async (sensitive: boolean) => {
+  const handlePasteIntoTypeInput = async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
       return;
     }
@@ -162,15 +129,8 @@ export function WebRtcLiveStreamHeaderControls({
       if (!value) {
         return;
       }
-      if (sensitive) {
-        setSensitiveTypeInput(current => `${current}${value}`);
-        setShowSensitiveTypePanel(true);
-        setShowTypePanel(false);
-      } else {
-        setTypeInput(current => `${current}${value}`);
-        setShowTypePanel(true);
-        setShowSensitiveTypePanel(false);
-      }
+      setTypeInput(current => `${current}${value}`);
+      setShowTypePanel(true);
     } catch {
       // Clipboard access can be denied in embedded webviews; ignore quietly.
     }
@@ -209,7 +169,6 @@ export function WebRtcLiveStreamHeaderControls({
           type="button"
           disabled={!canUseInteractiveActions || !canUseAppPicker}
           onClick={() => {
-            setShowSensitiveTypePanel(false);
             setShowTypePanel(false);
             onOpenAppPicker?.();
           }}
@@ -233,20 +192,6 @@ export function WebRtcLiveStreamHeaderControls({
           type="button"
           disabled={!canUseInteractiveActions}
           onClick={() => {
-            setShowTypePanel(false);
-            setShowSensitiveTypePanel(value => !value);
-          }}
-          className={interactiveActionButtonClass}
-          title="Type sensitive text"
-          aria-label="Type password or sensitive text"
-        >
-          {renderActionContent('Password', <Shield className="h-4 w-4" />)}
-        </button>
-        <button
-          type="button"
-          disabled={!canUseInteractiveActions}
-          onClick={() => {
-            setShowSensitiveTypePanel(false);
             setShowTypePanel(value => !value);
           }}
           className={interactiveActionButtonClass}
@@ -276,56 +221,6 @@ export function WebRtcLiveStreamHeaderControls({
           </button>
         ) : null}
       </div>
-      {showSensitiveTypePanel ? (
-        <div
-          className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
-            sensitiveTypePanelWidthClass
-          }`}
-        >
-          <div className="mb-2 text-[11px] text-slate-300">Type sensitive text</div>
-          <div className="flex gap-2">
-            <input
-              ref={sensitiveTypeInputRef}
-              type="password"
-              value={sensitiveTypeInput}
-              onChange={event => setSensitiveTypeInput(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  handleSensitiveTypeSubmit();
-                }
-              }}
-              placeholder="Sensitive text"
-              autoCapitalize="none"
-              autoCorrect="off"
-              autoComplete="off"
-              spellCheck={false}
-              inputMode="text"
-              enterKeyHint="send"
-              className={typePanelInputClass}
-            />
-            <button
-              onClick={() => void handlePasteIntoTypeInput(true)}
-              className={panelActionButtonClass}
-              title="Paste from clipboard"
-            >
-              <Clipboard className="h-3.5 w-3.5" />
-            </button>
-            <button onClick={() => handleSensitiveTypeSubmit()} className={panelActionButtonClass}>
-              {t('common.action.send')}
-            </button>
-            <button
-              onClick={() => handleSensitiveTypeSubmit(true)}
-              className={panelActionButtonClass}
-            >
-              Send + Return
-            </button>
-          </div>
-          <div className="mt-2 text-[10px] text-slate-400">
-            Sensitive text is sent to the remote device but not stored in user action logs.
-          </div>
-        </div>
-      ) : null}
       {showTypePanel ? (
         <div
           className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
@@ -387,7 +282,7 @@ export function WebRtcLiveStreamHeaderControls({
               className={typePanelInputClass}
             />
             <button
-              onClick={() => void handlePasteIntoTypeInput(false)}
+              onClick={() => void handlePasteIntoTypeInput()}
               className={panelActionButtonClass}
               title="Paste from clipboard"
             >

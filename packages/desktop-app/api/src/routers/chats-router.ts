@@ -673,21 +673,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const remoteReq = req as RemoteAccessRequest;
       applyRemoteSseHeaders(remoteReq, res);
 
-      const routeAgentId =
-        typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
-          ? req.params.agentId.trim()
-          : null;
-      const middlewareAgentId =
-        typeof remoteReq.agentId === 'string' && remoteReq.agentId.trim().length > 0
-          ? remoteReq.agentId.trim()
-          : null;
-      const filterAgentId = routeAgentId ?? middlewareAgentId ?? undefined;
-
-      // Send initial list of active sessions (filtered by agent if provided)
-      let initialSessions = getActiveProviderInvocations();
-      if (filterAgentId) {
-        initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
-      }
+      // Send initial list of active sessions. Do not filter by agent ID here:
+      // remote scoped chats can involve legacy, scoped, and primary assistant
+      // agent IDs while still referring to the same live session surface.
+      const initialSessions = getActiveProviderInvocations();
       writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
 
       let cleanedUp = false;
@@ -707,16 +696,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
       };
 
-      // Create subscriber for updates (also filtered)
+      // Create subscriber for updates.
       subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
         if (res.writableEnded) {
           cleanup();
           return;
         }
-        const filteredSessions = filterAgentId
-          ? sessions.filter(s => s.agentId === filterAgentId)
-          : sessions;
-        if (!writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: filteredSessions })) {
+        if (!writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions })) {
           cleanup();
           return;
         }
@@ -735,7 +721,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       activeSessionsStreamSubscribers.add(subscriber);
       // Global session events (tool approvals, stops, etc.) - makes active stream the SSOT
       globalSub = (sid, aid, evt) => {
-        if (filterAgentId && aid !== filterAgentId) return;
         if (
           !writeRemoteSseData(remoteReq, res, {
             type: 'session_event',

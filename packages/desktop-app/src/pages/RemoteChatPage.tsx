@@ -4197,16 +4197,10 @@ export function RemoteChatPage() {
     ]
   );
 
-  // Remote chat should receive active session updates immediately across user, public,
-  // and scoped workspace surfaces. Falling back to conversation polling makes session
-  // activation appear seconds late.
-  const activeSessionsAgentId =
-    normalizePrimaryAssistantAgentId(agent?.id ?? null) ??
-    normalizePrimaryAssistantAgentId(agentId ?? null) ??
-    normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
-    remoteWorkspacePrimaryAssistantAgentId ??
-    null;
-  useActiveSessionsStream(isAuthenticated && Boolean(activeSessionsAgentId), activeSessionsAgentId);
+  // Remote chat should receive every active session update immediately across
+  // user, public, and scoped workspace surfaces. Agent-scoped filtering is
+  // legacy behavior and can hide valid follow-up sessions.
+  useActiveSessionsStream(isAuthenticated);
 
   // Track connection state for reconnection indicator
   useActiveSessionsConnectionState();

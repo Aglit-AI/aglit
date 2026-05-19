@@ -473,27 +473,6 @@ class SSESubscriptionManager {
     }, 100);
   }
 
-  /**
-   * Resolve the agent ID to include in HTTP headers when talking to the remote gateway.
-   * This helps the remote server filter active sessions for the correct agent.
-   */
-  private resolveAgentIdHeader(): string | null {
-    if (this.preferredAgentId) {
-      return this.preferredAgentId;
-    }
-
-    try {
-      const apiAgentId = runtimeAPI.instance.getAgentId();
-      if (typeof apiAgentId === 'string' && apiAgentId.trim().length > 0) {
-        return apiAgentId.trim();
-      }
-    } catch {
-      /* ignore */
-    }
-
-    return 'root-agent';
-  }
-
   setPreferredAgentId(agentId?: string | null): void {
     const nextAgentId =
       typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
@@ -797,9 +776,8 @@ class SSESubscriptionManager {
       };
 
       try {
-        const resolvedAgentId = this.resolveAgentIdHeader();
         // Use RuntimeAPI for consistent URL generation across all contexts.
-        let url = runtimeAPI.getActiveSessionsStreamUrl(resolvedAgentId);
+        let url = runtimeAPI.getActiveSessionsStreamUrl();
 
         if (urlNeedsSigning(url)) {
           try {
@@ -813,7 +791,6 @@ class SSESubscriptionManager {
         // - 2FA session token (X-Aglit-Remote-Session)
         // - Public chat API key
         const headers = await runtimeAPI.getRequestHeaders('GET', undefined, {
-          agentId: resolvedAgentId || undefined,
           path: '/chats/active',
         });
         headers['Accept'] = 'text/event-stream';

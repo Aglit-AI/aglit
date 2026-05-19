@@ -177,6 +177,13 @@ const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
   return formatDeviceLastSeen(device.lastSeen) || 'Status unknown';
 };
 
+const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {
+  if (isDeviceOffline(device)) {
+    return 'text-slate-400';
+  }
+  return 'text-sky-300';
+};
+
 export function RemoteDeviceSelector({
   devices,
   selectedDeviceId,
@@ -259,14 +266,14 @@ export function RemoteDeviceSelector({
           setIsOpen(current => !current);
         }}
         disabled={isSingleton}
-        className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))] focus:outline-none focus-visible:border-sky-300/30 focus-visible:ring-1 focus-visible:ring-sky-300/20"
+        className="flex w-full items-center gap-2 rounded-[18px] border border-slate-600/30 bg-slate-950/35 px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[18px] transition hover:border-sky-300/24 hover:bg-slate-900/45 focus:outline-none focus-visible:border-sky-300/35 focus-visible:ring-1 focus-visible:ring-sky-300/20"
         aria-haspopup="dialog"
         aria-expanded={isSingleton ? false : isOpen}
         aria-label="Select computer"
       >
         <DevicePlatformBrandIcon
           platform={selectedDevice.platform}
-          className="h-[18px] w-[18px] shrink-0 text-white"
+          className={`h-[18px] w-[18px] shrink-0 ${getDeviceIconClasses(selectedDevice)}`}
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
@@ -285,8 +292,7 @@ export function RemoteDeviceSelector({
       </button>
 
       {isOpen && !isSingleton ? (
-        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(28rem,calc(100vh-7rem))] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
-          <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(28rem,calc(100vh-7rem))] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-slate-600/30 bg-slate-950/82 p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[24px]">
           <div className="relative px-2 pb-2 pt-1">
             <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
               Computers
@@ -312,16 +318,18 @@ export function RemoteDeviceSelector({
                           onChange(device.deviceId);
                           setIsOpen(false);
                         }}
-                        className={`flex w-full items-center gap-3 rounded-[18px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition ${
+                        className={`flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
                           isSelected
-                            ? 'border-white/14 bg-[linear-gradient(135deg,rgba(255,255,255,0.14),rgba(125,211,252,0.12),rgba(15,23,42,0.26))] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(255,255,255,0.16),inset_0_0_0_1px_rgba(255,255,255,0.05)] backdrop-blur-[18px]'
-                            : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
+                            ? 'border-sky-300/24 bg-sky-300/[0.085] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(125,211,252,0.15)] backdrop-blur-[18px]'
+                            : 'border-slate-700/45 bg-slate-900/28 hover:border-slate-500/45 hover:bg-slate-800/40'
                         }`}
                       >
-                        <DevicePlatformBrandIcon
-                          platform={device.platform}
-                          className="h-5 w-5 shrink-0 text-slate-100"
-                        />
+                        <span className="inline-grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-slate-950/45 ring-1 ring-slate-500/20">
+                          <DevicePlatformBrandIcon
+                            platform={device.platform}
+                            className={`h-[18px] w-[18px] ${getDeviceIconClasses(device)}`}
+                          />
+                        </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200/70">
                             Computer

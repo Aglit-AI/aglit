@@ -189,6 +189,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [desktopDockPosition, setDesktopDockPosition] = useState<{ x: number; y: number } | null>(
     null
   );
+  const playerRootRef = useRef<HTMLDivElement | null>(null);
   const webRtcBackgroundVideoRef = useRef<HTMLVideoElement | null>(null);
   const desktopDockDragRef = useRef<{
     pointerId: number;
@@ -219,16 +220,19 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     event.preventDefault();
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
+    const rootRect = playerRootRef.current?.getBoundingClientRect();
+    const boundsLeft = rootRect?.left ?? 0;
+    const boundsTop = rootRect?.top ?? 0;
     desktopDockDragRef.current = {
       pointerId: event.pointerId,
       startPointerX: event.clientX,
       startPointerY: event.clientY,
-      startDockX: rect.left,
-      startDockY: rect.top,
+      startDockX: rect.left - boundsLeft,
+      startDockY: rect.top - boundsTop,
       dockWidth: rect.width,
       dockHeight: rect.height,
     };
-    setDesktopDockPosition({ x: rect.left, y: rect.top });
+    setDesktopDockPosition({ x: rect.left - boundsLeft, y: rect.top - boundsTop });
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -569,8 +573,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       event.preventDefault();
       const nextX = dragState.startDockX + event.clientX - dragState.startPointerX;
       const nextY = dragState.startDockY + event.clientY - dragState.startPointerY;
-      const maxX = Math.max(8, window.innerWidth - dragState.dockWidth - 8);
-      const maxY = Math.max(8, window.innerHeight - dragState.dockHeight - 8);
+      const rootRect = playerRootRef.current?.getBoundingClientRect();
+      const boundsWidth = rootRect?.width ?? window.innerWidth;
+      const boundsHeight = rootRect?.height ?? window.innerHeight;
+      const maxX = Math.max(8, boundsWidth - dragState.dockWidth - 8);
+      const maxY = Math.max(8, boundsHeight - dragState.dockHeight - 8);
       setDesktopDockPosition({
         x: Math.min(Math.max(8, nextX), maxX),
         y: Math.min(Math.max(8, nextY), maxY),
@@ -760,6 +767,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   return (
     <div
+      ref={playerRootRef}
       data-testid="webrtc-live-stream-player"
       className={`${containerClasses} ${className ?? ''}`}
       style={{
@@ -769,7 +777,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ...(fitPreviewToContent && isPreview
           ? { width: 'fit-content', maxWidth: '100%' }
           : { width: '100%' }),
-        ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
+        ...(hideWindowChrome || zIndex !== undefined ? { position: 'relative' as const } : {}),
+        ...(zIndex !== undefined ? { zIndex } : {}),
       }}
     >
       {floatingDesktopControls}

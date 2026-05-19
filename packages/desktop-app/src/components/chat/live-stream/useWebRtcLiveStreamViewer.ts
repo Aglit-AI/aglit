@@ -49,6 +49,7 @@ const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
+const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 10_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
@@ -849,6 +850,24 @@ export const useWebRtcLiveStreamViewer = ({
         setWebRtcUnavailableMessage(null);
       };
 
+      const markMediaConnectionReady = (): void => {
+        if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+          return;
+        }
+        if (!hasEstablishedRemoteVideo()) {
+          return;
+        }
+        if (webRtcConnectTimeoutRef.current != null) {
+          window.clearTimeout(webRtcConnectTimeoutRef.current);
+          webRtcConnectTimeoutRef.current = null;
+        }
+        webRtcStartingRef.current = false;
+        webRtcConnectedRef.current = true;
+        setWebRtcConnected(true);
+        setWebRtcBootstrapping(false);
+        setWebRtcUnavailableMessage(null);
+      };
+
       const restartDisconnectedPeer = (reason: string): void => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
@@ -993,21 +1012,17 @@ export const useWebRtcLiveStreamViewer = ({
         }
         if (
           (peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed') &&
-          hasEstablishedRemoteVideo() &&
-          hasOpenInputChannel()
+          hasEstablishedRemoteVideo()
         ) {
-          markInteractiveConnectionReady();
+          markMediaConnectionReady();
+          if (hasOpenInputChannel()) {
+            markInteractiveConnectionReady();
+          }
         }
-        if (
-          peer.iceConnectionState === 'disconnected' ||
-          peer.iceConnectionState === 'failed' ||
-          peer.iceConnectionState === 'closed'
-        ) {
+        if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'closed') {
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
-          if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'closed') {
-            restartDisconnectedPeer(`ice connection ${peer.iceConnectionState}`);
-          }
+          restartDisconnectedPeer(`ice connection ${peer.iceConnectionState}`);
         }
         console.log('[WebRTCLiveStreamWindow] ICE connection state changed', {
           sessionId,
@@ -1055,14 +1070,12 @@ export const useWebRtcLiveStreamViewer = ({
         }
         if (peer.connectionState === 'connected') {
           if (hasEstablishedRemoteVideo()) {
+            markMediaConnectionReady();
             if (hasOpenInputChannel()) {
               markInteractiveConnectionReady();
-            } else {
-              webRtcConnectedRef.current = true;
             }
           }
         } else if (
-          peer.connectionState === 'disconnected' ||
           peer.connectionState === 'failed' ||
           peer.connectionState === 'closed'
         ) {
@@ -1102,7 +1115,7 @@ export const useWebRtcLiveStreamViewer = ({
             ) {
               restartDisconnectedPeer('peer connection disconnected');
             }
-          }, 1_500);
+          }, WEBRTC_DISCONNECTED_RESTART_GRACE_MS);
         }
       };
 
@@ -1150,10 +1163,12 @@ export const useWebRtcLiveStreamViewer = ({
         if (
           (peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
-            peer.iceConnectionState === 'completed') &&
-          hasOpenInputChannel()
+            peer.iceConnectionState === 'completed')
         ) {
-          markInteractiveConnectionReady();
+          markMediaConnectionReady();
+          if (hasOpenInputChannel()) {
+            markInteractiveConnectionReady();
+          }
         }
       };
 

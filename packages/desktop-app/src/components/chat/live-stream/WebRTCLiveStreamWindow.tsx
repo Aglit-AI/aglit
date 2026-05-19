@@ -397,7 +397,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handlePlatformShortcut,
     handleReturnKeySubmit,
     handleSearchShortcut,
-    handleSensitiveTypeSubmit,
     handleTouchCancel,
     handleTouchEnd,
     handleTouchMove,
@@ -411,13 +410,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     modifierPanelRows,
     pendingModifier,
     pointerMode,
-    sensitiveTypeInput,
     setPointerMode,
-    setShowSensitiveTypePanel,
-    setSensitiveTypeInput,
     setShowTypePanel,
     setTypeInput,
-    showSensitiveTypePanel,
     showTypePanel,
     typeInput,
     typeInputRef,
@@ -438,6 +433,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
     webRtcVideoRef,
+    workspaceId,
   });
 
   const formatTimestamp = useCallback((ts: number) => {
@@ -766,7 +762,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       handlePlatformShortcut={handlePlatformShortcut}
       handleReturnKeySubmit={handleReturnKeySubmit}
       handleSearchShortcut={handleSearchShortcut}
-      handleSensitiveTypeSubmit={handleSensitiveTypeSubmit}
       handleTypeSubmit={handleTypeSubmit}
       framesVisible={framesVisible}
       isInteractive={isRtcInteractive}
@@ -781,13 +776,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       panelPlacement={panelPlacement}
       pointerMode={pointerMode}
       sendPreviewLabel={sendPreviewLabel}
-      sensitiveTypeInput={sensitiveTypeInput}
       setPointerMode={setPointerMode}
-      setShowSensitiveTypePanel={setShowSensitiveTypePanel}
-      setSensitiveTypeInput={setSensitiveTypeInput}
       setShowTypePanel={setShowTypePanel}
       setTypeInput={setTypeInput}
-      showSensitiveTypePanel={showSensitiveTypePanel}
       showTypePanel={showTypePanel}
       typeInput={typeInput}
       typeInputRef={typeInputRef}

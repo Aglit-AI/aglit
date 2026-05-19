@@ -42,6 +42,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
+  workspaceId?: string | null;
 };
 
 type LocalCursorOverlayState = {
@@ -95,6 +96,7 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
   webRtcVideoRef,
+  workspaceId,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
@@ -102,8 +104,6 @@ export const useWebRtcLiveStreamInteractions = ({
   const [zoom, setZoom] = useState(1);
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
-  const [showSensitiveTypePanel, setShowSensitiveTypePanel] = useState(false);
-  const [sensitiveTypeInput, setSensitiveTypeInput] = useState('');
   const [pointerMode, setPointerMode] = useState<'touch' | 'trackpad'>('touch');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
@@ -223,10 +223,16 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!sessionId) {
         throw new Error('Missing sessionId for WebRTC input fallback');
       }
+      const targetAgentId =
+        typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
       await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
         input: {
           sessionId,
-          body: agentId?.trim() ? { ...payload, agentId: agentId.trim() } : payload,
+          body: targetAgentId ? { ...payload, agentId: targetAgentId } : payload,
+        },
+        query: {
+          ...(targetAgentId ? { agentId: targetAgentId } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
         },
       });
     },
@@ -1587,29 +1593,6 @@ export const useWebRtcLiveStreamInteractions = ({
     }, 0);
   }, [interaction, pendingModifier, typeInput]);
 
-  const handleSensitiveTypeSubmit = useCallback(
-    (submitWithReturn = false) => {
-      const value = sensitiveTypeInput;
-      if (!value || !interaction.isReady) {
-        return;
-      }
-      void interaction.type({
-        text: value,
-        reason: 'User sensitive type from live stream key panel',
-        sensitive: true,
-      });
-      if (submitWithReturn) {
-        void interaction.key({
-          key: 'enter',
-          reason: 'User return key after sensitive type from live stream key panel',
-        });
-      }
-      setSensitiveTypeInput('');
-      setShowSensitiveTypePanel(false);
-    },
-    [interaction, sensitiveTypeInput]
-  );
-
   const handleReturnKeySubmit = useCallback(() => {
     if (!interaction.isReady) {
       return;
@@ -1706,7 +1689,6 @@ export const useWebRtcLiveStreamInteractions = ({
     handlePlatformShortcut,
     handleReturnKeySubmit,
     handleSearchShortcut,
-    handleSensitiveTypeSubmit,
     handleTouchCancel,
     handleTouchEnd,
     handleTouchMove,
@@ -1721,13 +1703,9 @@ export const useWebRtcLiveStreamInteractions = ({
     modifierPanelRows,
     pendingModifier,
     pointerMode,
-    sensitiveTypeInput,
     setPointerMode,
     setShowTypePanel,
-    setShowSensitiveTypePanel,
-    setSensitiveTypeInput,
     setTypeInput,
-    showSensitiveTypePanel,
     showTypePanel,
     typeInput,
     typeInputRef,

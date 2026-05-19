@@ -1409,15 +1409,25 @@ export class PathManager {
 
   static getScreenCaptureHelperCandidates(): string[] {
     const candidates: string[] = [];
+    const addCandidate = (candidate: string | null | undefined) => {
+      if (!candidate) {
+        return;
+      }
+      const trimmed = candidate.trim();
+      if (!trimmed || candidates.includes(trimmed)) {
+        return;
+      }
+      candidates.push(trimmed);
+    };
     const override = process.env.AGLIT_SCK_HELPER_PATH;
     if (override && override.trim().length > 0) {
-      candidates.push(override);
+      addCandidate(override);
     }
 
-    if (this.isDevMode()) {
-      const workspaceRoot = this.findWorkspaceRoot();
+    const workspaceRoot = this.findWorkspaceRoot();
+    const addWorkspaceCandidates = () => {
       if (!workspaceRoot) {
-        throw new Error('Cannot find workspace root for dev screen-capture-helper');
+        return;
       }
       const distPath = path.join(
         workspaceRoot,
@@ -1438,16 +1448,38 @@ export class PathManager {
         'debug',
         'screen-capture-helper'
       );
+      const devElectronPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-dev-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper'
+      );
 
       if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
-        candidates.push(debugPath, distPath);
+        addCandidate(debugPath);
+        addCandidate(devElectronPath);
+        addCandidate(distPath);
       } else {
-        candidates.push(distPath, debugPath);
+        addCandidate(devElectronPath);
+        addCandidate(distPath);
+        addCandidate(debugPath);
       }
+    };
+
+    if (this.isDevMode()) {
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev screen-capture-helper');
+      }
+      addWorkspaceCandidates();
       return candidates;
     }
 
-    return [this.getScreenCaptureHelperPath()];
+    addCandidate(this.getScreenCaptureHelperPath());
+    addWorkspaceCandidates();
+    return candidates;
   }
 
   static getCameraCaptureHelperPath(): string {

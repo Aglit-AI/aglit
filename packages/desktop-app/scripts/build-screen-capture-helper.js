@@ -9,6 +9,8 @@ const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'screen-capture-helper');
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'screen-capture-helper');
+const devElectronOutputDir = path.join(packageDir, 'dist-dev-electron', 'desktop-app', 'bin');
+const devElectronOutputBinaryPath = path.join(devElectronOutputDir, 'screen-capture-helper');
 
 // Check if we're building for dev or prod
 const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
@@ -71,10 +73,11 @@ function ensureSwiftBinary() {
 }
 
 function copyBinaryToDist() {
-  // Only copy to dist-electron for production builds
-  // Dev mode uses the binary directly from .build/debug/
   if (isDevBuild) {
-    log(`Dev build ready at ${binaryPath}`);
+    fs.mkdirSync(devElectronOutputDir, { recursive: true });
+    fs.copyFileSync(binaryPath, devElectronOutputBinaryPath);
+    fs.chmodSync(devElectronOutputBinaryPath, 0o755);
+    log(`Dev helper copied to ${devElectronOutputBinaryPath}`);
     return;
   }
 
@@ -82,6 +85,11 @@ function copyBinaryToDist() {
   fs.copyFileSync(binaryPath, outputBinaryPath);
   fs.chmodSync(outputBinaryPath, 0o755);
   log(`Helper copied to ${outputBinaryPath}`);
+
+  fs.mkdirSync(devElectronOutputDir, { recursive: true });
+  fs.copyFileSync(binaryPath, devElectronOutputBinaryPath);
+  fs.chmodSync(devElectronOutputBinaryPath, 0o755);
+  log(`Helper copied to ${devElectronOutputBinaryPath}`);
 }
 
 function main() {

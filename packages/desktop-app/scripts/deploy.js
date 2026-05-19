@@ -5258,9 +5258,17 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   return parts.join(' ');
 }
 
+function parseManagedRolloutConcurrency(hostCount) {
+  const raw = Number.parseInt((process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '3').trim(), 10);
+  if (!Number.isFinite(raw) || raw < 1) {
+    return Math.min(3, hostCount);
+  }
+  return Math.max(1, Math.min(raw, hostCount));
+}
+
 async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false }) {
   const results = [];
-  for (const host of hosts) {
+  const deployOneHost = async host => {
     const label = `${host.hostId || host.endpoint} (${host.deviceName})`;
     const payload = payloadsByPlatform?.[host.platform];
     if (!payload?.sourceApp) {
@@ -5275,22 +5283,57 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
     if (isDryRun) {
       log(`DRY RUN managed rollout target: ${label}`);
       log(`DRY RUN command: ${command}`);
-      results.push({ hostId: host.hostId, elapsedMs: 0, dryRun: true });
-      continue;
+      return { hostId: host.hostId, elapsedMs: 0, dryRun: true };
     }
 
     log(`Starting managed rollout for ${label}...`);
     const startedAt = Date.now();
-    run(command, { stdio: 'inherit', cwd: REPO_ROOT });
+    await runAsync(command, {
+      cwd: REPO_ROOT,
+      label: `managed rollout for ${label}`,
+    });
     const elapsedMs = Date.now() - startedAt;
     success(`Managed rollout succeeded for ${label} in ${(elapsedMs / 1000).toFixed(1)}s`);
-    results.push({
+    return {
       hostId: host.hostId,
       endpoint: host.endpoint,
       targetDeviceId: host.targetDeviceId,
       elapsedMs,
-    });
+    };
+  };
+
+  if (isDryRun) {
+    for (const host of hosts) {
+      results.push(await deployOneHost(host));
+    }
+    return results;
   }
+
+  const platformGroupsByName = new Map();
+  hosts.forEach((host, index) => {
+    const platform = host.platform || 'unknown';
+    const group = platformGroupsByName.get(platform) || [];
+    group.push({ host, index });
+    platformGroupsByName.set(platform, group);
+  });
+
+  const platformGroups = Array.from(platformGroupsByName.entries());
+  const concurrency = parseManagedRolloutConcurrency(platformGroups.length);
+  log(
+    `Deploying ${hosts.length} managed host(s) across ${platformGroups.length} platform group(s) with concurrency=${concurrency}`
+  );
+  let cursor = 0;
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (cursor < platformGroups.length) {
+      const index = cursor;
+      cursor += 1;
+      const [, group] = platformGroups[index];
+      for (const target of group) {
+        results[target.index] = await deployOneHost(target.host);
+      }
+    }
+  });
+  await Promise.all(workers);
   return results;
 }
 
