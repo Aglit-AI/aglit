@@ -21,42 +21,6 @@ const firstLocalNonEmptyString = (...candidates: unknown[]): string | null => {
   return null;
 };
 
-const buildOptimisticSessionSnapshot = ({
-  agentId,
-  agentName,
-  message,
-  sessionId,
-  title,
-}: {
-  agentId: string;
-  agentName: string;
-  message: string;
-  sessionId: string;
-  title: string;
-}): SessionConversation => {
-  const now = new Date();
-  return {
-    id: sessionId,
-    agentId,
-    agentName,
-    sessionPath: '',
-    startTime: now,
-    lastActivity: now,
-    title,
-    messages: [
-      {
-        role: 'user',
-        content: message,
-        timestamp: now,
-        status: 'sent',
-      },
-    ],
-    toolExecutions: [],
-    pausedAction: null,
-    sessionContext: {},
-  };
-};
-
 const toValidDate = (value: unknown): Date => {
   if (value instanceof Date && Number.isFinite(value.getTime())) {
     return value;
@@ -174,7 +138,6 @@ export function useMobileChatOpeners(props: any) {
     setChatLandingSubmitting,
     setChatLandingDraft,
     initializeChatSession,
-    executeChatTool,
     resolveSelectedWorkspaceId,
     t,
     chats,
@@ -476,7 +439,7 @@ export function useMobileChatOpeners(props: any) {
   const handleSubmitChatLanding = useCallback(
     async (
       messageOverride?: string,
-      options?: {
+      _options?: {
         provider?: ChatProviderOverride;
       }
     ) => {
@@ -484,7 +447,6 @@ export function useMobileChatOpeners(props: any) {
         return;
       }
 
-      const providerOverride = options?.provider;
       const trimmedMessage =
         typeof messageOverride === 'string' ? messageOverride.trim() : chatLandingDraft.trim();
       if (!trimmedMessage) {
@@ -532,13 +494,6 @@ export function useMobileChatOpeners(props: any) {
         });
         const sessionId = initialized.sessionId;
 
-        const initialSessionSnapshot = buildOptimisticSessionSnapshot({
-          agentId: selectedChatLandingAgentId,
-          agentName: selectedChatLandingAgentName,
-          message: trimmedMessage,
-          sessionId,
-          title: trimmedMessage,
-        });
         setChatLandingDraft('');
         queueActiveChat({
           agentId: resolvedAgent.agentId,
@@ -546,25 +501,8 @@ export function useMobileChatOpeners(props: any) {
           title: trimmedMessage,
           workspaceId: workspaceId ?? undefined,
           mode: 'chat',
-          initialSessionSnapshot,
-        });
-        void executeChatTool(
-          {
-            action: 'send_message',
-            agent_id: selectedChatLandingAgentId,
-            session_id: sessionId,
-            message: trimmedMessage,
-            await_response: false,
-            ...(workspaceId ? { workspaceId } : {}),
-            ...(providerOverride ? { provider: providerOverride } : {}),
-          },
-          'UI: Send initial mobile chat home message'
-        ).catch((error: unknown) => {
-          console.warn('Failed to dispatch initial chat message from mobile chat home', error);
-          Alert.alert(
-            'Unable to send message',
-            error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
-          );
+          pendingLaunchMessage: trimmedMessage,
+          openLoadingImmediately: true,
         });
       } catch (error) {
         console.warn('Failed to start chat from mobile chat home', error);
@@ -580,7 +518,6 @@ export function useMobileChatOpeners(props: any) {
       activeRemoteDeviceIdRef,
       chatLandingDraft,
       chatLandingSubmitting,
-      executeChatTool,
       initializeChatSession,
       logAppEvent,
       openChatLandingAgent,

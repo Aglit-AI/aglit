@@ -8,17 +8,13 @@ import type {
   SessionConversation,
   SessionMessage,
 } from '@aglit-ai/types';
-import {
-  AVATAR_MODELS,
-  RuntimeApiEndpoint,
-  getAvatarModel,
-  normalizeProviderInput,
-} from '@aglit-ai/types';
+import { AVATAR_MODELS, getAvatarModel, normalizeProviderInput } from '@aglit-ai/types';
 import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
-import { getRemoteRouteState } from '../../../config/api';
+import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/api';
+import { matchRemoteRoute } from '../../../config/remote-route-paths';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
@@ -67,10 +63,7 @@ import {
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import {
-  canRenderInLiveStreamSurface,
-  isRunningDesktopLiveStream,
-} from '../live-stream/liveStreamSurfaceEligibility';
+import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -539,6 +532,64 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     (remoteScopedSurface === 'chat' ||
       remoteScopedSurface === 'new-chat' ||
       remoteScopedSurface === 'home');
+  const openMobileNativeRemoteSurface = useCallback(
+    (surface: 'computer' | 'terminal'): boolean => {
+      if (typeof window === 'undefined') {
+        return false;
+      }
+      const bridge = (
+        window as Window & {
+          ReactNativeWebView?: { postMessage?: (value: string) => void };
+          __AGLIT_MOBILE_CLIENT__?: boolean;
+        }
+      ).ReactNativeWebView;
+      const isMobileClient =
+        (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ ===
+          true || typeof bridge?.postMessage === 'function';
+      if (!isMobileClient) {
+        return false;
+      }
+
+      const route = matchRemoteRoute(window.location.pathname);
+      const deviceId = route.deviceId?.trim() || '';
+      const surfaceWorkspaceId = workspaceId?.trim() || route.workspaceId?.trim() || '';
+      if (!deviceId || !surfaceWorkspaceId) {
+        return false;
+      }
+
+      const urlPath = buildRemoteAccessViewPath(deviceId, surfaceWorkspaceId, { page: surface });
+      const surfaceParams = new URLSearchParams();
+      if (routeSessionId?.trim()) {
+        surfaceParams.set('sessionId', routeSessionId.trim());
+      }
+      if (agentId?.trim()) {
+        surfaceParams.set('agentId', agentId.trim());
+      }
+      const urlPathWithContext = surfaceParams.toString()
+        ? `${urlPath}?${surfaceParams.toString()}`
+        : urlPath;
+      try {
+        bridge?.postMessage?.(
+          JSON.stringify({
+            type: 'openRemoteSurface',
+            surface,
+            deviceId,
+            workspaceId: surfaceWorkspaceId,
+            urlPath: urlPathWithContext,
+          })
+        );
+      } catch (error) {
+        console.warn('[ChatDialog] Failed to post native remote surface request', error);
+      }
+      try {
+        window.location.assign(urlPathWithContext);
+      } catch (error) {
+        console.warn('[ChatDialog] Failed to navigate to mobile remote surface', error);
+      }
+      return true;
+    },
+    [agentId, routeSessionId, workspaceId]
+  );
   const enableInlinePublicStreamLayout =
     isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
   const isSplitLayoutEnabled = windowed || enableInlinePublicStreamLayout;
@@ -2630,6 +2681,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const isChatActive =
     stopLatchActive ||
     loading ||
+    hasExecutingToolExecution ||
+    (!awaitingUserMessage && chatActiveSessionEntry?.status === 'active') ||
     (!awaitingUserMessage && chatActiveSessionEntry?.isStreaming === true) ||
     pendingToolApproval?.status === 'pending' ||
     chatActiveSessionEntry?.hasPendingApproval === true ||
@@ -4491,10 +4544,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const isLiveDesktopStreamVisibleInPublicPane = Boolean(
     isDesktopStreamVisibleInPublicPane && desktopStream && isStreamRunning(desktopStream)
   );
+  const isDesktopStreamActiveOrSelectedForPublicPane = Boolean(
+    desktopStream?.streamId &&
+      (isDesktopStreamSelectedForPublicPane ||
+        activeStreamId === desktopStream.streamId ||
+        activeStream?.streamId === desktopStream.streamId)
+  );
+  const isRunningDesktopStreamActiveOrSelectedForPublicPane = Boolean(
+    isDesktopStreamActiveOrSelectedForPublicPane && desktopStream && isStreamRunning(desktopStream)
+  );
   const handleOpenComputerWithSplitReveal = useCallback(
     async (options?: { auto?: boolean }) => {
+      if (openMobileNativeRemoteSurface('computer')) {
+        return;
+      }
       if (!isPublicLayout) {
         await handleOpenComputer(options);
+        return;
+      }
+
+      setTerminalDialogOpen(false);
+
+      if (
+        isSplitStreamPaneCollapsed &&
+        (isRunningDesktopStreamActiveOrSelectedForPublicPane || startingPublicDesktopStream)
+      ) {
+        setIsSplitStreamPaneCollapsed(false);
         return;
       }
 
@@ -4517,103 +4592,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
-      const existingDesktopStreamId =
-        desktopStream &&
-        isRunningDesktopLiveStream(desktopStream) &&
-        (!agentId || desktopStream.agentId === agentId) &&
-        typeof desktopStream.streamId === 'string' &&
-        desktopStream.streamId.trim().length > 0
-          ? desktopStream.streamId
-          : null;
-
-      if (existingDesktopStreamId) {
-        await openLiveStreamWithTracking(
-          targetSessionId,
-          existingDesktopStreamId,
-          'desktop_button_fullscreen'
-        );
-        return;
-      }
-
-      if (!allowSessionActions) {
-        showInfo(t('chat.desktopMirroring.desktopAccessUnavailable'));
-        return;
-      }
-
-      const targetAgentId =
-        (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : null) ??
-        desktopStream?.agentId ??
-        null;
-      if (!targetAgentId) {
-        showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
-        return;
-      }
-
-      const result = await runtimeAPI.requestEndpoint(
-        RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
-        {
-          input: {
-            sessionId: targetSessionId,
-            displayId: 1,
-            streamTransport: 'webrtc',
-            reason: 'UI: Open computer stream fullscreen',
-            agentId: targetAgentId,
-          },
-          query: workspaceId ? { workspaceId } : undefined,
-        }
-      );
-
-      if (result?.success && result.streamId) {
-        const nextStreamId = result.streamId.trim().length > 0 ? result.streamId.trim() : 'display-1';
-        const now = Date.now();
-        useLiveStreamStore.getState().updateStream(
-          targetSessionId,
-          {
-            streamId: nextStreamId,
-            appId: 'desktop',
-            appName: 'Desktop',
-            appIcon: null,
-            windowId: 'display:1',
-            windowName: 'Desktop',
-            sessionId: targetSessionId,
-            agentId: targetAgentId,
-            timestamp: now,
-            createdAt: now,
-            updatedAt: now,
-            status: 'running',
-            frames: [],
-            annotations: [],
-          },
-          targetAgentId
-        );
-        await openLiveStreamWithTracking(
-          targetSessionId,
-          nextStreamId,
-          'desktop_button_fullscreen'
-        );
-        return;
-      }
-
-      showInfo(result?.error || t('chat.desktopMirroring.unableStartDesktopStream'));
+      await handleOpenComputer(options);
     },
     [
-      agentId,
-      allowSessionActions,
+      activeStream?.streamId,
+      activeStreamId,
       closeLiveStreamWithTracking,
-      desktopStream,
       handleOpenComputer,
       isLiveDesktopStreamVisibleInPublicPane,
       isPublicLayout,
-      openLiveStreamWithTracking,
+      isRunningDesktopStreamActiveOrSelectedForPublicPane,
+      isSplitStreamPaneCollapsed,
+      openMobileNativeRemoteSurface,
       resolveStreamSessionId,
       setIsSplitStreamPaneCollapsed,
+      setTerminalDialogOpen,
       sessionForTimeline.id,
       sessionId,
       sessionIdForStreams,
-      showInfo,
       startingPublicDesktopStream,
-      t,
-      workspaceId,
     ]
   );
   const isPublicComputerButtonActive = isSplitLayoutEnabled
@@ -4635,6 +4632,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ? publicPaneStream
     : null;
   const handleRemoteTerminalNavigation = useCallback(() => {
+    if (openMobileNativeRemoteSurface('terminal')) {
+      return;
+    }
     if (terminalDialogOpen) {
       setTerminalDialogOpen(false);
       return;
@@ -4643,6 +4643,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void handleOpenTerminal();
   }, [
     handleOpenTerminal,
+    openMobileNativeRemoteSurface,
     setIsSplitStreamPaneCollapsed,
     setTerminalDialogOpen,
     terminalDialogOpen,
@@ -5590,7 +5591,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowAudioCapture={resolvedAllowAudioCapture}
           allowVideoCapture={resolvedAllowVideoCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
-          isLoadingOverride={loading || hydratingSession || localSendPending}
+          isLoadingOverride={effectiveLoading || hydratingSession || localSendPending}
           suggestions={{
             followUpSuggestions:
               suppressInputSuggestions ? [] : sessionForTimeline?.followUpSuggestions,
@@ -5632,19 +5633,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
+  const publicStreamPaneCloseLabel = isTerminalVisibleInPublicPane
+    ? 'Close terminal'
+    : 'Close desktop';
+  const handleClosePublicStreamPane = useCallback(() => {
+    setIsSplitStreamPaneCollapsed(true);
+    if (isTerminalVisibleInPublicPane) {
+      setTerminalDialogOpen(false);
+      return;
+    }
+    closeLiveStreamWithTracking();
+  }, [closeLiveStreamWithTracking, isTerminalVisibleInPublicPane, setTerminalDialogOpen]);
+
   const closePublicStreamPaneButton = (
     <button
       type="button"
       onClick={event => {
         event.stopPropagation();
-        setIsSplitStreamPaneCollapsed(true);
-        closeLiveStreamWithTracking();
+        handleClosePublicStreamPane();
       }}
       onMouseDown={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
       className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
       style={{ zIndex: 999 }}
-      aria-label={t('dialogs.closeDialog')}
+      title={publicStreamPaneCloseLabel}
+      aria-label={publicStreamPaneCloseLabel}
     >
       <X className="h-4 w-4" />
     </button>
@@ -5664,6 +5677,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             sessionId
           )}
           agentId={agentId ?? null}
+          workspaceId={workspaceId}
           allowSessionActions={allowSessionActions}
           showInfo={showInfo}
           executeTool={executeTool}
@@ -5897,6 +5911,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionId
       )}
       agentId={agentId ?? null}
+      workspaceId={workspaceId}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}
       executeTool={executeTool}

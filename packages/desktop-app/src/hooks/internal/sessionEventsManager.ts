@@ -1399,7 +1399,9 @@ class SessionEventsManager {
     this.recentHistoryRefreshTimer = window.setTimeout(() => {
       this.recentHistoryRefreshTimer = null;
       try {
-        void useSessionHistoryStore.getState().loadRecentConversations();
+        void useSessionHistoryStore
+          .getState()
+          .loadRecentConversations(undefined, undefined, undefined, { force: true });
       } catch (error) {
         sessionEventsDebugWarn(
           '⚠️ [SessionEventsManager] Failed to refresh recent conversations:',

@@ -41,6 +41,10 @@ export interface Agent extends ApiAgent {
   apiKeys?: ApiKey[];
 }
 
+const AGENTS_MEMORY_CACHE_MS = 30000;
+let agentsLastLoadedAt = 0;
+let agentsLoadPromise: Promise<void> | null = null;
+
 interface AgentState {
   agents: Agent[];
   currentAgentId: string | null;
@@ -71,7 +75,7 @@ interface AgentState {
     publicUrl?: string | null
   ) => void;
   setAgentAssets: (id: string, assets: AgentAsset[]) => void;
-  refreshAgents: () => Promise<void>;
+  refreshAgents: (options?: { force?: boolean }) => Promise<void>;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
   getLocalAgents: () => Agent[];
@@ -607,22 +611,39 @@ export const useAgentStore = create<AgentState>()(
     getOrganizationAgents: () => {
       return get().agents.filter(agent => agent.scope === 'organization');
     },
-    refreshAgents: async () => {
-      const backendAgents = await loadAgentsFromBackend();
-      if (backendAgents.length > 0) {
-        // Replace with backend list and ensure uniqueness by id
-        const seen = new Set<string>();
-        const uniqueAgents = backendAgents.filter(a =>
-          seen.has(a.id) ? false : (seen.add(a.id), true)
-        );
-        set(state => {
-          const currentId =
-            state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
-              ? state.currentAgentId
-              : (uniqueAgents[0]?.id ?? null);
-          return { agents: uniqueAgents, currentAgentId: currentId };
-        });
+    refreshAgents: async (options?: { force?: boolean }) => {
+      const now = Date.now();
+      if (
+        options?.force !== true &&
+        get().agents.length > 0 &&
+        now - agentsLastLoadedAt < AGENTS_MEMORY_CACHE_MS
+      ) {
+        return;
       }
+      if (agentsLoadPromise) {
+        return agentsLoadPromise;
+      }
+      agentsLoadPromise = (async () => {
+        const backendAgents = await loadAgentsFromBackend();
+        if (backendAgents.length > 0) {
+          // Replace with backend list and ensure uniqueness by id
+          const seen = new Set<string>();
+          const uniqueAgents = backendAgents.filter(a =>
+            seen.has(a.id) ? false : (seen.add(a.id), true)
+          );
+          set(state => {
+            const currentId =
+              state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
+                ? state.currentAgentId
+                : (uniqueAgents[0]?.id ?? null);
+            return { agents: uniqueAgents, currentAgentId: currentId };
+          });
+          agentsLastLoadedAt = Date.now();
+        }
+      })().finally(() => {
+        agentsLoadPromise = null;
+      });
+      return agentsLoadPromise;
     },
   }))
 );

@@ -20,7 +20,12 @@ type UseNewChatLaunchHandlersOptions = {
   draft: string;
   ensureDraftSession: () => Promise<string | null>;
   forcedReferenceId: string | null;
-  loadRecentConversations: () => Promise<unknown> | void;
+  loadRecentConversations: (
+    limit?: number,
+    agentId?: string,
+    offset?: number,
+    options?: { force?: boolean }
+  ) => Promise<unknown> | void;
   pendingAttachment: boolean;
   queuedMessagesLength: number;
   setCurrentView: (view: 'chat') => void;
@@ -86,10 +91,10 @@ export const useNewChatLaunchHandlers = ({
   }, [setDraft, setDraftSessionId, setQueuedMessages]);
 
   const refreshRecentConversations = React.useCallback(() => {
-    void loadRecentConversations();
+    void loadRecentConversations(undefined, undefined, undefined, { force: true });
     if (typeof window !== 'undefined') {
       window.setTimeout(() => {
-        void loadRecentConversations();
+        void loadRecentConversations(undefined, undefined, undefined, { force: true });
       }, 1500);
     }
   }, [loadRecentConversations]);
@@ -321,7 +326,7 @@ export const useNewChatLaunchHandlers = ({
           mode: 'voice',
           agentId,
         });
-        void loadRecentConversations();
+        void loadRecentConversations(undefined, undefined, undefined, { force: true });
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
         showError('Failed to start a new voice session.');

@@ -403,7 +403,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
         setRemoteAccessResult(result);
       }
 
-      await refreshAgents();
+      await refreshAgents({ force: true });
       await useAgentStatusStore.getState().refreshAgent(agent.id);
     } catch (error) {
       console.error('Failed to enable MCP:', error);
@@ -423,7 +423,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
         throw new Error(result.error || 'Failed to disable MCP');
       }
 
-      await refreshAgents();
+      await refreshAgents({ force: true });
       await useAgentStatusStore.getState().refreshAgent(agent.id);
     } catch (error) {
       console.error('Failed to disable MCP:', error);

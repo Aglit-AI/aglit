@@ -18,6 +18,7 @@ import {
   type RemoteSurfaceAuthPayload,
 } from '../utils/remoteSurfaceAuthApi';
 import {
+  clearEncryptionKey,
   generateEncryptionKeyPair,
   getEncryptionKeyInfo,
   hasEncryptionKey,
@@ -157,6 +158,18 @@ export function useRemoteSurfaceAuthGate(
             Boolean(existingRuntimeSessionId) &&
             Boolean(existingRuntimeSessionToken) &&
             runtimeEncryptionReady;
+          if (mobileEmbed && hasRuntimeBootstrap) {
+            setDebugState({
+              phase: 'ready-from-mobile-runtime-bootstrap-precheck',
+              runtimeAuthReady: runtime.authReady,
+              hasSessionId: true,
+              hasSessionToken: true,
+              runtimeEncryptionReady,
+            });
+            setStatus('ready');
+            setRequiresEmail(false);
+            return true;
+          }
           if (hasRuntimeBootstrap) {
             console.log(
               '[useRemoteSurfaceAuthGate] validating existing app-level remote auth bootstrap',
@@ -332,7 +345,46 @@ export function useRemoteSurfaceAuthGate(
                   message: 'Encryption key material is required for this device.',
                 };
               }
-            } else if (hasBootstrapMaterial && encryptionReady) {
+            }
+            let storedEncryptionMatchesServer = true;
+            const serverStoredClientKey = readTrimmedString(payload?.clientEncryptionPublicKey);
+            if (!mobileEmbed && serverStoredClientKey && encryptionReady) {
+              const localEncryptionInfo = await getEncryptionKeyInfo().catch(error => {
+                console.warn(
+                  '[useRemoteSurfaceAuthGate] Failed to read stored encryption key info:',
+                  error
+                );
+                return null;
+              });
+              storedEncryptionMatchesServer =
+                localEncryptionInfo?.publicKeyBase64 === serverStoredClientKey &&
+                localEncryptionInfo.hasServerKey;
+              if (!storedEncryptionMatchesServer) {
+                console.warn('[useRemoteSurfaceAuthGate] Stored encryption key mismatch', {
+                  localKeyPrefix: localEncryptionInfo?.publicKeyBase64?.slice(0, 16) ?? null,
+                  serverKeyPrefix: serverStoredClientKey.slice(0, 16),
+                });
+                clearStaleRemoteSurfaceSessionState();
+                await clearEncryptionKey().catch(error => {
+                  console.warn(
+                    '[useRemoteSurfaceAuthGate] Failed to clear stale encryption key:',
+                    error
+                  );
+                });
+                setDebugState({
+                  phase: 'stale-encryption-key-cleared',
+                  hadBootstrapMaterial: hasBootstrapMaterial,
+                  encryptionReady,
+                });
+              }
+            }
+
+            if (
+              !mobileEmbed &&
+              hasBootstrapMaterial &&
+              encryptionReady &&
+              storedEncryptionMatchesServer
+            ) {
               setDebugState({
                 phase: 'ready-from-bootstrap',
               });
@@ -609,7 +661,22 @@ export function useRemoteSurfaceAuthGate(
       return;
     }
 
-    const handleAuthRequired = () => {
+    const handleAuthRequired = (event: Event) => {
+      const reason =
+        event instanceof CustomEvent && typeof event.detail?.reason === 'string'
+          ? event.detail.reason
+          : null;
+      if (reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed') {
+        clearStaleRemoteSurfaceSessionState();
+        void clearEncryptionKey()
+          .catch(error => {
+            console.warn('[useRemoteSurfaceAuthGate] Failed to clear mismatched key:', error);
+          })
+          .finally(() => {
+            void runAuthCheck();
+          });
+        return;
+      }
       void runAuthCheck();
     };
 

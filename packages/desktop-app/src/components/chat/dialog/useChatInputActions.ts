@@ -73,13 +73,16 @@ export const useChatInputRuntimeState = ({
     sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
   );
   const sessionIsActive = Boolean(
-    activeSessionEntry?.isStreaming === true || activeSessionEntry?.hasPendingApproval === true
+    activeSessionEntry?.status === 'active' ||
+      activeSessionEntry?.isStreaming === true ||
+      activeSessionEntry?.hasPendingApproval === true
   );
   const hasPendingApprovalHint =
     effectivePendingApprovalPending ||
     activeSessionEntry?.hasPendingApproval === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
   const streamSessionActive =
+    streamKeySessionEntry?.status === 'active' ||
     streamKeySessionEntry?.isStreaming === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
   const hasActiveRunSignals =

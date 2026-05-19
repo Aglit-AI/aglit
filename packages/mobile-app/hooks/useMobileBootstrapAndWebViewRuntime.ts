@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
+import { arrayBufferToBase64 } from '../crypto';
 
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
@@ -31,7 +32,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     sharedKeychainModule,
     inferSigningAlgorithm,
     deriveAESKey,
-    arrayBufferToBase64,
     generateNonce,
     clearRefreshTimer,
     applyAuthPayload,
@@ -191,7 +191,6 @@ true;
     },
     [
       accessTokenRef,
-      arrayBufferToBase64,
       chatWebViewRef,
       clientInstanceIdRef,
       derivedAesKeyRef,

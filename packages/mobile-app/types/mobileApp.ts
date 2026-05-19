@@ -167,6 +167,7 @@ export type ActiveChatTarget = {
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
   initialSessionSnapshot?: SessionConversation | null;
+  pendingLaunchMessage?: string | null;
   openLoadingImmediately?: boolean;
   surface?: 'chat' | 'computer' | 'terminal';
   platform?: 'mac' | 'win' | 'linux' | null;

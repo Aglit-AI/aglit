@@ -711,6 +711,63 @@ const readEmbeddedInitialSessionSnapshot = (): SessionConversation | null => {
   return null;
 };
 
+const readMobilePendingNewChatLaunch = (
+  sessionId: string,
+  options?: { consume?: boolean }
+): {
+  sessionId: string;
+  agentId: string | null;
+  workspaceId: string | null;
+  message: string;
+  attachments?: null;
+  createdAt: number;
+} | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const pending = (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__;
+  if (!pending || typeof pending !== 'object' || Array.isArray(pending)) {
+    return null;
+  }
+  const pendingSessionId =
+    typeof pending.sessionId === 'string' && pending.sessionId.trim().length > 0
+      ? pending.sessionId.trim()
+      : null;
+  const message =
+    typeof pending.message === 'string' && pending.message.trim().length > 0
+      ? pending.message.trim()
+      : null;
+  if (!pendingSessionId || pendingSessionId !== sessionId || !message) {
+    return null;
+  }
+  if (options?.consume === true) {
+    try {
+      delete (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__;
+    } catch {
+      (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = null;
+    }
+  }
+  return {
+    sessionId: pendingSessionId,
+    agentId:
+      typeof pending.agentId === 'string' && pending.agentId.trim().length > 0
+        ? pending.agentId.trim()
+        : null,
+    workspaceId:
+      typeof pending.workspaceId === 'string' && pending.workspaceId.trim().length > 0
+        ? pending.workspaceId.trim()
+        : null,
+    message,
+    attachments: null,
+    createdAt: typeof pending.createdAt === 'number' ? pending.createdAt : Date.now(),
+  };
+};
+
+const consumeMobilePendingNewChatLaunch = (
+  sessionId: string
+): ReturnType<typeof readMobilePendingNewChatLaunch> =>
+  readMobilePendingNewChatLaunch(sessionId, { consume: true });
+
 const extractChatRouteParams = (
   pathname: string | null | undefined
 ): { agentId: string | null; sessionId: string | null } => {
@@ -4298,7 +4355,9 @@ export function RemoteChatPage() {
       return;
     }
 
-    const pendingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId);
+    const pendingLaunch = useRemoteNewChatLaunchStore
+      .getState()
+      .peekLaunch(normalizedSessionId);
     if (!pendingLaunch) {
       return;
     }
@@ -4309,9 +4368,9 @@ export function RemoteChatPage() {
     pendingRemoteNewChatLaunchSessionIdRef.current = normalizedSessionId;
     setProcessingRemoteNewChatLaunchSessionId(normalizedSessionId);
     void (async () => {
-      const consumedLaunch = useRemoteNewChatLaunchStore
-        .getState()
-        .consumeLaunch(normalizedSessionId);
+      const consumedLaunch =
+        useRemoteNewChatLaunchStore.getState().consumeLaunch(normalizedSessionId) ??
+        pendingLaunch;
       if (!consumedLaunch) {
         pendingRemoteNewChatLaunchSessionIdRef.current = null;
         setProcessingRemoteNewChatLaunchSessionId(null);
@@ -4908,7 +4967,7 @@ export function RemoteChatPage() {
     let cancelled = false;
     let pollTimer: number | null = null;
     let hostedPollAttempts = 0;
-    const hostedPollLimit = 40;
+    const hostedPollLimit = 180;
 
     const pollConversation = async () => {
       try {
@@ -4980,16 +5039,11 @@ export function RemoteChatPage() {
           }
           return message.role !== 'user';
         });
-        const hasLiveStreamSnapshots =
-          Boolean(liveStreamSnapshots) &&
-          typeof liveStreamSnapshots === 'object' &&
-          Object.keys(liveStreamSnapshots).length > 0;
         if (
           isHostedRemoteRoute &&
           (hasAssistantOrSystemReply ||
             (normalizedConversation.toolExecutions?.length ?? 0) > 0 ||
-            normalizedConversation.pausedAction != null ||
-            hasLiveStreamSnapshots)
+            normalizedConversation.pausedAction != null)
         ) {
           hostedPollAttempts = hostedPollLimit;
         }
@@ -5373,6 +5427,13 @@ export function RemoteChatPage() {
     sessionIdParam &&
     (hasQueuedRemoteNewChatLaunch || processingRemoteNewChatLaunchSessionId === sessionIdParam)
   );
+  const mobilePendingInitialLaunch = useMemo(
+    () =>
+      sessionIdParam
+        ? readMobilePendingNewChatLaunch(sessionIdParam)
+        : null,
+    [remoteNewChatLaunchGateVersion, sessionIdParam]
+  );
   useEffect(() => {
     console.log('[RemoteChatPage] render loading gate', {
       href: typeof window !== 'undefined' ? window.location.href : null,
@@ -5674,9 +5735,15 @@ export function RemoteChatPage() {
             sessionId={sessionIdParam ?? null}
             workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}
-            initialMessage=""
-            autoLaunch={false}
-            onAutoLaunchComplete={() => {}}
+            initialMessage={mobilePendingInitialLaunch?.message ?? ''}
+            autoLaunch={Boolean(mobilePendingInitialLaunch?.message)}
+            onAutoLaunchComplete={() => {
+              if (sessionIdParam) {
+                useRemoteNewChatLaunchStore.getState().clearLaunch(sessionIdParam);
+                consumeMobilePendingNewChatLaunch(sessionIdParam);
+                setRemoteNewChatLaunchGateVersion(version => version + 1);
+              }
+            }}
             initialSession={initialSessionSnapshot}
             workspaceBrandingScope={toWorkspaceBrandingScope(remoteWorkspace)}
             forkSessionId={forkSessionId}

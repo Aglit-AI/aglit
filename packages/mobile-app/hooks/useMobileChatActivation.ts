@@ -3,6 +3,7 @@ import { InteractionManager } from 'react-native';
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
+import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 
 const buildChatTargetCacheKey = (
@@ -253,6 +254,57 @@ export function useMobileChatActivation(props: any) {
         (hasOptimisticSnapshot || normalizedTarget.openLoadingImmediately === true)
       ) {
         const now = Date.now();
+        const snapshotMessages = Array.isArray(normalizedTarget.initialSessionSnapshot?.messages)
+          ? normalizedTarget.initialSessionSnapshot.messages
+          : [];
+        const firstUserMessage = snapshotMessages.find(
+          (message: any) =>
+            message?.role === 'user' &&
+            typeof message?.content === 'string' &&
+            message.content.trim().length > 0
+        )?.content;
+        const latestMessage = [...snapshotMessages]
+          .reverse()
+          .find(
+            (message: any) =>
+              typeof message?.content === 'string' && message.content.trim().length > 0
+          )?.content;
+        const previewText =
+          (typeof normalizedTarget.pendingLaunchMessage === 'string' &&
+          normalizedTarget.pendingLaunchMessage.trim().length > 0
+            ? normalizedTarget.pendingLaunchMessage.trim()
+            : null) ??
+          (typeof latestMessage === 'string' && latestMessage.trim().length > 0
+            ? latestMessage.trim()
+            : null) ??
+          (typeof firstUserMessage === 'string' && firstUserMessage.trim().length > 0
+            ? firstUserMessage.trim()
+            : null) ??
+          (typeof normalizedTarget.title === 'string' && normalizedTarget.title.trim().length > 0
+            ? normalizedTarget.title.trim()
+            : null) ??
+          null;
+        const nowIso = new Date(now).toISOString();
+        upsertMobileCachedConversation({
+          id: normalizedSessionId,
+          agentId: normalizedTarget.agentId,
+          agentName: normalizedTarget.title,
+          title: normalizedTarget.title ?? previewText ?? 'Active chat',
+          workspaceId: normalizedTarget.workspaceId,
+          preview: previewText,
+          lastActivity: nowIso,
+          status: 'active',
+          messageCount: Math.max(snapshotMessages.length, previewText ? 1 : 0),
+          toolExecutionCount: Array.isArray(normalizedTarget.initialSessionSnapshot?.toolExecutions)
+            ? normalizedTarget.initialSessionSnapshot.toolExecutions.length
+            : 0,
+          sessionContext: {
+            ...(previewText ? { recentPreviewLatestMessage: previewText } : {}),
+            ...(typeof firstUserMessage === 'string' && firstUserMessage.trim().length > 0
+              ? { recentPreviewFirstMessage: firstUserMessage.trim() }
+              : {}),
+          },
+        });
         useMobileActiveSessionsStore.getState().setActiveSessions(previous => {
           const next = new Map(previous);
           const existing = next.get(normalizedSessionId);
@@ -278,7 +330,20 @@ export function useMobileChatActivation(props: any) {
       if (hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;
-        openBuilderChat(normalizedTarget);
+        if (hasOptimisticSnapshot || normalizedTarget.openLoadingImmediately === true) {
+          openBuilderChat(normalizedTarget);
+          return;
+        }
+        if (targetKey && loadedChatTargetKey === targetKey) {
+          openBuilderChat(normalizedTarget);
+          return;
+        }
+        cancelWarmChatOpen();
+        setActiveChat(null);
+        warmChatOpenTimeoutRef.current = setTimeout(() => {
+          warmChatOpenTimeoutRef.current = null;
+          openBuilderChat(normalizedTarget);
+        }, chatWarmOpenTimeoutMs);
         return;
       }
       if (!hadOverlay) {

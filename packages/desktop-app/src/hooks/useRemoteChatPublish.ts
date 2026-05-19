@@ -592,7 +592,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         setRemoteAccessResult(result);
       }
 
-      await refreshAgents();
+      await refreshAgents({ force: true });
       await useAgentStatusStore.getState().refreshAgent(agentId);
     } catch (caughtError) {
       console.error('Failed to publish chat:', caughtError);
@@ -679,7 +679,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       const success = await unpublishRemoteAccess();
       if (success) {
         setCopiedUrl(false);
-        await refreshAgents();
+        await refreshAgents({ force: true });
         await useAgentStatusStore.getState().refreshAgent(agentId);
       }
     } catch (caughtError) {

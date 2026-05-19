@@ -13,6 +13,13 @@ let recentConversationsLoadPromise: Promise<void> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
+const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
+
+type LoadRecentConversationsOptions = {
+  remoteAuthApiKey?: string;
+  remoteAuthUserEmail?: string;
+  force?: boolean;
+};
 
 interface SessionHistoryState {
   summaries: P1ChatConversationSummary[];
@@ -25,7 +32,7 @@ interface SessionHistoryState {
     limit?: number,
     agentId?: string,
     offset?: number,
-    options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+    options?: LoadRecentConversationsOptions
   ) => Promise<void>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
@@ -197,7 +204,7 @@ const loadRecentConversationSummaries = async (
   limit: number,
   agentId?: string,
   offset?: number,
-  _options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+  _options?: LoadRecentConversationsOptions
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   totalCount: number;
@@ -291,7 +298,7 @@ const buildRecentConversationRequestKey = (
   limit: number,
   agentId?: string,
   offset?: number,
-  _options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+  _options?: LoadRecentConversationsOptions
 ): string => {
   const isRemote = isRemoteChatMode();
   const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
@@ -317,7 +324,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     limit = 10,
     agentId?: string,
     offset?: number,
-    options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+    options?: LoadRecentConversationsOptions
   ) => {
     const isWorkspaceRemote = Boolean(useRemoteScopeStore.getState().workspaceId);
     if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
@@ -340,6 +347,15 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const now = Date.now();
+    if (
+      normalizedOffset === 0 &&
+      options?.force !== true &&
+      get().summaries.length > 0 &&
+      recentConversationsLastRequestKey === requestKey &&
+      now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS
+    ) {
+      return;
+    }
     if (
       recentConversationsLastRequestKey === requestKey &&
       now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS
@@ -453,7 +469,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     try {
       recentConversationsLastRequestKey = null;
       recentConversationsLastRequestAt = 0;
-      await get().loadRecentConversations();
+      await get().loadRecentConversations(undefined, undefined, undefined, { force: true });
     } catch (error) {
       console.error('Failed to refresh session history:', error);
     }

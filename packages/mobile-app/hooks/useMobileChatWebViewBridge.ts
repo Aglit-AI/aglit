@@ -13,6 +13,7 @@ import {
 } from '../config/mobileRuntimeConfig';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
+import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -107,6 +108,19 @@ export function useMobileChatWebViewBridge(props: any) {
     const normalizedAgentId =
       typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
     const now = Date.now();
+    upsertMobileCachedConversation({
+      id: normalizedSessionId,
+      agentId: normalizedAgentId ?? undefined,
+      agentName:
+        (typeof title === 'string' && title.trim().length > 0 ? title.trim() : null) ??
+        normalizedAgentId ??
+        'Assistant',
+      title:
+        (typeof title === 'string' && title.trim().length > 0 ? title.trim() : null) ??
+        'Active chat',
+      lastActivity: new Date(now).toISOString(),
+      status: 'active',
+    });
     useMobileActiveSessionsStore.getState().setActiveSessions(previous => {
       const next = new Map(previous);
       const existing = next.get(normalizedSessionId);
@@ -1046,6 +1060,21 @@ true;
       if (!sessionId || payload.status !== 'completed') {
         return;
       }
+      upsertMobileCachedConversation({
+        id: sessionId,
+        agentId: typeof payload.agentId === 'string' ? payload.agentId : undefined,
+        agentName: typeof payload.agentName === 'string' ? payload.agentName : undefined,
+        title: typeof payload.title === 'string' ? payload.title : undefined,
+        lastActivity:
+          typeof payload.completedAt === 'string' ? payload.completedAt : new Date().toISOString(),
+        status: 'completed',
+        recentPreviewFramePath:
+          typeof payload.thumbnailUrl === 'string' ? payload.thumbnailUrl : undefined,
+        sessionContext:
+          typeof payload.thumbnailUrl === 'string'
+            ? { recentPreviewFramePath: payload.thumbnailUrl }
+            : undefined,
+      });
 
       const handledSessions = handledSessionNotificationsRef.current;
       if (handledSessions.has(sessionId)) {

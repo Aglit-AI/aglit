@@ -50,6 +50,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedSnapshotChatMode =
     renderedChatTarget?.mode === 'voice' || renderedChatTarget?.mode === 'speak' ? 'voice' : 'text';
   const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
+  const embeddedPendingLaunchMessage =
+    typeof renderedChatTarget?.pendingLaunchMessage === 'string'
+      ? renderedChatTarget.pendingLaunchMessage.trim() || null
+      : null;
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface = surfaceMode === 'remote-control';
   const normalizedSigningKeysToRestore =
@@ -72,6 +76,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
+      var embeddedPendingLaunchMessage = ${JSON.stringify(embeddedPendingLaunchMessage)};
       if (embeddedSnapshotAgentId) {
         window.__AGLIT_EMBEDDED_AGENT_ID__ = embeddedSnapshotAgentId;
         window.__AGLIT_EMBEDDED_CHAT_TARGET__ = {
@@ -105,6 +110,45 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         };
         window.__AGLIT_EMBEDDED_INITIAL_SESSION_SNAPSHOT__ = embeddedInitialSessionSnapshot;
         window.localStorage.setItem(remoteChatCacheKey, JSON.stringify(remoteChatCachedState));
+      }
+      try {
+        if (embeddedSnapshotAgentId && embeddedSnapshotSessionId) {
+          var initialMessages =
+            embeddedInitialSessionSnapshot && Array.isArray(embeddedInitialSessionSnapshot.messages)
+            ? embeddedInitialSessionSnapshot.messages
+            : [];
+          var firstUserMessage =
+            typeof embeddedPendingLaunchMessage === 'string' &&
+            embeddedPendingLaunchMessage.trim().length > 0
+              ? embeddedPendingLaunchMessage.trim()
+              : null;
+          for (var i = 0; i < initialMessages.length; i += 1) {
+            if (firstUserMessage) {
+              break;
+            }
+            var candidate = initialMessages[i];
+            if (
+              candidate &&
+              candidate.role === 'user' &&
+              typeof candidate.content === 'string' &&
+              candidate.content.trim().length > 0
+            ) {
+              firstUserMessage = candidate.content.trim();
+              break;
+            }
+          }
+          if (firstUserMessage) {
+            window.__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = {
+              sessionId: embeddedSnapshotSessionId,
+              agentId: embeddedSnapshotAgentId,
+              workspaceId: embeddedWorkspaceId || null,
+              message: firstUserMessage,
+              createdAt: Date.now()
+            };
+          }
+        }
+      } catch (launchError) {
+        console.warn('aglit-mobile-bridge-pending-launch-error', launchError);
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-initial-session-snapshot-error', error);

@@ -386,12 +386,11 @@ true;
     Boolean(remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) ||
     remoteSurfaceReady;
   const shouldShowVisibleOverlay = Boolean(activeRemoteSurface);
-  const isActiveComputerSurface = activeRemoteSurface?.surface === 'computer';
   const remoteSurfaceContentStyle = {
     width: chatViewportWidth,
     height: chatViewportHeight,
   };
-  const shouldShowNativeBackButton = shouldShowVisibleOverlay && !isActiveComputerSurface;
+  const shouldShowNativeCloseButton = shouldShowVisibleOverlay;
   const shouldShowReconnectOverlay =
     shouldShowVisibleOverlay &&
     showLifecycleReconnectOverlay &&
@@ -599,10 +598,12 @@ true;
             </Text>
           </View>
         ) : null}
-        {shouldShowNativeBackButton ? (
+        {shouldShowNativeCloseButton ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Back to app"
+            accessibilityLabel={
+              activeRemoteSurface?.surface === 'terminal' ? 'Close terminal' : 'Close desktop'
+            }
             hitSlop={12}
             onPress={onCloseRemoteSurface}
             style={[
@@ -615,7 +616,7 @@ true;
               },
             ]}
           >
-            <Text style={{ color: '#f8fafc', fontSize: 28, fontWeight: '800' }}>‹</Text>
+            <Text style={{ color: '#f8fafc', fontSize: 24, fontWeight: '800' }}>×</Text>
           </Pressable>
         ) : null}
       </View>

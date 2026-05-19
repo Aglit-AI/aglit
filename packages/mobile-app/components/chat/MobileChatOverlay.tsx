@@ -32,7 +32,7 @@ export function MobileChatOverlay(props: any) {
   }
 
   const isVisible = Boolean(activeChat);
-  const shouldRenderHiddenWarmupHost = Platform.OS === 'android';
+  const shouldRenderHiddenWarmupHost = Platform.OS !== 'web';
 
   if (!isVisible && !shouldRenderHiddenWarmupHost) {
     return null;

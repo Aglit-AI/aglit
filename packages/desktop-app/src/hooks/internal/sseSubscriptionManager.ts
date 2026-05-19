@@ -981,7 +981,7 @@ class SSESubscriptionManager {
     if (eventType === 'agent_learning_updated') {
       const updatedAgentId =
         typeof (event as any).agentId === 'string' ? (event as any).agentId : undefined;
-      void useAgentStore.getState().refreshAgents();
+      void useAgentStore.getState().refreshAgents({ force: true });
       if (typeof window !== 'undefined') {
         const queryClient = (window as any).__reactQueryClient;
         if (queryClient?.invalidateQueries) {
@@ -1849,7 +1849,9 @@ class SSESubscriptionManager {
         if (forceBackendRefresh) {
           void historyStore.refreshHistory();
         } else {
-          void historyStore.loadRecentConversations();
+          void historyStore.loadRecentConversations(undefined, undefined, undefined, {
+            force: true,
+          });
         }
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to refresh recent conversations:', error);

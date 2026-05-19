@@ -242,7 +242,7 @@ export function useChatOverlayState({
     ]
   );
   const shouldPreferPrefetchedHtml =
-    Platform.OS !== 'web' &&
+    Platform.OS === 'android' &&
     Boolean(activeChat) &&
     !isLocalDevRemoteChatUrl(effectiveChatHtmlBaseUrl ?? directChatUri);
 

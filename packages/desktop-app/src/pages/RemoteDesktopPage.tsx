@@ -115,12 +115,22 @@ const normalizeWorkspaceScopedAgentId = (
   return trimmed;
 };
 
+const readRemoteSurfaceQueryParam = (name: string): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const value = new URLSearchParams(window.location.search).get(name)?.trim();
+  return value || null;
+};
+
 export function RemoteDesktopPage() {
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
+  const querySessionId = readRemoteSurfaceQueryParam('sessionId');
+  const queryAgentId = readRemoteSurfaceQueryParam('agentId');
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -153,7 +163,7 @@ export function RemoteDesktopPage() {
   const effectiveWorkspaceId = remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
   const effectiveDeviceId = remoteScopeDeviceId?.trim() || routeDeviceId?.trim() || null;
   const [sessionId, setSessionId] = useState<string | null>(
-    canonicalRemoteDeviceSurface ? null : routeSessionId
+    canonicalRemoteDeviceSurface ? querySessionId : routeSessionId
   );
   const {
     status: authStatus,
@@ -185,6 +195,7 @@ export function RemoteDesktopPage() {
   const sessionInitializationAgentId =
     normalizeWorkspaceScopedAgentId(routeSessionInitAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(routeAgentId, effectiveWorkspaceId) ||
+    normalizeWorkspaceScopedAgentId(queryAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(remoteResolvedContext?.resolvedAgentId, effectiveWorkspaceId) ||
     ROOT_AGENT_ID;
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
@@ -554,6 +565,9 @@ export function RemoteDesktopPage() {
 
   const ensureSession = useCallback(async (): Promise<string> => {
     if (canonicalRemoteDeviceSurface) {
+      if (sessionId) {
+        return sessionId;
+      }
       const runtimeSessionId = getRuntimeAPI().getSessionId()?.trim() || null;
       const remoteSessionId = getRemoteSessionId()?.trim() || runtimeSessionId;
       if (remoteSessionId) {
