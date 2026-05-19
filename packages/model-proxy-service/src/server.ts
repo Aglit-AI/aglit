@@ -518,8 +518,13 @@ const handleCodexResponsesRequest = async (
     });
     res.end();
   });
-  req.on('close', () => {
+  req.on('aborted', () => {
     if (!completed) child.kill('SIGTERM');
+  });
+  res.on('close', () => {
+    if (!completed && !res.writableEnded) {
+      child.kill('SIGTERM');
+    }
   });
 };
 

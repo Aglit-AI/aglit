@@ -348,7 +348,7 @@ else
       rm -rf "$source_runtime_root/__aglit_action_tools"
       cp -R "$bundled_action_tools_resources" "$source_runtime_root/__aglit_action_tools"
     fi
-    tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | \
+    COPYFILE_DISABLE=1 tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | gzip -1 | \
       ssh "$TAILSCALE_HOST" "
         set -e
         target_parent=$host_payload_unpacked_q
@@ -356,7 +356,7 @@ else
         incoming_dir=\"\$target_parent/.dist-electron.incoming-$deploy_id\"
         rm -rf \"\$incoming_dir\"
         mkdir -p \"\$incoming_dir\"
-        tar -xf - -C \"\$incoming_dir\"
+        gunzip -c | tar -xf - -C \"\$incoming_dir\"
         rm -rf \"\$target_parent/dist-electron\"
         mv \"\$incoming_dir/dist-electron\" \"\$target_parent/dist-electron\"
         if [ -d \"\$incoming_dir/dist\" ]; then
@@ -1112,6 +1112,7 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
         f'''
 set -e
 target_asar={q(target_asar)}
+target_app_path={q(target_app)}
 temp_asar={q(temp_asar)}
 backup_asar={q(backup_asar)}
 target_unpacked_parent={q(target_unpacked_parent)}
@@ -1161,6 +1162,10 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
+pkill -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+pkill -f 'Aglit AI' >/dev/null 2>&1 || true
+pkill -f 'chrome-native-host' >/dev/null 2>&1 || true
+pkill -f 'screen-capture-helper' >/dev/null 2>&1 || true
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -1423,10 +1428,30 @@ seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || 
 seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
 killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
-launchctl kickstart -k "gui/$uid/$label" || true
-sleep 3
+launch_agent_ready() {{
+  launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
+    pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
+}}
+for attempt in 1 2 3 4 5; do
+  if launch_agent_ready; then
+    exit 0
+  fi
+  bootstrap_status=0
+  bootstrap_output="$(launchctl bootstrap "gui/$uid" "$plist_path" 2>&1)" || bootstrap_status="$?"
+  if [ "${{bootstrap_status:-0}}" != "0" ]; then
+    printf '%s\n' "$bootstrap_output" >&2
+    launchctl load -w "$plist_path" >/dev/null 2>&1 || true
+  fi
+  launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5; do
+    if launch_agent_ready; then
+      exit 0
+    fi
+    sleep 0.5
+  done
+done
 launchctl print "gui/$uid/$label" >/dev/null
+pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=20,
     )
@@ -1516,7 +1541,6 @@ try:
                 else:
                     reason = 'requested JS delta mode' if delta_js_only else f'guest free space is low ({free_kib} KiB)'
                     print(f'{reason}; using in-place app.asar/runtime patch path')
-                stop_guest_processes(vm_name)
                 asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
                 install_guest_managed_launch_agent(
                     vm_name,
@@ -1526,13 +1550,6 @@ try:
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
-                install_guest_managed_launch_agent(
-                    vm_name,
-                    target_app,
-                    device_name,
-                    email_task_triggers_enabled,
-                )
-                smoke_check(vm_name, target_app, remote_port)
             else:
                 tart_shell(
                     vm_name,
@@ -2291,6 +2308,7 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
         f'''
 set -e
 target_asar={q(target_asar)}
+target_app_path={q(target_app)}
 temp_asar={q(temp_asar)}
 backup_asar={q(backup_asar)}
 target_unpacked_parent={q(target_unpacked_parent)}
@@ -2340,6 +2358,10 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
+pkill -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+pkill -f 'Aglit AI' >/dev/null 2>&1 || true
+pkill -f 'chrome-native-host' >/dev/null 2>&1 || true
+pkill -f 'screen-capture-helper' >/dev/null 2>&1 || true
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -2589,10 +2611,30 @@ seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || 
 seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
 killall tccd >/dev/null 2>&1 || true
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$uid" "$plist_path" || launchctl load -w "$plist_path"
-launchctl kickstart -k "gui/$uid/$label" || true
-sleep 3
+launch_agent_ready() {{
+  launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
+    pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
+}}
+for attempt in 1 2 3 4 5; do
+  if launch_agent_ready; then
+    exit 0
+  fi
+  bootstrap_status=0
+  bootstrap_output="$(launchctl bootstrap "gui/$uid" "$plist_path" 2>&1)" || bootstrap_status="$?"
+  if [ "${{bootstrap_status:-0}}" != "0" ]; then
+    printf '%s\n' "$bootstrap_output" >&2
+    launchctl load -w "$plist_path" >/dev/null 2>&1 || true
+  fi
+  launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5; do
+    if launch_agent_ready; then
+      exit 0
+    fi
+    sleep 0.5
+  done
+done
 launchctl print "gui/$uid/$label" >/dev/null
+pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=20,
     )
@@ -2682,7 +2724,6 @@ try:
                 else:
                     reason = 'requested JS delta mode' if delta_js_only else f'guest free space is low ({free_kib} KiB)'
                     print(f'{reason}; using in-place app.asar/runtime patch path')
-                stop_guest_processes(vm_name)
                 asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
                 install_guest_managed_launch_agent(
                     vm_name,
@@ -2692,13 +2733,6 @@ try:
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
-                install_guest_managed_launch_agent(
-                    vm_name,
-                    target_app,
-                    device_name,
-                    email_task_triggers_enabled,
-                )
-                smoke_check(vm_name, target_app, remote_port)
             else:
                 tart_shell(
                     vm_name,
