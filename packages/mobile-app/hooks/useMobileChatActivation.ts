@@ -275,6 +275,12 @@ export function useMobileChatActivation(props: any) {
       setShowAccountDrawer(false);
       setMountedChatTarget(normalizedTarget);
       setWarmingChatTarget(normalizedTarget);
+      if (hadOverlay) {
+        cancelPendingChatSchedule();
+        pendingChatTargetRef.current = null;
+        openBuilderChat(normalizedTarget);
+        return;
+      }
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;

@@ -4,6 +4,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 
 import { useApprovalsDialogStateStore } from '../stores/approvals-dialog-state-store';
 import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-state-store';
+import { resolveConversationPreviewParts } from '../lib/mobilePreviewHelpers';
 
 type ChatProviderOverride = 'codex' | 'claude' | 'gemini';
 
@@ -53,6 +54,99 @@ const buildOptimisticSessionSnapshot = ({
     toolExecutions: [],
     pausedAction: null,
     sessionContext: {},
+  };
+};
+
+const toValidDate = (value: unknown): Date => {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return value;
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value);
+    if (Number.isFinite(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return new Date();
+};
+
+const buildRecentConversationSnapshot = ({
+  conversation,
+  agentId,
+  agentName,
+  title,
+}: {
+  conversation: any;
+  agentId: string;
+  agentName: string;
+  title: string;
+}): SessionConversation | null => {
+  const sessionId = firstLocalNonEmptyString(conversation?.id);
+  if (!sessionId) {
+    return null;
+  }
+
+  const previewParts = resolveConversationPreviewParts(conversation ?? {});
+  const firstMessage = firstLocalNonEmptyString(previewParts.firstMessage);
+  const latestMessage = firstLocalNonEmptyString(
+    previewParts.latestMessage,
+    previewParts.fallbackText
+  );
+  const messages: SessionConversation['messages'] = [];
+  const timestamp = toValidDate(conversation?.lastActivity);
+
+  if (firstMessage) {
+    messages.push({
+      role: 'user',
+      content: firstMessage,
+      timestamp,
+      status: 'sent',
+    });
+  }
+  if (latestMessage && latestMessage !== firstMessage) {
+    messages.push({
+      role: 'assistant',
+      content: latestMessage,
+      timestamp,
+      messageType: previewParts.latestIsReasoning ? 'thought' : 'message',
+    });
+  }
+
+  if (messages.length === 0) {
+    return null;
+  }
+
+  return {
+    id: sessionId,
+    agentId,
+    agentName,
+    sessionPath: '',
+    startTime: timestamp,
+    lastActivity: timestamp,
+    title,
+    messages,
+    toolExecutions: [],
+    pausedAction: null,
+    sessionContext: {
+      ...(conversation?.sessionContext ?? {}),
+      __aglitPlaceholderSnapshot: true,
+      loadedMessageCount: messages.length,
+      totalMessages:
+        typeof conversation?.messageCount === 'number' ? conversation.messageCount : messages.length,
+      loadedToolExecutionCount: 0,
+      totalToolCalls:
+        typeof conversation?.toolExecutionCount === 'number'
+          ? conversation.toolExecutionCount
+          : 0,
+      hasOlderMessages:
+        typeof conversation?.messageCount === 'number'
+          ? conversation.messageCount > messages.length
+          : true,
+      hasOlderToolExecutions:
+        typeof conversation?.toolExecutionCount === 'number'
+          ? conversation.toolExecutionCount > 0
+          : false,
+    },
   };
 };
 
@@ -430,30 +524,13 @@ export function useMobileChatOpeners(props: any) {
           agent_id: selectedChatLandingAgentId,
         });
 
-        const result = await executeChatTool(
-          {
-            action: 'send_message',
-            agent_id: selectedChatLandingAgentId,
-            message: trimmedMessage,
-            await_response: false,
-            ...(workspaceId ? { workspaceId } : {}),
-            ...(providerOverride ? { provider: providerOverride } : {}),
-          },
-          'UI: Start chat from mobile chat home'
-        );
-        const resultMeta =
-          result._meta && typeof result._meta === 'object'
-            ? (result._meta as Record<string, unknown>)
-            : null;
-        const sessionId = firstLocalNonEmptyString(
-          result.sessionId,
-          result.session_id,
-          resultMeta?.sessionId
-        );
-
-        if (!sessionId) {
-          throw new Error('Chat started, but no session ID was returned.');
-        }
+        const initialized = await initializeChatSession({
+          agentId: selectedChatLandingAgentId,
+          deviceId: resolvedAgent.deviceId,
+          workspaceId,
+          userInitiated: true,
+        });
+        const sessionId = initialized.sessionId;
 
         const initialSessionSnapshot = buildOptimisticSessionSnapshot({
           agentId: selectedChatLandingAgentId,
@@ -471,6 +548,24 @@ export function useMobileChatOpeners(props: any) {
           mode: 'chat',
           initialSessionSnapshot,
         });
+        void executeChatTool(
+          {
+            action: 'send_message',
+            agent_id: selectedChatLandingAgentId,
+            session_id: sessionId,
+            message: trimmedMessage,
+            await_response: false,
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(providerOverride ? { provider: providerOverride } : {}),
+          },
+          'UI: Send initial mobile chat home message'
+        ).catch((error: unknown) => {
+          console.warn('Failed to dispatch initial chat message from mobile chat home', error);
+          Alert.alert(
+            'Unable to send message',
+            error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+          );
+        });
       } catch (error) {
         console.warn('Failed to start chat from mobile chat home', error);
         Alert.alert(
@@ -486,6 +581,7 @@ export function useMobileChatOpeners(props: any) {
       chatLandingDraft,
       chatLandingSubmitting,
       executeChatTool,
+      initializeChatSession,
       logAppEvent,
       openChatLandingAgent,
       openTwoFactorDialogForDevice,
@@ -542,9 +638,14 @@ export function useMobileChatOpeners(props: any) {
         conversation.metadata?.workspace_id,
         matchingAgent?.managedSource?.workspaceId,
         matchingAgent?.workspaceId,
-        matchingAgent?.workspace_id,
-        resolveSelectedWorkspaceId?.()
+        matchingAgent?.workspace_id
       );
+      const initialSessionSnapshot = buildRecentConversationSnapshot({
+        conversation,
+        agentId: resolvedAgent.agentId,
+        agentName: conversation.agentName || conversation.title || resolvedAgent.agentId,
+        title: conversation.title || conversation.agentName,
+      });
       const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
       if (!sessionReady.ok) {
         if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
@@ -557,6 +658,7 @@ export function useMobileChatOpeners(props: any) {
           title: conversation.title || conversation.agentName,
           workspaceId: workspaceId ?? undefined,
           mode: 'chat',
+          initialSessionSnapshot,
         });
         console.log(
           '[openConversationChat] Missing session for device after reuse probe:',
@@ -581,6 +683,7 @@ export function useMobileChatOpeners(props: any) {
         title: conversation.title || conversation.agentName,
         workspaceId: workspaceId ?? undefined,
         mode: 'chat',
+        initialSessionSnapshot,
       });
     },
     [

@@ -39,11 +39,17 @@ export function MobileChatOverlay(props: any) {
   }
 
   void appLifecycleState;
-  const hasInitialSessionSnapshot =
-    (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
-    (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource;
+  const shouldShowNativeChatLoading = isVisible && !chatReady;
   const overlayContentHeight = chatViewportHeight;
+  const markChatLoadComplete = (loadedUrl: string | null) => {
+    const isHtmlSourceLoad = Boolean(chatSource?.html);
+    const hasDocumentUrl = Boolean(loadedUrl && !loadedUrl.startsWith('about:blank'));
+    if (!renderedChatTargetKey || (!isHtmlSourceLoad && !hasDocumentUrl)) {
+      return;
+    }
+    onSetLoadedChatTargetKey(renderedChatTargetKey);
+    onSetChatReady(true);
+  };
   const overlay = (
     <View
       style={[
@@ -55,19 +61,23 @@ export function MobileChatOverlay(props: any) {
                 height: windowHeight,
               },
             ]
-          : styles.chatWarmupHost,
+          : [
+              styles.chatWarmupHost,
+              {
+                width: chatViewportWidth,
+                height: chatViewportHeight,
+              },
+            ],
       ]}
       pointerEvents={isVisible ? 'auto' : 'none'}
     >
       <View
         style={[
           styles.chatContent,
-          isVisible
-            ? {
-                width: chatViewportWidth,
-                height: chatViewportHeight,
-              }
-            : null,
+          {
+            width: chatViewportWidth,
+            height: chatViewportHeight,
+          },
         ]}
       >
         {chatSource ? (
@@ -79,12 +89,10 @@ export function MobileChatOverlay(props: any) {
               startInLoadingState={false}
               style={[
                 styles.chatWebView,
-                isVisible
-                  ? {
-                      width: chatViewportWidth,
-                      height: overlayContentHeight,
-                    }
-                  : null,
+                {
+                  width: chatViewportWidth,
+                  height: overlayContentHeight,
+                },
               ]}
               injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
               injectedJavaScript={'true;'}
@@ -161,23 +169,27 @@ export function MobileChatOverlay(props: any) {
                 }
                 onSetChatReady(true);
               }}
+              onLoad={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                const loadedUrl =
+                  typeof nativeEvent.url === 'string' && nativeEvent.url.length > 0
+                    ? nativeEvent.url
+                    : null;
+                markChatLoadComplete(loadedUrl);
+              }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 if (webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;
                 }
-                if (
-                  nativeEvent.loading === false &&
-                  renderedChatTargetKey &&
-                  typeof nativeEvent.url === 'string' &&
-                  nativeEvent.url.length > 0 &&
-                  !nativeEvent.url.startsWith('about:blank')
-                ) {
-                  onSetLoadedChatTargetKey(renderedChatTargetKey);
-                  if (!chatSource?.html && !hasInitialSessionSnapshot) {
-                    onSetChatReady(true);
-                  }
+                const didFinishLoading = nativeEvent.loading !== true;
+                const loadedUrl =
+                  typeof nativeEvent.url === 'string' && nativeEvent.url.length > 0
+                    ? nativeEvent.url
+                    : null;
+                if (didFinishLoading) {
+                  markChatLoadComplete(loadedUrl);
                 }
               }}
             />
