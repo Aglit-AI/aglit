@@ -26,6 +26,7 @@ import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 
 type WebRTCLiveStreamPlayerProps = {
   title: string;
@@ -95,9 +96,6 @@ type WebRTCLiveStreamPlayerProps = {
   footerText?: string | null;
   showFooter?: boolean;
 };
-
-const isMobileClient = (): boolean =>
-  typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
 
 const toPositiveNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
@@ -176,7 +174,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   showFooter = true,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
-  const mobileClient = isMobileClient();
+  const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const [desktopDockExpanded, setDesktopDockExpanded] = useState(true);
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(

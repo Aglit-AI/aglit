@@ -23,6 +23,7 @@ import {
 
 import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
+import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 
 type PickerSection = {
   key: string;
@@ -63,8 +64,6 @@ type PickerDevice = {
     storageGb?: number;
   };
 };
-
-const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 const renderDevicePlatformIcon = (platform: PickerDevice['platform'], color: string) => {
   return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
@@ -114,26 +113,10 @@ const formatDeviceHardwareLine = (device: PickerDevice): string | null => {
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
-const isDeviceOffline = (device: PickerDevice): boolean => {
-  if (device.enabled === false || device.isHealthy === false) {
-    return true;
-  }
-  if (
-    device.isHealthy === true ||
-    device.registrationType === 'managed' ||
-    device.tags?.includes('device:managed') === true ||
-    typeof device.lastSeen !== 'string'
-  ) {
-    return false;
-  }
-  const timestamp = Date.parse(device.lastSeen);
-  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
-};
-
 const toDeviceStatusLine = (device: PickerDevice, isLinked: boolean): string => {
-  if (isDeviceOffline(device)) {
+  if (isRemoteDesktopDeviceUnavailable(device)) {
     const lastSeen = formatDeviceLastSeen(device.lastSeen);
-    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
+    return lastSeen ? `Unavailable • ${lastSeen}` : 'Unavailable';
   }
   return formatDeviceLastSeen(device.lastSeen) || (isLinked ? 'Connected' : 'Not connected yet');
 };
@@ -544,7 +527,7 @@ export function ChatLandingAglitPickerModal({
                                 >
                                   {renderDevicePlatformIcon(
                                     device.platform,
-                                    isDeviceOffline(device)
+                                    isRemoteDesktopDeviceUnavailable(device)
                                       ? '#94a3b8'
                                       : isSelected
                                         ? '#e0f2fe'

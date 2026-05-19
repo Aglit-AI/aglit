@@ -3,23 +3,9 @@ import { useCallback, useEffect } from 'react';
 
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
+import { isRemoteDesktopDeviceUnavailable } from '../remote-access/deviceSessionSelection';
 
 const DEVICE_SELECTION_REUSE_TIMEOUT_MS = 4000;
-const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
-
-const isManagedDevice = (device: any): boolean =>
-  device?.registrationType === 'managed' || device?.tags?.includes?.('device:managed') === true;
-
-const isDeviceUnavailable = (device: any): boolean => {
-  if (device?.enabled === false || device?.isHealthy === false) {
-    return true;
-  }
-  if (device?.isHealthy === true || isManagedDevice(device) || typeof device?.lastSeen !== 'string') {
-    return false;
-  }
-  const timestamp = Date.parse(device.lastSeen);
-  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
-};
 
 export function useMobileRemoteDevicePickerHandlers(props: any) {
   const {
@@ -75,7 +61,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
           : typeof device?.deviceId === 'string' && device.deviceId.trim().length > 0
             ? device.deviceId.trim()
             : 'unknown-device';
-      const isUnavailable = isDeviceUnavailable(device);
+      const isUnavailable = isRemoteDesktopDeviceUnavailable(device);
       if (isUnavailable) {
         setShowChatLandingAglitPicker(false);
         setUnavailableDeviceDialog({
@@ -133,13 +119,16 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
           refreshResourcesForSelectedDevice();
           return true;
         }
-        if (reuseResult.reason === 'reuse_timeout' || reuseResult.requiresTwoFactor === false) {
+        if (reuseResult.reason === 'reuse_timeout') {
           console.info('[remoteDevicePicker] continuing with local session after reuse miss', {
             deviceId: device.deviceId,
             reason: reuseResult.reason,
           });
           refreshResourcesForSelectedDevice();
           return true;
+        }
+        if (reuseResult.reason === 'stale_device') {
+          return false;
         }
         suppressAutoTwoFactorDialogRef.current = false;
         InteractionManager.runAfterInteractions(() => {

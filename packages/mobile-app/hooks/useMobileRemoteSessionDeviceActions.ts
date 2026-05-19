@@ -12,13 +12,53 @@ type RemoteSessionReuseResult =
       ok: false;
       requiresTwoFactor: boolean;
       reason:
+        | 'client_key_mismatch'
+        | 'e2e_decrypt_failed'
+        | 'encryption_required'
         | 'invalid_device'
+        | 'no_encryption_key'
         | 'request_failed'
+        | 'reuse_timeout'
         | 'stale_device'
         | 'unauthenticated'
         | 'two_factor_required'
         | 'missing_session_fields';
     };
+
+const REMOTE_SESSION_REPAIR_REASONS = new Set<string>([
+  'client_key_mismatch',
+  'e2e_decrypt_failed',
+  'encryption_required',
+  'no_encryption_key',
+]);
+
+const readRemoteSessionErrorReason = (error: unknown): string | null => {
+  if (!error || typeof error !== 'object') {
+    return null;
+  }
+  const code = 'code' in error ? String((error as { code?: unknown }).code ?? '').trim() : '';
+  if (code) {
+    return code;
+  }
+  const message =
+    error instanceof Error
+      ? error.message
+      : 'message' in error
+        ? String((error as { message?: unknown }).message ?? '').trim()
+        : '';
+  const lowerMessage = message.toLowerCase();
+  if (lowerMessage.includes('decryption failed') || lowerMessage.includes('ghash')) {
+    return 'e2e_decrypt_failed';
+  }
+  if (
+    lowerMessage.includes('ecdh') ||
+    lowerMessage.includes('encryption key') ||
+    lowerMessage.includes('no decryption key')
+  ) {
+    return 'no_encryption_key';
+  }
+  return null;
+};
 
 const readChallengeDeviceId = (payload: Record<string, unknown> | null): string | null => {
   if (!payload) {
@@ -234,9 +274,38 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           };
         }
 
-        const payload = (await parseRemoteJsonResponse(response.clone()).catch(
-          () => null
-        )) as Record<string, unknown> | null;
+        let payload: Record<string, unknown> | null = null;
+        try {
+          payload = (await parseRemoteJsonResponse(response.clone())) as Record<
+            string,
+            unknown
+          > | null;
+        } catch (error) {
+          const reason = readRemoteSessionErrorReason(error);
+          if (
+            reason &&
+            REMOTE_SESSION_REPAIR_REASONS.has(reason) &&
+            typeof repairRemoteSessionAuth === 'function'
+          ) {
+            const repaired = await repairRemoteSessionAuth(reason);
+            if (repaired) {
+              return { ok: true };
+            }
+            return {
+              ok: false,
+              requiresTwoFactor: true,
+              reason: reason as Exclude<
+                RemoteSessionReuseResult,
+                { ok: true }
+              >['reason'],
+            };
+          }
+          return {
+            ok: false,
+            requiresTwoFactor: true,
+            reason: 'request_failed',
+          };
+        }
         const currentSelectedDeviceId =
           useMobileRemoteSelectionStore.getState().selectedDeviceId?.trim() || null;
         const currentActiveDeviceId = activeRemoteDeviceIdRef.current;

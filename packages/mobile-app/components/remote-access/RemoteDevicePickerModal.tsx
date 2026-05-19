@@ -15,9 +15,9 @@ import { ChevronRight, WifiOff, X } from 'lucide-react-native';
 
 import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
+import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
-const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 export type RemoteDevicePickerEntry = {
   deviceId: string;
@@ -45,9 +45,6 @@ export type RemoteDevicePickerEntry = {
     storageGb?: number;
   };
 };
-
-const isManagedDevice = (device: RemoteDevicePickerEntry): boolean =>
-  device.registrationType === 'managed' || device.tags?.includes('device:managed') === true;
 
 const renderDevicePlatformIcon = (platform: RemoteDevicePickerEntry['platform'], color: string) => {
   return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
@@ -78,21 +75,10 @@ const formatDeviceLastSeen = (value: string | undefined): string | null => {
   })}`;
 };
 
-const isDeviceOffline = (device: RemoteDevicePickerEntry): boolean => {
-  if (device.enabled === false || device.isHealthy === false) {
-    return true;
-  }
-  if (device.isHealthy === true || isManagedDevice(device) || typeof device.lastSeen !== 'string') {
-    return false;
-  }
-  const timestamp = Date.parse(device.lastSeen);
-  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
-};
-
 const toDeviceStatusLine = (device: RemoteDevicePickerEntry, isLinked: boolean): string => {
-  if (isDeviceOffline(device)) {
+  if (isRemoteDesktopDeviceUnavailable(device)) {
     const lastSeen = formatDeviceLastSeen(device.lastSeen);
-    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
+    return lastSeen ? `Unavailable • ${lastSeen}` : 'Unavailable';
   }
   return formatDeviceLastSeen(device.lastSeen) || (isLinked ? 'Connected' : 'Not connected yet');
 };
@@ -272,7 +258,7 @@ const DeviceSwipeRow = ({
               <View style={styles.devicePickerPlatformIcon}>
                 {renderDevicePlatformIcon(
                   device.platform,
-                  isDeviceOffline(device) ? '#94a3b8' : '#7dd3fc'
+                  isRemoteDesktopDeviceUnavailable(device) ? '#94a3b8' : '#7dd3fc'
                 )}
               </View>
               <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>

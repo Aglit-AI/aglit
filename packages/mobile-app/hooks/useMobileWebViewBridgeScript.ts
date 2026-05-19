@@ -680,6 +680,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? '[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"]{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:0!important;overflow:hidden!important;background:#020617!important;}' +
+                '[data-testid="webrtc-live-stream-player"]>.pointer-events-auto.absolute.z-40{display:none!important;}' +
                 '[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;aspect-ratio:auto!important;overflow:hidden!important;}' +
                 '[data-testid="webrtc-live-stream-video"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;transform-origin:center!important;}' +
                 '[data-testid="webrtc-live-stream-fallback-surface"] img{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;}'

@@ -1259,6 +1259,7 @@ export const mobileAppStyles = StyleSheet.create({
   chatLandingPickerSheet: {
     width: '100%',
     maxWidth: 344,
+    maxHeight: '82%',
     borderRadius: 24,
     borderWidth: 1,
     borderColor: 'rgba(30,41,59,0.92)',
@@ -1370,7 +1371,7 @@ export const mobileAppStyles = StyleSheet.create({
     color: '#bae6fd',
   },
   chatLandingPickerList: {
-    maxHeight: 320,
+    maxHeight: 430,
     marginTop: 14,
   },
   chatLandingPickerListContent: {

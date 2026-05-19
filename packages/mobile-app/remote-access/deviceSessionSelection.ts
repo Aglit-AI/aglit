@@ -36,6 +36,10 @@ export type RemoteSessionRecord = {
   serverPublicKey?: string;
 };
 
+export const isRemoteDesktopDeviceUnavailable = (
+  device: Pick<RemoteDesktopDevice, 'enabled' | 'isHealthy'> | null | undefined
+): boolean => device?.enabled === false || device?.isHealthy === false;
+
 export const hasStoredRemoteSessionForDevice = (
   sessionMap: Record<string, RemoteSessionRecord>,
   deviceId: string | null | undefined
