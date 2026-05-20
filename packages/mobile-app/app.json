@@ -3,14 +3,12 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.144",
+    "version": "1.0.145",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon-ios.png",
@@ -48,18 +46,11 @@
     },
     "android": {
       "package": "ai.aglit.mobile",
-      "permissions": [
-        "RECORD_AUDIO",
-        "CAMERA",
-        "READ_MEDIA_IMAGES"
-      ],
+      "permissions": ["RECORD_AUDIO", "CAMERA", "READ_MEDIA_IMAGES"],
       "intentFilters": [
         {
           "action": "VIEW",
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ],
+          "category": ["BROWSABLE", "DEFAULT"],
           "data": [
             {
               "scheme": "aglit-ai"
@@ -69,9 +60,7 @@
       ]
     },
     "autolinking": {
-      "exclude": [
-        "@react-native-firebase/analytics"
-      ]
+      "exclude": ["@react-native-firebase/analytics"]
     },
     "web": {
       "bundler": "metro"
