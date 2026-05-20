@@ -141,6 +141,11 @@ type GoogleNativeLoginCredential =
   | { loginIdentityToken: string; apiAccessToken?: never }
   | { apiAccessToken: string; loginIdentityToken?: never };
 
+const isInvalidGoogleIdentityTokenExchangeError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /Invalid or expired Google identity token/i.test(message);
+};
+
 const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
   const accountAny = value as {
     serverAuthCode?: unknown;
@@ -1021,8 +1026,15 @@ export function useMobileAuthSignIn(props: any) {
 
       const runGoogleSignIn = async () => {
         const account = await GoogleSignin.signIn();
-        console.log('[auth] Google account result', account);
-        return parseGoogleSignInResult(account);
+        const parsed = parseGoogleSignInResult(account);
+        console.log('[auth] Google account result', {
+          hasIdToken: Boolean(parsed.idToken),
+          hasAccessTokenFallback: typeof (GoogleSignin as any).getTokens === 'function',
+          hasServerAuthCode: Boolean(parsed.serverAuthCode),
+          hasEmail: Boolean(parsed.email),
+          isCancelled: parsed.isCancelled,
+        });
+        return parsed;
       };
       const getNativeGoogleAccessToken = async (): Promise<string | null> => {
         try {
@@ -1066,11 +1078,7 @@ export function useMobileAuthSignIn(props: any) {
         throw cancelError;
       }
 
-      let nativeGoogleAccessToken: string | null = null;
-
-      if (!signInResult.idToken) {
-        nativeGoogleAccessToken = await getNativeGoogleAccessToken();
-      }
+      let nativeGoogleAccessToken = await getNativeGoogleAccessToken();
 
       if (!signInResult.idToken && !nativeGoogleAccessToken) {
         console.warn(
@@ -1078,7 +1086,7 @@ export function useMobileAuthSignIn(props: any) {
         );
         await resetGoogleSignInState();
         signInResult = await runGoogleSignIn();
-        nativeGoogleAccessToken = signInResult.idToken ? null : await getNativeGoogleAccessToken();
+        nativeGoogleAccessToken = await getNativeGoogleAccessToken();
       }
 
       if (signInResult.isCancelled) {
@@ -1103,11 +1111,30 @@ export function useMobileAuthSignIn(props: any) {
         setUserEmail(signInResult.email);
       }
 
-      await finalizeWithGoogleNativeLoginCredential(
-        signInResult.idToken
-          ? { loginIdentityToken: signInResult.idToken }
-          : { apiAccessToken: nativeGoogleAccessToken! }
-      );
+      if (signInResult.idToken) {
+        try {
+          await finalizeWithGoogleNativeLoginCredential({
+            loginIdentityToken: signInResult.idToken,
+          });
+        } catch (identityTokenError) {
+          if (
+            !nativeGoogleAccessToken ||
+            !isInvalidGoogleIdentityTokenExchangeError(identityTokenError)
+          ) {
+            throw identityTokenError;
+          }
+          console.warn(
+            '[auth] Google identity token exchange failed; retrying with native access token fallback'
+          );
+          await finalizeWithGoogleNativeLoginCredential({
+            apiAccessToken: nativeGoogleAccessToken,
+          });
+        }
+      } else {
+        await finalizeWithGoogleNativeLoginCredential({
+          apiAccessToken: nativeGoogleAccessToken!,
+        });
+      }
       logAppEvent('signin_completed', { provider: 'google' });
     } catch (error: any) {
       const diagnostics = describeGoogleSignInError(error);

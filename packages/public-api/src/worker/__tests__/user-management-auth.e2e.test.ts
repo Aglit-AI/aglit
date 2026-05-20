@@ -1129,6 +1129,46 @@ describe('User management auth routes', () => {
     expect(payload.scopes).toEqual(['openid', 'email', 'profile']);
   });
 
+  it('allows mobile Google native identity token audiences from configured OAuth clients', async () => {
+    authState.bearerUser = {
+      id: 'google-native-mobile-123',
+      email: 'native-mobile-login@example.com',
+      given_name: 'Native',
+      family_name: 'Mobile',
+    };
+    authState.session = {
+      sessionId: 'session-google-native-mobile',
+      userId: 'google_google-native-mobile-123',
+      email: 'native-mobile-login@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    const env = createEnv();
+    (env as any).GOOGLE_IOS_CLIENT_ID = 'ios-client';
+    (env as any).GOOGLE_ANDROID_CLIENT_ID = 'android-client';
+
+    const response = await app.request(
+      '/create-with-oauth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          loginIdentityToken: 'native-mobile-id-token',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(201);
+    expect(mockAuthService.verifyGoogleLoginIdentityToken).toHaveBeenCalledWith(
+      'native-mobile-id-token',
+      ['client', 'ios-client', 'android-client']
+    );
+  });
+
   it('exchanges meta oauth code for graph token via public route', async () => {
     authState.facebookTokenResult = {
       accessToken: 'fb-access-token',
