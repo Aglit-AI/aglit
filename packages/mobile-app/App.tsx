@@ -338,7 +338,10 @@ const mobileHslToRgb = (value: MobileHslColor): MobileRgbColor => {
   };
 };
 
-const liftMobileColorForDarkSurface = (value: string, minLightness: number): string => {
+const fitMobileColorForDarkSurface = (
+  value: string,
+  options: { minLightness: number; maxLightness: number }
+): string => {
   const rgb = parseMobileHexColor(value);
   if (!rgb) {
     return value;
@@ -348,7 +351,7 @@ const liftMobileColorForDarkSurface = (value: string, minLightness: number): str
     mobileHslToRgb({
       h: hsl.h,
       s: clampColorUnit(Math.max(hsl.s * 0.9, hsl.s > 0.08 ? 0.34 : 0)),
-      l: Math.max(hsl.l, minLightness),
+      l: Math.min(Math.max(hsl.l, options.minLightness), options.maxLightness),
     })
   );
 };
@@ -1998,17 +2001,26 @@ function AppContent(): React.JSX.Element {
     if (!primary) {
       return chatLandingPersonalization?.theme;
     }
-    const liftedPrimary = liftMobileColorForDarkSurface(primary, 0.6);
+    const liftedPrimary = fitMobileColorForDarkSurface(primary, {
+      minLightness: 0.48,
+      maxLightness: 0.58,
+    });
     const secondary =
       typeof brandColors?.secondary === 'string' && brandColors.secondary.trim().length > 0
         ? brandColors.secondary.trim()
         : primary;
-    const liftedSecondary = liftMobileColorForDarkSurface(secondary, 0.64);
+    const liftedSecondary = fitMobileColorForDarkSurface(secondary, {
+      minLightness: 0.5,
+      maxLightness: 0.6,
+    });
     const accent =
       typeof brandColors?.accent === 'string' && brandColors.accent.trim().length > 0
         ? brandColors.accent.trim()
         : secondary;
-    const liftedAccent = liftMobileColorForDarkSurface(accent, 0.68);
+    const liftedAccent = fitMobileColorForDarkSurface(accent, {
+      minLightness: 0.54,
+      maxLightness: 0.64,
+    });
     const textOnPrimary =
       typeof brandColors?.textOnPrimary === 'string' && brandColors.textOnPrimary.trim().length > 0
         ? brandColors.textOnPrimary.trim()

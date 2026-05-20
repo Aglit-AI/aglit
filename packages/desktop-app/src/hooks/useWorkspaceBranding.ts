@@ -294,6 +294,7 @@ const liftColorForDarkSurface = (
   value: Rgb,
   options?: {
     minLightness?: number;
+    maxLightness?: number;
     saturationMul?: number;
   }
 ): Rgb => {
@@ -301,7 +302,10 @@ const liftColorForDarkSurface = (
   return hslToRgb({
     h: hsl.h,
     s: clampUnit(Math.max(hsl.s * (options?.saturationMul ?? 1), hsl.s > 0.08 ? 0.34 : 0)),
-    l: Math.max(hsl.l, options?.minLightness ?? 0.58),
+    l: Math.min(
+      Math.max(hsl.l, options?.minLightness ?? 0.5),
+      options?.maxLightness ?? 0.66
+    ),
   });
 };
 
@@ -341,15 +345,25 @@ const deriveWorkspacePaletteFromLogoColors = (
     lightnessAdd: -0.04,
   });
   const primaryAccent = liftColorForDarkSurface(normalizedPrimary, {
-    minLightness: 0.6,
+    minLightness: 0.52,
+    maxLightness: 0.62,
     saturationMul: 0.92,
   });
   const secondaryAccent = liftColorForDarkSurface(normalizedSecondary, {
-    minLightness: 0.64,
+    minLightness: 0.54,
+    maxLightness: 0.64,
     saturationMul: 0.9,
   });
-  const textStart = liftColorForDarkSurface(primaryAccent, { minLightness: 0.72, saturationMul: 0.86 });
-  const textEnd = liftColorForDarkSurface(secondaryAccent, { minLightness: 0.76, saturationMul: 0.84 });
+  const textStart = liftColorForDarkSurface(primaryAccent, {
+    minLightness: 0.68,
+    maxLightness: 0.78,
+    saturationMul: 0.86,
+  });
+  const textEnd = liftColorForDarkSurface(secondaryAccent, {
+    minLightness: 0.7,
+    maxLightness: 0.8,
+    saturationMul: 0.84,
+  });
   const sidebarStart = mixRgb(primary, deepBase, 0.46);
   const sidebarEnd = mixRgb(secondary, deepBase, 0.62);
 
