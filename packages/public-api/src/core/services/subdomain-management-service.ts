@@ -39,6 +39,8 @@ export class SubdomainManagementService {
 
   // TTL for subdomain registrations (7 days) to prevent KV overpopulation
   private static readonly SUBDOMAIN_TTL_SECONDS = 7 * 24 * 60 * 60;
+  private static readonly SIGNED_REQUEST_MAX_AGE_MS = 5 * 60 * 1000;
+  private static readonly SIGNED_REQUEST_FUTURE_SKEW_MS = 30 * 1000;
 
   constructor(storage: StorageInterface, config: ManagementServiceConfig = {}) {
     this.storage = storage;
@@ -82,10 +84,9 @@ export class SubdomainManagementService {
         return this.createErrorResponse('Public key must be at least 2048 bits', 400);
       }
 
-      // Validate timestamp (must be within 5 minutes, not future)
-      const now = Date.now();
-      const timestampAge = now - request.timestamp;
-      if (timestampAge > 5 * 60 * 1000 || timestampAge < 0) {
+      // VM clocks can be a few seconds ahead after resume/boot; keep replay protection
+      // strict while allowing a small future skew so managed tunnels can recover.
+      if (!this.isSignedRequestTimestampValid(request.timestamp)) {
         return this.createErrorResponse('Request timestamp is invalid or too old', 400);
       }
 
@@ -182,10 +183,8 @@ export class SubdomainManagementService {
 
       // Skip user ownership check since userId is no longer used
 
-      // Check timestamp to prevent replay attacks (5 minute window)
-      const now = Date.now();
-      const timestampAge = now - request.timestamp;
-      if (timestampAge > 5 * 60 * 1000 || timestampAge < 0) {
+      // Check timestamp to prevent replay attacks (5 minute window).
+      if (!this.isSignedRequestTimestampValid(request.timestamp)) {
         return {
           verified: false,
           error: 'Request timestamp is invalid or too old',
@@ -534,6 +533,17 @@ export class SubdomainManagementService {
       timestamp: new Date().toISOString(),
       version: '1.0.0',
     };
+  }
+
+  private isSignedRequestTimestampValid(timestamp: number): boolean {
+    if (!Number.isFinite(timestamp)) {
+      return false;
+    }
+    const timestampAge = Date.now() - timestamp;
+    return (
+      timestampAge <= SubdomainManagementService.SIGNED_REQUEST_MAX_AGE_MS &&
+      timestampAge >= -SubdomainManagementService.SIGNED_REQUEST_FUTURE_SKEW_MS
+    );
   }
 
   /**

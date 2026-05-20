@@ -29,6 +29,7 @@ interface Env {
   CLOUDFLARE_ACCOUNT_ID: string;
   REMOTE_DEMO_DOMAIN_ROOT?: string;
   MODELS_PROXY_TUNNEL_URL?: string;
+  MODELS_PROXY_RESOLVE_OVERRIDE?: string;
   DEBUG?: string;
   SUBDOMAIN_ANALYTICS?: AnalyticsEngineDataset;
 }
@@ -49,7 +50,6 @@ const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const MODELS_PROXY_HOSTNAME = 'models.aglit.ai';
-const DEFAULT_MODELS_PROXY_TUNNEL_URL = 'https://even-cell-arthritis-seats.trycloudflare.com';
 const INTERNAL_RESOLUTION_HEADERS = [
   'x-aglit-vanity-subdomain',
   'x-aglit-resolved-workspace-id',
@@ -83,8 +83,15 @@ const getHostedPublicApiOrigin = (): string => 'https://app.aglit.ai';
 const isLocalAppHost = (hostname: string, env: Env): boolean =>
   env.ENVIRONMENT !== 'production' && isLocalAppHostname(hostname);
 
-const getModelsProxyTunnelOrigin = (env: Env): string =>
-  (env.MODELS_PROXY_TUNNEL_URL || DEFAULT_MODELS_PROXY_TUNNEL_URL).trim().replace(/\/+$/, '');
+const getModelsProxyTunnelOrigin = (env: Env): string | null => {
+  const value = env.MODELS_PROXY_TUNNEL_URL?.trim().replace(/\/+$/, '');
+  return value || null;
+};
+
+const getModelsProxyResolveOverride = (env: Env): string | null => {
+  const value = env.MODELS_PROXY_RESOLVE_OVERRIDE?.trim().toLowerCase();
+  return value || null;
+};
 
 const getDemoDomainRoot = (env: Env): string =>
   (env.REMOTE_DEMO_DOMAIN_ROOT || getDefaultDemoDomainRoot(env)).trim().toLowerCase() ||
@@ -437,7 +444,11 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
 const getLocalRemoteAccessOrigin = (): string => 'http://127.0.0.1:49218';
 
 const buildModelsProxyUrl = (url: URL, env: Env): URL => {
-  const proxyUrl = new URL(`${getModelsProxyTunnelOrigin(env)}${url.pathname}`);
+  const origin = getModelsProxyTunnelOrigin(env);
+  if (!origin) {
+    throw new Error('MODELS_PROXY_TUNNEL_URL is not configured');
+  }
+  const proxyUrl = new URL(`${origin}${url.pathname}`);
   proxyUrl.search = url.search;
   return proxyUrl;
 };
@@ -449,6 +460,7 @@ const buildProxyRequest = (
   options: {
     preserveOriginalHost?: boolean;
     headers?: Record<string, string | null | undefined>;
+    cfResolveOverride?: string | null;
   } = {}
 ): Request => {
   const headers = new Headers(request.headers);
@@ -473,13 +485,17 @@ const buildProxyRequest = (
   headers.delete('Host');
   const method = request.method;
   const body = method === 'GET' || method === 'HEAD' ? undefined : request.body;
-  return new Request(url.toString(), {
+  const requestInit = {
     method,
     headers,
     body,
     ...(body ? ({ duplex: 'half' } as const) : {}),
     redirect: 'manual',
-  });
+    ...(options.cfResolveOverride
+      ? { cf: { resolveOverride: options.cfResolveOverride } }
+      : {}),
+  };
+  return new Request(url.toString(), requestInit as RequestInit);
 };
 
 const isVanityStaticAssetRequestPath = (pathname: string): boolean =>
@@ -539,9 +555,15 @@ const forwardModelsProxyRequest = async (params: {
   request: Request;
   originalHost: string;
 }): Promise<Response> => {
-  const proxyUrl = buildModelsProxyUrl(params.url, params.env);
+  let proxyUrl: URL;
+  try {
+    proxyUrl = buildModelsProxyUrl(params.url, params.env);
+  } catch {
+    return new Response('Model proxy tunnel is not configured.', { status: 503 });
+  }
   const proxiedRequest = buildProxyRequest(proxyUrl, params.request, params.originalHost, {
     preserveOriginalHost: false,
+    cfResolveOverride: getModelsProxyResolveOverride(params.env),
   });
   const response = await fetch(proxiedRequest);
   const responseHeaders = new Headers(response.headers);
@@ -589,6 +611,33 @@ app.use('*', async (c, next) => {
 
 // Health check endpoint
 app.get('/health', async c => {
+  const url = new URL(c.req.url);
+  const requestHostHeader =
+    c.req.header(AGLIT_PROXY_TARGET_HOST_HEADER) ??
+    c.req.header('x-forwarded-host') ??
+    c.req.header('host') ??
+    c.req.header('Host') ??
+    url.host;
+  const requestHostWithPort =
+    requestHostHeader
+      .split(',')
+      .map(entry => entry.trim())
+      .find(Boolean) || url.host;
+  const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
+  const resolved = resolveSubdomainHash(hostname, c.env as Env);
+  const deterministicDeviceApiId = resolveDeterministicDeviceApiId(resolved.subdomainHash);
+  if (deterministicDeviceApiId) {
+    return c.json(
+      {
+        status: 'unavailable',
+        service: 'device-api-tunnel',
+        deviceId: deterministicDeviceApiId,
+        message: 'Use /remote-access/api/health to check the managed desktop runtime.',
+      },
+      503
+    );
+  }
+
   return c.json({
     status: 'ok',
     timestamp: new Date().toISOString(),

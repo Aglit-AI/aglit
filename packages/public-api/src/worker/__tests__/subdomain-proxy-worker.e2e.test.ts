@@ -152,6 +152,28 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/models/aglit.vrm');
   });
 
+  it('forwards models.aglit.ai through the configured named tunnel origin', async () => {
+    const env = {
+      ...createEnv(),
+      MODELS_PROXY_TUNNEL_URL: 'https://models.aglit.ai',
+      MODELS_PROXY_RESOLVE_OVERRIDE: 'model-proxy-origin.aglit.ai',
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const response = await app.request('https://models.aglit.ai/health', { method: 'GET' }, env);
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://models.aglit.ai/health');
+    expect(response.headers.get('x-aglit-model-proxy-target')).toBe('models.aglit.ai');
+  });
+
   it('forwards vanity root requests through the remote-access app surface in production', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
@@ -502,6 +524,26 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe('https://device123-api.aglit.ai/system/health?probe=1');
+  });
+
+  it('does not report worker health as device health for deterministic device api hosts', async () => {
+    const env = createEnv();
+    const kvGetSpy = jest.spyOn(env.SUBDOMAIN_REGISTRY, 'get');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+    const response = await app.request(
+      'https://device123-api.aglit.ai/health',
+      { method: 'GET' },
+      env
+    );
+    const body = (await response.json()) as { service?: string; deviceId?: string; message?: string };
+
+    expect(response.status).toBe(503);
+    expect(body.service).toBe('device-api-tunnel');
+    expect(body.deviceId).toBe('device123');
+    expect(body.message).toContain('/remote-access/api/health');
+    expect(kvGetSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('proxies tunnel requests for registered device hashes', async () => {

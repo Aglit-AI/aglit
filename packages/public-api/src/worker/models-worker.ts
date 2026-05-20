@@ -37,6 +37,7 @@ type ModelDeviceAllowlistRecord = {
 type ModelsWorkerEnv = {
   MODEL_COMPANY_ALLOWLIST?: KVNamespace;
   MODEL_WORKER_BASE_URL?: string;
+  MODEL_WORKER_RESOLVE_OVERRIDE?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
   AGLIT_MODEL_PROXY_WORKER_IDENTITY_PRIVATE_KEY?: string;
@@ -416,10 +417,12 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const attemptStartedAt = Date.now();
     try {
+      const resolveOverride = c.env.MODEL_WORKER_RESOLVE_OVERRIDE?.trim() || undefined;
       upstream = await fetch(upstreamUrl, {
         method: c.req.method,
         headers,
         body: requestBody ?? undefined,
+        ...(resolveOverride ? { cf: { resolveOverride } } : {}),
       });
       console.log('[ModelsWorker] Model worker response', {
         dispatchId,
@@ -427,6 +430,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         status: upstream.status,
         statusText: upstream.statusText,
         elapsedMs: Date.now() - attemptStartedAt,
+        hasResolveOverride: Boolean(resolveOverride),
       });
       break;
     } catch (error) {

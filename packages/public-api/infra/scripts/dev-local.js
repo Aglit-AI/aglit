@@ -143,9 +143,7 @@ const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
   DOMAIN_NAME: 'aglit.ai',
   REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
-  MODEL_WORKER_BASE_URL:
-    process.env.MODEL_WORKER_BASE_URL ||
-    `http://127.0.0.1:${process.env.MODEL_PROXY_PORT || '49280'}`,
+  MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || 'https://mike.tailnet.ts.net',
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||

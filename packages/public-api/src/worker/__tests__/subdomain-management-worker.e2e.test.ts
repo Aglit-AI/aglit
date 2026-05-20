@@ -176,4 +176,83 @@ describe('Subdomain management worker', () => {
       publicKeyFingerprint: 'fingerprint',
     });
   });
+
+  it('allows small future clock skew for signed device tunnel requests', async () => {
+    const env = createEnv();
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const deviceId = 'skewed-dev123';
+    const timestamp = Date.now() + 2_000;
+    const signature = crypto
+      .sign(
+        'RSA-SHA256',
+        Buffer.from(publicKey.replace(/\r\n/g, '\n').trim() + timestamp.toString(), 'utf8'),
+        {
+          key: privateKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        }
+      )
+      .toString('hex');
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: [] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ success: true, result: { id: 'tunnel-id', name: 'skewed-dev123-api' } }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: { id: 'config-id' } }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: [] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              id: 'record-id',
+              name: 'skewed-dev123-api.aglit.ai',
+              content: 'tunnel-id.cfargotunnel.com',
+              proxied: true,
+            },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: 'connector-token' }), { status: 200 })
+      );
+
+    const response = await app.request(
+      '/register-device',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          publicKey,
+          fingerprint: 'fingerprint',
+          allowedAgents: [],
+          signature,
+          timestamp,
+          deviceTunnel: {
+            deviceId,
+            localPort: 49118,
+          },
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+  });
 });
