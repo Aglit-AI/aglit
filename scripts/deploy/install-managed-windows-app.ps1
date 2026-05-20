@@ -119,6 +119,33 @@ function Resolve-WorkingGuestCredential {
   throw "Unable to establish PowerShell Direct session with any guest credential candidate. $($errors -join ' | ')"
 }
 
+function Sync-ManagedWindowsGuestClock {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential
+  )
+
+  $hostUtcIso = [DateTime]::UtcNow.ToString('o')
+  Invoke-GuestCommandWithRetry -VmName $VmName -Credential $Credential -ScriptBlock {
+    param($HostUtcIso)
+    try {
+      Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue
+      Start-Service -Name W32Time -ErrorAction SilentlyContinue
+      w32tm /resync /force | Out-Null
+    } catch {}
+    try {
+      $hostUtc = [DateTime]::Parse(
+        $HostUtcIso,
+        [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+      )
+      Set-Date -Date $hostUtc.ToLocalTime() | Out-Null
+    } catch {
+      Write-Warning "Unable to sync guest clock from host time: $($_.Exception.Message)"
+    }
+  } -ArgumentList @($hostUtcIso) -MaxAttempts 3 | Out-Null
+}
+
 function Get-GuestFileInfo {
   param(
     [string]$VmName,
@@ -358,6 +385,8 @@ $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credC
 $cred = $guestAccess.Credential
 $resolvedGuestUser = [string]$guestAccess.User
 
+Sync-ManagedWindowsGuestClock -VmName $VmName -Credential $cred
+
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   powercfg /change standby-timeout-ac 0 | Out-Null
   powercfg /change standby-timeout-dc 0 | Out-Null
@@ -524,6 +553,7 @@ if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($g
 }
 
 $copyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $HostSource -GuestTempPath $guestTemp
+$hostUtcIsoForLaunch = [DateTime]::UtcNow.ToString('o')
 
 $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   param($payloadJson)
@@ -545,6 +575,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
+  $hostUtcIso = [string]$payload.hostUtcIso
 
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
@@ -1590,6 +1621,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $remoteUserAccessStatus = $null
   if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
     if ($health) {
+      try {
+        $hostUtc = [DateTime]::Parse(
+          $hostUtcIso,
+          [Globalization.CultureInfo]::InvariantCulture,
+          [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+        )
+        Set-Date -Date $hostUtc.ToLocalTime() | Out-Null
+      } catch {}
       $managedSettingsBody = @{
         enableAnywhereAccess = $true
         isDemoComputer = $true
@@ -1736,6 +1775,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       managedDeviceId = $ManagedDeviceId
       managedDeviceName = $ManagedDeviceName
       managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
+      hostUtcIso = $hostUtcIsoForLaunch
       launchWaitSeconds = $LaunchWaitSeconds
       copyMethod = $copyMethod
       hostSourceIsDirectory = $hostSourceIsDirectory

@@ -57,6 +57,7 @@ GUEST_SIGN_TIMEOUT_SECONDS=900
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
+VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-6}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 
 while [[ $# -gt 0 ]]; do
@@ -274,12 +275,19 @@ sync_managed_guest_tunnel() {
   local quoted_vm
   quoted_vm="$(shell_quote "$vm_name")"
   local status_raw
-  status_raw="$(
-    run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$server_port/system/remote-user-access'" 2>/dev/null || true
-  )"
   local is_enabled
-  is_enabled="$(
-    printf '%s' "$status_raw" | node -e '
+  local attempt
+  local max_attempts="${AGLIT_MANAGED_MAC_TUNNEL_SYNC_ATTEMPTS:-12}"
+  if ! [[ "$max_attempts" =~ ^[0-9]+$ ]] || (( max_attempts < 1 )); then
+    max_attempts=12
+  fi
+  local check_status
+  check_status() {
+    status_raw="$(
+      run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$server_port/health >/dev/null && curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && curl -fsS http://127.0.0.1:$server_port/system/remote-user-access'" 2>/dev/null || true
+    )"
+    is_enabled="$(
+      printf '%s' "$status_raw" | node -e '
 const fs = require("fs");
 const raw = fs.readFileSync(0, "utf8").trim();
 if (!raw) process.exit(0);
@@ -288,15 +296,33 @@ try {
   if (parsed?.status?.enabled === true || parsed?.enabled === true) process.stdout.write("1");
 } catch {}
 ' 2>/dev/null
-  )"
-  if [[ "$is_enabled" != "1" ]]; then
-    echo "Skipping managed device registration refresh for ${device_id}; guest Anywhere Access is not enabled" >&2
-    return 0
-  fi
-  echo "Refreshing managed device registration metadata for ${device_id}"
-  node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-    --device-id "$device_id" \
-    --device-name "$device_name"
+    )"
+    [[ "$is_enabled" == "1" ]]
+  }
+  for attempt in $(seq 1 "$max_attempts"); do
+    if check_status; then
+      echo "Refreshing managed device registration metadata for ${device_id}"
+      node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+        --device-id "$device_id" \
+        --device-name "$device_name"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "Managed app health check failed for ${device_id}; restarting LaunchAgent before registration refresh retry..." >&2
+  run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'uid=\$(id -u); label=ai.aglit.desktop.managed; plist=\"\$HOME/Library/LaunchAgents/\$label.plist\"; launchctl bootout \"gui/\$uid/\$label\" >/dev/null 2>&1 || true; launchctl bootstrap \"gui/\$uid\" \"\$plist\" >/dev/null 2>&1 || true; launchctl kickstart -k \"gui/\$uid/\$label\" >/dev/null 2>&1 || true'" >/dev/null 2>&1 || true
+  for attempt in $(seq 1 "$max_attempts"); do
+    if check_status; then
+      echo "Refreshing managed device registration metadata for ${device_id}"
+      node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+        --device-id "$device_id" \
+        --device-name "$device_name"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "Managed device registration refresh failed for ${device_id}; guest Anywhere Access did not become enabled." >&2
+  return 1
 }
 
 trap 'cleanup_remote_host_stage; release_remote_lock' ERR
@@ -401,7 +427,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_VM_DISPLAY=%q HOST_FANOUT_VM_DISK_SIZE_GB=%q python3 -' \
+  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_VM_DISPLAY=%q HOST_FANOUT_VM_CPU_COUNT=%q HOST_FANOUT_VM_DISK_SIZE_GB=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -414,6 +440,7 @@ remote_env_cmd="$(
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
     "$VM_DISPLAY" \
+    "$VM_CPU_COUNT" \
     "$VM_DISK_SIZE_GB"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
@@ -430,6 +457,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     HOST_FANOUT_VM_DISPLAY="$VM_DISPLAY" \
+    HOST_FANOUT_VM_CPU_COUNT="$VM_CPU_COUNT" \
     HOST_FANOUT_VM_DISK_SIZE_GB="$VM_DISK_SIZE_GB" \
     python3 - <<'PY'
 import base64
@@ -455,6 +483,7 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 vm_display = os.environ.get('HOST_FANOUT_VM_DISPLAY', '1280x800px').strip()
+vm_cpu_count = os.environ.get('HOST_FANOUT_VM_CPU_COUNT', '6').strip()
 vm_disk_size_gb = os.environ.get('HOST_FANOUT_VM_DISK_SIZE_GB', '200').strip()
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -532,7 +561,12 @@ while time.time() - start < timeout_s:
     try:
         check_health()
         check_auth()
-        print("remote smoke check passed")
+        time.sleep(2)
+        if not has_process():
+            raise RuntimeError("app process exited after initial health check")
+        check_health()
+        check_auth()
+        print("remote smoke check passed (stable)")
         sys.exit(0)
     except Exception as exc:
         last_error = str(exc)
@@ -799,6 +833,23 @@ def ensure_vm_display(vm_name):
         wait_until_vm_stopped(vm_name)
     run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
 
+def ensure_vm_cpu_count(vm_name):
+    if not vm_cpu_count:
+        return
+    try:
+        target_cpu = int(vm_cpu_count)
+    except ValueError as exc:
+        raise RuntimeError(f'invalid managed Mac CPU count: {vm_cpu_count!r}') from exc
+    if target_cpu <= 0:
+        return
+    info = tart_get(vm_name)
+    if int(info.get('CPU') or 0) == target_cpu:
+        return
+    if info.get('Running') is True:
+        run([tart, 'stop', vm_name], timeout=60)
+        wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--cpu', str(target_cpu)], timeout=60)
+
 def ensure_vm_disk_size(vm_name):
     if not vm_disk_size_gb:
         return
@@ -852,6 +903,36 @@ uid="$(id -u)"
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
 launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
+
+def sync_vm_guest_time(vm_name):
+    host_epoch = int(time.time())
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target="$(date -u -r {host_epoch} '+%m%d%H%M%Y.%S')"
+sudo -n date -u "$target" >/dev/null 2>&1 || true
+sudo -n systemsetup -setusingnetworktime on >/dev/null 2>&1 || true
+sudo -n systemsetup -setnetworktimeserver time.apple.com >/dev/null 2>&1 || true
+sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
+
+def sync_vm_guest_time(vm_name):
+    host_epoch = int(time.time())
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target="$(date -u -r {host_epoch} '+%m%d%H%M%Y.%S')"
+sudo -n date -u "$target" >/dev/null 2>&1 || true
+sudo -n systemsetup -setusingnetworktime on >/dev/null 2>&1 || true
+sudo -n systemsetup -setnetworktimeserver time.apple.com >/dev/null 2>&1 || true
+sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
 ''',
         timeout=20,
     )
@@ -995,6 +1076,7 @@ def start_http_payload_server():
 
 def ensure_vm_running(vm_name):
     ensure_vm_display(vm_name)
+    ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     info = tart_get(vm_name)
     if info.get('Running') is True:
@@ -1023,6 +1105,7 @@ def ensure_vm_running(vm_name):
     while time.time() < ready_deadline:
         try:
             tart_shell(vm_name, 'true', timeout=15)
+            sync_vm_guest_time(vm_name)
             ensure_vm_guest_never_suspends(vm_name)
             return
         except Exception as exc:
@@ -1423,6 +1506,14 @@ seed_managed_tcc_db() {{
       "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
     done
   done
+  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+  done
+  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
+    [ -e "$client" ] || continue
+    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+  done
 }}
 seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
 seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
@@ -1493,12 +1584,23 @@ rm -rf {q(stage_dir)}
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
+fi
+if [ -d {q(target_app)} ]; then
+  uid="$(id -u)"
+  label="ai.aglit.desktop.managed"
+  plist="$HOME/Library/LaunchAgents/$label.plist"
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
   launchctl setenv AGLIT_MANAGED_DEVICE 1
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
-  open -na {q(target_app)} --args --aglit-managed-start-hidden || true
+  if [ -f "$plist" ]; then
+    launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || true
+    launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+  else
+    open -na {q(target_app)} --args --aglit-managed-start-hidden || true
+  fi
 fi
 '''
     try:
@@ -1651,6 +1753,7 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 vm_display = os.environ.get('HOST_FANOUT_VM_DISPLAY', '1280x800px').strip()
+vm_cpu_count = os.environ.get('HOST_FANOUT_VM_CPU_COUNT', '6').strip()
 vm_disk_size_gb = os.environ.get('HOST_FANOUT_VM_DISK_SIZE_GB', '200').strip()
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -1729,7 +1832,12 @@ while time.time() - start < timeout_s:
     try:
         check_health()
         check_auth()
-        print("remote smoke check passed")
+        time.sleep(2)
+        if not has_process():
+            raise RuntimeError("app process exited after initial health check")
+        check_health()
+        check_auth()
+        print("remote smoke check passed (stable)")
         sys.exit(0)
     except Exception as exc:
         last_error = str(exc)
@@ -1996,6 +2104,23 @@ def ensure_vm_display(vm_name):
         wait_until_vm_stopped(vm_name)
     run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
 
+def ensure_vm_cpu_count(vm_name):
+    if not vm_cpu_count:
+        return
+    try:
+        target_cpu = int(vm_cpu_count)
+    except ValueError as exc:
+        raise RuntimeError(f'invalid managed Mac CPU count: {vm_cpu_count!r}') from exc
+    if target_cpu <= 0:
+        return
+    info = tart_get(vm_name)
+    if int(info.get('CPU') or 0) == target_cpu:
+        return
+    if info.get('Running') is True:
+        run([tart, 'stop', vm_name], timeout=60)
+        wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--cpu', str(target_cpu)], timeout=60)
+
 def ensure_vm_disk_size(vm_name):
     if not vm_disk_size_gb:
         return
@@ -2191,6 +2316,7 @@ def start_http_payload_server():
 
 def ensure_vm_running(vm_name):
     ensure_vm_display(vm_name)
+    ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     info = tart_get(vm_name)
     if info.get('Running') is True:
@@ -2219,6 +2345,7 @@ def ensure_vm_running(vm_name):
     while time.time() < ready_deadline:
         try:
             tart_shell(vm_name, 'true', timeout=15)
+            sync_vm_guest_time(vm_name)
             ensure_vm_guest_never_suspends(vm_name)
             return
         except Exception as exc:
@@ -2606,6 +2733,14 @@ seed_managed_tcc_db() {{
       "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
     done
   done
+  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+  done
+  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
+    [ -e "$client" ] || continue
+    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+  done
 }}
 seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
 seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
@@ -2676,12 +2811,23 @@ rm -rf {q(stage_dir)}
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
+fi
+if [ -d {q(target_app)} ]; then
+  uid="$(id -u)"
+  label="ai.aglit.desktop.managed"
+  plist="$HOME/Library/LaunchAgents/$label.plist"
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
   launchctl setenv AGLIT_MANAGED_DEVICE 1
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
-  open -na {q(target_app)} --args --aglit-managed-start-hidden || true
+  if [ -f "$plist" ]; then
+    launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || true
+    launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+  else
+    open -na {q(target_app)} --args --aglit-managed-start-hidden || true
+  fi
 fi
 '''
     try:

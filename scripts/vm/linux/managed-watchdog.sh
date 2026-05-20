@@ -15,6 +15,7 @@ DISK_PATH="${DISK_PATH:-${ARTIFACT_DIR}/aglit-linux.qcow2}"
 SSH_PORT="${SSH_PORT:-2222}"
 SSH_USER="${SSH_USER:-aglit}"
 SSH_HOST="${SSH_HOST:-127.0.0.1}"
+QEMU_ENABLE_GPU="${QEMU_ENABLE_GPU:-1}"
 REMOTE_APP_PATH="${REMOTE_APP_PATH:-/home/${SSH_USER}/Apps/Aglit.AppImage}"
 REMOTE_LOG_DIR="${REMOTE_LOG_DIR:-/home/${SSH_USER}/artifacts}"
 AGLIT_LINUX_DEVICE_ID="${AGLIT_LINUX_DEVICE_ID:-${AGLIT_MANAGED_DEVICE_ID:-}}"
@@ -28,6 +29,15 @@ PUBLIC_HEALTH_URL="${AGLIT_LINUX_PUBLIC_HEALTH_URL:-https://${AGLIT_LINUX_DEVICE
 WATCHDOG_INTERVAL_SECONDS="${AGLIT_LINUX_WATCHDOG_INTERVAL_SECONDS:-60}"
 WATCHDOG_RUN_ONCE="${AGLIT_LINUX_WATCHDOG_RUN_ONCE:-0}"
 GUEST_SSH_TIMEOUT_SECONDS="${AGLIT_LINUX_GUEST_SSH_TIMEOUT_SECONDS:-15}"
+PUBLIC_ALIAS_FAILURES_BEFORE_REPAIR="${AGLIT_LINUX_PUBLIC_ALIAS_FAILURES_BEFORE_REPAIR:-3}"
+PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS:-900}"
+TUNNEL_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_TUNNEL_REPAIR_COOLDOWN_SECONDS:-300}"
+APP_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_APP_REPAIR_COOLDOWN_SECONDS:-300}"
+
+PUBLIC_ALIAS_FAILURE_COUNT=0
+LAST_PUBLIC_ALIAS_REPAIR_EPOCH=0
+LAST_TUNNEL_REPAIR_EPOCH=0
+LAST_APP_REPAIR_EPOCH=0
 
 mkdir -p "${WATCHDOG_LOG_DIR}"
 
@@ -93,6 +103,24 @@ qemu_pids() {
   pgrep -f "${DISK_PATH}" || true
 }
 
+qemu_needs_config_restart() {
+  local pids
+  pids="$(qemu_pids)"
+  [[ -n "${pids}" ]] || return 1
+
+  if [[ "${QEMU_ENABLE_GPU}" != "0" ]]; then
+    local pid
+    for pid in ${pids}; do
+      if ! ps -p "${pid}" -o command= 2>/dev/null | grep -q -- '-device virtio-gpu'; then
+        log "QEMU process ${pid} is missing virtio-gpu; restarting VM to apply current display config"
+        return 0
+      fi
+    done
+  fi
+
+  return 1
+}
+
 restart_vm() {
   log "restarting VM"
   local pids
@@ -113,6 +141,13 @@ restart_vm() {
 
 ensure_vm_ready() {
   if guest_ssh_ready; then
+    if qemu_needs_config_restart; then
+      restart_vm
+      if ! wait_for_guest_ssh; then
+        log "guest SSH did not become ready after VM config restart"
+        return 1
+      fi
+    fi
     return 0
   fi
 
@@ -130,22 +165,28 @@ ensure_vm_ready() {
 }
 
 guest_time_ok() {
-  guest_ssh 'python3 - <<'"'"'PY'"'"'
+  local host_epoch
+  host_epoch="$(date -u '+%s')"
+  guest_ssh "python3 - ${host_epoch} <<'PY'
+import sys
 import time
-now = time.time()
-if now < 1760000000:
+host = int(sys.argv[1])
+guest = int(time.time())
+if guest < 1760000000 or abs(host - guest) > 30:
     raise SystemExit(1)
-PY' >/dev/null 2>&1
+PY" >/dev/null 2>&1
 }
 
 repair_guest_time() {
   log "repairing guest time sync"
-  guest_ssh 'sudo timedatectl set-ntp true >/dev/null 2>&1 || true; sudo systemctl restart systemd-timesyncd >/dev/null 2>&1 || true; timedatectl status >/dev/null 2>&1 || true' >/dev/null 2>&1 || true
+  local host_epoch
+  host_epoch="$(date -u '+%s')"
+  guest_ssh "sudo date -u -s @${host_epoch} >/dev/null 2>&1 || true; sudo hwclock -w >/dev/null 2>&1 || true; sudo timedatectl set-ntp true >/dev/null 2>&1 || true; sudo systemctl restart systemd-timesyncd >/dev/null 2>&1 || true; timedatectl status >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
   sleep 3
 }
 
 ensure_guest_keep_awake() {
-  guest_ssh 'sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; sudo mkdir -p /etc/systemd/sleep.conf.d /etc/systemd/logind.conf.d; printf "%s\n" "[Sleep]" "AllowSuspend=no" "AllowHibernation=no" "AllowSuspendThenHibernate=no" "AllowHybridSleep=no" | sudo tee /etc/systemd/sleep.conf.d/10-aglit-managed-no-suspend.conf >/dev/null; printf "%s\n" "[Login]" "IdleAction=ignore" "HandleLidSwitch=ignore" "HandleLidSwitchExternalPower=ignore" "HandleLidSwitchDocked=ignore" "HandlePowerKey=ignore" | sudo tee /etc/systemd/logind.conf.d/10-aglit-managed-no-suspend.conf >/dev/null; systemctl --user mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true; gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing >/dev/null 2>&1 || true; gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type nothing >/dev/null 2>&1 || true; DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true' >/dev/null 2>&1 || true
+  guest_ssh 'sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; sudo mkdir -p /etc/systemd/sleep.conf.d /etc/systemd/logind.conf.d; printf "%s\n" "[Sleep]" "AllowSuspend=no" "AllowHibernation=no" "AllowSuspendThenHibernate=no" "AllowHybridSleep=no" | sudo tee /etc/systemd/sleep.conf.d/10-aglit-managed-no-suspend.conf >/dev/null; printf "%s\n" "[Login]" "IdleAction=ignore" "HandleLidSwitch=ignore" "HandleLidSwitchExternalPower=ignore" "HandleLidSwitchDocked=ignore" "HandlePowerKey=ignore" | sudo tee /etc/systemd/logind.conf.d/10-aglit-managed-no-suspend.conf >/dev/null; systemctl --user mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true; gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing >/dev/null 2>&1 || true; gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type nothing >/dev/null 2>&1 || true; DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true; sudo systemctl disable --now gdm.service gdm3.service cups.service cups-browsed.service snap.cups.cupsd.service snap.cups.cups-browsed.service bluetooth.service snapd.service snapd.socket snapd.seeded.service >/dev/null 2>&1 || true' >/dev/null 2>&1 || true
 }
 
 local_app_healthy() {
@@ -185,6 +226,64 @@ install_or_restart_app() {
   )
 }
 
+now_epoch() {
+  date +%s
+}
+
+cooldown_elapsed() {
+  local last_epoch="$1"
+  local cooldown_seconds="$2"
+  local now
+  now="$(now_epoch)"
+  (( now - last_epoch >= cooldown_seconds ))
+}
+
+maybe_repair_app() {
+  local reason="$1"
+  if cooldown_elapsed "${LAST_APP_REPAIR_EPOCH}" "${APP_REPAIR_COOLDOWN_SECONDS}"; then
+    LAST_APP_REPAIR_EPOCH="$(now_epoch)"
+    log "${reason}; repairing app"
+    install_or_restart_app
+    return 0
+  fi
+
+  log "${reason}; app repair is cooling down"
+  return 1
+}
+
+maybe_repair_tunnel() {
+  local reason="$1"
+  if cooldown_elapsed "${LAST_TUNNEL_REPAIR_EPOCH}" "${TUNNEL_REPAIR_COOLDOWN_SECONDS}"; then
+    LAST_TUNNEL_REPAIR_EPOCH="$(now_epoch)"
+    log "${reason}; repairing tunnel via app restart"
+    install_or_restart_app
+    trigger_anywhere_access
+    return 0
+  fi
+
+  log "${reason}; tunnel repair is cooling down"
+  return 1
+}
+
+maybe_refresh_public_alias() {
+  PUBLIC_ALIAS_FAILURE_COUNT=$((PUBLIC_ALIAS_FAILURE_COUNT + 1))
+
+  if (( PUBLIC_ALIAS_FAILURE_COUNT < PUBLIC_ALIAS_FAILURES_BEFORE_REPAIR )); then
+    log "public alias unhealthy (${PUBLIC_ALIAS_FAILURE_COUNT}/${PUBLIC_ALIAS_FAILURES_BEFORE_REPAIR}); local app and tunnel are healthy, leaving guest/app running"
+    return 1
+  fi
+
+  if cooldown_elapsed "${LAST_PUBLIC_ALIAS_REPAIR_EPOCH}" "${PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS}"; then
+    LAST_PUBLIC_ALIAS_REPAIR_EPOCH="$(now_epoch)"
+    log "public alias unhealthy after ${PUBLIC_ALIAS_FAILURE_COUNT} checks; refreshing Anywhere Access registration without restarting app"
+    trigger_anywhere_access
+    return 1
+  fi
+
+  log "public alias unhealthy after ${PUBLIC_ALIAS_FAILURE_COUNT} checks; public-alias repair is cooling down, leaving guest/app running"
+  return 1
+}
+
 run_check() {
   ensure_vm_ready
 
@@ -195,7 +294,7 @@ run_check() {
   ensure_guest_keep_awake
 
   if ! local_app_healthy; then
-    install_or_restart_app
+    maybe_repair_app "local app health check failed" || true
   fi
 
   if ! tunnel_healthy; then
@@ -204,17 +303,17 @@ run_check() {
   fi
 
   if ! tunnel_healthy; then
-    install_or_restart_app
-    trigger_anywhere_access
+    maybe_repair_tunnel "tunnel health check failed after Anywhere Access trigger" || true
     sleep 12
   fi
 
   if public_alias_healthy; then
+    PUBLIC_ALIAS_FAILURE_COUNT=0
     log "healthy"
     return 0
   fi
 
-  log "public alias is still unhealthy; leaving guest/app running for next retry"
+  maybe_refresh_public_alias || true
   return 1
 }
 

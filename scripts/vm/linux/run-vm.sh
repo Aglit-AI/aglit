@@ -8,11 +8,13 @@ ARTIFACT_DIR="${ARTIFACT_DIR:-${SCRIPT_DIR}/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
 DISK_PATH="${DISK_PATH:-${ARTIFACT_DIR}/aglit-linux.qcow2}"
 SEED_ISO="${SEED_ISO:-${ARTIFACT_DIR}/seed.iso}"
-RAW_SSH_PORT="${SSH_PORT:-auto}"
-RAW_VNC_PORT="${VNC_PORT:-auto}"
+RAW_SSH_PORT="${SSH_PORT-auto}"
+RAW_VNC_PORT="${VNC_PORT-auto}"
 MEMORY_MB="${MEMORY_MB:-12288}"
 SMP="${SMP:-4}"
-QEMU_HIGHMEM="${QEMU_HIGHMEM:-off}"
+QEMU_HIGHMEM="${QEMU_HIGHMEM:-on}"
+QEMU_GIC_VERSION="${QEMU_GIC_VERSION:-3}"
+QEMU_ENABLE_GPU="${QEMU_ENABLE_GPU:-1}"
 DEFAULT_QEMU_BIN="qemu-system-x86_64"
 if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
   DEFAULT_QEMU_BIN="qemu-system-aarch64"
@@ -158,7 +160,7 @@ CPU_ARGS=()
 BIOS_ARGS=()
 if [[ "${QEMU_BIN}" == *"qemu-system-aarch64"* ]]; then
   if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
-    MACHINE_ARGS=( -machine "virt,accel=hvf,highmem=${QEMU_HIGHMEM}" )
+    MACHINE_ARGS=( -machine "virt,accel=hvf,highmem=${QEMU_HIGHMEM},gic-version=${QEMU_GIC_VERSION}" )
     CPU_ARGS=( -cpu host )
   else
     MACHINE_ARGS=( -machine virt )
@@ -227,7 +229,9 @@ CMD+=( -smp "${SMP}" )
 CMD+=( -drive if=virtio,file="${DISK_PATH}",format=qcow2 )
 CMD+=( -drive if=virtio,file="${SEED_ISO}",format=raw )
 CMD+=( "${NIC_ARGS[@]}" )
-CMD+=( -device virtio-gpu )
+if [[ "${QEMU_ENABLE_GPU}" != "0" ]]; then
+  CMD+=( -device virtio-gpu )
+fi
 CMD+=( "${DISPLAY_ARGS[@]}" )
 if [[ ${#VNC_ARGS[@]} -gt 0 ]]; then
   CMD+=( "${VNC_ARGS[@]}" )

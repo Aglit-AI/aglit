@@ -114,6 +114,16 @@ gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-typ
 gsettings set org.gnome.settings-daemon.plugins.power power-button-action 'nothing' >/dev/null 2>&1 || true
 DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true
 
+# The managed Linux desktop runs its own Xvfb/Xfce session for remote control.
+# Disable heavyweight distro desktop/background services that otherwise compete
+# with the managed runtime inside the small demo VM.
+sudo systemctl disable --now \
+  gdm.service gdm3.service \
+  cups.service cups-browsed.service \
+  snap.cups.cupsd.service snap.cups.cups-browsed.service \
+  bluetooth.service \
+  snapd.service snapd.socket snapd.seeded.service >/dev/null 2>&1 || true
+
 root_source="$(findmnt -no SOURCE / 2>/dev/null || true)"
 root_parent_name="$(lsblk -no PKNAME "$root_source" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
 root_part="$(lsblk -no PARTN "$root_source" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
@@ -128,6 +138,17 @@ if [[ -n "$root_parent" && -n "$root_part" ]]; then
     sudo resize2fs "$root_source" >/dev/null 2>&1 || sudo xfs_growfs / >/dev/null 2>&1 || true
   fi
 fi
+EOF
+
+host_epoch="$(date -u '+%s')"
+ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  "$(remote_assign HOST_EPOCH "${host_epoch}")" \
+  bash <<'EOF'
+set -euo pipefail
+sudo date -u -s "@${HOST_EPOCH}" >/dev/null 2>&1 || true
+sudo hwclock -w >/dev/null 2>&1 || true
+sudo timedatectl set-ntp true >/dev/null 2>&1 || true
+sudo systemctl restart systemd-timesyncd >/dev/null 2>&1 || true
 EOF
 
 if [[ -n "${APP_PATH}" ]]; then
@@ -293,6 +314,24 @@ EOF
   REMOTE_APP_PATH="${REMOTE_APPDIR}/@aglit-aidesktop-app"
 fi
 
+if [[ -z "${REMOTE_APPDIR}" ]]; then
+  remote_appdir_candidate="${REMOTE_APP_PATH%/*}/squashfs-root"
+  if ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    "$(remote_assign REMOTE_APPDIR_CANDIDATE "${remote_appdir_candidate}")" \
+    bash -c "'test -d \"\${REMOTE_APPDIR_CANDIDATE}/resources\"'"; then
+    REMOTE_APPDIR="${remote_appdir_candidate}"
+    if ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+      "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
+      bash -c "'test -x \"\${REMOTE_APPDIR}/@aglit-aidesktop-app\"'"; then
+      REMOTE_APP_PATH="${REMOTE_APPDIR}/@aglit-aidesktop-app"
+    elif ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+      "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
+      bash -c "'test -x \"\${REMOTE_APPDIR}/AppRun\"'"; then
+      REMOTE_APP_PATH="${REMOTE_APPDIR}/AppRun"
+    fi
+  fi
+fi
+
 if [[ -n "${MANAGED_PRIVATE_KEY_PATH}" ]]; then
   if [[ ! -f "${MANAGED_PRIVATE_KEY_PATH}" ]]; then
     echo "Managed private key not found: ${MANAGED_PRIVATE_KEY_PATH}" >&2
@@ -340,6 +379,9 @@ APP_ENV_PATH="${REMOTE_APP_ENV_FILE:-}"
 STDOUT_LOG="${LOG_DIR}/aglit-linux-managed.out.log"
 STDERR_LOG="${LOG_DIR}/aglit-linux-managed.err.log"
 RUNTIME_NODE_PATH=""
+SERVICE_ONLY="${AGLIT_MANAGED_LINUX_SERVICE_ONLY:-1}"
+FALLBACK_TO_ELECTRON="${AGLIT_MANAGED_LINUX_FALLBACK_ELECTRON:-0}"
+STARTUP_CHROMIUM_CHECK="${AGLIT_LINUX_CHROMIUM_EXTENSION_STARTUP_CHECK:-0}"
 
 mkdir -p "$(dirname "${APP}")" "${LOG_DIR}" "${CONFIG_DIR}"
 chmod +x "${APP}"
@@ -405,6 +447,44 @@ repair_linux_node_runtime() {
 
 repair_linux_node_runtime
 
+repair_linux_better_sqlite3_native() {
+  if [[ -z "${APPDIR_VALUE}" ]]; then
+    return 0
+  fi
+
+  local native_path="${APPDIR_VALUE}/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+  local cache_path="${AGLIT_LINUX_BETTER_SQLITE3_NATIVE_PATH:-}"
+  local native_description=""
+
+  if [[ -f "${native_path}" ]]; then
+    native_description="$(file -b "${native_path}" 2>/dev/null || true)"
+  fi
+  if [[ "${native_description}" == ELF* && "${native_description}" == *"aarch64"* ]]; then
+    return 0
+  fi
+
+  if [[ -z "${cache_path}" ]]; then
+    cache_path="$(
+      find "${HOME}/.cache/aglit/native/better-sqlite3" \
+        -path '*/better_sqlite3.node' \
+        -type f \
+        -print 2>/dev/null | sort -r | head -1
+    )"
+  fi
+
+  if [[ -n "${cache_path}" && -f "${cache_path}" ]]; then
+    echo "Repairing Linux better-sqlite3 native module from managed cache..."
+    mkdir -p "$(dirname "${native_path}")"
+    cp "${cache_path}" "${native_path}"
+    chmod 755 "${native_path}"
+    return 0
+  fi
+
+  echo "Linux better-sqlite3 native module is missing or not a Linux aarch64 binary; conversation search indexing may be unavailable until the native module is repaired." >&2
+}
+
+repair_linux_better_sqlite3_native
+
 if [[ -n "${MANAGED_DEVICE_ID}" ]]; then
   python3 - "${SETTINGS_PATH}" "${USERS_PATH}" "${MANAGED_DEVICE_ID}" "${MANAGED_DEVICE_NAME}" <<'PY'
 import json
@@ -432,6 +512,7 @@ settings["updatedAt"] = now
 settings["enableAnywhereAccess"] = True
 settings["isDemoComputer"] = True
 settings["demoModeEnabled"] = True
+settings["runInVirtualMachine"] = True
 settings["managedStartHidden"] = True
 settings["remoteAccessDeviceId"] = device_id
 settings["remoteAccessDeviceName"] = device_name
@@ -469,6 +550,7 @@ import subprocess
 import time
 
 patterns = [
+    re.compile(r"aglit-managed-node-server"),
     re.compile(r"@aglit-aidesktop-app"),
     re.compile(r"Aglit\.AppImage"),
     re.compile(r"Aglit\.AI-.*linux.*AppImage"),
@@ -564,19 +646,196 @@ if command -v xsetroot >/dev/null 2>&1; then
   DISPLAY="${DISPLAY_VALUE}" xsetroot -solid '#1f6feb' >/dev/null 2>&1 || true
 fi
 
-DISPLAY="${DISPLAY_VALUE}" \
-APPDIR="${APPDIR_VALUE}" \
-NODE_ENV=production \
-AGLIT_RUNTIME_MODE=production \
-AGLIT_IS_PACKAGED=1 \
-AGLIT_MANAGED_DEVICE=1 \
-AGLIT_MANAGED_START_HIDDEN=1 \
-AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1 \
-AGLIT_REMOTE_ACCESS_DEVICE_ID="${MANAGED_DEVICE_ID}" \
-AGLIT_REMOTE_ACCESS_DEVICE_NAME="${MANAGED_DEVICE_NAME}" \
-ELECTRON_ENABLE_LOGGING=1 \
-ELECTRON_ENABLE_STACK_DUMPING=1 \
-nohup "${APP}" --enable-logging --v=1 --aglit-managed-start-hidden >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
+write_managed_service_runner() {
+  cat >"${LOG_DIR}/aglit-managed-node-server.js" <<'JS'
+process.title = 'aglit-managed-node-server';
+const Module = require('module');
+const originalLoad = Module._load;
+const electronStub = {
+  app: {
+    isPackaged: true,
+    getName: () => 'Aglit AI',
+    getVersion: () => process.env.npm_package_version || '0.0.0',
+    getPath: name => {
+      if (name === 'userData') return '/home/aglit/.config/Aglit AI';
+      if (name === 'temp') return '/tmp';
+      if (name === 'logs') return '/home/aglit/artifacts';
+      if (name === 'home') return '/home/aglit';
+      return '/home/aglit';
+    },
+    whenReady: () => Promise.resolve(),
+    on: () => undefined,
+    once: () => undefined,
+    off: () => undefined,
+    quit: () => undefined,
+  },
+  BrowserWindow: Object.assign(function BrowserWindow() {}, {
+    getAllWindows: () => [],
+    getFocusedWindow: () => null,
+    fromWebContents: () => null,
+  }),
+  shell: {
+    openExternal: async () => undefined,
+    openPath: async () => '',
+    showItemInFolder: () => undefined,
+  },
+  dialog: {
+    showErrorBox: () => undefined,
+    showMessageBox: async () => ({ response: 0 }),
+  },
+  session: {
+    defaultSession: {
+      cookies: { get: async () => [], set: async () => undefined, remove: async () => undefined },
+      clearStorageData: async () => undefined,
+      webRequest: { onHeadersReceived: () => undefined },
+    },
+  },
+  ipcMain: {
+    on: () => undefined,
+    once: () => undefined,
+    handle: () => undefined,
+    removeHandler: () => undefined,
+    removeAllListeners: () => undefined,
+  },
+  screen: {
+    getPrimaryDisplay: () => ({ id: 0, bounds: { x: 0, y: 0, width: 1280, height: 800 }, scaleFactor: 1 }),
+    getAllDisplays: () => [],
+  },
+};
+Module._load = function managedElectronLoad(request, parent, isMain) {
+  if (request === 'electron') {
+    return electronStub;
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+require('reflect-metadata');
+
+const server = require('/home/aglit/Apps/squashfs-root/resources/app.asar.unpacked/dist-electron/desktop-app/api/src/server.js');
+const remoteAccessServer = require('/home/aglit/Apps/squashfs-root/resources/app.asar.unpacked/dist-electron/desktop-app/api/src/remote-access-server.js');
+const remoteWebhookServer = require('/home/aglit/Apps/squashfs-root/resources/app.asar.unpacked/dist-electron/desktop-app/api/src/remote-webhook-server.js');
+
+(async () => {
+  const main = await server.startServer({ skipWarmup: true });
+  const remote = await remoteAccessServer.startRemoteAccessServer({
+    port: Number(process.env.REMOTE_ACCESS_SERVER_PORT || 49118),
+  });
+  const webhook = await remoteWebhookServer
+    .startRemoteWebhookServer({ port: Number(process.env.REMOTE_WEBHOOK_PORT || 49120) })
+    .catch(error => {
+      console.warn('[managed-node] remote webhook failed:', error?.message || error);
+      return null;
+    });
+
+  console.log('[managed-node] ready');
+
+  const closeServer = target =>
+    new Promise(resolve => {
+      if (!target) {
+        resolve();
+        return;
+      }
+      const candidate = target.server || target.httpServer || target;
+      if (candidate && typeof candidate.close === 'function') {
+        candidate.close(() => resolve());
+        return;
+      }
+      if (typeof target.close === 'function') {
+        Promise.resolve(target.close()).finally(resolve);
+        return;
+      }
+      resolve();
+    });
+
+  const shutdown = async () => {
+    await closeServer(webhook);
+    await closeServer(remote);
+    await Promise.resolve(main?.close?.()).catch(() => undefined);
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+})().catch(error => {
+  console.error('[managed-node] failed:', error);
+  process.exit(1);
+});
+JS
+}
+
+launch_service_only() {
+  if [[ -z "${APPDIR_VALUE}" ]]; then
+    echo "Managed service-only mode requires an extracted AppDir." >&2
+    return 1
+  fi
+
+  local service_node_path
+  local service_app
+  service_node_path="${APPDIR_VALUE}/resources/app.asar/node_modules:${APPDIR_VALUE}/resources/app.asar.unpacked/node_modules:${APPDIR_VALUE}/resources/app.asar.unpacked/node_modules/chromium-bidi/node_modules"
+  service_app="${APP}"
+  if [[ -x "${APPDIR_VALUE}/@aglit-aidesktop-app" ]]; then
+    service_app="${APPDIR_VALUE}/@aglit-aidesktop-app"
+  elif [[ -x "${APPDIR_VALUE}/AppRun" ]]; then
+    service_app="${APPDIR_VALUE}/AppRun"
+  fi
+
+  write_managed_service_runner
+  DISPLAY="${DISPLAY_VALUE}" \
+  APPDIR="${APPDIR_VALUE}" \
+  NODE_ENV=production \
+  AGLIT_RUNTIME_MODE=production \
+  AGLIT_IS_PACKAGED=1 \
+  AGLIT_MANAGED_DEVICE=1 \
+  AGLIT_MANAGED_START_HIDDEN=1 \
+  AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1 \
+  AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER:-1}" \
+  AGLIT_BACKGROUND_DEPENDENCY_INSTALL="${AGLIT_BACKGROUND_DEPENDENCY_INSTALL:-0}" \
+  AGLIT_KOKORO_BACKGROUND_WARMUP="${AGLIT_KOKORO_BACKGROUND_WARMUP:-0}" \
+  AGLIT_KOKORO_BOOTSTRAP_VENV="${AGLIT_KOKORO_BOOTSTRAP_VENV:-0}" \
+  AGLIT_STT_BACKGROUND_WARMUP="${AGLIT_STT_BACKGROUND_WARMUP:-0}" \
+  AGLIT_REMOTE_ACCESS_DEVICE_ID="${MANAGED_DEVICE_ID}" \
+  AGLIT_REMOTE_ACCESS_DEVICE_NAME="${MANAGED_DEVICE_NAME}" \
+  NODE_PATH="${service_node_path}" \
+  ELECTRON_RUN_AS_NODE=1 \
+  ELECTRON_ENABLE_STACK_DUMPING=1 \
+  nohup "${service_app}" "${LOG_DIR}/aglit-managed-node-server.js" >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
+}
+
+launch_electron_app() {
+  DISPLAY="${DISPLAY_VALUE}" \
+  APPDIR="${APPDIR_VALUE}" \
+  NODE_ENV=production \
+  AGLIT_RUNTIME_MODE=production \
+  AGLIT_IS_PACKAGED=1 \
+  AGLIT_MANAGED_DEVICE=1 \
+  AGLIT_MANAGED_START_HIDDEN=1 \
+  AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1 \
+  AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER:-1}" \
+  AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN="${AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN:-0}" \
+  AGLIT_MANAGED_CREATE_LOCAL_WINDOW="${AGLIT_MANAGED_CREATE_LOCAL_WINDOW:-0}" \
+  AGLIT_BACKGROUND_DEPENDENCY_INSTALL="${AGLIT_BACKGROUND_DEPENDENCY_INSTALL:-0}" \
+  AGLIT_KOKORO_BACKGROUND_WARMUP="${AGLIT_KOKORO_BACKGROUND_WARMUP:-0}" \
+  AGLIT_KOKORO_BOOTSTRAP_VENV="${AGLIT_KOKORO_BOOTSTRAP_VENV:-0}" \
+  AGLIT_STT_BACKGROUND_WARMUP="${AGLIT_STT_BACKGROUND_WARMUP:-0}" \
+  AGLIT_REMOTE_ACCESS_DEVICE_ID="${MANAGED_DEVICE_ID}" \
+  AGLIT_REMOTE_ACCESS_DEVICE_NAME="${MANAGED_DEVICE_NAME}" \
+  ELECTRON_ENABLE_LOGGING=1 \
+  ELECTRON_ENABLE_STACK_DUMPING=1 \
+  nohup "${APP}" --enable-logging --v=1 --aglit-managed-start-hidden >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
+}
+
+if [[ "${SERVICE_ONLY}" == "1" ]]; then
+  echo "Launching managed Linux app in service-only mode."
+  if ! launch_service_only; then
+    if [[ "${FALLBACK_TO_ELECTRON}" == "1" ]]; then
+      echo "Service-only launch setup failed; falling back to Electron app mode." >&2
+      launch_electron_app
+    else
+      exit 1
+    fi
+  fi
+else
+  launch_electron_app
+fi
 
 echo $! >"${LOG_DIR}/aglit-linux-managed.pid"
 
@@ -600,6 +859,11 @@ ensure_chromium_extension() {
 
   curl -fsS -X POST http://127.0.0.1:49117/system/chrome-extension-ensure >/dev/null 2>&1 || true
   curl -fsS -X POST http://127.0.0.1:49117/system/chrome-extension-install-native-host >/dev/null 2>&1 || true
+
+  if [[ "${STARTUP_CHROMIUM_CHECK}" != "1" ]]; then
+    echo "Linux Chromium extension native host is installed; startup browser warm check is disabled."
+    return 0
+  fi
 
   if ! pgrep -u "$(id -u)" -f 'chromium|google-chrome' >/dev/null 2>&1; then
     DISPLAY="${DISPLAY_VALUE}" nohup "${chrome_bin}" \

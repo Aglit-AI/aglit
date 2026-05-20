@@ -31,6 +31,8 @@ Environment:
   AGLIT_MANAGED_LINUX_HOST_APP_PATH   Fallback host-local AppImage path
   AGLIT_MANAGED_LINUX_PROJECT_DIR     Fallback host project directory
   AGLIT_MANAGED_LINUX_TUNNEL_URL      Optional stable externally managed tunnel URL to sync instead of guest quick tunnel
+  AGLIT_MANAGED_LINUX_SKIP_TUNNEL_SYNC=1
+                                      Skip final Cloudflare KV tunnel metadata refresh
 EOF
 }
 
@@ -51,6 +53,7 @@ SKIP_ARTIFACT_UPLOAD=0
 UNPACKED_RUNTIME_ONLY=0
 TUNNEL_SYNC_ATTEMPTS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_ATTEMPTS:-12}"
 TUNNEL_SYNC_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_SLEEP_SECONDS:-3}"
+SKIP_TUNNEL_SYNC="${AGLIT_MANAGED_LINUX_SKIP_TUNNEL_SYNC:-0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -203,6 +206,31 @@ run_host_shell() {
   ssh "$SSH_HOST" "$command"
 }
 
+upload_to_host_with_checksum() {
+  local source_path="$1"
+  local destination_path="$2"
+  local destination_q
+  destination_q="$(shell_quote "$destination_path")"
+
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a --partial \
+      -e 'ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8' \
+      "$source_path" "${SSH_HOST}:${destination_path}"
+  else
+    scp -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$source_path" "${SSH_HOST}:${destination_path}"
+  fi
+
+  local local_checksum remote_checksum
+  local_checksum="$(shasum -a 256 "$source_path" | cut -d ' ' -f 1)"
+  remote_checksum="$(run_host_shell "shasum -a 256 $destination_q | cut -d ' ' -f 1")"
+  if [[ "$local_checksum" != "$remote_checksum" ]]; then
+    echo "Checksum mismatch after upload to ${SSH_HOST}:${destination_path}" >&2
+    echo "local:  $local_checksum" >&2
+    echo "remote: $remote_checksum" >&2
+    exit 1
+  fi
+}
+
 resolve_remote_home_path() {
   local raw_path="$1"
   local remote_home="$2"
@@ -331,14 +359,14 @@ chmod 600 $host_guest_key_path_q
 if [[ -n "$DELTA_ARCHIVE" ]]; then
   echo "Uploading Linux fast delta to ${SSH_HOST}:${host_delta_path}"
   run_host_shell "mkdir -p $host_delta_dir_q"
-  scp -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$DELTA_ARCHIVE" "${SSH_HOST}:${host_delta_path}"
+  upload_to_host_with_checksum "$DELTA_ARCHIVE" "$host_delta_path"
 elif [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Linux AppImage upload; reusing $host_app_path"
   run_host_shell "test -f $host_app_path_q"
 else
   echo "Uploading Linux AppImage to ${SSH_HOST}:${host_app_path}"
   run_host_shell "mkdir -p $host_app_dir_q"
-  scp -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$SOURCE_APP" "${SSH_HOST}:${host_app_path}"
+  upload_to_host_with_checksum "$SOURCE_APP" "$host_app_path"
 fi
 
 if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
@@ -411,7 +439,7 @@ fi
 if [ -x bin/run-vm ]; then
   nohup bin/run-vm > artifacts/run-vm.log 2>&1 &
 else
-  nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT:-5905}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
+  nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT-}\" QEMU_ENABLE_GPU=\"\${QEMU_ENABLE_GPU:-1}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
 fi
 for _ in \$(seq 1 120); do
   if ssh_ready; then
@@ -457,9 +485,65 @@ if ! wait_for_remote_access_enabled; then
   exit 1
 fi
 
+echo "Ensuring Linux managed watchdog is running..."
+run_host_shell "
+set -e
+cd $host_project_q
+chmod +x scripts/vm/linux/managed-watchdog.sh scripts/vm/linux/run-vm.sh 2>/dev/null || true
+if [ -x bin/watchdog ]; then
+  chmod +x bin/watchdog 2>/dev/null || true
+fi
+preset_file=\"\${AGLIT_LINUX_PRESET_FILE:-\$HOME/Projects/aglit-linux/presets/demo-linux.env}\"
+if [ -f \"\$preset_file\" ]; then
+  python3 - \"\$preset_file\" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+updated = text.replace('export QEMU_ENABLE_GPU=\"0\"', 'export QEMU_ENABLE_GPU=\"1\"')
+updated = updated.replace('export QEMU_HIGHMEM=\"off\"', 'export QEMU_HIGHMEM=\"on\"')
+updated = updated.replace('export SMP=\"2\"', 'export SMP=\"1\"')
+if updated != text:
+    path.write_text(updated)
+PY
+fi
+pids=\"\$(pgrep -f '(^bash .*scripts/vm/linux/managed-watchdog.sh$|/bin/watchdog$)' || true)\"
+if [ -n \"\$pids\" ]; then
+  kill \$pids 2>/dev/null || true
+  sleep 2
+fi
+pids=\"\$(pgrep -f '(^bash .*scripts/vm/linux/managed-watchdog.sh$|/bin/watchdog$)' || true)\"
+if [ -n \"\$pids\" ]; then
+  kill -9 \$pids 2>/dev/null || true
+fi
+rm -rf artifacts/managed-watchdog.lockdir
+plist=\"\$HOME/Library/LaunchAgents/ai.aglit.linux-demo-watchdog.plist\"
+if [ -f \"\$plist\" ]; then
+  uid=\"\$(id -u)\"
+  launchctl bootout \"gui/\$uid\" \"\$plist\" >/dev/null 2>&1 || true
+  launchctl bootstrap \"gui/\$uid\" \"\$plist\" >/dev/null 2>&1 || true
+  launchctl kickstart -k \"gui/\$uid/ai.aglit.linux-demo-watchdog\" >/dev/null 2>&1 || true
+else
+  nohup env \
+    AGLIT_LINUX_HOME=$host_project_q \
+    AGLIT_LINUX_DEVICE_ID=$managed_device_id_q \
+    AGLIT_LINUX_DEVICE_NAME=$managed_device_name_q \
+    AGLIT_LINUX_HOST_APP_PATH=$host_app_path_q \
+    AGLIT_LINUX_GUEST_SSH_KEY_PATH=$host_guest_key_path_q \
+    AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
+    QEMU_ENABLE_GPU=1 \
+    SSH_PORT=$ssh_port_q \
+    scripts/vm/linux/managed-watchdog.sh >> artifacts/managed-watchdog.log 2>&1 &
+fi
+"
+
 echo "Refreshing managed device registration metadata for ${MANAGED_DEVICE_ID}"
-node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-  --device-id "$MANAGED_DEVICE_ID" \
-  --device-name "$MANAGED_DEVICE_NAME"
+if [[ "${SKIP_TUNNEL_SYNC}" == "1" ]]; then
+  echo "Skipping managed device registration metadata refresh (AGLIT_MANAGED_LINUX_SKIP_TUNNEL_SYNC=1)."
+else
+  node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+    --device-id "$MANAGED_DEVICE_ID" \
+    --device-name "$MANAGED_DEVICE_NAME"
+fi
 
 echo "Managed Linux deploy complete."
