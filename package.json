@@ -121,6 +121,7 @@
     "chalk": "4.1.2"
   },
   "devDependencies": {
+    "@trivago/prettier-plugin-sort-imports": "^6.0.2",
     "lint-staged": "^17.0.5",
     "nx": "22.7.1"
   }
