@@ -14,7 +14,7 @@ const enChatMirroringBatch1 = {
         noWindowAvailable: 'No window available for that application.',
         appStreamDidNotStart: 'App stream did not start. Try again.',
         unableStartAppStream: 'Unable to start that app stream.',
-        startingDesktopStream: 'Starting desktop stream...',
+        startingDesktopStream: 'Connecting to interactive desktop...',
         desktopAccessUnavailable: 'Desktop access is not available for this session.',
         noActiveSessionOpenComputer: 'No active session to open the computer.',
         desktopStreamDidNotStart:
@@ -22,11 +22,11 @@ const enChatMirroringBatch1 = {
         unableStartDesktopStream: 'Unable to start the desktop stream.',
         unableStartDesktopStreamAskAgent:
           'Unable to start the desktop stream. Ask the agent to open it.',
-        waitingForDesktopStream: 'Waiting for desktop stream...',
+        waitingForDesktopStream: 'Connecting to interactive desktop...',
         computer: 'Computer',
-        startingDesktopStreamEllipsis: 'Starting desktop stream...',
-        hostCaptureHint: 'This can take a moment while the host captures the screen.',
-        startingButton: 'Starting...',
+        startingDesktopStreamEllipsis: 'Connecting to interactive desktop...',
+        hostCaptureHint: '',
+        startingButton: 'Connecting...',
         retryStart: 'Retry Start',
       },
       terminalMirroring: {

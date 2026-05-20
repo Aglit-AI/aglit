@@ -53,10 +53,10 @@ body,
         <button
           type="button"
           onClick={handleRemoteSurfaceBackNavigation}
-          className="fixed left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-[2147483647] inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/90 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80"
+          className="fixed left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-[2147483647] inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
           aria-label="Go back"
         >
-          <ChevronLeft className="h-6 w-6" aria-hidden="true" />
+          <ChevronLeft className="h-7 w-7" aria-hidden="true" />
         </button>
       ) : null}
       <div className="aglit-remote-mobile-surface-content overflow-hidden">{children}</div>

@@ -22,6 +22,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     iosGaMeasurementId,
     androidGaMeasurementId,
     surfaceMode,
+    remoteApiBaseUrl,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -85,25 +86,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       return false;
     }
   };
-  var openRemoteSurfaceFromWeb = function (payload) {
-    if (!payload || typeof payload !== 'object') {
-      return false;
-    }
-    return postToNative({
-      type: 'openRemoteSurface',
-      surface: payload.surface || null,
-      deviceId: payload.deviceId || null,
-      workspaceId: payload.workspaceId || null,
-      urlPath: payload.urlPath || null
-    });
-  };
-  window.__AGLIT_OPEN_REMOTE_SURFACE__ = openRemoteSurfaceFromWeb;
-  if (!window.__aglitOpenRemoteSurfaceListenerInstalled) {
-    window.__aglitOpenRemoteSurfaceListenerInstalled = true;
-    window.addEventListener('aglitOpenRemoteSurface', function (event) {
-      openRemoteSurfaceFromWeb(event && event.detail ? event.detail : null);
-    });
-  }
   var apply = function () {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
@@ -250,6 +232,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/api/chats/...
     try {
       window.__CHAT_MODE__ = 'user'; // Set context mode for proper API routing (user-remote vs desktop)
+      var remoteApiBaseUrl = ${JSON.stringify(remoteApiBaseUrl || null)};
+      if (remoteApiBaseUrl && typeof remoteApiBaseUrl === 'string') {
+        window.__API_BASE_URL__ = remoteApiBaseUrl;
+      }
       window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access';
       window.__REMOTE_RUNTIME__ = {

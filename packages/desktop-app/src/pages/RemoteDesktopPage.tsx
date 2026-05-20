@@ -28,16 +28,32 @@ import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceSc
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
-const DESKTOP_STREAM_REQUEST_TIMEOUT_MS = 20000;
+const DESKTOP_STREAM_REQUEST_TIMEOUT_MS = 8000;
 const DESKTOP_STREAM_FRAME_REFRESH_INTERVAL_MS = 1200;
 const MIN_DESKTOP_STREAM_VIEWPORT_WIDTH = 640;
 const MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT = 360;
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
+const DEFAULT_DESKTOP_STREAM_ID = 'display-1';
 
 const getDesktopStreamNow = (): number =>
   typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
     : Date.now();
+
+const createRemoteDesktopSessionId = (): string => {
+  const cryptoRandomUUID =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID.bind(crypto)
+      : null;
+  if (cryptoRandomUUID) {
+    return cryptoRandomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, marker => {
+    const random = Math.floor(Math.random() * 16);
+    const value = marker === 'x' ? random : (random & 0x3) | 0x8;
+    return value.toString(16);
+  });
+};
 
 const waitForExistingDesktopStreamStart = async (
   existingStart: Promise<void>
@@ -52,6 +68,11 @@ const waitForExistingDesktopStreamStart = async (
     }),
   ]);
 };
+
+const waitForDesktopStreamRetry = (delayMs: number): Promise<void> =>
+  new Promise(resolve => {
+    window.setTimeout(resolve, delayMs);
+  });
 
 const withDesktopStreamTimeout = async <T,>(
   promise: Promise<T>,
@@ -82,24 +103,9 @@ const getRemoteSurfaceErrorStatus = (error: unknown): number | null =>
     ? ((error as { status: number }).status as number)
     : null;
 
-const isRepairableMobileRemoteSurfaceError = (error: unknown): boolean => {
-  const status = getRemoteSurfaceErrorStatus(error);
-  if (status === 401 || status === 403) {
-    return true;
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    isEncryptedEnvelopeErrorMessage(message) ||
-    message.includes('Starting the desktop stream timed out') ||
-    message.includes('invalid_session') ||
-    message.includes('client_key_mismatch') ||
-    message.includes('Failed to establish remote session')
-  );
-};
-
 const buildUnavailableDeviceMessage = (deviceId: string | null): string => {
   void deviceId;
-  return 'No desktop device is available right now. Open Aglit on a desktop device and retry.';
+  return 'Device unreachable. The desktop app did not respond while starting the interactive stream. Retry in a moment.';
 };
 
 const isLikelyHtmlErrorMessage = (message: string): boolean =>
@@ -210,15 +216,15 @@ export function RemoteDesktopPage() {
   const [streamId, setStreamId] = useState<string | null>(null);
   const [hydratedStream, setHydratedStream] = useState<LiveStream | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startPhase, setStartPhase] = useState<string | null>(null);
+  const [startElapsedMs, setStartElapsedMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mobileAuthRepairNonce, setMobileAuthRepairNonce] = useState(0);
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_WIDTH : window.innerWidth,
     height:
       typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT : window.innerHeight,
   }));
   const autoRecoveryAttemptedSessionRef = useRef<string | null>(null);
-  const mobileAuthRepairAttemptedRef = useRef(false);
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
     if (typeof window === 'undefined') {
@@ -295,6 +301,8 @@ export function RemoteDesktopPage() {
       sessionId,
       streamId,
       starting,
+      startPhase,
+      startElapsedMs,
       error,
       authStatus: effectiveAuthStatus,
       authReady: effectiveAuthReady,
@@ -322,6 +330,8 @@ export function RemoteDesktopPage() {
     routeSessionId,
     routeWorkspaceId,
     sessionId,
+    startElapsedMs,
+    startPhase,
     starting,
     streamId,
   ]);
@@ -352,37 +362,6 @@ export function RemoteDesktopPage() {
     isMobileEmbed,
     refreshAuthGate,
   ]);
-
-  const requestMobileAuthRepair = useCallback(
-    (reason: string, message: string, source = 'remote-desktop-start'): boolean => {
-      if (
-        !isMobileEmbed ||
-        !canonicalRemoteDeviceSurface ||
-        mobileAuthRepairAttemptedRef.current ||
-        typeof window === 'undefined'
-      ) {
-        return false;
-      }
-      mobileAuthRepairAttemptedRef.current = true;
-      console.warn('[RemoteComputerPage] requesting mobile auth repair', {
-        reason,
-        message,
-      });
-      window.dispatchEvent(
-        new CustomEvent('remoteSessionAuthRequired', {
-          detail: {
-            reason,
-            source,
-            message,
-          },
-        })
-      );
-      setError('Repairing secure remote session...');
-      setMobileAuthRepairNonce(nonce => nonce + 1);
-      return true;
-    },
-    [canonicalRemoteDeviceSurface, isMobileEmbed]
-  );
 
   useEffect(() => {
     if (!isMobileEmbed || typeof window === 'undefined') {
@@ -534,10 +513,26 @@ export function RemoteDesktopPage() {
         : null,
     [liveStreamStateAgentId, sessionId, streamId]
   );
-  const activeStream = storeStream ?? hydratedStream ?? optimisticStream;
-  const hasResolvedStreamState = Boolean(storeStream || hydratedStream);
+  const hydratedStreamForSession =
+    sessionId && hydratedStream?.sessionId === sessionId ? hydratedStream : null;
+  const resolvedStreamCandidate = storeStream ?? hydratedStreamForSession;
+  const shouldIgnoreStaleResolvedDesktopStream = Boolean(
+    canonicalRemoteDeviceSurface &&
+      streamId &&
+      resolvedStreamCandidate &&
+      isDeadDesktopStream(resolvedStreamCandidate)
+  );
+  const activeStream = shouldIgnoreStaleResolvedDesktopStream
+    ? (optimisticStream ?? resolvedStreamCandidate)
+    : (resolvedStreamCandidate ?? optimisticStream);
+  const hasResolvedStreamState = Boolean(
+    resolvedStreamCandidate && !shouldIgnoreStaleResolvedDesktopStream
+  );
   const usingPlaceholderStream = Boolean(!hasResolvedStreamState && optimisticStream);
-  const hasStaleDesktopBootstrapState = Boolean((streamId && !sessionId) || isDeadDesktopStream(activeStream));
+  const hasStaleDesktopBootstrapState = Boolean(
+    (streamId && !sessionId) ||
+      (!canonicalRemoteDeviceSurface && isDeadDesktopStream(activeStream))
+  );
   const activeStreamFrameCount = activeStream?.frames?.length ?? 0;
   const activeStreamHasFrames = activeStreamFrameCount > 0;
   const desktopStreamViewportLargeEnough =
@@ -685,6 +680,18 @@ export function RemoteDesktopPage() {
     if (sessionId) {
       return sessionId;
     }
+    if (canonicalRemoteDeviceSurface) {
+      const streamOnlySessionId = createRemoteDesktopSessionId();
+      setSessionId(streamOnlySessionId);
+      replaceRoute({
+        sessionId: null,
+        agentId: explicitAgentId ?? sessionInitializationAgentId,
+        sessionInitAgentId: sessionInitializationAgentId,
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+        view: 'computer',
+      });
+      return streamOnlySessionId;
+    }
     if (!sessionInitializationAgentId && !effectiveWorkspaceId) {
       throw new Error('No primary assistant is available for this device.');
     }
@@ -774,6 +781,8 @@ export function RemoteDesktopPage() {
       let phaseStartedAt = startStartedAt;
       const logStartPhase = (phase: string, extra?: Record<string, unknown>) => {
         const now = getDesktopStreamNow();
+        setStartPhase(phase);
+        setStartElapsedMs(Math.round(now - startStartedAt));
         console.log(`[RemoteComputerPage] startStream:${phase}`, {
           elapsedMs: Math.round(now - startStartedAt),
           phaseElapsedMs: Math.round(now - phaseStartedAt),
@@ -788,11 +797,13 @@ export function RemoteDesktopPage() {
         phaseStartedAt = now;
       };
       setStarting(true);
+      setStartPhase('starting');
+      setStartElapsedMs(0);
       setError(null);
       try {
         const attemptStart = async (): Promise<void> => {
           logStartPhase('begin');
-          const repaired = await ensureRemoteBrowserSession();
+          const repaired = isMobileEmbed ? true : await ensureRemoteBrowserSession();
           logStartPhase('preflight:done', {
             repaired,
           });
@@ -817,33 +828,103 @@ export function RemoteDesktopPage() {
           logStartPhase('ensureSession:done', {
             resolvedSessionId,
           });
+          const defaultStreamId = DEFAULT_DESKTOP_STREAM_ID;
+          const requestDesktopLiveStream = async (): Promise<{
+            success?: boolean;
+            streamId?: string;
+            status?: string;
+            error?: string;
+          } | null> => {
+            const startAbortController = new AbortController();
+            return withDesktopStreamTimeout(
+              runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+                input: {
+                  sessionId: resolvedSessionId,
+                  displayId: 1,
+                  streamTransport: 'webrtc',
+                  reason: 'UI: Open remote computer page',
+                  ...((explicitAgentId ?? liveStreamStateAgentId)
+                    ? { agentId: (explicitAgentId ?? liveStreamStateAgentId)! }
+                    : {}),
+                },
+                query: effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : undefined,
+                signal: startAbortController.signal,
+              }),
+              DESKTOP_STREAM_REQUEST_TIMEOUT_MS,
+              'Starting the desktop stream timed out. Please retry.',
+              () => {
+                startAbortController.abort();
+                console.warn('[RemoteComputerPage] startStream:timeout', {
+                  elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
+                  sessionId: resolvedSessionId,
+                  explicitAgentId,
+                  liveStreamStateAgentId,
+                });
+              }
+            );
+          };
+
+          if (canonicalRemoteDeviceSurface) {
+            setError(null);
+            setStreamId(defaultStreamId);
+            setHydratedStream(current =>
+              current?.sessionId === resolvedSessionId && current.streamId === defaultStreamId
+                ? current
+                : buildPendingDesktopStream(
+                    resolvedSessionId,
+                    defaultStreamId,
+                    liveStreamStateAgentId
+                  )
+            );
+            logStartPhase('optimisticStream:mounted', {
+              resolvedSessionId,
+              streamId: defaultStreamId,
+            });
+            void requestDesktopLiveStream()
+              .then(result => {
+                if (!result?.success) {
+                  throw new Error(result?.error || 'Failed to start desktop stream.');
+                }
+                console.log('[RemoteComputerPage] startStream:background-start-done', {
+                  elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
+                  resolvedSessionId,
+                  streamId:
+                    typeof result.streamId === 'string' && result.streamId.trim().length > 0
+                      ? result.streamId.trim()
+                      : defaultStreamId,
+                  status: typeof result.status === 'string' ? result.status : null,
+                });
+                const resultStreamId =
+                  typeof result.streamId === 'string' && result.streamId.trim().length > 0
+                    ? result.streamId.trim()
+                    : defaultStreamId;
+                setStreamId(resultStreamId);
+                void hydrateDesktopStream(resolvedSessionId, liveStreamStateAgentId).catch(error => {
+                  console.warn('[RemoteComputerPage] Failed to hydrate desktop stream after background start:', {
+                    elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
+                    error,
+                  });
+                });
+              })
+              .catch(error => {
+                console.warn('[RemoteComputerPage] startStream:background-start-failed', {
+                  elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
+                  resolvedSessionId,
+                  error,
+                });
+              });
+            logStartPhase('complete', {
+              resolvedSessionId,
+              streamId: defaultStreamId,
+              optimistic: true,
+            });
+            return;
+          }
+
           logStartPhase('startDesktopLiveStream:begin', {
             resolvedSessionId,
           });
-          const result = await withDesktopStreamTimeout(
-            runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
-              input: {
-                sessionId: resolvedSessionId,
-                displayId: 1,
-                streamTransport: 'webrtc',
-                reason: 'UI: Open remote computer page',
-                ...((explicitAgentId ?? liveStreamStateAgentId)
-                  ? { agentId: (explicitAgentId ?? liveStreamStateAgentId)! }
-                  : {}),
-              },
-              query: effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : undefined,
-            }),
-            DESKTOP_STREAM_REQUEST_TIMEOUT_MS,
-            'Starting the desktop stream timed out. Please retry.',
-            () => {
-              console.warn('[RemoteComputerPage] startStream:timeout', {
-                elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
-                sessionId: resolvedSessionId,
-                explicitAgentId,
-                liveStreamStateAgentId,
-              });
-            }
-          );
+          const result = await requestDesktopLiveStream();
           if (!result?.success) {
             throw new Error(result?.error || 'Failed to start desktop stream.');
           }
@@ -853,11 +934,10 @@ export function RemoteDesktopPage() {
             status: typeof (result as { status?: unknown }).status === 'string' ? (result as { status: string }).status : null,
             error: typeof result.error === 'string' ? result.error : null,
           });
-          mobileAuthRepairAttemptedRef.current = false;
           const nextStreamId =
             typeof result.streamId === 'string' && result.streamId.trim().length > 0
               ? result.streamId.trim()
-              : 'display-1';
+              : defaultStreamId;
           setStreamId(nextStreamId);
           logStartPhase('hydrateDesktopStream:queued', {
             resolvedSessionId,
@@ -878,28 +958,43 @@ export function RemoteDesktopPage() {
         try {
           await attemptStart();
         } catch (initialError) {
-          const status = getRemoteSurfaceErrorStatus(initialError);
-          if (
-            isRepairableMobileRemoteSurfaceError(initialError) &&
-            requestMobileAuthRepair(
-              status === 401 || status === 403 ? 'invalid_session' : 'e2e_decrypt_failed',
-              initialError instanceof Error ? initialError.message : String(initialError),
-              'remote-desktop-start'
-            )
-          ) {
-            return;
+          let retryError: unknown = initialError;
+          for (const retryDelayMs of [750, 1500]) {
+            const retryStatus = getRemoteSurfaceErrorStatus(retryError);
+            const retryMessage =
+              retryError instanceof Error ? retryError.message : String(retryError);
+            if (!isLikelyRemoteTransportFailure(retryMessage, retryStatus)) {
+              break;
+            }
+            console.warn('[RemoteComputerPage] startStream:transport-retry', {
+              elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
+              status: retryStatus,
+              retryDelayMs,
+              message: retryMessage,
+            });
+            await waitForDesktopStreamRetry(retryDelayMs);
+            try {
+              await attemptStart();
+              return;
+            } catch (nextError) {
+              retryError = nextError;
+            }
           }
-          if (status === 401 || isEncryptedEnvelopeErrorMessage(initialError)) {
+          const status = getRemoteSurfaceErrorStatus(retryError);
+          if (status === 401 || isEncryptedEnvelopeErrorMessage(retryError)) {
             console.warn('[RemoteComputerPage] startStream:auth-retrying-after-401', {
               elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
               status,
               message:
-                initialError instanceof Error ? initialError.message : String(initialError),
+                retryError instanceof Error ? retryError.message : String(retryError),
             });
             setSessionId(null);
             setHydratedStream(null);
             setStreamId(null);
-            const repairedByAuthGate = await refreshAuthGate({ silent: true }).catch(() => false);
+            const repairedByAuthGate = await refreshAuthGate({
+              silent: true,
+              forceValidateMobileBootstrap: isMobileEmbed,
+            }).catch(() => false);
             if (!repairedByAuthGate) {
               await runtimeAPI
                 .checkAuth(sessionId ?? undefined, effectiveWorkspaceId)
@@ -908,7 +1003,7 @@ export function RemoteDesktopPage() {
             }
             await attemptStart();
           } else {
-            throw initialError;
+            throw retryError;
           }
         }
       } catch (streamError) {
@@ -922,14 +1017,10 @@ export function RemoteDesktopPage() {
           streamError,
           effectiveDeviceId ?? routeDeviceId ?? null
         );
-        if (
-          isRepairableMobileRemoteSurfaceError(streamError) &&
-          requestMobileAuthRepair('e2e_decrypt_failed', streamErrorMessage, 'remote-desktop-start')
-        ) {
-          return;
-        }
         setError(streamErrorMessage);
       } finally {
+        setStartPhase(null);
+        setStartElapsedMs(null);
         setStarting(false);
       }
     })();
@@ -956,48 +1047,12 @@ export function RemoteDesktopPage() {
     desktopStreamViewportLargeEnough,
     mobileAuthReady,
     mobileBridgeReady,
-    requestMobileAuthRepair,
     routeAgentId,
     routeSessionId,
     sessionId,
     sessionInitializationAgentId,
     starting,
   ]);
-
-  useEffect(() => {
-    if (mobileAuthRepairNonce <= 0 || typeof window === 'undefined') {
-      return;
-    }
-    const retryTimer = window.setTimeout(() => {
-      setError(null);
-      void startStream();
-    }, 3000);
-    return () => {
-      window.clearTimeout(retryTimer);
-    };
-  }, [mobileAuthRepairNonce, startStream]);
-
-  useEffect(() => {
-    if (!isMobileEmbed || typeof window === 'undefined') {
-      return;
-    }
-    const handleMobileRuntimeUpdated = () => {
-      if (!mobileAuthRepairAttemptedRef.current || streamId || starting) {
-        return;
-      }
-      window.setTimeout(() => {
-        if (streamId || starting) {
-          return;
-        }
-        setError(null);
-        void startStream();
-      }, 250);
-    };
-    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileRuntimeUpdated);
-    return () => {
-      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileRuntimeUpdated);
-    };
-  }, [isMobileEmbed, startStream, starting, streamId]);
 
   useEffect(() => {
     if (!effectiveAuthReady || !error || starting) {
@@ -1247,7 +1302,10 @@ export function RemoteDesktopPage() {
           onAction={
             effectiveAuthStatus === 'error'
               ? () => {
-                  void refreshAuthGate({ silent: true });
+                  void refreshAuthGate({
+                    silent: true,
+                    forceValidateMobileBootstrap: isMobileEmbed,
+                  });
                 }
               : undefined
           }
@@ -1313,7 +1371,9 @@ export function RemoteDesktopPage() {
           transparentHeader={isMobileEmbed}
           showFooter={false}
           workspaceId={effectiveWorkspaceId}
-          allowFrameFallback={activeStreamHasFrames}
+          allowFrameFallback={!shouldUseSurfaceFrame && activeStreamHasFrames}
+          suppressInternalLandscapeRotation={shouldUseSurfaceFrame}
+          suppressStatusOverlay={shouldUseSurfaceFrame}
           borderless={isMobileEmbed}
           className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
         />
@@ -1322,10 +1382,10 @@ export function RemoteDesktopPage() {
 
     return (
       <RemoteSurfaceStatusScreen
-        title="Connecting to interactive desktop..."
-        message={error || 'This can take a moment while the host prepares the live view.'}
+        title={error ? 'Interactive desktop unavailable' : 'Connecting to interactive desktop...'}
+        message={error || ''}
         busy={starting}
-        actionLabel={starting ? 'Starting...' : 'Retry'}
+        actionLabel={starting ? null : 'Retry'}
         onAction={() => void startStream()}
         showBack={false}
       />

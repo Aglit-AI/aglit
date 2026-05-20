@@ -366,6 +366,10 @@ export async function initializeAgentSession(
     const resolvedAgentConfig =
       agentConfig ?? (agentId === ROOT_AGENT_ID ? getDefaultRootAgent() : null);
     let agentVersion: number | null = resolvedAgentConfig?.version ?? null;
+    const resolvedAgentName =
+      typeof resolvedAgentConfig?.name === 'string' && resolvedAgentConfig.name.trim().length > 0
+        ? resolvedAgentConfig.name.trim()
+        : null;
 
     const providerFromRequest = normalizeProvider(provider);
     const resolvedAgentProviderSettings = resolveAgentProviderSettings(resolvedAgentConfig);
@@ -519,6 +523,7 @@ export async function initializeAgentSession(
       updatedAt: now,
       context: sessionContext,
       ...(agentFilePath ? { agentFilePath } : {}),
+      ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
       remotelyInitiated: remotelyInitiated === true,
@@ -554,6 +559,7 @@ export async function initializeAgentSession(
         agentId,
         provider: normalizedProvider,
         model: normalizedModel,
+        ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       },
     };
   } catch (error) {

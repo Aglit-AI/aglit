@@ -1454,6 +1454,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? req.query.agentId.trim()
           : undefined;
       const includeHidden = req.query.includeHidden === 'true';
+      const remoteAuthUserEmail =
+        typeof req.query.remoteAuthUserEmail === 'string' &&
+        req.query.remoteAuthUserEmail.trim().length > 0
+          ? req.query.remoteAuthUserEmail.trim()
+          : undefined;
 
       const result = await chatHistoryService.getRecentConversations({
         ...(agentId ? { agentId } : {}),
@@ -1464,6 +1469,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         includeMessages: false,
         includeToolExecutions: false,
         includeHidden,
+        ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
       });
 
       const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());

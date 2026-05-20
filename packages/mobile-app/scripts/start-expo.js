@@ -4,6 +4,8 @@
  * - Deletes the Expo devices cache so simctl UDIDs from previous runs do not stick around.
  * - Defaults to Expo Go (no dev client) unless --dev-client is passed.
  * - Unsets EXPO_IOS_DEVICE unless explicitly provided so Xcode chooses the active booted sim.
+ * - Uses production-shaped API endpoints by default, even in local Metro/dev-client runs.
+ * - Pass --local-endpoints to opt into .env.development local API endpoint overrides.
  * - Loads environment from .env.development (default) or .env.production (with --prod flag)
  * - Automatically builds iOS dev client if not installed on simulator
  * - Pass --android to target Android emulator instead of iOS simulator
@@ -26,6 +28,7 @@ const devicesJson = path.join(expoDir, 'devices.json');
 const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
 const virtualEntryJs = `${virtualEntry}.js`;
 const nativeDepsHashFile = path.join(expoDir, '.native-deps-hash');
+const initialProcessEnv = { ...process.env };
 
 if (!process.env.GRADLE_USER_HOME) {
   process.env.GRADLE_USER_HOME = localGradleHome;
@@ -1086,13 +1089,17 @@ function replaceUrlPort(rawUrl, port) {
   }
 }
 
-function setEnvDefault(key, value) {
-  if (!process.env[key] || process.env[key].trim().length === 0) {
+function setEnvDefault(key, value, { override = false } = {}) {
+  const initialValue = initialProcessEnv[key];
+  if (override && typeof initialValue === 'string' && initialValue.trim().length > 0) {
+    return;
+  }
+  if (override || !process.env[key] || process.env[key].trim().length === 0) {
     process.env[key] = value;
   }
 }
 
-function applyProductionEndpointDefaults() {
+function applyProductionEndpointDefaults({ override = false } = {}) {
   const apiBaseUrl = 'https://app.aglit.ai/api';
   const appHostUrl = 'https://app.aglit.ai';
   const remoteAccessApiUrl = 'https://app.aglit.ai/remote-access/api';
@@ -1123,10 +1130,17 @@ function applyProductionEndpointDefaults() {
     EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_ANDROID: oauthCallbackUrl,
     EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_MACOS: oauthCallbackUrl,
     EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_WINDOWS: oauthCallbackUrl,
+    EXPO_PUBLIC_DOMAIN: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_IOS: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_ANDROID: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_MACOS: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_WINDOWS: 'aglit.ai',
     EXPO_PUBLIC_ENVIRONMENT: 'production',
   };
 
-  Object.entries(endpointDefaults).forEach(([key, value]) => setEnvDefault(key, value));
+  Object.entries(endpointDefaults).forEach(([key, value]) =>
+    setEnvDefault(key, value, { override })
+  );
 }
 
 function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
@@ -1258,6 +1272,7 @@ const rawArgs = process.argv.slice(2);
 let filteredArgs = [];
 let useDevClient = true;
 let useProdEnv = false;
+let useLocalEndpoints = false;
 let targetAndroid = false;
 let noMetro = false;
 let skipBuild = false;
@@ -1274,6 +1289,10 @@ for (const arg of rawArgs) {
   }
   if (arg === '--prod' || arg === '--production') {
     useProdEnv = true;
+    continue;
+  }
+  if (arg === '--local-endpoints') {
+    useLocalEndpoints = true;
     continue;
   }
   if (arg === '--android') {
@@ -1329,7 +1348,13 @@ if (useProdEnv) {
   }
 }
 
-syncDesktopDevEndpointsFromRootEnv({ useProductionEnv: useProdEnv });
+if (useLocalEndpoints) {
+  syncDesktopDevEndpointsFromRootEnv({ useProductionEnv: useProdEnv });
+  console.log('[mobile-app] Using explicit local API endpoint overrides.');
+} else {
+  applyProductionEndpointDefaults({ override: true });
+  console.log('[mobile-app] Using production-shaped API endpoints. Pass --local-endpoints only for local proxy tests.');
+}
 
 if (useDevClient) {
   filteredArgs.push('--dev-client');
@@ -1396,6 +1421,12 @@ async function prepareDevClient() {
     if (simulator) {
       console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
 
+      if (skipBuild) {
+        console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
+        console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
+        return;
+      }
+
       const isInstalled = isDevBuildInstalled(simulator.udid);
       const nativeDepsChanged = hasNativeDepsChanged();
       const needsNativeBuild = !skipBuild && (!isInstalled || nativeDepsChanged);
@@ -1408,10 +1439,7 @@ async function prepareDevClient() {
         metroStartedEarly = true;
       }
 
-      if (skipBuild) {
-        console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
-        console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
-      } else if (!isInstalled) {
+      if (!isInstalled) {
         console.log(`[mobile-app] App "${bundleId}" not found on simulator.`);
         const built = buildIosDev(simulator.name, 'not found');
         if (!built) {

@@ -3584,14 +3584,25 @@ function isManagedFastPathEligible(changedFiles) {
 function buildManagedFastPathArtifacts({
   env,
   changedFiles = null,
+  forceRebuild = false,
   preferUnpackedRuntimeOnly = false,
   skipInterfaceSync = false,
 }) {
+  if (
+    canReuseManagedFastPathArtifacts({
+      changedFiles,
+      forceRebuild,
+      skipInterfaceSync,
+    })
+  ) {
+    log('Reusing fresh managed fast-path build artifacts; skipping rebuild.');
+    return;
+  }
+
   log('Building managed fast-path artifacts...');
   const useUnpackedRuntimeOnly =
     preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
-  run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
   if (!shouldRunManagedWorkspacePackageBuilds(changedFiles)) {
     log(
       'Skipping managed workspace package builds for managed fast path; no workspace package changes.'
@@ -3612,6 +3623,7 @@ function buildManagedFastPathArtifacts({
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
   if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+    run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping build-ui for managed fast path; no relevant tracked changes.');
@@ -3697,6 +3709,102 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
   return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule =>
     changedFiles.some(filePath => rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix)))
   );
+}
+
+function getNewestMtimeMs(filePath) {
+  const stat = fs.statSync(filePath);
+  let newest = stat.mtimeMs;
+  if (!stat.isDirectory()) {
+    return newest;
+  }
+
+  for (const entry of fs.readdirSync(filePath, { withFileTypes: true })) {
+    if (entry.name === '.DS_Store') {
+      continue;
+    }
+    const childPath = path.join(filePath, entry.name);
+    try {
+      newest = Math.max(newest, getNewestMtimeMs(childPath));
+    } catch {
+      return Number.POSITIVE_INFINITY;
+    }
+  }
+  return newest;
+}
+
+function resolveManagedFastBuildOutputMarkers({ changedFiles, skipInterfaceSync }) {
+  const markers = [];
+  if (shouldRunManagedWorkspacePackageBuilds(changedFiles)) {
+    markers.push(
+      path.join(REPO_ROOT, 'packages/types/src/generated/public-api-types.ts'),
+      path.join(REPO_ROOT, 'packages/types/dist/generated/public-api-types.js')
+    );
+  }
+  if (!skipInterfaceSync && shouldRunManagedDesktopTarget('sync-interfaces', changedFiles)) {
+    markers.push(
+      path.join(REPO_ROOT, 'packages/types/src/generated/runtime-api-types.ts'),
+      path.join(REPO_ROOT, 'packages/types/dist/generated/runtime-api-types.js')
+    );
+  }
+  if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+    markers.push(path.join(DESKTOP_APP_DIR, 'dist/index.html'));
+  }
+  if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
+    markers.push(path.join(DESKTOP_APP_DIR, 'dist-electron/desktop-app/api'));
+  }
+  if (shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
+    markers.push(path.join(DESKTOP_APP_DIR, 'dist-electron/desktop-app/electron'));
+  }
+  if (shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+    markers.push(path.join(DESKTOP_APP_DIR, 'dist-electron/runtime'));
+  }
+  return markers;
+}
+
+function canReuseManagedFastPathArtifacts({ changedFiles, forceRebuild, skipInterfaceSync }) {
+  if (forceRebuild) {
+    return false;
+  }
+
+  const requiredMarkers = resolveManagedFastBuildOutputMarkers({
+    changedFiles,
+    skipInterfaceSync,
+  });
+  const baselineMarkers = [
+    path.join(DESKTOP_APP_DIR, 'dist/index.html'),
+    path.join(DESKTOP_APP_DIR, 'dist-electron/desktop-app/api'),
+    path.join(DESKTOP_APP_DIR, 'dist-electron/desktop-app/electron'),
+  ];
+  const markers = [...new Set([...requiredMarkers, ...baselineMarkers])];
+  if (markers.some(marker => !fs.existsSync(marker))) {
+    return false;
+  }
+
+  const forcedReuse = process.env.AGLIT_MANAGED_FAST_REUSE_BUILD === '1';
+  if (forcedReuse) {
+    return true;
+  }
+  if (process.env.AGLIT_MANAGED_FAST_REUSE_BUILD === '0') {
+    return false;
+  }
+  if (!Array.isArray(changedFiles)) {
+    return false;
+  }
+
+  const sourceFiles = changedFiles
+    .map(filePath => normalizeOptionalString(filePath))
+    .filter(Boolean)
+    .map(filePath => path.join(REPO_ROOT, filePath));
+  if (sourceFiles.some(filePath => !fs.existsSync(filePath))) {
+    return false;
+  }
+  if (sourceFiles.length === 0) {
+    return true;
+  }
+
+  const newestSource = Math.max(...sourceFiles.map(filePath => getNewestMtimeMs(filePath)));
+  const oldestOutput = Math.min(...markers.map(marker => getNewestMtimeMs(marker)));
+  return oldestOutput >= newestSource;
 }
 
 function filterManagedRuntimeOnlyChangedFiles(changedFiles) {
@@ -4661,6 +4769,7 @@ async function prepareManagedFastPayloads({
   buildManagedFastPathArtifacts({
     env,
     changedFiles,
+    forceRebuild,
     preferUnpackedRuntimeOnly,
     skipInterfaceSync: preferUnpackedRuntimeOnly && skipChecks,
   });
@@ -6622,20 +6731,34 @@ async function main() {
         payloadsByPlatform,
         isDryRun: false,
       });
-      const registryChanged =
+      const managedRegistryChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
           'packages/public-api/src/worker/managed-device-registry.json'
         );
-      if (managedUnpackedRuntimeOnly && skipChecks && !registryChanged) {
-        log('Skipping managed device registry KV sync for managed fast runtime-only deploy.');
-        syncModelCompanyAllowlistToKv({ isDryRun: false });
-      } else {
-        if (managedUnpackedRuntimeOnly && skipChecks && registryChanged) {
+      const generatedWorkspacesChanged =
+        Array.isArray(managedRolloutChangedFiles) &&
+        managedRolloutChangedFiles.includes(
+          'packages/public-api/src/worker/generated-enterprise-workspaces.json'
+        );
+      const shouldSyncManagedRegistry = !skipChecks || managedRegistryChanged;
+      const shouldSyncModelAllowlist =
+        !skipChecks || managedRegistryChanged || generatedWorkspacesChanged;
+      if (shouldSyncManagedRegistry) {
+        if (skipChecks && managedRegistryChanged) {
           log('Running managed device registry KV sync because managed-device-registry.json changed.');
         }
         syncManagedDeviceRegistryToKv({ isDryRun: false });
+      } else {
+        log('Skipping managed device registry KV sync; registry input did not change.');
+      }
+      if (shouldSyncModelAllowlist) {
+        if (skipChecks && (managedRegistryChanged || generatedWorkspacesChanged)) {
+          log('Running model proxy allowlist KV sync because allowlist inputs changed.');
+        }
         syncModelCompanyAllowlistToKv({ isDryRun: false });
+      } else {
+        log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
       }
       const totalElapsedMs = rolloutResults.reduce(
         (sum, result) => sum + (result.elapsedMs || 0),

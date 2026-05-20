@@ -3466,6 +3466,12 @@ paths:
           schema:
             type: integer
             default: 0
+        - name: remoteAuthUserEmail
+          in: query
+          schema:
+            type: string
+            format: email
+            description: Filter chats to sessions launched by this authenticated remote user email
       responses:
         '200':
           description: List of chats

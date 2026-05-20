@@ -368,7 +368,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             <button
               type="button"
               onClick={onBack!}
-              className="aglit-accent-text inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/12 bg-slate-950/60 text-2xl leading-none shadow-[0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-md transition hover:border-white/24 hover:bg-slate-900/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/70"
+              className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
               aria-label={t('chatHeader.goBack')}
               style={noDrag}
             >
@@ -405,19 +405,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     {agentDisplayName}
                   </span>
                 )}
-                {showAgentMenu ? (
-                  <button
-                    ref={menuButtonRef}
-                    type="button"
-                    onClick={() => setMenuOpen(open => !open)}
-                    className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
-                    title="Open agent menu"
-                    aria-label="Open agent menu"
-                    style={whiteForegroundStyle}
-                  >
-                    <MoreHorizontal className="h-3.5 w-3.5 text-white" />
-                  </button>
-                ) : null}
                 {onExpand ? (
                   <button
                     type="button"
@@ -465,6 +452,19 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               style={noDrag}
             >
               <Settings className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {showAgentMenu ? (
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setMenuOpen(open => !open)}
+              className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
+              title="Open agent menu"
+              aria-label="Open agent menu"
+              style={whiteForegroundStyle}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5 text-white" />
             </button>
           ) : null}
           {onOpenTerminal ? (

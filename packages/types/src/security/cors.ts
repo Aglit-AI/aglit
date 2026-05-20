@@ -15,7 +15,15 @@ export const REMOTE_ACCESS_CORS_ALLOWED_HEADERS = [
   'X-Aglit-Encrypted',
   'x-aglit-encrypted',
   'X-Aglit-Client-Instance',
+  'X-Aglit-Client-Instance-Id',
+  'x-aglit-client-instance-id',
+  'X-Aglit-Device-Id',
+  'x-aglit-device-id',
   'X-Aglit-Device-Label',
+  'X-Aglit-User-Email',
+  'x-aglit-user-email',
+  'X-Aglit-Workspace-Id',
+  'x-aglit-workspace-id',
   'X-Aglit-Request-Nonce',
   'x-aglit-request-nonce',
   'X-Aglit-Request-Signature',
@@ -28,6 +36,8 @@ export const REMOTE_ACCESS_CORS_ALLOWED_HEADERS = [
   'x-api-key',
   'Mcp-Session-Id',
   'mcp-protocol-version',
+  'X-CSRF-Token',
+  'x-csrf-token',
 ] as const;
 
 export const REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE =

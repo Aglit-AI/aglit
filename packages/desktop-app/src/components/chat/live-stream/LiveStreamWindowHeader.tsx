@@ -143,7 +143,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none text-white/95 transition hover:text-white focus-visible:outline-none"
+            className="inline-flex shrink-0 items-center justify-center px-2.5 py-1 text-2xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
             aria-label={t('chatHeader.goBack')}
             style={noDragStyle}
           >

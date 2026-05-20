@@ -116,6 +116,15 @@ export function useMobileChatActivation(props: any) {
       }
       cancelWarmChatOpen();
       chatTransitionStartedAtRef.current = Date.now();
+      if (__DEV__) {
+        console.log('[mobile chat activation] open', {
+          surface: normalizedTarget.surface ?? 'chat',
+          agentId: normalizedTarget.agentId,
+          sessionId: normalizedTarget.sessionId ?? null,
+          workspaceId: normalizedTarget.workspaceId ?? null,
+          deviceId: normalizedTarget.deviceId ?? null,
+        });
+      }
       logAppEvent('chat_overlay_opened', {
         chat_mode: normalizedTarget.mode ?? 'chat',
         has_session_id: Boolean(normalizedTarget.sessionId),
@@ -244,6 +253,18 @@ export function useMobileChatActivation(props: any) {
         Boolean(normalizedTarget.initialSessionSnapshot) &&
         ((normalizedTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
           (normalizedTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
+      if (__DEV__) {
+        console.log('[mobile chat activation] queue', {
+          surface: normalizedTarget.surface ?? 'chat',
+          agentId: normalizedTarget.agentId,
+          sessionId: normalizedTarget.sessionId ?? null,
+          workspaceId: normalizedTarget.workspaceId ?? null,
+          deviceId: normalizedTarget.deviceId ?? null,
+          hadOverlay,
+          openLoadingImmediately: normalizedTarget.openLoadingImmediately === true,
+          hasOptimisticSnapshot,
+        });
+      }
       const normalizedSessionId =
         typeof normalizedTarget.sessionId === 'string' &&
         normalizedTarget.sessionId.trim().length > 0

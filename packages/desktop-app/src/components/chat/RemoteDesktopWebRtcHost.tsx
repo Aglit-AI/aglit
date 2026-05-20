@@ -159,6 +159,8 @@ const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
+const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
+const MAX_WEBRTC_HOSTS_TOTAL = 8;
 const DESKTOP_WEBRTC_TARGET_FPS = 24;
 const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_CAPTURE_WIDTH = 3840;
@@ -848,6 +850,50 @@ export function RemoteDesktopWebRtcHostProvider({
     }
   }, [cleanupHostConnection]);
 
+  const pruneExcessHostConnections = useCallback(
+    (request: RemoteDesktopWebRtcRequest, currentSessionId: string) => {
+      const activeConnections = Array.from(activeHostsRef.current.values()).sort(
+        (a, b) => (a.request.createdAt || 0) - (b.request.createdAt || 0)
+      );
+      const sameStreamConnections = activeConnections.filter(
+        connection =>
+          connection.request.chatSessionId === currentSessionId &&
+          connection.request.streamId === request.streamId &&
+          connection.request.webrtcSessionId !== request.webrtcSessionId
+      );
+      const connectionsToClose = new Set<string>();
+      for (const connection of sameStreamConnections.slice(
+        0,
+        Math.max(0, sameStreamConnections.length - (MAX_WEBRTC_HOSTS_PER_STREAM - 1))
+      )) {
+        connectionsToClose.add(connection.request.webrtcSessionId);
+      }
+      const totalAfterIncoming = activeConnections.length + 1 - connectionsToClose.size;
+      if (totalAfterIncoming > MAX_WEBRTC_HOSTS_TOTAL) {
+        for (const connection of activeConnections) {
+          if (connection.request.webrtcSessionId === request.webrtcSessionId) {
+            continue;
+          }
+          connectionsToClose.add(connection.request.webrtcSessionId);
+          if (activeConnections.length + 1 - connectionsToClose.size <= MAX_WEBRTC_HOSTS_TOTAL) {
+            break;
+          }
+        }
+      }
+      for (const webrtcSessionId of connectionsToClose) {
+        console.warn('[RemoteDesktopWebRtcHost] Closing stale/excess host connection', {
+          sessionId: currentSessionId,
+          webrtcSessionId,
+          incomingWebRtcSessionId: request.webrtcSessionId,
+          streamId: request.streamId,
+          activeHostCount: activeConnections.length,
+        });
+        cleanupHostConnection(webrtcSessionId);
+      }
+    },
+    [cleanupHostConnection]
+  );
+
   const releaseSharedCapture = useCallback((captureKey: string) => {
     const sharedCapture = sharedCapturesRef.current.get(captureKey);
     if (!sharedCapture) {
@@ -1165,6 +1211,7 @@ export function RemoteDesktopWebRtcHostProvider({
         });
         cleanupHostConnection(request.webrtcSessionId);
       }
+      pruneExcessHostConnections(request, currentSessionId);
       if (!canUseLocalMediaCapture() && !canUseFrameBackedWebRtcCapture()) {
         console.warn(
           '[RemoteDesktopWebRtcHost] WebRTC capture APIs not ready yet; deferring host start',
@@ -1725,6 +1772,25 @@ export function RemoteDesktopWebRtcHostProvider({
           ) {
             return;
           }
+          channel.onclose = () => {
+            if (!isCurrentHost()) {
+              return;
+            }
+            window.setTimeout(() => {
+              if (!isCurrentHost()) {
+                return;
+              }
+              stopHostForCurrentRequest();
+            }, 1000);
+          };
+          channel.onerror = () => {
+            if (
+              isCurrentHost() &&
+              (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed')
+            ) {
+              stopHostForCurrentRequest();
+            }
+          };
           channel.onmessage = nextEvent => {
             if (!isCurrentHost()) {
               return;
@@ -2116,6 +2182,7 @@ export function RemoteDesktopWebRtcHostProvider({
       flushPendingBufferedInput,
       flushPendingScrollInput,
       flushPendingTypeInput,
+      pruneExcessHostConnections,
       registerSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,

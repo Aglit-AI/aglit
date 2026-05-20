@@ -585,6 +585,11 @@ export class UserOAuthRouter {
       sortOrder: (req.query.sortOrder as any) || 'desc',
       includeMessages: false,
       includeToolExecutions: false,
+      remoteAuthUserEmail:
+        typeof req.query.remoteAuthUserEmail === 'string' &&
+        req.query.remoteAuthUserEmail.trim().length > 0
+          ? req.query.remoteAuthUserEmail.trim()
+          : undefined,
     };
 
     const result = await sessionsService.getRecentConversations(query);

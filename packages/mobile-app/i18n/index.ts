@@ -162,7 +162,7 @@ export { Trans } from 'react-i18next';
 export type { TranslationKey } from '@aglit-ai/types';
 
 import type { TranslationKey } from '@aglit-ai/types';
-import { useTranslation as useI18nTranslation } from 'react-i18next';
+import { useEffect, useMemo, useState } from 'react';
 
 /**
  * Typed translation function that enforces valid translation keys at compile time.
@@ -174,8 +174,24 @@ export type TypedTFunction = (key: TranslationKey, options?: Record<string, unkn
  * The returned `t` function only accepts valid translation keys from the English source.
  */
 export function useTypedTranslation(): { t: TypedTFunction; i18n: typeof i18n } {
-  const { t: originalT, i18n: i18nInstance } = useI18nTranslation();
-  return { t: originalT as unknown as TypedTFunction, i18n: i18nInstance };
+  const [, setVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setVersion(version => version + 1);
+    i18n.on('languageChanged', bump);
+    i18n.on('loaded', bump);
+    return () => {
+      i18n.off('languageChanged', bump);
+      i18n.off('loaded', bump);
+    };
+  }, []);
+
+  const t = useMemo<TypedTFunction>(
+    () => ((key, options) => i18n.t(key, options)) as TypedTFunction,
+    [i18n.language]
+  );
+
+  return { t, i18n };
 }
 
 // Re-export language utilities for settings UI

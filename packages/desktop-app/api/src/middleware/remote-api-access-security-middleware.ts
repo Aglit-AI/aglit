@@ -1583,7 +1583,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 path: normalizedSecurityPath,
               });
             }
-            if (!workerIdentityVerification.ok) {
+            if (
+              !workerIdentityVerification.ok &&
+              workerIdentityVerification.code !== 'REMOTE_WORKER_IDENTITY_MISSING'
+            ) {
               const status =
                 workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
                   ? 503
@@ -1597,15 +1600,17 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 code: workerIdentityVerification.code,
               });
             }
-            req.remoteUser = {
-              email: remoteUserEmail,
-            };
-            (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
-            authenticatedViaOAuth = true;
-            remoteAuthPath = 'worker-email-signature';
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker email auth for ${remoteUserEmail}`
-            );
+            if (workerIdentityVerification.ok) {
+              req.remoteUser = {
+                email: remoteUserEmail,
+              };
+              (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
+              authenticatedViaOAuth = true;
+              remoteAuthPath = 'worker-email-signature';
+              console.log(
+                `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker email auth for ${remoteUserEmail}`
+              );
+            }
           } else if (token) {
             const googleVerifyStartedAt = Date.now();
             const verifiedUser = preverifiedRemoteUser ?? (await verifyGoogleAccessToken(token));

@@ -624,6 +624,7 @@ export function useLiveStreamUI({
     }
 
     if (
+      (selectPublicDesktopAutostart || desktopStreamPinned) &&
       isRunningDesktopLiveStream(desktopStream)
     ) {
       return desktopStream;
@@ -636,6 +637,7 @@ export function useLiveStreamUI({
     isPublicLayout,
     orderedStreams,
     effectivePreferredPublicVisualStream,
+    selectPublicDesktopAutostart,
     sessionIdForStreams,
     timelineSessionId,
     visualStreams,
@@ -791,6 +793,7 @@ export function useLiveStreamUI({
       return null;
     }
     if (
+      selectPublicDesktopAutostart &&
       streamMatchesSelectionSession(desktopStream) &&
       isDesktopStream(desktopStream) &&
       isStreamRunning(desktopStream)
@@ -818,6 +821,7 @@ export function useLiveStreamUI({
     isPublicLayout,
     pendingPublicPaneStream,
     publicSelectedVisualStream,
+    selectPublicDesktopAutostart,
     sessionId,
     sessionIdForStreams,
     streamMatchesSelectionSession,
@@ -1428,7 +1432,9 @@ export function useLiveStreamUI({
       fallbackSessionId ??
       null;
     if (!targetSessionId) return;
-    setActiveStreamId(desktopStream.streamId);
+    if (!isPublicLayout || selectPublicDesktopAutostart || pendingDesktopOpenRef.current) {
+      setActiveStreamId(desktopStream.streamId);
+    }
     pendingDesktopOpenRef.current = false;
     if (pendingDesktopTimeoutRef.current) {
       clearTimeout(pendingDesktopTimeoutRef.current);
@@ -1437,7 +1443,14 @@ export function useLiveStreamUI({
     if (isPublicLayout) {
       setPublicDesktopStreamError(null);
     }
-  }, [desktopStream, fallbackSessionId, isPublicLayout, sessionIdForStreams, timelineSessionId]);
+  }, [
+    desktopStream,
+    fallbackSessionId,
+    isPublicLayout,
+    selectPublicDesktopAutostart,
+    sessionIdForStreams,
+    timelineSessionId,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1506,6 +1519,7 @@ export function useLiveStreamUI({
         activeStreamId || activeStream || publicSelectedVisualStream
       );
       if (
+        selectPublicDesktopAutostart &&
         !activeStreamId &&
         (manualPublicStreamSelectionRef.current || !publicPaneHasSelectedStream)
       ) {
@@ -1527,6 +1541,7 @@ export function useLiveStreamUI({
     publicSelectedVisualStream,
     effectivePreferredPublicVisualStream,
     resolveStreamSessionId,
+    selectPublicDesktopAutostart,
     setActiveStreamId,
     stopDesktopLiveStream,
   ]);

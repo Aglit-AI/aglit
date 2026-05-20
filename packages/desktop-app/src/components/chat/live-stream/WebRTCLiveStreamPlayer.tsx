@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
   type TouchEvent,
@@ -19,7 +20,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { GripHorizontal, Loader2, Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
+import { Loader2, MousePointer2 } from 'lucide-react';
 
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -84,6 +85,8 @@ type WebRTCLiveStreamPlayerProps = {
   onLoadedMetadata: () => void;
   zoom: number;
   allowFrameFallback?: boolean;
+  suppressInternalLandscapeRotation?: boolean;
+  suppressStatusOverlay?: boolean;
   lastVisibleFramePath?: string | null;
   latestAnnotationReason?: string | null;
   showTimeline: boolean;
@@ -162,6 +165,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onLoadedMetadata,
   zoom,
   allowFrameFallback = true,
+  suppressInternalLandscapeRotation = false,
+  suppressStatusOverlay = false,
   lastVisibleFramePath,
   showTimeline,
   framesVisible,
@@ -176,7 +181,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const { t } = useTypedTranslation();
   const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
-  const [desktopDockExpanded, setDesktopDockExpanded] = useState(true);
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
@@ -191,28 +195,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : { width: window.innerWidth, height: window.innerHeight }
   );
   const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
-  const [desktopDockPosition, setDesktopDockPosition] = useState<{ x: number; y: number } | null>(
-    null
-  );
   const playerRootRef = useRef<HTMLDivElement | null>(null);
   const webRtcBackgroundVideoRef = useRef<HTMLVideoElement | null>(null);
-  const desktopDockDragRef = useRef<{
-    pointerId: number;
-    startPointerX: number;
-    startPointerY: number;
-    startDockX: number;
-    startDockY: number;
-    dockWidth: number;
-    dockHeight: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!hideWindowChrome) {
-      return;
-    }
-    setDesktopDockExpanded(true);
-    setDesktopDockPosition(null);
-  }, [hideWindowChrome, stream.sessionId, stream.streamId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -234,37 +218,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       window.visualViewport?.removeEventListener('resize', updateViewportSize);
       window.visualViewport?.removeEventListener('scroll', updateViewportSize);
     };
-  }, []);
-
-  const handleDesktopDockPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return;
-    }
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('[data-dock-action="true"]')) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const rootRect = playerRootRef.current?.getBoundingClientRect();
-    const boundsLeft = rootRect?.left ?? 0;
-    const boundsTop = rootRect?.top ?? 0;
-    desktopDockDragRef.current = {
-      pointerId: event.pointerId,
-      startPointerX: event.clientX,
-      startPointerY: event.clientY,
-      startDockX: rect.left - boundsLeft,
-      startDockY: rect.top - boundsTop,
-      dockWidth: rect.width,
-      dockHeight: rect.height,
-    };
-    setDesktopDockPosition({ x: rect.left - boundsLeft, y: rect.top - boundsTop });
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture can fail if the rail unmounts mid-drag.
-    }
   }, []);
 
   const metadataSurfaceSize = useMemo(() => {
@@ -553,8 +506,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
   const shouldUseTinyLandscapeStreamLayout =
+    !suppressInternalLandscapeRotation &&
     !isPreview &&
-    !mobileClient &&
     streamType === 'desktop' &&
     Boolean(viewportSize) &&
     viewportSize!.width < 640 &&
@@ -586,6 +539,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     );
   };
   const showStatusOverlay =
+    !suppressStatusOverlay &&
     !isPreview &&
     shouldShowStatusOverlay &&
     (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface || waitingForDecodedVideo);
@@ -610,65 +564,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     </div>
   ) : null;
 
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    const handlePointerMove = (event: globalThis.PointerEvent) => {
-      const dragState = desktopDockDragRef.current;
-      if (!dragState || event.pointerId !== dragState.pointerId) {
-        return;
-      }
-      event.preventDefault();
-      const nextX = dragState.startDockX + event.clientX - dragState.startPointerX;
-      const nextY = dragState.startDockY + event.clientY - dragState.startPointerY;
-      const rootRect = playerRootRef.current?.getBoundingClientRect();
-      const boundsWidth = rootRect?.width ?? window.innerWidth;
-      const boundsHeight = rootRect?.height ?? window.innerHeight;
-      const maxX = Math.max(8, boundsWidth - dragState.dockWidth - 8);
-      const maxY = Math.max(8, boundsHeight - dragState.dockHeight - 8);
-      setDesktopDockPosition({
-        x: Math.min(Math.max(8, nextX), maxX),
-        y: Math.min(Math.max(8, nextY), maxY),
-      });
-    };
-
-    const handlePointerUp = (event: globalThis.PointerEvent) => {
-      const dragState = desktopDockDragRef.current;
-      if (!dragState || event.pointerId !== dragState.pointerId) {
-        return;
-      }
-      desktopDockDragRef.current = null;
-    };
-
-    window.addEventListener('pointermove', handlePointerMove, { passive: false });
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-    };
-  }, []);
-
   const floatingDesktopControls = useMemo(() => {
     if (!hideWindowChrome || !showControls) {
       return null;
     }
-    const dockPositionStyle = desktopDockPosition
-      ? { left: `${desktopDockPosition.x}px`, top: `${desktopDockPosition.y}px` }
-      : undefined;
-    const dockPositionClassName = desktopDockPosition
-      ? 'left-0 top-0'
-      : shouldUseTinyLandscapeStreamLayout
-        ? 'right-4 top-[9rem]'
-        : 'right-3 top-[max(3.5rem,env(safe-area-inset-top))]';
+    const dockPositionClassName = shouldUseTinyLandscapeStreamLayout
+      ? 'right-4 top-[9rem]'
+      : 'right-3 top-[max(3.5rem,env(safe-area-inset-top))]';
     const backButtonClassName = shouldUseTinyLandscapeStreamLayout
-      ? 'pointer-events-auto absolute right-4 top-[5.25rem] z-50 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/86 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80'
-      : 'pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/86 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80';
+      ? 'pointer-events-auto absolute right-4 top-[5.25rem] z-50 inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80'
+      : 'pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80';
     const controlsContent = floatingRightContent ?? rightContent;
+    const stopControlEvent = (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.stopPropagation();
+    };
     if (shouldUseTinyLandscapeStreamLayout) {
       return (
         <>
@@ -687,6 +596,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             <div
               data-dock-action="true"
               className="pointer-events-auto absolute right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+              onPointerDownCapture={stopControlEvent}
               style={{
                 background: 'rgba(30, 41, 59, 0.92)',
                 border: '1px solid rgba(15, 23, 42, 0.5)',
@@ -715,9 +625,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </button>
         ) : null}
         <div
-          className={`pointer-events-auto absolute z-[70] max-h-[calc(100%-4.5rem)] cursor-grab touch-none active:cursor-grabbing ${dockPositionClassName}`}
-          style={dockPositionStyle}
-          onPointerDown={handleDesktopDockPointerDown}
+          data-dock-action="true"
+          className={`pointer-events-auto absolute z-[70] max-h-[calc(100%-4.5rem)] touch-none ${dockPositionClassName}`}
+          onPointerDownCapture={stopControlEvent}
         >
           <div
             className="flex max-h-[inherit] w-[5.75rem] flex-col items-stretch overflow-visible rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
@@ -730,38 +640,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             }}
           >
             <div className="flex min-h-0 flex-col items-stretch overflow-visible">
-              <div
-                className="flex h-4 items-center justify-center text-white/55"
-                aria-label="Drag stream controls"
-              >
-                <GripHorizontal className="h-3.5 w-3.5" strokeWidth={2} />
-              </div>
-              <div className="flex flex-col items-stretch border-b border-slate-400/25 pb-1">
-                <button
-                  type="button"
-                  data-dock-action="true"
-                  onClick={() => setDesktopDockExpanded(current => !current)}
-                  className="inline-flex min-h-11 w-full min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-white transition hover:bg-white/10 focus-visible:outline-none"
-                  style={{
-                    color: '#ffffff',
-                  }}
-                  aria-expanded={desktopDockExpanded}
-                  aria-label={desktopDockExpanded ? 'Collapse controls menu' : 'Open controls menu'}
-                >
-                  <span className="text-[10px] font-semibold leading-none tracking-normal text-white">
-                    {desktopDockExpanded ? 'Collapse' : 'Expand'}
-                  </span>
-                  {desktopDockExpanded ? (
-                    <Minimize2 className="h-4 w-4" />
-                  ) : (
-                    <Maximize2 className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-              {desktopDockExpanded && (floatingRightContent ?? rightContent) ? (
+              {controlsContent ? (
                 <div
                   data-dock-action="true"
-                  className="relative flex min-h-0 w-full flex-col items-stretch overflow-visible pt-1"
+                  className="relative flex min-h-0 w-full flex-col items-stretch overflow-visible"
                 >
                   {controlsContent}
                 </div>
@@ -772,9 +654,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       </>
     );
   }, [
-    desktopDockPosition,
-    desktopDockExpanded,
-    handleDesktopDockPointerDown,
     hideWindowChrome,
     onBack,
     floatingRightContent,
@@ -796,7 +675,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       allowFrameFallback,
       hideWindowChrome,
       showControls,
-      desktopDockExpanded,
       floatingDesktopControlsRendered: Boolean(floatingDesktopControls),
       rightContentRendered: Boolean(rightContent),
       floatingRightContentRendered: Boolean(floatingRightContent),
@@ -836,7 +714,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
   }, [
     allowFrameFallback,
-    desktopDockExpanded,
     displayFallbackFramePath,
     fallbackFrameRefreshTick,
     floatingDesktopControls,

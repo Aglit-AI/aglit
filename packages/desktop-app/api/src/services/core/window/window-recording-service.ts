@@ -1936,6 +1936,7 @@ export class WindowRecordingService {
       width?: number;
       height?: number;
       allowFocus?: boolean;
+      allowRetry?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -1958,6 +1959,7 @@ export class WindowRecordingService {
       width?: number;
       height?: number;
       allowFocus?: boolean;
+      allowRetry?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -2074,6 +2076,9 @@ export class WindowRecordingService {
         }
       }
       this.throwPermissionAwareCaptureError('window screenshot', error);
+      if (options?.allowRetry === false) {
+        throw error;
+      }
       console.warn(
         '⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...'
       );
@@ -2165,6 +2170,7 @@ export class WindowRecordingService {
       quality?: number;
       width?: number;
       height?: number;
+      allowRetry?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -2186,6 +2192,7 @@ export class WindowRecordingService {
       quality?: number;
       width?: number;
       height?: number;
+      allowRetry?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -2292,6 +2299,9 @@ export class WindowRecordingService {
         }
       }
       this.throwPermissionAwareCaptureError('display screenshot', error);
+      if (options?.allowRetry === false) {
+        throw error;
+      }
       console.warn(
         '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
       );

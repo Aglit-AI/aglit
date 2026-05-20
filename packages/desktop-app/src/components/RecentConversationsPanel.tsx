@@ -809,6 +809,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return getRemoteRuntime().enabled;
   }, []);
   const isSharedRemoteWorkspaceContext = useRemoteScopeStore(state => Boolean(state.workspaceId));
+  const remoteAuthenticatedEmail = useRemoteScopeStore(
+    state => state.activeContext?.authenticatedEmail ?? null
+  );
   const remoteWorkspaceAuthReady = !isSharedRemoteWorkspaceContext || isRemoteAccessAuthReady();
   const selectedConversationId = React.useMemo(
     () => resolveSelectedConversationIdFromPath(pathname),
@@ -821,9 +824,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return trimmed.length > 0 ? trimmed : undefined;
   }, [remoteAuthApiKeyFilterInput]);
   const remoteAuthUserEmailFilter = React.useMemo(() => {
-    const trimmed = remoteAuthUserEmailFilterInput.trim().toLowerCase();
+    const trimmed = (remoteAuthUserEmailFilterInput || remoteAuthenticatedEmail || '')
+      .trim()
+      .toLowerCase();
     return trimmed.length > 0 ? trimmed : undefined;
-  }, [remoteAuthUserEmailFilterInput]);
+  }, [remoteAuthUserEmailFilterInput, remoteAuthenticatedEmail]);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);

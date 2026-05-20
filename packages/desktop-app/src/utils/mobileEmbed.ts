@@ -113,18 +113,13 @@ export const handleRemoteSurfaceBackNavigation = (): void => {
     return;
   }
 
-  if (detectMobileEmbed() && window.history.length > 1) {
-    window.history.back();
+  if (detectMobileEmbed()) {
+    handleMobileBackNavigation();
     return;
   }
 
   if (window.history.length > 1) {
     window.history.back();
-    return;
-  }
-
-  if (detectMobileEmbed()) {
-    handleMobileBackNavigation();
     return;
   }
 

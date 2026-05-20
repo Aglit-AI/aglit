@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from 'react';
 
 import {
-  APP_DOMAIN,
   REMOTE_ACCESS_API_URL,
   REMOTE_SURFACE_HOST_URL,
+  buildRemoteDeviceApiOrigin,
 } from '../config/mobileRuntimeConfig';
 import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '../crypto';
 import {
@@ -23,18 +23,6 @@ type UsePreviewAssetsProps = {
   previewDebug: (message: string, details?: Record<string, unknown>) => void;
 };
 
-const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-const buildDeviceApiOrigin = (deviceId: string | null | undefined): string | null => {
-  const normalizedDeviceId =
-    typeof deviceId === 'string' ? deviceId.trim().toLowerCase() : '';
-  if (!normalizedDeviceId || !DEVICE_API_LABEL_PATTERN.test(normalizedDeviceId)) {
-    return null;
-  }
-  const domain = APP_DOMAIN.trim().toLowerCase() || 'aglit.ai';
-  return `https://${normalizedDeviceId}-api.${domain}`;
-};
-
 const resolveDeviceApiProtectedAssetUrl = (
   value: string | null | undefined,
   deviceId: string | null | undefined
@@ -43,7 +31,7 @@ const resolveDeviceApiProtectedAssetUrl = (
   if (!resolved || !isProtectedSessionAssetUrl(resolved)) {
     return resolved;
   }
-  const deviceApiOrigin = buildDeviceApiOrigin(deviceId);
+  const deviceApiOrigin = buildRemoteDeviceApiOrigin(deviceId);
   if (!deviceApiOrigin) {
     return resolved;
   }

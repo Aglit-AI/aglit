@@ -831,6 +831,33 @@ const createSurfaceApiRouter = (): Router => {
     }
     return next();
   });
+  router.use((req, _res, next) => {
+    if (req.method === 'POST' && req.path === '/chats/init') {
+      const remoteUserEmail =
+        typeof (req as RemoteAccessRequest).remoteUser?.email === 'string'
+          ? (req as RemoteAccessRequest).remoteUser!.email.trim().toLowerCase()
+          : '';
+      if (remoteUserEmail) {
+        const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
+        const existingRemoteAuth =
+          body.remoteAuth && typeof body.remoteAuth === 'object' && !Array.isArray(body.remoteAuth)
+            ? (body.remoteAuth as Record<string, unknown>)
+            : {};
+        req.body = {
+          ...body,
+          remoteAuth: {
+            ...existingRemoteAuth,
+            authMode:
+              typeof existingRemoteAuth.authMode === 'string'
+                ? existingRemoteAuth.authMode
+                : 'email',
+            userEmail: remoteUserEmail,
+          },
+        };
+      }
+    }
+    return next();
+  });
   router.get('/chats/active', async (req, res) => {
     const targetUrl = `${getMainServerUrl()}${req.url}`;
     const upstream = await fetch(targetUrl, {
@@ -909,6 +936,13 @@ const createSurfaceApiRouter = (): Router => {
   router.get('/chats', async (req, res) => {
     const agentId = getFirstQueryValue(req.query.agentId) ?? undefined;
     const includeHidden = getFirstQueryValue(req.query.includeHidden) === 'true';
+    const authenticatedRemoteEmail =
+      typeof (req as RemoteAccessRequest).remoteUser?.email === 'string'
+        ? (req as RemoteAccessRequest).remoteUser!.email.trim().toLowerCase()
+        : '';
+    const requestedRemoteAuthUserEmail =
+      getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
+    const remoteAuthUserEmail = authenticatedRemoteEmail || requestedRemoteAuthUserEmail || undefined;
     const result = await container.resolve(ChatHistoryService).getRecentConversations({
       ...(agentId ? { agentId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),
@@ -918,6 +952,7 @@ const createSurfaceApiRouter = (): Router => {
       includeMessages: false,
       includeToolExecutions: false,
       includeHidden,
+      ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
     });
     const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
     const summaries = serializeRecentConversationSummaries(result.conversations, activeSessionMap);

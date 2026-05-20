@@ -38,7 +38,20 @@ export function MobileChatOverlay(props: any) {
   }
 
   void appLifecycleState;
-  const shouldShowNativeChatLoading = isVisible && !chatReady;
+  const isRemoteSurface =
+    renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
+  const shouldShowNativeChatLoading = isVisible && !chatReady && !isRemoteSurface;
+  if (__DEV__) {
+    console.log('[MobileChatOverlay] render', {
+      isVisible,
+      isRemoteSurface,
+      surface: renderedChatTarget?.surface ?? 'chat',
+      hasChatSource: Boolean(chatSource),
+      chatReady,
+      width: chatViewportWidth,
+      height: chatViewportHeight,
+    });
+  }
   const overlayContentHeight = chatViewportHeight;
   const markChatLoadComplete = (loadedUrl: string | null, options?: { allowUriLoad?: boolean }) => {
     const isHtmlSourceLoad = Boolean(chatSource?.html);
@@ -144,7 +157,13 @@ export function MobileChatOverlay(props: any) {
                 if (!url) {
                   return true;
                 }
-                if (shouldInterceptWebBackNavigation(url)) {
+                const isExplicitCloseUrl =
+                  url === 'aglit-mobile://close-chat' ||
+                  url.startsWith('aglit-mobile://close-chat?');
+                if (
+                  (isExplicitCloseUrl || !isRemoteSurface) &&
+                  shouldInterceptWebBackNavigation(url)
+                ) {
                   onCloseChatModal();
                   return false;
                 }

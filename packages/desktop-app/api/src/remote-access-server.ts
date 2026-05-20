@@ -1459,6 +1459,23 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
+    const isChatsInitRequest =
+      req.method === 'POST' &&
+      typeof req.baseUrl === 'string' &&
+      req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX) &&
+      req.path === '/chats/init';
+    const chatsInitStartedAt = Date.now();
+    if (isChatsInitRequest) {
+      console.log('[RemoteAccess] chats/init auth gate:start', {
+        baseUrl: req.baseUrl,
+        path: req.path,
+        hasRemoteOwnerContext: hasRemoteOwnerContext(req),
+        hasWorkerSignature:
+          typeof req.headers?.['x-aglit-worker-identity-signature'] === 'string' ||
+          typeof req.headers?.['x-aglit-worker-email-signature'] === 'string',
+        hasModelProxyToken: typeof req.headers?.['x-aglit-model-proxy-token'] === 'string',
+      });
+    }
     const isPublicChatAuthRoute =
       typeof req.baseUrl === 'string' &&
       req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX) &&
@@ -1538,7 +1555,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     if (expectedReferenceId) {
+      const referenceLookupStartedAt = Date.now();
       const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
+      if (isChatsInitRequest) {
+        console.log('[RemoteAccess] chats/init auth gate:reference-agent', {
+          expectedReferenceId,
+          resolved: Boolean(workspaceAgentId),
+          elapsedMs: Date.now() - referenceLookupStartedAt,
+          totalMs: Date.now() - chatsInitStartedAt,
+        });
+      }
       if (workspaceAgentId) {
         agentId = workspaceAgentId;
         req.resolvedAgent = {
@@ -1569,14 +1595,38 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     if (hasRemoteOwnerContext(req)) {
+      if (isChatsInitRequest) {
+        console.log('[RemoteAccess] chats/init auth gate:remote-owner-context', {
+          agentId,
+          totalMs: Date.now() - chatsInitStartedAt,
+        });
+      }
       return next();
     }
 
     req.agentId = agentId;
 
     try {
+      const loadResourcesStartedAt = Date.now();
       const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
+      if (isChatsInitRequest) {
+        console.log('[RemoteAccess] chats/init auth gate:resources-loaded', {
+          agentId,
+          elapsedMs: Date.now() - loadResourcesStartedAt,
+          totalMs: Date.now() - chatsInitStartedAt,
+        });
+      }
+      const authStateStartedAt = Date.now();
       const authState = await resolvePublicRouteAuthState(req, res, chatConfig);
+      if (isChatsInitRequest) {
+        console.log('[RemoteAccess] chats/init auth gate:auth-state', {
+          authenticated: authState.authenticated,
+          authMode: authState.authMode,
+          requiresEmail: authState.requiresEmail,
+          elapsedMs: Date.now() - authStateStartedAt,
+          totalMs: Date.now() - chatsInitStartedAt,
+        });
+      }
 
       if (!authState.authenticated) {
         if (authState.requiresEmail) {
@@ -1597,6 +1647,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       req.aglitAccess = authState.aglitAccess ?? null;
       if (authState.authMode === 'api_key' && authState.apiKey) {
         rememberLoopbackHostRemoteContext(req, authState.apiKey);
+      }
+      if (isChatsInitRequest) {
+        console.log('[RemoteAccess] chats/init auth gate:next', {
+          agentId,
+          totalMs: Date.now() - chatsInitStartedAt,
+        });
       }
       return next();
     } catch (error) {

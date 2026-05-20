@@ -719,14 +719,46 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
+  private async getStoredUserAnywhereAccessEnabled(userId: string | null | undefined): Promise<boolean> {
+    const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
+    if (!normalizedUserId) {
+      return false;
+    }
+
+    if (this.isManagedRemoteAccessRuntime()) {
+      return true;
+    }
+
+    try {
+      if (typeof this.storageManager.get !== 'function') {
+        return false;
+      }
+      const user = await this.storageManager.get<any>('users', normalizedUserId);
+      return user?.enableAnywhereAccess === true;
+    } catch {
+      return false;
+    }
+  }
+
   private async resolveUserRemoteAccessOwnerId(): Promise<string | null> {
-    const ownerId =
-      this.userRemoteAccessUserId ??
-      (await this.getUserIdFromContext()) ??
-      (await this.getPrimaryUserId()) ??
-      (await this.getFallbackAnywhereAccessUserId());
-    if (ownerId) {
-      return ownerId;
+    const candidates = [
+      this.userRemoteAccessUserId,
+      await this.getUserIdFromContext(),
+      await this.getPrimaryUserId(),
+      await this.getFallbackAnywhereAccessUserId(),
+    ];
+
+    for (const candidate of candidates) {
+      if (await this.getStoredUserAnywhereAccessEnabled(candidate)) {
+        return candidate!.trim();
+      }
+    }
+
+    for (const candidate of candidates) {
+      const normalizedCandidate = typeof candidate === 'string' ? candidate.trim() : '';
+      if (normalizedCandidate) {
+        return normalizedCandidate;
+      }
     }
 
     if (this.isManagedRemoteAccessRuntime() && (await this.isSystemAnywhereAccessEnabled())) {
@@ -1303,7 +1335,16 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const hasEnabled = await userService.hasAnywhereAccessEnabled(userId);
-      return hasEnabled;
+      if (hasEnabled) {
+        return true;
+      }
+
+      const fallbackUserId = await this.getFallbackAnywhereAccessUserId();
+      if (fallbackUserId && fallbackUserId !== userId) {
+        return await userService.hasAnywhereAccessEnabled(fallbackUserId);
+      }
+
+      return false;
     } catch (error) {
       this.log(
         `⚠️ [RemoteAccess] Unable to determine anywhere access status: ${

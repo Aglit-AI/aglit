@@ -2730,6 +2730,7 @@ export class DesktopService {
             format: captureFormat,
             quality,
             sessionId: params.sessionId,
+            allowRetry: false,
           }
         );
         await fs.promises.writeFile(persistedHostPath, screenshotBuffer);
@@ -2761,6 +2762,7 @@ export class DesktopService {
             quality,
             allowFocus: false,
             sessionId: params.sessionId,
+            allowRetry: false,
           }
         );
         await fs.promises.writeFile(persistedHostPath, screenshotBuffer);

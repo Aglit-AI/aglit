@@ -10,6 +10,7 @@ import {
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback } from 'react';
+import { deriveECDHPublicKeyBase64 } from '../crypto';
 
 export function useMobileRemoteAuthTransport(props: any) {
   const {
@@ -247,6 +248,9 @@ export function useMobileRemoteAuthTransport(props: any) {
 
       const nextEncryptionKeys = {
         ...currentEncryptionKeys,
+        publicKeyBase64:
+          currentEncryptionKeys.publicKeyBase64 ||
+          deriveECDHPublicKeyBase64(currentEncryptionKeys.privateKeyBase64),
         serverPublicKeyBase64: normalizedServerKey,
       };
       encryptionKeysRef.current = nextEncryptionKeys;

@@ -7,9 +7,10 @@ import type { RemoteTwoFactorChallenge } from '../stores/anywhere-access-store';
 import {
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
-  REMOTE_ACCESS_API_URL,
   TWO_FACTOR_REQUEST_TIMEOUT_MS,
+  REMOTE_ACCESS_API_URL,
 } from '../config/mobileRuntimeConfig';
+import { deriveECDHPublicKeyBase64 } from '../crypto';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 
@@ -56,19 +57,10 @@ const isDesktopUnavailableResponse = (payload: any, status?: number): boolean =>
   );
 };
 
-const getRemoteRuntimeBaseUrl = (): string => {
-  try {
-    return new URL(REMOTE_ACCESS_API_URL).origin;
-  } catch {
-    return REMOTE_ACCESS_API_URL.replace(/\/remote-access\/api\/?$/i, '');
-  }
-};
-
-const getRemoteRuntimeClient = () =>
-  createRuntimeApiClient({
-    baseUrl: getRemoteRuntimeBaseUrl(),
-    context: 'remote',
-  });
+const remoteRuntimeClient = createRuntimeApiClient({
+  baseUrl: REMOTE_ACCESS_API_URL,
+  context: 'remote',
+});
 
 const deleteRemoteSessionTokenHeaders = (headers: Record<string, string>): void => {
   delete headers['X-Aglit-Remote-Session'];
@@ -86,7 +78,7 @@ const requestRemoteAuthStatus = async (
   }
 ): Promise<Response> =>
   fetch(
-    getRemoteRuntimeClient().url(
+    remoteRuntimeClient.url(
       RuntimeApiEndpoint.CHECK_AUTH,
       {},
       {
@@ -115,7 +107,7 @@ const requestRemoteAuthenticate = async (
   }
 ): Promise<Response> =>
   fetch(
-    getRemoteRuntimeClient().url(
+    remoteRuntimeClient.url(
       RuntimeApiEndpoint.AUTHENTICATE,
       {},
       {
@@ -476,7 +468,26 @@ export function useAnywhereAccessVerification(props: any) {
       const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
       const existingSigningKeys = signingKeysRef.current;
-      const existingEncryptionKeys = encryptionKeysRef.current;
+      let existingEncryptionKeys = encryptionKeysRef.current;
+      if (existingEncryptionKeys?.privateKeyBase64 && !existingEncryptionKeys.publicKeyBase64) {
+        try {
+          existingEncryptionKeys = {
+            ...existingEncryptionKeys,
+            publicKeyBase64: deriveECDHPublicKeyBase64(existingEncryptionKeys.privateKeyBase64),
+          };
+          encryptionKeysRef.current = existingEncryptionKeys;
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(existingEncryptionKeys)
+          ).catch(() => {});
+        } catch (error) {
+          console.warn('[2FA] Failed to recover encryption public key from persisted private key', {
+            source,
+            targetDeviceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
       const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
         ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
         : undefined;
@@ -705,7 +716,6 @@ export function useAnywhereAccessVerification(props: any) {
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
       publicSessionIdRef,
-      REMOTE_ACCESS_API_URL,
       refreshAccessTokenSafely,
       remoteSessionByDeviceRef,
       remoteSessionIdRef,
@@ -1231,7 +1241,34 @@ export function useAnywhereAccessVerification(props: any) {
             hasLinkedTargetSession,
             forceNewChallenge: forceNewChallengeRef.current,
           });
-          if (hasLinkedTargetSession && targetDeviceId) {
+          const hasUsableLocalEncryptionContext = Boolean(
+            signingKeysRef.current?.privateKeyBase64 &&
+              encryptionKeysRef.current?.privateKeyBase64 &&
+              encryptionKeysRef.current?.publicKeyBase64 &&
+              encryptionKeysRef.current?.serverPublicKeyBase64 &&
+              derivedAesKeyRef.current
+          );
+          if (
+            targetDeviceId &&
+            authSatisfiedWithoutChallenge &&
+            (!hasUsableLocalEncryptionContext || forceNewChallengeRef.current) &&
+            (await bootstrapRemoteSessionKeys(
+              targetDeviceId,
+              'request-challenge:connect-flow auth-only crypto bootstrap'
+            ))
+          ) {
+            handleAnywhereAccessComplete(
+              'request-challenge:connect-flow bootstrapped crypto after auth-only response'
+            );
+            return;
+          }
+
+          if (
+            hasLinkedTargetSession &&
+            targetDeviceId &&
+            hasUsableLocalEncryptionContext &&
+            !forceNewChallengeRef.current
+          ) {
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
             applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
             handleAnywhereAccessComplete(
@@ -1240,7 +1277,7 @@ export function useAnywhereAccessVerification(props: any) {
             return;
           }
 
-          if (hasReusableActiveSession) {
+          if (hasReusableActiveSession && hasUsableLocalEncryptionContext) {
             handleAnywhereAccessComplete(
               'request-challenge:connect-flow reused active session after auth-only response'
             );
@@ -1411,7 +1448,6 @@ export function useAnywhereAccessVerification(props: any) {
     pendingSilentTwoFactorRequestRef,
     openedAnywhereAccessDialogRef,
     pinnedRemoteDeviceIdRef,
-    REMOTE_ACCESS_API_URL,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
@@ -1504,7 +1540,25 @@ export function useAnywhereAccessVerification(props: any) {
       const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
 
       const existingSigningKeys = signingKeysRef.current;
-      const existingEncryptionKeys = encryptionKeysRef.current;
+      let existingEncryptionKeys = encryptionKeysRef.current;
+      if (existingEncryptionKeys?.privateKeyBase64 && !existingEncryptionKeys.publicKeyBase64) {
+        try {
+          existingEncryptionKeys = {
+            ...existingEncryptionKeys,
+            publicKeyBase64: deriveECDHPublicKeyBase64(existingEncryptionKeys.privateKeyBase64),
+          };
+          encryptionKeysRef.current = existingEncryptionKeys;
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(existingEncryptionKeys)
+          ).catch(() => {});
+        } catch (error) {
+          console.warn('[2FA] Failed to recover encryption public key from persisted private key', {
+            targetDeviceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
       const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
         ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
         : undefined;
@@ -1781,7 +1835,6 @@ export function useAnywhereAccessVerification(props: any) {
     pinnedRemoteDeviceIdRef,
     PUSH_TOKEN_STORAGE_KEY,
     registerDeviceWithBackend,
-    REMOTE_ACCESS_API_URL,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     REMOTE_SESSION_ID_STORAGE_KEY,

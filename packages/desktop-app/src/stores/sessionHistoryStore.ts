@@ -2,7 +2,11 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import { isRemoteAccessAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
+import {
+  getRemoteUserAuthHeaders,
+  isRemoteAccessAuthReady,
+  setPublicChatSessionOwnerToken,
+} from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { isRemoteDeviceRoutePath } from '../config/remote-route-paths';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
@@ -67,6 +71,22 @@ type RemoteSummaryLike = {
 
 const isRemoteChatMode = (): boolean => {
   return typeof window !== 'undefined' && getRemoteRuntime().enabled;
+};
+
+const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | undefined => {
+  const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const resolveRemoteAuthUserEmailFilter = (
+  options?: LoadRecentConversationsOptions
+): string | undefined => {
+  const explicitFilter = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
+  if (explicitFilter) {
+    return explicitFilter;
+  }
+
+  return normalizeRemoteAuthUserEmailFilter(getRemoteUserAuthHeaders()['X-Aglit-User-Email']);
 };
 
 const hasUsableRemoteWorkspaceAuth = (): boolean => {
@@ -204,7 +224,7 @@ const loadRecentConversationSummaries = async (
   limit: number,
   agentId?: string,
   offset?: number,
-  _options?: LoadRecentConversationsOptions
+  options?: LoadRecentConversationsOptions
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   totalCount: number;
@@ -233,6 +253,7 @@ const loadRecentConversationSummaries = async (
   const normalizedOffset = Math.max(0, offset ?? 0);
   const normalizedAgentId =
     typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const remoteAuthUserEmail = isRemote ? resolveRemoteAuthUserEmailFilter(options) : undefined;
   if (isRemote && workspaceId && !normalizedAgentId) {
     return {
       summaries: [],
@@ -246,6 +267,7 @@ const loadRecentConversationSummaries = async (
     offset: String(normalizedOffset),
     ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
+    ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
     ...(!isRemote && workspaceId ? { workspaceId } : {}),
   });
   const data = (await getRuntimeAPI().fetchJson<{
@@ -298,7 +320,7 @@ const buildRecentConversationRequestKey = (
   limit: number,
   agentId?: string,
   offset?: number,
-  _options?: LoadRecentConversationsOptions
+  options?: LoadRecentConversationsOptions
 ): string => {
   const isRemote = isRemoteChatMode();
   const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
@@ -309,6 +331,7 @@ const buildRecentConversationRequestKey = (
     agentId: agentId ?? null,
     showHiddenChats,
     workspaceId: workspaceId ?? null,
+    remoteAuthUserEmail: isRemote ? resolveRemoteAuthUserEmailFilter(options) ?? null : null,
   });
 };
 

@@ -17,17 +17,23 @@ pnpm run dev
 
 ### Environment Configuration
 
-The app uses environment files to configure API endpoints:
+The app uses production-shaped API endpoints by default, including local
+Metro/dev-client runs. This keeps simulator testing on the same public
+API/device-api path as production instead of silently calling localhost runtime
+routes.
 
-- `.env.development` - Local development (points to `localhost:8787`)
+- `.env.development` - Local development support values; API endpoints are overridden to production-shaped defaults unless explicitly requested
 - `.env.production` - Production builds (points to `app.aglit.ai`)
 
 ```bash
-# Development mode (uses .env.development, localhost endpoints)
+# Development mode (Metro/dev client, production-shaped API/device-api endpoints)
 pnpm run dev
 
-# Production mode (uses .env.production, production endpoints)
+# Production environment file
 pnpm run dev:prod
+
+# Explicit local proxy endpoint test only
+pnpm run dev -- --local-endpoints
 ```
 
 You can also override specific variables inline:

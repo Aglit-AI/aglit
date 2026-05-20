@@ -764,24 +764,27 @@ export function useRemoteSurfaceAuthGate(
       return;
     }
 
-    const handleAuthRequired = (event: Event) => {
-      const reason =
-        event instanceof CustomEvent && typeof event.detail?.reason === 'string'
-          ? event.detail.reason
-          : null;
-      if (reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed') {
-        clearStaleRemoteSurfaceSessionState();
-        void clearEncryptionKey()
-          .catch(error => {
-            console.warn('[useRemoteSurfaceAuthGate] Failed to clear mismatched key:', error);
-          })
-          .finally(() => {
-            void runAuthCheck();
-          });
-        return;
-      }
-      void runAuthCheck();
-    };
+      const handleAuthRequired = (event: Event) => {
+        const reason =
+          event instanceof CustomEvent && typeof event.detail?.reason === 'string'
+            ? event.detail.reason
+            : null;
+        if (reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed') {
+          clearStaleRemoteSurfaceSessionState();
+          void clearEncryptionKey()
+            .catch(error => {
+              console.warn('[useRemoteSurfaceAuthGate] Failed to clear mismatched key:', error);
+            })
+            .finally(() => {
+              void runAuthCheck({
+                silent: true,
+                forceValidateMobileBootstrap: detectMobileEmbed(),
+              });
+            });
+          return;
+        }
+        void runAuthCheck();
+      };
 
     window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);
     return () => {

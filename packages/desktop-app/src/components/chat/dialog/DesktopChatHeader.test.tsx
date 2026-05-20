@@ -425,4 +425,44 @@ describe('DesktopChatHeader', () => {
 
     await cleanup();
   });
+
+  it('places the agent menu before terminal and desktop controls', async () => {
+    const onOpenTerminal = jest.fn();
+    const onOpenComputer = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="publicChat"
+        onOpenTerminal={onOpenTerminal}
+        onOpenComputer={onOpenComputer}
+      />
+    );
+
+    const menuButton = host.querySelector('button[aria-label="Open agent menu"]');
+    const terminalButton = host.querySelector('button[aria-label="Open terminal"]');
+    const computerButton = host.querySelector('button[aria-label="Open desktop"]');
+
+    expect(menuButton).not.toBeNull();
+    expect(terminalButton).not.toBeNull();
+    expect(computerButton).not.toBeNull();
+    if (!menuButton || !terminalButton || !computerButton) {
+      throw new Error('Expected chat header action controls to render');
+    }
+    expect(menuButton.compareDocumentPosition(terminalButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(menuButton.compareDocumentPosition(computerButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+
+    await cleanup();
+  });
 });

@@ -22,6 +22,7 @@ interface CollapsedStreamPreviewProps {
   streamId: string;
   onExpand: () => void;
   emphasized?: boolean;
+  workspaceId?: string | null;
 }
 
 const INNER_WIDTH = PREVIEW_MAX_WIDTH_COMPACT;
@@ -38,6 +39,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   streamId,
   onExpand,
   emphasized = false,
+  workspaceId = null,
 }: CollapsedStreamPreviewProps) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -64,12 +66,15 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     liveEntry.appId !== SKETCH_APP_ID;
   const isEndedDesktopPreview =
     isDesktopLiveStream(liveEntry) && !canRenderDesktopFramePreview(liveEntry);
+  const isRunningDesktopPreview = isDesktopLiveStream(liveEntry) && liveEntry.status === 'running';
   const hasPreviewFrame =
     previewEntry != null &&
     getRenderableVisualFrames(previewEntry).some(
       frame => typeof frame.path === 'string' && frame.path.trim().length > 0
     );
-  const showPreviewFrame = !isEndedDesktopPreview && (!isVisualPreviewStream || hasPreviewFrame);
+  const showPreviewFrame =
+    isRunningDesktopPreview ||
+    (!isEndedDesktopPreview && (!isVisualPreviewStream || hasPreviewFrame));
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
@@ -101,6 +106,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           >
             <LiveStreamWindow
               event={previewEntry ?? liveEntry}
+              workspaceId={workspaceId}
               variant="preview"
               fitPreviewToContent
               showControls={false}

@@ -2942,6 +2942,12 @@ paths:
           default: 50
           minimum: 1
           maximum: 200
+      - name: remoteAuthUserEmail
+        in: query
+        description: Filter chats to sessions launched by this authenticated remote user email
+        schema:
+          type: string
+          format: email
     security:
       - TwoFactorSession: []
     responses:

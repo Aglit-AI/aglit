@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
-import { arrayBufferToBase64 } from '../crypto';
+import { arrayBufferToBase64, deriveECDHPublicKeyBase64 } from '../crypto';
 
 const resolveMountedTargetDeviceId = (
   target: { deviceId?: unknown } | null | undefined,
@@ -17,6 +17,48 @@ const resolveMountedTargetDeviceId = (
   return typeof fallbackDeviceId === 'string' && fallbackDeviceId.trim().length > 0
     ? fallbackDeviceId.trim()
     : null;
+};
+
+const normalizeStoredEncryptionKeys = (
+  value: unknown,
+  serverPublicKeyFallback: string | null
+): {
+  privateKeyBase64: string;
+  publicKeyBase64: string;
+  serverPublicKeyBase64: string;
+} | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as {
+    privateKeyBase64?: unknown;
+    publicKeyBase64?: unknown;
+    serverPublicKeyBase64?: unknown;
+  };
+  const privateKeyBase64 =
+    typeof record.privateKeyBase64 === 'string' && record.privateKeyBase64.trim().length > 0
+      ? record.privateKeyBase64.trim()
+      : null;
+  if (!privateKeyBase64) {
+    return null;
+  }
+  const serverPublicKeyBase64 =
+    typeof record.serverPublicKeyBase64 === 'string' &&
+    record.serverPublicKeyBase64.trim().length > 0
+      ? record.serverPublicKeyBase64.trim()
+      : serverPublicKeyFallback;
+  if (!serverPublicKeyBase64) {
+    return null;
+  }
+  const publicKeyBase64 =
+    typeof record.publicKeyBase64 === 'string' && record.publicKeyBase64.trim().length > 0
+      ? record.publicKeyBase64.trim()
+      : deriveECDHPublicKeyBase64(privateKeyBase64);
+  return {
+    privateKeyBase64,
+    publicKeyBase64,
+    serverPublicKeyBase64,
+  };
 };
 
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
@@ -492,21 +534,30 @@ true;
         if (storedEncryptionKeys) {
           try {
             const parsed = JSON.parse(storedEncryptionKeys);
-            if (parsed.privateKeyBase64 && parsed.publicKeyBase64 && parsed.serverPublicKeyBase64) {
-              encryptionKeysRef.current = {
-                privateKeyBase64: parsed.privateKeyBase64,
-                publicKeyBase64: parsed.publicKeyBase64,
-                serverPublicKeyBase64: parsed.serverPublicKeyBase64,
-              };
+            const normalizedEncryptionKeys = normalizeStoredEncryptionKeys(
+              parsed,
+              activeServerPublicKey
+            );
+            if (normalizedEncryptionKeys) {
+              encryptionKeysRef.current = normalizedEncryptionKeys;
               derivedAesKeyRef.current = deriveAESKey(
-                parsed.privateKeyBase64,
-                parsed.serverPublicKeyBase64
+                normalizedEncryptionKeys.privateKeyBase64,
+                normalizedEncryptionKeys.serverPublicKeyBase64
               );
               console.log('[auth] Restored device encryption keys from storage');
               hadValidSessionRef.current = true;
+              if (
+                parsed.publicKeyBase64 !== normalizedEncryptionKeys.publicKeyBase64 ||
+                parsed.serverPublicKeyBase64 !== normalizedEncryptionKeys.serverPublicKeyBase64
+              ) {
+                void SecureStore.setItemAsync(
+                  encryptionKeysStorageKey,
+                  JSON.stringify(normalizedEncryptionKeys)
+                ).catch(() => {});
+              }
               if (sharedKeychainModule) {
                 void sharedKeychainModule
-                  .storeEncryptionKey(parsed.privateKeyBase64)
+                  .storeEncryptionKey(normalizedEncryptionKeys.privateKeyBase64)
                   .catch((err: unknown) =>
                     console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
                   );
@@ -532,7 +583,7 @@ true;
             if (sharedPrivateKeyBase64 && sharedPrivateKeyBase64.trim().length > 0) {
               encryptionKeysRef.current = {
                 privateKeyBase64: sharedPrivateKeyBase64.trim(),
-                publicKeyBase64: '',
+                publicKeyBase64: deriveECDHPublicKeyBase64(sharedPrivateKeyBase64.trim()),
                 serverPublicKeyBase64: activeServerPublicKey,
               };
               derivedAesKeyRef.current = deriveAESKey(

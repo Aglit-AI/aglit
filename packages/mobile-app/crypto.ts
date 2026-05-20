@@ -556,6 +556,18 @@ export function generateECDHKeyPair(): ECDHKeyPair {
   };
 }
 
+export function deriveECDHPublicKeyBase64(privateKeyBase64: string): string {
+  const privateKey = base64ToUint8Array(privateKeyBase64);
+  if (privateKey.length !== 32) {
+    throw new Error(`Invalid ECDH private key length: expected 32 bytes, got ${privateKey.length}`);
+  }
+  const publicKey = p256.getPublicKey(privateKey, false);
+  const spkiPublicKey = new Uint8Array(P256_SPKI_PREFIX.length + publicKey.length);
+  spkiPublicKey.set(P256_SPKI_PREFIX);
+  spkiPublicKey.set(publicKey, P256_SPKI_PREFIX.length);
+  return arrayBufferToBase64(spkiPublicKey);
+}
+
 /**
  * Extract raw P-256 public key from SPKI DER format or accept raw key.
  */

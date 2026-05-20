@@ -387,6 +387,76 @@ export const useWebRtcLiveStreamInteractions = ({
     [getMediaNaturalSize]
   );
 
+  const isOuterRotatedSurfaceActive = useCallback((element: Element): boolean => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    if (!element.closest('[data-rotate-small="true"]')) {
+      return false;
+    }
+    return window.matchMedia?.('(orientation: portrait) and (max-width: 639px)').matches ?? false;
+  }, []);
+
+  const getMediaClientPosition = useCallback(
+    (
+      media: Element,
+      clientX: number,
+      clientY: number
+    ): { relX: number; relY: number; width: number; height: number } | null => {
+      if (!isOuterRotatedSurfaceActive(media)) {
+        const rect = getMediaContentRect(media);
+        if (!rect || rect.width === 0 || rect.height === 0) {
+          return null;
+        }
+        return {
+          relX: clientX - rect.left,
+          relY: clientY - rect.top,
+          width: rect.width,
+          height: rect.height,
+        };
+      }
+
+      const transformedRect = media.getBoundingClientRect();
+      if (transformedRect.width <= 0 || transformedRect.height <= 0) {
+        return null;
+      }
+      const localMediaWidth = transformedRect.height;
+      const localMediaHeight = transformedRect.width;
+      const localX = clientY - transformedRect.top;
+      const localY = transformedRect.right - clientX;
+      const objectFit =
+        typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(media).objectFit
+          : '';
+      const contentRect =
+        objectFit === 'fill'
+          ? {
+              left: 0,
+              top: 0,
+              width: localMediaWidth,
+              height: localMediaHeight,
+            }
+          : getContainedMediaContentRect(
+              {
+                left: 0,
+                top: 0,
+                right: localMediaWidth,
+                bottom: localMediaHeight,
+                width: localMediaWidth,
+                height: localMediaHeight,
+              },
+              getMediaNaturalSize(media)
+            );
+      return {
+        relX: localX - contentRect.left,
+        relY: localY - contentRect.top,
+        width: contentRect.width,
+        height: contentRect.height,
+      };
+    },
+    [getMediaContentRect, getMediaNaturalSize, isOuterRotatedSurfaceActive]
+  );
+
   const updateLocalCursorOverlay = useCallback(
     (
       clientX: number,
@@ -470,14 +540,13 @@ export const useWebRtcLiveStreamInteractions = ({
         return null;
       }
 
-      const rect = getMediaContentRect(media);
-      if (!rect || rect.width === 0 || rect.height === 0) {
+      const position = getMediaClientPosition(media, clientX, clientY);
+      if (!position || position.width === 0 || position.height === 0) {
         return null;
       }
 
-      const relX = clientX - rect.left;
-      const relY = clientY - rect.top;
-      if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
+      const { relX, relY } = position;
+      if (relX < 0 || relY < 0 || relX > position.width || relY > position.height) {
         return null;
       }
 
@@ -485,18 +554,21 @@ export const useWebRtcLiveStreamInteractions = ({
       const intrinsicWidth = intrinsicSize.width;
       const intrinsicHeight = intrinsicSize.height;
       const naturalWidth =
-        intrinsicWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || rect.width;
+        intrinsicWidth ||
+        frameImageNaturalSize.width ||
+        currentFrame?.captureWidth ||
+        position.width;
       const naturalHeight =
         intrinsicHeight ||
         frameImageNaturalSize.height ||
         currentFrame?.captureHeight ||
-        rect.height;
+        position.height;
       if (!naturalWidth || !naturalHeight) {
         return null;
       }
 
-      const normalizedX = relX / rect.width;
-      const normalizedY = relY / rect.height;
+      const normalizedX = relX / position.width;
+      const normalizedY = relY / position.height;
       const captureX = Math.min(Math.max(normalizedX * naturalWidth, 0), naturalWidth);
       const captureY = Math.min(Math.max(normalizedY * naturalHeight, 0), naturalHeight);
 
@@ -626,7 +698,7 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame,
       frameImageNaturalSize.height,
       frameImageNaturalSize.width,
-      getMediaContentRect,
+      getMediaClientPosition,
       getMediaNaturalSize,
       streamType,
       webRtcVideoRef,

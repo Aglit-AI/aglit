@@ -495,15 +495,6 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');
 
   if (scopedPath.startsWith('/remote-access/')) {
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.location?.origin === 'string' &&
-      !window.location.origin.startsWith('file://') &&
-      context === 'remote' &&
-      hasRemoteWorkspaceContext()
-    ) {
-      return `${window.location.origin}${scopedPath}`;
-    }
     try {
       const base = new URL(
         baseUrl,
@@ -511,6 +502,13 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
       );
       return `${base.origin}${scopedPath}`;
     } catch {
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.location?.origin === 'string' &&
+        !window.location.origin.startsWith('file://')
+      ) {
+        return `${window.location.origin}${scopedPath}`;
+      }
       return `${baseUrl}${scopedPath}`;
     }
   }

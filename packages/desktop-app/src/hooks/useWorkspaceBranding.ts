@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 const DEFAULT_FONT_STACK = '"Sora", "Manrope", "Inter Tight", "Segoe UI", sans-serif';
 const FONT_FACE_PREFIX = 'AglitWorkspaceFont';
+const WORKSPACE_COLOR_THEMES_ENABLED = false;
 const extractedPaletteCache = new Map<string, WorkspacePalette | null>();
 const XAI_WORKSPACE_PALETTE: WorkspacePalette = {
   primaryRgb: '196 203 212',
@@ -555,6 +556,11 @@ export const useWorkspaceThemeStyle = (
   useEffect(() => {
     let cancelled = false;
 
+    if (!WORKSPACE_COLOR_THEMES_ENABLED) {
+      setPalette(null);
+      return;
+    }
+
     if (!getWorkspaceReferenceId(workspace)) {
       setPalette(null);
       return;
@@ -727,6 +733,11 @@ export const useWorkspaceBranding = (
       rootStyle.setProperty('--aglit-theme-text-gradient-start', palette.textGradientStart);
       rootStyle.setProperty('--aglit-theme-text-gradient-end', palette.textGradientEnd);
     };
+
+    if (!WORKSPACE_COLOR_THEMES_ENABLED) {
+      clearPalette();
+      return;
+    }
 
     if (!getWorkspaceReferenceId(workspace)) {
       clearPalette();

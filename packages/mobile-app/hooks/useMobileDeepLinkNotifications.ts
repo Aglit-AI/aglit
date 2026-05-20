@@ -121,7 +121,7 @@ type UseMobileDeepLinkNotificationsProps = {
   signingKeysRef: MutableRefObject<MobileSigningKeysRecord | null>;
   signingKeysStorageKey: string;
   inferSigningAlgorithm: (publicKeyBase64?: string | null) => string | undefined;
-  openRemoteOverlaySurface: (
+  openRemoteSurfaceInChatWebView: (
     surface: 'computer' | 'terminal',
     requestedDeviceId?: string | null
   ) => Promise<void>;
@@ -169,7 +169,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     signingKeysRef,
     signingKeysStorageKey,
     inferSigningAlgorithm,
-    openRemoteOverlaySurface,
+    openRemoteSurfaceInChatWebView,
   } = props;
   const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
   const setSelectedMainSection = useMobileMainSectionStore(state => state.setSelectedMainSection);
@@ -210,7 +210,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           target_type: 'remote-surface',
           surface: target.surface,
         });
-        void openRemoteOverlaySurface(target.surface, target.deviceId);
+        void openRemoteSurfaceInChatWebView(target.surface, target.deviceId);
         return;
       }
       if (target.type === 'dashboard') {
@@ -287,7 +287,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       setSelectedMainSection,
       setSelectedWorkspaceId,
       setShowNavDrawer,
-      openRemoteOverlaySurface,
+      openRemoteSurfaceInChatWebView,
     ]
   );
 

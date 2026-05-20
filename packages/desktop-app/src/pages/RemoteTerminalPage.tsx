@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
@@ -126,27 +126,6 @@ const withTerminalTimeout = async <T,>(
   }
 };
 
-const getRemoteSurfaceErrorStatus = (error: unknown): number | null =>
-  typeof (error as { status?: unknown })?.status === 'number'
-    ? ((error as { status: number }).status as number)
-    : null;
-
-const isRepairableMobileTerminalError = (error: unknown): boolean => {
-  const status = getRemoteSurfaceErrorStatus(error);
-  if (status === 401 || status === 403) {
-    return true;
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    message.includes('Opening the terminal timed out') ||
-    message.includes('Failed to establish remote session') ||
-    message.includes('invalid_session') ||
-    message.includes('client_key_mismatch') ||
-    message.includes('decrypt') ||
-    message.includes('encrypted')
-  );
-};
-
 export function RemoteTerminalPage() {
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -195,59 +174,7 @@ export function RemoteTerminalPage() {
   const effectiveAuthReady = authReady;
   const effectiveRequiresEmail = requiresEmail;
   const effectiveRequiresTwoFactor = requiresTwoFactor;
-  const mobileAuthRepairAttemptedRef = useRef(false);
-  const [terminalAutoLaunchKey, setTerminalAutoLaunchKey] = useState(0);
-
-  const requestMobileAuthRepair = useCallback(
-    (reason: string, message: string, source = 'remote-terminal-open'): boolean => {
-      if (
-        !isMobileEmbed ||
-        !canonicalRemoteDeviceSurface ||
-        mobileAuthRepairAttemptedRef.current ||
-        typeof window === 'undefined'
-      ) {
-        return false;
-      }
-      mobileAuthRepairAttemptedRef.current = true;
-      logRemoteTerminalDebug('request-mobile-auth-repair', {
-        reason,
-        source,
-        message,
-      });
-      window.dispatchEvent(
-        new CustomEvent('remoteSessionAuthRequired', {
-          detail: {
-            reason,
-            source,
-            message,
-          },
-        })
-      );
-      window.setTimeout(() => {
-        setTerminalAutoLaunchKey(key => key + 1);
-      }, 3000);
-      return true;
-    },
-    [canonicalRemoteDeviceSurface, isMobileEmbed]
-  );
-
-  useEffect(() => {
-    if (!isMobileEmbed || typeof window === 'undefined') {
-      return;
-    }
-    const handleMobileRuntimeUpdated = () => {
-      if (!mobileAuthRepairAttemptedRef.current) {
-        return;
-      }
-      window.setTimeout(() => {
-        setTerminalAutoLaunchKey(key => key + 1);
-      }, 250);
-    };
-    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileRuntimeUpdated);
-    return () => {
-      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileRuntimeUpdated);
-    };
-  }, [isMobileEmbed]);
+  const [terminalAutoLaunchKey] = useState(0);
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -266,7 +193,7 @@ export function RemoteTerminalPage() {
     ROOT_AGENT_ID;
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
   const explicitAgentId = effectiveAgentId;
-  const resolvedTerminalAgentId = effectiveAgentId ?? ROOT_AGENT_ID;
+  const resolvedTerminalAgentId = ROOT_AGENT_ID;
 
   useEffect(() => {
     const pageStartMs = getNow();
@@ -455,28 +382,16 @@ export function RemoteTerminalPage() {
       return { sessionId, agentId: resolvedTerminalAgentId };
     }
     const initParams: InitSessionParams = canonicalRemoteDeviceSurface
-      ? sessionInitializationAgentId
-        ? {
-            agentId: sessionInitializationAgentId,
-            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-            remotelyInitiated: true,
-          }
-        : {
-            agentId: ROOT_AGENT_ID,
-            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-            remotelyInitiated: true,
-          }
-      : sessionInitializationAgentId
-        ? {
-            agentId: sessionInitializationAgentId,
-            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-            userInitiated: true,
-          }
-        : {
-            agentId: ROOT_AGENT_ID,
-            workspaceId: effectiveWorkspaceId as string,
-            userInitiated: true,
-          };
+      ? {
+          agentId: resolvedTerminalAgentId,
+          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          remotelyInitiated: true,
+        }
+      : {
+          agentId: resolvedTerminalAgentId,
+          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          userInitiated: true,
+        };
     const initStartMs = getNow();
     const initResult = await runtimeAPI.initSession(initParams);
     logRemoteTerminalDebug('ensure-session:init-session-complete', {
@@ -488,8 +403,8 @@ export function RemoteTerminalPage() {
     setSessionId(initResult.sessionId);
     replaceRoute({
       sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
-      agentId: explicitAgentId ?? sessionInitializationAgentId,
-      sessionInitAgentId: sessionInitializationAgentId,
+      agentId: resolvedTerminalAgentId,
+      sessionInitAgentId: resolvedTerminalAgentId,
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       view: 'terminal',
     });
@@ -583,7 +498,6 @@ export function RemoteTerminalPage() {
         if (!result.success || !result.data) {
           throw new Error(result.error || 'Failed to open terminal.');
         }
-        mobileAuthRepairAttemptedRef.current = false;
         const data = result.data as { sessionId?: string; windowId?: string };
         const outputSessionId =
           typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
@@ -600,16 +514,6 @@ export function RemoteTerminalPage() {
           agentId: ensured.agentId,
         };
       } catch (error) {
-        const status = getRemoteSurfaceErrorStatus(error);
-        if (
-          isRepairableMobileTerminalError(error) &&
-          requestMobileAuthRepair(
-            status === 401 || status === 403 ? 'invalid_session' : 'e2e_decrypt_failed',
-            error instanceof Error ? error.message : String(error)
-          )
-        ) {
-          throw new Error('Repairing secure remote session...');
-        }
         throw error;
       }
     })();
@@ -620,7 +524,7 @@ export function RemoteTerminalPage() {
     } finally {
       terminalLaunchPromises.delete(launchKey);
     }
-  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, requestMobileAuthRepair]);
+  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession]);
 
   const renderMobileAwareStatus = (screen: ReactElement) =>
     isMobileEmbed ? (

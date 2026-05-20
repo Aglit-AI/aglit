@@ -2975,12 +2975,13 @@ export const mobileAppStyles = StyleSheet.create({
     borderBottomColor: 'rgba(148,163,184,0.18)',
   },
   remoteOverlayBackButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    minWidth: 36,
+    minHeight: 36,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(15,23,42,0.86)',
+    backgroundColor: 'transparent',
   },
   remoteOverlayTitle: {
     flex: 1,

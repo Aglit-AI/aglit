@@ -58,7 +58,19 @@ export function useMobileChatLandingPickerEffects(props: any) {
     selectedWorkspaceId,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
-    ]);
+  ]);
+
+  useEffect(() => {
+    if (!hasSession || !selectedChatLandingAgentId || !selectedChatLandingAglit?.id) {
+      return;
+    }
+    void loadChatLandingFeed(selectedChatLandingAgentId, selectedChatLandingAglit.id);
+  }, [
+    hasSession,
+    loadChatLandingFeed,
+    selectedChatLandingAgentId,
+    selectedChatLandingAglit?.id,
+  ]);
 
   useEffect(() => {
     if (!hasSession || !hasActiveChatLandingPersonalizationRun) {

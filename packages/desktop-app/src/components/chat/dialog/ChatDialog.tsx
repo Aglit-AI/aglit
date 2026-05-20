@@ -587,9 +587,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [agentId, routeSessionId, workspaceId]
   );
-  const enableInlinePublicStreamLayout =
+  const enableInlineRemoteStreamLayout =
     isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
-  const isSplitLayoutEnabled = windowed || enableInlinePublicStreamLayout;
+  const isSplitLayoutEnabled = windowed || enableInlineRemoteStreamLayout;
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
       ? true
@@ -598,9 +598,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
-  const enablePublicDesktopAutostart =
-    enableInlinePublicStreamLayout &&
-    (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
+  const enablePublicDesktopAutostart = enableInlineRemoteStreamLayout;
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
@@ -4500,9 +4498,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
-    isPublicLayout: enableInlinePublicStreamLayout,
+    isPublicLayout: enableInlineRemoteStreamLayout,
     enablePublicDesktopAutostart,
-    selectPublicDesktopAutostart: shouldUseDesktopSplitLayout,
+    selectPublicDesktopAutostart: false,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,
@@ -4629,6 +4627,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
     : null;
+  const shouldRenderPublicSplitLayout = Boolean(
+    shouldUseDesktopSplitLayout && (isTerminalVisibleInPublicPane || livePublicPaneStream)
+  );
   const handleRemoteTerminalNavigation = useCallback(() => {
     if (openMobileNativeRemoteSurface('terminal')) {
       return;
@@ -4664,7 +4665,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
 
   useEffect(() => {
-    if (!enableInlinePublicStreamLayout || !shouldUseDesktopSplitLayout) {
+    if (!enableInlineRemoteStreamLayout || !shouldUseDesktopSplitLayout) {
       if (publicSplitPaneAutostartTimeoutRef.current) {
         clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
         publicSplitPaneAutostartTimeoutRef.current = null;
@@ -4705,7 +4706,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     agentId,
     forceHydrateLiveStreams,
-    enableInlinePublicStreamLayout,
+    enableInlineRemoteStreamLayout,
     livePublicPaneStream,
     sessionForTimeline.id,
     sessionId,
@@ -5494,11 +5495,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const liveChromeStreams = orderedStreams.filter(
       stream => canRenderInLiveStreamSurface(stream)
     );
-    if (!isPublicLayout || !shouldUseDesktopSplitLayout || !desktopStream?.streamId) {
+    if (!isPublicLayout || !shouldRenderPublicSplitLayout || !livePublicPaneStream?.streamId) {
       return liveChromeStreams;
     }
-    return liveChromeStreams.filter(stream => stream.streamId !== desktopStream.streamId);
-  }, [desktopStream?.streamId, isPublicLayout, orderedStreams, shouldUseDesktopSplitLayout]);
+    return liveChromeStreams.filter(stream => stream.streamId !== livePublicPaneStream.streamId);
+  }, [
+    isPublicLayout,
+    livePublicPaneStream?.streamId,
+    orderedStreams,
+    shouldRenderPublicSplitLayout,
+  ]);
 
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -5524,6 +5530,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       key={`${previewSessionId}:${stream.streamId}`}
                       sessionId={previewSessionId}
                       streamId={stream.streamId}
+                      workspaceId={workspaceId}
                       emphasized={useUniversalWindowedSizing}
                       onExpand={() =>
                         handleCollapsedPreviewExpand(previewSessionId, stream.streamId)
@@ -5657,12 +5664,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [closeLiveStreamWithTracking, isTerminalVisibleInPublicPane, setTerminalDialogOpen]);
 
   const handlePublicChatBack = useCallback(() => {
-    if (shouldUseDesktopSplitLayout) {
+    if (shouldRenderPublicSplitLayout) {
       handleClosePublicStreamPane();
       return;
     }
     onBack?.();
-  }, [handleClosePublicStreamPane, onBack, shouldUseDesktopSplitLayout]);
+  }, [handleClosePublicStreamPane, onBack, shouldRenderPublicSplitLayout]);
 
   const closePublicStreamPaneButton = isMobileEmbeddedPublicChat ? null : (
     <button
@@ -5820,9 +5827,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       className={`${mainPanelClasses} ${workspaceThemeActive ? 'workspace-chat-theme-active' : ''} relative overflow-hidden`}
       style={workspaceThemeActive ? workspaceThemeStyle : undefined}
     >
-      {!shouldUseDesktopSplitLayout ? chatHeader : null}
-      {!shouldUseDesktopSplitLayout && enableInlinePublicStreamLayout ? publicErrorBanner : null}
-      {shouldUseDesktopSplitLayout ? (
+      {!shouldRenderPublicSplitLayout ? chatHeader : null}
+      {!shouldRenderPublicSplitLayout && enableInlineRemoteStreamLayout ? publicErrorBanner : null}
+      {shouldRenderPublicSplitLayout ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
           <section
             className="flex min-h-0 min-w-0 flex-1 border-b border-slate-800/70 bg-slate-950 md:basis-2/3 md:border-b-0 md:border-r"
@@ -5904,7 +5911,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const expandedDialogStream = canRenderInLiveStreamSurface(activeStream) ? activeStream : null;
   const shouldRenderExpandedStreamDialog =
-    expandedDialogStream !== null && (!isPublicLayout || !shouldUseDesktopSplitLayout);
+    expandedDialogStream !== null && (!isPublicLayout || !shouldRenderPublicSplitLayout);
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
     <DesktopMirroringDialog
       isOpen={true}
@@ -5925,7 +5932,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   ) : null;
   const shouldRenderTerminalDialog =
-    terminalDialogOpen && (!isPublicLayout || !shouldUseDesktopSplitLayout);
+    terminalDialogOpen && (!isPublicLayout || !shouldRenderPublicSplitLayout);
   const terminalStreamDialog = shouldRenderTerminalDialog ? (
     <TerminalMirroringDialog
       isOpen={true}

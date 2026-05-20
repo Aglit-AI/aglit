@@ -218,6 +218,45 @@ export const REMOTE_SURFACE_HOST_URL = resolveRemoteSurfaceHostUrl(
   APP_HOST_URL
 );
 
+const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const buildRemoteDeviceApiOrigin = (
+  deviceId: string | null | undefined
+): string | null => {
+  const normalizedDeviceId =
+    typeof deviceId === 'string' ? deviceId.trim().toLowerCase() : '';
+  if (!normalizedDeviceId || !DEVICE_API_LABEL_PATTERN.test(normalizedDeviceId)) {
+    return null;
+  }
+  const domain = APP_DOMAIN.trim().toLowerCase() || 'aglit.ai';
+  return `https://${normalizedDeviceId}-api.${domain}`;
+};
+
+export const buildRemoteDeviceApiUrl = (
+  deviceId: string | null | undefined
+): string | null => {
+  const origin = buildRemoteDeviceApiOrigin(deviceId);
+  return origin ? `${origin}/remote-access/api` : null;
+};
+
+export const resolveRemoteAccessApiUrlForDevice = (
+  deviceId: string | null | undefined
+): string => buildRemoteDeviceApiUrl(deviceId) ?? REMOTE_ACCESS_API_URL;
+
+export const resolveRemoteRuntimeBaseUrlForDevice = (
+  deviceId: string | null | undefined
+): string => {
+  const deviceOrigin = buildRemoteDeviceApiOrigin(deviceId);
+  if (deviceOrigin) {
+    return deviceOrigin;
+  }
+  try {
+    return new URL(REMOTE_ACCESS_API_URL).origin;
+  } catch {
+    return REMOTE_ACCESS_API_URL.replace(/\/remote-access\/api\/?$/i, '');
+  }
+};
+
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';

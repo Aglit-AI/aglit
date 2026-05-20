@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import {
   RuntimeApiEndpoint,
+  buildWorkspaceReferenceAssetPath,
+  buildWorkspaceReferenceIconPath,
   createRuntimeApiClient,
 } from '@aglit-ai/types';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
@@ -34,6 +36,43 @@ const toTrimmedString = (value: unknown): string | undefined => {
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
+const UNSAFE_URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/i;
+
+const isReferenceRelativeAssetPath = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (
+    trimmed.startsWith('/') ||
+    UNSAFE_URL_SCHEME_PATTERN.test(trimmed) ||
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:/i.test(trimmed)
+  ) {
+    return false;
+  }
+  return true;
+};
+
+const readManagedSourceString = (
+  source: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined => toTrimmedString(source?.[key]);
+
+const readWorkspaceIdFromManagedSourceUrl = (
+  source: Record<string, unknown> | null | undefined
+): string | undefined => {
+  const sourceUrl = readManagedSourceString(source, 'sourceUrl');
+  if (!sourceUrl) {
+    return undefined;
+  }
+  try {
+    return toTrimmedString(new URL(sourceUrl).searchParams.get('workspaceId'));
+  } catch {
+    return undefined;
+  }
+};
+
 const readTaskPreviewMediaUrl = (task: Record<string, unknown>): string | undefined => {
   const topLevelPreview = asRecord(task.preview);
   const sequence = asRecord(task.sequence);
@@ -50,12 +89,31 @@ const readTaskPreviewMediaUrl = (task: Record<string, unknown>): string | undefi
   );
 };
 
+const readTaskWorkspaceMediaUrl = (task: Record<string, unknown>): string | undefined => {
+  const managedSource = asRecord(task.managedSource);
+  const workspaceId =
+    readManagedSourceString(managedSource, 'workspaceId') ||
+    readWorkspaceIdFromManagedSourceUrl(managedSource);
+  const companyLogoUrl =
+    readManagedSourceString(managedSource, 'companyLogoUrl') ||
+    readManagedSourceString(task, 'companyLogoUrl');
+
+  if (companyLogoUrl) {
+    if (isReferenceRelativeAssetPath(companyLogoUrl)) {
+      return workspaceId ? buildWorkspaceReferenceAssetPath(workspaceId, companyLogoUrl) : undefined;
+    }
+    return companyLogoUrl;
+  }
+
+  return workspaceId ? buildWorkspaceReferenceIconPath(workspaceId) : undefined;
+};
+
 const resolveMobileTaskImageUrl = (
   task: Record<string, unknown>,
   remoteRuntimeBaseUrl: string,
   activeDeviceId: string | null,
 ): string | undefined => {
-  const previewUrl = readTaskPreviewMediaUrl(task);
+  const previewUrl = readTaskPreviewMediaUrl(task) ?? readTaskWorkspaceMediaUrl(task);
   const rawUrl = previewUrl ?? '';
   const trimmedUrl = rawUrl.trim();
   if (!trimmedUrl) {

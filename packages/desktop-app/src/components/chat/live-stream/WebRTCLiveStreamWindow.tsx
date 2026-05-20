@@ -166,6 +166,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     forceWindowChrome = false,
     transparentHeader = false,
     allowFrameFallback: allowFrameFallbackOverride,
+    suppressInternalLandscapeRotation = false,
+    suppressStatusOverlay = false,
     onOpenStream,
     workspaceId,
   } = props;
@@ -856,6 +858,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onLoadedMetadata={handleVideoLoadedMetadata}
         zoom={zoom}
         allowFrameFallback={allowFrameFallback}
+        suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
+        suppressStatusOverlay={suppressStatusOverlay}
         lastVisibleFramePath={currentFrame?.path ?? null}
         latestAnnotationReason={latestAnnotation?.toolReason}
         showTimeline={showTimeline}

@@ -21,7 +21,6 @@ const REMOTE_SESSION_INVALIDATION_REASONS = new Set([
   'missing_session',
   'invalid_session',
   'challenge_required',
-  'no_encryption_key',
   'encryption_required',
   'client_key_mismatch',
   'e2e_decrypt_failed',
@@ -50,10 +49,11 @@ export function useMobileChatWebViewBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    repairRemoteSessionAuth,
+    setWebViewReloadKey,
     runtime,
     isRemoteSurface = false,
     closeCurrentView,
-    openRemoteSurfaceFromBridge,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const closeActiveView =
@@ -70,6 +70,7 @@ export function useMobileChatWebViewBridge(props: any) {
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
     autoTwoFactorRequestedRef,
+    pendingSilentTwoFactorRequestRef,
     openedAnywhereAccessDialogRef,
     suppressAutoTwoFactorDialogRef,
     remoteSessionTokenRef,
@@ -152,32 +153,6 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (parsed.type === 'openRemoteSurface') {
-        if (typeof openRemoteSurfaceFromBridge === 'function') {
-          const opened = openRemoteSurfaceFromBridge({
-            surface: parsed.surface,
-            deviceId: parsed.deviceId,
-            workspaceId: parsed.workspaceId,
-            urlPath: parsed.urlPath,
-          });
-          if (opened) {
-            console.log('[remote-surface] bridge-open', {
-              surface: parsed.surface ?? null,
-              deviceId: parsed.deviceId ?? null,
-              workspaceId: parsed.workspaceId ?? null,
-              hasUrlPath: typeof parsed.urlPath === 'string' && parsed.urlPath.length > 0,
-            });
-            return;
-          }
-        }
-        console.warn('[remote-surface] bridge-open-unhandled', {
-          surface: parsed.surface ?? null,
-          deviceId: parsed.deviceId ?? null,
-          workspaceId: parsed.workspaceId ?? null,
-        });
-        return;
-      }
-
       if (parsed.type === 'webViewRuntimeError') {
         const locationParts = [
           typeof parsed.filename === 'string' && parsed.filename.trim().length > 0
@@ -254,6 +229,22 @@ export function useMobileChatWebViewBridge(props: any) {
           title: parsed.title,
           text: parsed.text,
         });
+        if (parsed.remoteComputerDebug || parsed.remoteDesktopWebRtcDebug || parsed.videoState) {
+          try {
+            console.log(
+              '[webViewDocumentState:remoteSurface]',
+              JSON.stringify({
+                remoteComputerDebug: parsed.remoteComputerDebug ?? null,
+                remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug ?? null,
+                videoState: parsed.videoState ?? null,
+                visibilityState: parsed.visibilityState ?? null,
+                isSecureContext: parsed.isSecureContext ?? null,
+              })
+            );
+          } catch {
+            // Best-effort diagnostics only.
+          }
+        }
         return;
       }
 
@@ -609,7 +600,27 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        console.warn('[2FA] Remote session material rejected; clearing device auth', { reason });
+        const canRepairSilently =
+          reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed';
+        const shouldKeepSilentRefreshMounted =
+          pendingSilentTwoFactorRequestRef.current &&
+          (reason === 'invalid_session' ||
+            reason === 'missing_session' ||
+            reason === 'encryption_required' ||
+            reason === 'no_signing_key');
+        if (shouldKeepSilentRefreshMounted) {
+          console.warn('[2FA] Ignoring transient auth event during silent refresh', {
+            reason,
+            isRemoteSurface,
+          });
+          return;
+        }
+        console.warn(
+          canRepairSilently
+            ? '[2FA] Remote session material rejected; attempting silent repair'
+            : '[2FA] Remote session material rejected; clearing device auth',
+          { reason }
+        );
         if (reconnectTimeoutRef.current) {
           clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = null;
@@ -617,6 +628,62 @@ export function useMobileChatWebViewBridge(props: any) {
         authRepairInProgressRef.current = true;
         reconnectAttemptRef.current = 0;
         forceNewChallengeRef.current = true;
+
+        if (canRepairSilently) {
+          const repaired =
+            typeof repairRemoteSessionAuth === 'function'
+              ? await Promise.race([
+                  repairRemoteSessionAuth(reason),
+                  new Promise<boolean>(resolve => {
+                    setTimeout(() => resolve(false), 3500);
+                  }),
+                ])
+              : false;
+          console.log('[2FA] Remote session silent repair result', {
+            reason,
+            repaired,
+            isRemoteSurface,
+          });
+          if (repaired) {
+            setTwoFactorChallenge(null);
+            setTwoFactorCode('');
+            setTwoFactorError(null);
+            autoTwoFactorRequestedRef.current = false;
+            openedAnywhereAccessDialogRef.current = false;
+            setShowAnywhereAccessDialog(false);
+            setRemoteSessionCookieResetKey((value: number) => value + 1);
+            if (typeof setWebViewReloadKey === 'function') {
+              setWebViewReloadKey((value: number) => value + 1);
+            } else if (activeWebViewRef.current?.reload) {
+              activeWebViewRef.current.reload();
+            }
+            authRepairInProgressRef.current = false;
+            return;
+          }
+
+          console.warn('[2FA] Remote session repair deferred to silent auth refresh', {
+            reason,
+            isRemoteSurface,
+          });
+          pendingSilentTwoFactorRequestRef.current = true;
+          setTwoFactorChallenge(null);
+          setTwoFactorCode('');
+          setTwoFactorError(null);
+          autoTwoFactorRequestedRef.current = false;
+          openedAnywhereAccessDialogRef.current = false;
+          setShowAnywhereAccessDialog(false);
+          setRemoteSessionCookieResetKey((value: number) => value + 1);
+          reconnectTimeoutRef.current = setTimeout(() => {
+            if (typeof setWebViewReloadKey === 'function') {
+              setWebViewReloadKey((value: number) => value + 1);
+            } else if (activeWebViewRef.current?.reload) {
+              activeWebViewRef.current.reload();
+            }
+          }, 1200);
+          authRepairInProgressRef.current = false;
+          return;
+        }
+
         signingKeysRef.current = null;
         encryptionKeysRef.current = null;
         derivedAesKeyRef.current = null;
@@ -756,10 +823,11 @@ export function useMobileChatWebViewBridge(props: any) {
       normalizeAgentIdForMatch,
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
-      openRemoteSurfaceFromBridge,
+      pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,
       resetRemoteAccessCredentials,
+      repairRemoteSessionAuth,
       remoteSessionIdRef,
       REMOTE_SESSION_ID_STORAGE_KEY,
       remoteSessionTokenRef,
@@ -777,6 +845,7 @@ export function useMobileChatWebViewBridge(props: any) {
       setTwoFactorChallenge,
       setTwoFactorCode,
       setTwoFactorError,
+      setWebViewReloadKey,
       sharedKeychainModule,
       showAnywhereAccessDialog,
       signRawWithKey,

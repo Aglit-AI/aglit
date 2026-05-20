@@ -994,7 +994,7 @@ export class ChatHistoryService {
     if (filters.userEmailFilter) {
       const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
       userEmailMatches =
-        remoteAuthUserEmail.length > 0 && remoteAuthUserEmail.includes(filters.userEmailFilter);
+        remoteAuthUserEmail.length > 0 && remoteAuthUserEmail === filters.userEmailFilter;
     }
 
     if (hasApiKeyFilter && hasUserEmailFilter) {
@@ -3892,9 +3892,51 @@ ${toolsList}
   }
 
   /**
-   * Load agent name from agents.md file
+   * Load agent name from persisted session metadata.
    */
   private async loadAgentName(sessionPath: string, agentId: string): Promise<string> {
+    const sessionConfig = readSessionConfig(sessionPath);
+    const configAgentName = resolveCanonicalAgentName(
+      agentId,
+      typeof sessionConfig?.agentName === 'string' ? sessionConfig.agentName : null
+    );
+    if (configAgentName) {
+      return configAgentName;
+    }
+
+    const snapshotPathCandidates = [
+      typeof sessionConfig?.agentFilePath === 'string' &&
+      sessionConfig.agentFilePath.trim().length > 0
+        ? sessionConfig.agentFilePath.trim()
+        : null,
+      path.join(sessionPath, 'agent.json'),
+    ].filter((candidate): candidate is string => Boolean(candidate));
+
+    for (const snapshotPath of snapshotPathCandidates) {
+      try {
+        if (!fs.existsSync(snapshotPath)) {
+          continue;
+        }
+        const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf-8')) as Record<
+          string,
+          unknown
+        >;
+        const snapshotName = resolveCanonicalAgentName(
+          agentId,
+          typeof snapshot.name === 'string'
+            ? snapshot.name
+            : typeof snapshot.displayName === 'string'
+              ? snapshot.displayName
+              : null
+        );
+        if (snapshotName) {
+          return snapshotName;
+        }
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to read agent snapshot:`, error);
+      }
+    }
+
     const agentsMdPath = path.join(sessionPath, 'agents.md');
 
     if (fs.existsSync(agentsMdPath)) {
@@ -4623,6 +4665,7 @@ export interface SessionConfigProfiles {
 export interface SessionConfigPayload {
   providerSettings?: ProviderModelSettings;
   agentVersion?: number | string | null;
+  agentName?: string | null;
   agentFilePath?: string | null;
   createdAt?: string;
   updatedAt?: string;

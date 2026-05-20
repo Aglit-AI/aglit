@@ -101,23 +101,11 @@ const getInjectedBaseUrl = (): string | null => {
     const trimmed = injected.trim();
     if (trimmed.length > 0) {
       const isRemoteRuntimeSurface = hasRemoteRuntimeContext();
-      const currentOrigin = window.location?.origin?.trim() || '';
       if (!isRemoteRuntimeSurface && /^https?:\/\//i.test(trimmed)) {
         try {
           const url = new URL(trimmed);
           if (url.pathname.startsWith('/remote-access/')) {
             return url.origin;
-          }
-        } catch {
-          // Preserve the original injected base if URL parsing fails.
-        }
-      }
-      if (isRemoteRuntimeSurface && /^https?:\/\//i.test(trimmed) && currentOrigin) {
-        try {
-          const url = new URL(trimmed);
-          const normalizedPath = url.pathname.replace(/\/+$/, '');
-          if (normalizedPath.startsWith('/remote-access/')) {
-            return currentOrigin;
           }
         } catch {
           // Preserve the original injected base if URL parsing fails.

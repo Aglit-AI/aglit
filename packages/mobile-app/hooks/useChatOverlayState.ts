@@ -9,8 +9,9 @@ import {
   ANDROID_GA_MEASUREMENT_ID,
   IOS_GA_MEASUREMENT_ID,
   WEB_GA_MEASUREMENT_ID,
+  resolveRemoteAccessApiUrlForDevice,
 } from '../config/mobileRuntimeConfig';
-import { buildMobileRemoteChatUrl } from '../lib/mobileRemoteRoutes';
+import { buildMobileRemoteChatUrl, buildMobileRemoteSurfaceUrl } from '../lib/mobileRemoteRoutes';
 import { buildMobileWebViewBridgeScript } from './useMobileWebViewBridgeScript';
 import { getCachedChatHtmlBySession } from './useMobileChatHtmlPrefetch';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
@@ -201,6 +202,39 @@ export function useChatOverlayState({
 } {
   const renderedChatTarget = mountedChatTarget ?? activeChat ?? warmingChatTarget;
 
+  useEffect(() => {
+    const activeDeviceId =
+      typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
+        ? activeRemoteDeviceId.trim()
+        : null;
+    if (!activeDeviceId) {
+      return;
+    }
+    const targetDeviceIds = [mountedChatTarget, activeChat, warmingChatTarget]
+      .map(target =>
+        typeof target?.deviceId === 'string' && target.deviceId.trim().length > 0
+          ? target.deviceId.trim()
+          : null
+      )
+      .filter((deviceId): deviceId is string => Boolean(deviceId));
+    if (!targetDeviceIds.some(deviceId => deviceId !== activeDeviceId)) {
+      return;
+    }
+    setMountedChatTarget(null);
+    setActiveChat(null);
+    setWarmingChatTarget(null);
+    setChatReady(false);
+  }, [
+    activeChat,
+    activeRemoteDeviceId,
+    mountedChatTarget,
+    setActiveChat,
+    setChatReady,
+    setMountedChatTarget,
+    setWarmingChatTarget,
+    warmingChatTarget,
+  ]);
+
   const activeChatTargetKey = useMemo(
     () => buildChatTargetCacheKey(activeChat, activeRemoteDeviceId),
     [activeChat, activeRemoteDeviceId]
@@ -214,9 +248,11 @@ export function useChatOverlayState({
     renderedChatTarget.sessionId.trim().length > 0
       ? renderedChatTarget.sessionId.trim()
       : null;
-  const normalizedActiveRemoteDeviceId = resolveTargetDeviceId(
-    renderedChatTarget,
-    activeRemoteDeviceId
+  const renderedTargetDeviceId = resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId);
+  const remoteApiBaseUrl = useMemo(
+    () =>
+      resolveRemoteAccessApiUrlForDevice(renderedTargetDeviceId || null).replace(/\/+$/, ''),
+    [renderedTargetDeviceId]
   );
   const cachedPrefetchedHtmlEntry = useMemo(
     () => getCachedChatHtmlBySession(renderedChatSessionId),
@@ -231,25 +267,38 @@ export function useChatOverlayState({
   const directChatUri = useMemo(
     () =>
       renderedChatTarget
-        ? buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
-            sessionId: renderedChatTarget.sessionId,
-            workspaceId: renderedChatTarget.workspaceId,
-            title: renderedChatTarget.title,
-            context: renderedChatTarget.context,
-            examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
-            mode: renderedChatTarget.mode ?? undefined,
-            deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
-          })
+        ? renderedChatTarget.surface === 'computer' || renderedChatTarget.surface === 'terminal'
+          ? buildMobileRemoteSurfaceUrl({
+              deviceId: renderedTargetDeviceId,
+              workspaceId: renderedChatTarget.workspaceId,
+              surface: renderedChatTarget.surface,
+              urlPath: renderedChatTarget.urlPath,
+              sessionId: renderedChatTarget.sessionId,
+              agentId: renderedChatTarget.agentId,
+              cacheBust: `${renderedChatTargetKey ?? 'surface'}:${Date.now()}`,
+            })
+          : buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
+              sessionId: renderedChatTarget.sessionId,
+              workspaceId: renderedChatTarget.workspaceId,
+              title: renderedChatTarget.title,
+              context: renderedChatTarget.context,
+              examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
+              mode: renderedChatTarget.mode ?? undefined,
+              deviceId: renderedTargetDeviceId,
+            })
         : null,
     [
-      activeRemoteDeviceId,
+      renderedTargetDeviceId,
       renderedChatTarget?.agentId,
       renderedChatTarget?.title,
       renderedChatTarget?.context,
       renderedChatTarget?.examplePhraseFilter,
       renderedChatTarget?.mode,
       renderedChatTarget?.sessionId,
+      renderedChatTarget?.surface,
+      renderedChatTarget?.urlPath,
       renderedChatTarget?.workspaceId,
+      renderedChatTargetKey,
     ]
   );
   const shouldPreferPrefetchedHtml =
@@ -368,6 +417,10 @@ export function useChatOverlayState({
   ]);
 
   const renderedChatTargetDeviceId = resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId);
+  const renderedSurfaceMode =
+    renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal'
+      ? 'remote-surface'
+      : 'chat';
   const targetRemoteSession = renderedChatTargetDeviceId
     ? remoteSessionByDevice[renderedChatTargetDeviceId] ??
       remoteSessionByDeviceRef.current[renderedChatTargetDeviceId]
@@ -387,13 +440,25 @@ export function useChatOverlayState({
     targetRemoteSession.serverPublicKey.trim().length > 0
       ? targetRemoteSession.serverPublicKey.trim()
       : null;
-  const remoteSessionIdToRestore = targetRemoteSessionId ?? remoteSessionIdRef.current;
-  const remoteSessionTokenToRestore = targetRemoteSessionToken ?? remoteSessionTokenRef.current;
+  const normalizedFallbackRemoteDeviceId =
+    typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
+      ? activeRemoteDeviceId.trim()
+      : null;
+  const canUseCurrentRemoteSessionFallback =
+    !renderedChatTargetDeviceId || renderedChatTargetDeviceId === normalizedFallbackRemoteDeviceId;
+  const remoteSessionIdToRestore =
+    targetRemoteSessionId ??
+    (canUseCurrentRemoteSessionFallback ? remoteSessionIdRef.current : null);
+  const remoteSessionTokenToRestore =
+    targetRemoteSessionToken ??
+    (canUseCurrentRemoteSessionFallback ? remoteSessionTokenRef.current : null);
   const publicSessionIdToRestore = publicSessionIdRef.current;
   const csrfTokenToRestore = csrfTokenRef.current;
-  const signingKeysToRestore = signingKeysRef.current;
+  const signingKeysToRestore = canUseCurrentRemoteSessionFallback ? signingKeysRef.current : null;
   const encryptionKeysToRestore =
-    encryptionKeysRef.current && targetServerPublicKey
+    !canUseCurrentRemoteSessionFallback
+      ? null
+      : encryptionKeysRef.current && targetServerPublicKey
       ? {
           ...encryptionKeysRef.current,
           serverPublicKeyBase64: targetServerPublicKey,
@@ -401,6 +466,7 @@ export function useChatOverlayState({
       : encryptionKeysRef.current;
   const clientInstanceIdToRestore = clientInstanceIdRef.current;
   const derivedAesKeyBase64ToRestore =
+    canUseCurrentRemoteSessionFallback &&
     derivedAesKeyRef.current &&
     (!targetServerPublicKey ||
       encryptionKeysRef.current?.serverPublicKeyBase64 === targetServerPublicKey)
@@ -414,11 +480,12 @@ export function useChatOverlayState({
       publicSessionIdToRestore,
       csrfTokenToRestore,
       renderedChatTarget,
-      surfaceMode: 'chat',
+      surfaceMode: renderedSurfaceMode,
       parseCompositeAgentId,
       remoteSessionIdToRestore,
       remoteSessionTokenToRestore,
       remoteSessionCookieResetKey,
+      remoteApiBaseUrl,
       clientInstanceIdToRestore,
       signingKeysToRestore,
       encryptionKeysToRestore,
@@ -435,6 +502,8 @@ export function useChatOverlayState({
     derivedAesKeyBase64ToRestore,
     encryptionKeysToRestore,
     publicSessionIdToRestore,
+    remoteApiBaseUrl,
+    renderedTargetDeviceId,
     remoteSessionCookieResetKey,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
@@ -445,6 +514,7 @@ export function useChatOverlayState({
     renderedChatTarget?.initialSessionSnapshot,
     renderedChatTarget?.mode,
     renderedChatTarget?.sessionId,
+    renderedSurfaceMode,
     signingKeysToRestore,
     spoofEmail,
     spoofTokenRef,

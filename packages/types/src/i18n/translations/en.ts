@@ -3045,7 +3045,7 @@ export const en = {
         noWindowAvailable: 'No window available for that application.',
         appStreamDidNotStart: 'App stream did not start. Try again.',
         unableStartAppStream: 'Unable to start that app stream.',
-        startingDesktopStream: 'Starting computer stream...',
+        startingDesktopStream: 'Connecting to interactive desktop...',
         desktopAccessUnavailable: 'Computer access is not available for this session.',
         noActiveSessionOpenComputer: 'No active session to open the computer.',
         desktopStreamDidNotStart:
@@ -3053,11 +3053,11 @@ export const en = {
         unableStartDesktopStream: 'Unable to start the computer stream.',
         unableStartDesktopStreamAskAgent:
           'Unable to start the computer stream. Ask the agent to open it.',
-        waitingForDesktopStream: 'Waiting for computer stream...',
+        waitingForDesktopStream: 'Connecting to interactive desktop...',
         computer: 'Computer',
-        startingDesktopStreamEllipsis: 'Starting computer stream...',
-        hostCaptureHint: 'This can take a moment while the host captures the screen.',
-        startingButton: 'Starting...',
+        startingDesktopStreamEllipsis: 'Connecting to interactive desktop...',
+        hostCaptureHint: '',
+        startingButton: 'Connecting...',
         retryStart: 'Retry Start',
       },
       terminalMirroring: {

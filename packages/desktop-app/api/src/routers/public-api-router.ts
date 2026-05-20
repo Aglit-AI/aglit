@@ -228,6 +228,11 @@ export function createPublicApiRouter(
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: false, // Don't include full messages in list view
         includeToolExecutions: false, // Don't include tool executions in list view
+        remoteAuthUserEmail:
+          typeof req.query.remoteAuthUserEmail === 'string' &&
+          req.query.remoteAuthUserEmail.trim().length > 0
+            ? req.query.remoteAuthUserEmail.trim()
+            : undefined,
       };
 
       const result = await sessionsService.getRecentConversations(query);

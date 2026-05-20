@@ -3793,7 +3793,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             <section className="mt-4 min-h-0 flex-1 overflow-hidden rounded-[28px] border border-white/10 bg-slate-950/35 p-3 shadow-[0_22px_60px_-40px_rgba(2,6,23,0.92)] backdrop-blur-xl">
               <RecentConversationsPanel
                 agentId={agentId}
-                compact={true}
                 title="Recent chats"
                 onConversationClick={handleRecentConversationClick}
               />

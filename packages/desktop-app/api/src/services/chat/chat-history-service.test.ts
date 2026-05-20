@@ -132,6 +132,47 @@ describe('ChatHistoryService', () => {
     expect(conversation?.agentName).toBe('Handy');
   });
 
+  it('loads recent conversation agent names from session config and agent snapshot', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-agent-snapshot';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'agent.json'),
+      JSON.stringify({ id: agentId, name: 'Workspace Concierge' }, null, 2),
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          agentFilePath: path.join(sessionPath, 'agent.json'),
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Hello',
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(result.conversations).toHaveLength(1);
+    expect(result.conversations[0]?.agentName).toBe('Workspace Concierge');
+  });
+
   it('includes resume_user_message in LLM context by default', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
@@ -252,6 +293,58 @@ describe('ChatHistoryService', () => {
     const result = await service.getRecentConversations({ agentId, limit: 10 });
 
     expect(result.conversations.map(conversation => conversation.id)).toContain(sessionId);
+  });
+
+  it('filters recent conversations by exact remote auth user email', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+
+    const createRemoteSession = (sessionId: string, userEmail?: string) => {
+      const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify(
+          {
+            providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+            ...(userEmail
+              ? { remoteAuth: { authMode: 'email', userEmail }, updatedAt: '2026-04-01T12:00:00Z' }
+              : { updatedAt: '2026-04-01T12:00:00Z' }),
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: `Hello from ${sessionId}`,
+        timestamp: '2026-04-01T12:00:01.000Z',
+      });
+    };
+
+    createRemoteSession('session-alice', 'alice@example.com');
+    createRemoteSession('session-bob', 'bob@example.com');
+    createRemoteSession('session-local');
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({
+      agentId,
+      limit: 10,
+      remoteAuthUserEmail: 'alice@example.com',
+    });
+    const partialResult = await service.getRecentConversations({
+      agentId,
+      limit: 10,
+      remoteAuthUserEmail: 'example.com',
+    });
+
+    expect(result.conversations.map(conversation => conversation.id)).toEqual(['session-alice']);
+    expect(partialResult.conversations).toHaveLength(0);
   });
 
   it('merges session history across the requested agent and root-agent for the same sessionId', async () => {
