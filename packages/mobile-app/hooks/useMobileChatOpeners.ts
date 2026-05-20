@@ -114,6 +114,53 @@ const buildRecentConversationSnapshot = ({
   };
 };
 
+const buildPendingLaunchConversationSnapshot = ({
+  sessionId,
+  agentId,
+  agentName,
+  message,
+  title,
+}: {
+  sessionId: string;
+  agentId: string;
+  agentName: string;
+  message: string;
+  title: string;
+}): SessionConversation => {
+  const timestamp = new Date();
+  return {
+    id: sessionId,
+    agentId,
+    agentName,
+    sessionPath: '',
+    startTime: timestamp,
+    lastActivity: timestamp,
+    title,
+    messages: [
+      {
+        role: 'user',
+        content: message,
+        timestamp,
+        status: 'queued',
+        metadata: {
+          source: 'mobile_new_chat_handoff',
+        },
+      },
+    ],
+    toolExecutions: [],
+    pausedAction: null,
+    sessionContext: {
+      __aglitPlaceholderSnapshot: true,
+      loadedMessageCount: 1,
+      totalMessages: 1,
+      loadedToolExecutionCount: 0,
+      totalToolCalls: 0,
+      hasOlderMessages: false,
+      hasOlderToolExecutions: false,
+    },
+  };
+};
+
 export function useMobileChatOpeners(props: any) {
   const {
     remoteSessionByDeviceRef,
@@ -493,14 +540,22 @@ export function useMobileChatOpeners(props: any) {
           userInitiated: true,
         });
         const sessionId = initialized.sessionId;
+        const resolvedWorkspaceId = initialized.workspaceId ?? workspaceId ?? undefined;
 
         setChatLandingDraft('');
         queueActiveChat({
           agentId: resolvedAgent.agentId,
           sessionId,
           title: trimmedMessage,
-          workspaceId: workspaceId ?? undefined,
+          workspaceId: resolvedWorkspaceId,
           mode: 'chat',
+          initialSessionSnapshot: buildPendingLaunchConversationSnapshot({
+            sessionId,
+            agentId: resolvedAgent.agentId,
+            agentName: selectedChatLandingAgentName,
+            message: trimmedMessage,
+            title: trimmedMessage,
+          }),
           pendingLaunchMessage: trimmedMessage,
           openLoadingImmediately: true,
         });

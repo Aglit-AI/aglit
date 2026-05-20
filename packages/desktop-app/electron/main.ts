@@ -2481,6 +2481,7 @@ const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 const shouldStartHiddenForManagedRuntime = (): boolean => {
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) ||
+    hasProcessFlag('--aglit-managed-start-hidden') ||
     readBooleanSystemSetting('runInVirtualMachine') === true;
   if (!managedRuntime) {
     return false;
@@ -2491,6 +2492,15 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
     readBooleanSystemSetting('managedStartHidden') === true
   );
 };
+
+const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
+  shouldStartHiddenForManagedRuntime() &&
+  parseBoolEnv(process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN, process.platform !== 'linux');
+
+const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
+  process.platform === 'linux' &&
+  shouldStartHiddenForManagedRuntime() &&
+  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
 
 if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
@@ -2503,11 +2513,11 @@ if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
 if (
   app?.commandLine &&
   (parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
-    shouldStartHiddenForManagedRuntime())
+    shouldKeepManagedRendererHotWhenHidden())
 ) {
   // Keep Chromium from backgrounding/occluding the renderer when the explicit
-  // escape hatch is enabled. Managed hidden startup also needs this so the
-  // renderer can keep hosting remote streams while the desktop window is hidden.
+  // escape hatch is enabled. Managed Linux defaults to throttled hidden UI so
+  // idle lab VMs do not spin on X11; opt in when renderer-hot behavior is needed.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   if (process.platform === 'win32') {
@@ -8302,7 +8312,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const disableBackgroundThrottling = parseBoolEnv(
     process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING,
     false
-  ) || shouldStartHiddenForManagedRuntime();
+  ) || shouldKeepManagedRendererHotWhenHidden();
   const startHidden = isAppShellHiddenForStartup();
   if (
     process.platform === 'darwin' &&
@@ -9297,8 +9307,10 @@ if (shouldStartElectronApp) {
         console.warn('⚠️ [DemoMode] Failed to apply startup Demo Mode state:', demoModeState.error);
       }
 
-      // Create window AFTER Express server is ready
-      if (!isMCPOnly) {
+      // Create window AFTER Express server is ready. Managed Linux lab VMs run
+      // remote-access services without a hidden local app shell to avoid idle X11 churn.
+      const skipManagedLocalWindow = shouldSkipManagedLocalWindowAtStartup();
+      if (!isMCPOnly && !skipManagedLocalWindow) {
         {
           const start = Date.now();
           logStartupMilestone('createWindow_start', { mode: 'local' });
@@ -9352,6 +9364,9 @@ if (shouldStartElectronApp) {
           '[Startup][Permissions] Scheduling startup macOS permission checks (lazy no-op guard).'
         );
         void requestStartupMacOSPermissions();
+      } else if (skipManagedLocalWindow) {
+        logStartupMilestone('createWindow_skipped', { reason: 'managed-linux-headless' });
+        console.log('[ManagedRuntime] Skipping local app window for managed Linux runtime.');
       } else {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
@@ -9985,7 +10000,11 @@ if (shouldStartElectronApp) {
       }
       mainWindow.show();
       mainWindow.focus();
-    } else if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
+    } else if (
+      !isMCPOnly &&
+      !shouldSkipManagedLocalWindowAtStartup() &&
+      BrowserWindow.getAllWindows().length === 0
+    ) {
       void createWindow({ mode: 'local' }).catch(error => {
         console.error('❌ Failed to restore window on activate:', error);
       });

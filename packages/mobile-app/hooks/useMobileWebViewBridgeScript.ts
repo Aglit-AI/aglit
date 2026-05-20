@@ -69,6 +69,41 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   return `
 (function () {
   var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
+  var aglitMobileBridgeBootStartedAt =
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  var postToNative = function (payload) {
+    try {
+      if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+        return false;
+      }
+      window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+      return true;
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-post-error', error);
+      return false;
+    }
+  };
+  var openRemoteSurfaceFromWeb = function (payload) {
+    if (!payload || typeof payload !== 'object') {
+      return false;
+    }
+    return postToNative({
+      type: 'openRemoteSurface',
+      surface: payload.surface || null,
+      deviceId: payload.deviceId || null,
+      workspaceId: payload.workspaceId || null,
+      urlPath: payload.urlPath || null
+    });
+  };
+  window.__AGLIT_OPEN_REMOTE_SURFACE__ = openRemoteSurfaceFromWeb;
+  if (!window.__aglitOpenRemoteSurfaceListenerInstalled) {
+    window.__aglitOpenRemoteSurfaceListenerInstalled = true;
+    window.addEventListener('aglitOpenRemoteSurface', function (event) {
+      openRemoteSurfaceFromWeb(event && event.detail ? event.detail : null);
+    });
+  }
   var apply = function () {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
@@ -299,8 +334,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
     // Inject remote session ID separately (for signing header generation)
     try {
-      var remoteSessionId =
-        ${JSON.stringify(remoteSessionIdToRestore)} || ${JSON.stringify(embeddedSnapshotSessionId)};
+      var remoteSessionId = ${JSON.stringify(remoteSessionIdToRestore)};
       if (remoteSessionId) {
         var existingRemoteSessionId = null;
         try {
@@ -546,12 +580,16 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
     try {
       if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
-        window.ReactNativeWebView.postMessage(
-          JSON.stringify({
-            type: 'mobileBridgeApplied',
-            surfaceMode: ${JSON.stringify(surfaceMode)},
-            hasRemoteSessionId: Boolean(window.__AGLIT_RESTORED_REMOTE_SESSION_ID__),
-            hasRemoteSessionToken: Boolean(window.__AGLIT_REMOTE_SESSION_TOKEN__),
+          window.ReactNativeWebView.postMessage(
+            JSON.stringify({
+              type: 'mobileBridgeApplied',
+              surfaceMode: ${JSON.stringify(surfaceMode)},
+              bridgeElapsedMs:
+                (typeof performance !== 'undefined' && typeof performance.now === 'function'
+                  ? performance.now()
+                  : Date.now()) - aglitMobileBridgeBootStartedAt,
+              hasRemoteSessionId: Boolean(window.__AGLIT_RESTORED_REMOTE_SESSION_ID__),
+              hasRemoteSessionToken: Boolean(window.__AGLIT_REMOTE_SESSION_TOKEN__),
             hasSigningBridge: typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function',
             hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__),
             workspaceId:
@@ -592,6 +630,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           window.ReactNativeWebView.postMessage(
             JSON.stringify({
               type: 'webViewDocumentState',
+              bridgeElapsedMs:
+                (typeof performance !== 'undefined' && typeof performance.now === 'function'
+                  ? performance.now()
+                  : Date.now()) - aglitMobileBridgeBootStartedAt,
               title: typeof document.title === 'string' ? document.title : '',
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
@@ -664,17 +706,21 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           // Pin the embedded page to the WebView viewport so rotation cannot leave
           // transparent gaps or stale portrait-sized containers behind.
           style.textContent =
-            ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;background:#0b1224!important;}' +
+            ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;' +
+            (${JSON.stringify(isRemoteControlSurface)}
+              ? 'background:#020617!important;'
+              : '') +
+            '}' +
             'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? 'background:#020617!important;'
-              : 'overflow-x:hidden!important;background:#0b1224!important;') +
+              : 'overflow-x:hidden!important;') +
             '}' +
             'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;}' +
             '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? 'background:#020617!important;'
-              : 'background:#0b1224!important;overflow-x:hidden!important;') +
+              : 'overflow-x:hidden!important;') +
             '}' +
             '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}' +

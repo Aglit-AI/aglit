@@ -129,17 +129,17 @@ export function MobileAppShell(props: {
             styles.content,
             !hasSession ? styles.unauthenticatedContent : null,
           ]}
-          refreshControl={
-            hasSession ? (
-              <RefreshControl
-                refreshing={refreshing}
-                enabled={!isRestoringSession}
-                onRefresh={onRefresh}
-                tintColor="#38bdf8"
-                colors={['#38bdf8', '#2563eb']}
-                progressBackgroundColor="#020617"
-              />
-            ) : undefined
+	          refreshControl={
+	            hasSession ? (
+	              <RefreshControl
+	                refreshing={refreshing}
+	                enabled={!isRestoringSession}
+	                onRefresh={onRefresh}
+	                tintColor={themeGradientColors?.[0] ?? '#38bdf8'}
+	                colors={themeGradientColors ? [...themeGradientColors] : ['#38bdf8', '#2563eb']}
+	                progressBackgroundColor="#020617"
+	              />
+	            ) : undefined
           }
         >
           {!hasSession ? unauthenticatedContent : null}

@@ -17,7 +17,6 @@ export function MobileChatOverlay(props: any) {
     webViewBridgeScript,
     renderedChatTargetKey,
     shouldInterceptWebBackNavigation,
-    onOpenRemoteSurfaceLink,
     onCloseChatModal,
     onHandleWebViewMessage,
     onHandleTransientWebViewError,
@@ -41,14 +40,35 @@ export function MobileChatOverlay(props: any) {
   void appLifecycleState;
   const shouldShowNativeChatLoading = isVisible && !chatReady;
   const overlayContentHeight = chatViewportHeight;
-  const markChatLoadComplete = (loadedUrl: string | null) => {
+  const markChatLoadComplete = (loadedUrl: string | null, options?: { allowUriLoad?: boolean }) => {
     const isHtmlSourceLoad = Boolean(chatSource?.html);
     const hasDocumentUrl = Boolean(loadedUrl && !loadedUrl.startsWith('about:blank'));
-    if (!renderedChatTargetKey || (!isHtmlSourceLoad && !hasDocumentUrl)) {
+    if (
+      !renderedChatTargetKey ||
+      (!isHtmlSourceLoad && (!options?.allowUriLoad || !hasDocumentUrl))
+    ) {
       return;
     }
     onSetLoadedChatTargetKey(renderedChatTargetKey);
     onSetChatReady(true);
+  };
+  const handleWebViewMessage = (event: any) => {
+    try {
+      const rawData = event?.nativeEvent?.data;
+      const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : null;
+      if (parsed?.type === 'webViewDocumentState') {
+        const bodyText = typeof parsed.text === 'string' ? parsed.text.trim() : '';
+        const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+        if (bodyText.length > 0 || title.length > 0 || parsed.hasMainDebug === true) {
+          markChatLoadComplete(event?.nativeEvent?.url ?? 'document-state', {
+            allowUriLoad: true,
+          });
+        }
+      }
+    } catch {
+      // Non-JSON bridge messages are handled by the shared WebView bridge below.
+    }
+    onHandleWebViewMessage(event);
   };
   const overlay = (
     <View
@@ -128,12 +148,6 @@ export function MobileChatOverlay(props: any) {
                   onCloseChatModal();
                   return false;
                 }
-                if (typeof onOpenRemoteSurfaceLink === 'function') {
-                  const intercepted = onOpenRemoteSurfaceLink(url);
-                  if (intercepted) {
-                    return false;
-                  }
-                }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
                   return false;
                 }
@@ -148,7 +162,7 @@ export function MobileChatOverlay(props: any) {
                 }
                 return true;
               }}
-              onMessage={onHandleWebViewMessage}
+              onMessage={handleWebViewMessage}
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView error:', nativeEvent);
@@ -175,7 +189,9 @@ export function MobileChatOverlay(props: any) {
                   typeof nativeEvent.url === 'string' && nativeEvent.url.length > 0
                     ? nativeEvent.url
                     : null;
-                markChatLoadComplete(loadedUrl);
+                markChatLoadComplete(loadedUrl, {
+                  allowUriLoad: false,
+                });
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -189,7 +205,9 @@ export function MobileChatOverlay(props: any) {
                     ? nativeEvent.url
                     : null;
                 if (didFinishLoading) {
-                  markChatLoadComplete(loadedUrl);
+                  markChatLoadComplete(loadedUrl, {
+                    allowUriLoad: false,
+                  });
                 }
               }}
             />

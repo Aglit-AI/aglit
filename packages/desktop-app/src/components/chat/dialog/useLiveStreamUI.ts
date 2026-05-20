@@ -75,6 +75,7 @@ interface UseLiveStreamUIOptions {
   getStreamFromStore: (sessionId: string, streamId: string) => LiveStream | null;
   isPublicLayout: boolean;
   enablePublicDesktopAutostart?: boolean;
+  selectPublicDesktopAutostart?: boolean;
   lockVisibleStreamSelection?: boolean;
   windowed?: boolean;
   allowSessionActions: boolean;
@@ -120,6 +121,7 @@ export function useLiveStreamUI({
   getStreamFromStore,
   isPublicLayout,
   enablePublicDesktopAutostart = true,
+  selectPublicDesktopAutostart = true,
   lockVisibleStreamSelection = false,
   windowed = false,
   allowSessionActions,
@@ -1754,18 +1756,41 @@ export function useLiveStreamUI({
       return;
     }
     publicDesktopAutostartSessionRef.current = targetSessionId;
-    void handleOpenComputer({ auto: true }).catch(error => {
-      console.warn('[useLiveStreamUI] Failed to auto-open desktop stream:', error);
-      publicDesktopAutostartSessionRef.current = null;
-    });
+    if (selectPublicDesktopAutostart) {
+      void handleOpenComputer({ auto: true }).catch(error => {
+        console.warn('[useLiveStreamUI] Failed to auto-open desktop stream:', error);
+        publicDesktopAutostartSessionRef.current = null;
+      });
+      return;
+    }
+
+    void startDesktopStream({
+      targetSessionId,
+      reason: 'UI: Autostart computer stream',
+      announceErrors: false,
+    })
+      .then(({ started }) => {
+        if (started) {
+          publicDesktopStartedSessionRef.current = targetSessionId;
+          forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+        }
+      })
+      .catch(error => {
+        console.warn('[useLiveStreamUI] Failed to autostart desktop stream:', error);
+        publicDesktopAutostartSessionRef.current = null;
+      });
   }, [
     activeStream,
+    agentId,
     desktopStream,
     handleOpenComputer,
     enablePublicDesktopAutostart,
+    forceHydrateLiveStreams,
     isPublicLayout,
     pendingPublicPaneStream,
     resolveStreamSessionId,
+    selectPublicDesktopAutostart,
+    startDesktopStream,
     startingPublicDesktopStream,
   ]);
 

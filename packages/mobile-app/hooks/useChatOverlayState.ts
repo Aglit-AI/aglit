@@ -48,6 +48,13 @@ type SigningKeysRecord = {
 type EncryptionKeysRecord = {
   publicKeyBase64?: string;
   privateKeyBase64?: string;
+  serverPublicKeyBase64?: string;
+};
+
+type RemoteSessionRecord = {
+  sessionId?: string | null;
+  sessionToken?: string | null;
+  serverPublicKey?: string | null;
 };
 
 type UseChatOverlayStateProps = {
@@ -64,6 +71,8 @@ type UseChatOverlayStateProps = {
   spoofTokenRef: MutableRefObject<string | null>;
   remoteSessionTokenRef: MutableRefObject<string | null>;
   remoteSessionIdRef: MutableRefObject<string | null>;
+  remoteSessionByDeviceRef: MutableRefObject<Record<string, RemoteSessionRecord>>;
+  remoteSessionByDevice: Record<string, RemoteSessionRecord>;
   clientInstanceIdRef: MutableRefObject<string | null>;
   signingKeysRef: MutableRefObject<SigningKeysRecord | null>;
   encryptionKeysRef: MutableRefObject<EncryptionKeysRecord | null>;
@@ -153,6 +162,8 @@ export function useChatOverlayState({
   spoofTokenRef,
   remoteSessionTokenRef,
   remoteSessionIdRef,
+  remoteSessionByDeviceRef,
+  remoteSessionByDevice,
   clientInstanceIdRef,
   signingKeysRef,
   encryptionKeysRef,
@@ -356,16 +367,45 @@ export function useChatOverlayState({
     warmChatOpenTimeoutRef,
   ]);
 
-  const remoteSessionIdToRestore = remoteSessionIdRef.current;
-  const remoteSessionTokenToRestore = remoteSessionTokenRef.current;
+  const renderedChatTargetDeviceId = resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId);
+  const targetRemoteSession = renderedChatTargetDeviceId
+    ? remoteSessionByDevice[renderedChatTargetDeviceId] ??
+      remoteSessionByDeviceRef.current[renderedChatTargetDeviceId]
+    : null;
+  const targetRemoteSessionId =
+    typeof targetRemoteSession?.sessionId === 'string' &&
+    targetRemoteSession.sessionId.trim().length > 0
+      ? targetRemoteSession.sessionId.trim()
+      : null;
+  const targetRemoteSessionToken =
+    typeof targetRemoteSession?.sessionToken === 'string' &&
+    targetRemoteSession.sessionToken.trim().length > 0
+      ? targetRemoteSession.sessionToken.trim()
+      : null;
+  const targetServerPublicKey =
+    typeof targetRemoteSession?.serverPublicKey === 'string' &&
+    targetRemoteSession.serverPublicKey.trim().length > 0
+      ? targetRemoteSession.serverPublicKey.trim()
+      : null;
+  const remoteSessionIdToRestore = targetRemoteSessionId ?? remoteSessionIdRef.current;
+  const remoteSessionTokenToRestore = targetRemoteSessionToken ?? remoteSessionTokenRef.current;
   const publicSessionIdToRestore = publicSessionIdRef.current;
   const csrfTokenToRestore = csrfTokenRef.current;
   const signingKeysToRestore = signingKeysRef.current;
-  const encryptionKeysToRestore = encryptionKeysRef.current;
+  const encryptionKeysToRestore =
+    encryptionKeysRef.current && targetServerPublicKey
+      ? {
+          ...encryptionKeysRef.current,
+          serverPublicKeyBase64: targetServerPublicKey,
+        }
+      : encryptionKeysRef.current;
   const clientInstanceIdToRestore = clientInstanceIdRef.current;
-  const derivedAesKeyBase64ToRestore = derivedAesKeyRef.current
-    ? arrayBufferToBase64(derivedAesKeyRef.current)
-    : null;
+  const derivedAesKeyBase64ToRestore =
+    derivedAesKeyRef.current &&
+    (!targetServerPublicKey ||
+      encryptionKeysRef.current?.serverPublicKeyBase64 === targetServerPublicKey)
+      ? arrayBufferToBase64(derivedAesKeyRef.current)
+      : null;
 
   const webViewBridgeScript = useMemo(() => {
     return buildMobileWebViewBridgeScript({
@@ -398,7 +438,10 @@ export function useChatOverlayState({
     remoteSessionCookieResetKey,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
+    remoteSessionByDevice,
+    remoteSessionByDeviceRef,
     renderedChatTarget?.agentId,
+    renderedChatTarget?.deviceId,
     renderedChatTarget?.initialSessionSnapshot,
     renderedChatTarget?.mode,
     renderedChatTarget?.sessionId,

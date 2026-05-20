@@ -13,7 +13,11 @@ import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
-import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/api';
+import {
+  buildCanonicalRemoteDeviceViewPath,
+  buildRemoteAccessViewPath,
+  getRemoteRouteState,
+} from '../../../config/api';
 import { matchRemoteRoute } from '../../../config/remote-route-paths';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
@@ -554,11 +558,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const route = matchRemoteRoute(window.location.pathname);
       const deviceId = route.deviceId?.trim() || '';
       const surfaceWorkspaceId = workspaceId?.trim() || route.workspaceId?.trim() || '';
-      if (!deviceId || !surfaceWorkspaceId) {
+      if (!deviceId) {
         return false;
       }
 
-      const urlPath = buildRemoteAccessViewPath(deviceId, surfaceWorkspaceId, { page: surface });
+      const urlPath = surfaceWorkspaceId
+        ? buildRemoteAccessViewPath(deviceId, surfaceWorkspaceId, { page: surface })
+        : buildCanonicalRemoteDeviceViewPath(deviceId, surface);
       const surfaceParams = new URLSearchParams();
       if (routeSessionId?.trim()) {
         surfaceParams.set('sessionId', routeSessionId.trim());
@@ -570,24 +576,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? `${urlPath}?${surfaceParams.toString()}`
         : urlPath;
       try {
-        bridge?.postMessage?.(
-          JSON.stringify({
-            type: 'openRemoteSurface',
-            surface,
-            deviceId,
-            workspaceId: surfaceWorkspaceId,
-            urlPath: urlPathWithContext,
-          })
-        );
+        window.history.pushState({}, '', urlPathWithContext);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        return true;
       } catch (error) {
-        console.warn('[ChatDialog] Failed to post native remote surface request', error);
-      }
-      try {
+        console.warn('[ChatDialog] Failed to route mobile remote surface in-place', error);
         window.location.assign(urlPathWithContext);
-      } catch (error) {
-        console.warn('[ChatDialog] Failed to navigate to mobile remote surface', error);
+        return true;
       }
-      return true;
     },
     [agentId, routeSessionId, workspaceId]
   );
@@ -603,7 +599,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
   const enablePublicDesktopAutostart =
-    shouldUseDesktopSplitLayout &&
+    enableInlinePublicStreamLayout &&
     (!isRemoteScopedWorkspaceChatSurface || remoteScopedSurface === 'chat');
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
@@ -4506,6 +4502,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     getStreamFromStore,
     isPublicLayout: enableInlinePublicStreamLayout,
     enablePublicDesktopAutostart,
+    selectPublicDesktopAutostart: shouldUseDesktopSplitLayout,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,

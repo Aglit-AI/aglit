@@ -382,8 +382,12 @@ export function useMobileHomeResources(props: any) {
         })
       );
     } catch (error) {
-      console.warn('Failed to load tasks', error);
       const reason = getRemoteSessionErrorReason(error);
+      if (reason === 'no_encryption_key') {
+        console.log('Skipped mobile task load until remote encryption material is restored', error);
+      } else {
+        console.warn('Failed to load tasks', error);
+      }
       const needsKeyReset =
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
         isEncryptionKeyMismatchError(error);
@@ -472,7 +476,7 @@ export function useMobileHomeResources(props: any) {
         data = (await parseRemoteJsonResponse(response)) as RemotePackageReferencesResponse | null;
       }
       if (!response.ok && !data) {
-        console.warn('[home-references] Failed to load references', {
+        console.log('[home-references] Failed to load references', {
           status: response.status,
           statusText: response.statusText,
           deviceId: activeRemoteDeviceIdRef.current || null,

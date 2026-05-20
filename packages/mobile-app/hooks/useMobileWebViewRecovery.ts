@@ -14,9 +14,10 @@ type UseMobileWebViewRecoveryProps = {
 };
 
 export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
-  const { activeChat, chatWebViewRef, windowWidth, windowHeight } = props;
+  const { activeChat, chatWebViewRef, windowWidth, windowHeight, setWebViewReloadKey } = props;
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const transientRetryAttemptRef = useRef(0);
 
   // Force a WebView reflow on device rotation (iOS can get "stuck" in portrait layout).
   useEffect(() => {
@@ -61,25 +62,31 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
   }, [activeChat?.agentId, activeChat?.sessionId, chatWebViewRef, windowWidth, windowHeight]);
 
   useEffect(() => {
+    transientRetryAttemptRef.current = 0;
     return () => {
       if (webViewRetryTimeoutRef.current) {
         clearTimeout(webViewRetryTimeoutRef.current);
         webViewRetryTimeoutRef.current = null;
       }
     };
-  }, []);
+  }, [activeChat?.agentId, activeChat?.sessionId, activeChat?.workspaceId]);
 
   const scheduleWebViewRepair = useCallback(
     (delayMs = 2000) => {
       if (webViewRetryTimeoutRef.current) {
         clearTimeout(webViewRetryTimeoutRef.current);
       }
+      const attempt = transientRetryAttemptRef.current;
+      const nextDelayMs =
+        delayMs > 2000 ? delayMs : Math.min(12000, 1200 + attempt * 1800);
+      transientRetryAttemptRef.current = Math.min(attempt + 1, 6);
       webViewRetryTimeoutRef.current = setTimeout(() => {
         webViewRetryTimeoutRef.current = null;
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'transient-webview-error');
-      }, delayMs);
+        setWebViewReloadKey(current => current + 1);
+      }, nextDelayMs);
     },
-    [chatWebViewRef]
+    [chatWebViewRef, setWebViewReloadKey]
   );
 
   const handleTransientWebViewError = useCallback(

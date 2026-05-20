@@ -21,6 +21,7 @@ export function MobileHomePage() {
 
   const {
     sectionMaxWidth,
+    chatLandingThemeStyles,
     homeTasks,
     taskCardWidth,
     taskIconRequestHeaders,
@@ -71,6 +72,7 @@ export function MobileHomePage() {
         styles={styles}
         t={t}
         sectionMaxWidth={sectionMaxWidth}
+        themeStyles={chatLandingThemeStyles}
         homeTasks={homeTasks}
         taskCardWidth={taskCardWidth}
         taskIconRequestHeaders={taskIconRequestHeaders}
@@ -80,6 +82,7 @@ export function MobileHomePage() {
         styles={styles}
         t={t}
         sectionMaxWidth={sectionMaxWidth}
+        themeStyles={chatLandingThemeStyles}
         agentsSectionTitle={agentsSectionTitle}
         agentsLoading={agentsLoading}
         agentsError={agentsError}
@@ -101,6 +104,7 @@ export function MobileHomePage() {
         styles={styles}
         t={t}
         sectionMaxWidth={sectionMaxWidth}
+        themeStyles={chatLandingThemeStyles}
         homeBuildShortcuts={homeBuildShortcuts}
         buildCardSize={buildCardSize}
       />

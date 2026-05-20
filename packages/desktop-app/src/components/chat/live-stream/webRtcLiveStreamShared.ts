@@ -434,6 +434,11 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     message.length === 0 ||
     message.includes('tunnel_unreachable') ||
     message.includes('remote tunnel not ready') ||
+    message.includes('client_key_mismatch') ||
+    message.includes('no_encryption_key') ||
+    message.includes('encryption_required') ||
+    message.includes('encrypted payload') ||
+    message.includes('failed to decrypt') ||
     message.includes('webrtc stream not ready') ||
     isStaleWebRtcSessionFailure(error) ||
     message.includes('load failed') ||

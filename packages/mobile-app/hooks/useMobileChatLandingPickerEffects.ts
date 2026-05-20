@@ -6,7 +6,6 @@ import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 export function useMobileChatLandingPickerEffects(props: any) {
   const {
-    hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
     selectedWorkspaceId,
     hasUserSelectedWorkspaceRef,
@@ -29,35 +28,37 @@ export function useMobileChatLandingPickerEffects(props: any) {
   );
 
   useEffect(() => {
-    if (!hasLoadedChatLandingWorkspacePreferenceRef.current) {
-      return;
-    }
+    const preferredOption =
+      chatLandingAglitOptions.find(
+        (option: any) => option.id !== DEFAULT_CHAT_LANDING_AGLIT_ID && option.kind === 'reference'
+      ) ??
+      chatLandingAglitOptions.find((option: any) => option.id === DEFAULT_CHAT_LANDING_AGLIT_ID) ??
+      chatLandingAglitOptions[0] ??
+      null;
     const hasSelectedOption = chatLandingAglitOptions.some(
       (option: any) => option.id === selectedWorkspaceId
     );
-    if (!hasSelectedOption) {
-      const fallbackOption =
-        chatLandingAglitOptions.find(
-          (option: any) => option.id === DEFAULT_CHAT_LANDING_AGLIT_ID
-        ) ??
-        chatLandingAglitOptions[0] ??
-        null;
-      if (!fallbackOption) {
+    const shouldPromoteFromDefault =
+      !hasUserSelectedWorkspaceRef.current &&
+      selectedWorkspaceId === DEFAULT_CHAT_LANDING_AGLIT_ID &&
+      preferredOption?.id &&
+      preferredOption.id !== DEFAULT_CHAT_LANDING_AGLIT_ID;
+    if (!hasSelectedOption || shouldPromoteFromDefault) {
+      if (!preferredOption) {
         return;
       }
       hasUserSelectedWorkspaceRef.current = false;
-      setSelectedWorkspaceId(fallbackOption.id);
-      setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(fallbackOption));
+      setSelectedWorkspaceId(preferredOption.id);
+      setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
     }
   }, [
     buildHomeScopeValueForChatLandingAglit,
     chatLandingAglitOptions,
-    hasLoadedChatLandingWorkspacePreferenceRef,
     hasUserSelectedWorkspaceRef,
     selectedWorkspaceId,
     setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
-  ]);
+    ]);
 
   useEffect(() => {
     if (!hasSession || !hasActiveChatLandingPersonalizationRun) {

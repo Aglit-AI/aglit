@@ -15,6 +15,9 @@ type MobileHomeTasksSectionProps = {
   styles: typeof mobileAppStyles;
   t: TypedTFunction;
   sectionMaxWidth: number;
+  themeStyles: {
+    gradientColors: [string, string, string];
+  };
   homeTasks: TaskSummary[];
   taskCardWidth: number | `${number}%`;
   taskIconRequestHeaders: Record<string, string>;
@@ -36,6 +39,7 @@ export function MobileHomeTasksSection({
   styles,
   t,
   sectionMaxWidth,
+  themeStyles,
   homeTasks,
   taskCardWidth,
   taskIconRequestHeaders,
@@ -52,7 +56,7 @@ export function MobileHomeTasksSection({
   return (
     <View style={[styles.section, styles.homeTasksSection, { maxWidth: sectionMaxWidth }]}>
       <View style={styles.sectionHeader}>
-        <CalendarClock size={16} color="#38bdf8" strokeWidth={2.2} />
+        <CalendarClock size={16} color={themeStyles.gradientColors[0]} strokeWidth={2.2} />
         <View>
           <Text style={styles.sectionTitle}>{t('mobileApp.tasks.title')}</Text>
           <Text style={styles.sectionSubtitle}>{t('mobileApp.tasks.subtitle')}</Text>
@@ -83,7 +87,16 @@ export function MobileHomeTasksSection({
                 : undefined;
             const triggerHint = formatMobileTaskTriggerHint(task);
             return (
-              <View key={task.id} style={[styles.homeTaskCard, { width: taskCardWidth }]}>
+              <View
+                key={task.id}
+                style={[
+                  styles.homeTaskCard,
+                  {
+                    width: taskCardWidth,
+                    borderColor: `${themeStyles.gradientColors[0]}2e`,
+                  },
+                ]}
+              >
                 <View style={styles.homeTaskTextWrap}>
                   <Text style={styles.homeTaskTitle} numberOfLines={1} ellipsizeMode="tail">
                     {taskName}
@@ -95,6 +108,10 @@ export function MobileHomeTasksSection({
                 <TouchableOpacity
                   style={[
                     styles.homeTaskRunButton,
+                    {
+                      borderColor: `${themeStyles.gradientColors[0]}61`,
+                      backgroundColor: `${themeStyles.gradientColors[0]}1f`,
+                    },
                     disableLaunch && styles.homeTaskRunButtonDisabled,
                   ]}
                   disabled={disableLaunch}
@@ -117,7 +134,7 @@ export function MobileHomeTasksSection({
                       style={styles.homeTaskRunButtonLogo}
                     />
                   ) : (
-                    <ClipboardCheck size={14} color="#bae6fd" strokeWidth={2.3} />
+                    <ClipboardCheck size={14} color={themeStyles.gradientColors[2]} strokeWidth={2.3} />
                   )}
                 </TouchableOpacity>
               </View>

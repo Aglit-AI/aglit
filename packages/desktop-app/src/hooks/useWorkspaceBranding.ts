@@ -290,6 +290,21 @@ const tuneColor = (
   });
 };
 
+const liftColorForDarkSurface = (
+  value: Rgb,
+  options?: {
+    minLightness?: number;
+    saturationMul?: number;
+  }
+): Rgb => {
+  const hsl = rgbToHsl(value);
+  return hslToRgb({
+    h: hsl.h,
+    s: clampUnit(Math.max(hsl.s * (options?.saturationMul ?? 1), hsl.s > 0.08 ? 0.34 : 0)),
+    l: Math.max(hsl.l, options?.minLightness ?? 0.58),
+  });
+};
+
 const deriveWorkspacePaletteFromLogoColors = (
   primaryColor: Rgb,
   secondaryColor: Rgb
@@ -325,22 +340,22 @@ const deriveWorkspacePaletteFromLogoColors = (
     lightnessMul: 0.62,
     lightnessAdd: -0.04,
   });
-  const textStart = tuneColor(primary, {
-    saturationMul: 0.84,
-    lightnessMul: 1.08,
-    lightnessAdd: 0.1,
+  const primaryAccent = liftColorForDarkSurface(normalizedPrimary, {
+    minLightness: 0.6,
+    saturationMul: 0.92,
   });
-  const textEnd = tuneColor(secondary, {
-    saturationMul: 0.82,
-    lightnessMul: 1.1,
-    lightnessAdd: 0.12,
+  const secondaryAccent = liftColorForDarkSurface(normalizedSecondary, {
+    minLightness: 0.64,
+    saturationMul: 0.9,
   });
+  const textStart = liftColorForDarkSurface(primaryAccent, { minLightness: 0.72, saturationMul: 0.86 });
+  const textEnd = liftColorForDarkSurface(secondaryAccent, { minLightness: 0.76, saturationMul: 0.84 });
   const sidebarStart = mixRgb(primary, deepBase, 0.46);
   const sidebarEnd = mixRgb(secondary, deepBase, 0.62);
 
   return {
-    primaryRgb: rgbToCss(primary),
-    secondaryRgb: rgbToCss(secondary),
+    primaryRgb: rgbToCss(primaryAccent),
+    secondaryRgb: rgbToCss(secondaryAccent),
     appBg: rgbToHex(appBg),
     bgStart: rgbToHex(bgStart),
     bgEnd: rgbToHex(bgEnd),

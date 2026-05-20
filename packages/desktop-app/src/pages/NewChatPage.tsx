@@ -972,11 +972,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const resolvedRemotePrimaryAssistantId = normalizePrimaryAssistantAgentId(
       remoteResolvedContext?.resolvedAgentId
     );
-    if (isRemoteScopedLocation()) {
-      return resolvedRemotePrimaryAssistantId || normalizedPrimaryAssistantId || ROOT_AGENT_ID;
-    }
     if (!isDefaultSelectedWorkspace) {
       return normalizedPrimaryAssistantId || resolvedRemotePrimaryAssistantId || ROOT_AGENT_ID;
+    }
+    if (isRemoteScopedLocation()) {
+      return resolvedRemotePrimaryAssistantId || normalizedPrimaryAssistantId || ROOT_AGENT_ID;
     }
     return normalizedPrimaryAssistantId || ROOT_AGENT_ID;
   }, [isDefaultSelectedWorkspace, remoteResolvedContext?.resolvedAgentId, selectedWorkspace]);
@@ -1238,11 +1238,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_AGENT_ID;
   const agentId = themedAgentId;
   const isRemoteScopedRoute = isRemoteScopedLocation();
-  const resolvedRemoteSessionAgentId = normalizePrimaryAssistantAgentId(
-    remoteResolvedContext?.resolvedAgentId
-  );
-  const sessionLaunchAgentId =
-    isRemoteScopedRoute && resolvedRemoteSessionAgentId ? resolvedRemoteSessionAgentId : agentId;
+  const sessionLaunchAgentId = agentId;
   useActiveSessionsStream(true, sessionLaunchAgentId);
   const shouldLoadTasks = isRemoteScopedRoute
     ? Boolean(agentId && selectedWorkspaceTaskScopeId)

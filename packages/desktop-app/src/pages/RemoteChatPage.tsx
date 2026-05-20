@@ -4376,8 +4376,29 @@ export function RemoteChatPage() {
       const clientMessageId = trimmedMessage
         ? `remote-new-chat-${normalizedSessionId}-${Date.now().toString(36)}`
         : null;
+      const hasMatchingOptimisticUserMessage = (initialSessionSnapshot?.messages ?? []).some(
+        message =>
+          message?.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.trim() === trimmedMessage
+      );
+      const cachedLaunchConversation = useSessionConversationStore
+        .getState()
+        .getConversation(normalizedSessionId);
+      const hasMatchingCachedUserMessage = (cachedLaunchConversation?.messages ?? []).some(
+        message =>
+          message?.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.trim() === trimmedMessage
+      );
+      const shouldAppendOptimisticLaunchMessage = Boolean(
+        clientMessageId &&
+          trimmedMessage &&
+          !hasMatchingOptimisticUserMessage &&
+          !hasMatchingCachedUserMessage
+      );
 
-      if (clientMessageId && trimmedMessage) {
+      if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
         appendConversationMessage(normalizedSessionId, {
           id: clientMessageId,
           clientMessageId,
@@ -4408,7 +4429,7 @@ export function RemoteChatPage() {
           workspaceId: consumedLaunch.workspaceId,
           attachments: consumedLaunch.attachments ?? undefined,
         });
-        if (clientMessageId) {
+        if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           useSessionConversationStore
             .getState()
             .markMessageAsSent(normalizedSessionId, clientMessageId);
@@ -4419,7 +4440,7 @@ export function RemoteChatPage() {
           agentId: consumedLaunch.agentId ?? agent?.id ?? agentId ?? null,
           error: error instanceof Error ? error.message : String(error),
         });
-        if (clientMessageId) {
+        if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           const storeState = useSessionConversationStore.getState();
           const existingConversation = storeState.getConversation(normalizedSessionId);
           if (existingConversation?.messages) {
@@ -4438,7 +4459,14 @@ export function RemoteChatPage() {
         setRemoteNewChatLaunchGateVersion(version => version + 1);
       }
     })();
-  }, [agent?.id, agentId, appendConversationMessage, isAuthenticated, sessionIdParam]);
+  }, [
+    agent?.id,
+    agentId,
+    appendConversationMessage,
+    initialSessionSnapshot?.messages,
+    isAuthenticated,
+    sessionIdParam,
+  ]);
 
   useEffect(() => {
     if (!agentId || !isAuthenticated) {

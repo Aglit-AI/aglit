@@ -253,7 +253,10 @@ export const Sidebar = memo(function Sidebar({
         : 'voice'; // New sessions default to voice
 
       if (remoteScoped && sessionId) {
-        navigateToRemoteScopedChatSession(sessionId, { mode });
+        navigateToRemoteScopedChatSession(sessionId, {
+          mode,
+          agentId: resolvedAgentId,
+        });
         onNavigate?.('chat');
         return;
       }
@@ -338,7 +341,10 @@ export const Sidebar = memo(function Sidebar({
       const resolvedAgentName = resolvedAgent?.name?.trim() || summary.agentName?.trim() || agentId;
 
       if (remoteScoped) {
-        navigateToRemoteScopedChatSession(sessionId, { mode: 'text' });
+        navigateToRemoteScopedChatSession(sessionId, {
+          mode: 'text',
+          agentId,
+        });
         onNavigate?.('chat');
         return;
       }

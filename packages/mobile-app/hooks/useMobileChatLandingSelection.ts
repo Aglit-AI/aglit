@@ -261,6 +261,7 @@ export function useMobileChatLandingSelection(props: any) {
     rootAgentName,
     defaultWorkspaceId,
     selectedWorkspaceId,
+    hasUserSelectedWorkspaceRef,
     hasSession,
     remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
@@ -320,6 +321,7 @@ export function useMobileChatLandingSelection(props: any) {
     rootAgentName,
     defaultWorkspaceId,
     selectedWorkspaceId,
+    hasUserSelectedWorkspaceRef,
   });
 
   const workspacePrimaryAssistantId =

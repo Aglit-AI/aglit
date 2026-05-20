@@ -1905,10 +1905,10 @@ function AppShell({
     const triggerDependencyInstall = async () => {
       try {
         setSplashStatusText(t('common.startup.status.checkingDependencies'));
-        const response = await typedApi.post(
-          '/system/setup/dependencies/install-all',
-          undefined as never
-        );
+        const response = await typedApi.call({
+          method: 'POST',
+          path: '/system/setup/dependencies/install-all?source=startup',
+        });
         const startPayload = getPayload(response);
         const installId =
           typeof startPayload.installId === 'string' && startPayload.installId.length > 0

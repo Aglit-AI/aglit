@@ -47,7 +47,7 @@ export function useMobileRemoteAuthTransport(props: any) {
             ? 'e2e_decrypt_failed'
             : fallbackReason;
       if (reason === 'no_encryption_key') {
-        console.warn(
+        console.log(
           '[mobile-remote-auth] Preserving device credentials for no_encryption_key to allow key restore or explicit 2FA recovery'
         );
       }
@@ -302,7 +302,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
 
       if (!aesKey) {
-        console.warn('[decryptResponseData] Encrypted response but no AES key available');
+        console.log('[decryptResponseData] Encrypted response but no AES key available');
         throw handleRemoteSessionEncryptionFailure(
           new Error('Remote session ECDH material is missing'),
           'no_encryption_key'

@@ -67,6 +67,7 @@ export function useAnywhereAccessBridge(props: any) {
     refreshAccessTokenSafely,
     resolveRemoteOverlayWorkspaceId,
     mountedChatTarget,
+    openRemoteSurfaceFromBridge,
   } = props;
 
   const runtime = {
@@ -76,6 +77,7 @@ export function useAnywhereAccessBridge(props: any) {
     signingKeysRef,
     encryptionKeysRef,
     derivedAesKeyRef,
+    resetRemoteAccessCredentials,
     setAgentsError,
     setChatsError,
     setWebViewReloadKey,
@@ -148,6 +150,7 @@ export function useAnywhereAccessBridge(props: any) {
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     runtime,
+    openRemoteSurfaceFromBridge,
   });
 
   return {

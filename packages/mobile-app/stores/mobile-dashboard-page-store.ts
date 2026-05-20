@@ -23,6 +23,12 @@ export type HomeBuildShortcutItem = {
 
 export type HomePageViewState = {
   sectionMaxWidth: number;
+  chatLandingThemeStyles: {
+    title: Record<string, unknown>;
+    subtitle: Record<string, unknown>;
+    composer: Record<string, unknown>;
+    gradientColors: [string, string, string];
+  };
   homeTasks: TaskSummary[];
   taskCardWidth: number | `${number}%`;
   taskIconRequestHeaders: Record<string, string>;

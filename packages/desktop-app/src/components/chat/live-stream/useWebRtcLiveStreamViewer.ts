@@ -65,6 +65,58 @@ const getWebRtcHandshakeTimeoutMs = (): number => {
 const getWebRtcSignalingPollMs = (): number =>
   isMobileWebRtcClient() ? MOBILE_WEBRTC_SIGNALING_POLL_MS : WEBRTC_SIGNALING_POLL_MS;
 
+const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void => {
+  if (!isMobileWebRtcClient()) {
+    return;
+  }
+  const capabilities =
+    typeof RTCRtpReceiver !== 'undefined' &&
+    typeof RTCRtpReceiver.getCapabilities === 'function'
+      ? RTCRtpReceiver.getCapabilities('video')
+      : null;
+  const codecs = capabilities?.codecs ?? [];
+  if (!Array.isArray(codecs) || codecs.length === 0) {
+    return;
+  }
+
+  const h264Codecs = codecs.filter(codec => /^video\/h264$/i.test(codec.mimeType));
+  if (h264Codecs.length === 0 || typeof transceiver.setCodecPreferences !== 'function') {
+    return;
+  }
+
+  type BrowserCodecCapability = RTCRtpCodec & { preferredPayloadType?: number };
+  const h264PayloadTypes = new Set(
+    h264Codecs
+      .map(codec => (codec as BrowserCodecCapability).preferredPayloadType)
+      .filter((payloadType): payloadType is number => typeof payloadType === 'number')
+  );
+  const h264RtxCodecs = codecs.filter(
+    codec =>
+      /^video\/rtx$/i.test(codec.mimeType) &&
+      h264PayloadTypes.size > 0 &&
+      codec.sdpFmtpLine
+        ?.split(';')
+        .map(part => part.trim())
+        .some(part => {
+          const [key, value] = part.split('=').map(token => token.trim());
+          return key === 'apt' && h264PayloadTypes.has(Number(value));
+        })
+  );
+  const remainingCodecs = codecs.filter(
+    codec => !h264Codecs.includes(codec) && !h264RtxCodecs.includes(codec)
+  );
+  try {
+    transceiver.setCodecPreferences([...h264Codecs, ...h264RtxCodecs, ...remainingCodecs]);
+    console.log('[WebRTCLiveStreamWindow] Preferred H264 codecs for mobile viewer', {
+      h264CodecCount: h264Codecs.length,
+      h264RtxCodecCount: h264RtxCodecs.length,
+      totalCodecCount: codecs.length,
+    });
+  } catch (error) {
+    console.warn('[WebRTCLiveStreamWindow] Failed to set mobile video codec preference', error);
+  }
+};
+
 const getIceServerUrls = (server: RTCIceServer): string[] => {
   if (typeof server.urls === 'string') {
     return [server.urls];
@@ -965,7 +1017,8 @@ export const useWebRtcLiveStreamViewer = ({
         }
       };
 
-      peer.addTransceiver('video', { direction: 'recvonly' });
+      const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
+      preferMobileRenderableVideoCodecs(videoTransceiver);
 
       peer.onicegatheringstatechange = () => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {

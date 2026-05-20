@@ -124,6 +124,14 @@ type ActiveWebRtcHostConnection = {
   moveInputPerfBucket: HostWebRtcInputPerfBucket;
 };
 
+type SharedWebRtcCapture = {
+  key: string;
+  mediaStream: MediaStream;
+  cleanup: (() => void) | null;
+  refCount: number;
+  createdAt: number;
+};
+
 type HostWebRtcPerfSample = {
   sampledAt: number;
   framesEncoded?: number;
@@ -213,6 +221,42 @@ const canUseLocalMediaCapture = (): boolean =>
 
 const canUseElectronWebRtcSignalingBridge = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
+
+const normalizeCaptureTargetPart = (value: unknown): string => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Math.trunc(value));
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  return '';
+};
+
+const isMediaStreamActive = (stream: MediaStream | null | undefined): stream is MediaStream => {
+  if (!stream) {
+    return false;
+  }
+  const videoTracks = stream.getVideoTracks();
+  return videoTracks.length > 0 && videoTracks.some(track => track.readyState === 'live');
+};
+
+const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): string => {
+  const streamType = normalizeCaptureTargetPart(request.streamType || 'desktop') || 'desktop';
+  const displayId = normalizeCaptureTargetPart(request.displayId);
+  const appId = normalizeCaptureTargetPart(request.appId);
+  const windowId = normalizeCaptureTargetPart(request.windowId);
+  const streamId = normalizeCaptureTargetPart(request.streamId);
+
+  if (streamType === 'desktop') {
+    return `desktop:display:${displayId || streamId || '1'}`;
+  }
+
+  if (streamType === 'browser') {
+    return `browser:${appId || 'browser'}:${windowId || streamId}`;
+  }
+
+  return `app:${appId || 'app'}:${windowId || streamId}`;
+};
 
 const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraints =>
   ({
@@ -729,6 +773,7 @@ export function RemoteDesktopWebRtcHostProvider({
 }) {
   const sessionIdRef = useRef<string | null>(sessionId);
   const activeHostsRef = useRef<Map<string, ActiveWebRtcHostConnection>>(new Map());
+  const sharedCapturesRef = useRef<Map<string, SharedWebRtcCapture>>(new Map());
   const hostTokenRef = useRef(0);
   const discoverySinceRef = useRef(0);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
@@ -776,7 +821,17 @@ export function RemoteDesktopWebRtcHostProvider({
       connection.scrollInputTimer = null;
     }
     try {
-      connection.mediaCleanup?.();
+      if (connection.mediaCleanup) {
+        connection.mediaCleanup();
+      } else {
+        for (const track of connection.mediaStream.getTracks()) {
+          try {
+            track.stop();
+          } catch {
+            // ignore cleanup races
+          }
+        }
+      }
     } catch {
       // ignore cleanup races
     }
@@ -785,13 +840,6 @@ export function RemoteDesktopWebRtcHostProvider({
     } catch {
       // ignore cleanup races
     }
-    for (const track of connection.mediaStream.getTracks()) {
-      try {
-        track.stop();
-      } catch {
-        // ignore cleanup races
-      }
-    }
   }, []);
 
   const cleanupPeer = useCallback(() => {
@@ -799,6 +847,77 @@ export function RemoteDesktopWebRtcHostProvider({
       cleanupHostConnection(webrtcSessionId);
     }
   }, [cleanupHostConnection]);
+
+  const releaseSharedCapture = useCallback((captureKey: string) => {
+    const sharedCapture = sharedCapturesRef.current.get(captureKey);
+    if (!sharedCapture) {
+      return;
+    }
+    sharedCapture.refCount = Math.max(0, sharedCapture.refCount - 1);
+    if (sharedCapture.refCount > 0) {
+      return;
+    }
+
+    sharedCapturesRef.current.delete(captureKey);
+    try {
+      sharedCapture.cleanup?.();
+    } catch {
+      // ignore cleanup races
+    }
+    for (const track of sharedCapture.mediaStream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // ignore cleanup races
+      }
+    }
+    console.log('[RemoteDesktopWebRtcHost] Released shared capture', {
+      captureKey,
+      lifetimeMs: Date.now() - sharedCapture.createdAt,
+    });
+  }, []);
+
+  const acquireExistingSharedCapture = useCallback(
+    (captureKey: string): { mediaStream: MediaStream; release: () => void } | null => {
+      const sharedCapture = sharedCapturesRef.current.get(captureKey);
+      if (!sharedCapture) {
+        return null;
+      }
+      if (!isMediaStreamActive(sharedCapture.mediaStream)) {
+        releaseSharedCapture(captureKey);
+        return null;
+      }
+      sharedCapture.refCount += 1;
+      console.log('[RemoteDesktopWebRtcHost] Reusing shared capture', {
+        captureKey,
+        refCount: sharedCapture.refCount,
+      });
+      return {
+        mediaStream: sharedCapture.mediaStream,
+        release: () => releaseSharedCapture(captureKey),
+      };
+    },
+    [releaseSharedCapture]
+  );
+
+  const registerSharedCapture = useCallback(
+    (
+      captureKey: string,
+      mediaStream: MediaStream,
+      cleanup: (() => void) | null
+    ): (() => void) => {
+      sharedCapturesRef.current.set(captureKey, {
+        key: captureKey,
+        mediaStream,
+        cleanup,
+        refCount: 1,
+        createdAt: Date.now(),
+      });
+      console.log('[RemoteDesktopWebRtcHost] Registered shared capture', { captureKey });
+      return () => releaseSharedCapture(captureKey);
+    },
+    [releaseSharedCapture]
+  );
 
   const enqueueReliableInput = useCallback(
     (
@@ -1081,6 +1200,8 @@ export function RemoteDesktopWebRtcHostProvider({
         chatSessionId: currentSessionId,
       };
       const hostStartRequestedAt = Date.now();
+      let displayStream: MediaStream | null = null;
+      let mediaCleanup: (() => void) | null = null;
 
       try {
         const reportHostError = async (payload: HostWebRtcErrorPayload): Promise<void> => {
@@ -1144,12 +1265,16 @@ export function RemoteDesktopWebRtcHostProvider({
           hostStartDelayMs: Date.now() - hostStartRequestedAt,
         });
 
-        let displayStream: MediaStream | null = null;
-        let mediaCleanup: (() => void) | null = null;
         let abortHostFromCapture: (() => void) | null = null;
         let hostAnswerSubmitted = false;
+        const captureKey = buildWebRtcCaptureTargetKey(normalizedRequest);
+        const sharedCapture = acquireExistingSharedCapture(captureKey);
+        if (sharedCapture) {
+          displayStream = sharedCapture.mediaStream;
+          mediaCleanup = sharedCapture.release;
+        }
 
-        if (canUseLocalMediaCapture()) {
+        if (!displayStream && canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
           const sourceResult =
             typeof window !== 'undefined' && window.electronAPI?.invoke
@@ -1397,6 +1522,9 @@ export function RemoteDesktopWebRtcHostProvider({
           captureContext.fillRect(0, 0, captureCanvas.width, captureCanvas.height);
           emitCanvasFrame();
           scheduleNextCapture(0);
+        }
+        if (!sharedCapture) {
+          mediaCleanup = registerSharedCapture(captureKey, displayStream, mediaCleanup);
         }
 
         const iceServers = normalizeWebRtcIceServers(request.iceServers);
@@ -1955,6 +2083,22 @@ export function RemoteDesktopWebRtcHostProvider({
       } catch (error) {
         if (activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken) {
           cleanupHostConnection(request.webrtcSessionId);
+        } else {
+          try {
+            if (mediaCleanup) {
+              mediaCleanup();
+            } else {
+              for (const track of displayStream?.getTracks() ?? []) {
+                try {
+                  track.stop();
+                } catch {
+                  // ignore cleanup races
+                }
+              }
+            }
+          } catch {
+            // ignore cleanup races
+          }
         }
         console.error('[RemoteDesktopWebRtcHost] Failed to start host for request:', {
           sessionId: currentSessionId,
@@ -1966,11 +2110,13 @@ export function RemoteDesktopWebRtcHostProvider({
       }
     },
     [
+      acquireExistingSharedCapture,
       cleanupHostConnection,
       enqueueReliableInput,
       flushPendingBufferedInput,
       flushPendingScrollInput,
       flushPendingTypeInput,
+      registerSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,
       scheduleTypeInputFlush,

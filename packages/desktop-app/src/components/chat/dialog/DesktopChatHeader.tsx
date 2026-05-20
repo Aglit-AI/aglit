@@ -368,7 +368,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             <button
               type="button"
               onClick={onBack!}
-              className="aglit-accent-text inline-flex items-center justify-center text-xl leading-none px-3 py-1 transition hover:text-white focus-visible:outline-none"
+              className="aglit-accent-text inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/12 bg-slate-950/60 text-2xl leading-none shadow-[0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-md transition hover:border-white/24 hover:bg-slate-900/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/70"
               aria-label={t('chatHeader.goBack')}
               style={noDrag}
             >

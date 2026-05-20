@@ -75,6 +75,12 @@ if (typeof env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS === 'undefined') {
   env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = '1';
 }
 
+if (env.NODE_ENV !== 'production' && typeof env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL === 'undefined') {
+  env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL = `http://127.0.0.1:${
+    env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'
+  }/api/models/v1`;
+}
+
 if (env.NODE_ENV !== 'production' && typeof env.AGLIT_ANALYTICS_DEBUG === 'undefined') {
   env.AGLIT_ANALYTICS_DEBUG = '1';
 }

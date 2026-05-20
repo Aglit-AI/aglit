@@ -85,33 +85,37 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
 
   useEffect(() => {
     const orientationLockModule = OrientationLockModule;
-    if (
-      !orientationLockModule ||
-      typeof orientationLockModule.lockLandscape !== 'function'
-    ) {
+    if (!orientationLockModule) {
       return;
     }
-    const restorePortrait = () => {
-      if (typeof orientationLockModule.lockPortrait === 'function') {
-        void orientationLockModule.lockPortrait().catch(() => {});
-        return;
-      }
-      void orientationLockModule.unlockAll().catch(() => {});
-    };
-    if (activeRemoteSurface?.surface === 'computer' && !modalIsCoveringComputerSurface) {
+    if (
+      activeRemoteSurface?.surface === 'computer' &&
+      !modalIsCoveringComputerSurface &&
+      typeof orientationLockModule.lockLandscape === 'function'
+    ) {
       void orientationLockModule.lockLandscape().catch(() => {});
-      return () => {
-        restorePortrait();
-      };
+      return;
     }
-    restorePortrait();
+    if (typeof orientationLockModule.lockPortrait === 'function') {
+      void orientationLockModule.lockPortrait().catch(() => {});
+      return;
+    }
+    if (typeof orientationLockModule.unlockAll === 'function') {
+      void orientationLockModule.unlockAll().catch(() => {});
+    }
   }, [activeRemoteSurface?.surface, modalIsCoveringComputerSurface]);
 
   const [cachedEntries, setCachedEntries] = useState<CachedRemoteSurfaceEntry[]>([]);
   const [readyByTargetKey, setReadyByTargetKey] = useState<Record<string, boolean>>({});
+  const [failedByTargetKey, setFailedByTargetKey] = useState<Record<string, boolean>>({});
   const [showLifecycleReconnectOverlay, setShowLifecycleReconnectOverlay] = useState(false);
   const previousAppLifecycleStateRef = useRef(appLifecycleState);
   const reconnectOverlayTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remoteSurfaceOpenTimingRef = useRef<
+    Record<string, { startedAt: number; surface: ActiveRemoteSurfaceTarget['surface'] }>
+  >({});
+  const loggedReadyTargetKeysRef = useRef<Record<string, boolean>>({});
+  const lastComputerTimingLogRef = useRef<string | null>(null);
 
   const getSourceFingerprint = (source: { uri: string; headers?: Record<string, string> }) => {
     const rawFingerprint = JSON.stringify({
@@ -129,9 +133,25 @@ export function MobileRemoteSurfaceOverlay(props: MobileRemoteSurfaceOverlayProp
     if (!activeRemoteSurface || !remoteSurfaceSource || !remoteSurfaceTargetKey) {
       setCachedEntries([]);
       setReadyByTargetKey({});
+      setFailedByTargetKey({});
       return;
     }
     const sourceFingerprint = getSourceFingerprint(remoteSurfaceSource);
+    remoteSurfaceOpenTimingRef.current[remoteSurfaceTargetKey] = {
+      startedAt: Date.now(),
+      surface: activeRemoteSurface.surface,
+    };
+    loggedReadyTargetKeysRef.current[remoteSurfaceTargetKey] = false;
+    lastComputerTimingLogRef.current = null;
+    setFailedByTargetKey(current => ({ ...current, [remoteSurfaceTargetKey]: false }));
+    console.log('[remote-surface] open:start', {
+      surface: activeRemoteSurface.surface,
+      targetKey: remoteSurfaceTargetKey,
+      deviceId: activeRemoteSurface.deviceId ?? null,
+      workspaceId: activeRemoteSurface.workspaceId ?? null,
+      sessionId: activeRemoteSurface.sessionId ?? null,
+      url: remoteSurfaceSource.uri,
+    });
     const nextEntry: CachedRemoteSurfaceEntry = {
       key: remoteSurfaceTargetKey,
       target: activeRemoteSurface,
@@ -308,9 +328,19 @@ true;
     if (!targetKey) {
       return;
     }
+    const timing = remoteSurfaceOpenTimingRef.current[targetKey];
+    if (timing && !loggedReadyTargetKeysRef.current[targetKey]) {
+      loggedReadyTargetKeysRef.current[targetKey] = true;
+      console.log('[remote-surface] ready', {
+        surface: timing.surface,
+        targetKey,
+        elapsedMs: Date.now() - timing.startedAt,
+      });
+    }
     setReadyByTargetKey(current =>
       current[targetKey] ? current : { ...current, [targetKey]: true }
     );
+    setFailedByTargetKey(current => (current[targetKey] ? { ...current, [targetKey]: false } : current));
     if (targetKey === remoteSurfaceTargetKey) {
       onSetRemoteSurfaceReady(true);
     }
@@ -332,6 +362,16 @@ true;
         if (isActiveEntry) {
           clearLifecycleReconnectOverlay();
         }
+        if (
+          isActiveEntry &&
+          (parsed.remoteDesktopWebRtcDebug ||
+            parsed.remoteComputerDebug ||
+            parsed.remoteTerminalDebug)
+        ) {
+          setFailedByTargetKey(current =>
+            current[entry.key] ? { ...current, [entry.key]: false } : current
+          );
+        }
         if (entry.target.surface === 'terminal' && parsed.remoteTerminalDebug) {
           console.log('[remoteSurfaceTerminalDebug]', parsed.remoteTerminalDebug);
         }
@@ -346,6 +386,64 @@ true;
               ? parsed.remoteComputerDebug
               : null;
           if (parsed.remoteDesktopWebRtcDebug || parsed.videoState) {
+            const timing = remoteSurfaceOpenTimingRef.current[entry.key];
+            const playerDebug =
+              parsed.remoteDesktopWebRtcDebug &&
+              typeof parsed.remoteDesktopWebRtcDebug === 'object' &&
+              parsed.remoteDesktopWebRtcDebug.player &&
+              typeof parsed.remoteDesktopWebRtcDebug.player === 'object'
+                ? parsed.remoteDesktopWebRtcDebug.player
+                : null;
+            const viewerSteps =
+              parsed.remoteDesktopWebRtcDebug &&
+              typeof parsed.remoteDesktopWebRtcDebug === 'object' &&
+              Array.isArray(parsed.remoteDesktopWebRtcDebug.viewerSteps)
+                ? parsed.remoteDesktopWebRtcDebug.viewerSteps
+                : [];
+            const lastViewerStep =
+              viewerSteps.length > 0 ? viewerSteps[viewerSteps.length - 1] : null;
+            const timingLog = {
+              elapsedMs: timing ? Date.now() - timing.startedAt : null,
+              targetKey: entry.key,
+              sessionId: playerDebug?.sessionId ?? entry.target.sessionId ?? null,
+              streamId: playerDebug?.streamId ?? null,
+              webRtcBootstrapping: playerDebug?.webRtcBootstrapping ?? null,
+              webRtcConnected: playerDebug?.webRtcConnected ?? null,
+              hasRenderableVideo: playerDebug?.hasRenderableVideo ?? null,
+              hasRemoteStream: playerDebug?.hasRemoteStream ?? null,
+              showStatusOverlay: playerDebug?.showStatusOverlay ?? null,
+              showControls: playerDebug?.showControls ?? null,
+              hideWindowChrome: playerDebug?.hideWindowChrome ?? null,
+              controlsRendered: playerDebug?.floatingDesktopControlsRendered ?? null,
+              lastViewerStep:
+                lastViewerStep && typeof lastViewerStep === 'object'
+                  ? {
+                      step: lastViewerStep.step ?? null,
+                      ts: lastViewerStep.ts ?? null,
+                      peerConnectionState: lastViewerStep.peerConnectionState ?? null,
+                      peerIceConnectionState: lastViewerStep.peerIceConnectionState ?? null,
+                      peerIceGatheringState: lastViewerStep.peerIceGatheringState ?? null,
+                      peerSignalingState: lastViewerStep.peerSignalingState ?? null,
+                    }
+                  : null,
+              videoState: parsed.videoState ?? [],
+            };
+            const timingLogKey = JSON.stringify({
+              sessionId: timingLog.sessionId,
+              streamId: timingLog.streamId,
+              webRtcBootstrapping: timingLog.webRtcBootstrapping,
+              webRtcConnected: timingLog.webRtcConnected,
+              hasRenderableVideo: timingLog.hasRenderableVideo,
+              hasRemoteStream: timingLog.hasRemoteStream,
+              showStatusOverlay: timingLog.showStatusOverlay,
+              controlsRendered: timingLog.controlsRendered,
+              lastViewerStep: timingLog.lastViewerStep,
+              videoState: timingLog.videoState,
+            });
+            if (lastComputerTimingLogRef.current !== timingLogKey) {
+              lastComputerTimingLogRef.current = timingLogKey;
+              console.log('[remote-surface] computer:stream-timing', timingLog);
+            }
             const debugPayload = {
               remoteComputerDebug,
               remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug ?? null,
@@ -386,8 +484,7 @@ true;
     Boolean(remoteSurfaceTargetKey && readyByTargetKey[remoteSurfaceTargetKey]) ||
     remoteSurfaceReady;
   const shouldShowVisibleOverlay = Boolean(activeRemoteSurface);
-  const shouldShowNativeTerminalHeader =
-    shouldShowVisibleOverlay && activeRemoteSurface?.surface === 'terminal';
+  const shouldShowNativeTerminalHeader = false;
   const terminalHeaderTopInset =
     shouldShowNativeTerminalHeader && Platform.OS === 'ios' ? 50 : 0;
   const terminalHeaderHeight = shouldShowNativeTerminalHeader
@@ -400,6 +497,16 @@ true;
   const shouldShowReconnectOverlay =
     shouldShowVisibleOverlay &&
     showLifecycleReconnectOverlay &&
+    (activeRemoteSurface?.surface === 'computer' || activeRemoteSurface?.surface === 'terminal');
+  const activeTargetFailed = Boolean(
+    remoteSurfaceTargetKey && failedByTargetKey[remoteSurfaceTargetKey]
+  );
+  const shouldShowDeviceUnreachableOverlay =
+    shouldShowVisibleOverlay &&
+    activeTargetFailed &&
+    (activeRemoteSurface?.surface === 'computer' || activeRemoteSurface?.surface === 'terminal');
+  const shouldShowNativeSurfaceBack =
+    shouldShowVisibleOverlay &&
     (activeRemoteSurface?.surface === 'computer' || activeRemoteSurface?.surface === 'terminal');
   const overlayContainerStyle = shouldShowVisibleOverlay
     ? [
@@ -428,6 +535,7 @@ true;
           const usesEmbeddedBackChrome = entry.target.surface === 'computer';
           const isEntryReady =
             Boolean(readyByTargetKey[entry.key]) || (isActiveEntry && remoteSurfaceReady);
+          const isEntryFailed = Boolean(failedByTargetKey[entry.key]);
           return (
             <WebView
               key={`remote-surface-webview-${webViewReloadKey}-${entry.key}-${entry.sourceFingerprint}`}
@@ -449,7 +557,10 @@ true;
                         top: terminalHeaderHeight,
                       }
                     : null),
-                  opacity: isActiveEntry && (isEntryReady || usesEmbeddedBackChrome) ? 1 : 0,
+                  opacity:
+                    isActiveEntry && !isEntryFailed && (isEntryReady || usesEmbeddedBackChrome)
+                      ? 1
+                      : 0,
                   zIndex: isActiveEntry ? 2 : 1,
                 },
               ]}
@@ -539,6 +650,14 @@ true;
                   nativeEvent.statusCode,
                   nativeEvent.url
                 );
+                if (nativeEvent.statusCode >= 500) {
+                  setFailedByTargetKey(current => ({ ...current, [entry.key]: true }));
+                  setReadyByTargetKey(current =>
+                    current[entry.key] ? { ...current, [entry.key]: false } : current
+                  );
+                  onSetRemoteSurfaceReady(false);
+                  setShowLifecycleReconnectOverlay(true);
+                }
                 onHandleTransientWebViewError(nativeEvent.statusCode);
               }}
               onLoadProgress={syntheticEvent => {
@@ -555,7 +674,7 @@ true;
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                if (isActiveEntry && webViewRetryTimeoutRef.current) {
+                if (isActiveEntry && !failedByTargetKey[entry.key] && webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;
                 }
@@ -573,7 +692,7 @@ true;
           );
         })}
         {shouldShowVisibleOverlay &&
-        !isActiveTargetReady &&
+        (!isActiveTargetReady || (remoteSurfaceTargetKey && failedByTargetKey[remoteSurfaceTargetKey])) &&
         activeRemoteSurface?.surface !== 'computer' ? (
           <View
             pointerEvents="none"
@@ -591,7 +710,58 @@ true;
             }}
           />
         ) : null}
-        {shouldShowReconnectOverlay ? (
+        {shouldShowDeviceUnreachableOverlay ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: activeRemoteSurface?.surface === 'terminal' ? terminalHeaderHeight : 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              zIndex: 40,
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingHorizontal: 28,
+              backgroundColor: '#020617',
+            }}
+          >
+            <View
+              style={{
+                maxWidth: 330,
+                borderRadius: 18,
+                paddingHorizontal: 18,
+                paddingVertical: 16,
+                backgroundColor: 'rgba(15, 23, 42, 0.96)',
+                borderWidth: 1,
+                borderColor: 'rgba(148, 163, 184, 0.34)',
+              }}
+            >
+              <Text
+                style={{
+                  color: '#f8fafc',
+                  fontSize: 16,
+                  fontWeight: '800',
+                  textAlign: 'center',
+                }}
+              >
+                Device unreachable
+              </Text>
+              <Text
+                style={{
+                  marginTop: 8,
+                  color: '#cbd5e1',
+                  fontSize: 13,
+                  fontWeight: '600',
+                  lineHeight: 18,
+                  textAlign: 'center',
+                }}
+              >
+                Reconnecting to the live stream...
+              </Text>
+            </View>
+          </View>
+        ) : shouldShowReconnectOverlay ? (
           <View
             pointerEvents="none"
             style={{
@@ -616,6 +786,39 @@ true;
               Reconnecting
             </Text>
           </View>
+        ) : null}
+        {shouldShowNativeSurfaceBack ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Back from ${activeRemoteSurface?.surface === 'terminal' ? 'terminal' : 'desktop'}`}
+            hitSlop={14}
+            onPress={onCloseRemoteSurface}
+            style={{
+              position: 'absolute',
+              left: 12,
+              top:
+                activeRemoteSurface?.surface === 'computer'
+                  ? Platform.OS === 'ios'
+                    ? 12
+                    : 10
+                  : Platform.OS === 'ios'
+                    ? 48
+                    : 14,
+              zIndex: 80,
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(15, 23, 42, 0.88)',
+              borderWidth: 1,
+              borderColor: 'rgba(148, 163, 184, 0.45)',
+            }}
+          >
+            <Text style={{ color: '#f8fafc', fontSize: 28, fontWeight: '700', lineHeight: 32 }}>
+              ‹
+            </Text>
+          </Pressable>
         ) : null}
         {shouldShowNativeTerminalHeader ? (
           <View

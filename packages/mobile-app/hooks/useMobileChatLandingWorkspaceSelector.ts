@@ -331,6 +331,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     rootAgentName,
     defaultWorkspaceId,
     selectedWorkspaceId,
+    hasUserSelectedWorkspaceRef,
   } = props;
   const lastValidVisibleHomeReferencesRef = useRef<HomeTrackedReference[]>([]);
   const visibleHomeReferences = useMemo(() => {
@@ -512,11 +513,20 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     [chatLandingAglitOptions, defaultWorkspaceId]
   );
 
+  const hasUserSelectedWorkspace = Boolean(hasUserSelectedWorkspaceRef?.current);
   const selectedChatLandingAglit = useMemo(
-    () =>
-      chatLandingAglitOptions.find((option: any) => option.id === selectedWorkspaceId) ??
-      chatLandingAglitOptions.find((option: any) => option.id === preferredWorkspaceId) ??
-      chatLandingAglitOptions[0] ?? {
+    () => {
+      const shouldPreferManagedWorkspace =
+        !hasUserSelectedWorkspace &&
+        selectedWorkspaceId === defaultWorkspaceId &&
+        preferredWorkspaceId !== defaultWorkspaceId;
+      return (
+        chatLandingAglitOptions.find(
+          (option: any) =>
+            option.id === (shouldPreferManagedWorkspace ? preferredWorkspaceId : selectedWorkspaceId)
+        ) ??
+        chatLandingAglitOptions.find((option: any) => option.id === preferredWorkspaceId) ??
+        chatLandingAglitOptions[0] ?? {
         id: defaultWorkspaceId,
         label: DEFAULT_WORKSPACE_LABEL,
         primaryLabel: DEFAULT_WORKSPACE_LABEL,
@@ -525,10 +535,13 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         primaryAssistantAgentId: rootChatLandingAssistant.id || rootAgentId,
         primaryAssistantName: rootAgentName,
         primaryAssistantShortDescription: '',
-      },
+      }
+      );
+    },
     [
       chatLandingAglitOptions,
       defaultWorkspaceId,
+      hasUserSelectedWorkspace,
       preferredWorkspaceId,
       rootAgentId,
       rootAgentName,

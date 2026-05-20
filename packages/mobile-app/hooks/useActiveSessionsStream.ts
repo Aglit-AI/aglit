@@ -181,27 +181,27 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
       return;
     }
 
-    const rawAgentId = activeChatAgentId?.trim();
-    if (!rawAgentId) {
-      cleanupStream();
-      setActiveSessions(new Map());
-      return;
-    }
-
     cleanupStream();
 
     const controller = new AbortController();
     sseAbortControllerRef.current = controller;
 
     try {
-      const resolvedAgent = resolveAgentTarget(rawAgentId, activeRemoteDeviceIdRef.current);
+      const rawAgentId = activeChatAgentId?.trim();
+      const resolvedAgent = rawAgentId
+        ? resolveAgentTarget(rawAgentId, activeRemoteDeviceIdRef.current)
+        : null;
       const streamUrl = remoteRuntimeClient.url(
         RuntimeApiEndpoint.ACTIVE_CHATS_STREAM,
         {},
         {
           query: {
-            agentId: resolvedAgent.agentId,
-            ...(resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : {}),
+            ...(resolvedAgent?.agentId ? { agentId: resolvedAgent.agentId } : {}),
+            ...(resolvedAgent?.deviceId
+              ? { deviceId: resolvedAgent.deviceId }
+              : activeRemoteDeviceIdRef.current
+                ? { deviceId: activeRemoteDeviceIdRef.current }
+                : {}),
           },
         }
       );

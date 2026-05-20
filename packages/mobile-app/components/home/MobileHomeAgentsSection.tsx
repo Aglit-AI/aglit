@@ -18,6 +18,9 @@ type MobileHomeAgentsSectionProps = {
   styles: typeof mobileAppStyles;
   t: TypedTFunction;
   sectionMaxWidth: number;
+  themeStyles: {
+    gradientColors: [string, string, string];
+  };
   agentsSectionTitle: string;
   agentsLoading: boolean;
   agentsError: string | null;
@@ -46,6 +49,7 @@ export function MobileHomeAgentsSection({
   styles,
   t,
   sectionMaxWidth,
+  themeStyles,
   agentsSectionTitle,
   agentsLoading,
   agentsError,
@@ -67,7 +71,7 @@ export function MobileHomeAgentsSection({
   return (
     <View style={[styles.section, styles.homeAgentsSection, { maxWidth: sectionMaxWidth }]}>
       <View style={styles.sectionHeader}>
-        <Sparkles size={18} color="#38bdf8" strokeWidth={2.2} />
+        <Sparkles size={18} color={themeStyles.gradientColors[0]} strokeWidth={2.2} />
         <View>
           <Text style={styles.sectionTitle}>{agentsSectionTitle}</Text>
           <Text style={styles.sectionSubtitle}>{t('home.agentsSection.subtitle')}</Text>
@@ -76,12 +80,12 @@ export function MobileHomeAgentsSection({
 
       {isRestoringSession ? (
         <View style={styles.agentsMessage}>
-          <ActivityIndicator size="small" color="#38bdf8" />
+          <ActivityIndicator size="small" color={themeStyles.gradientColors[0]} />
           <Text style={styles.menuLoaderLabel}>{t('mobile.connectingToDesktop')}</Text>
         </View>
       ) : agentsLoading ? (
         <View style={styles.agentsMessage}>
-          <ActivityIndicator size="small" color="#38bdf8" />
+          <ActivityIndicator size="small" color={themeStyles.gradientColors[0]} />
           <Text style={styles.menuLoaderLabel}>{t('mobile.loadingAgents')}</Text>
         </View>
       ) : agentsError ? (
@@ -160,7 +164,7 @@ export function MobileHomeAgentsSection({
                             colors={
                               isRestoringSession
                                 ? ['#1e3a8a', '#1d4ed8']
-                                : ['#38bdf8', '#2563eb', '#4f46e5']
+                                : themeStyles.gradientColors
                             }
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 1 }}
@@ -189,7 +193,7 @@ export function MobileHomeAgentsSection({
                           accessibilityHint={t('mobileApp.agents.speakHint')}
                         >
                           <LinearGradient
-                            colors={['#0f172a', '#1e293b']}
+                            colors={[themeStyles.gradientColors[2], '#1e293b']}
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 1 }}
                             style={styles.agentLaunchGradient}

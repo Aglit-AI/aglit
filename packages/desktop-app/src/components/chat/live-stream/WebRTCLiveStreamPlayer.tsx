@@ -185,6 +185,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     width: number;
     height: number;
   } | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
+    typeof window === 'undefined'
+      ? null
+      : { width: window.innerWidth, height: window.innerHeight }
+  );
   const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
   const [desktopDockPosition, setDesktopDockPosition] = useState<{ x: number; y: number } | null>(
     null
@@ -208,6 +213,28 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     setDesktopDockExpanded(true);
     setDesktopDockPosition(null);
   }, [hideWindowChrome, stream.sessionId, stream.streamId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updateViewportSize = () => {
+      const width = window.visualViewport?.width ?? window.innerWidth;
+      const height = window.visualViewport?.height ?? window.innerHeight;
+      setViewportSize(previous =>
+        previous?.width === width && previous?.height === height ? previous : { width, height }
+      );
+    };
+    updateViewportSize();
+    window.addEventListener('resize', updateViewportSize);
+    window.visualViewport?.addEventListener('resize', updateViewportSize);
+    window.visualViewport?.addEventListener('scroll', updateViewportSize);
+    return () => {
+      window.removeEventListener('resize', updateViewportSize);
+      window.visualViewport?.removeEventListener('resize', updateViewportSize);
+      window.visualViewport?.removeEventListener('scroll', updateViewportSize);
+    };
+  }, []);
 
   const handleDesktopDockPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
@@ -525,6 +552,25 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     effectiveRenderSurfaceSize.height > 0
       ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
+  const shouldUseTinyLandscapeStreamLayout =
+    !isPreview &&
+    !mobileClient &&
+    streamType === 'desktop' &&
+    Boolean(viewportSize) &&
+    viewportSize!.width < 640 &&
+    viewportSize!.height > viewportSize!.width;
+  const tinyLandscapeContentStyle =
+    shouldUseTinyLandscapeStreamLayout && viewportSize
+      ? {
+          position: 'absolute' as const,
+          width: `${viewportSize.height}px`,
+          height: `${viewportSize.width}px`,
+          left: '50%',
+          top: '50%',
+          transform: 'translate(-50%, -50%) rotate(90deg)',
+          transformOrigin: 'center center',
+        }
+      : null;
   const renderFallbackFrame = () => {
     if (!lastVisibleFrameSrc) {
       return null;
@@ -543,6 +589,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     !isPreview &&
     shouldShowStatusOverlay &&
     (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface || waitingForDecodedVideo);
+  const connectingStatusText =
+    streamType === 'desktop'
+      ? 'Connecting to interactive desktop...'
+      : t('liveStream.visualWindow.connectingLiveStream');
   const statusOverlay = showStatusOverlay ? (
     <div
       className={`relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300 ${
@@ -554,7 +604,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ) : null}
       <span className="text-xs">
         {webRtcBootstrapping || waitingForDecodedVideo
-          ? t('liveStream.visualWindow.connectingLiveStream')
+          ? connectingStatusText
           : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
       </span>
     </div>
@@ -612,7 +662,45 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : undefined;
     const dockPositionClassName = desktopDockPosition
       ? 'left-0 top-0'
-      : 'right-3 top-[max(3.5rem,env(safe-area-inset-top))]';
+      : shouldUseTinyLandscapeStreamLayout
+        ? 'right-4 top-[9rem]'
+        : 'right-3 top-[max(3.5rem,env(safe-area-inset-top))]';
+    const backButtonClassName = shouldUseTinyLandscapeStreamLayout
+      ? 'pointer-events-auto absolute right-4 top-[5.25rem] z-50 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/86 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80'
+      : 'pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/86 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80';
+    const controlsContent = floatingRightContent ?? rightContent;
+    if (shouldUseTinyLandscapeStreamLayout) {
+      return (
+        <>
+          {onBack ? (
+            <button
+              type="button"
+              data-dock-action="true"
+              onClick={onBack}
+              className={backButtonClassName}
+              aria-label={t('chatHeader.goBack')}
+            >
+              <span className="text-3xl leading-none">‹</span>
+            </button>
+          ) : null}
+          {controlsContent ? (
+            <div
+              data-dock-action="true"
+              className="pointer-events-auto absolute right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+              style={{
+                background: 'rgba(30, 41, 59, 0.92)',
+                border: '1px solid rgba(15, 23, 42, 0.5)',
+                boxShadow:
+                  '0 14px 34px rgba(15, 23, 42, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.22) inset',
+                color: '#ffffff',
+              }}
+            >
+              {controlsContent}
+            </div>
+          ) : null}
+        </>
+      );
+    }
     return (
       <>
         {onBack ? (
@@ -620,14 +708,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             type="button"
             data-dock-action="true"
             onClick={onBack}
-            className="pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-500/45 bg-slate-900/86 text-white shadow-[0_8px_24px_rgba(15,23,42,0.32)] backdrop-blur-md transition hover:bg-slate-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200/80"
+            className={backButtonClassName}
             aria-label={t('chatHeader.goBack')}
           >
             <span className="text-3xl leading-none">‹</span>
           </button>
         ) : null}
         <div
-          className={`pointer-events-auto absolute z-40 max-h-[calc(100%-4.5rem)] cursor-grab touch-none active:cursor-grabbing ${dockPositionClassName}`}
+          className={`pointer-events-auto absolute z-[70] max-h-[calc(100%-4.5rem)] cursor-grab touch-none active:cursor-grabbing ${dockPositionClassName}`}
           style={dockPositionStyle}
           onPointerDown={handleDesktopDockPointerDown}
         >
@@ -675,7 +763,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   data-dock-action="true"
                   className="relative flex min-h-0 w-full flex-col items-stretch overflow-visible pt-1"
                 >
-                  {floatingRightContent ?? rightContent}
+                  {controlsContent}
                 </div>
               ) : null}
             </div>
@@ -692,6 +780,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     floatingRightContent,
     rightContent,
     showControls,
+    shouldUseTinyLandscapeStreamLayout,
     t,
   ]);
 
@@ -705,6 +794,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       sessionId: stream.sessionId ?? null,
       streamId: stream.streamId ?? null,
       allowFrameFallback,
+      hideWindowChrome,
+      showControls,
+      desktopDockExpanded,
+      floatingDesktopControlsRendered: Boolean(floatingDesktopControls),
+      rightContentRendered: Boolean(rightContent),
+      floatingRightContentRendered: Boolean(floatingRightContent),
+      tinyLandscapeStreamLayout: shouldUseTinyLandscapeStreamLayout,
+      viewportSize,
       webRtcConnected,
       webRtcBootstrapping,
       hasRenderableVideo,
@@ -739,11 +836,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
   }, [
     allowFrameFallback,
+    desktopDockExpanded,
     displayFallbackFramePath,
     fallbackFrameRefreshTick,
+    floatingDesktopControls,
+    floatingRightContent,
     hasRenderableVideo,
     hasLiveRemoteVideoTrack,
     hasConnectedRemoteVideoTrack,
+    hideWindowChrome,
     lastVisibleFrameSrc,
     metadataSurfaceSize,
     prefersConnectedVideoSurface,
@@ -755,8 +856,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     shouldRenderInMetadataAspect,
     shouldRefreshFallbackFrame,
     shouldUseImageFallback,
+    shouldUseTinyLandscapeStreamLayout,
     stream.sessionId,
     stream.streamId,
+    rightContent,
+    showControls,
+    viewportSize,
     visualFrames.length,
     webRtcBootstrapping,
     webRtcConnected,
@@ -804,10 +909,22 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"
-        className={`${isPreview ? (borderless ? 'flex-1' : '') : borderless ? 'min-h-0 flex-1' : 'min-h-[420px] flex-1'} ${isInteractive ? 'cursor-none' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        className={`${
+          shouldUseTinyLandscapeStreamLayout
+            ? 'min-h-0 flex-1'
+            : isPreview
+              ? borderless
+                ? 'flex-1'
+                : ''
+              : borderless
+                ? 'min-h-0 flex-1'
+                : 'min-h-[420px] flex-1'
+        } ${isInteractive ? 'cursor-none' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive ? { touchAction: 'none' as const } : {}),
+          ...(tinyLandscapeContentStyle ?? {}),
+          ...(shouldUseTinyLandscapeStreamLayout ? { zIndex: 0 } : {}),
         }}
         onClick={onClick}
         onPointerDown={onPointerDown}
@@ -910,7 +1027,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ref={webRtcVideoRef}
                 data-testid="webrtc-live-stream-video"
                 className={`select-none transition-opacity duration-150 ${
-                  mobileClient
+                  shouldUseTinyLandscapeStreamLayout
+                    ? 'h-full w-full object-cover'
+                    : mobileClient
                     ? 'h-auto w-auto max-h-full max-w-full object-contain'
                     : shouldRenderInMetadataAspect
                       ? 'h-full max-w-none object-fill'

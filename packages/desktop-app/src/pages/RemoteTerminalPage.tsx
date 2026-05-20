@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { RemoteMobileSurfaceFrame } from '../components/remote/RemoteMobileSurfaceFrame';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import {
   InteractiveTerminal,
@@ -621,8 +622,15 @@ export function RemoteTerminalPage() {
     }
   }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, requestMobileAuthRepair]);
 
+  const renderMobileAwareStatus = (screen: ReactElement) =>
+    isMobileEmbed ? (
+      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false}>{screen}</RemoteMobileSurfaceFrame>
+    ) : (
+      screen
+    );
+
   if (!mobileBridgeReady || !mobileAuthReady) {
-    return (
+    return renderMobileAwareStatus(
       <RemoteSurfaceStatusScreen
         title="Preparing secure remote session..."
         message="Restoring mobile signing keys before the terminal starts."
@@ -647,7 +655,7 @@ export function RemoteTerminalPage() {
   }
 
   if (!isMobileEmbed && !effectiveAuthReady) {
-    return (
+    return renderMobileAwareStatus(
       <RemoteSurfaceStatusScreen
         title={
           effectiveAuthStatus === 'error'
@@ -662,14 +670,8 @@ export function RemoteTerminalPage() {
     );
   }
 
-  return (
-    <div
-      className={
-        isMobileEmbed
-          ? 'fixed inset-0 z-[9999] flex h-[100dvh] w-screen overflow-hidden bg-slate-950'
-          : 'absolute inset-0 overflow-hidden bg-slate-950'
-      }
-    >
+  const terminalSurface = (
+    <div className="h-full w-full overflow-hidden bg-slate-950">
       <InteractiveTerminal
         key={terminalAutoLaunchKey}
         launchTerminal={launchTerminal}
@@ -691,4 +693,14 @@ export function RemoteTerminalPage() {
       />
     </div>
   );
+
+  if (isMobileEmbed) {
+    return (
+      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack>
+        {terminalSurface}
+      </RemoteMobileSurfaceFrame>
+    );
+  }
+
+  return <div className="absolute inset-0 overflow-hidden bg-slate-950">{terminalSurface}</div>;
 }

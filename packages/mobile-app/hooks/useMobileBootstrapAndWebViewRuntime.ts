@@ -7,6 +7,18 @@ import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 import { arrayBufferToBase64 } from '../crypto';
 
+const resolveMountedTargetDeviceId = (
+  target: { deviceId?: unknown } | null | undefined,
+  fallbackDeviceId: string | null | undefined
+): string | null => {
+  if (typeof target?.deviceId === 'string' && target.deviceId.trim().length > 0) {
+    return target.deviceId.trim();
+  }
+  return typeof fallbackDeviceId === 'string' && fallbackDeviceId.trim().length > 0
+    ? fallbackDeviceId.trim()
+    : null;
+};
+
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
     mountedChatTarget,
@@ -81,10 +93,41 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
                 signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64),
             }
           : null;
-      const encryptionKeys = encryptionKeysRef.current;
-      const aesKeyBase64 = derivedAesKeyRef.current
-        ? arrayBufferToBase64(derivedAesKeyRef.current)
+      const targetDeviceId = resolveMountedTargetDeviceId(
+        mountedChatTarget,
+        activeRemoteDeviceIdRef.current
+      );
+      const targetRemoteSession = targetDeviceId
+        ? remoteSessionByDeviceRef.current[targetDeviceId]
         : null;
+      const targetRemoteSessionId =
+        typeof targetRemoteSession?.sessionId === 'string' &&
+        targetRemoteSession.sessionId.trim().length > 0
+          ? targetRemoteSession.sessionId.trim()
+          : null;
+      const targetRemoteSessionToken =
+        typeof targetRemoteSession?.sessionToken === 'string' &&
+        targetRemoteSession.sessionToken.trim().length > 0
+          ? targetRemoteSession.sessionToken.trim()
+          : null;
+      const targetServerPublicKey =
+        typeof targetRemoteSession?.serverPublicKey === 'string' &&
+        targetRemoteSession.serverPublicKey.trim().length > 0
+          ? targetRemoteSession.serverPublicKey.trim()
+          : null;
+      const encryptionKeys =
+        encryptionKeysRef.current && targetServerPublicKey
+          ? {
+              ...encryptionKeysRef.current,
+              serverPublicKeyBase64: targetServerPublicKey,
+            }
+          : encryptionKeysRef.current;
+      const aesKeyBase64 =
+        derivedAesKeyRef.current &&
+        (!targetServerPublicKey ||
+          encryptionKeysRef.current?.serverPublicKeyBase64 === targetServerPublicKey)
+          ? arrayBufferToBase64(derivedAesKeyRef.current)
+          : null;
       const mobileAppState = AppState.currentState;
       const runtimeUpdateScript = `
 (function () {
@@ -114,11 +157,13 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       } catch (error) {
       }
     }
-    var remoteSessionId = ${JSON.stringify(remoteSessionIdRef.current)};
+    var remoteSessionId = ${JSON.stringify(targetRemoteSessionId ?? remoteSessionIdRef.current)};
     if (remoteSessionId) {
       window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
     }
-    var remoteSessionToken = ${JSON.stringify(remoteSessionTokenRef.current)};
+    var remoteSessionToken = ${JSON.stringify(
+      targetRemoteSessionToken ?? remoteSessionTokenRef.current
+    )};
     if (remoteSessionToken) {
       window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
       if (window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__ === 'object') {
@@ -191,6 +236,7 @@ true;
     },
     [
       accessTokenRef,
+      activeRemoteDeviceIdRef,
       chatWebViewRef,
       clientInstanceIdRef,
       derivedAesKeyRef,
@@ -198,6 +244,7 @@ true;
       inferSigningAlgorithm,
       mountedChatTarget,
       publicSessionIdRef,
+      remoteSessionByDeviceRef,
       remoteSessionIdRef,
       remoteSessionTokenRef,
       signingKeysRef,

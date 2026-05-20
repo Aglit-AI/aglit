@@ -240,6 +240,140 @@ configureMobileNotificationSetup();
 const accessibleCompanyRolesCacheByUser = new Map<string, CompanyRoleRecord[]>();
 const accessibleCompanyRolesRequestByUser = new Map<string, Promise<CompanyRoleRecord[]>>();
 
+type MobileRgbColor = {
+  r: number;
+  g: number;
+  b: number;
+};
+
+type MobileHslColor = {
+  h: number;
+  s: number;
+  l: number;
+};
+
+const DARK_CHAT_LANDING_SURFACE: MobileRgbColor = { r: 2, g: 6, b: 23 };
+
+const clampColorUnit = (value: number): number => Math.max(0, Math.min(1, value));
+const clampColorByte = (value: number): number => Math.max(0, Math.min(255, Math.round(value)));
+
+const parseMobileHexColor = (value: string | undefined): MobileRgbColor | null => {
+  if (!value) {
+    return null;
+  }
+  const normalized = value.trim().replace(/^#/, '');
+  const expanded =
+    normalized.length === 3
+      ? normalized
+          .split('')
+          .map(channel => `${channel}${channel}`)
+          .join('')
+      : normalized;
+  if (!/^[0-9a-f]{6}$/i.test(expanded)) {
+    return null;
+  }
+  return {
+    r: Number.parseInt(expanded.slice(0, 2), 16),
+    g: Number.parseInt(expanded.slice(2, 4), 16),
+    b: Number.parseInt(expanded.slice(4, 6), 16),
+  };
+};
+
+const mobileRgbToHex = (value: MobileRgbColor): string =>
+  `#${[value.r, value.g, value.b]
+    .map(channel => clampColorByte(channel).toString(16).padStart(2, '0'))
+    .join('')}`;
+
+const mobileRgbToHsl = (value: MobileRgbColor): MobileHslColor => {
+  const r = clampColorUnit(value.r / 255);
+  const g = clampColorUnit(value.g / 255);
+  const b = clampColorUnit(value.b / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let h = 0;
+  if (delta > 0) {
+    if (max === r) {
+      h = ((g - b) / delta + (g < b ? 6 : 0)) / 6;
+    } else if (max === g) {
+      h = ((b - r) / delta + 2) / 6;
+    } else {
+      h = ((r - g) / delta + 4) / 6;
+    }
+  }
+  const l = (max + min) / 2;
+  const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
+  return { h, s, l };
+};
+
+const mobileHslToRgb = (value: MobileHslColor): MobileRgbColor => {
+  const h = ((value.h % 1) + 1) % 1;
+  const s = clampColorUnit(value.s);
+  const l = clampColorUnit(value.l);
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hueToRgb = (t: number): number => {
+    let local = t;
+    if (local < 0) {
+      local += 1;
+    }
+    if (local > 1) {
+      local -= 1;
+    }
+    if (local < 1 / 6) {
+      return p + (q - p) * 6 * local;
+    }
+    if (local < 1 / 2) {
+      return q;
+    }
+    if (local < 2 / 3) {
+      return p + (q - p) * (2 / 3 - local) * 6;
+    }
+    return p;
+  };
+  return {
+    r: hueToRgb(h + 1 / 3) * 255,
+    g: hueToRgb(h) * 255,
+    b: hueToRgb(h - 1 / 3) * 255,
+  };
+};
+
+const liftMobileColorForDarkSurface = (value: string, minLightness: number): string => {
+  const rgb = parseMobileHexColor(value);
+  if (!rgb) {
+    return value;
+  }
+  const hsl = mobileRgbToHsl(rgb);
+  return mobileRgbToHex(
+    mobileHslToRgb({
+      h: hsl.h,
+      s: clampColorUnit(Math.max(hsl.s * 0.9, hsl.s > 0.08 ? 0.34 : 0)),
+      l: Math.max(hsl.l, minLightness),
+    })
+  );
+};
+
+const getRelativeColorLuminance = (value: MobileRgbColor): number => {
+  const channel = (component: number): number => {
+    const normalized = clampColorUnit(component / 255);
+    return normalized <= 0.03928
+      ? normalized / 12.92
+      : Math.pow((normalized + 0.055) / 1.055, 2.4);
+  };
+  return channel(value.r) * 0.2126 + channel(value.g) * 0.7152 + channel(value.b) * 0.0722;
+};
+
+const hasReadableContrastOnDarkLanding = (value: string | undefined): boolean => {
+  const rgb = parseMobileHexColor(value);
+  if (!rgb) {
+    return false;
+  }
+  const foreground = getRelativeColorLuminance(rgb);
+  const background = getRelativeColorLuminance(DARK_CHAT_LANDING_SURFACE);
+  const contrast = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  return contrast >= 4.5;
+};
+
 const toEmailLocalPart = (value: string): string =>
   value
     .trim()
@@ -503,6 +637,17 @@ function AppContent(): React.JSX.Element {
   const [activeRemoteSurface, setActiveRemoteSurface] = useState<ActiveRemoteSurfaceTarget | null>(
     null
   );
+  const openRemoteOverlaySurfaceRef = useRef<
+    | ((
+        surface: 'computer' | 'terminal',
+        requestedDeviceId?: string | null,
+        options?: {
+          workspaceId?: string | null;
+          urlPath?: string | null;
+        }
+      ) => Promise<void>)
+    | null
+  >(null);
   const [remoteSurfaceReady, setRemoteSurfaceReady] = useState(false);
   const remoteAuthBootstrapReady = useMobileRemoteAuthStore(
     state => state.remoteAuthBootstrapReady
@@ -1352,6 +1497,8 @@ function AppContent(): React.JSX.Element {
     spoofTokenRef,
     remoteSessionTokenRef,
     remoteSessionIdRef,
+    remoteSessionByDeviceRef,
+    remoteSessionByDevice,
     clientInstanceIdRef,
     signingKeysRef,
     encryptionKeysRef,
@@ -1851,27 +1998,30 @@ function AppContent(): React.JSX.Element {
     if (!primary) {
       return chatLandingPersonalization?.theme;
     }
+    const liftedPrimary = liftMobileColorForDarkSurface(primary, 0.6);
     const secondary =
       typeof brandColors?.secondary === 'string' && brandColors.secondary.trim().length > 0
         ? brandColors.secondary.trim()
         : primary;
+    const liftedSecondary = liftMobileColorForDarkSurface(secondary, 0.64);
     const accent =
       typeof brandColors?.accent === 'string' && brandColors.accent.trim().length > 0
         ? brandColors.accent.trim()
         : secondary;
+    const liftedAccent = liftMobileColorForDarkSurface(accent, 0.68);
     const textOnPrimary =
       typeof brandColors?.textOnPrimary === 'string' && brandColors.textOnPrimary.trim().length > 0
         ? brandColors.textOnPrimary.trim()
         : undefined;
     return {
       ...chatLandingPersonalization?.theme,
-      accentGradient: [primary, secondary, accent],
-      buttonGradient: [primary, secondary, accent],
-      borderColor: `${primary}66`,
-      composerBorderColor: `${primary}66`,
-      surfaceTint: `${primary}24`,
-      composerBackground: `${secondary}24`,
-      ...(textOnPrimary ? { titleColor: textOnPrimary } : {}),
+      accentGradient: [liftedPrimary, liftedSecondary, liftedAccent],
+      buttonGradient: [liftedPrimary, liftedSecondary, liftedAccent],
+      borderColor: `${liftedPrimary}66`,
+      composerBorderColor: `${liftedPrimary}66`,
+      surfaceTint: `${liftedPrimary}24`,
+      composerBackground: `${liftedSecondary}24`,
+      ...(hasReadableContrastOnDarkLanding(textOnPrimary) ? { titleColor: textOnPrimary } : {}),
     };
   }, [chatLandingPersonalization?.theme, selectedChatLandingAglit]);
 
@@ -1955,6 +2105,44 @@ function AppContent(): React.JSX.Element {
     displayedAgents,
   });
 
+  const openRemoteSurfaceFromBridge = useCallback(
+    (payload: {
+      surface?: string | null;
+      deviceId?: string | null;
+      workspaceId?: string | null;
+      urlPath?: string | null;
+    }): boolean => {
+      const surface = payload.surface === 'computer' || payload.surface === 'terminal'
+        ? payload.surface
+        : null;
+      if (!surface) {
+        return false;
+      }
+      const requestedDeviceId =
+        typeof payload.deviceId === 'string' && payload.deviceId.trim().length > 0
+          ? payload.deviceId.trim()
+          : null;
+      const workspaceId =
+        typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
+          ? payload.workspaceId.trim()
+          : null;
+      const urlPath =
+        typeof payload.urlPath === 'string' && payload.urlPath.trim().length > 0
+          ? payload.urlPath.trim()
+          : null;
+      const openSurface = openRemoteOverlaySurfaceRef.current;
+      if (!openSurface) {
+        return false;
+      }
+      void openSurface(surface, requestedDeviceId, {
+        workspaceId,
+        urlPath,
+      });
+      return true;
+    },
+    []
+  );
+
   const { handleWebViewMessage } = useAnywhereAccessBridge({
     anywhereAccess,
     remoteSessionTokenRef,
@@ -2018,6 +2206,7 @@ function AppContent(): React.JSX.Element {
     refreshAccessTokenSafely,
     resolveRemoteOverlayWorkspaceId,
     mountedChatTarget,
+    openRemoteSurfaceFromBridge,
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({
@@ -2253,6 +2442,7 @@ function AppContent(): React.JSX.Element {
 
   useHomePageState({
     sectionMaxWidth,
+    chatLandingThemeStyles,
     homeTasks,
     taskCardWidth,
     taskIconRequestHeaders: chatLandingPreviewImageHeaders,
@@ -2480,23 +2670,12 @@ function AppContent(): React.JSX.Element {
             : '') ||
           currentChatWorkspaceId ||
           resolveRemoteOverlayWorkspaceId();
-        if (!resolvedRemoteWorkspaceId) {
-          pendingRemoteOverlaySurfaceRef.current = {
-            surface,
-            requestedDeviceId: deviceId,
-            workspaceId: null,
-            urlPath: null,
-            queuedAtMs: Date.now(),
-          };
-          openWorkspaceComputerPicker('workspaces');
-          return;
-        }
         const overlayTarget: ActiveRemoteSurfaceTarget = {
           agentId: currentChatAgentId,
           title: surface === 'computer' ? 'Desktop' : 'Terminal',
           surface,
           deviceId,
-          workspaceId: resolvedRemoteWorkspaceId,
+          workspaceId: resolvedRemoteWorkspaceId ?? undefined,
           sessionId: undefined,
           urlPath:
             (typeof options?.urlPath === 'string' && options.urlPath.trim().length > 0
@@ -2583,6 +2762,7 @@ function AppContent(): React.JSX.Element {
           openTwoFactorDialogForDevice(deviceId);
           return;
         }
+        openSurfaceNow(currentChatSessionId);
         if (!(await waitForUsableCryptoContext())) {
           queuePendingSurfaceAfterAuth();
           openTwoFactorDialogForDevice(deviceId);
@@ -2597,7 +2777,6 @@ function AppContent(): React.JSX.Element {
             });
           });
         }
-        openSurfaceNow(currentChatSessionId);
       } catch (error) {
         pendingRemoteOverlaySurfaceRef.current = null;
         console.warn('[remote-control] Failed to open remote overlay surface', {
@@ -2657,6 +2836,7 @@ function AppContent(): React.JSX.Element {
     },
     [openRemoteOverlaySurface]
   );
+  openRemoteOverlaySurfaceRef.current = openRemoteOverlaySurface;
 
   useEffect(() => {
     if (isRestoringSession) {
@@ -2667,23 +2847,14 @@ function AppContent(): React.JSX.Element {
       return;
     }
     const resolvedWorkspaceId = resolveRemoteOverlayWorkspaceId();
-    const pendingAgeMs = Date.now() - pendingSurface.queuedAtMs;
-    const shouldWaitForWorkspaceContext =
-      !resolvedWorkspaceId && availableHomeReferences.length === 0 && pendingAgeMs < 3000;
-    if (shouldWaitForWorkspaceContext) {
-      return;
-    }
-    if (!resolvedWorkspaceId) {
-      pendingRemoteOverlaySurfaceRef.current = null;
-      openWorkspaceComputerPicker('workspaces');
-      return;
-    }
     pendingRemoteOverlaySurfaceRef.current = null;
     const resumedWorkspaceId =
       (typeof pendingSurface.workspaceId === 'string' &&
       pendingSurface.workspaceId.trim().length > 0
         ? pendingSurface.workspaceId.trim()
-        : '') || resolvedWorkspaceId;
+        : '') ||
+      resolvedWorkspaceId ||
+      null;
     const resumedDeviceId =
       (typeof pendingSurface.requestedDeviceId === 'string' &&
       pendingSurface.requestedDeviceId.trim().length > 0
@@ -2706,7 +2877,9 @@ function AppContent(): React.JSX.Element {
             workspaceId: resumedWorkspaceId,
             surface: pendingSurface.surface,
           })
-        : null);
+        : resumedDeviceId
+          ? buildCanonicalRemoteDeviceViewPath(resumedDeviceId, pendingSurface.surface)
+          : null);
     void openRemoteOverlaySurface(pendingSurface.surface, pendingSurface.requestedDeviceId, {
       workspaceId: resumedWorkspaceId,
       urlPath: resumedUrlPath,
@@ -2773,7 +2946,9 @@ function AppContent(): React.JSX.Element {
               workspaceId,
               surface,
             })
-          : null;
+          : deviceId
+            ? buildCanonicalRemoteDeviceViewPath(deviceId, surface)
+            : null;
       return openRemoteOverlaySurface(surface, deviceId, {
         workspaceId,
         urlPath,

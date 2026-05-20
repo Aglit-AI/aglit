@@ -825,7 +825,10 @@ export function HomePersonalizationPanel({
       }
 
       setIsBackgroundDetailsOpen(false);
-      navigateToRemoteScopedChatSession(targetSessionId, { mode: 'text' });
+      navigateToRemoteScopedChatSession(targetSessionId, {
+        mode: 'text',
+        agentId,
+      });
       toast.success('Started background remix.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to start background remix.');

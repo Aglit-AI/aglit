@@ -6,11 +6,6 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
-import {
-  CONNECTION_LOST,
-  MAX_RECONNECT_ATTEMPTS,
-  RECONNECT_BACKOFF_MS,
-} from '../config/mobileRuntimeConfig';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
@@ -19,7 +14,7 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
-const REMOTE_SESSION_REPAIRABLE_REASONS = new Set([
+const REMOTE_SESSION_INVALIDATION_REASONS = new Set([
   'signing_key_missing',
   'signature_required',
   'invalid_signature',
@@ -55,18 +50,16 @@ export function useMobileChatWebViewBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
-    activeRemoteDeviceIdRef,
-    remoteSessionByDeviceRef,
     runtime,
     isRemoteSurface = false,
     closeCurrentView,
+    openRemoteSurfaceFromBridge,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
-  const dialogBindings = useAnywhereAccessStore(state => state.dialogBindings);
   const setShowAnywhereAccessDialog = useAnywhereAccessStore(
     state => state.setShowAnywhereAccessDialog
   );
@@ -89,9 +82,7 @@ export function useMobileChatWebViewBridge(props: any) {
     handledSessionNotificationsRef,
     reconnectAttemptRef,
     reconnectTimeoutRef,
-    hadValidSessionRef,
-    setAgentsError,
-    setChatsError,
+    resetRemoteAccessCredentials,
     logAppEvent,
   } = runtime;
 
@@ -143,137 +134,6 @@ export function useMobileChatWebViewBridge(props: any) {
     });
   };
 
-  const repairMountedWebViewBridge = useCallback(
-    (reason: string): boolean => {
-      const target = activeWebViewRef.current;
-      if (!target?.injectJavaScript) {
-        return false;
-      }
-
-      const signingKeys = signingKeysRef.current?.privateKeyBase64
-        ? {
-            ...signingKeysRef.current,
-            algorithm:
-              signingKeysRef.current.algorithm ??
-              inferSigningAlgorithm(signingKeysRef.current.publicKeyBase64),
-          }
-        : null;
-      const encryptionKeys = encryptionKeysRef.current?.privateKeyBase64
-        ? encryptionKeysRef.current
-        : null;
-      return injectSafeMobileJavaScript(
-        target,
-        `mounted-bridge-repair:${reason}`,
-        `
-(function () {
-  try {
-    if (typeof window.__aglitMobileBridgeApply === 'function') {
-      window.__aglitMobileBridgeApply();
-    }
-    var remoteSessionId = ${JSON.stringify(remoteSessionIdRef.current)};
-    if (remoteSessionId) {
-      window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
-    }
-    var remoteSessionToken = ${JSON.stringify(remoteSessionTokenRef.current)};
-    if (remoteSessionToken) {
-      window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
-    }
-    var signingKeys = ${JSON.stringify(signingKeys)};
-    if (signingKeys) {
-      window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
-    }
-    var encryptionKeys = ${JSON.stringify(encryptionKeys)};
-    if (
-      encryptionKeys &&
-      typeof encryptionKeys.privateKeyBase64 === 'string' &&
-      encryptionKeys.privateKeyBase64.length > 0 &&
-      typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
-      encryptionKeys.serverPublicKeyBase64.length > 0
-    ) {
-      window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-        privateKeyBase64: encryptionKeys.privateKeyBase64,
-        serverPublicKeyBase64: encryptionKeys.serverPublicKeyBase64,
-        publicKeyBase64: encryptionKeys.publicKeyBase64 || undefined
-      };
-    }
-    if (typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(
-        new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
-          detail: { reason: ${JSON.stringify(reason)} }
-        })
-      );
-      window.dispatchEvent(new Event('resize'));
-    }
-  } catch (error) {
-    console.warn('aglit-mobile-bridge-repair-error', ${JSON.stringify(reason)}, error);
-  }
-})();
-true;
-      `
-      );
-    },
-    [
-      activeWebViewRef,
-      encryptionKeysRef,
-      inferSigningAlgorithm,
-      remoteSessionIdRef,
-      remoteSessionTokenRef,
-      signingKeysRef,
-    ]
-  );
-
-  const regenerateRemoteEncryptionMaterial = useCallback(
-    async (reason: string): Promise<boolean> => {
-      console.log('[2FA] Regenerating remote encryption material after WebView auth failure', {
-        reason,
-      });
-      encryptionKeysRef.current = null;
-      derivedAesKeyRef.current = null;
-      forceNewChallengeRef.current = true;
-      await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
-      if (sharedKeychainModule?.deleteEncryptionKey) {
-        await sharedKeychainModule
-          .deleteEncryptionKey()
-          .catch((err: unknown) =>
-            console.warn('[2FA] Failed to clear shared encryption key before regeneration:', err)
-          );
-      }
-
-      if (typeof dialogBindings.bootstrapKeys !== 'function') {
-        return false;
-      }
-
-      try {
-        const bootstrapped = await dialogBindings.bootstrapKeys();
-        if (
-          bootstrapped &&
-          signingKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.serverPublicKeyBase64 &&
-          derivedAesKeyRef.current
-        ) {
-          reconnectAttemptRef.current = 0;
-          repairMountedWebViewBridge(`${reason}-regenerated-encryption-material`);
-          return true;
-        }
-      } catch (bootstrapError) {
-        console.warn('[2FA] Failed to regenerate remote encryption material:', bootstrapError);
-      }
-
-      return false;
-    },
-    [
-      derivedAesKeyRef,
-      dialogBindings,
-      encryptionKeysRef,
-      forceNewChallengeRef,
-      reconnectAttemptRef,
-      repairMountedWebViewBridge,
-      sharedKeychainModule,
-      signingKeysRef,
-    ]
-  );
-
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
@@ -289,6 +149,32 @@ true;
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'openRemoteSurface') {
+        if (typeof openRemoteSurfaceFromBridge === 'function') {
+          const opened = openRemoteSurfaceFromBridge({
+            surface: parsed.surface,
+            deviceId: parsed.deviceId,
+            workspaceId: parsed.workspaceId,
+            urlPath: parsed.urlPath,
+          });
+          if (opened) {
+            console.log('[remote-surface] bridge-open', {
+              surface: parsed.surface ?? null,
+              deviceId: parsed.deviceId ?? null,
+              workspaceId: parsed.workspaceId ?? null,
+              hasUrlPath: typeof parsed.urlPath === 'string' && parsed.urlPath.length > 0,
+            });
+            return;
+          }
+        }
+        console.warn('[remote-surface] bridge-open-unhandled', {
+          surface: parsed.surface ?? null,
+          deviceId: parsed.deviceId ?? null,
+          workspaceId: parsed.workspaceId ?? null,
+        });
         return;
       }
 
@@ -710,340 +596,56 @@ true;
       }
 
       if (parsed.type === 'remoteSessionAuthRequired') {
-        const reason = parsed.detail?.reason as string | undefined;
-        if (!reason || !REMOTE_SESSION_REPAIRABLE_REASONS.has(reason)) {
+        const reason =
+          typeof parsed.detail?.reason === 'string' ? parsed.detail.reason.trim() : '';
+        if (!reason || !REMOTE_SESSION_INVALIDATION_REASONS.has(reason)) {
           console.warn('[2FA] Auth required from WebView, reason:', reason);
-          console.warn('[2FA] Auth event without actionable reason; skipping native repair');
+          console.warn('[2FA] Auth event without actionable reason; leaving current state intact');
           return;
         }
-        console.log('[2FA] Auth required from WebView, reason:', reason);
 
         if (authRepairInProgressRef.current) {
-          console.log('[2FA] Auth repair already in progress, ignoring');
+          console.log('[2FA] Remote auth reset already in progress, ignoring duplicate event');
           return;
         }
 
+        console.warn('[2FA] Remote session material rejected; clearing device auth', { reason });
         if (reconnectTimeoutRef.current) {
           clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = null;
         }
+        authRepairInProgressRef.current = true;
+        reconnectAttemptRef.current = 0;
+        forceNewChallengeRef.current = true;
+        signingKeysRef.current = null;
+        encryptionKeysRef.current = null;
+        derivedAesKeyRef.current = null;
+        remoteSessionIdRef.current = null;
+        remoteSessionTokenRef.current = null;
 
-        const isConnectionLost = hadValidSessionRef.current;
-        const currentAttempt = reconnectAttemptRef.current;
-
-        if (isConnectionLost && currentAttempt >= MAX_RECONNECT_ATTEMPTS) {
-          console.warn(
-            `[2FA] Max reconnect attempts (${MAX_RECONNECT_ATTEMPTS}) exceeded, showing connection lost dialog`
-          );
-          signingKeysRef.current = null;
-          encryptionKeysRef.current = null;
-          derivedAesKeyRef.current = null;
-          forceNewChallengeRef.current = true;
+        if (typeof resetRemoteAccessCredentials === 'function') {
+          resetRemoteAccessCredentials(reason);
+        } else {
           void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
           void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
           void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
-          remoteSessionTokenRef.current = null;
-          setAgentsError(CONNECTION_LOST);
-          setChatsError(CONNECTION_LOST);
-          closeForFatalAuthFailure();
-          return;
-        }
-
-        const hasSigningKeysInMemory = Boolean(signingKeysRef.current?.privateKeyBase64);
-        const hasEncryptionKeysInMemory =
-          derivedAesKeyRef.current !== null && encryptionKeysRef.current !== null;
-        const shouldRegenerateEncryptionMaterial =
-          reason === 'no_encryption_key' ||
-          reason === 'e2e_decrypt_failed' ||
-          reason === 'client_key_mismatch' ||
-          reason === 'encryption_required';
-
-        if (shouldRegenerateEncryptionMaterial) {
-          authRepairInProgressRef.current = true;
-          try {
-            if (await regenerateRemoteEncryptionMaterial(reason)) {
-              return;
-            }
-          } finally {
-            authRepairInProgressRef.current = false;
-          }
-        }
-
-        if (
-          reason === 'signing_key_missing' &&
-          !hasSigningKeysInMemory &&
-          hasEncryptionKeysInMemory
-        ) {
-          try {
-            const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
-            if (storedSigningKeys) {
-              const signingParsed = JSON.parse(storedSigningKeys);
-              if (signingParsed.privateKeyBase64 && signingParsed.publicKeyBase64) {
-                const algorithm =
-                  signingParsed.algorithm === 'RSA-SHA256'
-                    ? 'RSA-SHA256'
-                    : signingParsed.algorithm === 'Ed25519'
-                      ? 'Ed25519'
-                      : inferSigningAlgorithm(signingParsed.publicKeyBase64);
-                signingKeysRef.current = {
-                  privateKeyBase64: signingParsed.privateKeyBase64,
-                  publicKeyBase64: signingParsed.publicKeyBase64,
-                  algorithm,
-                };
-                console.log(
-                  '[2FA] Restored signing keys from SecureStore after WebView auth failure'
-                );
-                reconnectAttemptRef.current = 1;
-                repairMountedWebViewBridge('signing-key-restored-after-webview-auth-failure');
-                return;
-              }
-            }
-          } catch (restoreSigningError) {
-            console.warn(
-              '[2FA] Failed to restore signing keys from SecureStore:',
-              restoreSigningError
-            );
-          }
-        }
-
-        if (
-          hasSigningKeysInMemory &&
-          hasEncryptionKeysInMemory &&
-          (reason === 'signature_required' ||
-            reason === 'e2e_decrypt_failed' ||
-            reason === 'client_key_mismatch')
-        ) {
-          if (typeof dialogBindings.bootstrapKeys === 'function') {
-            try {
-              console.log(
-                '[2FA] Attempting silent session bootstrap after auth/key mismatch to refresh session material',
-                { reason }
-              );
-              const bootstrapped = await dialogBindings.bootstrapKeys();
-              if (
-                bootstrapped &&
-                signingKeysRef.current?.privateKeyBase64 &&
-                encryptionKeysRef.current?.privateKeyBase64 &&
-                derivedAesKeyRef.current
-              ) {
-                console.log('[2FA] Silent session bootstrap succeeded after auth/key mismatch', {
-                  reason,
-                });
-                reconnectAttemptRef.current = 1;
-                repairMountedWebViewBridge(`${reason}-silent-bootstrap-succeeded`);
-                return;
-              }
-            } catch (bootstrapError) {
-              console.warn(
-                '[2FA] Silent session bootstrap failed after auth/key mismatch:',
-                bootstrapError
-              );
-            }
-          }
-
-          if (currentAttempt === 0) {
-            console.log('[2FA] Falling back to re-injecting existing auth material', {
-              reason,
+          if (sharedKeychainModule?.deleteEncryptionKey) {
+            void sharedKeychainModule.deleteEncryptionKey().catch((err: unknown) => {
+              console.warn('[2FA] Failed to clear shared encryption key:', err);
             });
-            reconnectAttemptRef.current = 1;
-            repairMountedWebViewBridge(`${reason}-reinject-existing-auth-material`);
-            return;
           }
-
-          reconnectAttemptRef.current = currentAttempt + 1;
-          const backoffDelay =
-            RECONNECT_BACKOFF_MS[Math.min(currentAttempt, RECONNECT_BACKOFF_MS.length - 1)];
-          console.log(
-            `[2FA] Auth/key repair retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
-          );
-          reconnectTimeoutRef.current = setTimeout(() => {
-            reconnectTimeoutRef.current = null;
-            repairMountedWebViewBridge(`${reason}-retry`);
-          }, backoffDelay);
-          return;
+          setRemoteSessionCookieResetKey((value: number) => value + 1);
         }
 
-        console.log('[2FA] Auth material missing or stale, checking persisted credentials...', {
-          reason,
-          hasSigningKeysInMemory,
-          hasEncryptionKeysInMemory,
-        });
-        authRepairInProgressRef.current = true;
-        void (async () => {
-          try {
-            if (
-              (reason === 'invalid_signature' ||
-                reason === 'invalid_session' ||
-                reason === 'signature_required' ||
-                reason === 'client_key_mismatch' ||
-                reason === 'e2e_decrypt_failed') &&
-              typeof dialogBindings.bootstrapKeys === 'function'
-            ) {
-              try {
-                console.log('[2FA] Attempting silent session bootstrap for WebView auth repair', {
-                  reason,
-                });
-                const bootstrapped = await dialogBindings.bootstrapKeys();
-                if (
-                  bootstrapped &&
-                  signingKeysRef.current?.privateKeyBase64 &&
-                  encryptionKeysRef.current?.privateKeyBase64 &&
-                  derivedAesKeyRef.current
-                ) {
-                  console.log(
-                    '[2FA] Silent session bootstrap succeeded after WebView auth failure'
-                  );
-                  authRepairInProgressRef.current = false;
-                  reconnectAttemptRef.current = 1;
-                  repairMountedWebViewBridge('webview-auth-failure-silent-bootstrap-succeeded');
-                  return;
-                }
-              } catch (silentBootstrapError) {
-                console.warn(
-                  '[2FA] Silent session bootstrap failed during WebView auth repair:',
-                  silentBootstrapError
-                );
-              }
-            }
-
-            const storedEncryptionKeys = await SecureStore.getItemAsync(
-              ENCRYPTION_KEYS_STORAGE_KEY
-            );
-            if (storedEncryptionKeys) {
-              const storedParsed = JSON.parse(storedEncryptionKeys);
-              if (
-                storedParsed.privateKeyBase64 &&
-                storedParsed.publicKeyBase64 &&
-                storedParsed.serverPublicKeyBase64
-              ) {
-                console.log('[2FA] Found keys in SecureStore, restoring to memory');
-                encryptionKeysRef.current = {
-                  privateKeyBase64: storedParsed.privateKeyBase64,
-                  publicKeyBase64: storedParsed.publicKeyBase64,
-                  serverPublicKeyBase64: storedParsed.serverPublicKeyBase64,
-                };
-                derivedAesKeyRef.current = deriveAESKey(
-                  storedParsed.privateKeyBase64,
-                  storedParsed.serverPublicKeyBase64
-                );
-                if (sharedKeychainModule) {
-                  void sharedKeychainModule
-                    .storeEncryptionKey(storedParsed.privateKeyBase64)
-                    .catch((err: unknown) =>
-                      console.warn('[2FA] Failed to sync encryption key to shared keychain:', err)
-                    );
-                }
-                const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
-                if (storedSigningKeys) {
-                  const signingParsed = JSON.parse(storedSigningKeys);
-                  if (signingParsed.privateKeyBase64 && signingParsed.publicKeyBase64) {
-                    const algorithm =
-                      signingParsed.algorithm === 'RSA-SHA256'
-                        ? 'RSA-SHA256'
-                        : signingParsed.algorithm === 'Ed25519'
-                          ? 'Ed25519'
-                          : inferSigningAlgorithm(signingParsed.publicKeyBase64);
-                    signingKeysRef.current = {
-                      privateKeyBase64: signingParsed.privateKeyBase64,
-                      publicKeyBase64: signingParsed.publicKeyBase64,
-                      algorithm,
-                    };
-                    console.log('[2FA] Also restored signing keys');
-                  }
-                }
-                authRepairInProgressRef.current = false;
-                reconnectAttemptRef.current = 1;
-                repairMountedWebViewBridge('restored-keys-from-secure-store');
-                return;
-              }
-            }
-            const activeDeviceId =
-              typeof activeRemoteDeviceIdRef?.current === 'string'
-                ? activeRemoteDeviceIdRef.current.trim()
-                : '';
-            const activeDeviceSession =
-              activeDeviceId && remoteSessionByDeviceRef?.current
-                ? remoteSessionByDeviceRef.current[activeDeviceId]
-                : null;
-            const activeServerPublicKey =
-              activeDeviceSession && typeof activeDeviceSession.serverPublicKey === 'string'
-                ? activeDeviceSession.serverPublicKey.trim()
-                : '';
-            if (sharedKeychainModule && activeServerPublicKey) {
-              try {
-                const sharedPrivateKeyBase64 = await sharedKeychainModule.getEncryptionKey();
-                if (sharedPrivateKeyBase64 && sharedPrivateKeyBase64.trim().length > 0) {
-                  console.log('[2FA] Restored encryption key from shared keychain');
-                  encryptionKeysRef.current = {
-                    privateKeyBase64: sharedPrivateKeyBase64.trim(),
-                    publicKeyBase64: encryptionKeysRef.current?.publicKeyBase64 ?? '',
-                    serverPublicKeyBase64: activeServerPublicKey,
-                  };
-                  derivedAesKeyRef.current = deriveAESKey(
-                    sharedPrivateKeyBase64.trim(),
-                    activeServerPublicKey
-                  );
-                  authRepairInProgressRef.current = false;
-                  reconnectAttemptRef.current = 1;
-                  repairMountedWebViewBridge('restored-encryption-key-from-shared-keychain');
-                  return;
-                }
-              } catch (sharedKeyError) {
-                console.warn(
-                  '[2FA] Failed to restore encryption key from shared keychain:',
-                  sharedKeyError
-                );
-              }
-            }
-            authRepairInProgressRef.current = false;
-            if (typeof dialogBindings.bootstrapKeys === 'function') {
-              try {
-                console.log('[2FA] Attempting silent key bootstrap before forcing re-auth');
-                const bootstrapped = await dialogBindings.bootstrapKeys();
-                if (
-                  bootstrapped &&
-                  signingKeysRef.current?.privateKeyBase64 &&
-                  encryptionKeysRef.current?.privateKeyBase64 &&
-                  derivedAesKeyRef.current
-                ) {
-                  console.log('[2FA] Silent key bootstrap succeeded after missing local keys');
-                  reconnectAttemptRef.current = 1;
-                  repairMountedWebViewBridge('silent-key-bootstrap-succeeded');
-                  return;
-                }
-              } catch (silentBootstrapError) {
-                console.warn(
-                  '[2FA] Silent key bootstrap failed after missing local keys:',
-                  silentBootstrapError
-                );
-              }
-            }
-            if (isConnectionLost) {
-              console.warn('[2FA] Keys not in SecureStore but had valid session - connection lost');
-              setAgentsError(CONNECTION_LOST);
-              setChatsError(CONNECTION_LOST);
-            } else {
-              console.warn('[2FA] Keys not in SecureStore, forcing re-auth');
-              forceNewChallengeRef.current = true;
-            }
-            signingKeysRef.current = null;
-            encryptionKeysRef.current = null;
-            derivedAesKeyRef.current = null;
-            void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-            void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
-            void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
-            remoteSessionTokenRef.current = null;
-            closeForFatalAuthFailure();
-          } catch (err) {
-            console.warn('[2FA] Failed to check SecureStore:', err);
-            authRepairInProgressRef.current = false;
-            signingKeysRef.current = null;
-            encryptionKeysRef.current = null;
-            derivedAesKeyRef.current = null;
-            forceNewChallengeRef.current = true;
-            closeForFatalAuthFailure();
-          }
-        })();
+        setTwoFactorChallenge(null);
+        setTwoFactorCode('');
+        setTwoFactorError(null);
+        autoTwoFactorRequestedRef.current = false;
+        openedAnywhereAccessDialogRef.current = true;
+        closeForFatalAuthFailure();
+        setShowAnywhereAccessDialog(true);
+        authRepairInProgressRef.current = false;
         return;
       }
 
@@ -1143,24 +745,21 @@ true;
       closeChatModal,
       closeActiveView,
       closeForFatalAuthFailure,
-      CONNECTION_LOST,
       deriveAESKey,
-      dialogBindings,
       derivedAesKeyRef,
       encryptionKeysRef,
       ENCRYPTION_KEYS_STORAGE_KEY,
       forceNewChallengeRef,
       handledSessionNotificationsRef,
-      hadValidSessionRef,
       inferSigningAlgorithm,
       logAppEvent,
-      MAX_RECONNECT_ATTEMPTS,
       normalizeAgentIdForMatch,
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
+      openRemoteSurfaceFromBridge,
       reconnectAttemptRef,
-      RECONNECT_BACKOFF_MS,
       reconnectTimeoutRef,
+      resetRemoteAccessCredentials,
       remoteSessionIdRef,
       REMOTE_SESSION_ID_STORAGE_KEY,
       remoteSessionTokenRef,
@@ -1168,13 +767,9 @@ true;
       renderedChatTargetKey,
       requestCameraPermission,
       requestMicrophonePermission,
-      activeRemoteDeviceIdRef,
-      remoteSessionByDeviceRef,
       isRemoteSurface,
       setActiveChat,
-      setAgentsError,
       setChatReady,
-      setChatsError,
       setLoadedChatTargetKey,
       setNotificationsEnabled,
       setRemoteSessionCookieResetKey,
@@ -1182,8 +777,6 @@ true;
       setTwoFactorChallenge,
       setTwoFactorCode,
       setTwoFactorError,
-      repairMountedWebViewBridge,
-      regenerateRemoteEncryptionMaterial,
       sharedKeychainModule,
       showAnywhereAccessDialog,
       signRawWithKey,

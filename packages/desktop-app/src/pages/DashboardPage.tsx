@@ -1,5 +1,6 @@
 import analyticsService from '@/analytics';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '@/components/AnchoredLauncherMenu';
+import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
 import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import {
   isDefaultWorkspace,
@@ -33,7 +34,9 @@ import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useRemoteResolvedContextStore } from '@/stores/remoteResolvedContextStore';
+import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import type { ApiAgent } from '@/types/api';
@@ -79,6 +82,7 @@ import {
   MoreHorizontal,
   Pause,
   PlayCircle,
+  Plus,
   Settings2,
   Smartphone,
   Sparkles,
@@ -554,12 +558,27 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
+    state => state.remoteHeaderSelectedDeviceId
+  );
+  const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
+    state => state.onSelectRemoteHeaderDevice
+  );
+  const onDeleteRemoteHeaderDevice = useRemoteBootstrapStore(
+    state => state.onDeleteRemoteHeaderDevice
+  );
+  const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
+    state => state.onSelectRemoteHeaderWorkspace
+  );
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const forcedReferenceId = useMemo(() => {
     const activeWorkspaceId = remoteScopeWorkspaceId?.trim();
-    return activeWorkspaceId || null;
-  }, [remoteScopeWorkspaceId]);
+    const routedWorkspaceId = routeWorkspaceId?.trim();
+    return activeWorkspaceId || routedWorkspaceId || null;
+  }, [remoteScopeWorkspaceId, routeWorkspaceId]);
   const isScopedRemoteWorkspace = forcedReferenceId !== null;
   const hideRemoteHomeExtras = isRemoteScopedLocation();
   const {
@@ -571,6 +590,28 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
+  const remoteHeaderWorkspaces = useMemo(
+    () =>
+      isRemoteScopedLocation()
+        ? workspaces.filter(
+            workspace =>
+              !isDefaultWorkspace(workspace) &&
+              workspace.slug?.trim().toLowerCase() !== 'default-workspace'
+          )
+        : workspaces,
+    [workspaces]
+  );
+  const hasRoutedWorkspaceScope = Boolean(
+    (routeWorkspaceId && routeWorkspaceId.trim().length > 0) ||
+      (remoteScopeWorkspaceId && remoteScopeWorkspaceId.trim().length > 0) ||
+      (forcedReferenceId && forcedReferenceId.trim().length > 0)
+  );
+  const selectedRemoteHeaderWorkspaceId = useMemo(() => {
+    const matchingWorkspace = remoteHeaderWorkspaces.find(
+      workspace => workspace.id === selectedWorkspace.id
+    );
+    return matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
+  }, [remoteHeaderWorkspaces, selectedWorkspace.id]);
   const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
   const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
     ? null
@@ -1145,6 +1186,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const homeTasksRowRef = useRef<HTMLDivElement | null>(null);
   const homeAgentsRowRef = useRef<HTMLDivElement | null>(null);
   const homeBuildRowRef = useRef<HTMLDivElement | null>(null);
+  const shouldShowBuildSection = !hideRemoteHomeExtras || !isElectronDesktopShell();
 
   const getWheelScrollDelta = useCallback((event: WheelEvent<HTMLDivElement>): number => {
     if (event.shiftKey) {
@@ -1714,21 +1756,57 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-2 sm:px-10 sm:pb-6 sm:pt-3 lg:px-12">
         <div className="my-auto w-full">
-          {canShowWorkspaceSelector ? (
-            <div className="mb-2 flex items-center justify-end">
-              <WorkspaceSelector
-                workspaces={workspaces}
-                selectedId={selectedWorkspace.id}
-                onChange={handleWorkspaceChange}
-                onRefresh={refreshWorkspaces}
-                refreshing={refreshingWorkspaces}
-              />
+          {remoteHeaderSelectedDeviceId ||
+          remoteHeaderWorkspaces.length > 0 ||
+          (hasRoutedWorkspaceScope && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
+          canShowWorkspaceSelector ? (
+            <div className="mb-3 mt-1 flex items-center justify-end gap-3">
+              {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
+                remoteHeaderWorkspaces.length > 0) &&
+              remoteHeaderSelectedDeviceId ? (
+                <RemoteWorkspaceDeviceSelector
+                  devices={remoteHeaderDevices}
+                  selectedDeviceId={remoteHeaderSelectedDeviceId}
+                  onSelectDevice={deviceId => {
+                    onSelectRemoteHeaderDevice?.(deviceId);
+                  }}
+                  onDeleteDevice={deviceId => {
+                    void onDeleteRemoteHeaderDevice?.(deviceId);
+                  }}
+                  workspaces={remoteHeaderWorkspaces}
+                  selectedWorkspaceId={selectedRemoteHeaderWorkspaceId}
+                  onSelectWorkspace={workspaceId => {
+                    const nextWorkspace = remoteHeaderWorkspaces.find(
+                      workspace => workspace.id === workspaceId
+                    );
+                    if (
+                      hasRoutedWorkspaceScope &&
+                      nextWorkspace?.id &&
+                      onSelectRemoteHeaderWorkspace
+                    ) {
+                      onSelectRemoteHeaderWorkspace(nextWorkspace.id);
+                      return;
+                    }
+                    handleWorkspaceChange(workspaceId);
+                  }}
+                  onRefresh={refreshWorkspaces}
+                  refreshing={refreshingWorkspaces}
+                />
+              ) : canShowWorkspaceSelector ? (
+                <WorkspaceSelector
+                  workspaces={workspaces}
+                  selectedId={selectedWorkspace.id}
+                  onChange={handleWorkspaceChange}
+                  onRefresh={refreshWorkspaces}
+                  refreshing={refreshingWorkspaces}
+                />
+              ) : null}
             </div>
           ) : null}
 
-          {homeTaskEntries.length > 0 && (
-            <section className="mb-3 sm:mb-4">
-              <div className="mb-3 flex items-center gap-2">
+          <section className="mb-3 sm:mb-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
                 <CalendarClock className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 <div>
                   <h2 className="dashboard-title text-[15px] font-semibold text-slate-50 sm:text-[17px]">
@@ -1737,83 +1815,163 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
                   <p className="text-[11px] text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
                 </div>
               </div>
-              <div
-                ref={homeTasksRowRef}
-                className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden overscroll-contain px-1 pb-1"
-                data-home-scroll-row="tasks"
-              >
-                {homeTaskEntries.map(taskEntry => {
-                  const isRunning = runningTaskId === taskEntry.id && runTaskMutation.isPending;
-                  const effectiveTask =
-                    taskEntry.task && taskStatusOverrides[taskEntry.task.id]
-                      ? { ...taskEntry.task, status: taskStatusOverrides[taskEntry.task.id] }
-                      : taskEntry.task;
-                  const isMutatingTask =
-                    Boolean(effectiveTask) &&
-                    (updateTaskMutation.isPending || deleteTaskMutation.isPending);
-                  return (
-                    <HomeTaskCard
-                      key={taskEntry.id}
-                      task={effectiveTask}
-                      taskId={taskEntry.id}
-                      taskName={taskEntry.taskName}
-                      taskSubtitle={taskEntry.taskSubtitle}
-                      triggerSummary={taskEntry.triggerSummary}
-                      previewImageUrl={taskEntry.previewImageUrl}
-                      isRunning={isRunning}
-                      isMutatingTask={isMutatingTask}
-                      launchLabel={t('home.tasks.launchTask', { name: taskEntry.taskName })}
-                      launchTitle={
-                        isRunning
-                          ? t('home.tasks.launching')
-                          : t('home.tasks.launchTask', { name: taskEntry.taskName })
-                      }
-                      onLaunchTask={() => void handleLaunchTask(taskEntry)}
-                      onOpenTaskSettings={handleOpenTaskSettings}
-                      onToggleTaskStatus={(taskId, nextStatus, name) =>
-                        void handleToggleTaskStatus(taskId, nextStatus, name)
-                      }
-                      onDeleteTask={(taskId, name) => void handleDeleteTask(taskId, name)}
-                    />
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={openBuildTaskDialog}
+                  className="aglit-accent-chip inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]"
+                >
+                  <span>{t('home.build')}</span>
+                  <ChevronRight className="h-3 w-3" />
+                </button>
               </div>
+              {homeTaskEntries.length > 0 ? (
+                <div
+                  ref={homeTasksRowRef}
+                  className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden overscroll-contain px-1 pb-1"
+                  data-home-scroll-row="tasks"
+                >
+                  <article className="aglit-accent-card group relative w-[15rem] shrink-0 rounded-lg border bg-slate-950/70 transition hover:bg-slate-900/80 sm:w-[16rem]">
+                    <button
+                      type="button"
+                      onClick={openBuildTaskDialog}
+                      className="flex min-h-[4.25rem] w-full items-center gap-2 px-2 py-2 pr-2 text-left sm:min-h-[4.5rem] sm:px-2.5"
+                      aria-label="Create task"
+                      title="Create task"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border sm:h-6 sm:w-6"
+                        style={
+                          {
+                            borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.34)',
+                            background:
+                              'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.08))',
+                            color: 'rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.94)',
+                          } as CSSProperties
+                        }
+                      >
+                        <Plus size={12} />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-xs text-slate-200">Create Task</span>
+                        <span className="line-clamp-1 text-[11px] text-slate-400">
+                          Add a new task for this workspace
+                        </span>
+                      </span>
+                    </button>
+                  </article>
+                  {homeTaskEntries.map(taskEntry => {
+                    const isRunning = runningTaskId === taskEntry.id && runTaskMutation.isPending;
+                    const effectiveTask =
+                      taskEntry.task && taskStatusOverrides[taskEntry.task.id]
+                        ? { ...taskEntry.task, status: taskStatusOverrides[taskEntry.task.id] }
+                        : taskEntry.task;
+                    const isMutatingTask =
+                      Boolean(effectiveTask) &&
+                      (updateTaskMutation.isPending || deleteTaskMutation.isPending);
+                    return (
+                      <HomeTaskCard
+                        key={taskEntry.id}
+                        task={effectiveTask}
+                        taskId={taskEntry.id}
+                        taskName={taskEntry.taskName}
+                        taskSubtitle={taskEntry.taskSubtitle}
+                        triggerSummary={taskEntry.triggerSummary}
+                        previewImageUrl={taskEntry.previewImageUrl}
+                        isRunning={isRunning}
+                        isMutatingTask={isMutatingTask}
+                        launchLabel={t('home.tasks.launchTask', { name: taskEntry.taskName })}
+                        launchTitle={
+                          isRunning
+                            ? t('home.tasks.launching')
+                            : t('home.tasks.launchTask', { name: taskEntry.taskName })
+                        }
+                        onLaunchTask={() => void handleLaunchTask(taskEntry)}
+                        onOpenTaskSettings={handleOpenTaskSettings}
+                        onToggleTaskStatus={(taskId, nextStatus, name) =>
+                          void handleToggleTaskStatus(taskId, nextStatus, name)
+                        }
+                        onDeleteTask={(taskId, name) => void handleDeleteTask(taskId, name)}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-800/60 bg-slate-900/65 px-3 py-2.5 text-[11px] text-slate-400">
+                  No tasks yet. Use Build to create your first task.
+                </div>
+              )}
             </section>
-          )}
 
           {/* Your Agents Section */}
           <section>
-            <div className="flex items-center gap-2 mb-4">
-              <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              <div>
-                <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
-                  {t('home.agentsSection.title')}
-                </h2>
-                <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
-              </div>
-            </div>
-            {featuredAgents.length === 0 ? (
-              <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
-                <div className="space-y-2 max-w-sm">
-                  <p>{t('home.emptyAgents.title')}</p>
-                  <p className="text-[11px] text-slate-500">{t('home.emptyAgents.description')}</p>
-                  <button
-                    type="button"
-                    onClick={onNavigateToAgents}
-                    className="aglit-accent-primary-button inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                  >
-                    {t('home.emptyAgents.buildFirst')}
-                    <span aria-hidden>→</span>
-                  </button>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <div>
+                  <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
+                    {t('home.agentsSection.title')}
+                  </h2>
+                  <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
                 </div>
               </div>
-            ) : (
-              <div
-                ref={homeAgentsRowRef}
-                className="overflow-x-auto overflow-y-hidden overscroll-contain pb-1 pl-0 pr-1"
-                data-home-scroll-row="agents"
+              <button
+                type="button"
+                onClick={openBuildAgentDialog}
+                className="aglit-accent-chip inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]"
               >
-                <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
+                <span>{t('home.build')}</span>
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+            <div
+              ref={homeAgentsRowRef}
+              className="overflow-x-auto overflow-y-hidden overscroll-contain pb-1 pl-0 pr-1"
+              data-home-scroll-row="agents"
+            >
+              <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
+                  <div className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]">
+                    <button
+                      type="button"
+                      onClick={openBuildAgentDialog}
+                      className="aglit-accent-card group flex h-full min-h-[184px] w-full flex-col rounded-xl border bg-slate-950/70 p-3 text-left transition hover:bg-slate-950/85 focus-visible:outline-none sm:p-3.5"
+                    >
+                      <div className="mb-2 flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md border"
+                          style={
+                            {
+                              borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.34)',
+                              background:
+                                'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.08))',
+                              color: 'rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.94)',
+                            } as CSSProperties
+                          }
+                        >
+                          <Plus size={12} />
+                        </span>
+                        <span className="text-xs font-semibold text-slate-50">Create Agent</span>
+                      </div>
+                      <p className="mb-2 line-clamp-2 text-[11px] text-slate-400">
+                        Build a new agent for this workspace
+                      </p>
+                      <div className="aglit-accent-chip mt-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]">
+                        <span>{t('home.build')}</span>
+                        <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                      </div>
+                    </button>
+                  </div>
+                  {featuredAgents.length === 0 ? (
+                    <div className="aglit-accent-card flex min-h-[184px] min-w-[14.5rem] shrink-0 basis-[14.5rem] items-center justify-center rounded-xl border bg-slate-950/70 p-4 text-center text-xs text-slate-400 sm:min-w-[16rem] sm:basis-[16rem]">
+                      <div className="space-y-1.5">
+                        <p>{t('home.emptyAgents.title')}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {t('home.emptyAgents.description')}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
                   {featuredAgents.map(agent => {
                     return (
                       <div
@@ -1831,15 +1989,14 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
                           defaultDescription={t('home.defaultAgentDescription')}
                         />
                       </div>
-                    );
+                      );
                   })}
-                </div>
               </div>
-            )}
+            </div>
           </section>
 
           {/* Build Something New Section */}
-          {!hideRemoteHomeExtras ? (
+          {shouldShowBuildSection ? (
             <section className="mb-6 pt-2 sm:mb-8 sm:pt-3">
               <div className="flex items-center gap-2 mb-4">
                 <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
