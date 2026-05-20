@@ -513,17 +513,10 @@ export function useMobileAuthSignIn(props: any) {
         resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
         () => ({
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify(oauthRequest),
-        }),
-        {
-          onRetry: async (attempt: number, res: Response | undefined) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-        }
+        })
       );
 
       if (!exchangeResponse.ok) {
@@ -548,14 +541,12 @@ export function useMobileAuthSignIn(props: any) {
     [
       accessExpiryRef,
       applyAuthPayload,
-      buildAuthHeaders,
       csrfTokenRef,
       csrfTokenStorageKey,
       fetchWithRetry,
       googleOauthRedirectUri,
       oauthProviderRef,
       oauthProviderStorageKey,
-      refreshAccessTokenSafely,
       scheduleRefresh,
       setAuthError,
     ]
@@ -580,17 +571,10 @@ export function useMobileAuthSignIn(props: any) {
         resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
         () => ({
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify(oauthRequest),
-        }),
-        {
-          onRetry: async (_attempt: number, res: Response | undefined) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-        }
+        })
       );
 
       if (!exchangeResponse.ok) {
@@ -625,13 +609,11 @@ export function useMobileAuthSignIn(props: any) {
     [
       accessExpiryRef,
       applyAuthPayload,
-      buildAuthHeaders,
       csrfTokenRef,
       csrfTokenStorageKey,
       fetchWithRetry,
       oauthProviderRef,
       oauthProviderStorageKey,
-      refreshAccessTokenSafely,
       scheduleRefresh,
       setAuthError,
       setHasSession,
@@ -1111,7 +1093,42 @@ export function useMobileAuthSignIn(props: any) {
         setUserEmail(signInResult.email);
       }
 
-      if (signInResult.idToken) {
+      if (signInResult.serverAuthCode) {
+        try {
+          await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
+        } catch (authorizationCodeError) {
+          if (!signInResult.idToken && !nativeGoogleAccessToken) {
+            throw authorizationCodeError;
+          }
+          console.warn(
+            '[auth] Google server auth code exchange failed; retrying with native token fallback'
+          );
+          if (signInResult.idToken) {
+            try {
+              await finalizeWithGoogleNativeLoginCredential({
+                loginIdentityToken: signInResult.idToken,
+              });
+            } catch (identityTokenError) {
+              if (
+                !nativeGoogleAccessToken ||
+                !isInvalidGoogleIdentityTokenExchangeError(identityTokenError)
+              ) {
+                throw identityTokenError;
+              }
+              console.warn(
+                '[auth] Google identity token exchange failed; retrying with native access token fallback'
+              );
+              await finalizeWithGoogleNativeLoginCredential({
+                apiAccessToken: nativeGoogleAccessToken,
+              });
+            }
+          } else {
+            await finalizeWithGoogleNativeLoginCredential({
+              apiAccessToken: nativeGoogleAccessToken!,
+            });
+          }
+        }
+      } else if (signInResult.idToken) {
         try {
           await finalizeWithGoogleNativeLoginCredential({
             loginIdentityToken: signInResult.idToken,

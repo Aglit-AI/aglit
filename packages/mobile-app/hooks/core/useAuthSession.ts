@@ -543,7 +543,7 @@ export function useAuthSession(props: any) {
         webClientId: GOOGLE_LOGIN_WEB_CLIENT_ID,
         iosClientId: GOOGLE_LOGIN_IOS_CLIENT_ID,
         ...(Platform.OS === 'android' ? { androidClientId: GOOGLE_LOGIN_ANDROID_CLIENT_ID } : {}),
-        offlineAccess: false,
+        offlineAccess: true,
         scopes: ['openid', 'email', 'profile'],
       };
       GoogleSignin.configure(googleSignInConfig);
