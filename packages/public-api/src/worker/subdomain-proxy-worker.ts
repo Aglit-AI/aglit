@@ -7,6 +7,7 @@
 
 import { SubdomainRegistration } from '@aglit-ai/types';
 import {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   getLocalAppViteOrigin,
   getLocalDesktopRuntimeOrigin,
   getLocalDesktopViteOrigin,
@@ -50,6 +51,9 @@ const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const MODELS_PROXY_HOSTNAME = 'models.aglit.ai';
+const DEVICE_API_CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
+const DEVICE_API_CORS_EXPOSE_HEADERS =
+  'Content-Type, X-Aglit-Encrypted, X-Aglit-Server-Encryption-Key, X-Aglit-Proxied-Origin';
 const INTERNAL_RESOLUTION_HEADERS = [
   'x-aglit-vanity-subdomain',
   'x-aglit-resolved-workspace-id',
@@ -151,6 +155,59 @@ const normalizeProxiedSetCookies = (headers: Headers): void => {
   for (const cookie of setCookieHeaders) {
     headers.append('set-cookie', rewriteProxiedSetCookie(cookie));
   }
+};
+
+const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin is string => {
+  if (!origin) {
+    return false;
+  }
+  try {
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.trim().toLowerCase();
+    if (hostname === 'app.aglit.ai' || hostname.endsWith('.aglit.ai')) {
+      return true;
+    }
+    if (env.ENVIRONMENT !== 'production') {
+      return (
+        hostname === 'localhost' ||
+        hostname === '127.0.0.1' ||
+        hostname.endsWith('.localhost')
+      );
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+const buildDeviceApiCorsHeaders = (request: Request, env: Env): Headers => {
+  const headers = new Headers();
+  const origin = request.headers.get('origin');
+  if (!isAllowedDeviceApiCorsOrigin(origin, env)) {
+    return headers;
+  }
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Methods', DEVICE_API_CORS_ALLOW_METHODS);
+  headers.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
+  headers.set('Access-Control-Allow-Credentials', 'true');
+  headers.set('Access-Control-Expose-Headers', DEVICE_API_CORS_EXPOSE_HEADERS);
+  headers.set('Access-Control-Max-Age', '86400');
+  headers.set('Vary', 'Origin');
+  return headers;
+};
+
+const withDeviceApiCors = (response: Response, request: Request, env: Env): Response => {
+  const corsHeaders = buildDeviceApiCorsHeaders(request, env);
+  if (!corsHeaders.has('Access-Control-Allow-Origin')) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  corsHeaders.forEach((value, key) => headers.set(key, value));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 };
 
 type SubdomainResolutionResult = {
@@ -750,6 +807,37 @@ app.all('*', async c => {
     source: resolved.source,
   });
 
+  const deterministicDeviceApiId = resolveDeterministicDeviceApiId(subdomainHash);
+  if (deterministicDeviceApiId) {
+    if (c.req.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: buildDeviceApiCorsHeaders(c.req.raw, c.env as Env),
+      });
+    }
+    if ((c.env as Env).ENVIRONMENT !== 'production') {
+      const proxyUrl = new URL(`${getLocalRemoteAccessOrigin()}${url.pathname}`);
+      proxyUrl.search = url.search;
+      logEvent(c, 'DEV_DEVICE_API_PROXY', {
+        hostname,
+        subdomainHash,
+        deviceId: deterministicDeviceApiId,
+        proxyUrl: proxyUrl.toString(),
+        responseTime: Date.now() - startTime,
+      });
+      const response = await fetch(buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort));
+      return withDeviceApiCors(response, c.req.raw, c.env as Env);
+    }
+    logEvent(c, 'DEVICE_API_HOST_BYPASS', {
+      hostname,
+      subdomainHash,
+      deviceId: deterministicDeviceApiId,
+      responseTime: Date.now() - startTime,
+    });
+    const response = await fetch(c.req.raw);
+    return withDeviceApiCors(response, c.req.raw, c.env as Env);
+  }
+
   if (
     (c.env as Env).ENVIRONMENT !== 'production' &&
     (isLocalViteAssetPath(url.pathname) || url.pathname.startsWith('/remote-access'))
@@ -764,17 +852,6 @@ app.all('*', async c => {
 
     const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
     return fetch(proxiedRequest);
-  }
-
-  const deterministicDeviceApiId = resolveDeterministicDeviceApiId(subdomainHash);
-  if (deterministicDeviceApiId) {
-    logEvent(c, 'DEVICE_API_HOST_BYPASS', {
-      hostname,
-      subdomainHash,
-      deviceId: deterministicDeviceApiId,
-      responseTime: Date.now() - startTime,
-    });
-    return fetch(c.req.raw);
   }
 
   // Look up subdomain registration

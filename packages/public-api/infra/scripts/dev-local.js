@@ -88,6 +88,12 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
     '49217',
   10
 );
+const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
+  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT ||
+    process.env.REMOTE_ACCESS_SERVER_PORT ||
+    '49218',
+  10
+);
 const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
@@ -167,6 +173,7 @@ const LOCAL_OVERRIDES = {
   DEV_VITE_SERVER_URL:
     process.env.DEV_VITE_SERVER_URL ||
     `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
+  DEV_SUBDOMAIN_PROXY_PORT: String(LOCAL_SUBDOMAIN_PROXY_PORT),
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
@@ -198,6 +205,66 @@ function resolveLocalProxyForwardedHost(requestHost) {
   }
 
   return normalizedHost;
+}
+
+function isLocalDeviceApiHostname(hostname) {
+  const normalized = String(hostname || '')
+    .trim()
+    .toLowerCase();
+  return normalized.endsWith('-api.localhost');
+}
+
+const LOCAL_DEVICE_API_CORS_ALLOW_HEADERS = [
+  'authorization',
+  'content-type',
+  'cookie',
+  'x-aglit-agent-id',
+  'x-aglit-chat-device-id',
+  'x-aglit-client-instance-id',
+  'x-aglit-device-id',
+  'x-aglit-encrypted',
+  'x-aglit-public-chat-session',
+  'x-aglit-remote-session',
+  'x-aglit-request-nonce',
+  'x-aglit-request-signature',
+  'x-aglit-user-email',
+  'x-aglit-workspace-id',
+  'x-csrf-token',
+].join(', ');
+
+function isAllowedLocalDeviceApiCorsOrigin(origin) {
+  if (!origin) {
+    return false;
+  }
+  try {
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.toLowerCase();
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.localhost') ||
+      hostname === 'app.aglit.ai' ||
+      hostname.endsWith('.aglit.ai')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildLocalDeviceApiCorsHeaders(origin) {
+  if (!isAllowedLocalDeviceApiCorsOrigin(origin)) {
+    return {};
+  }
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'access-control-allow-headers': LOCAL_DEVICE_API_CORS_ALLOW_HEADERS,
+    'access-control-allow-credentials': 'true',
+    'access-control-expose-headers':
+      'content-type, x-aglit-encrypted, x-aglit-server-encryption-key, x-aglit-proxied-origin',
+    'access-control-max-age': '86400',
+    vary: 'Origin',
+  };
 }
 
 const LOCAL_PUBLIC_API_PREFIXES = [
@@ -1316,6 +1383,72 @@ function startLocalSubdomainHostProxy() {
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
+    if (isLocalDeviceApiHostname(forwardedHostname)) {
+      const proxyStartedAt = Date.now();
+      const upstreamPath = resolveLocalProxyRequestPath(req.url);
+      const corsHeaders = buildLocalDeviceApiCorsHeaders(req.headers.origin);
+      if (req.method === 'OPTIONS' && Object.keys(corsHeaders).length > 0) {
+        res.writeHead(204, corsHeaders);
+        res.end();
+        return;
+      }
+      const upstreamHeaders = { ...req.headers };
+      upstreamHeaders.host = `127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}`;
+      upstreamHeaders['x-forwarded-host'] = forwardedHost;
+      upstreamHeaders['x-original-host'] = originalHost;
+      upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
+      console.log(
+        `[subdomain-host-proxy] device-api ${forwardedHost}${req.url || '/'} -> http://127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}${upstreamPath}`
+      );
+      req.on('aborted', () => {
+        console.warn(
+          `[subdomain-host-proxy] device-api client aborted ${req.method} ${upstreamPath} after ${Date.now() - proxyStartedAt}ms`
+        );
+      });
+      res.on('finish', () => {
+        console.log(
+          `[subdomain-host-proxy] device-api complete ${req.method} ${upstreamPath} status=${res.statusCode} totalMs=${Date.now() - proxyStartedAt}`
+        );
+      });
+      const upstreamRequest = http.request(
+        {
+          host: '127.0.0.1',
+          port: LOCAL_REMOTE_ACCESS_PORT,
+          method: req.method,
+          path: upstreamPath,
+          headers: upstreamHeaders,
+        },
+        upstreamResponse => {
+          console.log(
+            `[subdomain-host-proxy] device-api upstream response ${req.method} ${upstreamPath} status=${upstreamResponse.statusCode || 0} firstByteMs=${Date.now() - proxyStartedAt}`
+          );
+          res.writeHead(upstreamResponse.statusCode || 502, {
+            ...upstreamResponse.headers,
+            ...corsHeaders,
+          });
+          upstreamResponse.pipe(res);
+        }
+      );
+      upstreamRequest.on('finish', () => {
+        console.log(
+          `[subdomain-host-proxy] device-api upstream request body sent ${req.method} ${upstreamPath} bodySentMs=${Date.now() - proxyStartedAt}`
+        );
+      });
+      upstreamRequest.on('error', error => {
+        console.warn(
+          `[subdomain-host-proxy] device-api upstream error ${req.method} ${upstreamPath} after ${Date.now() - proxyStartedAt}ms: ${error.message}`
+        );
+        res.writeHead(502, { 'content-type': 'application/json', ...corsHeaders });
+        res.end(
+          JSON.stringify({
+            error: 'Local device API upstream failed',
+            message: error.message,
+          })
+        );
+      });
+      req.pipe(upstreamRequest);
+      return;
+    }
     if (tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname)) {
       console.log(
         `[subdomain-host-proxy] served local remote asset ${requestPathname} from ${resolveRemoteAccessAssetsDir()}`
@@ -1492,6 +1625,33 @@ function startLocalSubdomainHostProxy() {
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
+    if (isLocalDeviceApiHostname(forwardedHostname)) {
+      const upstreamSocket = net.connect(LOCAL_REMOTE_ACCESS_PORT, '127.0.0.1', () => {
+        const upstreamPath = resolveLocalProxyRequestPath(req.url);
+        const lines = [`GET ${upstreamPath} HTTP/1.1`];
+        for (const [key, value] of Object.entries(req.headers)) {
+          if (!value) {
+            continue;
+          }
+          if (key.toLowerCase() === 'host') {
+            lines.push(`Host: 127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}`);
+            continue;
+          }
+          lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+        }
+        lines.push(`x-forwarded-host: ${forwardedHost}`);
+        lines.push(`x-original-host: ${originalHost}`);
+        lines.push(`x-aglit-proxy-target-host: ${forwardedHost}`);
+        lines.push('Connection: Upgrade');
+        lines.push('Upgrade: websocket');
+        lines.push('\r\n');
+        upstreamSocket.write(lines.join('\r\n'));
+        upstreamSocket.write(head);
+        socket.pipe(upstreamSocket).pipe(socket);
+      });
+      upstreamSocket.on('error', () => socket.destroy());
+      return;
+    }
     const localClientHint = getLocalClientHint(req.url, req.headers);
     const prefersBundledMobileShell = localClientHint === 'mobile';
     if (

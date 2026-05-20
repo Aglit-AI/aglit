@@ -132,7 +132,8 @@ const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_ALLOW_HEADERS = Array.from(
   new Set([...REMOTE_ACCESS_CORS_ALLOWED_HEADERS, 'X-AGLIT-CSRF', 'stripe-signature'])
 ).join(', ');
-const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie, X-Aglit-Encrypted';
+const CORS_EXPOSE_HEADERS =
+  'Content-Type, Set-Cookie, X-Aglit-Encrypted, X-Aglit-Server-Encryption-Key, X-Aglit-Proxied-Origin';
 const CORS_MAX_AGE = '86400';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
@@ -198,10 +199,26 @@ const ALLOWED_ORIGINS = [
   'http://localhost:49117',
 ];
 
+const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
+  if (!origin) {
+    return false;
+  }
+  if (ALLOWED_ORIGINS.includes(origin)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.trim().toLowerCase();
+    return hostname === 'app.aglit.ai' || hostname.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+};
+
 // Custom CORS middleware
 app.use('*', async (c, next) => {
   const origin = c.req.header('Origin');
-  const isAllowed = origin && ALLOWED_ORIGINS.includes(origin);
+  const isAllowed = isAllowedCorsOrigin(origin);
 
   // Handle preflight
   if (c.req.method === 'OPTIONS') {

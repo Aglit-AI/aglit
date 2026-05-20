@@ -38,6 +38,8 @@ import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 
 type HonoRequestContext = Context;
 
+const WORKSPACE_COLOR_THEMES_ENABLED = false;
+
 /**
  * Single device registration for multi-device support.
  */
@@ -160,7 +162,7 @@ const buildPublicLoginHintPayload = (
     ? accessPayload.websiteBranding
     : null;
   const brandColors = isRecord(websiteBranding?.brandColors) ? websiteBranding.brandColors : null;
-  if (brandColors) {
+  if (WORKSPACE_COLOR_THEMES_ENABLED && brandColors) {
     hint.websiteBranding = { brandColors };
   }
   const allowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
@@ -339,6 +341,8 @@ interface RemoteChatEnv {
   DEV_VITE_SERVER_URL?: string;
   /** URL of the local remote access server in development (e.g., http://127.0.0.1:49218) */
   DEV_REMOTE_ACCESS_ORIGIN?: string;
+  /** Local subdomain host proxy port in development (e.g., 8788) */
+  DEV_SUBDOMAIN_PROXY_PORT?: string;
   /** Host for API endpoints in dev mode (e.g., localhost:8787) */
   REMOTE_DEMO_DOMAIN_ROOT?: string;
   /** Local desktop API port in development (e.g., 49217) */
@@ -502,11 +506,19 @@ const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 const buildDeterministicDeviceApiOrigin = (
   deviceId: string | null | undefined,
-  env: Pick<RemoteChatEnv, 'DOMAIN_NAME'>
+  env: Pick<
+    RemoteChatEnv,
+    'DOMAIN_NAME' | 'ENVIRONMENT' | 'REMOTE_DEMO_DOMAIN_ROOT' | 'DEV_SUBDOMAIN_PROXY_PORT'
+  >
 ): string | null => {
   const publicDeviceId = getPublicRemoteDeviceId(deviceId)?.trim().toLowerCase() || '';
   if (!publicDeviceId || !DEVICE_API_LABEL_PATTERN.test(publicDeviceId)) {
     return null;
+  }
+  if (env.ENVIRONMENT !== 'production') {
+    const devRoot = env.REMOTE_DEMO_DOMAIN_ROOT?.trim().toLowerCase() || 'localhost';
+    const devPort = env.DEV_SUBDOMAIN_PROXY_PORT?.trim() || '8788';
+    return `http://${publicDeviceId}-api.${devRoot}:${devPort}`;
   }
   const domain = env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
   return `https://${publicDeviceId}-api.${domain}`;
@@ -514,7 +526,10 @@ const buildDeterministicDeviceApiOrigin = (
 
 const resolveDeviceTunnelUrl = (
   deviceId: string | null | undefined,
-  env: Pick<RemoteChatEnv, 'DOMAIN_NAME'>
+  env: Pick<
+    RemoteChatEnv,
+    'DOMAIN_NAME' | 'ENVIRONMENT' | 'REMOTE_DEMO_DOMAIN_ROOT' | 'DEV_SUBDOMAIN_PROXY_PORT'
+  >
 ): string => buildDeterministicDeviceApiOrigin(deviceId, env) ?? '';
 
 const resolveDeviceTunnelOrigin = (
@@ -6010,6 +6025,16 @@ type RemoteWebRtcIceServer = {
 const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): boolean =>
   method.toUpperCase() === 'POST' && pathname.endsWith('/remote-desktop/webrtc/sessions');
 
+const isModelProxyApiPathForInstrumentation = (pathname: string): boolean => {
+  const normalizedPathname = normalizeScopedPrefix(pathname || '/');
+  return (
+    normalizedPathname === '/api/models' ||
+    normalizedPathname.startsWith('/api/models/') ||
+    normalizedPathname === '/models' ||
+    normalizedPathname.startsWith('/models/')
+  );
+};
+
 const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[] => {
   if (!Array.isArray(value)) {
     return [];
@@ -6409,8 +6434,10 @@ const createProxiedRequest = async (
   const workerIdentityUserToken = suppressUserAuthHeaders
     ? null
     : user?.accessToken?.trim() || null;
+  const shouldAttemptModelProxyToken = Boolean(workerIdentityEmail || workerIdentityDeviceId);
+  const modelProxyTokenStartedAt = Date.now();
   const scopedModelProxyToken =
-    workerIdentityEmail || workerIdentityDeviceId
+    shouldAttemptModelProxyToken
       ? await createModelProxyAuthToken({
           secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
           email: workerIdentityEmail,
@@ -6418,6 +6445,28 @@ const createProxiedRequest = async (
           userId: options?.workerIdentity?.userId ?? user?.id ?? null,
         })
       : null;
+  const modelProxyTokenCreateMs = shouldAttemptModelProxyToken
+    ? elapsedMs(modelProxyTokenStartedAt)
+    : 0;
+  if (shouldAttemptModelProxyToken || scopedModelProxyToken) {
+    infoLog('[RemoteChatProxy] Model proxy token instrumentation', {
+      originalPath: originalUrl.pathname,
+      targetPath: targetUrlObj.pathname,
+      originalIsModelApi: isModelProxyApiPathForInstrumentation(originalUrl.pathname),
+      targetIsModelApi: isModelProxyApiPathForInstrumentation(targetUrlObj.pathname),
+      targetUrl: urlForLog(targetUrl),
+      method: original.method,
+      attachesRemoteWorkerIdentity,
+      suppressUserAuthHeaders,
+      hasWorkerIdentityEmail: Boolean(workerIdentityEmail),
+      workerIdentityEmailDomain: emailDomainForLog(workerIdentityEmail),
+      hasWorkerIdentityDeviceId: Boolean(workerIdentityDeviceId),
+      authMode: options?.workerIdentity?.authMode ?? null,
+      tokenAttempted: shouldAttemptModelProxyToken,
+      tokenAttached: Boolean(scopedModelProxyToken),
+      tokenCreateMs: modelProxyTokenCreateMs,
+    });
+  }
   if (workerIdentityEmail) {
     headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   } else {
@@ -7016,6 +7065,10 @@ const serveRemoteAccessPageEntry = async (
       window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = ${safeJson(isDev)};
       window.__AGLIT_PUBLIC_LOGIN_HINT__ = ${safeJson(publicLoginHint)};
       (function() {
+        var workspaceColorThemesEnabled = ${safeJson(WORKSPACE_COLOR_THEMES_ENABLED)};
+        if (!workspaceColorThemesEnabled) {
+          return;
+        }
         var hint = window.__AGLIT_PUBLIC_LOGIN_HINT__ || {};
         var colors =
           hint &&
