@@ -37,6 +37,45 @@ const SETUP_AUTH_DEBUG_TTL_MS = 5 * 60 * 1000;
 const PROVIDER_OAUTH_CANARY_TIMEOUT_MS = 25_000;
 const PROVIDER_OAUTH_CANARY_DEFAULT_PROMPT = 'hi';
 
+function parseOptionalBoolean(value: string | undefined): boolean | null {
+  if (value === undefined) {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return null;
+}
+
+function isStartupBackgroundDependencyInstall(req: Request): boolean {
+  const source = typeof req.query.source === 'string' ? req.query.source.trim().toLowerCase() : '';
+  const automatic =
+    typeof req.query.automatic === 'string' ? req.query.automatic.trim().toLowerCase() : '';
+  return source === 'startup' || ['1', 'true', 'yes', 'on'].includes(automatic);
+}
+
+function shouldSkipBackgroundDependencyInstall(req: Request): boolean {
+  if (!isStartupBackgroundDependencyInstall(req)) {
+    return false;
+  }
+  const explicitInstall = parseOptionalBoolean(process.env.AGLIT_BACKGROUND_DEPENDENCY_INSTALL);
+  if (explicitInstall !== null) {
+    return !explicitInstall;
+  }
+  return (
+    process.platform === 'linux' &&
+    (parseOptionalBoolean(process.env.AGLIT_MANAGED_DEVICE) === true ||
+      process.argv.includes('--aglit-managed-start-hidden'))
+  );
+}
+
 let codexIpv6Proxy: http.Server | null = null;
 let codexIpv6ProxyTimer: NodeJS.Timeout | null = null;
 
@@ -1176,8 +1215,21 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   const backgroundInstalls = new Map<string, BackgroundInstallState>();
 
   // Background install all dependencies (non-blocking)
-  const installAllBackgroundHandler = async (_req: Request, res: Response) => {
+  const installAllBackgroundHandler = async (req: Request, res: Response) => {
     try {
+      if (shouldSkipBackgroundDependencyInstall(req)) {
+        res.json({
+          success: true,
+          data: {
+            installId: null,
+            message: 'Startup dependency installation is disabled for this managed runtime',
+            alreadyInstalled: false,
+            skipped: true,
+          },
+        });
+        return;
+      }
+
       const installId = `install-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const dependencies = await getSystemDependenciesStatus();
       const missingDeps = dependencies.filter(d => !d.isInstalled && d.installerScript);

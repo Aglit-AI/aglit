@@ -691,6 +691,7 @@ export class RemoteSessionService {
     const nowMs = Date.now();
     const signature = context.signature.trim();
     const nonce = context.nonce.trim();
+    const verboseSignatureLogs = process.env.AGLIT_REMOTE_SESSION_VERBOSE_SIGNATURE_LOGS === '1';
     const logPrefix = '[RemoteSessionService] Signature lookup';
     const logContext = {
       userEmail: normalizedEmail,
@@ -701,7 +702,9 @@ export class RemoteSessionService {
       noncePrefix: nonce ? nonce.slice(0, 8) : null,
       signaturePrefix: signature ? signature.slice(0, 12) : null,
     };
-    console.log(logPrefix, logContext);
+    if (verboseSignatureLogs) {
+      console.log(logPrefix, logContext);
+    }
 
     if (!signature || !nonce) {
       return { session: null, reason: 'signature_required' };
@@ -728,21 +731,28 @@ export class RemoteSessionService {
     let hasSigningKey = false;
     let lastReason: RemoteSessionFailureReason | undefined;
     let matchedSession: StoredSession | null = null;
-    let matchedTimestamp = -1;
 
-    for (const session of this.sessions.values()) {
-      if (session.userEmail !== normalizedEmail) {
-        continue;
-      }
-      if (session.status !== 'active') {
-        continue;
-      }
-      if (!session.signingPublicKey) {
-        continue;
-      }
+    const candidateSessions = Array.from(this.sessions.values())
+      .filter(
+        session =>
+          session.userEmail === normalizedEmail &&
+          session.status === 'active' &&
+          Boolean(session.signingPublicKey)
+      )
+      .sort((a, b) => {
+        const aTimestamp = Date.parse(a.lastAccessedAt ?? a.createdAt ?? '') || 0;
+        const bTimestamp = Date.parse(b.lastAccessedAt ?? b.createdAt ?? '') || 0;
+        return bTimestamp - aTimestamp;
+      });
+
+    for (const session of candidateSessions) {
 
       hasSigningKey = true;
       const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
+      const signingPublicKey = session.signingPublicKey;
+      if (!signingPublicKey) {
+        continue;
+      }
       let dataToVerify: string;
 
       if (context.source === 'header') {
@@ -761,7 +771,7 @@ export class RemoteSessionService {
         const isValid = this.verifySignature(
           dataToVerify,
           signature,
-          session.signingPublicKey,
+          signingPublicKey,
           algorithm
         );
         if (!isValid) {
@@ -773,20 +783,18 @@ export class RemoteSessionService {
         continue;
       }
 
-      const timestampSource = session.lastAccessedAt ?? session.createdAt;
-      const timestamp = timestampSource ? Date.parse(timestampSource) : 0;
-      if (!matchedSession || timestamp >= matchedTimestamp) {
-        matchedSession = session;
-        matchedTimestamp = timestamp;
-      }
+      matchedSession = session;
+      break;
     }
 
     if (matchedSession) {
-      console.log('[RemoteSessionService] Signature matched session', {
-        userEmail: normalizedEmail,
-        sessionId: matchedSession.sessionId.slice(0, 8),
-        source: context.source,
-      });
+      if (verboseSignatureLogs) {
+        console.log('[RemoteSessionService] Signature matched session', {
+          userEmail: normalizedEmail,
+          sessionId: matchedSession.sessionId.slice(0, 8),
+          source: context.source,
+        });
+      }
 
       const previousActivity = {
         lastAccessedAt: matchedSession.lastAccessedAt,
@@ -820,10 +828,12 @@ export class RemoteSessionService {
       return { session: null, reason: 'no_signing_key' };
     }
 
-    console.warn('[RemoteSessionService] Signature lookup failed', {
-      ...logContext,
-      reason: lastReason ?? 'invalid_signature',
-    });
+    if (verboseSignatureLogs) {
+      console.warn('[RemoteSessionService] Signature lookup failed', {
+        ...logContext,
+        reason: lastReason ?? 'invalid_signature',
+      });
+    }
 
     return { session: null, reason: lastReason ?? 'invalid_signature' };
   }

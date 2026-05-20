@@ -92,47 +92,50 @@ export class BaseRouter {
         // Handle streaming endpoints with proper SSE headers
         this.router[expressMethod](path, ...middlewares, async (req: Request, res: Response) => {
           try {
-            this.applyCorsHeaders(req, res);
-            const remoteEncryptionKey = (req as Request & { encryptionKey?: unknown })
-              .encryptionKey;
-            if (remoteEncryptionKey) {
-              res.setHeader('X-Aglit-Encrypted', '1');
-              const exposedHeaders = res.getHeader('Access-Control-Expose-Headers');
-              const exposedHeaderValues =
-                typeof exposedHeaders === 'string'
-                  ? exposedHeaders
-                      .split(',')
-                      .map(value => value.trim())
-                      .filter(Boolean)
-                  : [];
-              const exposesEncryptedHeader = exposedHeaderValues.some(
-                value => value.toLowerCase() === 'x-aglit-encrypted'
-              );
-              if (!exposesEncryptedHeader) {
-                exposedHeaderValues.push('X-Aglit-Encrypted');
-                res.setHeader('Access-Control-Expose-Headers', exposedHeaderValues.join(', '));
+            if (!res.headersSent) {
+              this.applyCorsHeaders(req, res);
+              const remoteEncryptionKey = (req as Request & { encryptionKey?: unknown })
+                .encryptionKey;
+              if (remoteEncryptionKey) {
+                res.setHeader('X-Aglit-Encrypted', '1');
+                const exposedHeaders = res.getHeader('Access-Control-Expose-Headers');
+                const exposedHeaderValues =
+                  typeof exposedHeaders === 'string'
+                    ? exposedHeaders
+                        .split(',')
+                        .map(value => value.trim())
+                        .filter(Boolean)
+                    : [];
+                const exposesEncryptedHeader = exposedHeaderValues.some(
+                  value => value.toLowerCase() === 'x-aglit-encrypted'
+                );
+                if (!exposesEncryptedHeader) {
+                  exposedHeaderValues.push('X-Aglit-Encrypted');
+                  res.setHeader('Access-Control-Expose-Headers', exposedHeaderValues.join(', '));
+                }
               }
-            }
-            // Set up SSE headers BEFORE any other response operations
-            res.setHeader('Content-Type', 'text/event-stream');
-            res.setHeader('Cache-Control', 'no-cache, no-transform');
-            res.setHeader('Connection', 'keep-alive');
-            res.setHeader('X-Accel-Buffering', 'no');
-            res.setHeader(
-              'Access-Control-Allow-Headers',
-              `Cache-Control, ${REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE}`
-            );
-            res.status(200);
 
-            // Ensure headers are flushed immediately so clients start processing the stream
-            if (typeof (res as any).flushHeaders === 'function') {
-              (res as any).flushHeaders();
-            } else if (typeof (res as any).flush === 'function') {
-              // @ts-expect-error express typings do not include flush
-              res.flush();
-            } else {
-              // Write an initial comment to force the socket to flush without affecting SSE parsers
-              res.write(':\n\n');
+              // Set up SSE headers BEFORE any other response operations
+              res.setHeader('Content-Type', 'text/event-stream');
+              res.setHeader('Cache-Control', 'no-cache, no-transform');
+              res.setHeader('Connection', 'keep-alive');
+              res.setHeader('X-Accel-Buffering', 'no');
+              res.setHeader(
+                'Access-Control-Allow-Headers',
+                `Cache-Control, ${REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE}`
+              );
+              res.status(200);
+
+              // Ensure headers are flushed immediately so clients start processing the stream
+              if (typeof (res as any).flushHeaders === 'function') {
+                (res as any).flushHeaders();
+              } else if (typeof (res as any).flush === 'function') {
+                // @ts-expect-error express typings do not include flush
+                res.flush();
+              } else {
+                // Write an initial comment to force the socket to flush without affecting SSE parsers
+                res.write(':\n\n');
+              }
             }
 
             await handler(req, res);
@@ -183,6 +186,10 @@ export class BaseRouter {
   }
 
   private applyCorsHeaders(req: Request, res: Response): void {
+    if (res.headersSent) {
+      return;
+    }
+
     const origin =
       typeof (req as any).get === 'function'
         ? (req as any).get('Origin')

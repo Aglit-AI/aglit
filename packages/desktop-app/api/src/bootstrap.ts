@@ -52,6 +52,7 @@ import { isManagedAgentId } from './services/workspace/workspace-service';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
+import { RemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
 
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
@@ -152,6 +153,28 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const sessionManager = container.resolve<SessionManager>(SessionManager);
   container.registerInstance('SessionManager', sessionManager);
 
+  // Initialize live stream services before container/session backends. Several backends depend on
+  // DesktopService, which resolves the live-stream controller during construction.
+  const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+  if (!container.isRegistered(LiveStreamEventStore)) {
+    container.registerInstance(LiveStreamEventStore, liveStreamEventStore);
+  }
+
+  const liveStreamStateService = new StreamStateRepository(storageManager);
+  container.registerInstance('StreamStateRepository', liveStreamStateService);
+  container.registerInstance(StreamStateRepository, liveStreamStateService);
+
+  const liveStreamControllerService = new LiveStreamControllerService(
+    liveStreamStateService,
+    liveStreamEventStore,
+    storageManager
+  );
+  container.registerInstance('LiveStreamControllerService', liveStreamControllerService);
+  container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
+
+  const remoteDesktopWebRtcService = new RemoteDesktopWebRtcService();
+  container.registerInstance(RemoteDesktopWebRtcService, remoteDesktopWebRtcService);
+
   // Initialize container and warm session managers
   const containerBackendManager = container.resolve(ContainerBackendManager);
   container.registerInstance('ContainerBackendManager', containerBackendManager);
@@ -170,34 +193,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Initialize profile services
   const browserProfileService = container.resolve<BrowserProfileService>(BrowserProfileService);
   container.registerInstance('BrowserProfileService', browserProfileService);
-
-  // Initialize live stream services
-  const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-  if (!container.isRegistered(LiveStreamEventStore)) {
-    container.registerInstance(LiveStreamEventStore, liveStreamEventStore);
-  }
-
-  const liveStreamStateService = container.isRegistered('StreamStateRepository')
-    ? container.resolve<StreamStateRepository>('StreamStateRepository')
-    : container.resolve(StreamStateRepository);
-
-  if (!container.isRegistered('StreamStateRepository')) {
-    container.registerInstance('StreamStateRepository', liveStreamStateService);
-  }
-  if (!container.isRegistered(StreamStateRepository)) {
-    container.registerInstance(StreamStateRepository, liveStreamStateService);
-  }
-
-  const liveStreamControllerService = container.isRegistered('LiveStreamControllerService')
-    ? container.resolve<LiveStreamControllerService>('LiveStreamControllerService')
-    : container.resolve(LiveStreamControllerService);
-
-  if (!container.isRegistered('LiveStreamControllerService')) {
-    container.registerInstance('LiveStreamControllerService', liveStreamControllerService);
-  }
-  if (!container.isRegistered(LiveStreamControllerService)) {
-    container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
-  }
 
   // Initialize desktop services
   const desktopService = new DesktopService(storageManager, liveStreamControllerService);

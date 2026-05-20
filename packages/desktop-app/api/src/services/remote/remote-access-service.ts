@@ -359,6 +359,10 @@ const USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS',
   60_000
 );
+const USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS',
+  USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
+);
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === '1' ||
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === 'true';
@@ -1492,7 +1496,7 @@ export class RemoteAccessService extends EventEmitter {
           console.error('❌ [UserRemoteAccess] Pending verification monitor failed:', error);
         });
       }
-    }, 2000);
+    }, USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS);
     this.userRemoteAccessPendingVerificationTimer.unref?.();
   }
 

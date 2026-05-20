@@ -80,6 +80,110 @@ const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
 const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
 
+type RemoteAccessResourceHealth = {
+  capturedAt: string;
+  cpu: {
+    systemPercent: number | null;
+    aglitPercent: number | null;
+  };
+  memory: {
+    totalBytes: number | null;
+    usedBytes: number | null;
+    freeBytes: number | null;
+    usedPercent: number | null;
+    freePercent: number | null;
+  };
+  disk: {
+    path: string;
+    totalBytes: number | null;
+    usedBytes: number | null;
+    freeBytes: number | null;
+    usedPercent: number | null;
+    freePercent: number | null;
+  };
+  aglit: {
+    memoryUsedBytes: number | null;
+    memoryHeapUsedBytes: number | null;
+    memoryHeapTotalBytes: number | null;
+    diskUsedBytes: number | null;
+    processCount: number | null;
+    source: string;
+  };
+};
+
+const roundResourcePercent = (value: number): number => Math.round(value * 10) / 10;
+
+const computeFreeBytes = (
+  totalBytes: number | null | undefined,
+  usedBytes: number | null | undefined
+): number | null => {
+  if (
+    typeof totalBytes !== 'number' ||
+    typeof usedBytes !== 'number' ||
+    !Number.isFinite(totalBytes) ||
+    !Number.isFinite(usedBytes)
+  ) {
+    return null;
+  }
+  return Math.max(0, Math.round(totalBytes - usedBytes));
+};
+
+const computeFreePercent = (usedPercent: number | null | undefined): number | null => {
+  if (typeof usedPercent !== 'number' || !Number.isFinite(usedPercent)) {
+    return null;
+  }
+  return roundResourcePercent(Math.max(0, Math.min(100, 100 - usedPercent)));
+};
+
+const getRemoteAccessResourceHealth = (): RemoteAccessResourceHealth | null => {
+  try {
+    const computerMetricsService = container.resolve(ComputerMetricsService);
+    const metrics = computerMetricsService.getMetrics();
+    const memoryFreeBytes = computeFreeBytes(
+      metrics.system.memoryTotalBytes,
+      metrics.system.memoryUsedBytes
+    );
+    const diskFreeBytes = computeFreeBytes(
+      metrics.system.diskTotalBytes,
+      metrics.system.diskUsedBytes
+    );
+
+    return {
+      capturedAt: metrics.capturedAt,
+      cpu: {
+        systemPercent: metrics.system.cpuPercent,
+        aglitPercent: metrics.aglit.cpuPercent,
+      },
+      memory: {
+        totalBytes: metrics.system.memoryTotalBytes,
+        usedBytes: metrics.system.memoryUsedBytes,
+        freeBytes: memoryFreeBytes,
+        usedPercent: metrics.system.memoryPercent,
+        freePercent: computeFreePercent(metrics.system.memoryPercent),
+      },
+      disk: {
+        path: os.homedir(),
+        totalBytes: metrics.system.diskTotalBytes,
+        usedBytes: metrics.system.diskUsedBytes,
+        freeBytes: diskFreeBytes,
+        usedPercent: metrics.system.diskPercent,
+        freePercent: computeFreePercent(metrics.system.diskPercent),
+      },
+      aglit: {
+        memoryUsedBytes: metrics.aglit.memoryUsedBytes,
+        memoryHeapUsedBytes: metrics.aglit.memoryHeapUsedBytes,
+        memoryHeapTotalBytes: metrics.aglit.memoryHeapTotalBytes,
+        diskUsedBytes: metrics.aglit.diskUsedBytes,
+        processCount: metrics.aglit.processCount,
+        source: metrics.aglit.source,
+      },
+    };
+  } catch (error) {
+    console.warn('⚠️ [RemoteAccess] Failed to collect health resource metrics:', error);
+    return null;
+  }
+};
+
 const getFirstTrimmedString = (...values: unknown[]): string | null => {
   for (const value of values) {
     if (typeof value === 'string') {
@@ -1936,6 +2040,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       status: 'ok',
       server: 'remote-access',
       timestamp: new Date().toISOString(),
+      resources: getRemoteAccessResourceHealth(),
     });
   };
 

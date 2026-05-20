@@ -86,7 +86,8 @@ describe('ToolsProviderService Integration', () => {
   let service: ToolsProviderService;
 
   beforeEach(() => {
-    process.env.AGLIT_ENABLE_CUSTOM_TOOLS = '1';
+    delete process.env.AGLIT_DISABLE_CUSTOM_TOOLS;
+    delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
     jest.clearAllMocks();
     service = new ToolsProviderService(
       mockFirstParty,
@@ -101,6 +102,7 @@ describe('ToolsProviderService Integration', () => {
   });
 
   afterEach(() => {
+    delete process.env.AGLIT_DISABLE_CUSTOM_TOOLS;
     delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
   });
 

@@ -120,6 +120,7 @@ const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const WORKER_API_KEY_IDENTITY_EMAIL = 'api-key@aglit.ai';
 const WORKSPACE_AGENT_TIMEOUT_MS = 1_500;
 const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
+const VERBOSE_REMOTE_AUTH_LOGS = process.env.AGLIT_REMOTE_AUTH_VERBOSE_LOGS === '1';
 type SignatureSource = 'header' | 'query' | null;
 interface SignatureInfo {
   nonce: string | null;
@@ -1234,9 +1235,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         resolvedWorkspaceAgentId = workspaceAgentId;
         if (workspaceAgentId && agentId !== workspaceAgentId) {
           agentId = workspaceAgentId;
-          console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
-          );
+          if (VERBOSE_REMOTE_AUTH_LOGS) {
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
+            );
+          }
         }
       }
 
@@ -1571,13 +1574,15 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               req,
               remoteUserEmail
             );
-            console.log(`⏱️ [RemoteAccessSec] [${requestId}] Worker email verification`, {
-              ms: timingMs(workerIdentityStartedAt),
-              ok: workerIdentityVerification.ok,
-              code: workerIdentityVerification.ok ? null : workerIdentityVerification.code,
-              method: req.method,
-              path: normalizedSecurityPath,
-            });
+            if (VERBOSE_REMOTE_AUTH_LOGS) {
+              console.log(`⏱️ [RemoteAccessSec] [${requestId}] Worker email verification`, {
+                ms: timingMs(workerIdentityStartedAt),
+                ok: workerIdentityVerification.ok,
+                code: workerIdentityVerification.ok ? null : workerIdentityVerification.code,
+                method: req.method,
+                path: normalizedSecurityPath,
+              });
+            }
             if (!workerIdentityVerification.ok) {
               const status =
                 workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
@@ -1755,15 +1760,17 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             });
           }
 
-          console.log(`⏱️ [RemoteAccessSec] [${requestId}] Remote user auth summary`, {
-            method: req.method,
-            path: normalizedSecurityPath,
-            remoteAuthPath,
-            authenticatedViaOAuth,
-            authenticatedViaDevice,
-            hasRemoteSessionToken: Boolean(remoteSessionToken),
-            totalMiddlewareMs: timingMs(middlewareStartedAt),
-          });
+          if (VERBOSE_REMOTE_AUTH_LOGS) {
+            console.log(`⏱️ [RemoteAccessSec] [${requestId}] Remote user auth summary`, {
+              method: req.method,
+              path: normalizedSecurityPath,
+              remoteAuthPath,
+              authenticatedViaOAuth,
+              authenticatedViaDevice,
+              hasRemoteSessionToken: Boolean(remoteSessionToken),
+              totalMiddlewareMs: timingMs(middlewareStartedAt),
+            });
+          }
         }
       } else if (requireRemoteUser) {
         console.warn(

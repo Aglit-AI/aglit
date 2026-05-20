@@ -68,6 +68,21 @@ describe('Aglit provider routing', () => {
     ]);
   });
 
+  it('can restrict routed candidates to the public model proxy for remote scoped sessions', () => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      availableProviders: new Set<AglitRouteTarget>(['claude', 'codex', 'gemini', 'copilot']),
+      publicModelProxyAvailable: true,
+      publicModelProxyOnly: true,
+    });
+
+    expect(candidates).toEqual([
+      expect.objectContaining({
+        provider: 'codex',
+        transport: 'public-model-proxy',
+      }),
+    ]);
+  });
+
   it('falls back to local CLI candidates when public proxy is unavailable', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       availableProviders: new Set<AglitRouteTarget>(['claude', 'gemini']),

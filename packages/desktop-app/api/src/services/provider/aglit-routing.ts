@@ -30,6 +30,7 @@ type ResolveAglitProviderCandidatesOptions = {
 
 type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandidatesOptions & {
   publicModelProxyAvailable?: boolean;
+  publicModelProxyOnly?: boolean;
 };
 
 const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
@@ -166,7 +167,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
 
   const routeTargets = getAglitRouteTargets(options.providerSettings);
   if (!routeTargets.includes('codex')) {
-    return localCandidates;
+    return options.publicModelProxyOnly ? [] : localCandidates;
   }
 
   const proxyCandidate = resolveAglitProviderCandidates({
@@ -175,7 +176,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
   }).find(candidate => candidate.provider === 'codex');
 
   if (!proxyCandidate) {
-    return localCandidates;
+    return options.publicModelProxyOnly ? [] : localCandidates;
   }
 
   return [
@@ -183,6 +184,6 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
       ...proxyCandidate,
       transport: 'public-model-proxy' as const,
     },
-    ...localCandidates,
+    ...(options.publicModelProxyOnly ? [] : localCandidates),
   ];
 };

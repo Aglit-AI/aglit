@@ -474,6 +474,12 @@ export class CodexAdapter implements ProviderAdapter {
     if (!hasComputerUseOverride) {
       sanitizedProviderArgs.push('-c', 'features.computer_use=false');
     }
+    const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
+      /features\.memories\s*=/i.test(arg)
+    );
+    if (!hasMemoriesOverride) {
+      sanitizedProviderArgs.push('-c', 'features.memories=true');
+    }
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
@@ -651,6 +657,7 @@ tools_view_image = true
 [features]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
+memories = true
 shell_tool = false
 unified_exec = true
 view_image_tool = true
@@ -696,6 +703,7 @@ tools_view_image = true
 [features]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
+memories = true
 shell_tool = false
 unified_exec = true
 view_image_tool = true

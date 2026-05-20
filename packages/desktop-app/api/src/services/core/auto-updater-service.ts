@@ -105,6 +105,14 @@ export class AutoUpdaterService extends EventEmitter {
       console.log(`🔧 Auto-updater disabled for local build ${version}`);
       return true;
     }
+    if (
+      (process.env.AGLIT_MANAGED_DEVICE === '1' ||
+        process.argv.includes('--aglit-managed-start-hidden')) &&
+      process.env.AGLIT_MANAGED_ENABLE_AUTO_UPDATER !== '1'
+    ) {
+      console.log('🔧 Auto-updater disabled for managed device runtime');
+      return true;
+    }
     if (process.env.AGLIT_DISABLE_AUTO_UPDATER === '1') {
       console.log('🔧 Auto-updater disabled via AGLIT_DISABLE_AUTO_UPDATER=1');
       return true;

@@ -902,6 +902,48 @@ function setKokoroServerStartupErrorLogged(): void {
 // Use persistent server for TTS
 const USE_PERSISTENT_TTS_SERVER = true;
 
+function parseOptionalBoolean(value: string | undefined): boolean | null {
+  if (value === undefined) {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return null;
+}
+
+function isManagedLinuxPackagedRuntime(): boolean {
+  return (
+    process.platform === 'linux' &&
+    !PathManager.isDevMode() &&
+    (parseOptionalBoolean(process.env.AGLIT_MANAGED_DEVICE) === true ||
+      process.argv.includes('--aglit-managed-start-hidden'))
+  );
+}
+
+function shouldSkipBackgroundKokoroWarmup(): boolean {
+  const explicitWarmup = parseOptionalBoolean(process.env.AGLIT_KOKORO_BACKGROUND_WARMUP);
+  if (explicitWarmup !== null) {
+    return !explicitWarmup;
+  }
+  return isManagedLinuxPackagedRuntime();
+}
+
+function shouldAllowKokoroBootstrap(): boolean {
+  const explicitBootstrap = parseOptionalBoolean(process.env.AGLIT_KOKORO_BOOTSTRAP_VENV);
+  if (explicitBootstrap !== null) {
+    return explicitBootstrap;
+  }
+  return !isManagedLinuxPackagedRuntime();
+}
+
 // Kokoro voices: https://huggingface.co/hexgrad/Kokoro-82M
 export const AVAILABLE_VOICES: Record<string, string> = {
   // American English
@@ -1855,7 +1897,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
       await setupPromise;
       return;
     } catch (waitError) {
-      const allowBootstrap = (process.env.AGLIT_KOKORO_BOOTSTRAP_VENV || '').trim() !== '0';
+      const allowBootstrap = shouldAllowKokoroBootstrap();
       if (!allowBootstrap) {
         throw waitError;
       }
@@ -2970,6 +3012,11 @@ export async function synthesizeToFile(
 }
 
 export function warmupKokoroEnvironment(): void {
+  if (shouldSkipBackgroundKokoroWarmup()) {
+    console.log('🔊 [KokoroBridge] Skipping background warmup for managed Linux runtime.');
+    return;
+  }
+
   if (backgroundWarmupScheduled) {
     return;
   }

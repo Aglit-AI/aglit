@@ -20,7 +20,6 @@ import {
   INTRO_PHRASE_ASSET_SUBDIR,
   INTRO_PHRASE_SESSION_ID,
 } from '@aglit-ai/types';
-import { serializeRecord } from '@aglit-ai/default-workspace';
 
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
@@ -51,6 +50,34 @@ const getManagedDefaultById = (type: DefaultAssetType, id: string): any | null =
   const list = getManagedDefaults(type);
   return list.find((item: any) => item.id === id) ?? null;
 };
+
+function serializeRecord<T>(record: T): T {
+  if (record === null || record === undefined) {
+    return record;
+  }
+
+  if (record instanceof Date) {
+    if (Number.isNaN(record.getTime())) {
+      return undefined as unknown as T;
+    }
+    return record.toISOString() as unknown as T;
+  }
+
+  if (Array.isArray(record)) {
+    return record.map(item => serializeRecord(item)) as unknown as T;
+  }
+
+  if (typeof record === 'object') {
+    return Object.fromEntries(
+      Object.entries(record as Record<string, unknown>).map(([key, value]) => [
+        key,
+        serializeRecord(value),
+      ])
+    ) as T;
+  }
+
+  return record;
+}
 
 @singleton()
 export class AgentSyncService {

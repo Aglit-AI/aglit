@@ -5,7 +5,7 @@ import {
   verify as verifySignature,
 } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -289,10 +289,17 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     'x-aglit-signature-algorithm',
     'x-aglit-signature-version',
     'x-aglit-worker-id',
+    'x-forwarded-for',
+    'x-forwarded-host',
+    'x-forwarded-proto',
+    'x-real-ip',
+    'forwarded',
+    'cdn-loop',
   ]);
 
   for (const [key, value] of Object.entries(headers)) {
-    if (blocked.has(key.toLowerCase()) || value === undefined) {
+    const lowerKey = key.toLowerCase();
+    if (blocked.has(lowerKey) || lowerKey.startsWith('cf-') || value === undefined) {
       continue;
     }
     if (Array.isArray(value)) {
@@ -311,6 +318,86 @@ const copyHeaders = (source: Headers, res: ServerResponse) => {
     }
     res.setHeader(key, value);
   });
+};
+
+const resolveCodexAccessToken = (config: ServiceConfig): string | null => {
+  const authPath = `${config.codexHome || `${process.env.HOME}/.codex`}/auth.json`;
+  try {
+    const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as {
+      tokens?: { access_token?: unknown };
+    };
+    const accessToken = parsed.tokens?.access_token;
+    return typeof accessToken === 'string' && accessToken.trim() ? accessToken.trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveCodexBackendUrl = (requestUrl: string | undefined): URL => {
+  const incoming = new URL(requestUrl || '/', 'http://model-proxy.local');
+  const normalizedPath = incoming.pathname.replace(/^\/v1(?=\/|$)/, '') || '/';
+  const upstream = new URL(`https://chatgpt.com/backend-api/codex${normalizedPath}`);
+  incoming.searchParams.forEach((value, key) => upstream.searchParams.append(key, value));
+  if (upstream.pathname === '/backend-api/codex/models' && !upstream.searchParams.has('client_version')) {
+    upstream.searchParams.set('client_version', '0.129.0');
+  }
+  return upstream;
+};
+
+const handleCodexBackendProxyRequest = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  config: ServiceConfig
+) => {
+  const accessToken = resolveCodexAccessToken(config);
+  if (!accessToken) {
+    json(res, 502, {
+      error: 'Bad Gateway',
+      message: 'Codex auth token is unavailable for the model proxy.',
+    });
+    return;
+  }
+
+  const upstreamUrl = resolveCodexBackendUrl(req.url);
+  const headers = stripHopByHopHeaders(req.headers);
+  headers.set('Authorization', `Bearer ${accessToken}`);
+
+  let upstream: globalThis.Response;
+  try {
+    upstream = await fetch(upstreamUrl, {
+      method: req.method,
+      headers,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+    });
+  } catch (error) {
+    json(res, 502, {
+      error: 'Bad Gateway',
+      message: error instanceof Error ? error.message : 'Codex backend request failed.',
+    });
+    return;
+  }
+
+  res.statusCode = upstream.status;
+  res.statusMessage = upstream.statusText;
+  copyHeaders(upstream.headers, res);
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+
+  const reader = upstream.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      res.write(Buffer.from(value));
+    }
+    res.end();
+  } catch (error) {
+    req.destroy(error instanceof Error ? error : undefined);
+    res.destroy(error instanceof Error ? error : undefined);
+  }
 };
 
 const handleCodexResponsesRequest = async (
@@ -605,19 +692,12 @@ const handleProxyRequest = async (
 
   if (
     config.backend === 'codex' &&
-    req.method === 'POST' &&
-    (req.url === '/v1/responses' || req.url?.startsWith('/v1/responses?'))
+    ((req.method === 'POST' &&
+      (req.url === '/v1/responses' || req.url?.startsWith('/v1/responses?'))) ||
+      (req.method === 'GET' &&
+        (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))))
   ) {
-    await handleCodexResponsesRequest(req, res, body, config);
-    return;
-  }
-
-  if (
-    config.backend === 'codex' &&
-    req.method === 'GET' &&
-    (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))
-  ) {
-    handleCodexModelsRequest(res);
+    await handleCodexBackendProxyRequest(req, res, body, config);
     return;
   }
 

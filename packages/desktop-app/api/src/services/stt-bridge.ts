@@ -960,6 +960,40 @@ const RETRYABLE_SERVER_ERRORS = [
   'Server startup timeout',
 ];
 
+function parseOptionalBoolean(value: string | undefined): boolean | null {
+  if (value === undefined) {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return null;
+}
+
+function isManagedLinuxPackagedRuntime(): boolean {
+  return (
+    process.platform === 'linux' &&
+    !PathManager.isDevMode() &&
+    (parseOptionalBoolean(process.env.AGLIT_MANAGED_DEVICE) === true ||
+      process.argv.includes('--aglit-managed-start-hidden'))
+  );
+}
+
+function shouldSkipBackgroundWhisperPrewarm(): boolean {
+  const explicitPrewarm = parseOptionalBoolean(process.env.AGLIT_STT_BACKGROUND_WARMUP);
+  if (explicitPrewarm !== null) {
+    return !explicitPrewarm;
+  }
+  return isManagedLinuxPackagedRuntime();
+}
+
 function isRetryableServerError(error: string | undefined): boolean {
   if (!error) return false;
   return RETRYABLE_SERVER_ERRORS.some(fragment => error.includes(fragment));
@@ -2053,6 +2087,11 @@ if (global.__sttWarmupFailureCount === undefined) {
 }
 
 export async function prewarmWhisper(): Promise<void> {
+  if (shouldSkipBackgroundWhisperPrewarm()) {
+    console.log('🎤 [STTBridge] Skipping background Whisper prewarm for managed Linux runtime.');
+    return;
+  }
+
   if (global.__sttPrewarmReady) {
     return;
   }

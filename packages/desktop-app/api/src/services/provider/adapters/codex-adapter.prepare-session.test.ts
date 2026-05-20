@@ -256,10 +256,21 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
 
     expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.computer_use=false');
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=true');
 
     const overridden = adapter.sanitizeArgs(['-c', 'features.computer_use=true'], 'hello');
     expect(overridden.cliArgs.filter(arg => arg === 'features.computer_use=true')).toHaveLength(1);
     expect(overridden.cliArgs).not.toContain('features.computer_use=false');
+  });
+
+  it('keeps Codex native memories enabled unless explicitly overridden', () => {
+    const adapter = new CodexAdapter();
+
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=true');
+
+    const overridden = adapter.sanitizeArgs(['-c', 'features.memories=false'], 'hello');
+    expect(overridden.cliArgs.filter(arg => arg === 'features.memories=false')).toHaveLength(1);
+    expect(overridden.cliArgs).not.toContain('features.memories=true');
   });
 
   it('includes p1_file guardrails only when p1_file is available', () => {
@@ -389,6 +400,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
+    expect(config).toContain('memories = true');
     expect(config).toContain('shell_tool = false');
     expect(config).toContain('unified_exec = true');
     expect(config).toContain('experimental_use_exec_command_tool = false');

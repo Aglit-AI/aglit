@@ -5,18 +5,24 @@
  */
 
 import type { AgentConfig } from '@aglit-ai/types';
-import {
-  GIZMO_AGENT,
-  MYRA_LINKED_GLOBAL_SKILL_IDS,
-  MYRA_PERSONALIZATION_AGENT,
-  MYRA_PERSONALIZATION_AGENT_ID,
-} from '@aglit-ai/default-workspace';
+
+import { DefaultConfigurationService } from '../default-configuration-service';
 
 export const VOICE_INTENT_CLASSIFIER_AGENT_ID = 'voice-intent-classifier';
 export const VISION_ANALYSIS_AGENT_ID = 'vision-analysis';
 export const APPROVAL_INTENT_CLASSIFIER_AGENT_ID = 'approval-intent-classifier';
+export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
+const GIZMO_AGENT_ID = 'gizmo-agent';
 
-export { MYRA_LINKED_GLOBAL_SKILL_IDS, MYRA_PERSONALIZATION_AGENT_ID };
+export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
+  'seed_custom_web_gemini',
+  'seed_custom_web_grok',
+  'seed_custom_web_suno',
+  'seed_custom_web_linkedin',
+  'seed_custom_web_facebook',
+  'seed_custom_web_udio',
+  'seed_custom_web_tadai',
+] as const;
 /**
  * Voice Intent Classifier Agent
  *
@@ -139,15 +145,23 @@ Rules:
   introductionPhrases: [],
   examplePhrases: [],
 };
+
+function getManagedAgent(agentId: string): AgentConfig | null {
+  return (DefaultConfigurationService.getDefaultById('agents', agentId) as AgentConfig | null) ?? null;
+}
+
 /**
  * Get all system agents that should be registered at startup.
  */
 export function getSystemAgents(): AgentConfig[] {
+  const managedAgents = [getManagedAgent(GIZMO_AGENT_ID), getManagedAgent(MYRA_PERSONALIZATION_AGENT_ID)].filter(
+    (agent): agent is AgentConfig => Boolean(agent)
+  );
+
   return [
     VOICE_INTENT_CLASSIFIER_AGENT,
     VISION_ANALYSIS_AGENT,
     APPROVAL_INTENT_CLASSIFIER_AGENT,
-    GIZMO_AGENT,
-    MYRA_PERSONALIZATION_AGENT,
+    ...managedAgents,
   ];
 }

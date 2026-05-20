@@ -3300,6 +3300,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           availableProviders,
           providerPlanPriority,
           publicModelProxyAvailable: Boolean(aglitPublicModelProxyToken),
+          publicModelProxyOnly: isRemoteAccessProviderRequest && Boolean(aglitPublicModelProxyToken),
         });
 
         if (aglitRouteCandidates.length === 0) {

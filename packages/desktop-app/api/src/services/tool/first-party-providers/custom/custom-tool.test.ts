@@ -23,16 +23,39 @@ describe('CustomTool describe ranking', () => {
   };
 
   beforeEach(() => {
-    process.env.AGLIT_ENABLE_CUSTOM_TOOLS = '1';
+    delete process.env.AGLIT_DISABLE_CUSTOM_TOOLS;
+    delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
     jest.clearAllMocks();
   });
 
   afterEach(() => {
+    delete process.env.AGLIT_DISABLE_CUSTOM_TOOLS;
     delete process.env.AGLIT_ENABLE_CUSTOM_TOOLS;
   });
 
-  it('fails closed when custom tools are disabled', async () => {
+  it('ignores the legacy disable flag so custom tools stay enabled', async () => {
     process.env.AGLIT_ENABLE_CUSTOM_TOOLS = '0';
+    const tool = buildTool([
+      {
+        id: 'custom_web_google',
+        tool: {
+          id: 'custom_web_google',
+          name: 'Google',
+          description: 'Search the web',
+          categories: ['Web'],
+        },
+      },
+    ]);
+
+    const result = await tool.execute({ action: 'describe', search: 'google' });
+    const payload = parseFirstResult(result);
+
+    expect(result.isError).not.toBe(true);
+    expect(payload.tools.map((t: any) => t.id)).toContain('custom_web_google');
+  });
+
+  it('fails closed only when the explicit custom tool disable flag is set', async () => {
+    process.env.AGLIT_DISABLE_CUSTOM_TOOLS = '1';
     const tool = buildTool([]);
 
     const result = await tool.execute({ action: 'describe', search: 'google' });
