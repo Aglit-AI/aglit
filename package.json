@@ -121,6 +121,7 @@
     "chalk": "4.1.2"
   },
   "devDependencies": {
+    "lint-staged": "^17.0.5",
     "nx": "22.7.1"
   }
 }

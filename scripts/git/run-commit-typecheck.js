@@ -21,6 +21,23 @@ const run = (command, args, label) => {
   }
 };
 
+const hasCorepack = () => {
+  const result = spawnSync('corepack', ['--version'], {
+    cwd: repoRoot,
+    stdio: 'ignore',
+    env: process.env,
+  });
+  return (result.status ?? 1) === 0;
+};
+
+const runPnpm = (args, label) => {
+  if (hasCorepack()) {
+    run('corepack', ['pnpm', ...args], label);
+    return;
+  }
+  run('pnpm', args, label);
+};
+
 const readJson = filePath => {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -55,7 +72,7 @@ const fullRepoTriggerPatterns = [
 ];
 
 if (stagedFiles.some(file => fullRepoTriggerPatterns.some(pattern => pattern.test(file)))) {
-  run('pnpm', ['run', 'type-check'], 'Running full repo type-check');
+  runPnpm(['-r', '--if-present', 'run', 'type-check'], 'Running workspace type-checks');
   process.exit(0);
 }
 
@@ -84,6 +101,5 @@ if (packagesToCheck.size === 0) {
 
 const packageNames = Array.from(packagesToCheck.keys()).sort((a, b) => a.localeCompare(b));
 for (const packageName of packageNames) {
-  run('pnpm', ['--filter', packageName, 'run', 'type-check'], `Type-checking ${packageName}`);
+  runPnpm(['--filter', packageName, 'run', 'type-check'], `Type-checking ${packageName}`);
 }
-
