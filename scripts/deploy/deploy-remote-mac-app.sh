@@ -282,6 +282,15 @@ sync_managed_guest_tunnel() {
     max_attempts=12
   fi
   local check_status
+  local refresh_registration
+  refresh_registration() {
+    echo "Refreshing managed device registration metadata for ${device_id}"
+    if ! node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
+      --device-id "$device_id" \
+      --device-name "$device_name"; then
+      echo "WARNING: Managed device registration metadata refresh failed for ${device_id}; continuing after successful guest deploy." >&2
+    fi
+  }
   check_status() {
     status_raw="$(
       run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$server_port/health >/dev/null && curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && curl -fsS http://127.0.0.1:$server_port/system/remote-user-access'" 2>/dev/null || true
@@ -301,10 +310,7 @@ try {
   }
   for attempt in $(seq 1 "$max_attempts"); do
     if check_status; then
-      echo "Refreshing managed device registration metadata for ${device_id}"
-      node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-        --device-id "$device_id" \
-        --device-name "$device_name"
+      refresh_registration
       return 0
     fi
     sleep 5
@@ -313,10 +319,7 @@ try {
   run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'uid=\$(id -u); label=ai.aglit.desktop.managed; plist=\"\$HOME/Library/LaunchAgents/\$label.plist\"; launchctl bootout \"gui/\$uid/\$label\" >/dev/null 2>&1 || true; launchctl bootstrap \"gui/\$uid\" \"\$plist\" >/dev/null 2>&1 || true; launchctl kickstart -k \"gui/\$uid/\$label\" >/dev/null 2>&1 || true'" >/dev/null 2>&1 || true
   for attempt in $(seq 1 "$max_attempts"); do
     if check_status; then
-      echo "Refreshing managed device registration metadata for ${device_id}"
-      node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-        --device-id "$device_id" \
-        --device-name "$device_name"
+      refresh_registration
       return 0
     fi
     sleep 5
@@ -922,21 +925,6 @@ sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
         timeout=20,
     )
 
-def sync_vm_guest_time(vm_name):
-    host_epoch = int(time.time())
-    tart_shell(
-        vm_name,
-        f'''
-set -e
-target="$(date -u -r {host_epoch} '+%m%d%H%M%Y.%S')"
-sudo -n date -u "$target" >/dev/null 2>&1 || true
-sudo -n systemsetup -setusingnetworktime on >/dev/null 2>&1 || true
-sudo -n systemsetup -setnetworktimeserver time.apple.com >/dev/null 2>&1 || true
-sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
-''',
-        timeout=20,
-    )
-
 def reserve_tcp_port():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(('0.0.0.0', 0))
@@ -1231,7 +1219,7 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   test -f "$temp_asar"
 fi
 fetched=0
-mkdir -p "$temp_unpack_root"
+mkdir -p "$temp_unpack_root" "$target_unpacked_parent"
 for host_ip in {host_candidates}; do
   if curl -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
     curl -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
@@ -1764,6 +1752,21 @@ http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
 GUEST_SIGN_TIMEOUT_SECONDS = 900
+
+def sync_vm_guest_time(vm_name):
+    host_epoch = int(time.time())
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target="$(date -u -r {host_epoch} '+%m%d%H%M%Y.%S')"
+sudo -n date -u "$target" >/dev/null 2>&1 || true
+sudo -n systemsetup -setusingnetworktime on >/dev/null 2>&1 || true
+sudo -n systemsetup -setnetworktimeserver time.apple.com >/dev/null 2>&1 || true
+sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
 
 smoke_script = r'''
 import json
@@ -2471,7 +2474,7 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   test -f "$temp_asar"
 fi
 fetched=0
-mkdir -p "$temp_unpack_root"
+mkdir -p "$temp_unpack_root" "$target_unpacked_parent"
 for host_ip in {host_candidates}; do
   if curl -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
     curl -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
