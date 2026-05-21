@@ -3,11 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import {
-  buildAglitEmailLogoHtml,
-  type EmailTrigger,
-  type ToolPresentation,
-} from '@aglit-ai/types';
+import { buildAglitEmailLogoHtml, type EmailTrigger, type ToolPresentation } from '@aglit-ai/types';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
@@ -166,7 +162,13 @@ export interface EmailPostOptions {
 
 export interface EmailPostResult {
   sent: boolean;
-  reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error' | 'duplicate';
+  reason?:
+    | 'no_target'
+    | 'auth_missing'
+    | 'network_error'
+    | 'http_error'
+    | 'api_error'
+    | 'duplicate';
   statusCode?: number;
   error?: string;
 }
@@ -460,17 +462,6 @@ function normalizeInlineImageMarkup(value: string): string {
     const alt = extractHtmlAttribute(tag, 'alt') ?? 'Image';
     return `![${alt}](${src})`;
   });
-}
-
-function shouldRetryWithoutThreadId(
-  statusCode: number,
-  responseBody: string,
-  threadId?: string
-): boolean {
-  if (statusCode !== 400 || !threadId) {
-    return false;
-  }
-  return /invalid thread[_\s-]?id value|invalid_argument/i.test(responseBody);
 }
 
 function isSyntheticSessionRelayThreadId(threadId: string | undefined): boolean {
@@ -1486,7 +1477,10 @@ function normalizeSubjectForReplyMatch(subject: unknown): string {
   if (!trimmed) {
     return '';
   }
-  return trimmed.replace(/^(?:\s*(?:re|fw|fwd):)+\s*/i, '').trim().toLowerCase();
+  return trimmed
+    .replace(/^(?:\s*(?:re|fw|fwd):)+\s*/i, '')
+    .trim()
+    .toLowerCase();
 }
 
 function stripOutboundSubjectLine(markdown: string): string {
@@ -2415,27 +2409,6 @@ export class TaskEmailRelayService {
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
-      if (shouldRetryWithoutThreadId(response.status, body, requestBody.threadId)) {
-        try {
-          response = await sendRequest({ raw: requestBody.raw });
-        } catch (error) {
-          console.warn(
-            `⚠️ [TaskEmailRelay] Gmail retry without threadId failed threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}:`,
-            error
-          );
-          return {
-            sent: false,
-            reason: 'network_error',
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-        if (response.ok) {
-          console.log(
-            `✉️ [TaskEmailRelay] Gmail reply sent after threadless retry threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}`
-          );
-          return { sent: true };
-        }
-      }
       console.warn(
         `⚠️ [TaskEmailRelay] Gmail send HTTP error threadId=${target.threadId} to=${target.toEmail} status=${response.status} durationMs=${Date.now() - startedAt}`
       );
@@ -2858,7 +2831,12 @@ export class TaskEmailRelayService {
     const requestedThreadId = toNonEmptyString(threadId);
     const latestByThread = new Map<
       string,
-      { sessionId: string; target: EmailSessionRelayTarget; mtimeMs: number; hasPendingApproval: boolean }
+      {
+        sessionId: string;
+        target: EmailSessionRelayTarget;
+        mtimeMs: number;
+        hasPendingApproval: boolean;
+      }
     >();
 
     for (const agentEntry of fs.readdirSync(agentsDir)) {
@@ -2937,9 +2915,9 @@ export class TaskEmailRelayService {
         if (!fileName.endsWith('.json')) {
           continue;
         }
-        const parsed = JSON.parse(fs.readFileSync(path.join(toolUseDir, fileName), 'utf8')) as
-          | Record<string, any>
-          | null;
+        const parsed = JSON.parse(
+          fs.readFileSync(path.join(toolUseDir, fileName), 'utf8')
+        ) as Record<string, any> | null;
         if (!parsed || typeof parsed !== 'object') {
           continue;
         }

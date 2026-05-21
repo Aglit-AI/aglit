@@ -963,26 +963,30 @@ export class PathManager {
   }
 
   private static resolveRuntimeRootCandidate(candidate: string): string | undefined {
-    let resolved = path.resolve(candidate);
+    const resolved = path.resolve(candidate);
     const baseName = path.basename(resolved).toLowerCase();
+    const candidates =
+      baseName === 'resources'
+        ? [path.join(resolved, 'app.asar.unpacked'), path.join(resolved, 'app')]
+        : baseName === 'app.asar'
+          ? [path.join(path.dirname(resolved), 'app.asar.unpacked')]
+          : baseName === 'app.asar.unpacked'
+            ? [resolved, path.join(path.dirname(resolved), 'app')]
+            : [resolved];
 
-    if (baseName === 'resources') {
-      resolved = path.join(resolved, 'app.asar.unpacked');
-    } else if (baseName === 'app.asar') {
-      resolved = path.join(path.dirname(resolved), 'app.asar.unpacked');
+    for (const runtimeRoot of candidates) {
+      const hasDist = fs.existsSync(path.join(runtimeRoot, 'dist-electron'));
+      const hasNodeModules = fs.existsSync(path.join(runtimeRoot, 'node_modules'));
+      const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+      const hasBundledRuntimeNode = fs.existsSync(
+        path.join(runtimeRoot, 'dist-electron', 'runtime', runtimeNodeName)
+      );
+      if (hasDist && hasNodeModules && hasBundledRuntimeNode) {
+        return runtimeRoot;
+      }
     }
 
-    const hasDist = fs.existsSync(path.join(resolved, 'dist-electron'));
-    const hasNodeModules = fs.existsSync(path.join(resolved, 'node_modules'));
-    const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const hasBundledRuntimeNode = fs.existsSync(
-      path.join(resolved, 'dist-electron', 'runtime', runtimeNodeName)
-    );
-    if (!hasDist || !hasNodeModules || !hasBundledRuntimeNode) {
-      return undefined;
-    }
-
-    return resolved;
+    return undefined;
   }
 
   static getCanonicalRuntimeRootOrThrow(): string {
@@ -1112,6 +1116,9 @@ export class PathManager {
     for (const name of names) {
       if (resourceRoot) {
         candidates.add(path.resolve(path.join(resourceRoot, 'bin', name)));
+        candidates.add(
+          path.resolve(path.join(resourceRoot, 'app', 'node_modules', 'cloudflared', 'bin', name))
+        );
       }
       if (runtimeRoot) {
         candidates.add(
@@ -1119,7 +1126,15 @@ export class PathManager {
         );
         candidates.add(
           path.resolve(
-            path.join(runtimeRoot, 'dist-electron', 'runtime', 'node_modules', 'cloudflared', 'bin', name)
+            path.join(
+              runtimeRoot,
+              'dist-electron',
+              'runtime',
+              'node_modules',
+              'cloudflared',
+              'bin',
+              name
+            )
           )
         );
         // Bundled app runtime dependency location.

@@ -751,7 +751,9 @@ function downloadFile(url, destination) {
 function downloadCloudflaredBinary({ binaryPath, targetPlatform, targetArch, version }) {
   const releaseAsset = resolveCloudflaredReleaseAsset({ targetPlatform, targetArch });
   if (!releaseAsset) {
-    throw new Error(`Unsupported cloudflared target for packaging: ${targetPlatform}/${targetArch}`);
+    throw new Error(
+      `Unsupported cloudflared target for packaging: ${targetPlatform}/${targetArch}`
+    );
   }
 
   const releaseBase =
@@ -767,6 +769,17 @@ function downloadCloudflaredBinary({ binaryPath, targetPlatform, targetArch, ver
   });
 }
 
+function isExecutableCloudflaredBinary(binaryPath) {
+  if (!fs.existsSync(binaryPath)) {
+    return false;
+  }
+  const result = spawnSync(binaryPath, ['--version'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return result.status === 0;
+}
+
 function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch }) {
   if (!fs.existsSync(cloudflaredTarget)) {
     warn('  ⚠️  Skipping cloudflared binary install: package directory missing');
@@ -777,11 +790,16 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
   const binaryPath = path.join(cloudflaredTarget, 'bin', binaryName);
   const targetMatchesHost = targetPlatform === process.platform && targetArch === process.arch;
   const shouldForceTargetBinary = targetPlatform === 'linux' && !targetMatchesHost;
-  if (fs.existsSync(binaryPath) && !shouldForceTargetBinary) {
+  if (
+    fs.existsSync(binaryPath) &&
+    !shouldForceTargetBinary &&
+    isExecutableCloudflaredBinary(binaryPath)
+  ) {
     log(`  ✅ cloudflared binary already exists: ${binaryName}`);
     return;
   }
-  if (fs.existsSync(binaryPath) && shouldForceTargetBinary) {
+  if (fs.existsSync(binaryPath)) {
+    warn(`  ⚠️  Replacing unusable or wrong-target cloudflared binary: ${binaryPath}`);
     fs.rmSync(binaryPath, { force: true });
   }
 

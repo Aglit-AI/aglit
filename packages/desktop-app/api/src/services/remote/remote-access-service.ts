@@ -85,10 +85,6 @@ export function getDeviceId(): string {
   return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
 }
 
-function generatePersistentDeviceId(): string {
-  return crypto.randomBytes(8).toString('hex');
-}
-
 /**
  * Get a human-readable device name for this machine.
  * Uses the OS hostname, with common domain suffixes stripped.
@@ -327,18 +323,7 @@ const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
 const TUNNEL_HEALTH_CHECK_TIMEOUT_MS = 12_000;
 const MANAGED_TUNNEL_ORIGIN_HEALTH_PATH = '/remote-access/api/health';
 const CLOUDFLARE_ORIGIN_FAILURE_STATUSES = new Set([
-  502,
-  503,
-  504,
-  520,
-  521,
-  522,
-  523,
-  524,
-  525,
-  526,
-  530,
-  1033,
+  502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530, 1033,
 ]);
 const USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES = 3;
 const readPositiveIntegerEnv = (name: string, fallback: number): number => {
@@ -353,8 +338,10 @@ const USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS',
   15_000
 );
-const USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS =
-  readPositiveIntegerEnv('AGLIT_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS', 10_000);
+const USER_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_TUNNEL_RESTART_COOLDOWN_MS',
+  10_000
+);
 const USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS',
   60_000
@@ -719,7 +706,9 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
-  private async getStoredUserAnywhereAccessEnabled(userId: string | null | undefined): Promise<boolean> {
+  private async getStoredUserAnywhereAccessEnabled(
+    userId: string | null | undefined
+  ): Promise<boolean> {
     const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
     if (!normalizedUserId) {
       return false;
@@ -805,6 +794,11 @@ export class RemoteAccessService extends EventEmitter {
     return (
       lower.includes('startup timeout') ||
       lower.includes('tunnel startup failed') ||
+      lower.includes('tunnel provider dependencies are unavailable') ||
+      lower.includes('cloudflare named tunnel unavailable') ||
+      lower.includes('cloudflared binary not found') ||
+      lower.includes('cannot execute binary file') ||
+      (lower.includes('failed to execute') && lower.includes('cloudflared')) ||
       lower.includes('verification service unreachable') ||
       lower.includes('operation was aborted due to timeout') ||
       lower.includes('origin unreachable')
@@ -862,7 +856,9 @@ export class RemoteAccessService extends EventEmitter {
     return USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED || this.isManagedRemoteAccessRuntime();
   }
 
-  private isTunnelProcessAlive(processRef: ManagedTunnelProcess | null | undefined): boolean | null {
+  private isTunnelProcessAlive(
+    processRef: ManagedTunnelProcess | null | undefined
+  ): boolean | null {
     const pid = processRef?.pid;
     if (!pid || pid <= 0) {
       return null;
@@ -948,7 +944,7 @@ export class RemoteAccessService extends EventEmitter {
           .catch(() => '')) ||
         '';
       if (!remoteAccessDeviceId) {
-        remoteAccessDeviceId = generatePersistentDeviceId();
+        remoteAccessDeviceId = getDeviceId();
         try {
           await systemSettingsService.updateSettings({
             remoteAccessDeviceId,
@@ -4819,7 +4815,8 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     if (!response.ok) {
-      const errorRecord = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+      const errorRecord =
+        parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
       const message =
         typeof errorRecord.message === 'string'
           ? errorRecord.message
@@ -6420,9 +6417,7 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    verboseLog(
-      `🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()}`
-    );
+    verboseLog(`🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()}`);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), TUNNEL_HEALTH_CHECK_TIMEOUT_MS);
@@ -7644,9 +7639,7 @@ export class RemoteAccessService extends EventEmitter {
       this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.log(
-        `❌ Failed to initialize user remote access tunnel: ${errorMessage}`
-      );
+      this.log(`❌ Failed to initialize user remote access tunnel: ${errorMessage}`);
       throw new TunnelError(`Failed to enable user remote access: ${errorMessage}`, userId);
     }
     const tunnelUrl = tunnelInfo.url;
@@ -7761,10 +7754,7 @@ export class RemoteAccessService extends EventEmitter {
       const response = await this.callManagementService<{
         success: boolean;
         totalDevices?: number;
-      }>(
-        'users/me/devices',
-        registrationPayload
-      );
+      }>('users/me/devices', registrationPayload);
 
       if (response.success) {
         this.log(

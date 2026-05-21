@@ -112,6 +112,15 @@ const trimString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const normalizeWorkspaceId = (value: unknown): string | null => {
+  const trimmed = trimString(value);
+  if (!trimmed) {
+    return null;
+  }
+  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
+  return trimString(localReferenceMatch?.[1]) || trimmed;
+};
+
 const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
   if (
     nextState.deviceId &&
@@ -150,9 +159,10 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
 
   const url = new URL(window.location.href);
   const routeState = matchRemoteRoute(url.pathname);
+  const queryWorkspaceId = normalizeWorkspaceId(url.searchParams.get('workspaceId'));
   return normalizeRemoteRouteState({
     deviceId: routeState.deviceId,
-    workspaceId: routeState.workspaceId,
+    workspaceId: routeState.workspaceId ?? queryWorkspaceId,
     view: routeState.page,
     sessionId: routeState.sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',

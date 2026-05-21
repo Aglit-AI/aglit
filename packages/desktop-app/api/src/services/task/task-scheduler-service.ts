@@ -733,37 +733,6 @@ function getLegacyToolAgentId(toolArgs: Record<string, unknown>): string | undef
   return coerceOptionalString(toolArgs.agentId) ?? coerceOptionalString(toolArgs.agent_id);
 }
 
-function normalizeEmailAcknowledgementText(value: string): string {
-  return value
-    .trim()
-    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function resolveRequestedEmailAcknowledgementText(text: unknown): string | null {
-  if (typeof text !== 'string' || text.trim().length === 0) {
-    return null;
-  }
-
-  const exactAcknowledgementMatch = text.match(
-    /acknowledge\s+by\s+speaking\s+exactly:\s*([\s\S]*?)(?:\.\s+Then\b|\n{2,}|$)/i
-  );
-  const requestedText = normalizeEmailAcknowledgementText(exactAcknowledgementMatch?.[1] ?? '');
-  return requestedText || null;
-}
-
-function resolveDefaultEmailAcknowledgementText(task: Task): string {
-  const taskName = typeof task.name === 'string' ? task.name.trim() : '';
-  const agentName = taskName.replace(/\s+Email (?:Trigger|Task)$/i, '').trim();
-  if (!agentName || /^(?:Email Trigger|Email Task)$/i.test(agentName)) {
-    return "I received your email and I'm working on it now.";
-  }
-  return agentName
-    ? `${agentName} received your email and is working on it now.`
-    : "I received your email and I'm working on it now.";
-}
-
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
   if (!isRecord(value)) {
     return { ...DEFAULT_TASK_EXECUTION_METADATA };
@@ -1871,15 +1840,6 @@ export class TaskSchedulerService {
         ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
         : (executionContext.agentId ?? getLegacyToolAgentId(toolArgs))) ?? null;
 
-    if (isChatSendMessage && emailInbound && chatSessionSeedAgentId) {
-      await this.postEmailTriggerAcknowledgement(task, context, {
-        agentId: chatSessionSeedAgentId,
-        text:
-          resolveRequestedEmailAcknowledgementText(emailInbound.text) ??
-          resolveDefaultEmailAcknowledgementText(task),
-      });
-    }
-
     if (
       isChatSendMessage &&
       taskExecution.autoApproveTools &&
@@ -2309,52 +2269,6 @@ export class TaskSchedulerService {
       void updateSessionAgentMode(sessionPath, {
         autoApproveTools: options.autoApproveTools,
       });
-    }
-  }
-
-  private async postEmailTriggerAcknowledgement(
-    task: Task,
-    context: WorkflowContext,
-    options: {
-      agentId: string;
-      text: string;
-    }
-  ): Promise<void> {
-    const acknowledgementText = normalizeEmailAcknowledgementText(options.text);
-    if (!acknowledgementText) {
-      return;
-    }
-
-    try {
-      const result = await this.toolsProviderService.executeTool(
-        TOOL_IDS.avatar,
-        {
-          action: 'speak',
-          text: acknowledgementText,
-          x_aglit_ai_tool_reason: 'acknowledge email request',
-          x_aglit_ai_risk_score: 0,
-        },
-        {
-          id: `task:${task.id}:${context.runId}:email_ack_speak`,
-          agentId: options.agentId,
-          sessionId: context.sessionId,
-        }
-      );
-      const resultIsError = isToolError(result);
-      this.appendLog(
-        context,
-        resultIsError ? 'warn' : 'info',
-        resultIsError
-          ? `Email acknowledgement speak failed for ${options.agentId}.`
-          : `Email acknowledgement speak sent for ${options.agentId}.`,
-        { result }
-      );
-    } catch (error) {
-      this.appendLog(
-        context,
-        'warn',
-        `Email acknowledgement speak failed for ${options.agentId}: ${error instanceof Error ? error.message : String(error)}`
-      );
     }
   }
 

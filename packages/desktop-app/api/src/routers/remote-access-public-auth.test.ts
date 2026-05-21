@@ -229,13 +229,12 @@ describe('remote-access-public-auth email login (e2e)', () => {
     mockRemoteSessionService.findActiveSessionForDevice.mockResolvedValue({ session: null });
     mockRemoteSessionService.rotateSessionToken.mockResolvedValue('remote-session-token-rotated');
     mockRemoteSessionService.computeDeviceFingerprint.mockReturnValue('device-fingerprint-1');
-    (mockRemoteSessionService as any).isEncryptedEnvelope = jest.fn(
-      (payload: unknown) =>
-        Boolean(
-          payload &&
-            typeof payload === 'object' &&
-            (payload as { _aglitEncrypted?: unknown })._aglitEncrypted === true
-        )
+    (mockRemoteSessionService as any).isEncryptedEnvelope = jest.fn((payload: unknown) =>
+      Boolean(
+        payload &&
+        typeof payload === 'object' &&
+        (payload as { _aglitEncrypted?: unknown })._aglitEncrypted === true
+      )
     );
     (mockRemoteSessionService as any).getEncryptionContext = jest.fn(async () => ({
       key: Buffer.from('0123456789abcdef0123456789abcdef'),
@@ -288,7 +287,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessRouter();
     app.use('/api', apiRouter);
 
-    const requestCodeResponse = await request(app).post('/api/chats/auth').send({
+    const requestCodeResponse = await request(app).post('/api/auth').send({
       email: 'allen@aglit.ai',
       requestCode: true,
     });
@@ -307,7 +306,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
       email: 'allen@aglit.ai',
     });
 
-    const verifyCodeResponse = await request(app).post('/api/chats/auth').send({
+    const verifyCodeResponse = await request(app).post('/api/auth').send({
       email: 'allen@aglit.ai',
       code: '654321',
     });
@@ -354,7 +353,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app)
-      .get('/api/chats/auth?workspaceId=ws_workspace_1')
+      .get('/api/auth?workspaceId=ws_workspace_1')
       .set('Host', 'app.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
@@ -369,7 +368,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
 
     const requestCodeResponse = await request(app)
-      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .post('/api/auth?workspaceId=ws_workspace_1')
       .set('Host', 'app.aglit.ai')
       .send({
         email: 'person@anthropic.com',
@@ -411,7 +410,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const requestCodeResponse = await request(app)
-      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .post('/api/auth?workspaceId=ws_workspace_1')
       .set('Host', 'openai.aglit.ai')
       .send({
         email: 'allen@aglit.ai',
@@ -428,7 +427,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
 
     const verifyCodeResponse = await request(app)
-      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .post('/api/auth?workspaceId=ws_workspace_1')
       .set('Host', 'openai.aglit.ai')
       .send({
         email: 'allen@aglit.ai',
@@ -478,7 +477,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app)
-      .get('/api/chats/auth?workspaceId=ws_workspace_1')
+      .get('/api/auth?workspaceId=ws_workspace_1')
       .set('Host', 'app.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
@@ -513,7 +512,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const response = await request(app)
-      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .post('/api/auth?workspaceId=ws_workspace_1')
       .set('Host', 'app.aglit.ai')
       .send({
         apiKey: 'sk_invalid_workspace_key',
@@ -550,7 +549,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app)
-      .get('/api/chats/auth?sessionId=public-email-session-1')
+      .get('/api/auth?sessionId=public-email-session-1')
       .set('Host', 'app.aglit.ai');
 
     expect(authCheckResponse.status).toBe(200);
@@ -588,7 +587,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const response = await request(app)
-      .get('/api/chats/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
+      .get('/api/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
       .set('Host', 'app.aglit.ai');
 
     expect(response.status).toBe(200);
@@ -653,5 +652,4 @@ describe('remote-access-public-auth email login (e2e)', () => {
     expect(response.text).toBe('rendered');
     expect(mockRenderChatPage).toHaveBeenCalledTimes(1);
   });
-
 });

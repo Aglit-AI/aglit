@@ -416,8 +416,8 @@ async function testPublicChatCrypto(): Promise<void> {
   console.log('\n📡 PUBLIC CHAT CRYPTO TESTS (Symmetric)\n');
 
   // Determine the base URL for public chat endpoints
-  // - Remote: https://subdomain.aglit.app/api/chats/auth
-  // - Local main server: http://localhost:49117/remote-access/public/:agentId/api/chats/auth
+  // - Remote: https://subdomain.aglit.app/api/auth
+  // - Local main server: http://localhost:49117/remote-access/public/:agentId/api/auth
   const agentId = CONFIG.publicChat.agentId;
   const apiKey = CONFIG.publicChat.apiKey;
 
@@ -495,7 +495,7 @@ async function testPublicChatCrypto(): Promise<void> {
   });
 
   // Test 2: Verify session returns crypto info
-  await test('GET /chats/auth returns crypto state', async () => {
+  await test('GET /auth returns crypto state', async () => {
     if (!sessionId || !cookies) {
       throw new Error('No session from previous test');
     }

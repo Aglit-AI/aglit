@@ -30,7 +30,6 @@ export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
 export const PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER = 'x-aglit-user-email';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 export const AUTH_ROUTE = '/auth';
-const LEGACY_CHAT_AUTH_ROUTE = '/chats/auth';
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
@@ -257,7 +256,7 @@ const normalizeSurfaceRoutePath = (value: string | null | undefined): string => 
 
 export const isRemoteAccessAuthPath = (value: string | null | undefined): boolean => {
   const normalized = normalizeSurfaceRoutePath(value);
-  return normalized === AUTH_ROUTE || normalized === LEGACY_CHAT_AUTH_ROUTE;
+  return normalized === AUTH_ROUTE;
 };
 
 const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
@@ -265,7 +264,6 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/chats',
   '/chats/active',
   AUTH_ROUTE,
-  LEGACY_CHAT_AUTH_ROUTE,
 ]);
 
 export const isRemoteAccessAgentOptionalPath = (value: string | null | undefined): boolean =>

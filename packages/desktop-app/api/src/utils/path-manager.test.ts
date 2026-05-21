@@ -77,4 +77,30 @@ describe('PathManager.getCanonicalRuntimeRoot', () => {
 
     expect(PathManager.getCanonicalRuntimeRoot()).toBe(path.resolve(tempRoot));
   });
+
+  it('falls back to Resources/app when app.asar.unpacked lacks node_modules', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resources-runtime-'));
+    const tempResources = path.join(tempRoot, 'Resources');
+    const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+    fs.mkdirSync(path.join(tempResources, 'app.asar.unpacked', 'dist-electron', 'runtime'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(tempResources, 'app.asar.unpacked', 'dist-electron', 'runtime', runtimeNodeName),
+      'node'
+    );
+    fs.mkdirSync(path.join(tempResources, 'app', 'dist-electron', 'runtime'), {
+      recursive: true,
+    });
+    fs.mkdirSync(path.join(tempResources, 'app', 'node_modules'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tempResources, 'app', 'dist-electron', 'runtime', runtimeNodeName),
+      'node'
+    );
+
+    process.env.AGLIT_RUNTIME_ROOT = tempResources;
+    process.env.NODE_ENV = 'production';
+
+    expect(PathManager.getCanonicalRuntimeRoot()).toBe(path.join(tempResources, 'app'));
+  });
 });

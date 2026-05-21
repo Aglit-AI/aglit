@@ -58,7 +58,7 @@ describe('getResolvedAgentId', () => {
 
     const req = {
       resolvedAgent: undefined,
-      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/auth?workspaceId=workspace123&deviceId=device123',
       query: {
         workspaceId: 'workspace123',
       },
@@ -84,7 +84,7 @@ describe('getResolvedAgentId', () => {
 
     const req = {
       resolvedAgent: undefined,
-      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/auth?workspaceId=workspace123&deviceId=device123',
       query: {
         workspaceId: 'workspace123',
       },
@@ -106,7 +106,7 @@ describe('getResolvedAgentId', () => {
 
     const req = {
       resolvedAgent: undefined,
-      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/auth?workspaceId=workspace123&deviceId=device123',
       query: {
         workspaceId: 'workspace123',
       },
@@ -142,8 +142,8 @@ describe('createSubdomainResolver', () => {
     const middleware = createSubdomainResolver({ allowLocalhost: true });
     const req = {
       method: 'GET',
-      path: '/remote-access/api/chats/auth',
-      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
+      path: '/remote-access/api/auth',
+      originalUrl: '/remote-access/api/auth?workspaceId=workspace123&deviceId=device123',
       query: {
         workspaceId: 'workspace123',
       },

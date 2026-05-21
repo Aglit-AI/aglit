@@ -512,7 +512,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('This is the actual body.');
   });
 
-  it('retries without threadId when Gmail rejects a synthetic thread id', async () => {
+  it('does not retry without threadId when Gmail rejects a relay thread id', async () => {
     const service = new TaskEmailRelayService({} as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
@@ -538,36 +538,26 @@ describe('TaskEmailRelayService', () => {
       'session-retry-1'
     );
 
-    const fetchMock = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 400,
-        text: async () =>
-          JSON.stringify({
-            error: { code: 400, message: 'Invalid thread_id value', status: 'INVALID_ARGUMENT' },
-          }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ id: 'sent-retry-1' }),
-      }) as unknown as typeof fetch;
+    const fetchMock = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      text: async () =>
+        JSON.stringify({
+          error: { code: 400, message: 'Invalid thread_id value', status: 'INVALID_ARGUMENT' },
+        }),
+    }) as unknown as typeof fetch;
     global.fetch = fetchMock;
 
     const result = await service.postSessionMessage('session-retry-1', 'Retry thread send');
 
-    expect(result.sent).toBe(true);
-    expect((fetchMock as unknown as jest.Mock).mock.calls).toHaveLength(2);
+    expect(result.sent).toBe(false);
+    expect(result.reason).toBe('http_error');
+    expect((fetchMock as unknown as jest.Mock).mock.calls).toHaveLength(1);
     const [, firstInit] = (fetchMock as unknown as jest.Mock).mock.calls[0] as [
       string,
       RequestInit | undefined,
     ];
-    const [, secondInit] = (fetchMock as unknown as jest.Mock).mock.calls[1] as [
-      string,
-      RequestInit | undefined,
-    ];
     expect(JSON.parse(String(firstInit?.body ?? '{}')).threadId).toBe('thread-not-a-gmail-id');
-    expect(JSON.parse(String(secondInit?.body ?? '{}')).threadId).toBeUndefined();
   });
 
   it('reloads persisted relay targets after a fresh service instance is created', async () => {

@@ -214,7 +214,10 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
       return parsed.hostname.toLowerCase();
     } catch {
-      return trimmed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+      return trimmed
+        .replace(/^https?:\/\//, '')
+        .replace(/\/.*$/, '')
+        .toLowerCase();
     }
   }
 
@@ -297,6 +300,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       }
 
       fs.accessSync(candidate, fs.constants.X_OK);
+      this.execVersion(candidate);
       return true;
     } catch {
       return false;

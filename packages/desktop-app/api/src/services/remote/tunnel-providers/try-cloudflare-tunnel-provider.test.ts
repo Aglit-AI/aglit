@@ -49,6 +49,23 @@ describe('TryCloudflareTunnelProvider', () => {
     expect((provider as any).resolveBinaryPath({ suppressErrors: false })).toBe(unpackedCandidate);
   });
 
+  it('skips executable candidates that cannot report a cloudflared version', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-cloudflared-'));
+    const badCandidate = path.join(tempRoot, 'bad-cloudflared');
+    const goodCandidate = path.join(tempRoot, 'good-cloudflared');
+
+    fs.writeFileSync(badCandidate, '#!/bin/sh\nexit 126\n');
+    fs.writeFileSync(goodCandidate, '#!/bin/sh\necho "cloudflared version test"\n');
+    fs.chmodSync(badCandidate, 0o755);
+    fs.chmodSync(goodCandidate, 0o755);
+
+    const provider = new TryCloudflareTunnelProvider({
+      binaryPathCandidates: [badCandidate, goodCandidate],
+    });
+
+    expect((provider as any).resolveBinaryPath({ suppressErrors: false })).toBe(goodCandidate);
+  });
+
   it('derives the named tunnel hostname from the managed device id', () => {
     withEnv({
       AGLIT_REMOTE_ACCESS_DEVICE_ID: '17c125cde5b5f413',

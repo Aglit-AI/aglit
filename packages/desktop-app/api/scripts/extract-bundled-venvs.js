@@ -489,6 +489,45 @@ async function ensureArchiveAvailable(bundle, bundlePath, cacheDir, baseUrl) {
   return cachedPath;
 }
 
+function pruneOldRuntimeAssetCacheVersions(cacheRoot, currentVersion) {
+  const keepVersionsRaw = process.env.AGLIT_VENV_CACHE_KEEP_VERSIONS || '3';
+  const keepVersions = Math.max(1, Number.parseInt(keepVersionsRaw, 10) || 3);
+  let entries = [];
+  try {
+    entries = fs
+      .readdirSync(cacheRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => {
+        const fullPath = path.join(cacheRoot, entry.name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = fs.statSync(fullPath).mtimeMs;
+        } catch {}
+        return { name: entry.name, fullPath, mtimeMs };
+      });
+  } catch {
+    return;
+  }
+
+  const keep = new Set([currentVersion]);
+  for (const entry of entries
+    .filter(entry => entry.name !== currentVersion)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .slice(0, Math.max(0, keepVersions - 1))) {
+    keep.add(entry.name);
+  }
+
+  for (const entry of entries) {
+    if (keep.has(entry.name)) continue;
+    try {
+      fs.rmSync(entry.fullPath, { recursive: true, force: true });
+      log(`Pruned stale runtime asset cache: ${entry.fullPath}`);
+    } catch (error) {
+      warn(`Failed to prune stale runtime asset cache ${entry.fullPath}: ${error.message}`);
+    }
+  }
+}
+
 function computeFileSha256(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
@@ -1138,6 +1177,8 @@ async function main() {
     process.platform,
     assetVersion
   );
+  const cacheRoot = path.dirname(cacheDir);
+  pruneOldRuntimeAssetCacheVersions(cacheRoot, assetVersion);
 
   const manifestFingerprint = JSON.stringify({
     version: manifest.version,

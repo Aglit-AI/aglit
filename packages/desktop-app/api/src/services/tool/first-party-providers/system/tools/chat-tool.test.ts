@@ -1199,13 +1199,16 @@ describe('ChatTool', () => {
 
     it('should post an email relay fallback for await_final_message assistant text', async () => {
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('email-final-session');
-      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+      const relayTarget = {
         threadId: 'thread-1',
         toEmail: 'allen@aglit.ai',
         replyMailboxEmail: 'merdy@aglit.ai',
         subject: 'Email final smoke',
         references: [],
-      });
+      };
+      mockEmailRelayService.getSessionRelayTarget
+        .mockReturnValueOnce(null)
+        .mockReturnValue(relayTarget);
 
       const resultPromise = chatTool.execute(
         {
@@ -1239,6 +1242,25 @@ describe('ChatTool', () => {
           agentName: 'Test Agent',
         })
       );
+    });
+
+    it('should not email synthetic await_final_message timeout text', async () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'merdy@aglit.ai',
+        subject: 'Email final smoke',
+        references: [],
+      });
+
+      const sent = await (chatTool as any).maybePostEmailRelayFallback({
+        sessionId: 'email-timeout-session',
+        agentId: 'test-agent',
+        responseText: 'Timed out waiting for final response.',
+      });
+
+      expect(sent).toBe(false);
+      expect(mockEmailRelayService.postSessionMessage).not.toHaveBeenCalled();
     });
 
     it('should resolve on session_stop and return terminal context without timeout', async () => {
@@ -1511,11 +1533,38 @@ describe('ChatTool', () => {
       expect(timeout).toBe(30_000);
     });
 
+    it('should not set an await_final_message timeout for email relay sessions', () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'handy@aglit.ai',
+        subject: 'Long-running email task',
+        references: [],
+      });
+
+      const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs(
+        'email-relay-session',
+        5_000,
+        true
+      );
+
+      expect(timeout).toBeNull();
+    });
+
     it('should treat completion_mode=finalized as await_final_message', async () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue(null);
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       jest
         .spyOn(chatTool as any, 'generateSessionId')
         .mockReturnValue('test-session-finalized-mode');
+      (invokeSession as jest.Mock).mockImplementation(async () => {
+        emitGlobalSessionEvent('test-session-finalized-mode', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'All set.',
+        });
+        return true;
+      });
+
       const resultPromise = chatTool.execute(
         {
           action: 'send_message',
@@ -1525,13 +1574,6 @@ describe('ChatTool', () => {
         } as any,
         { agentId: 'root-agent' }
       );
-
-      setTimeout(() => {
-        emitGlobalSessionEvent('test-session-finalized-mode', 'test-agent', {
-          type: 'session_finalized',
-          finalMessage: 'All set.',
-        });
-      }, 10);
 
       const result: CallToolResult = await resultPromise;
 

@@ -29,6 +29,7 @@ type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_set
 type SetAgentModeArgs = SetAgentModeInput & { agent_id?: string };
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
+const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
 
 const normalizeExplicitToolIds = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) {
@@ -854,7 +855,11 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         agentId,
         sessionPath,
-        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(
+          sessionId,
+          context?.timeoutMs,
+          this.hasEmailRelayTarget(sessionId)
+        ),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -879,7 +884,7 @@ export class ChatTool extends ChatInvocationTool {
         finalization.finalMessage ||
         finalization.lastAssistantMessage ||
         persistedAssistantMessage ||
-        'Timed out waiting for final response.';
+        AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT;
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
         agentId,
@@ -917,7 +922,11 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         agentId,
         sessionPath,
-        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(
+          sessionId,
+          context?.timeoutMs,
+          this.hasEmailRelayTarget(sessionId)
+        ),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -1100,7 +1109,11 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         agentId,
         sessionPath,
-        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(
+          sessionId,
+          context?.timeoutMs,
+          this.hasEmailRelayTarget(sessionId)
+        ),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -1125,7 +1138,7 @@ export class ChatTool extends ChatInvocationTool {
         finalization.finalMessage ||
         finalization.lastAssistantMessage ||
         persistedAssistantMessage ||
-        'Timed out waiting for final response.';
+        AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT;
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
         agentId,
@@ -1198,7 +1211,11 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       agentId,
       sessionPath,
-      timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
+      timeoutMs: this.getAwaitFinalMessageTimeoutMs(
+        sessionId,
+        context?.timeoutMs,
+        this.hasEmailRelayTarget(sessionId)
+      ),
       start: async () => {
         const success = await invokeSession({
           agentId,
@@ -1301,7 +1318,15 @@ export class ChatTool extends ChatInvocationTool {
     };
   }
 
-  private getAwaitFinalMessageTimeoutMs(sessionId: string, contextTimeoutMs?: number): number {
+  private getAwaitFinalMessageTimeoutMs(
+    sessionId: string,
+    contextTimeoutMs?: number,
+    disableTimeout?: boolean
+  ): number | null {
+    if (disableTimeout) {
+      return null;
+    }
+
     const isTaskSession = sessionId.startsWith('task-');
     const defaultTimeoutMs = isTaskSession ? 12 * 60 * 1000 : 5 * 60 * 1000;
     const maxTimeoutMs = isTaskSession ? 60 * 60 * 1000 : defaultTimeoutMs;
@@ -1354,7 +1379,7 @@ export class ChatTool extends ChatInvocationTool {
       options.finalization.finalMessage ||
       options.finalization.lastAssistantMessage ||
       options.persistedAssistantMessage ||
-      'Timed out waiting for final response.'
+      AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT
     );
   }
 
@@ -1364,6 +1389,11 @@ export class ChatTool extends ChatInvocationTool {
     } catch {
       return null;
     }
+  }
+
+  private hasEmailRelayTarget(sessionId: string): boolean {
+    const emailRelayService = this.getEmailRelayService();
+    return Boolean(emailRelayService?.getSessionRelayTarget(sessionId));
   }
 
   private async maybePostEmailRelayFallback(options: {
@@ -1381,7 +1411,11 @@ export class ChatTool extends ChatInvocationTool {
     console.log(
       `[ChatTool] maybePostEmailRelayFallback session=${options.sessionId} finalMessagePresent=${finalMessage.length > 0} finalMessageSource=${finalMessageSource || 'none'} responseTextPresent=${responseText.length > 0}`
     );
-    if (!responseText || (finalMessage && finalMessageSource === 'respond_to_user')) {
+    if (
+      !responseText ||
+      responseText === AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT ||
+      (finalMessage && finalMessageSource === 'respond_to_user')
+    ) {
       return false;
     }
 
@@ -1481,7 +1515,7 @@ export class ChatTool extends ChatInvocationTool {
     sessionId: string;
     agentId: string;
     sessionPath?: string;
-    timeoutMs: number;
+    timeoutMs: number | null;
     start: () => Promise<boolean> | boolean;
   }): Promise<{
     finalMessage?: string;
@@ -1736,6 +1770,9 @@ export class ChatTool extends ChatInvocationTool {
 
     let timeoutId: NodeJS.Timeout | null = null;
     const armTimeout = () => {
+      if (options.timeoutMs === null) {
+        return;
+      }
       timeoutId = setTimeout(async () => {
         // When a run is paused waiting on tool approval, keep waiting instead of
         // timing out the await_final_message flow.

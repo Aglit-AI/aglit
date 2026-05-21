@@ -795,17 +795,16 @@ const createSurfaceApiRouter = (): Router => {
     return next();
   });
   router.post('/auth', decryptRemoteAuthBodyMiddleware);
-  router.post('/chats/auth', decryptRemoteAuthBodyMiddleware);
+  router.all('/chats/auth', (_req, res) => {
+    res.status(410).json({
+      error: 'route_gone',
+      message: 'Use /remote-access/api/auth for remote access authentication.',
+    });
+  });
   router.post('/auth', async (req, res) => {
     await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
   });
   router.get('/auth', async (req, res) => {
-    await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
-  });
-  router.post('/chats/auth', async (req, res) => {
-    await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
-  });
-  router.get('/chats/auth', async (req, res) => {
     await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
   });
   router.use(requireTwoFactorSession);
@@ -838,7 +837,8 @@ const createSurfaceApiRouter = (): Router => {
           ? (req as RemoteAccessRequest).remoteUser!.email.trim().toLowerCase()
           : '';
       if (remoteUserEmail) {
-        const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
+        const body =
+          req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
         const existingRemoteAuth =
           body.remoteAuth && typeof body.remoteAuth === 'object' && !Array.isArray(body.remoteAuth)
             ? (body.remoteAuth as Record<string, unknown>)
@@ -942,7 +942,8 @@ const createSurfaceApiRouter = (): Router => {
         : '';
     const requestedRemoteAuthUserEmail =
       getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
-    const remoteAuthUserEmail = authenticatedRemoteEmail || requestedRemoteAuthUserEmail || undefined;
+    const remoteAuthUserEmail =
+      authenticatedRemoteEmail || requestedRemoteAuthUserEmail || undefined;
     const result = await container.resolve(ChatHistoryService).getRecentConversations({
       ...(agentId ? { agentId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),

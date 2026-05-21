@@ -378,7 +378,9 @@ describe('getUserRemoteAccessSetting', () => {
           isAnywhereAccessEnabled: jest.fn<() => Promise<boolean>>().mockResolvedValue(true),
         });
 
-      await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(true);
+      await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(
+        true
+      );
     } finally {
       if (originalManagedDevice === undefined) {
         delete process.env.AGLIT_MANAGED_DEVICE;
@@ -530,10 +532,7 @@ describe('extractTunnelUrlFromOutput', () => {
   test('accepts only the configured managed tunnel hostname when a provider emits a URL', () => {
     const provider = {
       id: 'trycloudflare',
-      urlPatterns: [
-        /https?:\/\/([a-z0-9-]+-api\.aglit\.ai)/i,
-        /([a-z0-9-]+-api\.aglit\.ai)/i,
-      ],
+      urlPatterns: [/https?:\/\/([a-z0-9-]+-api\.aglit\.ai)/i, /([a-z0-9-]+-api\.aglit\.ai)/i],
       normalizeUrl: (rawUrl: string) => rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''),
       isManagedHostname: (hostname: string) => hostname === '17c125cde5b5f413-api.aglit.ai',
     } as any;
@@ -873,6 +872,39 @@ describe('User remote access tunnel restoration', () => {
     );
   });
 
+  test('keeps retry loop armed when tunnel provider dependencies are unavailable', async () => {
+    const userId = 'test-user';
+    const remoteAccessServiceAny = remoteAccessService as any;
+
+    remoteAccessServiceAny.resolveUserRemoteAccessOwnerId = jest
+      .fn<() => Promise<string>>()
+      .mockResolvedValue(userId);
+    remoteAccessServiceAny.getUserRemoteAccessSetting = jest
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValue(true);
+    remoteAccessServiceAny.anyUserHasAnywhereAccessEnabled = jest
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValue(false);
+    remoteAccessServiceAny.enableUserRemoteAccess = jest
+      .fn<() => Promise<string>>()
+      .mockRejectedValue(new Error('Tunnel provider dependencies are unavailable'));
+    const heartbeatSpy = jest
+      .spyOn(remoteAccessServiceAny, 'startUserRemoteAccessHeartbeat')
+      .mockImplementation(() => undefined);
+    const recoverySpy = jest
+      .spyOn(remoteAccessServiceAny, 'scheduleUserRemoteAccessConnectorRecovery')
+      .mockImplementation(() => undefined);
+
+    await remoteAccessServiceAny.doEnsureUserRemoteAccessForOwner();
+
+    expect(remoteAccessServiceAny.userRemoteAccessPendingReachabilityVerification).toBe(true);
+    expect(heartbeatSpy).toHaveBeenCalledTimes(1);
+    expect(recoverySpy).toHaveBeenCalledWith(
+      expect.stringContaining('user remote access ensure failed'),
+      60_000
+    );
+  });
+
   test('re-arms connector recovery every minute while verification remains pending', async () => {
     jest.useFakeTimers();
     const remoteAccessServiceAny = remoteAccessService as any;
@@ -892,5 +924,4 @@ describe('User remote access tunnel restoration', () => {
     expect(monitorSpy).toHaveBeenCalledTimes(1);
     expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();
   });
-
 });

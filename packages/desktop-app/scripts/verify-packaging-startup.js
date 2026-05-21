@@ -18,6 +18,15 @@ const CHECK_INTERVAL = 500; // Check every 500ms
 async function verifyPackagedApp() {
   console.log('\n🔍 Verifying packaged app startup...');
 
+  if (process.env.AGLIT_ALLOW_PHYSICAL_APP_START !== '1') {
+    console.error('❌ Refusing to launch the packaged app on the physical Mac host.');
+    console.error('   Managed desktop validation must run inside the managed guest VM.');
+    console.error(
+      '   Set AGLIT_ALLOW_PHYSICAL_APP_START=1 only for an explicit local packaging smoke test.'
+    );
+    process.exit(1);
+  }
+
   // Check if app exists
   if (!fs.existsSync(APP_PATH)) {
     console.error('❌ Packaged app not found. Run: pnpm run package:test:fast');

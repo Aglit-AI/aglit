@@ -62,6 +62,11 @@ import { BugReportService } from './services/bug/bug-report-service';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
 import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 import { startActionToolsBundleAutoUpdateJob } from './services/tool/action-tools-bundle-auto-update-service';
+import {
+  startLocalSdkServer,
+  stopLocalSdkServer,
+  type LocalSdkServerHandle,
+} from './services/sdk/local-sdk-server';
 
 const DEFAULT_SERVER_PORT = 49117;
 let processErrorTelemetryInstalled = false;
@@ -680,6 +685,13 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     localToolsProviderService,
     toolsProviderService: services.toolsProviderService,
   });
+  let localSdkServer: LocalSdkServerHandle['server'] | null = null;
+  try {
+    const sdkHandle = startLocalSdkServer();
+    localSdkServer = sdkHandle?.server ?? null;
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
+  }
 
   // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {
@@ -747,6 +759,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
     stopPackageReferencesAutoRefresh();
     stopActionToolsAutoUpdate();
+    stopLocalSdkServer(localSdkServer);
 
     // Stop task scheduler
     services.taskScheduler.stop();

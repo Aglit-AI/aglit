@@ -2075,7 +2075,7 @@ export function RemoteChatPage() {
 
   const remoteChatAuthPath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return `${remoteRuntimeApiBasePath}/chats/auth`;
+      return `${remoteRuntimeApiBasePath}/auth`;
     }
     const params = new URLSearchParams(window.location.search);
     const authQuery = new URLSearchParams(
@@ -2086,7 +2086,7 @@ export function RemoteChatPage() {
       })
     );
     const queryString = authQuery.toString();
-    return `${remoteRuntimeApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
+    return `${remoteRuntimeApiBasePath}/auth${queryString ? `?${queryString}` : ''}`;
   }, [remoteRuntimeApiBasePath, remoteScopeWorkspaceId, sessionIdParam, urlRewriteRevision]);
 
   const shouldPreserveVerifiedWorkspaceSession = useCallback((): boolean => {
@@ -4349,9 +4349,7 @@ export function RemoteChatPage() {
       return;
     }
 
-    const pendingLaunch = useRemoteNewChatLaunchStore
-      .getState()
-      .peekLaunch(normalizedSessionId);
+    const pendingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId);
     if (!pendingLaunch) {
       return;
     }
@@ -4363,8 +4361,7 @@ export function RemoteChatPage() {
     setProcessingRemoteNewChatLaunchSessionId(normalizedSessionId);
     void (async () => {
       const consumedLaunch =
-        useRemoteNewChatLaunchStore.getState().consumeLaunch(normalizedSessionId) ??
-        pendingLaunch;
+        useRemoteNewChatLaunchStore.getState().consumeLaunch(normalizedSessionId) ?? pendingLaunch;
       if (!consumedLaunch) {
         pendingRemoteNewChatLaunchSessionIdRef.current = null;
         setProcessingRemoteNewChatLaunchSessionId(null);
@@ -4393,9 +4390,9 @@ export function RemoteChatPage() {
       );
       const shouldAppendOptimisticLaunchMessage = Boolean(
         clientMessageId &&
-          trimmedMessage &&
-          !hasMatchingOptimisticUserMessage &&
-          !hasMatchingCachedUserMessage
+        trimmedMessage &&
+        !hasMatchingOptimisticUserMessage &&
+        !hasMatchingCachedUserMessage
       );
 
       if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
@@ -5450,10 +5447,7 @@ export function RemoteChatPage() {
     (hasQueuedRemoteNewChatLaunch || processingRemoteNewChatLaunchSessionId === sessionIdParam)
   );
   const mobilePendingInitialLaunch = useMemo(
-    () =>
-      sessionIdParam
-        ? readMobilePendingNewChatLaunch(sessionIdParam)
-        : null,
+    () => (sessionIdParam ? readMobilePendingNewChatLaunch(sessionIdParam) : null),
     [remoteNewChatLaunchGateVersion, sessionIdParam]
   );
   useEffect(() => {

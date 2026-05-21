@@ -338,9 +338,6 @@ describe('TaskSchedulerService chat task session routing', () => {
     service.toolsProviderService.executeTool
       .mockResolvedValueOnce({
         isError: false,
-      })
-      .mockResolvedValueOnce({
-        isError: false,
         _meta: {
           sessionId: 'xai-chat-session',
           agentId: 'xai-lucas-agent',
@@ -399,24 +396,6 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
-      'p1_avatar',
-      expect.objectContaining({
-        action: 'speak',
-        text: 'I received your email and I\'m working on it now.',
-      }),
-      expect.objectContaining({
-        agentId: 'xai-lucas-agent',
-        sessionId: 'task-task-email-xai-run-email-xai-1',
-      })
-    );
-    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[1]).not.toHaveProperty(
-      'agentId'
-    );
-    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[2]).not.toHaveProperty(
-      'agentId'
-    );
-    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
-      2,
       'p1_chat',
       expect.objectContaining({
         action: 'send_message',
@@ -426,6 +405,12 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.objectContaining({
         sessionId: 'hidden',
       })
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+      'agentId'
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
+      'agentId'
     );
   });
 
@@ -442,9 +427,6 @@ describe('TaskSchedulerService chat task session routing', () => {
       subject: 'Need help',
     });
     service.toolsProviderService.executeTool
-      .mockResolvedValueOnce({
-        isError: false,
-      })
       .mockResolvedValueOnce({
         isError: false,
         _meta: {
@@ -500,24 +482,6 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.emailRelayService.resolvePreferredAgentIdForInbound).not.toHaveBeenCalled();
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
-      'p1_avatar',
-      expect.objectContaining({
-        action: 'speak',
-        text: 'Merdy received your email and is working on it now.',
-      }),
-      expect.objectContaining({
-        agentId: 'meridian-lucas',
-        sessionId: 'task-task-email-merdy-run-email-merdy-1',
-      })
-    );
-    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[1]).not.toHaveProperty(
-      'agentId'
-    );
-    expect(service.toolsProviderService.executeTool.mock.calls[1]?.[2]).not.toHaveProperty(
-      'agentId'
-    );
-    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
-      2,
       'p1_chat',
       expect.objectContaining({
         action: 'send_message',
@@ -527,6 +491,12 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.objectContaining({
         sessionId: 'hidden',
       })
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+      'agentId'
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
+      'agentId'
     );
   });
 
