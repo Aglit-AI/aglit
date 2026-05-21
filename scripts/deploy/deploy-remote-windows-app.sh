@@ -32,26 +32,50 @@ REMOTE_HOST_SSH_SCRIPT="$ROOT_DIR/scripts/deploy/ensure-managed-windows-host-ssh
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/win-unpacked/resources"
+REPAIR_PACKAGE_ARCHIVE=""
 HOST_STAGING_PATH=""
+HOST_REPAIR_PACKAGE_PATH=""
 HOST_INSTALL_SCRIPT_PATH=""
 HOST_RUNNER_SCRIPT_PATH=""
 GUEST_USER="${AGLIT_MANAGED_WINDOWS_GUEST_USER:-aglit}"
 GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-REDACTED_GUEST_PASSWORD}"
 UNPACKED_RUNTIME_ONLY=0
 INSTALL_TIMEOUT_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS:-900}"
-TARGET_DISK_SIZE_GB="${AGLIT_MANAGED_WINDOWS_DISK_SIZE_GB:-200}"
+GUEST_HEALTH_WAIT_SECONDS="${AGLIT_MANAGED_WINDOWS_GUEST_HEALTH_WAIT_SECONDS:-60}"
 POLL_INTERVAL_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_POLL_SECONDS:-2}"
 SSH_RETRY_COUNT="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_COUNT:-5}"
 SSH_RETRY_DELAY_SECONDS="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_DELAY_SECONDS:-2}"
 SKIP_ARTIFACT_UPLOAD="${AGLIT_MANAGED_WINDOWS_SKIP_ARTIFACT_UPLOAD:-0}"
 RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 SSH_CONTROL_PATH="/tmp/aglit-iris-${RUN_ID}.sock"
+DEPLOY_STARTED_AT="$(date +%s)"
+
+now_epoch() {
+  date +%s
+}
+
+log_timing() {
+  local name="$1"
+  local started_at="$2"
+  local ended_at
+  ended_at="$(now_epoch)"
+  echo "[windows-deploy timing] name=${name} elapsedSeconds=$((ended_at - started_at)) totalSeconds=$((ended_at - DEPLOY_STARTED_AT))"
+}
+
+run_timed() {
+  local name="$1"
+  shift
+  local started_at
+  started_at="$(now_epoch)"
+  "$@"
+  log_timing "$name" "$started_at"
+}
 
 if ! [[ "$INSTALL_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]]; then
   INSTALL_TIMEOUT_SECONDS=180
 fi
-if ! [[ "$TARGET_DISK_SIZE_GB" =~ ^[0-9]+$ ]] || (( TARGET_DISK_SIZE_GB < 1 )); then
-  TARGET_DISK_SIZE_GB=200
+if ! [[ "$GUEST_HEALTH_WAIT_SECONDS" =~ ^[0-9]+$ ]] || (( GUEST_HEALTH_WAIT_SECONDS < 5 )); then
+  GUEST_HEALTH_WAIT_SECONDS=60
 fi
 if ! [[ "$POLL_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( POLL_INTERVAL_SECONDS < 1 )); then
   POLL_INTERVAL_SECONDS=2
@@ -221,14 +245,14 @@ sync_managed_guest_time() {
   capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ArgumentList $host_utc_q -ScriptBlock { param(\$HostUtc); try { Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service -Name W32Time -ErrorAction SilentlyContinue; w32tm /resync /force | Out-Null } catch {}; try { \$hostTime = [DateTime]::Parse(\$HostUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal); Set-Date -Date \$hostTime.ToLocalTime() | Out-Null } catch {} }\"" >/dev/null 2>&1 || true
 }
 
-sync_managed_guest_tunnel() {
+verify_managed_guest_anywhere_access() {
   local device_id="$1"
   local device_name="$2"
   local vm_name="$3"
   local guest_user="$4"
   local guest_password="$5"
   local attempt=1
-  local max_attempts="${AGLIT_MANAGED_WINDOWS_TUNNEL_SYNC_ATTEMPTS:-12}"
+  local max_attempts="${AGLIT_MANAGED_WINDOWS_ACCESS_READY_ATTEMPTS:-60}"
   local status_raw=""
   local is_ready=""
 
@@ -253,10 +277,7 @@ sync_managed_guest_tunnel() {
     return 1
   fi
 
-  echo "Refreshing managed device registration metadata for ${device_id}"
-  node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-    --device-id "$device_id" \
-    --device-name "$device_name"
+  echo "Managed Windows guest reports ready Anywhere Access with an active tunnel URL for ${device_id}."
 }
 
 windows_basename() {
@@ -277,6 +298,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --source-app)
       SOURCE_APP="${2:-}"
+      shift 2
+      ;;
+    --repair-package-archive)
+      REPAIR_PACKAGE_ARCHIVE="${2:-}"
       shift 2
       ;;
     --host-staging-path)
@@ -311,6 +336,10 @@ fi
 
 if [[ ! -f "$SOURCE_APP" && ! -d "$SOURCE_APP" ]]; then
   echo "Source app artifact or patch directory not found: $SOURCE_APP" >&2
+  exit 1
+fi
+if [[ -n "$REPAIR_PACKAGE_ARCHIVE" && ! -f "$REPAIR_PACKAGE_ARCHIVE" ]]; then
+  echo "Repair package archive not found: $REPAIR_PACKAGE_ARCHIVE" >&2
   exit 1
 fi
 
@@ -373,6 +402,9 @@ if [[ -z "$HOST_STAGING_PATH" ]]; then
   else
     HOST_STAGING_PATH="__REMOTE_HOME__\\app-${RUN_ID}.asar.new"
   fi
+fi
+if [[ -n "$REPAIR_PACKAGE_ARCHIVE" && -z "$HOST_REPAIR_PACKAGE_PATH" ]]; then
+  HOST_REPAIR_PACKAGE_PATH="__REMOTE_HOME__\\managed-fast-repair-${RUN_ID}.tar"
 fi
 
 if [[ -z "$HOST_INSTALL_SCRIPT_PATH" ]]; then
@@ -439,9 +471,11 @@ REMOTE_HOME_WINDOWS="C:\\Users\\${HOST_USER}"
 REMOTE_HOME_WINDOWS="${REMOTE_HOME_WINDOWS//$'\r'/}"
 REMOTE_HOME_WINDOWS="${REMOTE_HOME_WINDOWS//$'\n'/}"
 remote_home_stderr="$(mktemp)"
+remote_home_started_at="$(now_epoch)"
 resolved_remote_home="$(
   run_ssh "powershell -NoProfile -Command \"[Console]::Out.Write(\$env:USERPROFILE)\"" 2>"$remote_home_stderr" || true
 )"
+log_timing "resolve-remote-home" "$remote_home_started_at"
 resolved_remote_home="${resolved_remote_home//$'\r'/}"
 resolved_remote_home="${resolved_remote_home//$'\n'/}"
 if [[ -n "$resolved_remote_home" ]]; then
@@ -459,6 +493,7 @@ if [[ -z "$REMOTE_HOME_WINDOWS" ]]; then
 fi
 
 HOST_STAGING_PATH="${HOST_STAGING_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
+HOST_REPAIR_PACKAGE_PATH="${HOST_REPAIR_PACKAGE_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_INSTALL_SCRIPT_PATH="${HOST_INSTALL_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_RUNNER_SCRIPT_PATH="${HOST_RUNNER_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_SSH_SCRIPT_PATH="${HOST_SSH_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
@@ -468,6 +503,7 @@ HOST_INSTALL_SCRIPT_BASENAME="$(windows_basename "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_BASENAME="$(windows_basename "$HOST_RUNNER_SCRIPT_PATH")"
 HOST_SSH_SCRIPT_BASENAME="$(windows_basename "$HOST_SSH_SCRIPT_PATH")"
 HOST_STAGING_SCP_PATH="$(to_scp_remote_path "$HOST_STAGING_PATH")"
+HOST_REPAIR_PACKAGE_SCP_PATH="$(to_scp_remote_path "$HOST_REPAIR_PACKAGE_PATH")"
 HOST_INSTALL_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_RUNNER_SCRIPT_PATH")"
 HOST_SSH_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_SSH_SCRIPT_PATH")"
@@ -485,6 +521,7 @@ const [
   installScriptPath,
   vmName,
   hostSource,
+  repairPackageSource,
   guestUser,
   guestPassword,
   managedDeviceId,
@@ -495,12 +532,13 @@ const [
   exitCodePath,
   unpackedRuntimeOnly,
   installTimeoutSeconds,
-  targetDiskSizeGb,
+  guestHealthWaitSeconds,
 ] = process.argv.slice(1);
 fs.writeFileSync(outputPath, JSON.stringify({
   installScriptPath,
   vmName,
   hostSource,
+  repairPackageSource,
   guestUser,
   guestPassword,
   managedDeviceId,
@@ -511,22 +549,22 @@ fs.writeFileSync(outputPath, JSON.stringify({
   exitCodePath,
   unpackedRuntimeOnly: unpackedRuntimeOnly === "1",
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
-  targetDiskSizeGb: Number.parseInt(targetDiskSizeGb, 10) || 0,
+  guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$TARGET_DISK_SIZE_GB"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
-  run_ssh "powershell -NoProfile -Command \"\$paths = @('${HOST_INSTALL_SCRIPT_PATH//\\/\\\\}', '${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}', '${HOST_SSH_SCRIPT_PATH//\\/\\\\}', '${HOST_CONFIG_PATH//\\/\\\\}', '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}', '${HOST_INSTALL_STDERR_PATH//\\/\\\\}', '${HOST_INSTALL_EXIT_PATH//\\/\\\\}'); foreach (\$path in \$paths) { if (Test-Path -LiteralPath \$path) { Remove-Item -LiteralPath \$path -Recurse -Force } }\""
+  run_timed "reset-host-control-paths" run_ssh "powershell -NoProfile -Command \"\$paths = @('${HOST_INSTALL_SCRIPT_PATH//\\/\\\\}', '${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}', '${HOST_SSH_SCRIPT_PATH//\\/\\\\}', '${HOST_CONFIG_PATH//\\/\\\\}', '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}', '${HOST_INSTALL_STDERR_PATH//\\/\\\\}', '${HOST_INSTALL_EXIT_PATH//\\/\\\\}', '${HOST_REPAIR_PACKAGE_PATH//\\/\\\\}'); foreach (\$path in \$paths) { if (-not [string]::IsNullOrWhiteSpace(\$path) -and (Test-Path -LiteralPath \$path)) { Remove-Item -LiteralPath \$path -Recurse -Force } }\""
 else
-  run_ssh "powershell -NoProfile -Command \"\$paths = @('${HOST_STAGING_PATH//\\/\\\\}', '${HOST_INSTALL_SCRIPT_PATH//\\/\\\\}', '${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}', '${HOST_SSH_SCRIPT_PATH//\\/\\\\}', '${HOST_CONFIG_PATH//\\/\\\\}', '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}', '${HOST_INSTALL_STDERR_PATH//\\/\\\\}', '${HOST_INSTALL_EXIT_PATH//\\/\\\\}'); foreach (\$path in \$paths) { if (Test-Path -LiteralPath \$path) { Remove-Item -LiteralPath \$path -Recurse -Force } }\""
+  run_timed "reset-host-staging-paths" run_ssh "powershell -NoProfile -Command \"\$paths = @('${HOST_STAGING_PATH//\\/\\\\}', '${HOST_INSTALL_SCRIPT_PATH//\\/\\\\}', '${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}', '${HOST_SSH_SCRIPT_PATH//\\/\\\\}', '${HOST_CONFIG_PATH//\\/\\\\}', '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}', '${HOST_INSTALL_STDERR_PATH//\\/\\\\}', '${HOST_INSTALL_EXIT_PATH//\\/\\\\}', '${HOST_REPAIR_PACKAGE_PATH//\\/\\\\}'); foreach (\$path in \$paths) { if (-not [string]::IsNullOrWhiteSpace(\$path) -and (Test-Path -LiteralPath \$path)) { Remove-Item -LiteralPath \$path -Recurse -Force } }\""
 fi
 
 echo "Ensuring host staging directories exist on ${SSH_HOST}"
-run_ssh "powershell -NoProfile -Command \"\$dirs = @([System.IO.Path]::GetDirectoryName('${HOST_STAGING_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_INSTALL_SCRIPT_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_SSH_SCRIPT_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_CONFIG_PATH//\\/\\\\}')); foreach (\$dir in \$dirs | Select-Object -Unique) { if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null } }\""
+run_timed "ensure-host-staging-directories" run_ssh "powershell -NoProfile -Command \"\$dirs = @([System.IO.Path]::GetDirectoryName('${HOST_STAGING_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_REPAIR_PACKAGE_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_INSTALL_SCRIPT_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_SSH_SCRIPT_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_CONFIG_PATH//\\/\\\\}')); foreach (\$dir in \$dirs | Select-Object -Unique) { if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null } }\""
 
 echo "Uploading managed Windows host SSH hardening helper to ${SSH_HOST}:${HOST_SSH_SCRIPT_PATH}"
-run_scp "$REMOTE_HOST_SSH_SCRIPT" "${SSH_HOST}:${HOST_SSH_SCRIPT_SCP_PATH}"
+run_timed "upload-host-ssh-helper" run_scp "$REMOTE_HOST_SSH_SCRIPT" "${SSH_HOST}:${HOST_SSH_SCRIPT_SCP_PATH}"
 HOST_AUTHORIZED_PUBLIC_KEY="${AGLIT_MANAGED_WINDOWS_AUTHORIZED_PUBLIC_KEY:-}"
 if [[ -z "$HOST_AUTHORIZED_PUBLIC_KEY" ]]; then
   HOST_AUTHORIZED_PUBLIC_KEY_PATH="${AGLIT_MANAGED_WINDOWS_AUTHORIZED_PUBLIC_KEY_PATH:-$HOME/.ssh/id_ed25519.pub}"
@@ -539,53 +577,87 @@ if [[ -n "$HOST_AUTHORIZED_PUBLIC_KEY" ]]; then
   HOST_AUTHORIZED_PUBLIC_KEY_BASE64="$(printf '%s' "$HOST_AUTHORIZED_PUBLIC_KEY" | base64 | tr -d '\n')"
 fi
 echo "Hardening Windows host SSH service and key ACLs on ${SSH_HOST}"
-run_ssh "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '${HOST_SSH_SCRIPT_PATH//\\/\\\\}' -HostUser $(powershell_single_quote "$HOST_USER") -AuthorizedPublicKeyBase64 $(powershell_single_quote "$HOST_AUTHORIZED_PUBLIC_KEY_BASE64")\""
+run_timed "harden-host-ssh" run_ssh "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '${HOST_SSH_SCRIPT_PATH//\\/\\\\}' -HostUser $(powershell_single_quote "$HOST_USER") -AuthorizedPublicKeyBase64 $(powershell_single_quote "$HOST_AUTHORIZED_PUBLIC_KEY_BASE64")\""
+
+REPAIR_PACKAGE_REQUIRED=0
+if [[ -n "$REPAIR_PACKAGE_ARCHIVE" ]]; then
+  echo "Checking Windows guest preserved root package baseline before repair upload..."
+  repair_check_started_at="$(now_epoch)"
+  repair_status="$(
+    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = $(powershell_single_quote "$GUEST_PASSWORD"); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); if (\$missing.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
+  )"
+  log_timing "preflight-root-package-baseline" "$repair_check_started_at"
+  if ! printf '%s' "$repair_status" | grep -q '"status":"OK"'; then
+    REPAIR_PACKAGE_REQUIRED=1
+    echo "Windows guest root package baseline is incomplete; uploading repair package archive."
+  else
+    echo "Windows guest root package baseline is complete; skipping repair package upload."
+    HOST_REPAIR_PACKAGE_PATH=""
+  fi
+fi
 
 echo "Uploading Windows managed artifact to ${SSH_HOST}:${HOST_STAGING_PATH}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Windows managed artifact upload; reusing ${HOST_STAGING_PATH}"
-  run_ssh "powershell -NoProfile -Command \"if (-not (Test-Path -LiteralPath '${HOST_STAGING_PATH//\\/\\\\}')) { throw 'Missing reusable host artifact: ${HOST_STAGING_PATH//\\/\\\\}' }\""
+  run_timed "verify-reused-artifact" run_ssh "powershell -NoProfile -Command \"if (-not (Test-Path -LiteralPath '${HOST_STAGING_PATH//\\/\\\\}')) { throw 'Missing reusable host artifact: ${HOST_STAGING_PATH//\\/\\\\}' }\""
 else
   if [[ -d "$SOURCE_APP" ]]; then
-    run_scp -r "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
+    run_timed "upload-artifact-directory" run_scp -r "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
   else
-    run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
+    run_timed "upload-artifact-file" run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
   fi
+fi
+if [[ "$REPAIR_PACKAGE_REQUIRED" == "1" ]]; then
+  echo "Uploading Windows root package repair archive to ${SSH_HOST}:${HOST_REPAIR_PACKAGE_PATH}"
+  run_timed "upload-repair-package-archive" run_scp "$REPAIR_PACKAGE_ARCHIVE" "${SSH_HOST}:${HOST_REPAIR_PACKAGE_SCP_PATH}"
 fi
 
 echo "Uploading managed Windows install helper to ${SSH_HOST}:${HOST_INSTALL_SCRIPT_PATH}"
-run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH}"
+run_timed "upload-install-helper" run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH}"
 echo "Uploading managed Windows host runner to ${SSH_HOST}:${HOST_RUNNER_SCRIPT_PATH}"
-run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
+run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
 echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH}"
-run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
+run_timed "upload-install-config" run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
 
 echo "Starting managed Windows install in VM ${VM_NAME} via host ${SSH_HOST}"
 RUN_CMD="powershell -NoProfile -Command \"\$argList = @('-ExecutionPolicy','Bypass','-NoProfile','-File','${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}','-ConfigPath','${HOST_CONFIG_PATH//\\/\\\\}'); \$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList \$argList -PassThru; while (-not \$proc.WaitForExit(10000)) { Write-Output ('[host-runner] still running pid=' + \$proc.Id) }; exit \$proc.ExitCode\""
+install_started_at="$(now_epoch)"
+INSTALL_RUNNER_FAILED=0
 if ! "${SSH_CMD[@]}" "$RUN_CMD"; then
-  echo "Managed Windows install failed on host ${SSH_HOST}" >&2
+  INSTALL_RUNNER_FAILED=1
+  echo "Managed Windows install runner reported a failure on host ${SSH_HOST}; continuing to managed guest readiness verification." >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
-  exit 1
 fi
+log_timing "host-runner-install" "$install_started_at"
 INSTALL_EXIT_CODE="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" | tr -d '\r\n[:space:]')"
 if [[ "$INSTALL_EXIT_CODE" == "missing" ]]; then
   echo "Managed Windows install finished without writing an exit marker" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
-  exit 1
-fi
-if [[ "$INSTALL_EXIT_CODE" != "0" ]]; then
+  INSTALL_RUNNER_FAILED=1
+elif [[ "$INSTALL_EXIT_CODE" != "0" ]]; then
   echo "Managed Windows install failed with exit code ${INSTALL_EXIT_CODE:-unknown}" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
-  exit 1
+  INSTALL_RUNNER_FAILED=1
 fi
 
+echo "Managed Windows install timing summary from guest runner:"
+run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' | Select-String -Pattern '\\[timing\\]|\\[host-runner\\]' }\"" || true
+
 if [[ -n "$MANAGED_DEVICE_ID" ]]; then
-  sync_managed_guest_tunnel \
+  tunnel_started_at="$(now_epoch)"
+  if ! verify_managed_guest_anywhere_access \
     "$MANAGED_DEVICE_ID" \
     "$MANAGED_DEVICE_NAME" \
     "$VM_NAME" \
     "$GUEST_USER" \
-    "$GUEST_PASSWORD"
+    "$GUEST_PASSWORD"; then
+    if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
+      echo "Managed Windows install runner failed and the guest did not become ready." >&2
+    fi
+    exit 1
+  fi
+  log_timing "verify-managed-guest-anywhere-access" "$tunnel_started_at"
 fi
 
+log_timing "windows-deploy-total" "$DEPLOY_STARTED_AT"
 echo "Managed Windows deploy finished via ${SSH_HOST}"

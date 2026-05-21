@@ -5,7 +5,7 @@ import {
   verify as verifySignature,
 } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -18,6 +18,9 @@ type ServiceConfig = {
   codexCliPath?: string;
   codexHome?: string;
   codexExtraPath?: string | null;
+  codexBackendBaseUrl?: string;
+  codexRefreshTokenUrl?: string;
+  codexRefreshTimeoutMs?: number;
   allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
 };
@@ -25,8 +28,12 @@ type ServiceConfig = {
 const DEFAULT_PORT = 49280;
 const DEFAULT_HOST = '127.0.0.1';
 const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
+const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
+const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
+const CODEX_REFRESH_TIMEOUT_MS = 30_000;
 const TRUSTED_WORKER_PUBLIC_KEY =
   'MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAoxN5PpTscWfpUx66keaErsa6xNa2Vv8LgOUTOGZ9eegzGQPLLEoyiPf3PmA805jalvZlUIOgkOAHE+CfvpdXfh1HlmkNpF/5KMAMLj7XAAITLm2IfrR5rTjcDz1Wzc6DASjKTRuVOcjuKQLcrVBUnCb4VCf1k6gP2VabcK1Mh9qkKx+Yx1JH+eeYJ0V2DwfNVIiXSHCW8yZjf8EfAtpmSfdA+r15H+Fzt+3hzLqHI+qlZvdFurvsqIQaYlVGIiWfDlQF2UhkLnkCJUWkz17/geiaCuwWeVC4qNYee2m+n1nrtpMeZ0NM5AHXHhwG2nJXAnJAYbUzLSysNGhyvb0Qj5YPPZnA7AoHO+XXnzQWsY5epuwzqDhnEwwee2M1NrReg1xoTmTfcDyx4STghbwvhfn9R3ZhFrFXYPYPpDZ9HE++RoUd0rCVpfYgNSUxMlrplTyMXRuskLfeE+xbeh2KthLHaiffpOvbvxWhyugTOvjBtYUsoGDOhwYQywyf+f0kYe8aELayqETsK+s3mIAKwFNDGBPOV8oYFJFp8ufY5mF/dwappKHHdmGYgTn4pDy1pE5n5A2oAFIEPSVWEts6ktyf6IZRfg7ejpP8CC2nQFX1AVuOFNIOU/8Ak1HpDOvtEIwhs2CBkQ6VHC/1b3JE+2ovgaiIB+9Dp40noi19cS8CAwEAAQ==';
+let codexTokenRefreshPromise: Promise<boolean> | null = null;
 
 const normalizePublicKeyMaterial = (input: string): string =>
   input.includes('BEGIN PUBLIC KEY')
@@ -320,23 +327,217 @@ const copyHeaders = (source: Headers, res: ServerResponse) => {
   });
 };
 
-const resolveCodexAccessToken = (config: ServiceConfig): string | null => {
-  const authPath = `${config.codexHome || `${process.env.HOME}/.codex`}/auth.json`;
+type CodexAuthJson = {
+  tokens?: {
+    access_token?: unknown;
+    refresh_token?: unknown;
+  };
+  last_refresh?: unknown;
+  [key: string]: unknown;
+};
+
+const resolveCodexAuthPath = (config: ServiceConfig): string =>
+  `${config.codexHome || `${process.env.HOME}/.codex`}/auth.json`;
+
+const readCodexAuthJson = (config: ServiceConfig): CodexAuthJson | null => {
+  const authPath = resolveCodexAuthPath(config);
   try {
-    const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as {
-      tokens?: { access_token?: unknown };
-    };
-    const accessToken = parsed.tokens?.access_token;
-    return typeof accessToken === 'string' && accessToken.trim() ? accessToken.trim() : null;
+    const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as CodexAuthJson;
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
   }
 };
 
-const resolveCodexBackendUrl = (requestUrl: string | undefined): URL => {
+const resolveCodexAccessToken = (config: ServiceConfig): string | null => {
+  const accessToken = readCodexAuthJson(config)?.tokens?.access_token;
+  return typeof accessToken === 'string' && accessToken.trim() ? accessToken.trim() : null;
+};
+
+const decodeJwtPayload = (token: string): Record<string, unknown> | null => {
+  const [, payload] = token.split('.');
+  if (!payload) {
+    return null;
+  }
+  try {
+    const decoded = Buffer.from(payload, 'base64url').toString('utf8');
+    const parsed = JSON.parse(decoded);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+const codexAccessTokenExpiresSoon = (accessToken: string | null): boolean => {
+  if (!accessToken) {
+    return true;
+  }
+  const exp = decodeJwtPayload(accessToken)?.exp;
+  if (typeof exp !== 'number' || !Number.isFinite(exp)) {
+    return false;
+  }
+  return exp * 1000 <= Date.now() + 60_000;
+};
+
+const runCodexRefreshProbe = (config: ServiceConfig): Promise<boolean> =>
+  new Promise(resolve => {
+    const codexCliPath = config.codexCliPath || 'codex';
+    const codexHome = config.codexHome || `${process.env.HOME}/.codex`;
+    const env = {
+      ...process.env,
+      ...(config.codexExtraPath
+        ? { PATH: `${config.codexExtraPath}:${process.env.PATH ?? ''}` }
+        : {}),
+      CODEX_HOME: codexHome,
+    };
+    const child = spawn(
+      codexCliPath,
+      [
+        'exec',
+        '--skip-git-repo-check',
+        '--json',
+        '-c',
+        'tools.view_image=false',
+        '-c',
+        'model_reasoning_effort=low',
+        'Reply with OK.',
+      ],
+      {
+        cwd: process.cwd(),
+        env,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      }
+    );
+    let stderr = '';
+    const timeout = setTimeout(() => {
+      child.kill('SIGTERM');
+      console.warn('[ModelProxy] Codex auth refresh probe timed out.');
+      resolve(false);
+    }, config.codexRefreshTimeoutMs ?? CODEX_REFRESH_TIMEOUT_MS);
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {
+      stderr += chunk;
+    });
+    child.on('error', error => {
+      clearTimeout(timeout);
+      console.warn('[ModelProxy] Codex auth refresh probe failed to start', {
+        message: error.message,
+      });
+      resolve(false);
+    });
+    child.on('close', code => {
+      clearTimeout(timeout);
+      if (code !== 0) {
+        console.warn('[ModelProxy] Codex auth refresh probe failed', {
+          code,
+          stderr: stderr.trim().slice(0, 500),
+        });
+      }
+      resolve(code === 0);
+    });
+  });
+
+const refreshCodexAuthTokenDirect = async (config: ServiceConfig): Promise<boolean> => {
+  const authJson = readCodexAuthJson(config);
+  const refreshToken =
+    typeof authJson?.tokens?.refresh_token === 'string' ? authJson.tokens.refresh_token.trim() : '';
+  if (!authJson || !refreshToken) {
+    return false;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    config.codexRefreshTimeoutMs ?? CODEX_REFRESH_TIMEOUT_MS
+  );
+  let response: globalThis.Response;
+  try {
+    response = await fetch(config.codexRefreshTokenUrl || CODEX_REFRESH_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: CODEX_OAUTH_CLIENT_ID,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    console.warn('[ModelProxy] Direct Codex auth token refresh failed', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const text = await response.text().catch(() => '');
+  if (!response.ok) {
+    console.warn('[ModelProxy] Direct Codex auth token refresh was rejected', {
+      status: response.status,
+      body: text.slice(0, 500),
+    });
+    return false;
+  }
+
+  let payload: { access_token?: unknown; refresh_token?: unknown } = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    console.warn('[ModelProxy] Direct Codex auth token refresh returned invalid JSON.');
+    return false;
+  }
+  const accessToken =
+    typeof payload.access_token === 'string' && payload.access_token.trim()
+      ? payload.access_token.trim()
+      : null;
+  if (!accessToken) {
+    console.warn('[ModelProxy] Direct Codex auth token refresh response was missing access_token.');
+    return false;
+  }
+
+  const nextAuthJson: CodexAuthJson = {
+    ...authJson,
+    tokens: {
+      ...(authJson.tokens || {}),
+      access_token: accessToken,
+      refresh_token:
+        typeof payload.refresh_token === 'string' && payload.refresh_token.trim()
+          ? payload.refresh_token.trim()
+          : refreshToken,
+    },
+    last_refresh: new Date().toISOString(),
+  };
+  try {
+    writeFileSync(resolveCodexAuthPath(config), JSON.stringify(nextAuthJson, null, 2), 'utf8');
+    return true;
+  } catch (error) {
+    console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+};
+
+const refreshCodexAuthToken = async (config: ServiceConfig): Promise<boolean> => {
+  if (!codexTokenRefreshPromise) {
+    codexTokenRefreshPromise = (async () => {
+      if (await refreshCodexAuthTokenDirect(config)) {
+        return true;
+      }
+      return runCodexRefreshProbe(config);
+    })().finally(() => {
+      codexTokenRefreshPromise = null;
+    });
+  }
+  return codexTokenRefreshPromise;
+};
+
+const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceConfig): URL => {
   const incoming = new URL(requestUrl || '/', 'http://model-proxy.local');
   const normalizedPath = incoming.pathname.replace(/^\/v1(?=\/|$)/, '') || '/';
-  const upstream = new URL(`https://chatgpt.com/backend-api/codex${normalizedPath}`);
+  const baseUrl = config.codexBackendBaseUrl || 'https://chatgpt.com/backend-api/codex';
+  const upstream = new URL(`${baseUrl.replace(/\/+$/, '')}${normalizedPath}`);
   incoming.searchParams.forEach((value, key) => upstream.searchParams.append(key, value));
   if (upstream.pathname === '/backend-api/codex/models' && !upstream.searchParams.has('client_version')) {
     upstream.searchParams.set('client_version', '0.129.0');
@@ -350,7 +551,11 @@ const handleCodexBackendProxyRequest = async (
   body: Buffer,
   config: ServiceConfig
 ) => {
-  const accessToken = resolveCodexAccessToken(config);
+  let accessToken = resolveCodexAccessToken(config);
+  if (codexAccessTokenExpiresSoon(accessToken)) {
+    await refreshCodexAuthToken(config);
+    accessToken = resolveCodexAccessToken(config);
+  }
   if (!accessToken) {
     json(res, 502, {
       error: 'Bad Gateway',
@@ -359,23 +564,71 @@ const handleCodexBackendProxyRequest = async (
     return;
   }
 
-  const upstreamUrl = resolveCodexBackendUrl(req.url);
-  const headers = stripHopByHopHeaders(req.headers);
-  headers.set('Authorization', `Bearer ${accessToken}`);
+  const upstreamUrl = resolveCodexBackendUrl(req.url, config);
+  const retryableBody = body.length > 0 ? body.toString('utf8') : null;
+  const fetchCodexBackend = async (token: string): Promise<globalThis.Response> => {
+    const headers = stripHopByHopHeaders(req.headers);
+    headers.set('Authorization', `Bearer ${token}`);
+    return fetch(upstreamUrl, {
+      method: req.method,
+      headers,
+      body:
+        req.method === 'GET' || req.method === 'HEAD' || !retryableBody
+          ? undefined
+          : retryableBody,
+    });
+  };
 
   let upstream: globalThis.Response;
   try {
-    upstream = await fetch(upstreamUrl, {
-      method: req.method,
-      headers,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
-    });
+    upstream = await fetchCodexBackend(accessToken);
   } catch (error) {
+    console.warn('[ModelProxy] Codex backend request failed', {
+      message: error instanceof Error ? error.message : String(error),
+      cause:
+        error instanceof Error && 'cause' in error
+          ? String((error as Error & { cause?: unknown }).cause)
+          : null,
+    });
     json(res, 502, {
       error: 'Bad Gateway',
       message: error instanceof Error ? error.message : 'Codex backend request failed.',
     });
     return;
+  }
+
+  if (upstream.status === 401) {
+    const authFailureBody = await upstream.text().catch(() => '');
+    console.warn('[ModelProxy] Codex backend rejected access token; refreshing and retrying', {
+      status: upstream.status,
+      body: authFailureBody.slice(0, 500),
+    });
+    if (await refreshCodexAuthToken(config)) {
+      const refreshedAccessToken = resolveCodexAccessToken(config);
+      if (refreshedAccessToken) {
+        try {
+          upstream = await fetchCodexBackend(refreshedAccessToken);
+        } catch (error) {
+          json(res, 502, {
+            error: 'Bad Gateway',
+            message: error instanceof Error ? error.message : 'Codex backend retry failed.',
+          });
+          return;
+        }
+      } else {
+        json(res, 502, {
+          error: 'Bad Gateway',
+          message: 'Codex auth refresh did not produce an access token.',
+        });
+        return;
+      }
+    } else {
+      json(res, 502, {
+        error: 'Bad Gateway',
+        message: 'Codex auth refresh failed; sign in again on the model proxy host.',
+      });
+      return;
+    }
   }
 
   res.statusCode = upstream.status;
@@ -782,6 +1035,16 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     codexCliPath: env.MODEL_PROXY_CODEX_CLI_PATH?.trim() || 'codex',
     codexHome: env.MODEL_PROXY_CODEX_HOME?.trim() || `${process.env.HOME}/.codex`,
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
+    codexBackendBaseUrl:
+      env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',
+    codexRefreshTokenUrl:
+      env.MODEL_PROXY_CODEX_REFRESH_TOKEN_URL?.trim() ||
+      env.CODEX_REFRESH_TOKEN_URL_OVERRIDE?.trim() ||
+      CODEX_REFRESH_TOKEN_URL,
+    codexRefreshTimeoutMs: Number.parseInt(
+      env.MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS || String(CODEX_REFRESH_TIMEOUT_MS),
+      10
+    ),
     allowUnsignedRequests: env.MODEL_PROXY_ALLOW_UNSIGNED_REQUESTS === '1',
     trustedWorkerPublicKey: env.MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY?.trim() || undefined,
   };

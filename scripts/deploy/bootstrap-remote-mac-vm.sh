@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage:
+  scripts/deploy/bootstrap-remote-mac-vm.sh (--host-id <magic-dns-name> | --device-id <vm-device-id>) [options]
+
+One-time bootstrap for managed macOS Tart guests. This applies VM sizing,
+starts each guest, expands the guest APFS container, installs guest keep-awake
+policy, and installs a baseline Aglit app for future fast deltas.
+
+Options:
+  --host-id <magic-dns-name>      Tailscale MagicDNS host name resolved via the shared registry
+  --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
+  --display <size>                Tart display setting
+                                  Default: 1280x800px
+  --cpu <count>                   Tart guest CPU count
+                                  Default: 6
+  --disk-size-gb <gb>             Tart guest disk size in GiB
+                                  Default: 200
+  --source-app <path>             Local packaged app bundle used for baseline install
+                                  Default: release/mac-arm64/Aglit AI.app
+  --skip-app-install              Only bootstrap VM infrastructure; do not install app baseline
+  --help                          Show this help
+EOF
+}
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
+HOST_ID=""
+TARGET_DEVICE_ID=""
+VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
+VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-6}"
+VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
+SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
+SKIP_APP_INSTALL=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --host-id)
+      HOST_ID="${2:-}"
+      shift 2
+      ;;
+    --device-id)
+      TARGET_DEVICE_ID="${2:-}"
+      shift 2
+      ;;
+    --display)
+      VM_DISPLAY="${2:-}"
+      shift 2
+      ;;
+    --cpu)
+      VM_CPU_COUNT="${2:-}"
+      shift 2
+      ;;
+    --disk-size-gb)
+      VM_DISK_SIZE_GB="${2:-}"
+      shift 2
+      ;;
+    --source-app)
+      SOURCE_APP="${2:-}"
+      shift 2
+      ;;
+    --skip-app-install)
+      SKIP_APP_INSTALL=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
+  echo "Either --host-id or --device-id is required" >&2
+  usage >&2
+  exit 1
+fi
+if [[ -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; then
+  echo "Use either --host-id or --device-id, not both" >&2
+  usage >&2
+  exit 1
+fi
+if [[ -n "$VM_CPU_COUNT" && ! "$VM_CPU_COUNT" =~ ^[0-9]+$ ]]; then
+  echo "--cpu must be an integer" >&2
+  exit 1
+fi
+if [[ -n "$VM_DISK_SIZE_GB" && ! "$VM_DISK_SIZE_GB" =~ ^[0-9]+$ ]]; then
+  echo "--disk-size-gb must be an integer" >&2
+  exit 1
+fi
+
+resolve_args=(resolve-mac --registry "$MANAGED_DEVICE_REGISTRY_PATH")
+if [[ -n "$HOST_ID" ]]; then
+  resolve_args+=(--host-id "$HOST_ID")
+fi
+if [[ -n "$TARGET_DEVICE_ID" ]]; then
+  resolve_args+=(--device-id "$TARGET_DEVICE_ID")
+fi
+resolved_host_json="$(
+  node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" "${resolve_args[@]}"
+)"
+
+TAILSCALE_HOST="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(data.sshHost || "");
+'
+)"
+GUEST_TARGETS_B64="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(Buffer.from(JSON.stringify(data.guestTargets || []), "utf8").toString("base64"));
+'
+)"
+GUEST_TARGET_LABELS="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const labels = (data.guestTargets || []).map(entry => `${entry.deviceName} [${entry.vmName}]`);
+process.stdout.write(labels.join(", "));
+'
+)"
+
+if [[ -z "$TAILSCALE_HOST" || -z "$GUEST_TARGETS_B64" ]]; then
+  echo "Managed Mac registry resolution did not return a host and guest targets." >&2
+  exit 1
+fi
+
+echo "Bootstrap host: $TAILSCALE_HOST"
+echo "Guest targets: $GUEST_TARGET_LABELS"
+echo "Display: ${VM_DISPLAY:-unchanged}"
+echo "CPU: ${VM_CPU_COUNT:-unchanged}"
+echo "Disk size: ${VM_DISK_SIZE_GB:-unchanged} GiB"
+echo "Host transport: ssh"
+
+remote_env_cmd="$(
+  printf 'HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q python3 -' \
+    "$GUEST_TARGETS_B64" \
+    "$VM_DISPLAY" \
+    "$VM_CPU_COUNT" \
+    "$VM_DISK_SIZE_GB"
+)"
+
+ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
+import base64
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import time
+
+guest_targets = json.loads(
+    base64.b64decode(os.environ['HOST_BOOTSTRAP_GUEST_TARGETS_B64']).decode('utf-8')
+)
+vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1280x800px').strip()
+vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', '6').strip()
+vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
+
+if not guest_targets:
+    raise SystemExit('No managed Mac guest targets resolved for bootstrap.')
+
+def find_tart_binary():
+    candidates = [
+        shutil.which('tart'),
+        os.path.expanduser('~/.local/bin/tart'),
+        os.path.expanduser('~/.local/opt/tart.app/Contents/MacOS/tart'),
+        '/opt/homebrew/bin/tart',
+        '/usr/local/bin/tart',
+    ]
+    for candidate in candidates:
+        if candidate and os.path.exists(candidate):
+            return candidate
+    raise RuntimeError('Tart is not installed on the managed host or is not on PATH.')
+
+tart = find_tart_binary()
+
+def run(cmd, *, input_text=None, timeout=None, check=True):
+    result = subprocess.run(
+        cmd,
+        input=None if input_text is None else input_text.encode('utf-8'),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
+    if check and result.returncode != 0:
+        command = ' '.join(shlex.quote(part) for part in cmd)
+        stdout_text = result.stdout.decode(errors='replace')[:600]
+        stderr_text = result.stderr.decode(errors='replace')[:600]
+        raise RuntimeError(
+            f'command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}'
+        )
+    return result
+
+def tart_get(vm_name):
+    result = run([tart, 'get', vm_name, '--format', 'json'])
+    return json.loads(result.stdout.decode('utf-8'))
+
+def wait_until_vm_stopped(vm_name, timeout_s=90):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        info = tart_get(vm_name)
+        if info.get('Running') is not True:
+            return
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
+
+def stop_vm_if_running(vm_name):
+    info = tart_get(vm_name)
+    if info.get('Running') is True:
+        print(f'  stopping {vm_name} before bootstrap sizing change')
+        run([tart, 'stop', vm_name], timeout=90)
+        wait_until_vm_stopped(vm_name)
+
+def ensure_vm_display(vm_name):
+    if not vm_display:
+        return
+    info = tart_get(vm_name)
+    if str(info.get('Display') or '').strip().lower() == vm_display.lower():
+        return
+    stop_vm_if_running(vm_name)
+    run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+
+def ensure_vm_cpu_count(vm_name):
+    if not vm_cpu_count:
+        return
+    target_cpu = int(vm_cpu_count)
+    if target_cpu <= 0:
+        return
+    info = tart_get(vm_name)
+    if int(info.get('CPU') or 0) == target_cpu:
+        return
+    stop_vm_if_running(vm_name)
+    run([tart, 'set', vm_name, '--cpu', str(target_cpu)], timeout=60)
+
+def ensure_vm_disk_size(vm_name):
+    if not vm_disk_size_gb:
+        return
+    target_gb = int(vm_disk_size_gb)
+    if target_gb <= 0:
+        return
+    stop_vm_if_running(vm_name)
+    run([tart, 'set', vm_name, '--disk-size', str(target_gb)], timeout=5 * 60)
+
+def tart_shell(vm_name, script, *, timeout=None):
+    return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout)
+
+def ensure_vm_running(vm_name):
+    info = tart_get(vm_name)
+    if info.get('Running') is True:
+        try:
+            tart_shell(vm_name, 'true', timeout=15)
+            return
+        except Exception:
+            run([tart, 'stop', vm_name], timeout=90)
+            wait_until_vm_stopped(vm_name)
+    subprocess.Popen(
+        [tart, 'run', vm_name],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        try:
+            info = tart_get(vm_name)
+            if info.get('Running') is True:
+                tart_shell(vm_name, 'true', timeout=10)
+                return
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to boot.')
+
+def sync_vm_guest_time(vm_name):
+    host_epoch = int(time.time())
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target="$(date -u -r {host_epoch} '+%m%d%H%M%Y.%S')"
+sudo -n date -u "$target" >/dev/null 2>&1 || true
+sudo -n systemsetup -setusingnetworktime on >/dev/null 2>&1 || true
+sudo -n systemsetup -setnetworktimeserver time.apple.com >/dev/null 2>&1 || true
+sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
+
+def bootstrap_guest_policy(vm_name):
+    tart_shell(
+        vm_name,
+        '''
+set -e
+container_ref="$(diskutil info / 2>/dev/null | awk -F: '/APFS Container Reference/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')"
+if [ -n "$container_ref" ]; then
+  sudo diskutil apfs resizeContainer "$container_ref" 0 >/dev/null 2>&1 || true
+fi
+if command -v pmset >/dev/null 2>&1; then
+  sudo pmset -a sleep 0 disksleep 0 displaysleep 0 powernap 0 standby 0 autopoweroff 0 hibernatemode 0 >/dev/null 2>&1 || true
+fi
+label="ai.aglit.desktop.keepawake"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs/Aglit AI"
+cat > "$plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.aglit.desktop.keepawake</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-dimsu</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/aglit-keepawake.out.log</string>
+  <key>StandardErrorPath</key><string>/tmp/aglit-keepawake.err.log</string>
+</dict>
+</plist>
+PLIST
+uid="$(id -u)"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
+launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+''',
+        timeout=30,
+    )
+
+for target in guest_targets:
+    vm_name = target.get('vmName')
+    device_name = target.get('deviceName') or target.get('deviceId') or vm_name
+    if not vm_name:
+        raise RuntimeError(f'Managed Mac target is missing vmName: {target!r}')
+    print(f'Bootstrapping {device_name} [{vm_name}]...')
+    ensure_vm_display(vm_name)
+    ensure_vm_cpu_count(vm_name)
+    ensure_vm_disk_size(vm_name)
+    ensure_vm_running(vm_name)
+    sync_vm_guest_time(vm_name)
+    bootstrap_guest_policy(vm_name)
+    print(f'Bootstrapped {device_name} [{vm_name}].')
+
+print('Managed Mac guest bootstrap complete.')
+PY
+
+if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
+  if [[ ! -d "$SOURCE_APP" ]]; then
+    echo "Managed Mac bootstrap requires a baseline app bundle at: $SOURCE_APP" >&2
+    echo "Build/package the mac app first, pass --source-app <path>, or use --skip-app-install for VM-only bootstrap." >&2
+    exit 1
+  fi
+
+  deploy_args=()
+  if [[ -n "$TARGET_DEVICE_ID" ]]; then
+    deploy_args+=(--device-id "$TARGET_DEVICE_ID")
+  else
+    deploy_args+=(--host-id "$HOST_ID")
+  fi
+  echo "Installing managed Mac baseline app for future fast deltas..."
+  "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP"
+fi

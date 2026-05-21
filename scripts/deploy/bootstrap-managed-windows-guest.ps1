@@ -1,0 +1,130 @@
+param(
+  [Parameter(Mandatory = $true)]
+  [string]$VmName,
+  [string]$GuestUser = 'aglit',
+  [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [int]$TargetDiskSizeGb = 200
+)
+
+$ErrorActionPreference = 'Stop'
+
+function New-GuestCredential {
+  param(
+    [string]$User,
+    [string]$Password
+  )
+
+  $securePassword = ConvertTo-SecureString $Password -AsPlainText -Force
+  return [pscredential]::new($User, $securePassword)
+}
+
+function Invoke-GuestCommandWithRetry {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [scriptblock]$ScriptBlock,
+    [object[]]$ArgumentList = @(),
+    [int]$MaxAttempts = 5
+  )
+
+  $lastError = $null
+  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    try {
+      $invokeArgs = @{
+        VMName = $VmName
+        Credential = $Credential
+        ScriptBlock = $ScriptBlock
+        ErrorAction = 'Stop'
+      }
+      if ($ArgumentList.Count -gt 0) {
+        $invokeArgs.ArgumentList = $ArgumentList
+      }
+      return Invoke-Command @invokeArgs
+    } catch {
+      $lastError = $_
+      if ($attempt -ge $MaxAttempts) {
+        break
+      }
+      Start-Sleep -Seconds ([Math]::Min(8, $attempt * 2))
+    }
+  }
+
+  throw $lastError
+}
+
+function Ensure-ManagedWindowsVmDiskSize {
+  param(
+    [string]$VmName,
+    [int]$TargetSizeGb
+  )
+
+  if ($TargetSizeGb -le 0) {
+    return
+  }
+
+  $disk = Get-VMHardDiskDrive -VMName $VmName -ErrorAction Stop | Select-Object -First 1
+  if ($null -eq $disk -or [string]::IsNullOrWhiteSpace([string]$disk.Path)) {
+    throw "Unable to resolve VHD path for managed Windows VM $VmName"
+  }
+
+  $targetBytes = [int64]$TargetSizeGb * 1GB
+  $vhd = Get-VHD -Path $disk.Path -ErrorAction Stop
+  Write-Output ("[windows-bootstrap] disk path={0} size={1} target={2}" -f $disk.Path, $vhd.Size, $targetBytes)
+  if ([int64]$vhd.Size -ge $targetBytes) {
+    return
+  }
+
+  $vm = Get-VM -Name $VmName -ErrorAction Stop
+  $wasRunning = $vm.State -eq 'Running'
+  if ($wasRunning) {
+    Write-Output "[windows-bootstrap] stopping VM before disk resize"
+    Stop-VM -Name $VmName -Force -TurnOff -ErrorAction Stop
+  }
+
+  Write-Output ("[windows-bootstrap] resizing VM disk to {0}GB" -f $TargetSizeGb)
+  Resize-VHD -Path $disk.Path -SizeBytes $targetBytes -ErrorAction Stop
+
+  if ($wasRunning) {
+    Write-Output "[windows-bootstrap] restarting VM after disk resize"
+    Start-VM -Name $VmName -ErrorAction Stop
+    $deadline = (Get-Date).AddMinutes(3)
+    while ((Get-Date) -lt $deadline) {
+      $heartbeat = Get-VMIntegrationService -VMName $VmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
+      if ($heartbeat -and $heartbeat.PrimaryStatusDescription -match 'OK') {
+        return
+      }
+      Start-Sleep -Seconds 3
+    }
+  }
+}
+
+Write-Output "[windows-bootstrap] enabling Hyper-V Guest Service Interface"
+$guestService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface' -ErrorAction Stop
+if (-not $guestService.Enabled) {
+  Enable-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface'
+}
+
+Ensure-ManagedWindowsVmDiskSize -VmName $VmName -TargetSizeGb $TargetDiskSizeGb
+
+$cred = New-GuestCredential -User $GuestUser -Password $GuestPassword
+Write-Output "[windows-bootstrap] configuring guest power policy and expanding C: partition"
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  powercfg /change standby-timeout-ac 0 | Out-Null
+  powercfg /change standby-timeout-dc 0 | Out-Null
+  powercfg /change hibernate-timeout-ac 0 | Out-Null
+  powercfg /change hibernate-timeout-dc 0 | Out-Null
+  powercfg /change monitor-timeout-ac 0 | Out-Null
+  powercfg /change monitor-timeout-dc 0 | Out-Null
+  powercfg /hibernate off | Out-Null
+  try {
+    $partition = Get-Partition -DriveLetter C -ErrorAction Stop
+    $supportedSize = Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop
+    if ($supportedSize.SizeMax -gt $partition.Size) {
+      Resize-Partition -DriveLetter C -Size $supportedSize.SizeMax -ErrorAction Stop
+    }
+  } catch {
+    Write-Warning "Unable to expand managed Windows guest C: partition: $($_.Exception.Message)"
+  }
+} -MaxAttempts 3 | Out-Null
+
+Write-Output "[windows-bootstrap] managed Windows guest bootstrap complete"

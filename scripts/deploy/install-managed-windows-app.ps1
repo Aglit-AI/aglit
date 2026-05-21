@@ -3,16 +3,36 @@ param(
   [string]$VmName,
   [Parameter(Mandatory = $true)]
   [string]$HostSource,
+  [string]$RepairPackageSource = '',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [switch]$UnpackedRuntimeOnly,
-  [int]$LaunchWaitSeconds = 90
+  [int]$LaunchWaitSeconds = 45,
+  [int]$GuestHealthWaitSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
+$script:ManagedInstallStartedAt = Get-Date
+
+function Write-ManagedInstallTiming {
+  param(
+    [string]$Name,
+    [datetime]$StartedAt,
+    [string]$Details = ''
+  )
+
+  $endedAt = Get-Date
+  $elapsedMs = [int][Math]::Round(($endedAt - $StartedAt).TotalMilliseconds)
+  $totalMs = [int][Math]::Round(($endedAt - $script:ManagedInstallStartedAt).TotalMilliseconds)
+  $line = "[timing] scope=windows-install name=$Name elapsedMs=$elapsedMs totalMs=$totalMs"
+  if (-not [string]::IsNullOrWhiteSpace($Details)) {
+    $line += " details=$Details"
+  }
+  Write-Output $line
+}
 
 function New-GuestCredential {
   param(
@@ -64,7 +84,16 @@ function Invoke-GuestCommandWithRetry {
   $lastError = $null
   for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
     try {
-      return Invoke-Command -VMName $VmName -Credential $Credential -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList -ErrorAction Stop
+      $invokeArgs = @{
+        VMName = $VmName
+        Credential = $Credential
+        ScriptBlock = $ScriptBlock
+        ErrorAction = 'Stop'
+      }
+      if ($ArgumentList.Count -gt 0) {
+        $invokeArgs.ArgumentList = $ArgumentList
+      }
+      return Invoke-Command @invokeArgs
     } catch {
       $lastError = $_
       if ($attempt -ge $MaxAttempts) {
@@ -375,37 +404,25 @@ if (-not (Test-Path -LiteralPath $HostSource)) {
 
 $hostSourceIsDirectory = Test-Path -LiteralPath $HostSource -PathType Container
 
+$stepStartedAt = Get-Date
 $guestService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface' -ErrorAction Stop
 if (-not $guestService.Enabled) {
-  Enable-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface'
+  throw "Managed Windows guest service interface is disabled for VM '$VmName'. Run scripts/deploy/bootstrap-managed-windows-guest.ps1 before deploying."
 }
+Write-ManagedInstallTiming -Name 'verify-guest-service-interface' -StartedAt $stepStartedAt
 
+$stepStartedAt = Get-Date
 $credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword
 $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
 $cred = $guestAccess.Credential
 $resolvedGuestUser = [string]$guestAccess.User
+Write-ManagedInstallTiming -Name 'resolve-guest-credential' -StartedAt $stepStartedAt -Details "user=$resolvedGuestUser"
 
+$stepStartedAt = Get-Date
 Sync-ManagedWindowsGuestClock -VmName $VmName -Credential $cred
+Write-ManagedInstallTiming -Name 'sync-guest-clock' -StartedAt $stepStartedAt
 
-Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
-  powercfg /change standby-timeout-ac 0 | Out-Null
-  powercfg /change standby-timeout-dc 0 | Out-Null
-  powercfg /change hibernate-timeout-ac 0 | Out-Null
-  powercfg /change hibernate-timeout-dc 0 | Out-Null
-  powercfg /change monitor-timeout-ac 0 | Out-Null
-  powercfg /change monitor-timeout-dc 0 | Out-Null
-  powercfg /hibernate off | Out-Null
-  try {
-    $partition = Get-Partition -DriveLetter C -ErrorAction Stop
-    $supportedSize = Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop
-    if ($supportedSize.SizeMax -gt $partition.Size) {
-      Resize-Partition -DriveLetter C -Size $supportedSize.SizeMax -ErrorAction Stop
-    }
-  } catch {
-    Write-Warning "Unable to expand managed Windows guest C: partition: $($_.Exception.Message)"
-  }
-} -MaxAttempts 3 | Out-Null
-
+$stepStartedAt = Get-Date
 $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $usersRoot = 'C:\Users'
   $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestUser
@@ -535,10 +552,14 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     tempPath = $tempPath
   } | ConvertTo-Json -Compress
 }
+Write-ManagedInstallTiming -Name 'discover-guest-state-and-stop-app' -StartedAt $stepStartedAt
 
 $guestState = $guestStateJson | ConvertFrom-Json
 
 $guestTemp = [string]$guestState.tempPath
+$guestRepairTemp = if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource)) { "$guestTemp.repair.tar" } else { '' }
+$guestInstallPayloadTemp = "$guestTemp.install-payload.json"
+$guestInstallResultTemp = "$guestTemp.install-result.json"
 $guestDest = [string]$guestState.appAsar
 $guestUnpackedDistElectron = [string]$guestState.appUnpackedDistElectron
 $guestAppExe = [string]$guestState.appExe
@@ -552,15 +573,64 @@ if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($g
   throw "Guest path discovery failed. appExe='$guestAppExe' appAsar='$guestDest' unpacked='$guestUnpackedDistElectron' runtimeUser='$guestRuntimeUserName' runtimeProfile='$guestRuntimeProfileRoot' startupDir='$guestStartupDir' credentialStartupDir='$guestCredentialStartupDir' tempPath='$guestTemp'"
 }
 
+$stepStartedAt = Get-Date
 $copyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $HostSource -GuestTempPath $guestTemp
+Write-ManagedInstallTiming -Name 'copy-artifact-host-to-guest' -StartedAt $stepStartedAt -Details "method=$copyMethod"
+$repairCopyMethod = ''
+if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
+  $stepStartedAt = Get-Date
+  $repairCopyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $RepairPackageSource -GuestTempPath $guestRepairTemp
+  Write-ManagedInstallTiming -Name 'copy-repair-package-host-to-guest' -StartedAt $stepStartedAt -Details "method=$repairCopyMethod"
+}
 $hostUtcIsoForLaunch = [DateTime]::UtcNow.ToString('o')
 
-$result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
-  param($payloadJson)
+$guestInstallPayloadJson = [ordered]@{
+  exePath = $guestAppExe
+  tempPath = $guestTemp
+  repairTempPath = $guestRepairTemp
+  destPath = $guestDest
+  destUnpackedDistElectron = $guestUnpackedDistElectron
+  seedAppRoot = $guestSeedAppRoot
+  runtimeUserName = $guestRuntimeUserName
+  runtimeProfileRoot = $guestRuntimeProfileRoot
+  credentialStartupDir = $guestCredentialStartupDir
+  startupDir = $guestStartupDir
+  guestPassword = $GuestPassword
+  managedDeviceId = $ManagedDeviceId
+  managedDeviceName = $ManagedDeviceName
+  managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
+  hostUtcIso = $hostUtcIsoForLaunch
+  launchWaitSeconds = $LaunchWaitSeconds
+  guestHealthWaitSeconds = $GuestHealthWaitSeconds
+  copyMethod = $copyMethod
+  repairCopyMethod = $repairCopyMethod
+  hostSourceIsDirectory = $hostSourceIsDirectory
+  unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+  resultPath = $guestInstallResultTemp
+} | ConvertTo-Json -Compress
 
+$hostInstallPayloadPath = Join-Path $env:TEMP ("aglit-managed-install-payload-{0}.json" -f ([Guid]::NewGuid().ToString('N')))
+Set-Content -LiteralPath $hostInstallPayloadPath -Value $guestInstallPayloadJson -Encoding UTF8
+try {
+  $stepStartedAt = Get-Date
+  $payloadCopyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostInstallPayloadPath -GuestTempPath $guestInstallPayloadTemp
+  Write-ManagedInstallTiming -Name 'copy-install-payload-host-to-guest' -StartedAt $stepStartedAt -Details "method=$payloadCopyMethod"
+} finally {
+  Remove-Item -LiteralPath $hostInstallPayloadPath -Force -ErrorAction SilentlyContinue
+}
+
+$stepStartedAt = Get-Date
+$installInvokeError = $null
+$installInvokeOutput = $null
+try {
+  $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  param($payloadPath)
+
+  $payloadJson = Get-Content -LiteralPath $payloadPath -Raw -Encoding UTF8
   $payload = $payloadJson | ConvertFrom-Json
   $exePath = [string]$payload.exePath
   $tempPath = [string]$payload.tempPath
+  $repairTempPath = [string]$payload.repairTempPath
   $destPath = [string]$payload.destPath
   $destUnpackedDistElectron = [string]$payload.destUnpackedDistElectron
   $seedAppRoot = [string]$payload.seedAppRoot
@@ -570,18 +640,48 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
   $startupDir = [string]$payload.startupDir
   $guestPassword = [string]$payload.guestPassword
   $launchWaitSeconds = [int]$payload.launchWaitSeconds
+  $guestHealthWaitSeconds = 60
+  try {
+    $guestHealthWaitSeconds = [int]$payload.guestHealthWaitSeconds
+  } catch {}
+  if ($guestHealthWaitSeconds -lt 5) {
+    $guestHealthWaitSeconds = 5
+  } elseif ($guestHealthWaitSeconds -gt 180) {
+    $guestHealthWaitSeconds = 180
+  }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
   $hostUtcIso = [string]$payload.hostUtcIso
+  $resultPath = [string]$payload.resultPath
+  $guestInstallStartedAt = Get-Date
+  $guestTimings = New-Object System.Collections.Generic.List[object]
+  function Add-GuestTiming {
+    param(
+      [string]$Name,
+      [datetime]$StartedAt,
+      [string]$Details = ''
+    )
 
+    $endedAt = Get-Date
+    $guestTimings.Add([ordered]@{
+      name = $Name
+      elapsedMs = [int][Math]::Round(($endedAt - $StartedAt).TotalMilliseconds)
+      totalMs = [int][Math]::Round(($endedAt - $guestInstallStartedAt).TotalMilliseconds)
+      details = $Details
+    }) | Out-Null
+  }
+
+  $guestStepStartedAt = Get-Date
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
   }
+  Add-GuestTiming -Name 'wait-existing-app-stop' -StartedAt $guestStepStartedAt
 
+  $guestStepStartedAt = Get-Date
   $privacyPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
   New-Item -Path $privacyPolicyKey -Force | Out-Null
   New-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessCamera' -PropertyType DWord -Value 2 -Force | Out-Null
@@ -595,6 +695,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     New-Item -Path $nonPackagedRoot -Force | Out-Null
     New-ItemProperty -Path $nonPackagedRoot -Name 'Value' -PropertyType String -Value 'Deny' -Force | Out-Null
   }
+  Add-GuestTiming -Name 'configure-privacy-policy' -StartedAt $guestStepStartedAt
 
   $appRoot = Split-Path -Parent $exePath
   $appResourcesDir = Split-Path -Parent $destPath
@@ -604,6 +705,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     New-Item -ItemType Directory -Path $runtimeUserDataRoot -Force | Out-Null
   }
   $systemSettingsPath = Join-Path $runtimeUserDataRoot 'systemSettings.json'
+  $guestStepStartedAt = Get-Date
   if (-not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64)) {
     $privateKeyPath = Join-Path $runtimeUserDataRoot 'app-rsa-key.pem'
     $privateKeyBytes = [System.Convert]::FromBase64String($managedDevicePrivateKeyBase64)
@@ -642,6 +744,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     $settingsObject | Add-Member -NotePropertyName updatedAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     $existingSystemSettings | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $systemSettingsPath -Encoding UTF8
   }
+  Add-GuestTiming -Name 'write-managed-identity-settings' -StartedAt $guestStepStartedAt
   function Remove-DirectoryRobust {
     param(
       [string]$Path
@@ -1000,6 +1103,60 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       -Description 'workspace resources'
   }
 
+  function Install-ManagedRootNodeModulesRepairPayload {
+    param(
+      [string]$RepairArchivePath
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RepairArchivePath) -or -not (Test-Path -LiteralPath $RepairArchivePath -PathType Leaf)) {
+      return
+    }
+
+    $repairExtractRoot = "$RepairArchivePath.extracted"
+    if (Test-Path -LiteralPath $repairExtractRoot) {
+      Remove-Item -LiteralPath $repairExtractRoot -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $repairExtractRoot -Force | Out-Null
+    & tar.exe -xf $RepairArchivePath -C $repairExtractRoot
+    if ($LASTEXITCODE -ne 0) {
+      throw "Failed to extract managed root package repair archive: $RepairArchivePath"
+    }
+
+    $incomingPackageJson = $null
+    foreach ($candidate in @(
+      (Join-Path $repairExtractRoot 'app.asar.unpacked\package.json'),
+      (Join-Path $repairExtractRoot 'resources\app.asar.unpacked\package.json')
+    )) {
+      if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        $incomingPackageJson = $candidate
+        break
+      }
+    }
+
+    $incomingNodeModules = $null
+    foreach ($candidate in @(
+      (Join-Path $repairExtractRoot 'app.asar.unpacked\node_modules'),
+      (Join-Path $repairExtractRoot 'resources\app.asar.unpacked\node_modules')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingNodeModules = $candidate
+        break
+      }
+    }
+    if ([string]::IsNullOrWhiteSpace($incomingNodeModules)) {
+      throw "Managed root package repair archive is missing app.asar.unpacked\\node_modules"
+    }
+
+    Install-ManagedNodeModulesPayload `
+      -IncomingNodeModules $incomingNodeModules `
+      -TargetNodeModules (Join-Path $appRuntimeRoot 'node_modules')
+    if (-not [string]::IsNullOrWhiteSpace($incomingPackageJson)) {
+      Copy-Item -LiteralPath $incomingPackageJson -Destination (Join-Path $appRuntimeRoot 'package.json') -Force
+    }
+    Remove-Item -LiteralPath $repairExtractRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RepairArchivePath -Force -ErrorAction SilentlyContinue
+  }
+
   function Grant-RuntimeAppAccess {
     param(
       [string]$RootPath,
@@ -1071,7 +1228,8 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
 
     $requiredChecks = @(
       '@openai\codex\package.json',
-      'debug\package.json'
+      'debug\package.json',
+      'long\package.json'
     )
     $missingChecks = New-Object System.Collections.Generic.List[string]
     foreach ($relativePath in $requiredChecks) {
@@ -1309,6 +1467,7 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     }
   }
 
+  $guestStepStartedAt = Get-Date
   if ($hostSourceIsDirectory) {
     if ($unpackedRuntimeOnly) {
       $incomingRuntimeRoot = $null
@@ -1450,7 +1609,14 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       }
     }
   }
+  Add-GuestTiming -Name 'apply-payload' -StartedAt $guestStepStartedAt -Details "unpackedRuntimeOnly=$unpackedRuntimeOnly hostSourceIsDirectory=$hostSourceIsDirectory"
 
+  $repairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
+  $guestStepStartedAt = Get-Date
+  Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
+  Add-GuestTiming -Name 'apply-root-package-repair' -StartedAt $guestStepStartedAt -Details "present=$repairArchivePresent"
+
+  $guestStepStartedAt = Get-Date
   Grant-RuntimeAppAccess -RootPath $appRoot -UserName $runtimeUserName -CriticalPaths @(
     $exePath,
     $destPath,
@@ -1460,10 +1626,17 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
     (Join-Path $appRuntimeRoot 'node_modules'),
     (Join-Path $appResourcesDir 'workspaces')
   )
+  Add-GuestTiming -Name 'grant-runtime-app-access' -StartedAt $guestStepStartedAt
+
+  $guestStepStartedAt = Get-Date
   Ensure-WindowsRuntimeExecutable -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -Context 'installed app runtime'
   Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'installed app runtime'
   $installedElectronRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
   $installedRootNodeModules = Join-Path $appRuntimeRoot 'node_modules'
+  $installedRuntimePackageJson = Join-Path $appRuntimeRoot 'package.json'
+  if (-not (Test-Path -LiteralPath $installedRuntimePackageJson -PathType Leaf)) {
+    throw "Managed Windows app.asar.unpacked root package.json is missing in the installed app: $installedRuntimePackageJson"
+  }
   if (
     -not (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $installedElectronRuntimeNodeModules) -and
     -not (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $installedRootNodeModules)
@@ -1476,7 +1649,9 @@ $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -Script
       "missing in app.asar.unpacked root node_modules: $($rootMissing -join ', ')"
     )
   }
+  Add-GuestTiming -Name 'validate-installed-runtime' -StartedAt $guestStepStartedAt
 
+  $guestStepStartedAt = Get-Date
   if (-not (Test-Path -LiteralPath $startupDir)) {
     New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
   }
@@ -1506,12 +1681,17 @@ try {
   }
   try {
     while ($true) {
-      $existing = Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $exe } |
+      $existing = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object {
+          $_.Name -eq 'Aglit AI.exe' -and (
+            $_.ExecutablePath -eq $exe -or
+            (-not [string]::IsNullOrWhiteSpace($_.CommandLine) -and $_.CommandLine -like "*$exe*")
+          )
+        } |
         Select-Object -First 1
       if ($null -ne $existing) {
-        Add-Content -Path $log -Value ("watching-existing-pid=" + $existing.Id)
-        Wait-Process -Id $existing.Id -ErrorAction SilentlyContinue
+        Add-Content -Path $log -Value ("watching-existing-pid=" + $existing.ProcessId)
+        Wait-Process -Id $existing.ProcessId -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 5
         continue
       }
@@ -1525,7 +1705,7 @@ try {
       } else {
         ''
       }
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Start-Sleep -Seconds 15
@@ -1588,13 +1768,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   New-ItemProperty -Path $winlogonKey -Name 'DefaultPassword' -PropertyType String -Value $guestPassword -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value '' -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
+  Add-GuestTiming -Name 'write-startup-configuration' -StartedAt $guestStepStartedAt
 
+  $guestStepStartedAt = Get-Date
   Start-ScheduledTask -TaskName $scheduledTaskName
-  Start-Sleep -Seconds $launchWaitSeconds
-  $launchProcess = Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -eq $exePath } |
-    Sort-Object StartTime -Descending |
-    Select-Object -First 1
+  $launchProcess = $null
+  $launchDeadline = (Get-Date).AddSeconds([Math]::Max(10, $launchWaitSeconds))
+  do {
+    $launchCimProcess = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+      Where-Object {
+        $_.Name -eq 'Aglit AI.exe' -and (
+          $_.ExecutablePath -eq $exePath -or
+          (-not [string]::IsNullOrWhiteSpace($_.CommandLine) -and $_.CommandLine -like "*$exePath*")
+        )
+      } |
+      Sort-Object CreationDate -Descending |
+      Select-Object -First 1
+    $launchProcess = if ($launchCimProcess) {
+      Get-Process -Id $launchCimProcess.ProcessId -ErrorAction SilentlyContinue
+    } else {
+      $null
+    }
+    if ($launchProcess) {
+      break
+    }
+    Start-Sleep -Seconds 1
+  } while ((Get-Date) -lt $launchDeadline)
+  Add-GuestTiming -Name 'start-scheduled-task-and-find-process' -StartedAt $guestStepStartedAt -Details "pid=$(if ($launchProcess) { $launchProcess.Id } else { 'none' })"
   $explorerSessionIds = @(
     Get-Process -Name explorer -ErrorAction SilentlyContinue |
       Select-Object -ExpandProperty SessionId
@@ -1602,7 +1802,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $launchSessionId = if ($launchProcess) { [int]$launchProcess.SessionId } else { $null }
 
   $health = $null
-  $healthDeadline = (Get-Date).AddSeconds([Math]::Max(300, $launchWaitSeconds + 120))
+  $guestStepStartedAt = Get-Date
+  $healthDeadline = (Get-Date).AddSeconds($guestHealthWaitSeconds)
   do {
     try {
       $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 3 |
@@ -1612,6 +1813,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       Start-Sleep -Seconds 2
     }
   } while ((Get-Date) -lt $healthDeadline)
+  Add-GuestTiming -Name 'wait-health-endpoint' -StartedAt $guestStepStartedAt -Details "ready=$([bool]$health),timeoutSeconds=$guestHealthWaitSeconds"
 
   if ($launchProcess -and $null -ne $launchSessionId -and -not ($explorerSessionIds -contains $launchSessionId)) {
     throw "Aglit AI launched outside an interactive Explorer desktop session. pid=$($launchProcess.Id) sessionId=$launchSessionId explorerSessionIds=$($explorerSessionIds -join ',')"
@@ -1621,6 +1823,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $remoteUserAccessStatus = $null
   if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
     if ($health) {
+      $guestStepStartedAt = Get-Date
       try {
         $hostUtc = [DateTime]::Parse(
           $hostUtcIso,
@@ -1649,11 +1852,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       } catch {
         $managedRemoteAccessUpdate = "ERROR: $($_.Exception.Message)"
       }
+      Add-GuestTiming -Name 'update-remote-access-settings' -StartedAt $guestStepStartedAt -Details "status=$(if ($remoteUserAccessStatus) { 'ready-response' } else { 'missing-response' })"
     } else {
       $managedRemoteAccessUpdate = 'SKIPPED: app health endpoint did not become ready'
     }
   }
 
+  $healthFailureContext = $null
   if (-not $health) {
     $stdoutTail = if (Test-Path -LiteralPath $startupStdoutPath) {
       (Get-Content -LiteralPath $startupStdoutPath -Tail 80 -ErrorAction SilentlyContinue) -join "`n"
@@ -1717,10 +1922,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     } catch {
       "ERROR: $($_.Exception.Message)"
     }
-    throw "Aglit AI launched but health endpoint did not become ready at http://127.0.0.1:49117/health. pid=$($launchProcess.Id) sessionId=$($launchProcess.SessionId) processes=$processSnapshot listening=$listeningSnapshot recentCrashEvents=$recentCrashEvents stdoutTail=$stdoutTail stderrTail=$stderrTail bootstrapTail=$bootstrapTail"
+    $healthFailureContext = [ordered]@{
+      message = 'Aglit AI health endpoint did not become ready during the guest install readiness window'
+      timeoutSeconds = $guestHealthWaitSeconds
+      pid = $(if ($launchProcess) { $launchProcess.Id } else { $null })
+      sessionId = $(if ($launchProcess) { $launchProcess.SessionId } else { $null })
+      processes = $processSnapshot
+      listening = $listeningSnapshot
+      recentCrashEvents = $recentCrashEvents
+      stdoutTail = $stdoutTail
+      stderrTail = $stderrTail
+      bootstrapTail = $bootstrapTail
+    }
+    'managed-health-not-ready'
   }
 
-  [ordered]@{
+  $installResultJson = [ordered]@{
     appExe = $exePath
     appAsar = $destPath
     appAsarSize = (Get-Item -LiteralPath $destPath).Length
@@ -1734,8 +1951,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     startupStderrPath = $startupStderrPath
     copyMethod = $payload.copyMethod
     health = $health
+    healthReady = [bool]$health
+    healthFailureContext = $healthFailureContext
     managedRemoteAccessUpdate = $managedRemoteAccessUpdate
     remoteUserAccessStatus = $remoteUserAccessStatus
+    timings = @($guestTimings)
     launch = [ordered]@{
       method = 'scheduled-task'
       pid = $(if ($launchProcess) { $launchProcess.Id } else { $null })
@@ -1758,30 +1978,122 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       microphoneConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone' -Name 'Value').Value
       microphoneDesktopConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged' -Name 'Value').Value
     }
-  }
-} -ArgumentList (@(
-  (
-    [ordered]@{
-      exePath = $guestAppExe
-      tempPath = $guestTemp
-      destPath = $guestDest
-      destUnpackedDistElectron = $guestUnpackedDistElectron
-      seedAppRoot = $guestSeedAppRoot
-      runtimeUserName = $guestRuntimeUserName
-      runtimeProfileRoot = $guestRuntimeProfileRoot
-      credentialStartupDir = $guestCredentialStartupDir
-      startupDir = $guestStartupDir
-      guestPassword = $GuestPassword
-      managedDeviceId = $ManagedDeviceId
-      managedDeviceName = $ManagedDeviceName
-      managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
-      hostUtcIso = $hostUtcIsoForLaunch
-      launchWaitSeconds = $LaunchWaitSeconds
-      copyMethod = $copyMethod
-      hostSourceIsDirectory = $hostSourceIsDirectory
-      unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
-    } | ConvertTo-Json -Compress
-  )
-)) -MaxAttempts 1
+  } | ConvertTo-Json -Depth 6 -Compress
+  Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
+  'managed-install-result-written'
+  } -ArgumentList @($guestInstallPayloadTemp) -MaxAttempts 1
+} catch {
+  $installInvokeError = $_
+  Write-Warning "Managed Windows guest install command returned a remoting error; attempting to read guest result file. $($_.Exception.Message)"
+}
+Write-ManagedInstallTiming -Name 'guest-install-and-launch' -StartedAt $stepStartedAt
 
-$result | ConvertTo-Json -Depth 6
+$result = ''
+try {
+  $result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+    param($resultPath)
+
+    if (-not (Test-Path -LiteralPath $resultPath)) {
+      throw "Managed Windows guest install result file not found: $resultPath"
+    }
+
+    Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8
+  } -ArgumentList @($guestInstallResultTemp) -MaxAttempts 2
+} catch {
+  if ($null -eq $installInvokeError) {
+    throw
+  }
+
+  Write-Warning "Unable to read managed Windows guest result file after remoting error; checking health directly. $($_.Exception.Message)"
+}
+
+if ([string]::IsNullOrWhiteSpace([string]$result) -and $null -ne $installInvokeError) {
+  $fallbackHealthRaw = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+    try {
+      (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 5).Content
+    } catch {
+      ''
+    }
+  } -MaxAttempts 2
+
+  if ([string]::IsNullOrWhiteSpace([string]$fallbackHealthRaw)) {
+    throw $installInvokeError
+  }
+
+  $fallbackHealth = $null
+  try {
+    $fallbackHealth = [string]$fallbackHealthRaw | ConvertFrom-Json -Depth 10
+  } catch {
+    $fallbackHealth = [ordered]@{ status = 'ok'; raw = [string]$fallbackHealthRaw }
+  }
+
+  $result = [ordered]@{
+    appExe = $guestAppExe
+    appAsar = $guestDest
+    appAsarSize = $(if (Test-Path -LiteralPath $HostSource -PathType Leaf) { (Get-Item -LiteralPath $HostSource).Length } else { $null })
+    runtimeUserName = $guestRuntimeUserName
+    runtimeProfileRoot = $guestRuntimeProfileRoot
+    startupScriptPath = ''
+    startupRunnerPath = ''
+    startupLogPath = ''
+    startupScheduledTask = 'AglitAI-Managed-Startup'
+    startupStdoutPath = ''
+    startupStderrPath = ''
+    copyMethod = $copyMethod
+    health = $fallbackHealth
+    recoveredFromRemotingError = $true
+    remotingError = $installInvokeError.Exception.Message
+    timings = @()
+    launch = [ordered]@{
+      method = 'scheduled-task'
+      pid = $null
+      sessionId = $null
+      hasExited = $false
+      exitCode = $null
+    }
+    processes = @()
+    appPrivacy = [ordered]@{}
+  } | ConvertTo-Json -Depth 6 -Compress
+}
+
+$parsedResult = $null
+$resultText = [string]$result
+try {
+  $parsedResult = $resultText | ConvertFrom-Json -Depth 20
+} catch {
+  $jsonStart = $resultText.IndexOf('{')
+  $jsonEnd = $resultText.LastIndexOf('}')
+  if ($jsonStart -ge 0 -and $jsonEnd -gt $jsonStart) {
+    try {
+      $parsedResult = $resultText.Substring($jsonStart, $jsonEnd - $jsonStart + 1) | ConvertFrom-Json -Depth 20
+    } catch {
+      if ($resultText -match '"recoveredFromRemotingError"\s*:\s*true' -and $resultText -match '"status"\s*:\s*"ok"') {
+        $parsedResult = [pscustomobject]@{
+          appExe = $guestAppExe
+          timings = @()
+        }
+      } else {
+        throw "Managed Windows guest install returned non-JSON output: $resultText"
+      }
+    }
+  } else {
+    if ($resultText -match '"recoveredFromRemotingError"\s*:\s*true' -and $resultText -match '"status"\s*:\s*"ok"') {
+      $parsedResult = [pscustomobject]@{
+        appExe = $guestAppExe
+        timings = @()
+      }
+    } else {
+      throw "Managed Windows guest install returned non-JSON output: $resultText"
+    }
+  }
+}
+
+foreach ($timing in @($parsedResult.timings)) {
+  if ($null -eq $timing -or [string]::IsNullOrWhiteSpace([string]$timing.name)) {
+    continue
+  }
+  $details = if ([string]::IsNullOrWhiteSpace([string]$timing.details)) { '' } else { " details=$($timing.details)" }
+  Write-Output "[timing] scope=windows-guest name=$($timing.name) elapsedMs=$($timing.elapsedMs) totalMs=$($timing.totalMs)$details"
+}
+
+$resultText

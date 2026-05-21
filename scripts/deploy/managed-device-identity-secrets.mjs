@@ -8,14 +8,28 @@ import { execFileSync } from 'node:child_process';
 
 const DEFAULT_GCP_PROJECT_ID = 'peak-tide-473203-f4';
 const DEFAULT_SECRET_PREFIX = 'aglit-managed-device-identity';
+const repoRoot = path.resolve(new URL('../..', import.meta.url).pathname);
+
+export const resolveManagedDevicesSecretsRoot = () =>
+  process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT?.trim()
+    ? path.resolve(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT.trim())
+    : path.join(repoRoot, 'packages', 'managed-devices', 'secrets');
 
 export const resolveIdentityRoot = () =>
   process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
     ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
-    : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
+    : path.join(resolveManagedDevicesSecretsRoot(), 'identities');
+
+export const resolveAccountRoot = () =>
+  process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT?.trim()
+    ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT.trim())
+    : path.join(resolveManagedDevicesSecretsRoot(), 'accounts');
 
 export const resolvePrivateKeyPath = (deviceId, identityRoot = resolveIdentityRoot()) =>
   path.join(identityRoot, deviceId, 'app-rsa-key.pem');
+
+export const resolveAccountsPath = (deviceId, accountRoot = resolveAccountRoot()) =>
+  path.join(accountRoot, deviceId, 'accounts.json');
 
 export const derivePublicKeyPem = privateKeyPem =>
   crypto.createPublicKey(privateKeyPem).export({ type: 'spki', format: 'pem' }).toString();

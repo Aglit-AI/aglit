@@ -15,6 +15,7 @@ const readArg = name => {
 
 const deviceId = readArg('--device-id');
 const deviceName = readArg('--device-name');
+const fast = args.includes('--fast');
 
 if (!deviceId) {
   console.error(
@@ -23,22 +24,38 @@ if (!deviceId) {
   process.exit(1);
 }
 
+const startedAt = Date.now();
+const logTiming = (name, start, details = '') => {
+  const elapsedMs = Date.now() - start;
+  const totalMs = Date.now() - startedAt;
+  console.log(
+    `[timing] scope=managed-device-tunnel-sync name=${name} elapsedMs=${elapsedMs} totalMs=${totalMs}${details ? ` details=${details}` : ''}`
+  );
+};
+
 const runWrangler = wranglerArgs => {
+  const wranglerStartedAt = Date.now();
+  const label = wranglerArgs.slice(0, 5).join(':');
+  let output;
   if (process.platform === 'win32') {
-    return execFileSync('pnpm.cmd', ['exec', 'wrangler', ...wranglerArgs], {
+    output = execFileSync('pnpm.cmd', ['exec', 'wrangler', ...wranglerArgs], {
       cwd: PACKAGE_DIR,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
+    logTiming(`wrangler:${label}`, wranglerStartedAt);
+    return output;
   }
   const shellArgs = ['pnpm', 'exec', 'wrangler', ...wranglerArgs]
     .map(value => `'${String(value).replace(/'/g, `'\\''`)}'`)
     .join(' ');
-  return execFileSync('/bin/zsh', ['-lc', shellArgs], {
+  output = execFileSync('/bin/zsh', ['-lc', shellArgs], {
     cwd: PACKAGE_DIR,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
+  logTiming(`wrangler:${label}`, wranglerStartedAt);
+  return output;
 };
 
 const parseJsonOutput = output => {
@@ -219,18 +236,12 @@ const nowIso = new Date().toISOString();
 let updates = 0;
 const ownerRecords = new Map();
 
-for (const prefix of prefixes) {
-  const listPrefix = prefix.endsWith(':') ? prefix : `${prefix}`;
-  const entries = kvList(listPrefix);
-  for (const entry of entries) {
-    if (!entry?.name || !String(entry.name).endsWith(suffix)) {
-      continue;
-    }
-    const raw = kvGet(entry.name);
-    if (!raw) {
-      continue;
-    }
-    const parsed = JSON.parse(raw);
+if (fast) {
+  const fastStartedAt = Date.now();
+  const globalKey = `workspace-device:global:device:${deviceId}`;
+  const rawGlobal = kvGetOptional(globalKey);
+  if (rawGlobal) {
+    const parsed = JSON.parse(rawGlobal);
     const next = {
       ...parsed,
       ...(deviceName ? { deviceName } : {}),
@@ -238,12 +249,8 @@ for (const prefix of prefixes) {
       lastSeen: nowIso,
       lastUpdated: nowIso,
     };
-    kvPut(entry.name, JSON.stringify(next));
-    if (entry.name.startsWith('workspace-device:global:device:')) {
-      upsertGlobalRemoteDeviceIndexes(next);
-    } else {
-      upsertScopedRemoteDeviceIndexes(next);
-    }
+    kvPut(globalKey, JSON.stringify(next));
+    upsertGlobalRemoteDeviceIndexes(next);
     if (parsed?.ownerUserId && typeof parsed.ownerUserId === 'string') {
       ownerRecords.set(parsed.ownerUserId, {
         ownerUserId: parsed.ownerUserId,
@@ -252,8 +259,51 @@ for (const prefix of prefixes) {
         deviceName: deviceName || parsed.deviceName,
       });
     }
-    console.log(`updated SCOPED_REMOTE_DEVICES ${entry.name}`);
+    console.log(`updated SCOPED_REMOTE_DEVICES ${globalKey}`);
     updates += 1;
+    logTiming('fast-global-record-sync', fastStartedAt, `updates=${updates}`);
+  } else {
+    console.warn(`fast tunnel sync could not find global record for ${deviceId}; falling back to full scoped sync`);
+  }
+}
+
+if (!fast || updates === 0) {
+  for (const prefix of prefixes) {
+    const listPrefix = prefix.endsWith(':') ? prefix : `${prefix}`;
+    const entries = kvList(listPrefix);
+    for (const entry of entries) {
+      if (!entry?.name || !String(entry.name).endsWith(suffix)) {
+        continue;
+      }
+      const raw = kvGet(entry.name);
+      if (!raw) {
+        continue;
+      }
+      const parsed = JSON.parse(raw);
+      const next = {
+        ...parsed,
+        ...(deviceName ? { deviceName } : {}),
+        enabled: true,
+        lastSeen: nowIso,
+        lastUpdated: nowIso,
+      };
+      kvPut(entry.name, JSON.stringify(next));
+      if (entry.name.startsWith('workspace-device:global:device:')) {
+        upsertGlobalRemoteDeviceIndexes(next);
+      } else {
+        upsertScopedRemoteDeviceIndexes(next);
+      }
+      if (parsed?.ownerUserId && typeof parsed.ownerUserId === 'string') {
+        ownerRecords.set(parsed.ownerUserId, {
+          ownerUserId: parsed.ownerUserId,
+          ownerEmail: parsed.ownerEmail,
+          platform: parsed.platform,
+          deviceName: deviceName || parsed.deviceName,
+        });
+      }
+      console.log(`updated SCOPED_REMOTE_DEVICES ${entry.name}`);
+      updates += 1;
+    }
   }
 }
 
@@ -299,3 +349,4 @@ for (const ownerRecord of ownerRecords.values()) {
 }
 
 console.log(`Managed device tunnel sync complete for ${deviceId} (${updates} record(s)).`);
+logTiming('complete', startedAt, `updates=${updates} fast=${fast}`);

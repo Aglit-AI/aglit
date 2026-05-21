@@ -16,9 +16,16 @@ Useful environment variables:
 - `MODEL_PROXY_HOST`: listen host, default `127.0.0.1`.
 - `MODEL_PROXY_UPSTREAM_BASE_URL`: required provider-compatible upstream base URL.
 - `MODEL_PROXY_UPSTREAM_AUTHORIZATION`: optional upstream `Authorization` value for local testing or non-OAuth API-key upstreams.
+- `MODEL_PROXY_BACKEND`: set to `codex` to forward `/v1/responses` and `/v1/models` to the ChatGPT Codex backend using `MODEL_PROXY_CODEX_HOME`.
+- `MODEL_PROXY_CODEX_HOME`: Codex auth directory for the service host, default `~/.codex`.
+- `MODEL_PROXY_CODEX_BACKEND_BASE_URL`: optional Codex backend base URL override for tests, default `https://chatgpt.com/backend-api/codex`.
+- `MODEL_PROXY_CODEX_REFRESH_TOKEN_URL`: optional Codex OAuth refresh endpoint override for tests.
+- `MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS`: optional timeout for Codex auth refresh attempts, default `30000`.
 - `MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY`: base64 DER or PEM public key that must match the public API `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`.
 
 All paths are proxied as-is. For example, a public request to `/api/models/v1/responses` reaches this service as `/v1/responses`, then forwards to `${MODEL_PROXY_UPSTREAM_BASE_URL}/v1/responses`.
+
+When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `MODEL_PROXY_CODEX_HOME/auth.json`. If the access token is expired or the Codex backend returns `401`, the proxy uses the stored `tokens.refresh_token` to refresh the auth file, then retries the original request once. If direct refresh fails, it falls back to a minimal `codex exec` probe so the pinned CLI can repair auth when possible.
 
 The service verifies every non-health request with one configured public API worker public key. `/health` reports that trusted public key fingerprint, not the raw key material, so deploys can verify that the public API signer and model proxy verifier match.
 

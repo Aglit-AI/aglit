@@ -77,7 +77,7 @@ For a managed demo-device check, also pass the seeded identity:
 AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage \
 AGLIT_MANAGED_DEVICE_ID=17c125cde5b5f413 \
 AGLIT_MANAGED_DEVICE_NAME="Demo Linux" \
-AGLIT_MANAGED_PRIVATE_KEY_PATH="$HOME/.aglit-ai/managed-device-identities/17c125cde5b5f413/app-rsa-key.pem" \
+AGLIT_MANAGED_PRIVATE_KEY_PATH="packages/managed-devices/secrets/identities/17c125cde5b5f413/app-rsa-key.pem" \
 scripts/vm/linux/run-e2e-smoke.sh
 ```
 

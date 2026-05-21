@@ -10,7 +10,7 @@ fi
 
 AGLIT_LINUX_HOME="${AGLIT_LINUX_HOME:-${HOME}/Projects/aglit-linux}"
 AGLIT_REPO_ROOT="${AGLIT_REPO_ROOT:-${HOME}/Projects/aglit-linux-vm}"
-ARTIFACT_DIR="${ARTIFACT_DIR:-${AGLIT_REPO_ROOT}/scripts/vm/linux/artifacts}"
+ARTIFACT_DIR="${ARTIFACT_DIR:-${AGLIT_LINUX_HOME}/artifacts}"
 DISK_PATH="${DISK_PATH:-${ARTIFACT_DIR}/aglit-linux.qcow2}"
 SSH_PORT="${SSH_PORT:-2222}"
 SSH_USER="${SSH_USER:-aglit}"

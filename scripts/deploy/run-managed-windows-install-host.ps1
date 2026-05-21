@@ -3,6 +3,7 @@ param(
   [string]$InstallScriptPath = '',
   [string]$VmName = '',
   [string]$HostSource = '',
+  [string]$RepairPackageSource = '',
   [string]$GuestUser = '',
   [string]$GuestPassword = '',
   [string]$ManagedDeviceId = '',
@@ -12,7 +13,7 @@ param(
   [string]$StderrPath = '',
   [string]$ExitCodePath = '',
   [int]$InstallTimeoutSeconds = 0,
-  [int]$TargetDiskSizeGb = 200,
+  [int]$GuestHealthWaitSeconds = 0,
   [switch]$UnpackedRuntimeOnly
 )
 
@@ -24,6 +25,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $InstallScriptPath = [string]$config.installScriptPath
   $VmName = [string]$config.vmName
   $HostSource = [string]$config.hostSource
+  $RepairPackageSource = [string]$config.repairPackageSource
   $GuestUser = [string]$config.guestUser
   $GuestPassword = [string]$config.guestPassword
   $ManagedDeviceId = [string]$config.managedDeviceId
@@ -33,7 +35,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $StderrPath = [string]$config.stderrPath
   $ExitCodePath = [string]$config.exitCodePath
   $InstallTimeoutSeconds = [int]$config.installTimeoutSeconds
-  $TargetDiskSizeGb = if ($null -ne $config.targetDiskSizeGb) { [int]$config.targetDiskSizeGb } else { 200 }
+  $GuestHealthWaitSeconds = [int]$config.guestHealthWaitSeconds
   $useUnpackedRuntimeOnly = [bool]$config.unpackedRuntimeOnly
 }
 
@@ -67,6 +69,25 @@ $effectiveInstallTimeoutSeconds = if ($InstallTimeoutSeconds -gt 0) {
   240
 }
 
+$script:HostRunnerStartedAt = Get-Date
+
+function Write-HostRunnerTiming {
+  param(
+    [string]$Name,
+    [datetime]$StartedAt,
+    [string]$Details = ''
+  )
+
+  $endedAt = Get-Date
+  $elapsedMs = [int][Math]::Round(($endedAt - $StartedAt).TotalMilliseconds)
+  $totalMs = [int][Math]::Round(($endedAt - $script:HostRunnerStartedAt).TotalMilliseconds)
+  $line = "[timing] scope=windows-host-runner name=$Name elapsedMs=$elapsedMs totalMs=$totalMs"
+  if (-not [string]::IsNullOrWhiteSpace($Details)) {
+    $line += " details=$Details"
+  }
+  Add-Content -LiteralPath $StdoutPath -Value $line
+}
+
 function Format-PowerShellArgument {
   param(
     [string]$Value
@@ -79,53 +100,6 @@ function Format-PowerShellArgument {
   return '"' + ($Value -replace '"', '\"') + '"'
 }
 
-function Ensure-ManagedWindowsVmDiskSize {
-  param(
-    [string]$VmName,
-    [int]$TargetSizeGb,
-    [string]$LogPath
-  )
-
-  if ($TargetSizeGb -le 0) {
-    return
-  }
-
-  $disk = Get-VMHardDiskDrive -VMName $VmName -ErrorAction Stop | Select-Object -First 1
-  if ($null -eq $disk -or [string]::IsNullOrWhiteSpace([string]$disk.Path)) {
-    throw "Unable to resolve VHD path for managed Windows VM $VmName"
-  }
-
-  $targetBytes = [int64]$TargetSizeGb * 1GB
-  $vhd = Get-VHD -Path $disk.Path -ErrorAction Stop
-  Add-Content -LiteralPath $LogPath -Value ("[host-runner] disk path={0} size={1} target={2}" -f $disk.Path, $vhd.Size, $targetBytes)
-  if ([int64]$vhd.Size -ge $targetBytes) {
-    return
-  }
-
-  $vm = Get-VM -Name $VmName -ErrorAction Stop
-  $wasRunning = $vm.State -eq 'Running'
-  if ($wasRunning) {
-    Add-Content -LiteralPath $LogPath -Value "[host-runner] stopping VM before disk resize"
-    Stop-VM -Name $VmName -Force -TurnOff -ErrorAction Stop
-  }
-
-  Add-Content -LiteralPath $LogPath -Value ("[host-runner] resizing VM disk to {0}GB" -f $TargetSizeGb)
-  Resize-VHD -Path $disk.Path -SizeBytes $targetBytes -ErrorAction Stop
-
-  if ($wasRunning) {
-    Add-Content -LiteralPath $LogPath -Value "[host-runner] restarting VM after disk resize"
-    Start-VM -Name $VmName -ErrorAction Stop
-    $deadline = (Get-Date).AddMinutes(3)
-    while ((Get-Date) -lt $deadline) {
-      $heartbeat = Get-VMIntegrationService -VMName $VmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
-      if ($heartbeat -and $heartbeat.PrimaryStatusDescription -match 'OK') {
-        return
-      }
-      Start-Sleep -Seconds 3
-    }
-  }
-}
-
 $argList = @(
   '-ExecutionPolicy', 'Bypass',
   '-NoProfile',
@@ -135,6 +109,9 @@ $argList = @(
   '-GuestUser', $GuestUser,
   '-GuestPassword', $GuestPassword
 )
+if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
+  $argList += @('-RepairPackageSource', $RepairPackageSource)
+}
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
   $argList += @('-ManagedDeviceId', $ManagedDeviceId)
 }
@@ -147,13 +124,16 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
 if ($useUnpackedRuntimeOnly) {
   $argList += '-UnpackedRuntimeOnly'
 }
+if ($GuestHealthWaitSeconds -gt 0) {
+  $argList += @('-GuestHealthWaitSeconds', [string]$GuestHealthWaitSeconds)
+}
 $argumentLine = ($argList | ForEach-Object { Format-PowerShellArgument -Value ([string]$_) }) -join ' '
 
 $exitCode = 0
 try {
   $startedAt = Get-Date
   "[host-runner] startedAt=$($startedAt.ToString('o')) timeoutSeconds=$effectiveInstallTimeoutSeconds" | Out-File -LiteralPath $StdoutPath -Encoding UTF8
-  Ensure-ManagedWindowsVmDiskSize -VmName $VmName -TargetSizeGb $TargetDiskSizeGb -LogPath $StdoutPath
+  $installStartedAt = Get-Date
   $installProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList $argumentLine -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath -PassThru
   if (-not $installProcess.WaitForExit($effectiveInstallTimeoutSeconds * 1000)) {
     try {
@@ -164,6 +144,7 @@ try {
   } else {
     $exitCode = [int]$installProcess.ExitCode
   }
+  Write-HostRunnerTiming -Name 'install-script-process' -StartedAt $installStartedAt -Details "exitCode=$exitCode"
 
   if ($exitCode -eq 0) {
     $stdoutRaw = if (Test-Path -LiteralPath $StdoutPath) {

@@ -41,6 +41,7 @@ packages/desktop-app/.env.development
 packages/mobile-app/.env.local
 packages/public-api/.env.development
 packages/public-api/.env.production
+packages/managed-devices/secrets/
 
 oauth-tokens.json
 logs/

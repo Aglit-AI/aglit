@@ -31,9 +31,9 @@ export declare const DEFAULT_WORKSPACE_PACKAGE: {
                 description: string;
                 config: {
                   toolId: string;
+                  agentId: string;
                   arguments: {
                     action: string;
-                    agent_id: string;
                     message: string;
                     create_session_id: string;
                     await_response: boolean;
@@ -79,9 +79,9 @@ export declare const DEFAULT_WORKSPACE_PACKAGE: {
                 description: string;
                 config: {
                   toolId: string;
+                  agentId: string;
                   arguments: {
                     action: string;
-                    agent_id: string;
                     message: string;
                     create_session_id: string;
                     await_response: boolean;

@@ -30,9 +30,6 @@ Environment:
   AGLIT_MANAGED_LINUX_SOURCE_APP      Fallback source AppImage path
   AGLIT_MANAGED_LINUX_HOST_APP_PATH   Fallback host-local AppImage path
   AGLIT_MANAGED_LINUX_PROJECT_DIR     Fallback host project directory
-  AGLIT_MANAGED_LINUX_TUNNEL_URL      Optional stable externally managed tunnel URL to sync instead of guest quick tunnel
-  AGLIT_MANAGED_LINUX_SKIP_TUNNEL_SYNC=1
-                                      Skip final Cloudflare KV tunnel metadata refresh
 EOF
 }
 
@@ -46,14 +43,14 @@ HOST_APP_PATH_OVERRIDE="${AGLIT_MANAGED_LINUX_HOST_APP_PATH:-}"
 HOST_PROJECT_DIR="${AGLIT_MANAGED_LINUX_PROJECT_DIR:-}"
 GUEST_APP_PATH="${AGLIT_MANAGED_LINUX_GUEST_APP_PATH:-/home/aglit/Apps/Aglit.AppImage}"
 SSH_PORT="${AGLIT_MANAGED_LINUX_SSH_PORT:-2222}"
+SSH_CONNECT_TIMEOUT="${AGLIT_MANAGED_LINUX_SSH_CONNECT_TIMEOUT:-2}"
+SSH_READY_ATTEMPTS="${AGLIT_MANAGED_LINUX_SSH_READY_ATTEMPTS:-60}"
 HOST_GUEST_SSH_KEY_PATH="${AGLIT_MANAGED_LINUX_HOST_GUEST_SSH_KEY_PATH:-}"
 INSTALL_RUNTIME_DEPS="${AGLIT_MANAGED_LINUX_INSTALL_RUNTIME_DEPS:-0}"
-TARGET_DISK_SIZE="${AGLIT_MANAGED_LINUX_DISK_SIZE:-200G}"
 SKIP_ARTIFACT_UPLOAD=0
 UNPACKED_RUNTIME_ONLY=0
-TUNNEL_SYNC_ATTEMPTS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_ATTEMPTS:-12}"
-TUNNEL_SYNC_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_TUNNEL_SYNC_SLEEP_SECONDS:-3}"
-SKIP_TUNNEL_SYNC="${AGLIT_MANAGED_LINUX_SKIP_TUNNEL_SYNC:-0}"
+ACCESS_READY_ATTEMPTS="${AGLIT_MANAGED_LINUX_ACCESS_READY_ATTEMPTS:-12}"
+ACCESS_READY_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_ACCESS_READY_SLEEP_SECONDS:-3}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -126,8 +123,8 @@ if [[ "$UNPACKED_RUNTIME_ONLY" == "1" && -z "$DELTA_ARCHIVE" ]]; then
   exit 1
 fi
 
-if [[ -z "$SOURCE_APP" && -z "$DELTA_ARCHIVE" ]]; then
-  echo "Set --source-app/AGLIT_MANAGED_LINUX_SOURCE_APP for full install, or --delta-archive for fast deploy." >&2
+if [[ -z "$SOURCE_APP" && -z "$DELTA_ARCHIVE" && ( "$SKIP_ARTIFACT_UPLOAD" != "1" || -z "$HOST_APP_PATH_OVERRIDE" ) ]]; then
+  echo "Set --source-app/AGLIT_MANAGED_LINUX_SOURCE_APP for full install, --delta-archive for fast deploy, or --skip-artifact-upload with --host-app-path to reuse a host baseline." >&2
   exit 1
 fi
 
@@ -144,12 +141,20 @@ if ! [[ "$SSH_PORT" =~ ^[0-9]+$ ]]; then
   echo "--ssh-port must be an integer" >&2
   exit 1
 fi
-
-if ! [[ "$TUNNEL_SYNC_ATTEMPTS" =~ ^[0-9]+$ ]] || (( TUNNEL_SYNC_ATTEMPTS < 1 )); then
-  TUNNEL_SYNC_ATTEMPTS=12
+if ! [[ "$SSH_CONNECT_TIMEOUT" =~ ^[0-9]+$ ]]; then
+  echo "AGLIT_MANAGED_LINUX_SSH_CONNECT_TIMEOUT must be an integer" >&2
+  exit 1
 fi
-if ! [[ "$TUNNEL_SYNC_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || (( TUNNEL_SYNC_SLEEP_SECONDS < 1 )); then
-  TUNNEL_SYNC_SLEEP_SECONDS=3
+if ! [[ "$SSH_READY_ATTEMPTS" =~ ^[0-9]+$ ]]; then
+  echo "AGLIT_MANAGED_LINUX_SSH_READY_ATTEMPTS must be an integer" >&2
+  exit 1
+fi
+
+if ! [[ "$ACCESS_READY_ATTEMPTS" =~ ^[0-9]+$ ]] || (( ACCESS_READY_ATTEMPTS < 1 )); then
+  ACCESS_READY_ATTEMPTS=12
+fi
+if ! [[ "$ACCESS_READY_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || (( ACCESS_READY_SLEEP_SECONDS < 1 )); then
+  ACCESS_READY_SLEEP_SECONDS=3
 fi
 
 resolve_args=(resolve-linux --registry "$MANAGED_DEVICE_REGISTRY_PATH")
@@ -308,13 +313,13 @@ wait_for_remote_access_enabled() {
   local status_raw=""
   local is_ready=""
 
-  while (( attempt <= TUNNEL_SYNC_ATTEMPTS )); do
+  while (( attempt <= ACCESS_READY_ATTEMPTS )); do
     status_raw="$(capture_guest_remote_user_access_status)"
     is_ready="$(printf '%s' "$status_raw" | extract_remote_access_ready)"
     if [[ "$is_ready" == "1" ]]; then
       return 0
     fi
-    sleep "$TUNNEL_SYNC_SLEEP_SECONDS"
+    sleep "$ACCESS_READY_SLEEP_SECONDS"
     attempt=$((attempt + 1))
   done
 
@@ -351,6 +356,21 @@ set -e
 mkdir -p $host_project_q
 tar -C $host_project_q -xf -
 chmod +x $host_project_q/scripts/vm/linux/*.sh 2>/dev/null || true
+mkdir -p bin artifacts
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  printf '%s\n' 'set -euo pipefail'
+  printf '%s\n' 'export AGLIT_LINUX_HOME="$HOST_PROJECT_DIR"'
+  printf '%s\n' 'export AGLIT_REPO_ROOT="$HOST_PROJECT_DIR"'
+  printf '%s\n' 'export ARTIFACT_DIR="$HOST_PROJECT_DIR/artifacts"'
+  printf '%s\n' 'export QEMU_BIN="${QEMU_BIN:-/opt/homebrew/bin/qemu-system-aarch64}"'
+  printf '%s\n' 'export SSH_PORT="${SSH_PORT:-$SSH_PORT}"'
+  printf '%s\n' 'export VNC_PORT="${VNC_PORT:-}"'
+  printf '%s\n' 'export MEMORY_MB="${MEMORY_MB:-3072}"'
+  printf '%s\n' 'export SMP="${SMP:-1}"'
+  printf '%s\n' 'exec "$HOST_PROJECT_DIR/scripts/vm/linux/run-vm.sh" "\$@"'
+} > bin/run-vm
+chmod +x bin/run-vm
 "
 
 echo "Ensuring host-to-guest Linux SSH key exists..."
@@ -377,6 +397,21 @@ else
   upload_to_host_with_checksum "$SOURCE_APP" "$host_app_path"
 fi
 
+if [[ -z "$DELTA_ARCHIVE" ]]; then
+  run_host_shell "
+set -e
+artifact_type=\"\$(file $host_app_path_q 2>/dev/null || true)\"
+case \"\$artifact_type\" in
+  *'ARM aarch64'*|*'aarch64'*)
+    ;;
+  *)
+    echo \"Managed Linux AppImage must be ARM64/aarch64 for this guest, got: \$artifact_type\" >&2
+    exit 1
+    ;;
+esac
+"
+fi
+
 if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
   echo "Installing managed device identity on host for guest launch..."
   printf '%s' "$MANAGED_PRIVATE_KEY_B64" | run_host_shell "
@@ -396,33 +431,8 @@ artifact_dir=\"\$(cd artifacts 2>/dev/null && pwd -P || printf '%s/artifacts' \"
 disk_path=\"\$artifact_dir/aglit-linux.qcow2\"
 mkdir -p artifacts
 if [ ! -f artifacts/aglit-linux.qcow2 ] || [ ! -f artifacts/seed.iso ]; then
-  DISK_SIZE='$TARGET_DISK_SIZE' scripts/vm/linux/create-image.sh
-  artifact_dir=\"\$(cd artifacts && pwd -P)\"
-  disk_path=\"\$artifact_dir/aglit-linux.qcow2\"
-fi
-target_disk_size='$TARGET_DISK_SIZE'
-target_bytes=\"\$(python3 - \"\$target_disk_size\" <<'PY'
-import re, sys
-raw = sys.argv[1].strip().upper()
-match = re.fullmatch(r'([0-9]+(?:\\.[0-9]+)?)([KMGT]?)(?:I?B)?', raw)
-if not match:
-    raise SystemExit(f'invalid disk size: {raw}')
-value = float(match.group(1))
-unit = match.group(2) or ''
-multiplier = {'': 1, 'K': 1024, 'M': 1024**2, 'G': 1024**3, 'T': 1024**4}[unit]
-print(int(value * multiplier))
-PY
-)\"
-current_bytes=\"\$(qemu-img info --output=json \"\$disk_path\" 2>/dev/null | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get(\"virtual-size\", 0)))' 2>/dev/null || printf '0')\"
-if [ \"\$current_bytes\" -gt 0 ] && [ \"\$current_bytes\" -lt \"\$target_bytes\" ]; then
-  existing_vm_pids=\"\$(pgrep -f \"\$disk_path\" || true)\"
-  if [ -n \"\$existing_vm_pids\" ]; then
-    echo \"Stopping Linux VM before resizing disk to \$target_disk_size...\" >&2
-    kill \$existing_vm_pids 2>/dev/null || true
-    sleep 5
-  fi
-  echo \"Resizing Linux VM disk to \$target_disk_size...\"
-  qemu-img resize \"\$disk_path\" \"\$target_disk_size\" >/dev/null
+  echo 'Linux VM baseline artifacts are missing; run scripts/deploy/bootstrap-remote-linux-vm.sh before deploy.' >&2
+  exit 1
 fi
 ssh_ready() {
   ssh -i $host_guest_key_path_q \
@@ -430,15 +440,21 @@ ssh_ready() {
     -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR \
-    -o ConnectTimeout=8 \
+    -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' \
     -o ConnectionAttempts=1 \
     -p '$SSH_PORT' \
     aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1
 }
 if ssh_ready; then
-  exit 0
+  expected_vm_pids=\"\$(pgrep -f 'qemu-system.*aglit-linux.qcow2' || true)\"
+  if [ -n \"\$expected_vm_pids\" ]; then
+    exit 0
+  fi
+  echo \"Linux guest SSH is reachable, but QEMU is not using expected disk \$disk_path; restarting VM...\" >&2
+  pkill -f 'qemu-system.*aglit-linux.qcow2' 2>/dev/null || true
+  sleep 5
 fi
-existing_vm_pids=\"\$(pgrep -f \"\$disk_path\" || true)\"
+existing_vm_pids=\"\$(pgrep -f 'qemu-system.*aglit-linux.qcow2' || true)\"
 if [ -n \"\$existing_vm_pids\" ]; then
   echo \"Linux VM process exists but SSH is not ready; restarting VM...\" >&2
   kill \$existing_vm_pids 2>/dev/null || true
@@ -449,7 +465,7 @@ if [ -x bin/run-vm ]; then
 else
   nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT-}\" QEMU_ENABLE_GPU=\"\${QEMU_ENABLE_GPU:-1}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
 fi
-for _ in \$(seq 1 120); do
+for _ in \$(seq 1 '$SSH_READY_ATTEMPTS'); do
   if ssh_ready; then
     exit 0
   fi
@@ -544,14 +560,5 @@ else
     scripts/vm/linux/managed-watchdog.sh >> artifacts/managed-watchdog.log 2>&1 &
 fi
 "
-
-echo "Refreshing managed device registration metadata for ${MANAGED_DEVICE_ID}"
-if [[ "${SKIP_TUNNEL_SYNC}" == "1" ]]; then
-  echo "Skipping managed device registration metadata refresh (AGLIT_MANAGED_LINUX_SKIP_TUNNEL_SYNC=1)."
-else
-  node "$ROOT_DIR/packages/public-api/scripts/update-managed-device-tunnel.mjs" \
-    --device-id "$MANAGED_DEVICE_ID" \
-    --device-name "$MANAGED_DEVICE_NAME"
-fi
 
 echo "Managed Linux deploy complete."

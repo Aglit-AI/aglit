@@ -1,5 +1,8 @@
 import { constants, createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { createModelProxyServer } from '../src/server.js';
 
@@ -48,7 +51,7 @@ const upstream = http.createServer((req, res) => {
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const { privateKey: untrustedPrivateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const workerPublicKey = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
-const body = Buffer.from(JSON.stringify({ model: 'codex', input: 'hello', stream: true }));
+const body = JSON.stringify({ model: 'codex', input: 'hello', stream: true });
 const bodySha256 = createHash('sha256').update(body).digest('hex');
 
 const signedHeaders = (signingKey: KeyObject): Record<string, string> => {
@@ -95,6 +98,66 @@ const proxy = createModelProxyServer({
   trustedWorkerPublicKey: workerPublicKey,
 });
 const proxyPort = await listen(proxy);
+const codexAuthRoot = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-'));
+let codexBackendAttempts = 0;
+const codexBackend = http.createServer((req, res) => {
+  if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
+    codexBackendAttempts += 1;
+    if (req.headers.authorization !== 'Bearer refreshed-token') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'expired token' } }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('data: {"type":"response.output_text.delta","delta":"refreshed"}\n\n');
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
+});
+const refreshEndpoint = http.createServer((req, res) => {
+  if (req.url === '/oauth/token' && req.method === 'POST') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        access_token: 'refreshed-token',
+        refresh_token: 'next-refresh-token',
+      })
+    );
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found' }));
+});
+const codexBackendPort = await listen(codexBackend);
+const refreshEndpointPort = await listen(refreshEndpoint);
+writeFileSync(
+  join(codexAuthRoot, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'expired-token',
+      refresh_token: 'refresh-token',
+    },
+  }),
+  'utf8'
+);
+const codexProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: codexAuthRoot,
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${codexBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const codexProxyPort = await listen(codexProxy);
 
 try {
   const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
@@ -116,6 +179,28 @@ try {
     throw new Error(`Expected untrusted worker key to be rejected, got ${rejected.status}.`);
   }
 
+  const codexResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/v1/responses`, {
+    method: 'POST',
+    headers: signedHeaders(privateKey),
+    body,
+  });
+  const codexText = await readText(codexResponse);
+  if (!codexResponse.ok || !codexText.includes('refreshed')) {
+    throw new Error(`Unexpected Codex refresh retry response: ${codexResponse.status} ${codexText}`);
+  }
+  if (codexBackendAttempts !== 2) {
+    throw new Error(`Expected Codex backend to be tried twice, got ${codexBackendAttempts}.`);
+  }
+  const refreshedAuth = JSON.parse(readFileSync(join(codexAuthRoot, 'auth.json'), 'utf8')) as {
+    tokens?: { access_token?: string; refresh_token?: string };
+  };
+  if (
+    refreshedAuth.tokens?.access_token !== 'refreshed-token' ||
+    refreshedAuth.tokens?.refresh_token !== 'next-refresh-token'
+  ) {
+    throw new Error('Expected Codex auth.json to be updated with refreshed tokens.');
+  }
+
   const health = await fetch(`http://127.0.0.1:${proxyPort}/health`);
   const healthJson = (await health.json()) as { trustedWorkerPublicKeyFingerprint?: string };
   const expectedFingerprint = createHash('sha256')
@@ -129,4 +214,8 @@ try {
 } finally {
   await new Promise<void>(resolve => proxy.close(() => resolve()));
   await new Promise<void>(resolve => upstream.close(() => resolve()));
+  await new Promise<void>(resolve => codexProxy.close(() => resolve()));
+  await new Promise<void>(resolve => codexBackend.close(() => resolve()));
+  await new Promise<void>(resolve => refreshEndpoint.close(() => resolve()));
+  rmSync(codexAuthRoot, { recursive: true, force: true });
 }

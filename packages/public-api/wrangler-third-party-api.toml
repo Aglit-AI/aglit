@@ -1,0 +1,20 @@
+name = "aglit-3p-api"
+main = "src/worker/third-party-api-worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+routes = [
+  { pattern = "3p-api.aglit.ai/*", zone_name = "aglit.ai" }
+]
+
+[vars]
+ENVIRONMENT = "production"
+CARTESIA_API_VERSION = "2026-03-01"
+
+[[kv_namespaces]]
+binding = "SCOPED_REMOTE_DEVICES"
+id = "99aecf1a9c394b069baf7342883406de"
+
+[observability]
+enabled = true

@@ -83,63 +83,6 @@ wait_for_ssh() {
 
 wait_for_ssh
 
-echo "Configuring Linux guest keep-awake policy..."
-ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" bash <<'EOF'
-set -euo pipefail
-
-# The Cloudflare named tunnel connector runs inside the guest. If the guest
-# suspends, Cloudflare keeps the hostname but reports no live connector.
-sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
-sudo mkdir -p /etc/systemd/sleep.conf.d /etc/systemd/logind.conf.d
-sudo tee /etc/systemd/sleep.conf.d/10-aglit-managed-no-suspend.conf >/dev/null <<'CONF'
-[Sleep]
-AllowSuspend=no
-AllowHibernation=no
-AllowSuspendThenHibernate=no
-AllowHybridSleep=no
-CONF
-sudo tee /etc/systemd/logind.conf.d/10-aglit-managed-no-suspend.conf >/dev/null <<'CONF'
-[Login]
-IdleAction=ignore
-HandleLidSwitch=ignore
-HandleLidSwitchExternalPower=ignore
-HandleLidSwitchDocked=ignore
-HandlePowerKey=ignore
-CONF
-
-systemctl --user mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
-gsettings set org.gnome.desktop.session idle-delay 0 >/dev/null 2>&1 || true
-gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 'nothing' >/dev/null 2>&1 || true
-gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type 'nothing' >/dev/null 2>&1 || true
-gsettings set org.gnome.settings-daemon.plugins.power power-button-action 'nothing' >/dev/null 2>&1 || true
-DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true
-
-# The managed Linux desktop runs its own Xvfb/Xfce session for remote control.
-# Disable heavyweight distro desktop/background services that otherwise compete
-# with the managed runtime inside the small demo VM.
-sudo systemctl disable --now \
-  gdm.service gdm3.service \
-  cups.service cups-browsed.service \
-  snap.cups.cupsd.service snap.cups.cups-browsed.service \
-  bluetooth.service \
-  snapd.service snapd.socket snapd.seeded.service >/dev/null 2>&1 || true
-
-root_source="$(findmnt -no SOURCE / 2>/dev/null || true)"
-root_parent_name="$(lsblk -no PKNAME "$root_source" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
-root_part="$(lsblk -no PARTN "$root_source" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
-root_parent="${root_parent_name:+/dev/${root_parent_name}}"
-if [[ -n "$root_parent" && -n "$root_part" ]]; then
-  if ! command -v growpart >/dev/null 2>&1; then
-    sudo DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y cloud-guest-utils >/dev/null 2>&1 || true
-  fi
-  if command -v growpart >/dev/null 2>&1; then
-    sudo growpart "$root_parent" "$root_part" >/dev/null 2>&1 || true
-    sudo resize2fs "$root_source" >/dev/null 2>&1 || sudo xfs_growfs / >/dev/null 2>&1 || true
-  fi
-fi
-EOF
-
 host_epoch="$(date -u '+%s')"
 ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
   "$(remote_assign HOST_EPOCH "${host_epoch}")" \
@@ -392,11 +335,17 @@ if [[ -n "${APPDIR_VALUE}" ]]; then
   RUNTIME_NODE_PATH="${APPDIR_VALUE}/resources/app.asar.unpacked/dist-electron/runtime/node"
 fi
 
-if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ]]; then
+if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ||
+      ! -x "$(command -v Xvfb || true)" ||
+      ( ! -e /usr/lib/aarch64-linux-gnu/libz.so && ! -e /usr/lib/x86_64-linux-gnu/libz.so ) ]]; then
+  sudo rm -rf /var/lib/apt/lists/*
+  sudo mkdir -p /var/lib/apt/lists/partial
+  sudo apt-get clean
   sudo apt-get update
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
     libfuse2 \
     zlib1g \
+    zlib1g-dev \
     libgtk-3-0 \
     libnss3 \
     libxss1 \
@@ -484,6 +433,96 @@ repair_linux_better_sqlite3_native() {
 }
 
 repair_linux_better_sqlite3_native
+
+linux_native_description_matches_arch() {
+  local description="${1:-}"
+  local machine_arch
+  machine_arch="$(uname -m)"
+  if [[ "${description}" != ELF* ]]; then
+    return 1
+  fi
+  case "${machine_arch}" in
+    aarch64|arm64)
+      [[ "${description}" == *"aarch64"* || "${description}" == *"ARM aarch64"* ]]
+      ;;
+    x86_64|amd64)
+      [[ "${description}" == *"x86-64"* || "${description}" == *"x86_64"* ]]
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
+copy_linux_node_pty_cache_file() {
+  local cache_root="${1:-}"
+  local file_name="${2:-}"
+  local target_path="${3:-}"
+  local cache_path=""
+  if [[ -z "${cache_root}" || -z "${file_name}" || -z "${target_path}" ]]; then
+    return 1
+  fi
+
+  cache_path="$(
+    find "${cache_root}" \
+      -path "*/${file_name}" \
+      -type f \
+      -print 2>/dev/null | sort -r | head -1
+  )"
+  if [[ -z "${cache_path}" || ! -f "${cache_path}" ]]; then
+    return 1
+  fi
+
+  mkdir -p "$(dirname "${target_path}")"
+  cp "${cache_path}" "${target_path}"
+  chmod 755 "${target_path}"
+}
+
+assert_linux_node_pty_native() {
+  if [[ -z "${APPDIR_VALUE}" ]]; then
+    return 0
+  fi
+
+  local release_dir="${APPDIR_VALUE}/resources/app.asar.unpacked/node_modules/node-pty/build/Release"
+  local pty_path="${release_dir}/pty.node"
+  local spawn_helper_path="${release_dir}/spawn-helper"
+  local cache_root="${AGLIT_LINUX_NODE_PTY_NATIVE_CACHE_DIR:-${HOME}/.cache/aglit/native/node-pty}"
+  local pty_description=""
+  local spawn_description=""
+
+  if [[ -f "${pty_path}" ]]; then
+    pty_description="$(file -b "${pty_path}" 2>/dev/null || true)"
+  fi
+  if ! linux_native_description_matches_arch "${pty_description}"; then
+    if copy_linux_node_pty_cache_file "${cache_root}" "pty.node" "${pty_path}"; then
+      echo "Repaired Linux node-pty pty.node from managed native cache."
+      pty_description="$(file -b "${pty_path}" 2>/dev/null || true)"
+    fi
+  fi
+
+  if [[ -f "${spawn_helper_path}" ]]; then
+    spawn_description="$(file -b "${spawn_helper_path}" 2>/dev/null || true)"
+  fi
+  if ! linux_native_description_matches_arch "${spawn_description}"; then
+    if copy_linux_node_pty_cache_file "${cache_root}" "spawn-helper" "${spawn_helper_path}"; then
+      echo "Repaired Linux node-pty spawn-helper from managed native cache."
+      spawn_description="$(file -b "${spawn_helper_path}" 2>/dev/null || true)"
+    fi
+  fi
+
+  if ! linux_native_description_matches_arch "${pty_description}" || ! linux_native_description_matches_arch "${spawn_description}"; then
+    cat >&2 <<EOF_NATIVE
+Linux node-pty native module is missing or not a Linux binary for this VM.
+  pty.node: ${pty_description:-missing}
+  spawn-helper: ${spawn_description:-missing}
+
+Terminal sessions require a Linux-built node-pty baseline. Deploy a full Linux-built AppImage/AppDir first, or seed ${cache_root} with Linux node-pty build/Release artifacts before applying fast deltas.
+EOF_NATIVE
+    exit 1
+  fi
+}
+
+assert_linux_node_pty_native
 
 if [[ -n "${MANAGED_DEVICE_ID}" ]]; then
   python3 - "${SETTINGS_PATH}" "${USERS_PATH}" "${MANAGED_DEVICE_ID}" "${MANAGED_DEVICE_NAME}" <<'PY'
@@ -787,6 +826,7 @@ launch_service_only() {
   AGLIT_MANAGED_DEVICE=1 \
   AGLIT_MANAGED_START_HIDDEN=1 \
   AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1 \
+  AGLIT_SKIP_STARTUP_RUNTIME_ENSURE="${AGLIT_SKIP_STARTUP_RUNTIME_ENSURE:-1}" \
   AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER:-1}" \
   AGLIT_BACKGROUND_DEPENDENCY_INSTALL="${AGLIT_BACKGROUND_DEPENDENCY_INSTALL:-0}" \
   AGLIT_KOKORO_BACKGROUND_WARMUP="${AGLIT_KOKORO_BACKGROUND_WARMUP:-0}" \
@@ -809,6 +849,7 @@ launch_electron_app() {
   AGLIT_MANAGED_DEVICE=1 \
   AGLIT_MANAGED_START_HIDDEN=1 \
   AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1 \
+  AGLIT_SKIP_STARTUP_RUNTIME_ENSURE="${AGLIT_SKIP_STARTUP_RUNTIME_ENSURE:-1}" \
   AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER:-1}" \
   AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN="${AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN:-1}" \
   AGLIT_MANAGED_CREATE_LOCAL_WINDOW="${AGLIT_MANAGED_CREATE_LOCAL_WINDOW:-1}" \

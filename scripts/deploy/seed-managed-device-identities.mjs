@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {
   derivePublicKeyFingerprint,
   derivePublicKeyPem,
   generatePrivateKeyPem,
+  resolveIdentityRoot,
   resolvePrivateKeyPath,
   restorePrivateKeyFromSecret,
   uploadPrivateKeyToSecret,
@@ -22,9 +22,7 @@ const registryPath = path.join(
   'worker',
   'managed-device-registry.json'
 );
-const identityRoot = process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
-  ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
-  : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
+const identityRoot = resolveIdentityRoot();
 
 const args = process.argv.slice(2);
 const hasFlag = name => args.includes(name);

@@ -15,3 +15,4 @@ export {
 // Workers
 export { default as SubdomainManagementWorker } from './worker/subdomain-management-worker';
 export { default as UserManagementWorker } from './worker/user-management-worker';
+export { default as ThirdPartyAPIWorker } from './worker/third-party-api-worker';

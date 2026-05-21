@@ -6,6 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARTIFACT_DIR="${ARTIFACT_DIR:-${SCRIPT_DIR}/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 DISK_PATH="${DISK_PATH:-${ARTIFACT_DIR}/aglit-linux.qcow2}"
 SEED_ISO="${SEED_ISO:-${ARTIFACT_DIR}/seed.iso}"
 RAW_SSH_PORT="${SSH_PORT-auto}"
@@ -33,13 +34,26 @@ ensure_binary() {
   if command -v brew >/dev/null 2>&1; then
     echo "Installing ${package} via Homebrew so we can use '${binary}'..."
     brew install "${package}"
+  elif command -v apt-get >/dev/null 2>&1; then
+    local apt_package="${3:-${package}}"
+    echo "Installing ${apt_package} via apt so we can use '${binary}'..."
+    sudo -n apt-get update
+    sudo -n apt-get install -y "${apt_package}"
+  elif command -v dnf >/dev/null 2>&1; then
+    local dnf_package="${4:-${package}}"
+    echo "Installing ${dnf_package} via dnf so we can use '${binary}'..."
+    sudo -n dnf install -y "${dnf_package}"
   else
-    echo "Missing required tool '${binary}' and Homebrew is not available to install ${package} automatically." >&2
+    echo "Missing required tool '${binary}' and no supported package manager is available to install ${package} automatically." >&2
     exit 1
   fi
+  command -v "${binary}" >/dev/null 2>&1 || {
+    echo "Installed ${package}, but '${binary}' is still not available in PATH." >&2
+    exit 1
+  }
 }
 
-ensure_binary "${QEMU_BIN}" qemu
+ensure_binary "${QEMU_BIN}" qemu qemu-system-x86 qemu-system
 
 find_aarch64_efi() {
   local candidates=(

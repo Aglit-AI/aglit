@@ -6,6 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARTIFACT_DIR="${ARTIFACT_DIR:-${SCRIPT_DIR}/artifacts}"
 mkdir -p "${ARTIFACT_DIR}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 
 UBUNTU_SERIES="${UBUNTU_SERIES:-jammy}"
 DEFAULT_UBUNTU_ARCH="amd64"
@@ -38,14 +39,27 @@ ensure_binary() {
   if command -v brew >/dev/null 2>&1; then
     echo "Installing ${package} via Homebrew so we can use '${binary}'..."
     brew install "${package}"
+  elif command -v apt-get >/dev/null 2>&1; then
+    local apt_package="${3:-${package}}"
+    echo "Installing ${apt_package} via apt so we can use '${binary}'..."
+    sudo -n apt-get update
+    sudo -n apt-get install -y "${apt_package}"
+  elif command -v dnf >/dev/null 2>&1; then
+    local dnf_package="${4:-${package}}"
+    echo "Installing ${dnf_package} via dnf so we can use '${binary}'..."
+    sudo -n dnf install -y "${dnf_package}"
   else
-    echo "Missing required tool '${binary}' and Homebrew is not available to install ${package} automatically." >&2
+    echo "Missing required tool '${binary}' and no supported package manager is available to install ${package} automatically." >&2
     exit 1
   fi
+  command -v "${binary}" >/dev/null 2>&1 || {
+    echo "Installed ${package}, but '${binary}' is still not available in PATH." >&2
+    exit 1
+  }
 }
 
 command -v curl >/dev/null 2>&1 || ensure_binary curl curl
-ensure_binary qemu-img qemu
+ensure_binary qemu-img qemu qemu-utils qemu-img
 
 if [[ ! -f "${SSH_KEY_FILE}" ]]; then
   echo "Could not find an SSH public key at ${SSH_KEY_FILE}. Set SSH_PUBLIC_KEY_FILE to override." >&2
@@ -77,6 +91,7 @@ else
 fi
 
 echo "Generating cloud-init seed ISO..."
+rm -f "${SEED_ISO}"
 if command -v cloud-localds >/dev/null 2>&1; then
   cloud-localds "${SEED_ISO}" "${USER_DATA_RENDERED}" "${META_DATA}"
 else

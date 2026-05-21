@@ -2,9 +2,11 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { restorePrivateKeyFromSecret } from './managed-device-identity-secrets.mjs';
+import {
+  resolveIdentityRoot,
+  restorePrivateKeyFromSecret,
+} from './managed-device-identity-secrets.mjs';
 
 type Platform = 'mac' | 'win' | 'linux';
 
@@ -99,11 +101,6 @@ const readRegistry = (registryPath: string): ManagedRegistryDevice[] => {
     .map(entry => normalizeDevice(entry))
     .filter((entry): entry is ManagedRegistryDevice => Boolean(entry));
 };
-
-const resolveIdentityRoot = (): string =>
-  process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
-    ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
-    : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
 
 const allowSecretRestore = (): boolean =>
   process.env.AGLIT_MANAGED_DEVICE_IDENTITY_SECRET_RESTORE !== '0';
