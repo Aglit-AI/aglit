@@ -247,7 +247,7 @@ resolve_remote_home_path() {
   esac
 }
 
-extract_remote_access_enabled() {
+extract_remote_access_ready() {
   node -e '
 const fs = require("fs");
 const raw = fs.readFileSync(0, "utf8").trim();
@@ -264,7 +264,15 @@ try {
   if (start === -1 || end === -1 || end < start) process.exit(0);
   const parsed = JSON.parse(raw.slice(start, end + 1));
   const status = parse(parsed.remoteUserAccessStatus ?? parsed);
-  if (status?.status?.enabled === true || status?.enabled === true) process.stdout.write("1");
+  const enabled = status?.status?.enabled === true || status?.enabled === true;
+  const tunnelUrl =
+    status?.status?.tunnelUrl ??
+    status?.tunnelUrl ??
+    status?.status?.tunnelInfo?.url ??
+    status?.tunnelInfo?.url ??
+    status?.status?.publicUrl ??
+    status?.publicUrl;
+  if (enabled && typeof tunnelUrl === "string" && tunnelUrl.trim()) process.stdout.write("1");
 } catch {}
 ' 2>/dev/null
 }
@@ -298,12 +306,12 @@ ssh -i \"\$guest_key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o User
 wait_for_remote_access_enabled() {
   local attempt=1
   local status_raw=""
-  local is_enabled=""
+  local is_ready=""
 
   while (( attempt <= TUNNEL_SYNC_ATTEMPTS )); do
     status_raw="$(capture_guest_remote_user_access_status)"
-    is_enabled="$(printf '%s' "$status_raw" | extract_remote_access_enabled)"
-    if [[ "$is_enabled" == "1" ]]; then
+    is_ready="$(printf '%s' "$status_raw" | extract_remote_access_ready)"
+    if [[ "$is_ready" == "1" ]]; then
       return 0
     fi
     sleep "$TUNNEL_SYNC_SLEEP_SECONDS"
@@ -479,9 +487,9 @@ env \
   scripts/vm/linux/install-managed-app.sh
 "
 
-echo "Waiting for managed Linux Anywhere Access to become enabled..."
+echo "Waiting for managed Linux Anywhere Access to become ready with an active tunnel URL..."
 if ! wait_for_remote_access_enabled; then
-  echo "Managed Linux guest did not report enabled Anywhere Access for ${MANAGED_DEVICE_ID}" >&2
+  echo "Managed Linux guest did not report ready Anywhere Access with an active tunnel URL for ${MANAGED_DEVICE_ID}" >&2
   exit 1
 fi
 

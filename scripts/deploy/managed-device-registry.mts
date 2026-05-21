@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { restorePrivateKeyFromSecret } from './managed-device-identity-secrets.mjs';
 
 type Platform = 'mac' | 'win' | 'linux';
 
@@ -104,6 +105,9 @@ const resolveIdentityRoot = (): string =>
     ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
     : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
 
+const allowSecretRestore = (): boolean =>
+  process.env.AGLIT_MANAGED_DEVICE_IDENTITY_SECRET_RESTORE !== '0';
+
 const derivePublicKeyFingerprint = (publicKeyPem: string): string => {
   const der = crypto.createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
   return crypto.createHash('sha256').update(der).digest('hex');
@@ -117,6 +121,26 @@ const loadPrivateKeyBase64 = (device: ManagedRegistryDevice): string => {
     return '';
   }
   const privateKeyPath = path.join(resolveIdentityRoot(), deviceId, 'app-rsa-key.pem');
+  if (!fs.existsSync(privateKeyPath)) {
+    if (allowSecretRestore()) {
+      try {
+        restorePrivateKeyFromSecret({
+          deviceId,
+          expectedPublicKey: publicKey,
+          expectedPublicKeyFingerprint: publicKeyFingerprint,
+          identityRoot: resolveIdentityRoot(),
+        });
+      } catch (error) {
+        if (publicKey || publicKeyFingerprint) {
+          throw new Error(
+            `Managed device "${deviceId}" has registry deviceIdentity metadata but no local private key at ${privateKeyPath}, and Secret Manager restore failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          );
+        }
+      }
+    }
+  }
   if (!fs.existsSync(privateKeyPath)) {
     if (publicKey || publicKeyFingerprint) {
       throw new Error(

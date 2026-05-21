@@ -168,7 +168,7 @@ capture_ssh() {
   return "$status"
 }
 
-extract_remote_access_enabled() {
+extract_remote_access_ready() {
   node -e '
 const fs = require("fs");
 const raw = fs.readFileSync(0, "utf8").trim();
@@ -185,7 +185,15 @@ try {
   if (start === -1 || end === -1 || end < start) process.exit(0);
   const parsed = JSON.parse(raw.slice(start, end + 1));
   const status = parse(parsed.remoteUserAccessStatus ?? parsed);
-  if (status?.status?.enabled === true || status?.enabled === true) process.stdout.write("1");
+  const enabled = status?.status?.enabled === true || status?.enabled === true;
+  const tunnelUrl =
+    status?.status?.tunnelUrl ??
+    status?.tunnelUrl ??
+    status?.status?.tunnelInfo?.url ??
+    status?.tunnelInfo?.url ??
+    status?.status?.publicUrl ??
+    status?.publicUrl;
+  if (enabled && typeof tunnelUrl === "string" && tunnelUrl.trim()) process.stdout.write("1");
 } catch {}
 ' 2>/dev/null
 }
@@ -222,7 +230,7 @@ sync_managed_guest_tunnel() {
   local attempt=1
   local max_attempts="${AGLIT_MANAGED_WINDOWS_TUNNEL_SYNC_ATTEMPTS:-12}"
   local status_raw=""
-  local is_enabled=""
+  local is_ready=""
 
   sync_managed_guest_time "$vm_name" "$guest_user" "$guest_password"
 
@@ -232,16 +240,16 @@ sync_managed_guest_tunnel() {
 
   while (( attempt <= max_attempts )); do
     status_raw="$(capture_guest_remote_user_access_status "$vm_name" "$guest_user" "$guest_password" 2>/dev/null || true)"
-    is_enabled="$(printf '%s' "$status_raw" | extract_remote_access_enabled)"
-    if [[ "$is_enabled" == "1" ]]; then
+    is_ready="$(printf '%s' "$status_raw" | extract_remote_access_ready)"
+    if [[ "$is_ready" == "1" ]]; then
       break
     fi
     sleep 3
     attempt=$((attempt + 1))
   done
 
-  if [[ "$is_enabled" != "1" ]]; then
-    echo "Managed Windows guest did not report enabled Anywhere Access for ${device_id}" >&2
+  if [[ "$is_ready" != "1" ]]; then
+    echo "Managed Windows guest did not report ready Anywhere Access with an active tunnel URL for ${device_id}" >&2
     return 1
   fi
 

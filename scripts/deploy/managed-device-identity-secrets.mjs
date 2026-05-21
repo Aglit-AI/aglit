@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const DEFAULT_GCP_PROJECT_ID = 'peak-tide-473203-f4';
+const DEFAULT_SECRET_PREFIX = 'aglit-managed-device-identity';
+
+export const resolveIdentityRoot = () =>
+  process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
+    ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
+    : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
+
+export const resolvePrivateKeyPath = (deviceId, identityRoot = resolveIdentityRoot()) =>
+  path.join(identityRoot, deviceId, 'app-rsa-key.pem');
+
+export const derivePublicKeyPem = privateKeyPem =>
+  crypto.createPublicKey(privateKeyPem).export({ type: 'spki', format: 'pem' }).toString();
+
+export const derivePublicKeyFingerprint = publicKeyPem => {
+  const der = crypto.createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
+  return crypto.createHash('sha256').update(der).digest('hex');
+};
+
+export const resolveSecretProjectId = () =>
+  process.env.AGLIT_MANAGED_DEVICE_SECRET_PROJECT?.trim() ||
+  process.env.GCP_PROJECT_ID?.trim() ||
+  DEFAULT_GCP_PROJECT_ID;
+
+export const resolveSecretPrefix = () =>
+  process.env.AGLIT_MANAGED_DEVICE_SECRET_PREFIX?.trim() || DEFAULT_SECRET_PREFIX;
+
+export const resolveSecretName = deviceId => `${resolveSecretPrefix()}-${deviceId}`;
+
+const gcloudBin = () => process.env.GCLOUD_BIN?.trim() || 'gcloud';
+
+const gcloud = args =>
+  execFileSync(gcloudBin(), args, {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+const ensureDir = target => {
+  fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+};
+
+export const writePrivateKey = (deviceId, privateKeyPem, identityRoot = resolveIdentityRoot()) => {
+  const privateKeyPath = resolvePrivateKeyPath(deviceId, identityRoot);
+  ensureDir(path.dirname(privateKeyPath));
+  fs.writeFileSync(privateKeyPath, privateKeyPem, { mode: 0o600 });
+  fs.chmodSync(privateKeyPath, 0o600);
+  return privateKeyPath;
+};
+
+export const buildSecretPayload = ({ deviceId, privateKeyPem }) => {
+  const publicKeyPem = derivePublicKeyPem(privateKeyPem);
+  return {
+    version: 1,
+    deviceId,
+    keyAlgorithm: 'RSA',
+    keySize: 4096,
+    privateKeyPem,
+    publicKeyPem,
+    publicKeyFingerprint: derivePublicKeyFingerprint(publicKeyPem),
+    updatedAt: new Date().toISOString(),
+  };
+};
+
+export const validateSecretPayload = ({
+  payload,
+  deviceId,
+  expectedPublicKey = '',
+  expectedPublicKeyFingerprint = '',
+}) => {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error(`Secret payload for managed device "${deviceId}" is not an object.`);
+  }
+  if (payload.deviceId !== deviceId) {
+    throw new Error(`Secret payload deviceId mismatch for managed device "${deviceId}".`);
+  }
+  if (typeof payload.privateKeyPem !== 'string' || payload.privateKeyPem.trim().length === 0) {
+    throw new Error(`Secret payload for managed device "${deviceId}" has no privateKeyPem.`);
+  }
+
+  const publicKeyPem = derivePublicKeyPem(payload.privateKeyPem);
+  const publicKeyFingerprint = derivePublicKeyFingerprint(publicKeyPem);
+  const registryPublicKeyFingerprint = expectedPublicKey
+    ? derivePublicKeyFingerprint(expectedPublicKey)
+    : '';
+  const expectedFingerprint = expectedPublicKeyFingerprint || registryPublicKeyFingerprint;
+
+  if (
+    expectedPublicKeyFingerprint &&
+    registryPublicKeyFingerprint &&
+    expectedPublicKeyFingerprint !== registryPublicKeyFingerprint
+  ) {
+    throw new Error(`Registry public key metadata mismatch for managed device "${deviceId}".`);
+  }
+  if (expectedFingerprint && expectedFingerprint !== publicKeyFingerprint) {
+    throw new Error(`Secret fingerprint mismatch for managed device "${deviceId}".`);
+  }
+
+  return {
+    privateKeyPem: payload.privateKeyPem,
+    publicKeyPem,
+    publicKeyFingerprint,
+  };
+};
+
+export const accessLatestIdentitySecret = deviceId => {
+  const projectId = resolveSecretProjectId();
+  const secretName = resolveSecretName(deviceId);
+  const raw = gcloud([
+    'secrets',
+    'versions',
+    'access',
+    'latest',
+    `--secret=${secretName}`,
+    `--project=${projectId}`,
+  ]);
+  return JSON.parse(raw);
+};
+
+export const restorePrivateKeyFromSecret = ({
+  deviceId,
+  expectedPublicKey = '',
+  expectedPublicKeyFingerprint = '',
+  identityRoot = resolveIdentityRoot(),
+}) => {
+  const payload = accessLatestIdentitySecret(deviceId);
+  const identity = validateSecretPayload({
+    payload,
+    deviceId,
+    expectedPublicKey,
+    expectedPublicKeyFingerprint,
+  });
+  const privateKeyPath = writePrivateKey(deviceId, identity.privateKeyPem, identityRoot);
+  return {
+    ...identity,
+    privateKeyPath,
+    secretName: resolveSecretName(deviceId),
+    projectId: resolveSecretProjectId(),
+  };
+};
+
+const ensureSecretExists = secretName => {
+  const projectId = resolveSecretProjectId();
+  try {
+    gcloud(['secrets', 'describe', secretName, `--project=${projectId}`]);
+  } catch {
+    gcloud([
+      'secrets',
+      'create',
+      secretName,
+      `--project=${projectId}`,
+      '--replication-policy=automatic',
+    ]);
+  }
+};
+
+export const uploadPrivateKeyToSecret = ({ deviceId, privateKeyPem }) => {
+  const secretName = resolveSecretName(deviceId);
+  const projectId = resolveSecretProjectId();
+  ensureSecretExists(secretName);
+
+  const payload = buildSecretPayload({ deviceId, privateKeyPem });
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-device-secret-'));
+  const tempFile = path.join(tempDir, `${deviceId}.json`);
+  try {
+    fs.writeFileSync(tempFile, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    gcloud([
+      'secrets',
+      'versions',
+      'add',
+      secretName,
+      `--project=${projectId}`,
+      `--data-file=${tempFile}`,
+    ]);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  return {
+    secretName,
+    projectId,
+    publicKeyFingerprint: payload.publicKeyFingerprint,
+  };
+};
+
+export const generatePrivateKeyPem = () =>
+  crypto.generateKeyPairSync('rsa', {
+    modulusLength: 4096,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicExponent: 65537,
+  }).privateKey;

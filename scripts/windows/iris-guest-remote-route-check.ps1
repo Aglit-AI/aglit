@@ -41,8 +41,8 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
   $results = [ordered]@{}
   foreach ($port in $ports) {
     $results["port_$port"] = [ordered]@{
-      Consolidated = Invoke-Raw ("http://127.0.0.1:{0}/remote-access/api/chats/auth?workspaceId={1}&deviceId={2}" -f $port, $workspaceId, $deviceId)
-      Legacy = Invoke-Raw ("http://127.0.0.1:{0}/remote-access/workspaces/api/chats/auth?workspaceId={1}&deviceId={2}" -f $port, $workspaceId, $deviceId)
+      Consolidated = Invoke-Raw ("http://127.0.0.1:{0}/remote-access/api/auth?workspaceId={1}&deviceId={2}" -f $port, $workspaceId, $deviceId)
+      Legacy = Invoke-Raw ("http://127.0.0.1:{0}/remote-access/workspaces/api/auth?workspaceId={1}&deviceId={2}" -f $port, $workspaceId, $deviceId)
       Health = Invoke-Raw ("http://127.0.0.1:{0}/health" -f $port)
     }
   }

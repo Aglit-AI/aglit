@@ -150,6 +150,38 @@ if [[ ! -f "$MANAGED_DEVICE_REGISTRY_PATH" ]]; then
   exit 1
 fi
 
+remove_physical_host_app_copies() {
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    return 0
+  fi
+
+  local home_app="$HOME/Applications/Aglit AI.app"
+  if [[ "$SOURCE_APP" == "/Applications/Aglit AI.app" || "$SOURCE_APP" == "$home_app" ]]; then
+    echo "Refusing managed rollout with a physical host install as --source-app: $SOURCE_APP" >&2
+    echo "Package into release/mac-arm64 and deploy that artifact to the managed guests instead." >&2
+    exit 1
+  fi
+
+  echo "Ensuring physical host does not have a runnable Aglit AI install..."
+  pkill -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+  pkill -f "$home_app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+  pkill -f "$SOURCE_APP/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+  pkill -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
+  pkill -f "$home_app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
+
+  launchctl bootout "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true
+  rm -f "$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
+  rm -rf "/Applications/Aglit AI.app" "$home_app"
+
+  if pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 ||
+    pgrep -f "$home_app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+    echo "Physical host Aglit AI process is still running after cleanup; aborting managed rollout." >&2
+    exit 1
+  fi
+}
+
+remove_physical_host_app_copies
+
 resolve_args=(resolve-mac --registry "$MANAGED_DEVICE_REGISTRY_PATH")
 if [[ -n "$HOST_ID" ]]; then
   resolve_args+=(--host-id "$HOST_ID")
@@ -261,6 +293,24 @@ cleanup_remote_host_stage() {
   run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null 2>&1 || true
 }
 
+prune_remote_host_deploy_cache() {
+  run_host_shell "
+set -e
+mkdir -p '$DEPLOY_ROOT' '$host_payload_cache_root'
+find '$DEPLOY_ROOT' -maxdepth 1 -mindepth 1 -type d \
+  \( -name 'deploy-*' -o -name 'zip-deploy-*' -o -name 'tar-deploy-*' \) \
+  -mtime +2 -exec rm -rf {} +
+find '$DEPLOY_ROOT' -maxdepth 1 -mindepth 1 -type d \
+  \( -name '*.tmp' -o -name '*.stage' -o -name '.bundle.incoming-*' -o -name '.dist-electron.incoming-*' \) \
+  -mtime +0 -exec rm -rf {} +
+find '$host_payload_cache_root' -maxdepth 1 -mindepth 1 \
+  \( -name '*.incoming-*' -o -name '*.download' -o -name '*.bak-*' -o -name 'Aglit\\ AI.app' \) \
+  -mtime +0 -exec rm -rf {} +
+find '$host_payload_cache_root' -maxdepth 1 -mindepth 1 -name '*\\*' -mtime +0 -exec rm -rf {} +
+find '$host_payload_cache_root' -maxdepth 1 -type f -name '*.tar' -mtime +0 -delete
+" >/dev/null 2>&1 || true
+}
+
 shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
@@ -302,7 +352,15 @@ const raw = fs.readFileSync(0, "utf8").trim();
 if (!raw) process.exit(0);
 try {
   const parsed = JSON.parse(raw);
-  if (parsed?.status?.enabled === true || parsed?.enabled === true) process.stdout.write("1");
+  const enabled = parsed?.status?.enabled === true || parsed?.enabled === true;
+  const tunnelUrl =
+    parsed?.status?.tunnelUrl ??
+    parsed?.tunnelUrl ??
+    parsed?.status?.tunnelInfo?.url ??
+    parsed?.tunnelInfo?.url ??
+    parsed?.status?.publicUrl ??
+    parsed?.publicUrl;
+  if (enabled && typeof tunnelUrl === "string" && tunnelUrl.trim()) process.stdout.write("1");
 } catch {}
 ' 2>/dev/null
     )"
@@ -324,7 +382,7 @@ try {
     fi
     sleep 5
   done
-  echo "Managed device registration refresh failed for ${device_id}; guest Anywhere Access did not become enabled." >&2
+  echo "Managed device registration refresh failed for ${device_id}; guest Anywhere Access did not become ready with an active tunnel URL." >&2
   return 1
 }
 
@@ -340,6 +398,7 @@ if ! mkdir '$remote_lock_dir' 2>/dev/null; then
 fi
 rm -rf '$DEPLOY_ROOT/$deploy_id'
 " >/dev/null
+prune_remote_host_deploy_cache
 
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   echo "Using source bundle directly on local managed host staging path."
@@ -530,8 +589,8 @@ def check_health():
 
 def check_auth():
     auth_paths = [
-        "/remote-access/workspaces/api/chats/auth",
-        "/remote-access/api/chats/auth",
+        "/remote-access/workspaces/api/auth",
+        "/remote-access/api/auth",
     ]
     last_status = None
     last_body = ""
@@ -1801,8 +1860,8 @@ def check_health():
 
 def check_auth():
     auth_paths = [
-        "/remote-access/workspaces/api/chats/auth",
-        "/remote-access/api/chats/auth",
+        "/remote-access/workspaces/api/auth",
+        "/remote-access/api/auth",
     ]
     last_status = None
     last_body = ""

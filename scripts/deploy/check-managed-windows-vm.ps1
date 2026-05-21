@@ -84,7 +84,7 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   }
 
   $auth = try {
-    Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49118/remote-access/api/chats/auth?workspaceId=probe&deviceId=probe-device&mode=chat' -TimeoutSec 5 |
+    Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49118/remote-access/api/auth?workspaceId=probe&deviceId=probe-device&mode=chat' -TimeoutSec 5 |
       Select-Object -ExpandProperty Content
   } catch {
     if ($_.Exception.Response) {

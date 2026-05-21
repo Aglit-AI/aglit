@@ -340,7 +340,7 @@ const extractScopedPathIds = url => {
   };
 };
 const buildWorkspaceAuthApiUrl = () => {
-  const url = new URL('/remote-access/api/chats/auth', parsedTargetUrl.origin);
+  const url = new URL('/remote-access/api/auth', parsedTargetUrl.origin);
   const scopedPathIds = extractScopedPathIds(parsedTargetUrl);
   const workspaceId =
     parsedTargetUrl.searchParams.get('workspaceId')?.trim() || scopedPathIds.workspaceId;
@@ -531,7 +531,7 @@ const requestCodeThroughUi = async email => {
   }
   await Promise.all([
     page.waitForResponse(
-      response => response.url().includes('/remote-access/api/chats/auth') && response.request().method() === 'POST',
+      response => response.url().includes('/remote-access/api/auth') && response.request().method() === 'POST',
       { timeout: 30000 }
     ).catch(() => null),
     sendCodeButton.click(),
@@ -569,7 +569,7 @@ const verifyCodeThroughUi = async code => {
 
   await Promise.all([
     page.waitForResponse(
-      response => response.url().includes('/remote-access/api/chats/auth') && response.request().method() === 'POST',
+      response => response.url().includes('/remote-access/api/auth') && response.request().method() === 'POST',
       { timeout: 30000 }
     ).catch(() => null),
     verifyButton.click(),

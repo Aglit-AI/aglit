@@ -1,9 +1,17 @@
 #!/usr/bin/env node
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  derivePublicKeyFingerprint,
+  derivePublicKeyPem,
+  generatePrivateKeyPem,
+  resolvePrivateKeyPath,
+  restorePrivateKeyFromSecret,
+  uploadPrivateKeyToSecret,
+  writePrivateKey,
+} from './managed-device-identity-secrets.mjs';
 
 const repoRoot = path.resolve(new URL('../..', import.meta.url).pathname);
 const registryPath = path.join(
@@ -17,6 +25,32 @@ const registryPath = path.join(
 const identityRoot = process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
   ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
   : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
+
+const args = process.argv.slice(2);
+const hasFlag = name => args.includes(name);
+const readOption = name => {
+  const index = args.indexOf(name);
+  if (index < 0) {
+    return '';
+  }
+  return args[index + 1] ?? '';
+};
+const rotate = hasFlag('--rotate');
+const uploadSecrets = hasFlag('--upload-secrets') || rotate;
+const restoreSecrets = hasFlag('--restore-secrets');
+const selectedDeviceIds = new Set(
+  args
+    .flatMap((arg, index) => (arg === '--device-id' ? [args[index + 1] ?? ''] : []))
+    .flatMap(value => value.split(','))
+    .map(value => value.trim())
+    .filter(Boolean)
+);
+const selectedTags = new Set(
+  (readOption('--tags') || '')
+    .split(',')
+    .map(value => value.trim())
+    .filter(Boolean)
+);
 
 const registryRaw = fs.readFileSync(registryPath, 'utf8');
 const registry = JSON.parse(registryRaw);
@@ -33,46 +67,44 @@ const flattenRegistryDevices = entries =>
     return [entry];
   });
 
-const derivePublicKeyFingerprint = publicKeyPem => {
-  const der = crypto.createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
-  return crypto.createHash('sha256').update(der).digest('hex');
-};
-
 const ensureDir = target => {
   fs.mkdirSync(target, { recursive: true, mode: 0o700 });
 };
 
-const resolvePrivateKeyPath = deviceId =>
-  path.join(identityRoot, deviceId, 'app-rsa-key.pem');
-
 const loadOrCreateIdentity = deviceId => {
-  const privateKeyPath = resolvePrivateKeyPath(deviceId);
+  const privateKeyPath = resolvePrivateKeyPath(deviceId, identityRoot);
   ensureDir(path.dirname(privateKeyPath));
 
   let privateKeyPem = '';
-  if (fs.existsSync(privateKeyPath)) {
+  let source = 'local';
+  if (!rotate && fs.existsSync(privateKeyPath)) {
     privateKeyPem = fs.readFileSync(privateKeyPath, 'utf8');
+  } else if (!rotate && restoreSecrets) {
+    const restored = restorePrivateKeyFromSecret({ deviceId, identityRoot });
+    privateKeyPem = restored.privateKeyPem;
+    source = 'secret';
   } else {
-    const generated = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 4096,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicExponent: 65537,
-    });
-    privateKeyPem = generated.privateKey;
-    fs.writeFileSync(privateKeyPath, privateKeyPem, { mode: 0o600 });
+    privateKeyPem = generatePrivateKeyPem();
+    source = rotate ? 'rotated' : 'generated';
   }
 
-  const publicKeyPem = crypto
-    .createPublicKey(privateKeyPem)
-    .export({ type: 'spki', format: 'pem' })
-    .toString();
+  const publicKeyPem = derivePublicKeyPem(privateKeyPem);
   const fingerprint = derivePublicKeyFingerprint(publicKeyPem);
+  const secret =
+    uploadSecrets && privateKeyPem
+      ? uploadPrivateKeyToSecret({ deviceId, privateKeyPem })
+      : null;
+  if (!fs.existsSync(privateKeyPath) || rotate || source === 'generated') {
+    writePrivateKey(deviceId, privateKeyPem, identityRoot);
+  }
 
   return {
     privateKeyPath,
     publicKeyPem,
     fingerprint,
+    source,
+    secretName: secret?.secretName ?? '',
+    secretProjectId: secret?.projectId ?? '',
   };
 };
 
@@ -86,6 +118,15 @@ for (const device of flattenRegistryDevices(registry)) {
       : '';
   const rolloutEnabled = device?.rolloutEnabled === true;
   if (!deviceId || !rolloutEnabled) {
+    continue;
+  }
+  if (selectedDeviceIds.size > 0 && !selectedDeviceIds.has(deviceId)) {
+    continue;
+  }
+  if (
+    selectedTags.size > 0 &&
+    !(Array.isArray(device?.tags) && device.tags.some(tag => selectedTags.has(tag)))
+  ) {
     continue;
   }
 
@@ -114,6 +155,9 @@ for (const device of flattenRegistryDevices(registry)) {
     deviceName: device?.deviceName ?? deviceId,
     fingerprint: identity.fingerprint,
     privateKeyPath: identity.privateKeyPath,
+    source: identity.source,
+    secretName: identity.secretName,
+    secretProjectId: identity.secretProjectId,
   });
 }
 
@@ -126,6 +170,8 @@ console.log(
     {
       registryPath,
       identityRoot,
+      rotated: rotate,
+      uploadedSecrets: uploadSecrets,
       updated,
       devices: summaries,
     },

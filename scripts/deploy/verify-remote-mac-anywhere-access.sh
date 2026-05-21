@@ -29,8 +29,8 @@ Options:
 Example:
   scripts/deploy/verify-remote-mac-anywhere-access.sh \
     --device-id <registered-vm-device-id> \
-    --workspace-auth-url 'https://xai.aglit.ai/remote-access/api/chats/auth?workspaceId=<workspaceId>&deviceId=<registered-vm-device-id>' \
-    --workspace-auth-url 'https://meridian.aglit.ai/remote-access/api/chats/auth?workspaceId=<workspaceId>&deviceId=<registered-vm-device-id>'
+    --workspace-auth-url 'https://xai.aglit.ai/remote-access/api/auth?workspaceId=<workspaceId>&deviceId=<registered-vm-device-id>' \
+    --workspace-auth-url 'https://meridian.aglit.ai/remote-access/api/auth?workspaceId=<workspaceId>&deviceId=<registered-vm-device-id>'
 EOF
 }
 
@@ -118,7 +118,7 @@ try:
 finally:
     sock.close()
 
-probe_url = f'http://127.0.0.1:{port}/remote-access/api/chats/auth?workspaceId=probe&deviceId=probe-device'
+probe_url = f'http://127.0.0.1:{port}/remote-access/api/auth?workspaceId=probe&deviceId=probe-device'
 req = urllib.request.Request(probe_url)
 try:
     with urllib.request.urlopen(req, timeout=10) as response:

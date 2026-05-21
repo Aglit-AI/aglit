@@ -63,8 +63,8 @@ $scriptBlock = {
   foreach ($port in $ports) {
     $base = "http://127.0.0.1:$port"
     $routeChecks["port_$port"] = [ordered]@{
-      Consolidated = Try-GetJson "$base/remote-access/api/chats/auth"
-      Legacy = Try-GetJson "$base/remote-access/workspaces/api/chats/auth"
+      Consolidated = Try-GetJson "$base/remote-access/api/auth"
+      Legacy = Try-GetJson "$base/remote-access/workspaces/api/auth"
       Health = Try-GetJson "$base/health"
     }
   }

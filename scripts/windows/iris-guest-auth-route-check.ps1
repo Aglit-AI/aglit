@@ -35,7 +35,7 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
   $deviceId = '7ff0961a4b103a28'
 
   [ordered]@{
-    Consolidated = Invoke-Raw ("http://127.0.0.1:49118/remote-access/api/chats/auth?workspaceId={0}&deviceId={1}" -f $workspaceId, $deviceId)
-    Legacy = Invoke-Raw ("http://127.0.0.1:49117/remote-access/workspaces/api/chats/auth?workspaceId={0}&deviceId={1}" -f $workspaceId, $deviceId)
+    Consolidated = Invoke-Raw ("http://127.0.0.1:49118/remote-access/api/auth?workspaceId={0}&deviceId={1}" -f $workspaceId, $deviceId)
+    Legacy = Invoke-Raw ("http://127.0.0.1:49117/remote-access/workspaces/api/auth?workspaceId={0}&deviceId={1}" -f $workspaceId, $deviceId)
   } | ConvertTo-Json -Depth 8
 }

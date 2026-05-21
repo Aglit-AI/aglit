@@ -1,0 +1,148 @@
+#!/bin/sh
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+
+TAG="aglit-wwan-watchdog"
+STATE_DIR="/tmp/aglit-wwan-watchdog"
+UPLINK_IFACE="${AGLIT_WATCHDOG_UPLINK_IFACE:-wwan}"
+UPLINK_DEV="${AGLIT_WATCHDOG_UPLINK_DEV:-sta0}"
+INTERVAL_SECONDS="${AGLIT_WATCHDOG_INTERVAL_SECONDS:-20}"
+FAIL_THRESHOLD="${AGLIT_WATCHDOG_FAIL_THRESHOLD:-3}"
+COOLDOWN_SECONDS="${AGLIT_WATCHDOG_COOLDOWN_SECONDS:-300}"
+POST_BOUNCE_WAIT_SECONDS="${AGLIT_WATCHDOG_POST_BOUNCE_WAIT_SECONDS:-25}"
+PUBLIC_PROBES="${AGLIT_WATCHDOG_PUBLIC_PROBES:-1.1.1.1 8.8.8.8}"
+
+mkdir -p "$STATE_DIR"
+
+log() {
+  logger -t "$TAG" "$*"
+}
+
+now() {
+  date +%s
+}
+
+get_default_gateway() {
+  ip route show default dev "$UPLINK_DEV" 2>/dev/null | awk '/^default / { print $3; exit }'
+}
+
+has_station_link() {
+  iw dev "$UPLINK_DEV" link 2>/dev/null | grep -q '^Connected to '
+}
+
+ping_once() {
+  ping -c 1 -W 2 "$1" >/dev/null 2>&1
+}
+
+public_probe_ok() {
+  local probe
+  for probe in $PUBLIC_PROBES; do
+    ping_once "$probe" && return 0
+  done
+  return 1
+}
+
+upstream_ok() {
+  local gateway
+  gateway="$(get_default_gateway)"
+
+  has_station_link || return 1
+
+  if [ -n "$gateway" ] && ping_once "$gateway"; then
+    return 0
+  fi
+
+  public_probe_ok
+}
+
+read_number_file() {
+  local file="$1"
+  [ -f "$file" ] || {
+    echo 0
+    return
+  }
+  cat "$file" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1; found=1 } END { if (!found) print 0 }'
+}
+
+set_number_file() {
+  printf '%s\n' "$2" > "$1"
+}
+
+soft_bounce() {
+  log "soft bounce: restarting interface $UPLINK_IFACE on $UPLINK_DEV"
+  ifdown "$UPLINK_IFACE" >/dev/null 2>&1 || true
+  sleep 3
+  ifup "$UPLINK_IFACE" >/dev/null 2>&1 || true
+}
+
+hard_bounce() {
+  log "hard bounce: restarting GL.iNet repeater service for $UPLINK_DEV"
+  /etc/init.d/repeater restart >/dev/null 2>&1 || true
+}
+
+maybe_recover() {
+  local fail_count
+  local last_action
+  local ts
+  local elapsed
+
+  fail_count="$(read_number_file "$STATE_DIR/fail_count")"
+  fail_count=$((fail_count + 1))
+  set_number_file "$STATE_DIR/fail_count" "$fail_count"
+
+  log "upstream check failed count=$fail_count station=$UPLINK_DEV gateway=$(get_default_gateway)"
+
+  [ "$fail_count" -lt "$FAIL_THRESHOLD" ] && return
+
+  ts="$(now)"
+  last_action="$(read_number_file "$STATE_DIR/last_action")"
+  elapsed=$((ts - last_action))
+  if [ "$last_action" -ne 0 ] && [ "$elapsed" -lt "$COOLDOWN_SECONDS" ]; then
+    log "cooldown active; last_action=${elapsed}s ago"
+    return
+  fi
+
+  set_number_file "$STATE_DIR/last_action" "$ts"
+  set_number_file "$STATE_DIR/fail_count" 0
+
+  soft_bounce
+  sleep "$POST_BOUNCE_WAIT_SECONDS"
+
+  if upstream_ok; then
+    log "soft bounce recovered upstream"
+    return
+  fi
+
+  hard_bounce
+}
+
+main_loop() {
+  log "started interval=${INTERVAL_SECONDS}s threshold=$FAIL_THRESHOLD cooldown=${COOLDOWN_SECONDS}s iface=$UPLINK_IFACE dev=$UPLINK_DEV probes='$PUBLIC_PROBES'"
+  while :; do
+    if upstream_ok; then
+      set_number_file "$STATE_DIR/fail_count" 0
+    else
+      maybe_recover
+    fi
+    sleep "$INTERVAL_SECONDS"
+  done
+}
+
+case "${1:-run}" in
+  run)
+    main_loop
+    ;;
+  check)
+    if upstream_ok; then
+      echo "ok gateway=$(get_default_gateway)"
+      exit 0
+    fi
+    echo "failed gateway=$(get_default_gateway)"
+    exit 1
+    ;;
+  *)
+    echo "usage: $0 [run|check]" >&2
+    exit 2
+    ;;
+esac
+

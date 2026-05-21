@@ -7,6 +7,7 @@
 
 const { execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
+const https = require('https');
 const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
@@ -100,10 +101,14 @@ const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_
 const MANAGED_LINUX_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_LINUX_CODEX_NATIVE_PACKAGE,
+  // The Linux managed fast path runs API modules directly from app.asar.unpacked.
+  // Keep pure JS dependencies used by dynamically-loaded first-party providers available there.
+  'node-forge',
 ];
 const MANAGED_LINUX_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'package.json'),
+  path.join('node-forge', 'package.json'),
   path.join(
     '@openai',
     `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`,
@@ -2547,7 +2552,15 @@ function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot }) {
   const binaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredRoot, 'bin', binaryName);
   if (fs.existsSync(binaryPath)) {
-    return;
+    const versionResult = spawnSync(binaryPath, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (versionResult.status === 0) {
+      return;
+    }
+    fs.rmSync(binaryPath, { force: true });
+    log(`Replacing unusable cloudflared binary in runtime tool staging: ${binaryPath}`);
   }
 
   const installerCliPath = path.join(cloudflaredRoot, 'lib', 'cloudflared.js');
@@ -2577,6 +2590,14 @@ function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot }) {
       fs.chmodSync(binaryPath, 0o755);
     } catch {}
   }
+}
+
+function removeManagedBuildOutput(label, targetPath) {
+  if (!fs.existsSync(targetPath)) {
+    return;
+  }
+  fs.rmSync(targetPath, { recursive: true, force: true });
+  log(`Removed stale ${label}: ${targetPath}`);
 }
 
 function copyRuntimePythonStandaloneIntoStaging({ standaloneRoot, stagingRoot }) {
@@ -3629,6 +3650,11 @@ function buildManagedFastPathArtifacts({
     log('Skipping build-ui for managed fast path; no relevant tracked changes.');
   }
   if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
+    removeManagedBuildOutput(
+      'managed API build output',
+      path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'api')
+    );
+    removeManagedBuildOutput('desktop API dist output', path.join(DESKTOP_APP_DIR, 'api', 'dist'));
     run(
       'AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1 pnpm run build:api',
       {
@@ -3640,6 +3666,10 @@ function buildManagedFastPathArtifacts({
     log('Skipping build-api for managed fast path; no relevant tracked changes.');
   }
   if (shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
+    removeManagedBuildOutput(
+      'managed Electron build output',
+      path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
+    );
     run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
       env,
       cwd: DESKTOP_APP_DIR,
@@ -3780,11 +3810,7 @@ function canReuseManagedFastPathArtifacts({ changedFiles, forceRebuild, skipInte
     return false;
   }
 
-  const forcedReuse = process.env.AGLIT_MANAGED_FAST_REUSE_BUILD === '1';
-  if (forcedReuse) {
-    return true;
-  }
-  if (process.env.AGLIT_MANAGED_FAST_REUSE_BUILD === '0') {
+  if (process.env.AGLIT_MANAGED_FAST_REUSE_BUILD !== '1') {
     return false;
   }
   if (!Array.isArray(changedFiles)) {
@@ -5375,8 +5401,202 @@ function parseManagedRolloutConcurrency(hostCount) {
   return Math.max(1, Math.min(raw, hostCount));
 }
 
+function sleepMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function managedHealthUrl(deviceId) {
+  return `https://${deviceId}-api.aglit.ai/remote-access/api/health`;
+}
+
+function fetchManagedHealth(deviceId, timeoutMs = 12_000) {
+  const url = managedHealthUrl(deviceId);
+  return new Promise(resolve => {
+    const request = https.get(
+      url,
+      {
+        timeout: timeoutMs,
+        headers: {
+          accept: 'application/json',
+          'user-agent': 'aglit-managed-rollout-health-watch/1.0',
+        },
+      },
+      response => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', chunk => {
+          body += chunk;
+          if (body.length > 4096) {
+            request.destroy(new Error('health response exceeded 4KB'));
+          }
+        });
+        response.on('end', () => {
+          let parsed = null;
+          try {
+            parsed = body ? JSON.parse(body) : null;
+          } catch {}
+          resolve({
+            ok: response.statusCode === 200 && parsed?.status === 'ok',
+            statusCode: response.statusCode,
+            body: parsed || body.slice(0, 300),
+            url,
+          });
+        });
+      }
+    );
+    request.on('timeout', () => {
+      request.destroy(new Error(`health check timed out after ${timeoutMs}ms`));
+    });
+    request.on('error', error => {
+      resolve({
+        ok: false,
+        statusCode: 0,
+        error: error instanceof Error ? error.message : String(error),
+        url,
+      });
+    });
+  });
+}
+
+function getManagedHealthWatchTargets(hosts) {
+  const targetsByDeviceId = new Map();
+  for (const host of hosts || []) {
+    const devices = Array.isArray(host.devices) ? host.devices : [];
+    const selectedDevices = host.targetDeviceId
+      ? devices.filter(device => device.deviceId === host.targetDeviceId)
+      : devices;
+    for (const device of selectedDevices) {
+      if (!device?.deviceId) continue;
+      targetsByDeviceId.set(device.deviceId, {
+        deviceId: device.deviceId,
+        deviceName: device.deviceName || host.deviceName || device.deviceId,
+        platform: host.platform || 'unknown',
+        hostId: host.hostId || host.endpoint || '',
+      });
+    }
+  }
+  return [...targetsByDeviceId.values()];
+}
+
+async function watchManagedDeviceHealth({
+  hosts,
+  label = 'managed devices',
+  attempts = Number.parseInt(process.env.AGLIT_MANAGED_HEALTH_WATCH_ATTEMPTS || '5', 10),
+  intervalMs = Number.parseInt(process.env.AGLIT_MANAGED_HEALTH_WATCH_INTERVAL_MS || '15000', 10),
+} = {}) {
+  const targets = getManagedHealthWatchTargets(hosts);
+  if (targets.length === 0) {
+    log(`Skipping ${label} health watch; no device IDs were resolved.`);
+    return [];
+  }
+
+  const totalAttempts = Number.isFinite(attempts) && attempts > 0 ? attempts : 5;
+  const waitMs = Number.isFinite(intervalMs) && intervalMs >= 1000 ? intervalMs : 15_000;
+  const healthy = new Set();
+  const lastResults = new Map();
+
+  log(
+    `Watching ${targets.length} ${label} health endpoint(s) for ${totalAttempts} attempt(s)...`
+  );
+  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+    const pending = targets.filter(target => !healthy.has(target.deviceId));
+    const results = await Promise.all(
+      pending.map(async target => ({
+        target,
+        result: await fetchManagedHealth(target.deviceId),
+      }))
+    );
+    for (const { target, result } of results) {
+      lastResults.set(target.deviceId, result);
+      if (result.ok) {
+        healthy.add(target.deviceId);
+        success(
+          `Health OK: ${target.deviceName} [${target.platform}] ${target.deviceId} (${result.url})`
+        );
+      } else {
+        warn(
+          `Health pending: ${target.deviceName} [${target.platform}] ${target.deviceId} ` +
+            `status=${result.statusCode || 'error'} ${result.error || ''}`
+        );
+      }
+    }
+    if (healthy.size === targets.length) {
+      return targets;
+    }
+    if (attempt < totalAttempts) {
+      await sleepMs(waitMs);
+    }
+  }
+
+  const failed = targets.filter(target => !healthy.has(target.deviceId));
+  const details = failed
+    .map(target => {
+      const result = lastResults.get(target.deviceId) || {};
+      return `- ${target.deviceName} [${target.platform}] ${target.deviceId}: ${result.statusCode || 'error'} ${
+        result.error || JSON.stringify(result.body || '').slice(0, 200)
+      }`;
+    })
+    .join('\n');
+  throw new Error(`Managed health watch failed for ${failed.length} device(s):\n${details}`);
+}
+
+function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const physicalAppPaths = [
+    '/Applications/Aglit AI.app',
+    path.join(os.homedir(), 'Applications', 'Aglit AI.app'),
+  ];
+  const sourceSet = new Set(sourceApps.filter(Boolean).map(appPath => path.resolve(appPath)));
+  for (const appPath of physicalAppPaths) {
+    if (sourceSet.has(path.resolve(appPath))) {
+      throw new Error(
+        `Managed rollout source app cannot be a physical host install: ${appPath}. Package into release/mac-arm64 and deploy that artifact to the managed guests.`
+      );
+    }
+  }
+
+  log('Ensuring physical Mac host has no runnable Aglit AI install before managed rollout...');
+  for (const appPath of physicalAppPaths) {
+    spawnSync('pkill', ['-f', path.join(appPath, 'Contents/MacOS/Aglit AI')], {
+      stdio: 'ignore',
+    });
+    spawnSync(
+      'pkill',
+      ['-f', path.join(appPath, 'Contents/Resources/app.asar.unpacked/node_modules/cloudflared')],
+      { stdio: 'ignore' }
+    );
+    fs.rmSync(appPath, { recursive: true, force: true });
+  }
+
+  const managedLaunchAgent = path.join(
+    os.homedir(),
+    'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
+  );
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (uid !== null) {
+    spawnSync('launchctl', ['bootout', `gui/${uid}/ai.aglit.desktop.managed`], {
+      stdio: 'ignore',
+    });
+  }
+  fs.rmSync(managedLaunchAgent, { force: true });
+
+  for (const appPath of physicalAppPaths) {
+    if (fs.existsSync(appPath)) {
+      throw new Error(`Physical host app install still exists after cleanup: ${appPath}`);
+    }
+  }
+}
+
 async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false }) {
   const results = [];
+  if (!isDryRun) {
+    ensureNoPhysicalMacInstallForManagedRollout({
+      sourceApps: Object.values(payloadsByPlatform || {}).map(payload => payload?.sourceApp),
+    });
+  }
   const deployOneHost = async host => {
     const label = `${host.hostId || host.endpoint} (${host.deviceName})`;
     const payload = payloadsByPlatform?.[host.platform];
@@ -6311,6 +6531,8 @@ Version Types:
 		                  - Fast managed rollout: reuse a bootstrap-capable baseline bundle and ship unpacked dist-electron only
 		  --skip-managed-email-group-check
 		                  - Skip Google Group sanity checks for primary-assistant email triggers
+		  --watch-canary-health
+		                  - After managed rollout, poll stable public health aliases for selected managed devices
 		  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
 	Examples:
@@ -6372,6 +6594,8 @@ async function main() {
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
   const skipManagedEmailGroupCheck = args.includes('--skip-managed-email-group-check');
+  const watchCanaryHealth =
+    args.includes('--watch-canary-health') || managedTags.includes('canary');
   if (runtimeToolsOnly) {
     error(
       '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'
@@ -6759,6 +6983,12 @@ async function main() {
         syncModelCompanyAllowlistToKv({ isDryRun: false });
       } else {
         log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
+      }
+      if (watchCanaryHealth) {
+        await watchManagedDeviceHealth({
+          hosts: rolloutHosts,
+          label: managedTags.includes('canary') ? 'canary managed device' : 'managed device',
+        });
       }
       const totalElapsedMs = rolloutResults.reduce(
         (sum, result) => sum + (result.elapsedMs || 0),
