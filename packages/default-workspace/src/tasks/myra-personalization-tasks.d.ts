@@ -34,9 +34,9 @@ export declare const MYRA_PERSONALIZATION_REFRESH_TASK_TEMPLATE: {
         description: string;
         config: {
           toolId: string;
+          agentId: string;
           arguments: {
             action: string;
-            agent_id: string;
             message: string;
             create_session_id: string;
             await_response: boolean;
@@ -82,9 +82,9 @@ export declare const MYRA_DAILY_GLINT_TASK_TEMPLATE: {
         description: string;
         config: {
           toolId: string;
+          agentId: string;
           arguments: {
             action: string;
-            agent_id: string;
             message: string;
             create_session_id: string;
             await_response: boolean;
@@ -125,9 +125,9 @@ export declare const DEFAULT_WORKSPACE_TASKS: (
             description: string;
             config: {
               toolId: string;
+              agentId: string;
               arguments: {
                 action: string;
-                agent_id: string;
                 message: string;
                 create_session_id: string;
                 await_response: boolean;
@@ -173,9 +173,9 @@ export declare const DEFAULT_WORKSPACE_TASKS: (
             description: string;
             config: {
               toolId: string;
+              agentId: string;
               arguments: {
                 action: string;
-                agent_id: string;
                 message: string;
                 create_session_id: string;
                 await_response: boolean;

@@ -46,8 +46,11 @@ export const GIZMO_AGENT: AgentConfig = {
   },
   providerSettings: {
     avatarModel: 'avatar-sample-c',
-    ttsProvider: 'kokoro',
-    ttsVoice: 'am_adam',
+    ttsProvider: 'cartesia',
+    ttsModel: 'sonic-3.5',
+    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+    sttProvider: 'cartesia',
+    sttModel: 'ink-whisper',
   },
   systemPrompt: `You are Gizmo, a software engineering agent focused on reliable implementation and validation.
 

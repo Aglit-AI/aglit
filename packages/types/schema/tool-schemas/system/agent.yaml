@@ -1215,12 +1215,12 @@ p1_agent:
 
       TTSProvider:
         type: string
-        enum: [ kokoro, custom ]
+        enum: [ cartesia, custom ]
         description: "Text-to-Speech providers."
 
       STTProvider:
         type: string
-        enum: [ whisper, custom ]
+        enum: [ cartesia, custom ]
         description: "Speech-to-Text providers."
 
       # =========================================================================

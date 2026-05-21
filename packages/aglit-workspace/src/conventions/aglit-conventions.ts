@@ -6,7 +6,7 @@ export const AGLIT_AGLIT_CONVENTIONS: AglitRepoConventions = {
   requiredFolders: ['agents', 'tasks', 'tools', 'profiles', 'conventions'],
   namingRules: [
     'Use aglit-prefixed stable IDs for all resources (agents, tasks, and profiles).',
-    'Low-risk root tasks should have explicit outcome-focused names (designer, desktop app release, marketing video).',
+    'Root-agent tasks should have explicit outcome-focused names for smoke testing, computer setup, and account login.',
     'High-risk agent IDs should clearly indicate restricted purpose (cloudflare, reddit).',
     'Engineering agent prompts should include the primary codebase path (~/Projects/aglit-ai).',
   ],
@@ -16,9 +16,9 @@ export const AGLIT_AGLIT_CONVENTIONS: AglitRepoConventions = {
     'High-risk agents must run with strict domain allowlists plus containerized terminal profile restrictions.',
   ],
   taskRules: [
-    'Root-agent data refresh tasks should default to on-demand unless explicitly requested otherwise.',
-    'Root-agent non-data tasks should remain on-demand (trigger: []).',
-    'Root-agent tasks should only cover low-risk internal workflows; implementation tasks may target the Lucas engineering agent.',
+    'Root-agent setup and validation tasks should remain on-demand (trigger: []).',
+    'Tasks that use account credentials must describe the credential source without exposing raw secrets.',
+    'Tasks should store agent ownership in sequence.tool.config.agentId, not in runtime launch parameters.',
     'Task instructions should include concrete completion criteria and output format.',
   ],
 };

@@ -215,10 +215,14 @@ p1_task:
                 additionalProperties: false
                 required:
                   - toolId
+                  - agentId
                 properties:
                   toolId:
                     type: string
                     description: Tool ID.
+                  agentId:
+                    type: string
+                    description: Agent ID that owns and runs this task sequence.
                   arguments:
                     type: object
                     description: |

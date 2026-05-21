@@ -49,8 +49,11 @@ export const AGLIT_GIZMO_AGENT: AgentConfig = {
   },
   providerSettings: {
     avatarModel: 'avatar-sample-c-longhair',
-    ttsProvider: 'kokoro',
-    ttsVoice: 'am_michael',
+    ttsProvider: 'cartesia',
+    ttsModel: 'sonic-3.5',
+    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+    sttProvider: 'cartesia',
+    sttModel: 'ink-whisper',
   },
   systemPrompt: `You are Gizmo, a general software engineering agent for product work and tool creation.
 

@@ -460,13 +460,13 @@ p1_agent:
       TTSProvider:
         type: string
         enum:
-          - kokoro
+          - cartesia
           - custom
         description: Text-to-Speech providers.
       STTProvider:
         type: string
         enum:
-          - whisper
+          - cartesia
           - custom
         description: Speech-to-Text providers.
       EndpointCapability:

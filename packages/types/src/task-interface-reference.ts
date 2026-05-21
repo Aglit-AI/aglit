@@ -61,6 +61,8 @@ export interface TaskActionNodeBase {
 export interface ToolActionConfig {
   /** Tool identifier to invoke. */
   toolId: string;
+  /** Agent ID that owns and runs this task sequence. */
+  agentId: string;
   /**
    * Arguments forwarded to the tool.
    * Task automations should use one of these entry patterns:

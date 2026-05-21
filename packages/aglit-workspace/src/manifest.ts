@@ -14,7 +14,6 @@ import {
 import { AGLIT_TASKS } from './tasks/index';
 import { AGLIT_CUSTOM_TOOLS } from './tools/index';
 import { AGLIT_WIDGETS } from './widgets/index';
-import { AGLIT_AGENT_OVERRIDES } from './agent-overrides';
 
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'aglit-workspace',
@@ -33,7 +32,6 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     agents: [AGLIT_LUCAS_AGENT, AGLIT_AGLE_AGENT, AGLIT_DWIGHT_AGENT, AGLIT_GILFOYLE_AGENT],
     tasks: AGLIT_TASKS,
     customTools: AGLIT_CUSTOM_TOOLS,
-    agentOverrides: AGLIT_AGENT_OVERRIDES,
     widgets: AGLIT_WIDGETS,
     browserProfiles: AGLIT_BROWSER_PROFILES,
     containerProfiles: AGLIT_CONTAINER_PROFILES,

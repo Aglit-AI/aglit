@@ -2,6 +2,7 @@ import type { AglitTaskTemplate } from '../types';
 import type { P1ChatInput } from '@aglit-ai/types';
 
 type ChatSendMessageInput = Extract<P1ChatInput, { action: 'send_message'; message: string }>;
+type TaskChatSendMessageArguments = Omit<ChatSendMessageInput, 'agent_id'>;
 type ChatSendMessageOverrides = Partial<
   Omit<ChatSendMessageInput, 'action' | 'agent_id' | 'message'>
 >;
@@ -29,9 +30,8 @@ export function createOnDemandCreateChatTask(
   const chatArguments = {
     ...(input.chatArguments ?? {}),
     action: 'send_message',
-    agent_id: input.agentId,
     message,
-  } satisfies ChatSendMessageInput;
+  } satisfies TaskChatSendMessageArguments;
 
   return {
     id: input.id,
@@ -50,6 +50,7 @@ export function createOnDemandCreateChatTask(
           description: 'Launch an on-demand create-chat task.',
           config: {
             toolId: 'p1_chat',
+            agentId: input.agentId,
             arguments: chatArguments,
             metadata: {
               [TASK_EXECUTION_METADATA_KEY]: {

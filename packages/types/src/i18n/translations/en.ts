@@ -1069,7 +1069,7 @@ export const en = {
       authReasonUpdateVisionModel: 'Update vision model settings',
       authReasonUpdateTts: 'Update text-to-speech settings',
       authReasonUpdateStt: 'Update speech recognition settings',
-      sttModelWhisper: 'Whisper',
+      sttModelWhisper: 'Cartesia Ink Whisper',
       clipboardUnavailable: 'Clipboard unavailable',
     },
     aglitsPage: {
@@ -5334,18 +5334,17 @@ export const en = {
           },
         },
         tts: {
-          builtinLabel: 'Kokoro (Local)',
+          builtinLabel: 'Cartesia',
           modelTitle: 'Text-to-Speech Model',
-          modelDescription: 'Kokoro is a fast, local TTS model that runs on your machine.',
+          modelDescription: 'Cartesia provides hosted text-to-speech through Aglit 3P API.',
           voiceTitle: 'Voice',
           selectEndpoint: 'Select TTS Endpoint',
           addEndpoint: 'Add New TTS Endpoint',
         },
         stt: {
-          builtinLabel: 'Whisper (Local)',
+          builtinLabel: 'Cartesia',
           modelTitle: 'Speech Recognition Model',
-          modelDescription:
-            'Whisper is a local speech recognition model. Larger models are more accurate but slower.',
+          modelDescription: 'Cartesia provides hosted speech recognition through Aglit 3P API.',
           selectEndpoint: 'Select STT Endpoint',
           addEndpoint: 'Add New STT Endpoint',
           modelHints: {

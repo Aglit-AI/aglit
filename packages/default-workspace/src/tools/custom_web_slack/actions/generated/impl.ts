@@ -1396,6 +1396,7 @@ const ensureSlackTriggerTaskConfigured = async (
         description: 'Send the inbound Slack message to Lucas in autopilot mode.',
         config: {
           toolId: 'p1_chat',
+          agentId: agentId || 'root-agent',
           arguments: {
             action: 'send_message',
             agent_id: agentId || 'root-agent',

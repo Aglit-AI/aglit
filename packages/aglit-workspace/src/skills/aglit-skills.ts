@@ -3,7 +3,7 @@ export const AGLIT_SKILLS = [
     id: 'aglit-company-triage',
     name: 'Aglit Company Triage',
     description:
-      'Standard triage workflow for Aglit-managed Cloudflare, Reddit, release, and engineering operations.',
+      'Standard triage workflow for Aglit-managed smoke testing, computer setup, account login, and engineering operations.',
     kind: 'general',
     tags: ['Aglit', 'Operations', 'Managed'],
     content:
@@ -13,9 +13,9 @@ export const AGLIT_SKILLS = [
         id: 'identify-domain',
         name: 'identify_domain',
         description:
-          'Determine whether the request belongs to Cloudflare, Reddit, release, or engineering scope.',
+          'Determine whether the request belongs to smoke testing, computer setup, account login, or engineering scope.',
         content:
-          'Classify the request into one of: cloudflare-security, reddit-moderation, desktop-app-release, engineering-implementation.',
+          'Classify the request into one of: smoke-test, computer-setup, account-login, engineering-implementation.',
         tags: ['triage', 'classification'],
       },
       {

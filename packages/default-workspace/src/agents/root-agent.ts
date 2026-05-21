@@ -685,9 +685,12 @@ export const ROOT_AGENT: AgentConfig = {
   },
   providerSettings: {
     avatarModel: 'aglit',
-    ttsProvider: 'kokoro', // Explicit: root agent uses Kokoro, not system custom TTS
-    ttsVoice: 'am_adam:0.47+af_nicole:0.47+af_bella:0.06',
+    ttsProvider: 'cartesia',
+    ttsModel: 'sonic-3.5',
+    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
     ttsSpeed: 1.2,
+    sttProvider: 'cartesia',
+    sttModel: 'ink-whisper',
   },
   prewarmOnStartup: true,
   toolTimeoutSeconds: null, // Infinite timeout - tools like request_user_input need to wait for human

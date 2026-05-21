@@ -12,7 +12,11 @@ function run(): void {
   const { resources } = manifest;
 
   assert(resources.agents.length === 4, 'Expected exactly 4 managed agents.');
-  assert(resources.tasks.length === 10, 'Expected exactly 10 managed tasks.');
+  assert(resources.tasks.length === 5, 'Expected exactly 5 managed tasks.');
+  assert(
+    !resources.agentOverrides || resources.agentOverrides.length === 0,
+    'Aglit workspace should not define agent overrides.'
+  );
 
   const browserIds = new Set([
     ...resources.browserProfiles.map(profile => profile.id),
@@ -52,26 +56,6 @@ function run(): void {
     manifest.primaryAssistantName === 'Agle',
     'Manifest should define Agle as the primary assistant.'
   );
-  assert(
-    /codebase location|aglit-ai/i.test(lucasAgent.description ?? ''),
-    'Lucas engineering agent should describe the aglit-ai codebase location.'
-  );
-  assert(
-    /worktree/i.test(lucasAgent.extendedSystemPrompt ?? ''),
-    'Lucas engineering agent should require worktree usage for PR requests.'
-  );
-  assert(
-    /production/i.test(agleAgent.extendedSystemPrompt ?? ''),
-    'Agle should emphasize production-grade engineering.'
-  );
-  assert(
-    /pricing|deployment|procurement/i.test(dwightAgent.extendedSystemPrompt ?? ''),
-    'Dwight should cover pricing, deployment, and procurement.'
-  );
-  assert(
-    /security|architecture|codebase/i.test(gilfoyleAgent.extendedSystemPrompt ?? ''),
-    'Gilfoyle should cover security, architecture, and code-backed answers.'
-  );
 
   for (const agent of resources.agents) {
     const security = agent.securityConfig;
@@ -98,8 +82,6 @@ function run(): void {
   }
 
   const requiredAllowlist = [
-    'custom_web_reddit',
-    'custom_web_cloudflare',
     'custom_web_chatgpt',
     'custom_web_microsoft',
     'custom_web_microsoft_365',
@@ -127,189 +109,91 @@ function run(): void {
   }
 
   const expectedTaskIds = new Set([
-    'aglit-designer-on-demand',
-    'aglit-desktop-app-release-on-demand',
-    'aglit-implement-feature-x-on-demand',
-    'aglit-cloudflare-past-hour-fix-pr-on-demand',
-    'aglit-cloudflare-error-log-breakdown-on-demand',
-    'aglit-key-metrics-24h-on-demand',
-    'aglit-marketing-video-on-demand',
-    'aglit-branding-assets-rollout-on-demand',
-    'aglit-session-workflow-mining-on-demand',
-    'aglit-agle-email-trigger',
+    'aglit-managed-device-canary-qa-on-demand',
+    'aglit-smoke-test-on-demand',
+    'aglit-computer-setup-on-demand',
+    'aglit-account-login-on-demand',
+    'aglit-integrations-sanity-on-demand',
   ]);
-  const expectedTaskAgentById: Record<string, string> = {
-    'aglit-designer-on-demand': 'aglit-lucas-agent',
-    'aglit-desktop-app-release-on-demand': 'root-agent',
-    'aglit-implement-feature-x-on-demand': 'aglit-lucas-agent',
-    'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-lucas-agent',
-    'aglit-cloudflare-error-log-breakdown-on-demand': 'root-agent',
-    'aglit-key-metrics-24h-on-demand': 'root-agent',
-    'aglit-marketing-video-on-demand': 'root-agent',
-    'aglit-branding-assets-rollout-on-demand': 'aglit-lucas-agent',
-    'aglit-session-workflow-mining-on-demand': 'aglit-lucas-agent',
-    'aglit-agle-email-trigger': 'aglit-agle-agent',
-  };
 
   for (const taskTemplate of resources.tasks) {
     assert(expectedTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
-    const args = taskTemplate.task.sequence.tool.config.arguments as Record<string, unknown>;
+    assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} should be on-demand.`);
+    assert(taskTemplate.task.trigger.length === 0, `Task ${taskTemplate.id} should have no trigger.`);
+
+    const config = taskTemplate.task.sequence.tool.config;
+    const args = config.arguments as Record<string, unknown>;
     const taskExecutionMetadata = (
-      taskTemplate.task.sequence.tool.config.metadata as
+      config.metadata as
         | { taskExecution?: { openWindowedChat?: boolean; autoApproveTools?: boolean } }
         | undefined
     )?.taskExecution;
     const message = String(args?.message || '');
-    const enableAutopilot = args?.enable_autopilot;
-    const awaitFinalMessage = args?.await_final_message;
+
+    assert(config.toolId === 'p1_chat', `Task ${taskTemplate.id} should launch chat.`);
+    assert(config.agentId === 'root-agent', `Task ${taskTemplate.id} should run as root-agent.`);
+    assert(args?.agent_id === undefined, `Task ${taskTemplate.id} must not use args.agent_id.`);
+    assert(args?.await_final_message === true, `Task ${taskTemplate.id} should await final message.`);
+    assert(args?.focus === true, `Task ${taskTemplate.id} should focus the launched chat.`);
     assert(
-      args?.agent_id === expectedTaskAgentById[taskTemplate.id],
-      `Task ${taskTemplate.id} should target ${expectedTaskAgentById[taskTemplate.id]}.`
+      taskExecutionMetadata?.openWindowedChat === true,
+      `Task ${taskTemplate.id} should open a windowed chat.`
+    );
+    assert(
+      taskExecutionMetadata?.autoApproveTools === false,
+      `Task ${taskTemplate.id} should keep auto-approve disabled.`
     );
 
-    if (taskTemplate.runMode === 'on_demand' && taskTemplate.id !== 'aglit-designer-on-demand') {
+    if (taskTemplate.id === 'aglit-smoke-test-on-demand') {
+      assert(/desktop/i.test(message), 'Smoke task should mention desktop tools.');
+      assert(/browser/i.test(message), 'Smoke task should mention browser tools.');
+      assert(/terminal/i.test(message), 'Smoke task should mention terminal tools.');
+      assert(/pass\/fail table/i.test(message), 'Smoke task should request pass/fail output.');
+    }
+    if (taskTemplate.id === 'aglit-managed-device-canary-qa-on-demand') {
       assert(
-        args?.focus === undefined || args?.focus === true,
-        `Task ${taskTemplate.id} should keep focus enabled when explicitly set.`
-      );
-      assert(
-        taskExecutionMetadata?.openWindowedChat === true,
-        `Task ${taskTemplate.id} should keep openWindowedChat enabled.`
+        /__AGLIT_MANAGED_DEVICE_CANARY_PRD__/i.test(message),
+        'PRD canary task should use the export placeholder.'
       );
     }
-
-    if (taskTemplate.runMode === 'on_demand') {
-      assert(
-        taskTemplate.task.trigger.length === 0,
-        `Task ${taskTemplate.id} should be on-demand.`
-      );
+    if (taskTemplate.id === 'aglit-computer-setup-on-demand') {
+      assert(/Chrome extension: Aglit AI/i.test(message), 'Setup task should mention Aglit AI extension.');
+      assert(/Chrome extension: Codex/i.test(message), 'Setup task should mention Codex extension.');
+      assert(/Chrome extension: Claude/i.test(message), 'Setup task should mention Claude extension.');
+      assert(/Desktop app: Aglit AI/i.test(message), 'Setup task should mention Aglit AI app.');
+      assert(/Desktop app: Codex App/i.test(message), 'Setup task should mention Codex app.');
+      assert(/Desktop app: Claude App/i.test(message), 'Setup task should mention Claude app.');
+      assert(/already installed/i.test(message), 'Setup task should avoid reinstalling existing software.');
     }
-
-    if (taskTemplate.id === 'aglit-designer-on-demand') {
-      assert(/design/i.test(message), 'Designer task should mention design output.');
+    if (taskTemplate.id === 'aglit-account-login-on-demand') {
+      assert(/managed-device private keys/i.test(message), 'Login task should mention managed-device keys.');
+      assert(
+        /packages\/managed-devices\/secrets/i.test(message),
+        'Login task should mention the managed-devices package secret root.'
+      );
+      assert(
+        /aglit-managed-device-accounts-<deviceId>/i.test(message),
+        'Login task should mention the account Secret Manager name.'
+      );
+      assert(/demo@example\.com/i.test(message), 'Login task should mention allen@aglit.ai.');
+      assert(/Google/i.test(message), 'Login task should mention Google.');
+      assert(/GitHub/i.test(message), 'Login task should mention GitHub.');
+      assert(/Vercel/i.test(message), 'Login task should mention Vercel.');
+      assert(/Do not print, log, copy, or summarize raw passwords/i.test(message), 'Login task should protect secrets.');
     }
-    if (taskTemplate.id === 'aglit-desktop-app-release-on-demand') {
-      assert(/release/i.test(message), 'Release task should mention release command.');
-      assert(/desktop app/i.test(message), 'Release task should mention desktop app.');
-      assert(/Gemini OAuth/i.test(message), 'Release task should mention Gemini OAuth.');
-      assert(/hello/i.test(message), 'Release task should mention hello message.');
-      assert(enableAutopilot === false, 'Release task should keep autopilot disabled.');
-      assert(awaitFinalMessage === true, 'Release task should await final message.');
-    }
-    if (taskTemplate.id === 'aglit-implement-feature-x-on-demand') {
-      assert(/feature x/i.test(message), 'Feature implementation task should mention feature x.');
+    if (taskTemplate.id === 'aglit-integrations-sanity-on-demand') {
+      assert(/Computer Setup task/i.test(message), 'Integrations task should require Computer Setup first.');
+      assert(/Account Login task/i.test(message), 'Integrations task should require Account Login first.');
+      assert(/GitHub/i.test(message), 'Integrations task should mention GitHub.');
+      assert(/PR/i.test(message), 'Integrations task should require a PR.');
+      assert(/Vercel/i.test(message), 'Integrations task should mention Vercel.');
+      assert(/Google Doc/i.test(message), 'Integrations task should mention Google Docs.');
+      assert(/Gmail/i.test(message), 'Integrations task should mention Gmail.');
+      assert(/Google Sheet/i.test(message), 'Integrations task should mention Google Sheets.');
+      assert(/attachment|image/i.test(message), 'Integrations task should require rich attachments/images.');
       assert(
-        /~\/Projects\/aglit-ai/.test(message),
-        'Feature implementation task should mention the aglit-ai codebase location.'
-      );
-      assert(
-        enableAutopilot === false,
-        'Feature implementation task should keep autopilot disabled.'
-      );
-      assert(awaitFinalMessage === true, 'Feature implementation task should await final message.');
-    }
-    if (taskTemplate.id === 'aglit-cloudflare-past-hour-fix-pr-on-demand') {
-      assert(/cloudflare/i.test(message), 'Cloudflare PR task should mention Cloudflare.');
-      assert(
-        /past hour|last 1 hour|last hour/i.test(message),
-        'Cloudflare PR task should mention a 1-hour window.'
-      );
-      assert(/PR/i.test(message), 'Cloudflare PR task should mention PR creation.');
-      assert(/~\/Projects\/aglit-ai/.test(message), 'Cloudflare PR task should mention aglit-ai.');
-      assert(/worktree/i.test(message), 'Cloudflare PR task should require git worktree usage.');
-      assert(enableAutopilot === false, 'Cloudflare PR task should keep autopilot disabled.');
-      assert(awaitFinalMessage === true, 'Cloudflare PR task should await final message.');
-    }
-    if (taskTemplate.id === 'aglit-marketing-video-on-demand') {
-      assert(/marketing/i.test(message), 'Marketing video task should mention marketing.');
-      assert(/video/i.test(message), 'Marketing video task should mention video output.');
-    }
-    if (taskTemplate.id === 'aglit-branding-assets-rollout-on-demand') {
-      assert(/branding/i.test(message), 'Branding rollout task should mention branding.');
-      assert(
-        /generate-branding-assets\.js/i.test(message),
-        'Branding rollout task should mention the branding generation script.'
-      );
-      assert(
-        /icon-source\.png/i.test(message) && /icon-transparent\.png/i.test(message),
-        'Branding rollout task should mention both source icon files.'
-      );
-      assert(/desktop app/i.test(message), 'Branding rollout task should mention desktop app.');
-      assert(/mobile app/i.test(message), 'Branding rollout task should mention mobile app.');
-      assert(/web app/i.test(message), 'Branding rollout task should mention web app.');
-      assert(/favicon/i.test(message), 'Branding rollout task should mention favicon.');
-      assert(/extension/i.test(message), 'Branding rollout task should mention extensions.');
-      assert(/Stripe/i.test(message), 'Branding rollout task should mention Stripe.');
-      assert(/Instagram/i.test(message), 'Branding rollout task should mention Instagram.');
-      assert(/LinkedIn/i.test(message), 'Branding rollout task should mention LinkedIn.');
-      assert(/Facebook/i.test(message), 'Branding rollout task should mention Facebook.');
-      assert(/Reddit/i.test(message), 'Branding rollout task should mention Reddit.');
-      assert(/Discord/i.test(message), 'Branding rollout task should mention Discord.');
-      assert(/TikTok/i.test(message), 'Branding rollout task should mention TikTok.');
-      assert(
-        /company account/i.test(message),
-        'Branding rollout task should require company account usage.'
-      );
-      assert(
-        /aglit-ai|Aglit AI/i.test(message),
-        'Branding rollout task should require verifying the Aglit company page/account.'
-      );
-      assert(
-        /blocked-account-mismatch/i.test(message),
-        'Branding rollout task should define blocked-account-mismatch status.'
-      );
-      assert(enableAutopilot === false, 'Branding rollout task should keep autopilot disabled.');
-      assert(awaitFinalMessage === true, 'Branding rollout task should await final message.');
-    }
-    if (taskTemplate.id === 'aglit-cloudflare-error-log-breakdown-on-demand') {
-      assert(/cloudflare/i.test(message), 'Cloudflare task should mention Cloudflare.');
-      assert(/24 hours/i.test(message), 'Cloudflare task should mention 24-hour scope.');
-      assert(/table/i.test(message), 'Cloudflare task should request table output.');
-      assert(/error/i.test(message), 'Cloudflare task should mention error logs.');
-    }
-    if (taskTemplate.id === 'aglit-key-metrics-24h-on-demand') {
-      assert(
-        /24-hour|24 hours|last 2 days|2-day/i.test(message),
-        'Metrics task should mention 24-hour or 2-day scope.'
-      );
-      assert(/google analytics/i.test(message), 'Metrics task should mention Google Analytics.');
-      assert(/downloads/i.test(message), 'Metrics task should mention downloads.');
-      assert(/agents launched/i.test(message), 'Metrics task should mention agents launched.');
-      assert(/provider errors/i.test(message), 'Metrics task should mention provider errors.');
-      assert(/breakdown/i.test(message), 'Metrics task should mention breakdown output.');
-    }
-    if (taskTemplate.id === 'aglit-session-workflow-mining-on-demand') {
-      assert(/session/i.test(message), 'Session workflow task should mention sessions.');
-      assert(/skills/i.test(message), 'Session workflow task should mention skills.');
-      assert(/agents\.md/i.test(message), 'Session workflow task should mention agents.md.');
-      assert(/CLAUDE\.md/i.test(message), 'Session workflow task should mention CLAUDE.md.');
-      assert(/GEMINI\.md/i.test(message), 'Session workflow task should mention GEMINI.md.');
-    }
-    if (taskTemplate.id === 'aglit-dwight-email-trigger') {
-      assert(taskTemplate.runMode === 'scheduled', 'Dwight email task should be scheduled.');
-      assert(taskTemplate.task.trigger.length === 1, 'Dwight email task should have one trigger.');
-      assert(
-        taskTemplate.task.trigger[0]?.type === 'email',
-        'Dwight email task should use an email trigger.'
-      );
-      assert(
-        /pricing|deployment|procurement/i.test(message),
-        'Dwight email task should cover pricing, deployment, and procurement.'
-      );
-      assert(
-        taskExecutionMetadata?.openWindowedChat === false,
-        'Dwight email task should stay backgrounded.'
-      );
-    }
-    if (taskTemplate.id === 'aglit-gilfoyle-email-trigger') {
-      assert(taskTemplate.runMode === 'scheduled', 'Gilfoyle email task should be scheduled.');
-      assert(
-        /security|architecture|codebase/i.test(message),
-        'Gilfoyle email task should cover security, architecture, and code-backed answers.'
-      );
-      assert(
-        taskExecutionMetadata?.openWindowedChat === false,
-        'Gilfoyle email task should stay backgrounded.'
+        /aglit-canary-\{\{workflow.runId\}\}/i.test(message),
+        'Integrations task should define the canary marker.'
       );
     }
   }
@@ -319,7 +203,7 @@ function run(): void {
       {
         ok: true,
         slug: manifest.slug,
-        agents: resources.agents.map(agent => ({ id: agent.id, name: agent.name })),
+        tasks: resources.tasks.map(task => task.id),
       },
       null,
       2

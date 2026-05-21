@@ -353,7 +353,7 @@ export interface CustomEmbeddingModelInfo {
 /**
  * Built-in TTS providers + custom
  */
-export type TTSProvider = 'kokoro' | 'custom';
+export type TTSProvider = 'cartesia' | 'custom';
 
 export interface TTSModelInfo {
   id: string;
@@ -363,11 +363,11 @@ export interface TTSModelInfo {
 }
 
 export const TTS_MODELS: Record<Exclude<TTSProvider, 'custom'>, TTSModelInfo[]> = {
-  kokoro: [
+  cartesia: [
     {
-      id: 'kokoro-v1.0',
-      name: 'Kokoro v1.0',
-      voices: ['af_heart', 'af_bella', 'af_nicole', 'af_sarah', 'am_adam', 'am_michael'],
+      id: 'sonic-3.5',
+      name: 'Cartesia Sonic 3.5',
+      voices: ['f786b574-daa5-4673-aa0c-cbe3e8534c02'],
       isDefault: true,
     },
   ],
@@ -390,7 +390,7 @@ export function getDefaultTTSModel(provider: TTSProvider): TTSModelInfo | undefi
 /**
  * Built-in STT providers + custom
  */
-export type STTProvider = 'whisper' | 'custom';
+export type STTProvider = 'cartesia' | 'custom';
 
 export interface STTModelInfo {
   id: string;
@@ -399,12 +399,8 @@ export interface STTModelInfo {
 }
 
 export const STT_MODELS: Record<Exclude<STTProvider, 'custom'>, STTModelInfo[]> = {
-  whisper: [
-    { id: 'turbo', name: 'Whisper Turbo' },
-    { id: 'base', name: 'Whisper Base' },
-    { id: 'small', name: 'Whisper Small', isDefault: true },
-    { id: 'medium', name: 'Whisper Medium' },
-    { id: 'large-v3', name: 'Whisper Large v3' },
+  cartesia: [
+    { id: 'ink-whisper', name: 'Cartesia Ink Whisper', isDefault: true },
   ],
 };
 
@@ -487,7 +483,7 @@ export interface RegisteredEndpoint {
 export interface SelectedEndpointConfig {
   /** Type of provider: built-in or custom */
   type: 'builtin' | 'custom';
-  /** For builtin: provider name (e.g., 'kokoro', 'whisper') */
+  /** For builtin: provider name (e.g., 'cartesia') */
   builtinProvider?: string;
   /** For custom: ID of the registered endpoint */
   endpointId?: string;

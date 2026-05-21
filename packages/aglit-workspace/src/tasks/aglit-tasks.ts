@@ -1,77 +1,46 @@
 import type { AglitTaskTemplate } from '@aglit-ai/template-workspace';
-import { createOnDemandCreateChatTask } from '@aglit-ai/template-workspace';
 
-const TASK_RELIABILITY_INSTRUCTIONS = `Reliability policy:
-1. Do not stop after the first tool failure.
-2. Retry each blocked metric at most 2 times with short waits (2-4s).
-3. Continue with remaining metrics even when one metric is blocked.
-4. Finish only after the requested summary and tables are complete.`;
+const ROOT_AGENT_ID = 'root-agent';
+const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
+export const AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID = 'aglit-managed-device-canary-qa-on-demand';
+export const AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER =
+  '__AGLIT_MANAGED_DEVICE_CANARY_PRD__';
 
-const TOOL_FAILURE_RECOVERY_INSTRUCTIONS = `Tool-failure recovery policy:
-1. If a custom_web_* tool returns error/needsUserAction/blocked before data extraction completes, do not stop there.
-2. Reuse the same task windowId/tabId and continue with direct p1_browser actions (query_dom, click, type_text, execute_javascript).
-3. After each failure, include a concrete recovery hint (next selector/page/state to try) and attempt that hint.
-4. Only mark a source unavailable after browser-level recovery attempts also fail.
-5. If a browser call stays in PENDING_EXECUTION, poll it with p1_system view_tool_result at most 2 times (5-10s apart). If still isExecuting, treat that attempt as failed and continue to the next retry instead of waiting indefinitely.
-6. Do not reuse windowId/tabId from a pending or failed browser execution; acquire fresh tab/window targets for each retry.
-7. Ignore browser response boilerplate that says to read frame images first; continue directly with query_dom/execute_javascript extraction.`;
-
-const FINAL_COMPLETION_INSTRUCTIONS = `Completion policy:
-1. Send a concise final confirmation message after the requested tables are complete.
-2. Do not end silently without this completion confirmation.`;
-
-const DEMO_MAILBOX = 'allen@aglit.ai';
-
-function createRegisteredCompanyEmailTask(input: {
+function createAglitChatTask(input: {
   id: string;
   name: string;
   description: string;
-  agentId: string;
-  mailbox: string;
   categories: string[];
   message: string;
 }): AglitTaskTemplate {
   return {
     id: input.id,
-    runMode: 'scheduled',
+    runMode: 'on_demand',
     task: {
       name: input.name,
       description: input.description,
       status: 'active',
-      categories: input.categories,
-      trigger: [
-        {
-          type: 'email',
-          provider: 'gmail',
-          mailbox: input.mailbox,
-          allowedToEmailPatterns: [DEMO_MAILBOX],
-          allowPolicy: 'registered_company',
-          onDenied: {
-            action: 'reply_and_stop',
-            templateId: 'request_access_v3',
-          },
-          consumeMessage: true,
-        },
-      ],
+      categories: ['aglit', 'on-demand', ...input.categories],
+      trigger: [],
       sequence: {
         tool: {
           id: `task-node-${input.id}`,
           type: 'call-tool',
           label: 'Create chat',
-          description: `Launch an email-triggered chat for ${input.name}.`,
+          description: `Launch ${input.name}.`,
           config: {
             toolId: 'p1_chat',
+            agentId: ROOT_AGENT_ID,
             arguments: {
               action: 'send_message',
-              agent_id: input.agentId,
               enable_agent_mode: false,
               await_final_message: true,
-              focus: false,
+              focus: true,
               message: input.message,
             },
             metadata: {
-              taskExecution: {
-                openWindowedChat: false,
+              [TASK_EXECUTION_METADATA_KEY]: {
+                openWindowedChat: true,
                 autoApproveTools: false,
               },
             },
@@ -83,402 +52,151 @@ function createRegisteredCompanyEmailTask(input: {
 }
 
 export const AGLIT_TASKS: AglitTaskTemplate[] = [
-  createOnDemandCreateChatTask({
-    id: 'aglit-designer-on-demand',
-    name: 'Aglit Designer Task',
+  createAglitChatTask({
+    id: AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID,
+    name: 'Managed Device Canary QA',
     description:
-      'Run a low-risk product design task in the Aglit workspace assistant context and return concrete design output.',
-    agentId: 'aglit-lucas-agent',
-    categories: ['aglit', 'design', 'on-demand'],
-    autoApproveTools: false,
-    chatArguments: {
-      await_final_message: true,
-      focus: true,
-    },
-    message: `Run this product design task:
-1. Produce a concrete design direction for the requested feature or flow.
-2. Return a concise spec including layout notes, copy direction, and acceptance criteria.
-3. List open questions that need human decision before implementation.`,
+      'Run the production managed-device canary from the PRD.md source-of-truth checklist.',
+    categories: ['canary', 'qa', 'managed-device', 'release'],
+    message: AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER,
   }),
-  {
-    id: 'aglit-desktop-app-release-on-demand',
-    runMode: 'on_demand',
-    task: {
-      name: 'Aglit Desktop App Release',
-      description:
-        'Run the desktop app release flow, open the generated app, complete Gemini OAuth, and send hello.',
-      status: 'active',
-      categories: ['aglit', 'release', 'desktop-app', 'on-demand'],
-      trigger: [],
-      sequence: {
-        tool: {
-          id: 'task-node-aglit-desktop-app-release-on-demand',
-          type: 'call-tool',
-          label: 'Create chat',
-          description: 'Launch an on-demand desktop release run.',
-          config: {
-            toolId: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: 'root-agent',
-              enable_agent_mode: false,
-              await_final_message: true,
-              focus: true,
-              message: `Execute this desktop app release checklist end-to-end:
-1. Run the desktop release/deploy command from the aglit-ai repo.
-2. Open the generated desktop app build.
-3. Complete Gemini OAuth inside the desktop app if login is pending.
-4. Send a "hello" message using Gemini in the desktop app.
-5. Return a concise pass/fail report with proof notes for each step.`,
-            },
-            metadata: {
-              taskExecution: {
-                openWindowedChat: true,
-                autoApproveTools: false,
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-  {
-    id: 'aglit-implement-feature-x-on-demand',
-    runMode: 'on_demand',
-    task: {
-      name: 'Implement Feature X in Aglit AI',
-      description:
-        'Implement feature x in the Aglit AI codebase and return a tested implementation summary.',
-      status: 'active',
-      categories: ['aglit', 'engineering', 'implementation', 'on-demand'],
-      trigger: [],
-      sequence: {
-        tool: {
-          id: 'task-node-aglit-implement-feature-x-on-demand',
-          type: 'call-tool',
-          label: 'Create chat',
-          description: 'Launch an on-demand implementation run with Lucas.',
-          config: {
-            toolId: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: 'aglit-lucas-agent',
-              enable_agent_mode: false,
-              await_final_message: true,
-              focus: true,
-              message: `Implement feature x in Aglit AI.
-
-Codebase location:
-- ~/Projects/aglit-ai
-
-Execution checklist:
-1. Clarify assumptions and scope for "feature x" from the current request context.
-2. If "feature x" is not concretely specified, ask for clarification and do not make code changes until scope is confirmed.
-3. Implement the smallest complete change set needed in the repo.
-4. Run relevant validation (tests, type-check, or targeted build) for changed areas.
-5. Return:
-   - files changed
-   - behavior implemented
-   - test/validation results
-   - any follow-up work that remains.`,
-            },
-            metadata: {
-              taskExecution: {
-                openWindowedChat: true,
-                autoApproveTools: false,
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-  {
-    id: 'aglit-cloudflare-past-hour-fix-pr-on-demand',
-    runMode: 'on_demand',
-    task: {
-      name: 'Cloudflare Error Triage (Past Hour) + PR Fix',
-      description:
-        'Review Cloudflare errors from the past hour, implement a fix in Aglit AI, and prepare a PR.',
-      status: 'active',
-      categories: ['aglit', 'cloudflare', 'engineering', 'incident-response', 'on-demand'],
-      trigger: [],
-      sequence: {
-        tool: {
-          id: 'task-node-aglit-cloudflare-past-hour-fix-pr-on-demand',
-          type: 'call-tool',
-          label: 'Create chat',
-          description: 'Launch an on-demand Cloudflare triage + PR run with Lucas.',
-          config: {
-            toolId: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: 'aglit-lucas-agent',
-              enable_agent_mode: false,
-              await_final_message: true,
-              focus: true,
-              message: `Look at Cloudflare logs from the past hour and cut a PR fixing the issue.
-
-Execution requirements:
-1. Inspect Cloudflare logs/events for the last 1 hour and identify the highest-impact recurring error.
-2. Create and use a dedicated git worktree from the main repository so edits do not touch the active default branch workspace used by other agents.
-3. Map the failure to code in ~/Projects/aglit-ai within that worktree and implement the fix.
-4. Run relevant validation (tests/type-check/build) covering the change.
-5. Prepare PR-ready output:
-   - branch name
-   - worktree path used
-   - commit summary
-   - PR title
-   - PR body with root cause, fix, and validation evidence
-6. Include any remaining risks or follow-up items if full closure is not possible.`,
-            },
-            metadata: {
-              taskExecution: {
-                openWindowedChat: true,
-                autoApproveTools: false,
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-  {
-    id: 'aglit-cloudflare-error-log-breakdown-on-demand',
-    runMode: 'on_demand',
-    task: {
-      name: 'Aglit Cloudflare Error Log Breakdown',
-      description:
-        'Review Cloudflare error logs from the last 24 hours and return a table-based breakdown.',
-      status: 'active',
-      categories: ['aglit', 'cloudflare', 'observability', 'on-demand'],
-      trigger: [],
-      sequence: {
-        tool: {
-          id: 'task-node-aglit-cloudflare-error-log-breakdown-on-demand',
-          type: 'call-tool',
-          label: 'Create chat',
-          description: 'Launch an on-demand Cloudflare observability run.',
-          config: {
-            toolId: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: 'root-agent',
-              enable_agent_mode: false,
-              await_final_message: true,
-              focus: true,
-              message: `Open this Cloudflare Workers events page with browser tools in a dedicated tab/window for this task (do not reuse or navigate the user's active tab), then view the data:
-https://dash.cloudflare.com/8ccd8a0c0c37fbe50594937c55680004/workers/services/view/aglit-public-api/production/observability/events?filterCombination=%22and%22&calculations=%5B%7B%22operator%22%3A%22count%22%7D%5D&orderBy=%7B%22value%22%3A%22count%22%2C%22limit%22%3A10%2C%22order%22%3A%22desc%22%7D&timeframe=24h&conditions=%7B%7D&conditionCombination=%22and%22&alertTiming=%7B%22interval%22%3A300%2C%22window%22%3A900%2C%22timeBeforeFiring%22%3A600%2C%22timeBeforeResolved%22%3A600%7D&filters=%5B%7B%22key%22%3A%22%24metadata.error%22%2C%22type%22%3A%22string%22%2C%22operation%22%3A%22exists%22%7D%5D
-
-Then return this 24-hour error summary:
-1. Total error count in the last 24 hours.
-2. A markdown table of top errors/signatures by count.
-3. A markdown table of top routes/paths by count.
-4. A markdown table of top status codes by count.
-5. A markdown table of top colo/datacenter values by count.
-
-Use up to 10 rows per table and include a short summary of the highest-impact issue.
-
-${TASK_RELIABILITY_INSTRUCTIONS}
-
-${TOOL_FAILURE_RECOVERY_INSTRUCTIONS}
-
-If Cloudflare data is unavailable after retries, include a clear unavailable/source note in the final table.`,
-            },
-            metadata: {
-              taskExecution: {
-                openWindowedChat: true,
-                autoApproveTools: false,
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-  {
-    id: 'aglit-key-metrics-24h-on-demand',
-    runMode: 'on_demand',
-    task: {
-      name: 'Aglit Key Metrics (24h)',
-      description:
-        'Collect key product and reliability metrics from the last 24 hours and summarize trends.',
-      status: 'active',
-      categories: ['aglit', 'analytics', 'metrics', 'on-demand'],
-      trigger: [],
-      sequence: {
-        tool: {
-          id: 'task-node-aglit-key-metrics-24h-on-demand',
-          type: 'call-tool',
-          label: 'Create chat',
-          description: 'Launch an on-demand analytics snapshot run.',
-          config: {
-            toolId: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: 'root-agent',
-              enable_agent_mode: false,
-              await_final_message: true,
-              focus: true,
-              message: `Run this Google Analytics on-demand QA snapshot in background tabs only (do not navigate the user's active tab).
-
-Scope:
-1. Use Google Analytics only. Do not open Datadog or Cloudflare.
-2. Set and verify date range = "Last 2 days" before extraction.
-3. Reuse one dedicated GA background tab for this run when possible.
-
-Collect:
-1. Downloads.
-2. Creates / agents launched.
-3. Tools used.
-4. Total errors = client_error + provider_error.
-5. Provider errors breakdown (bars).
-6. Rough top request themes.
-
-Execution:
-1. For each metric, try "custom_web_google_analytics action=ask" first, then direct "p1_browser" ("query_dom" / "execute_javascript") fallback.
-2. Max 2 attempts per metric total; no infinite waits.
-3. If a browser call is pending, poll at most 2 times, then continue to fallback/next metric.
-4. Never fabricate values.
-
-Return:
-1. Short executive summary.
-2. Markdown table for key metrics (downloads, creates, tools used, total errors).
-3. Markdown table for request themes.
-4. Caveats and source notes per metric.
-
-${TASK_RELIABILITY_INSTRUCTIONS}
-
-${TOOL_FAILURE_RECOVERY_INSTRUCTIONS}
-
-${FINAL_COMPLETION_INSTRUCTIONS}
-
-Data rules:
-1. Prefer real Last-2-days hourly/cumulative points.
-2. If only a total is available, write one point using a real date label and status "stale".
-3. If a metric remains unavailable after retries, include a clear unavailable/source note.`,
-            },
-            timeoutMs: 720000,
-            metadata: {
-              taskExecution: {
-                openWindowedChat: true,
-                autoApproveTools: false,
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-  createOnDemandCreateChatTask({
-    id: 'aglit-marketing-video-on-demand',
-    name: 'Aglit Marketing Video Task',
-    description: 'Run a low-risk marketing content generation task in root agent context.',
-    agentId: 'root-agent',
-    categories: ['aglit', 'marketing', 'video', 'on-demand'],
-    message: `Run this marketing video task:
-1. Draft a short-form launch video concept with script and shot plan.
-2. Generate final production-ready prompt copy for the selected style.
-3. Return the final deliverable package: concept, script, prompt, and publish checklist.`,
-  }),
-  createOnDemandCreateChatTask({
-    id: 'aglit-branding-assets-rollout-on-demand',
-    name: 'Aglit Branding Assets Rollout Task',
+  createAglitChatTask({
+    id: 'aglit-smoke-test-on-demand',
+    name: 'Smoke Test',
     description:
-      'Regenerate Aglit branding assets from the repo scripts, verify icon propagation, and update external social/payment platform icons.',
-    agentId: 'aglit-lucas-agent',
-    categories: ['aglit', 'branding', 'assets', 'icons', 'on-demand'],
-    chatArguments: {
-      enable_agent_mode: false,
-      await_final_message: true,
-      focus: true,
-    },
-    autoApproveTools: false,
-    message: `Run this Aglit branding rollout task end-to-end.
+      'Verify that desktop, browser, and terminal tools are available, reliable, and wired into the current computer session.',
+    categories: ['smoke-test', 'qa', 'tools'],
+    message: `Run an Aglit local smoke test for the current computer session.
 
-Codebase location:
-- ~/Projects/aglit-ai
-
-Execution checklist:
-1. Regenerate all branding assets using the canonical script:
-   - node packages/types/scripts/generate-branding-assets.js
-2. If a new app icon or transparent icon source is provided, copy them into:
-   - packages/types/assets/branding/icon-source.png
-   - packages/types/assets/branding/icon-transparent.png
-   Then rerun:
-   - node packages/types/scripts/generate-branding-assets.js
-3. Verify the generated assets are propagated to desktop app, mobile app (iOS + Android assets), web app, favicon outputs, and browser extension icon folders.
-4. Return a concise summary of changed files and what was regenerated.
-5. Then update external brand icons (or attempt and report status) for:
-   - Stripe
-   - Instagram
-   - LinkedIn
-   - Facebook
-   - Reddit
-   - Discord
-   - TikTok
-6. External-account guardrail: for every platform, use the company account only (never personal accounts).
-7. Before changing any icon, explicitly verify the active page/profile is the Aglit company page/account (handle/name should match "aglit-ai" or "Aglit AI"). If it does not match, stop that platform update and report blocked-account-mismatch.
-8. For each external platform, report one status: updated, blocked-login, blocked-permission, blocked-account-mismatch, or skipped, with one-line next action when blocked.
-
-Return:
-1. Commands run.
-2. Local asset propagation verification summary.
-3. External platform status table for Stripe, Instagram, LinkedIn, Facebook, Reddit, Discord, and TikTok.
-4. Any follow-up manual steps still required.`,
-  }),
-  createOnDemandCreateChatTask({
-    id: 'aglit-session-workflow-mining-on-demand',
-    name: 'Aglit Session Workflow Mining Task',
-    description:
-      'Mine Claude, Codex, and Gemini repo sessions into reusable skills and update repo-level agent instruction files.',
-    agentId: 'aglit-lucas-agent',
-    categories: ['aglit', 'developer-enablement', 'knowledge-capture', 'terminal', 'cli'],
-    message: `Mine prior Claude, Codex, and Gemini sessions for this repository and convert the repeated patterns into durable project guidance.
-
-Scope:
-1. Scrape session history for this repo only.
-2. Identify repeated successful workflows, repeated corrections, repeated commands, and repeated failure modes.
-3. Create or update project-specific skills for the workflows that are stable and reusable.
-4. Update the root repo instruction files:
-   - agents.md
-   - CLAUDE.md
-   - GEMINI.md
-
-Execution requirements:
-1. Ground every change in actual session evidence from this repo instead of inventing new conventions.
-2. Prefer consolidating repeated patterns over copying one-off prompts.
-3. Capture:
-   - common task entrypoints
-   - repo-specific commands that worked
-   - validation steps that were repeatedly required
-   - common mistakes and guardrails
-   - stable model-specific guidance when Claude, Codex, and Gemini need different instructions
-4. Keep the resulting instruction files concise and action-oriented.
-5. Do not add generic AI advice or boilerplate that is not justified by session history.
-6. If an existing skill already covers a workflow, improve it instead of duplicating it.
-7. Run the smallest validation needed for any files you change.
-
-Return:
-1. The workflows you extracted.
-2. Which skills were created or updated.
-3. Exactly what changed in agents.md, CLAUDE.md, and GEMINI.md.
-4. Any session clusters that looked useful but were too noisy to codify safely.`,
-  }),
-  createRegisteredCompanyEmailTask({
-    id: 'aglit-agle-email-trigger',
-    name: 'Agle Email Trigger',
-    description:
-      'Handle registered-company inbound Aglit product and engineering email for Agle using the demoaglit monitored mailbox.',
-    agentId: 'aglit-agle-agent',
-    mailbox: 'agle@aglit.ai',
-    categories: ['aglit', 'engineering', 'product', 'email'],
-    message: `Handle this inbound Aglit product or engineering email end-to-end.
+Goal:
+- Ensure desktop, browser, and terminal tools actually work reliably and are hooked up.
 
 Requirements:
-1. Answer with direct product and implementation context from the Aglit codebase when relevant.
-2. If the request implies code changes, inspect the repo before proposing or making them.
-3. If the thread needs a longer artifact, generate a polished Google Doc, Sheet, or Slide and share it before replying.
-4. Send the final response back on the same email thread via respond_to_user exactly once.`,
+1. Desktop: use p1_desktop for a non-destructive check such as listing apps or inspecting the active desktop/app state.
+2. Browser: use p1_browser for a non-destructive check such as opening or inspecting a simple page in a background/safe tab.
+3. Terminal: use p1_terminal for a non-destructive shell check such as printing the working directory, Node version, and a short echo.
+4. Verify each tool returns structured evidence, not just a launched request.
+5. Retry a failed check once with a short wait, then continue to the remaining checks.
+6. Do not make durable changes to the machine.
+
+Return:
+1. A concise pass/fail table with rows for desktop, browser, and terminal.
+2. The exact evidence for each row: command/action used, observed output or state, and any retry.
+3. A final overall status: pass, partial, or fail.
+4. Any wiring issue that would block task launch, live streams, or future automation.`,
+  }),
+  createAglitChatTask({
+    id: 'aglit-computer-setup-on-demand',
+    name: 'Computer Setup',
+    description:
+      'Prepare a managed computer by installing required Aglit, Codex, Claude, and browser extension software when missing.',
+    categories: ['computer-setup', 'managed-device', 'installation'],
+    message: `Set up this computer for Aglit managed-device use.
+
+Goal:
+- Ensure the required browser extensions and desktop apps are installed, without reinstalling anything that is already present.
+
+Install or verify:
+1. Chrome extension: Aglit AI.
+2. Chrome extension: Codex.
+3. Chrome extension: Claude.
+4. Desktop app: Aglit AI.
+5. Desktop app: Codex App.
+6. Desktop app: Claude App.
+
+Execution requirements:
+1. First inspect the current machine state with desktop, browser, and terminal tools.
+2. For each item, determine whether it is already installed and usable.
+3. Install only missing items.
+4. Prefer official/stable install paths already used by this repo or the local managed-device runtime.
+5. Do not remove existing apps, profiles, extensions, or user data.
+6. If an installer requires user credentials, MFA, or manual approval, stop at that step and report exactly what is needed.
+7. After installation or verification, run a quick launch/availability check for each app and extension.
+
+Return:
+1. A table with each item, status (already-installed, installed, blocked, failed), and evidence.
+2. Any manual follow-up needed.
+3. A final setup readiness status for Aglit managed-device workflows.`,
+  }),
+  createAglitChatTask({
+    id: 'aglit-account-login-on-demand',
+    name: 'Account Login',
+    description:
+      'Login managed-device accounts using package-local managed-device account credentials, starting with allen@aglit.ai.',
+    categories: ['account-login', 'managed-device', 'credentials'],
+    message: `Login managed-device accounts for this computer.
+
+Credential source:
+- Use the gitignored managed-devices package secret tree, restored from Google Secret Manager.
+- Secret root: packages/managed-devices/secrets
+- Per-device private key path pattern: packages/managed-devices/secrets/identities/<deviceId>/app-rsa-key.pem
+- Per-device account path pattern: packages/managed-devices/secrets/accounts/<deviceId>/accounts.json
+- Account credentials should be stored in Google Secret Manager as aglit-managed-device-accounts-<deviceId>.
+- Managed-device private keys should be stored in Google Secret Manager as aglit-managed-device-identity-<deviceId>.
+- If the local package secret tree is missing, restore it with: pnpm --filter @aglit-ai/managed-devices run secrets:restore:canary
+- Do not print, log, copy, or summarize raw passwords or tokens.
+
+Account for now:
+- allen@aglit.ai
+
+Login targets:
+1. Google
+2. GitHub
+3. Vercel
+
+Execution requirements:
+1. Resolve the current managed device id from local managed-device/runtime context when possible.
+2. Locate the account credentials restored for that device under packages/managed-devices/secrets/accounts/<deviceId>/accounts.json.
+3. If credentials are missing, report the expected path and stop without inventing credentials.
+4. Use browser-visible login flows for Google, GitHub, and Vercel.
+5. Submit the stored password only into the intended login page for allen@aglit.ai.
+6. If MFA, CAPTCHA, passkey, or external approval is required, stop and report the exact blocker.
+7. Confirm login by inspecting account identity or a signed-in page for each service.
+8. For Google, also generate the desktop Google OAuth consent URL from the local runtime using /oauth/google/auth-url, open it in the same browser profile, approve the full workspace scopes for allen@aglit.ai, and verify the desktop OAuth store has Gmail/Docs/Sheets/Drive permissions.
+9. Required Google OAuth scopes include openid, userinfo.profile, userinfo.email, drive, drive.file, documents, spreadsheets, presentations, gmail.modify, and gmail.send.
+10. For mailbox-only debugging, use /oauth/google/auth-url with gmail.modify and gmail.send scopes and verify /oauth/google/mailbox-status for allen@aglit.ai.
+
+Return:
+1. A table for Google, GitHub, and Vercel with status: logged-in, already-logged-in, blocked-mfa, blocked-captcha, missing-credentials, failed.
+2. Google OAuth readiness for Gmail, Docs, Sheets, and Drive, including missing scopes if any.
+3. Any required manual follow-up.`,
+  }),
+  createAglitChatTask({
+    id: 'aglit-integrations-sanity-on-demand',
+    name: 'Integrations Sanity',
+    description:
+      'Verify task launch and core integrations by exercising GitHub, Vercel, Google Docs, Gmail, and Google Sheets with rich artifacts.',
+    categories: ['integrations', 'canary', 'qa'],
+    message: `Run the Aglit managed-device integrations sanity check.
+
+Goal:
+- Verify that tasks and integrations work end-to-end after Computer Setup and Account Login have passed.
+- This is the managed-device canary smoke test for integration readiness.
+
+Prerequisites:
+1. Computer Setup task has already verified required apps and extensions.
+2. Account Login task has already signed in allen@aglit.ai where required.
+3. If a prerequisite is not true, stop and report which prerequisite failed.
+
+Required integration checks:
+1. GitHub: create a small PR against an appropriate low-risk test/sandbox repo or branch. The PR must include a unique canary marker, a short body, and evidence that it was submitted. Do not modify production code unless the repo explicitly has a canary/sandbox path.
+2. Vercel: start or deploy a tiny canary app/project using the signed-in account. Verify the deployment page or app URL loads. Prefer a disposable canary project/app if available.
+3. Google Docs: create a polished Google Doc with a title, heading hierarchy, a table, bullets, bold/italic formatting, and at least one embedded or attached image. Include the unique canary marker in the document.
+4. Gmail: send an email from allen@aglit.ai to allen@aglit.ai with the unique canary marker, a formatted body, and at least one attachment or image. Do not send to external recipients.
+5. Google Sheets: create a spreadsheet with multiple tabs or sections, formulas, formatting, a chart or table-style summary, and an image/attachment reference where supported. Include the unique canary marker.
+
+Artifact requirements:
+1. Use a unique canary marker: aglit-canary-{{workflow.runId}}.
+2. Attach or generate at least one small test image for the Docs/Gmail/Sheets checks.
+3. Use real integrations and visible proof surfaces; do not treat a draft-only or local-only file as a pass.
+4. Keep all created assets clearly named as canary/test artifacts.
+5. Do not expose raw secrets, cookies, tokens, or passwords in outputs.
+
+Return:
+1. A pass/fail table for task launch, GitHub PR, Vercel app, Google Doc, Gmail email, and Google Sheet.
+2. Links or stable identifiers for every created artifact.
+3. A short proof note for each integration.
+4. Cleanup recommendations for any disposable canary artifacts.
+5. Final overall canary status: pass, partial, or fail.`,
   }),
 ];

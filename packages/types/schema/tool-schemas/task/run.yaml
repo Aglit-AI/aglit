@@ -22,9 +22,6 @@ $defs:
           - manual
           - scenario
         description: Execution source label for task run metadata.
-      agentId:
-        type: string
-        description: Optional agent ID used for tool execution context.
       sessionId:
         type: string
         description: Optional session ID used for tool execution context.
@@ -75,6 +72,12 @@ $defs:
       runId:
         type: string
         description: Run ID.
+      sessionId:
+        type: string
+        description: Session ID created for the run.
+      agentId:
+        type: string
+        description: Agent ID configured by the task sequence for the run.
       run:
         $ref: "#/$defs/TaskRunDef"
         description: Run.

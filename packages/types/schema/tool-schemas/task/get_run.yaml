@@ -37,6 +37,9 @@ $defs:
       taskId:
         type: string
         description: Task ID.
+      agentId:
+        type: string
+        description: Agent ID configured by the task sequence for this run.
       run:
         $ref: "#/$defs/TaskRunDef"
         description: Run.

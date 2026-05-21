@@ -3,10 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
 import { AGLIT_SKILLS } from '../dist/src/skills/index.js';
+import {
+  AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER,
+  AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID,
+} from '../dist/src/tasks/aglit-tasks.js';
 import { assertExportSanity } from '../../template-workspace/scripts/export-sanity-checks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
 async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
@@ -26,13 +31,54 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
   await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
 }
 
+async function readManagedDeviceCanaryPrd(): Promise<string> {
+  const prdPath = path.join(repoRoot, 'PRD.md');
+  const prd = await fs.readFile(prdPath, 'utf8');
+  const trimmed = prd.trim();
+  if (!trimmed) {
+    throw new Error(`Managed-device canary PRD is empty: ${prdPath}`);
+  }
+  return [
+    'Run the Aglit managed-device canary exactly as defined below.',
+    '',
+    'Important execution rules:',
+    '- Treat this PRD content as the source of truth for the task.',
+    '- Start by launching or selecting the Aglit App/workspace through the normal product UI.',
+    '- Run production web and production mobile first.',
+    '- Use local desktop/mobile dev only to debug production failures.',
+    '- End with the required summary and feature evidence tables from the PRD.',
+    '',
+    '--- BEGIN PRD.md ---',
+    trimmed,
+    '--- END PRD.md ---',
+  ].join('\n');
+}
+
+async function buildExportResources(): Promise<typeof AGLIT_AGLIT_PACKAGE.resources> {
+  const resources = JSON.parse(
+    JSON.stringify(AGLIT_AGLIT_PACKAGE.resources)
+  ) as typeof AGLIT_AGLIT_PACKAGE.resources;
+  const prdTask = resources.tasks.find(task => task.id === AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID);
+  if (!prdTask) {
+    throw new Error(
+      `Missing PRD-backed managed-device canary task: ${AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID}`
+    );
+  }
+  const args = prdTask.task.sequence.tool.config.arguments as Record<string, unknown>;
+  if (args.message !== AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER) {
+    throw new Error('PRD-backed managed-device canary task message must use the export placeholder.');
+  }
+  args.message = await readManagedDeviceCanaryPrd();
+  return resources;
+}
+
 async function run(): Promise<void> {
   const outputRootArg = process.argv[2];
   const outputRoot = outputRootArg
     ? path.resolve(process.cwd(), outputRootArg)
     : path.resolve(__dirname, '../dist/defaults');
 
-  const { resources } = AGLIT_AGLIT_PACKAGE;
+  const resources = await buildExportResources();
   const primaryAssistant = resources.agents.find(
     agent => agent.id === AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId
   );

@@ -50,9 +50,9 @@ const buildChatSequence = (params: {
     description: params.description,
     config: {
       toolId: 'p1_chat',
+      agentId: MYRA_PERSONALIZATION_AGENT_ID,
       arguments: {
         action: 'send_message',
-        agent_id: MYRA_PERSONALIZATION_AGENT_ID,
         message: MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE,
         create_session_id: '{{workflow.runId}}',
         await_response: false,

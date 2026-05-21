@@ -33,6 +33,9 @@ $defs:
       taskId:
         type: string
         description: Task ID.
+      agentId:
+        type: string
+        description: Agent ID configured by the task sequence for these runs.
       runs:
         type: array
         items:
