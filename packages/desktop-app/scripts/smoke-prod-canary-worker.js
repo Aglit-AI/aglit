@@ -3142,8 +3142,6 @@ async function runVoiceWebSocketProbe({
 }
 
 async function generateSpeechAudio({
-  resourcesRoot,
-  modelDir,
   outputPath,
   text,
   agentId,
@@ -3151,43 +3149,31 @@ async function generateSpeechAudio({
   reason,
 }) {
   let speakResult = null;
-  let generatedByHelper = false;
-  if (resourcesRoot) {
-    generatedByHelper = await tryGenerateKokoroAudio({
-      resourcesRoot,
-      modelDir,
-      outputPath,
-      text,
-    });
-  }
-
-  if (!generatedByHelper) {
-    const speak = await executeTool({
-      agentId,
-      timeoutMs: 600_000,
-      request: {
-        jsonrpc: '2.0',
-        id: `smoke-avatar-speak-${Date.now()}`,
-        params: {
-          name: 'p1_avatar',
-          arguments: {
-            action: 'speak',
-            text,
-            speak_action: 'idle',
-            speak_emotion: 'neutral',
-            force_file: true,
-            output_path: outputPath,
-            x_aglit_ai_tool_reason: reason,
-          },
+  const speak = await executeTool({
+    agentId,
+    timeoutMs: 600_000,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-avatar-speak-${Date.now()}`,
+      params: {
+        name: 'p1_avatar',
+        arguments: {
+          action: 'speak',
+          text,
+          speak_action: 'idle',
+          speak_emotion: 'neutral',
+          force_file: true,
+          output_path: outputPath,
+          x_aglit_ai_tool_reason: reason,
         },
-        context: { agentId, sessionId },
       },
-    });
-    speakResult = speak.data && speak.data.result ? speak.data.result : null;
-    if (!speakResult || speakResult.isError) {
-      const detail = speakResult ? extractJsonText(speakResult) : '';
-      throw new Error(`p1_avatar speak failed${detail ? `: ${detail.slice(0, 400)}` : ''}`);
-    }
+      context: { agentId, sessionId },
+    },
+  });
+  speakResult = speak.data && speak.data.result ? speak.data.result : null;
+  if (!speakResult || speakResult.isError) {
+    const detail = speakResult ? extractJsonText(speakResult) : '';
+    throw new Error(`p1_avatar speak failed${detail ? `: ${detail.slice(0, 400)}` : ''}`);
   }
 
   if (!fileExists(outputPath)) {
@@ -3198,88 +3184,8 @@ async function generateSpeechAudio({
   }
 
   return {
-    generatedByHelper,
-    generatedByAvatarTool: !generatedByHelper,
+    generatedByAvatarTool: true,
   };
-}
-
-function getKokoroMainLogCandidates(smokeUserData) {
-  const candidates = new Set();
-  const envPath = (process.env.AGLIT_SMOKE_MAIN_LOG_PATH || '').trim();
-  if (envPath) {
-    candidates.add(path.resolve(envPath));
-  }
-
-  if (smokeUserData) {
-    candidates.add(path.join(smokeUserData, 'logs', 'main.log'));
-    candidates.add(path.join(smokeUserData, 'logs', 'dev-main.log'));
-  }
-
-  if (process.platform === 'darwin') {
-    candidates.add(
-      path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app', 'main.log')
-    );
-    candidates.add(
-      path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai-dev', 'desktop-app', 'main.log')
-    );
-    candidates.add(path.join(os.homedir(), 'Library', 'Logs', 'Aglit AI', 'main.log'));
-    candidates.add(path.join(os.homedir(), 'Library', 'Logs', 'Aglit AI (Dev)', 'main.log'));
-  }
-
-  return Array.from(candidates);
-}
-
-async function assertKokoroCanarySignal({ smokeUserData, timeoutMs }) {
-  const logCandidates = getKokoroMainLogCandidates(smokeUserData);
-  const deadline = Date.now() + timeoutMs;
-  let lastChunk = '';
-  let lastPath = '';
-  let observedAnyLogData = false;
-
-  while (Date.now() < deadline) {
-    for (const logPath of logCandidates) {
-      const content = readTextFileSafe(logPath);
-      if (!content) {
-        continue;
-      }
-
-      observedAnyLogData = true;
-      lastPath = logPath;
-      lastChunk = content.slice(-6000);
-      if (
-        /Kokoro Python environment .* is not ready/i.test(lastChunk) ||
-        /Sentence-split TTS error/i.test(lastChunk) ||
-        /\[KokoroBridge\].*MLX.*failed/i.test(lastChunk)
-      ) {
-        fail(`kokoro canary detected runtime failure in ${logPath}: ${lastChunk.slice(-1200)}`);
-      }
-      if (
-        /\[AvatarTool\].*Generating TTS with Kokoro/i.test(lastChunk) ||
-        /\[KokoroBridge\].*TTS completed/i.test(lastChunk) ||
-        /\[AvatarTool\].*TTS generated successfully/i.test(lastChunk)
-      ) {
-        return true;
-      }
-    }
-    await sleep(300);
-  }
-
-  const candidatePreview = logCandidates
-    .map(candidate => path.relative(process.cwd(), candidate) || candidate)
-    .join(', ');
-  if (!observedAnyLogData) {
-    console.warn(
-      `[smoke-prod-canary-worker] WARN: kokoro canary could not read any main.log candidates within ${timeoutMs}ms. candidates=[${candidatePreview}]`
-    );
-    return false;
-  }
-
-  console.warn(
-    `[smoke-prod-canary-worker] WARN: kokoro canary did not observe explicit Kokoro success markers within ${timeoutMs}ms. logPath=${lastPath || 'unknown'} tail="${lastChunk.slice(
-      -1200
-    )}"`
-  );
-  return false;
 }
 
 async function runToolApprovalLifecycleCanary({ local, agentId, smokeUserData }) {
@@ -5156,122 +5062,6 @@ async function runSecurityProfileCanary({ agentId, local }) {
   }
 }
 
-async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
-  if (process.platform !== 'darwin') {
-    return false;
-  }
-  const helperPath = path.join(
-    resourcesRoot,
-    'app.asar.unpacked',
-    'dist-electron',
-    'desktop-app',
-    'bin',
-    'kokoro-tts-helper'
-  );
-  const metalDir = path.join(
-    resourcesRoot,
-    'app.asar.unpacked',
-    'dist-electron',
-    'desktop-app',
-    'bin',
-    'mlx-swift_Cmlx.bundle',
-    'Contents',
-    'Resources'
-  );
-  const modelPath = path.join(modelDir, 'kokoro-v1_0.safetensors');
-  const voicesPath = path.join(modelDir, 'voices.npz');
-
-  if (!fileExists(helperPath) || !fileExists(modelPath) || !fileExists(voicesPath)) {
-    return false;
-  }
-
-  return await new Promise(resolve => {
-    const child = spawn(helperPath, [], {
-      cwd: fileExists(metalDir) ? metalDir : undefined,
-      env: {
-        ...process.env,
-        KOKORO_MODEL_PATH: modelDir,
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-
-    let settled = false;
-    const waitForOutputFile = async (timeoutMs = 2000) => {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        if (fileExists(outputPath)) {
-          return true;
-        }
-        await sleep(50);
-      }
-      return fileExists(outputPath);
-    };
-    const done = ok => {
-      if (settled) return;
-      settled = true;
-      try {
-        child.kill('SIGTERM');
-      } catch {}
-      resolve(ok);
-    };
-
-    const timer = setTimeout(() => done(false), 120_000);
-    const rl = readline.createInterface({ input: child.stdout });
-    rl.on('line', line => {
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (message && message.ready) {
-        try {
-          child.stdin.write(
-            `${JSON.stringify({
-              id: 'smoke-synth',
-              text,
-              output_path: outputPath,
-              voice: 'am_adam:0.5+af_nicole:0.5',
-              speed: 1.2,
-              lang: 'en-us',
-            })}\n`
-          );
-        } catch {
-          clearTimeout(timer);
-          done(false);
-        }
-        return;
-      }
-      if (message && message.id === 'smoke-synth') {
-        clearTimeout(timer);
-        void (async () => {
-          if (!message.error && (await waitForOutputFile())) {
-            done(true);
-            return;
-          }
-          done(false);
-        })();
-        return;
-      }
-      if (message && message.error && message.id === 'init') {
-        clearTimeout(timer);
-        done(false);
-      }
-    });
-
-    child.on('error', () => {
-      clearTimeout(timer);
-      done(false);
-    });
-    child.on('exit', () => {
-      if (!settled) {
-        clearTimeout(timer);
-        done(fileExists(outputPath));
-      }
-    });
-  });
-}
-
 async function main() {
   process.env.AGLIT_SDK_PERSISTENT_HELPER = process.env.AGLIT_SDK_PERSISTENT_HELPER || '0';
   const ipcConfigPath = (process.env.AGLIT_SDK_IPC_CONFIG_PATH || '').trim();
@@ -5621,13 +5411,9 @@ async function main() {
   ensureDir(ttsOutDir);
   const ttsOutPath = path.join(ttsOutDir, `tts-${Date.now()}.wav`);
   const wakeWordOutPath = path.join(ttsOutDir, `wake-word-${Date.now()}.wav`);
-  const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
-  const modelDir = path.join(smokeUserData, 'models', 'kokoro');
 
   ok(`starting speech synthesis for websocket/STT canaries -> ${ttsOutPath}`);
-  const speechSynthesis = await generateSpeechAudio({
-    resourcesRoot,
-    modelDir,
+  await generateSpeechAudio({
     outputPath: ttsOutPath,
     text: speakText,
     agentId,
@@ -5635,24 +5421,10 @@ async function main() {
     reason: 'Smoke: validate TTS via p1_avatar speak (force_file)',
   });
   ok(`speech audio file exists: ${ttsOutPath}`);
-  if (speechSynthesis.generatedByHelper) {
-    ok('kokoro canary confirmed via direct kokoro-tts-helper synthesis');
-  } else {
-    const observedKokoroSignal = await assertKokoroCanarySignal({
-      smokeUserData,
-      timeoutMs: getEnvTimeoutMs('AGLIT_SMOKE_KOKORO_CANARY_TIMEOUT_MS', 90_000),
-    });
-    if (observedKokoroSignal) {
-      ok('kokoro canary confirmed AvatarTool Kokoro TTS path');
-    } else {
-      ok('kokoro canary passed via avatar TTS output (log signal unavailable)');
-    }
-  }
+  ok('Cartesia TTS canary confirmed via p1_avatar speak output');
 
   ok(`starting wake-word audio synthesis -> ${wakeWordOutPath}`);
   await generateSpeechAudio({
-    resourcesRoot,
-    modelDir,
     outputPath: wakeWordOutPath,
     text: wakeWordText,
     agentId,
@@ -5661,7 +5433,7 @@ async function main() {
   });
   ok(`wake-word audio file exists: ${wakeWordOutPath}`);
 
-  // 2) STT via packaged app (Whisper) by transcribing the generated TTS audio.
+  // 2) STT via packaged app by transcribing the generated TTS audio.
   ok(`starting STT (p1_office transcribe) <- ${ttsOutPath}`);
   const transcribe = await executeTool({
     agentId,
@@ -5712,8 +5484,8 @@ async function main() {
   }
   ok('STT transcription returned text (contains "hello")');
 
-  const whisperTimeoutMs = getEnvTimeoutMs(
-    'AGLIT_SMOKE_VOICE_WS_WHISPER_TIMEOUT_MS',
+  const sttTimeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_VOICE_WS_STT_TIMEOUT_MS',
     process.platform === 'win32' ? 120_000 : 45_000
   );
   const wakeWordTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_VOICE_WS_WAKEWORD_TIMEOUT_MS', 60_000);
@@ -5734,9 +5506,9 @@ async function main() {
   const strictWakeWordRouteCanary =
     getEnvInteger('AGLIT_SMOKE_STRICT_WAKEWORD_ROUTE', 0, { min: 0, max: 1 }) === 1;
 
-  // 3) Voice websocket + Whisper path: stream audio directly to /voice/ws and verify transcription.
-  ok(`starting voice websocket + Whisper probe on ${wsUrl} (timeout=${whisperTimeoutMs}ms)`);
-  const whisperProbe = await runVoiceWebSocketProbe({
+  // 3) Voice websocket + STT path: stream audio directly to /voice/ws and verify transcription.
+  ok(`starting voice websocket + STT probe on ${wsUrl} (timeout=${sttTimeoutMs}ms)`);
+  const sttProbe = await runVoiceWebSocketProbe({
     wsUrl,
     audioPath: ttsOutPath,
     config: {
@@ -5747,7 +5519,7 @@ async function main() {
       disableWakeWord: true,
       wakeWords: [],
     },
-    timeoutMs: whisperTimeoutMs,
+    timeoutMs: sttTimeoutMs,
     realtimeFactor: 0.35,
     successPredicate: (msg, events) => {
       if (msg.type === 'transcription' && typeof msg.text === 'string') {
@@ -5763,14 +5535,14 @@ async function main() {
       return hasFull;
     },
   });
-  if (!whisperProbe.ok) {
+  if (!sttProbe.ok) {
     fail(
-      `voice websocket Whisper probe failed (configAck=${whisperProbe.configAck}, timeout=${whisperProbe.timeout}). events=${summarizeVoiceEvents(
-        whisperProbe.events
+      `voice websocket STT probe failed (configAck=${sttProbe.configAck}, timeout=${sttProbe.timeout}). events=${summarizeVoiceEvents(
+        sttProbe.events
       )}`
     );
   }
-  ok('voice websocket Whisper probe passed (transcription contains "hello")');
+  ok('voice websocket STT probe passed (transcription contains "hello")');
 
   // 4) Wake-word smart summon path: stream wake-word audio and require wake_word_detected.
   ok('preparing wake-word route canary session state');

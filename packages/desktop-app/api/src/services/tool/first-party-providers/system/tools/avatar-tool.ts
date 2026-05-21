@@ -286,16 +286,13 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import {
   speak,
-  speakStreaming,
-  playAudioFile,
-  getVoiceForLanguage,
   isLanguageSupported,
   resolveVoiceAndLanguage,
   parseActionMarkers,
   TTSAnimation,
   TTSEmotion,
   TTSPhoneme,
-} from './kokoro-bridge';
+} from '../../../../voice/cartesia-speech-service';
 import { generateSpeechWithSentenceSplitting } from '../../../../voice/voice-tts-service';
 import {
   speakWithCustomEndpoint,
@@ -316,8 +313,7 @@ function getAgentSessionsPath(agentId: string): string {
   return path.join(userDataDir, 'agents', agentId, 'sessions');
 }
 
-// NOTE: Kokoro warmup is handled by voice-websocket-service.initialize() and server.ts
-// Do NOT call warmupKokoroEnvironment() at module level - it blocks startup for ~30s
+// NOTE: Cartesia warmup is handled by voice-websocket-service.initialize() and server.ts.
 
 type AvatarAction =
   | 'emotion'
@@ -1245,7 +1241,7 @@ export class AvatarTool extends BaseTool {
                   ttsProvider: agent?.providerSettings?.ttsProvider ?? 'not set',
                   hasProviderSettings: !!agent?.providerSettings,
                 });
-                // Check if agent has any TTS provider setting (custom, kokoro, or otherwise)
+                // Check if agent has any TTS provider setting.
                 if (agent?.providerSettings?.ttsProvider) {
                   agentHasTTSProvider = true;
                   if (agent.providerSettings.ttsProvider === 'custom') {
@@ -1256,7 +1252,7 @@ export class AvatarTool extends BaseTool {
               }
 
               // Only fall back to system settings if agent doesn't have ANY ttsProvider set
-              // This prevents root agent (which uses default Kokoro) from inheriting system's custom endpoint
+              // This prevents agents with their own default provider from inheriting system custom endpoints.
               if (!providerSettings && !agentHasTTSProvider) {
                 const systemSettingsService = container.resolve(SystemSettingsService);
                 const systemSettings = await systemSettingsService.getSettings();
@@ -1286,8 +1282,8 @@ export class AvatarTool extends BaseTool {
                     ttsResult = { path: customResult.path, durationMs: customResult.durationMs };
                   } catch (customErr) {
                     console.error('[AvatarTool] ❌ Custom TTS error:', customErr);
-                    console.log('[AvatarTool] 📢 Falling back to Kokoro TTS');
-                    // Fall through to Kokoro
+                    console.log('[AvatarTool] 📢 Falling back to Cartesia TTS');
+                    // Fall through to Cartesia
                   }
                 } else {
                   console.warn('[AvatarTool] Custom TTS endpoint not found or lacks TTS capability');
@@ -1298,11 +1294,11 @@ export class AvatarTool extends BaseTool {
             }
           }
 
-          // Fall back to Kokoro TTS if custom endpoint not used or failed
+          // Fall back to Cartesia TTS if custom endpoint not used or failed
           let ttsDegradedReason: string | null = null;
           let ttsRecoveredFromTimeout = false;
           if (!ttsResult) {
-            console.log('[AvatarTool] 🎤 Generating TTS with Kokoro:', {
+            console.log('[AvatarTool] 🎤 Generating TTS with Cartesia:', {
               voice: ttsVoice,
               lang: ttsLang,
               speed: ttsSpeed,

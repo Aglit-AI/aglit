@@ -193,16 +193,16 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     visionEndpointId: null,
 
     // TTS settings - defaults
-    ttsProvider: 'kokoro',
-    ttsModel: 'kokoro-v1.0',
-    ttsVoice: 'af_heart',
+    ttsProvider: 'cartesia',
+    ttsModel: 'sonic-3.5',
+    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
     ttsSpeed: 1.0,
     ttsEndpointId: null,
     voicePersonality: 'casual',
 
     // STT settings - defaults
-    sttProvider: 'whisper',
-    sttModel: 'base',
+    sttProvider: 'cartesia',
+    sttModel: 'ink-whisper',
     sttEndpointId: null,
 
     // Avatar settings - defaults
@@ -266,15 +266,16 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           visionModel: settings.visionModel ?? null,
           visionEndpointId: (settings as any).visionEndpointId ?? null,
           // TTS settings
-          ttsProvider: (settings as any).ttsProvider ?? 'kokoro',
-          ttsModel: (settings as any).ttsModel ?? 'kokoro-v1.0',
-          ttsVoice: (settings as any).ttsVoice ?? 'af_heart',
+          ttsProvider: (settings as any).ttsProvider ?? 'cartesia',
+          ttsModel: (settings as any).ttsModel ?? 'sonic-3.5',
+          ttsVoice:
+            (settings as any).ttsVoice ?? 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
           ttsSpeed: (settings as any).ttsSpeed ?? 1.0,
           ttsEndpointId: (settings as any).ttsEndpointId ?? null,
           voicePersonality: (settings as any).voicePersonality ?? 'casual',
           // STT settings
-          sttProvider: (settings as any).sttProvider ?? 'whisper',
-          sttModel: (settings as any).sttModel ?? 'base',
+          sttProvider: (settings as any).sttProvider ?? 'cartesia',
+          sttModel: (settings as any).sttModel ?? 'ink-whisper',
           sttEndpointId: (settings as any).sttEndpointId ?? null,
           // Avatar settings
           avatarModel: (settings as any).avatarModel ?? 'aglit',

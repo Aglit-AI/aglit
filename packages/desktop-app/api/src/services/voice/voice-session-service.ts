@@ -3,28 +3,27 @@
  *
  * Manages voice conversation sessions with:
  * - Client-side audio capture (browser MediaRecorder)
- * - Server-side VAD (Silero via Whisper's VAD)
- * - Server-side STT (Whisper)
- * - Server-side TTS (Kokoro)
+ * - Server-side VAD
+ * - Server-side STT (Cartesia)
+ * - Server-side TTS (Cartesia)
  *
  * Audio flows:
  * 1. Client sends audio chunks via /voice/{id}/audio
  * 2. Server buffers audio, runs VAD to detect speech segments
- * 3. On speech end, server transcribes via Whisper
+ * 3. On speech end, server transcribes via Cartesia
  * 4. Server sends transcription to LLM (via chat orchestrator)
  * 5. Server generates TTS audio and streams back via SSE
  */
 
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { transcribeAudio, TranscribeOptions } from '../stt-bridge';
 import {
   speak,
   getVoiceForLanguage,
-} from '../tool/first-party-providers/system/tools/kokoro-bridge';
+  transcribeWithCartesia,
+  CARTESIA_STT_MODEL,
+} from './cartesia-speech-service';
 
 export type VoiceSessionState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
 
@@ -217,51 +216,35 @@ class VoiceSessionService {
       const combinedAudio = Buffer.concat(session.audioBuffer);
       this.resetAudioBuffer(session);
 
-      // Write to temp file for Whisper
-      const tempDir = os.tmpdir();
-      const audioPath = path.join(
-        tempDir,
-        `voice-${session.chatSessionId}-${voiceSessionId}-${Date.now()}.wav`
-      );
-
-      // Create WAV file with proper header
-      await this.writeWavFile(audioPath, combinedAudio, session.sampleRate);
-
-      // Transcribe with Whisper
-      const transcribeOptions: TranscribeOptions = {
-        model: 'base', // Fast and accurate for real-time
-        language: session.language,
-      };
-
       const sttStartedAt = Date.now();
       console.log(
         `🎤 [VoiceLatency] ASR start session=${session.chatSessionId} voiceSessionId=${voiceSessionId} audioSeconds=${bufferedSeconds.toFixed(2)}`
       );
-      const result = await transcribeAudio(audioPath, transcribeOptions);
-      const sttElapsedMs = Date.now() - sttStartedAt;
-
-      // Clean up temp file
+      let transcription = '';
       try {
-        fs.unlinkSync(audioPath);
-      } catch (e) {
-        // Ignore cleanup errors
-      }
-
-      if (result.error) {
+        const result = await transcribeWithCartesia(combinedAudio, {
+          modelId: CARTESIA_STT_MODEL,
+          language: session.language,
+          sampleRate: session.sampleRate,
+        });
+        transcription = result.text.trim();
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const sttElapsedMs = Date.now() - sttStartedAt;
         console.log(
-          `🎤 [VoiceLatency] ASR error session=${session.chatSessionId} voiceSessionId=${voiceSessionId} sttMs=${sttElapsedMs} error="${result.error}"`
+          `🎤 [VoiceLatency] ASR error session=${session.chatSessionId} voiceSessionId=${voiceSessionId} sttMs=${sttElapsedMs} error="${errorMessage}"`
         );
         this.emitEvent(session, {
           type: 'error',
-          data: { message: result.error },
+          data: { message: errorMessage },
           timestamp: Date.now(),
         });
         this.updateState(session, 'listening');
         this.startSilenceDetection(voiceSessionId);
-        return { success: false, error: result.error };
+        return { success: false, error: errorMessage };
       }
 
-      const transcription = result.data?.text?.trim() || '';
+      const sttElapsedMs = Date.now() - sttStartedAt;
       console.log(
         `🎤 [VoiceLatency] ASR complete session=${session.chatSessionId} voiceSessionId=${voiceSessionId} sttMs=${sttElapsedMs} transcriptChars=${transcription.length}`
       );
@@ -335,8 +318,8 @@ class VoiceSessionService {
       }
 
       // Read the WAV file and stream as base64 chunks
-      if (ttsResult.outputPath && fs.existsSync(ttsResult.outputPath)) {
-        const audioData = fs.readFileSync(ttsResult.outputPath);
+      if (ttsResult.path && fs.existsSync(ttsResult.path)) {
+        const audioData = fs.readFileSync(ttsResult.path);
         const base64Audio = audioData.toString('base64');
 
         // Send audio as a single chunk (could be chunked for longer audio)
@@ -352,7 +335,7 @@ class VoiceSessionService {
 
         // Clean up temp file
         try {
-          fs.unlinkSync(ttsResult.outputPath);
+          fs.unlinkSync(ttsResult.path);
         } catch (e) {
           // Ignore cleanup errors
         }
@@ -458,40 +441,6 @@ class VoiceSessionService {
     session.audioBufferDuration = 0;
   }
 
-  /**
-   * Write PCM audio data to WAV file
-   */
-  private async writeWavFile(filePath: string, pcmData: Buffer, sampleRate: number): Promise<void> {
-    const numChannels = 1;
-    const bitsPerSample = 16;
-    const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
-    const blockAlign = (numChannels * bitsPerSample) / 8;
-
-    // WAV header (44 bytes)
-    const header = Buffer.alloc(44);
-
-    // RIFF chunk
-    header.write('RIFF', 0);
-    header.writeUInt32LE(36 + pcmData.length, 4);
-    header.write('WAVE', 8);
-
-    // fmt chunk
-    header.write('fmt ', 12);
-    header.writeUInt32LE(16, 16); // Subchunk1Size
-    header.writeUInt16LE(1, 20); // AudioFormat (PCM)
-    header.writeUInt16LE(numChannels, 22);
-    header.writeUInt32LE(sampleRate, 24);
-    header.writeUInt32LE(byteRate, 28);
-    header.writeUInt16LE(blockAlign, 32);
-    header.writeUInt16LE(bitsPerSample, 34);
-
-    // data chunk
-    header.write('data', 36);
-    header.writeUInt32LE(pcmData.length, 40);
-
-    // Write file
-    fs.writeFileSync(filePath, Buffer.concat([header, pcmData]));
-  }
 }
 
 // Singleton instance

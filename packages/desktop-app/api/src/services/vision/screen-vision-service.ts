@@ -81,6 +81,10 @@ function normalizeOcrLang(input?: string): string | undefined {
   return base || undefined;
 }
 
+function isLocalScreenVisionRuntimeEnabled(): boolean {
+  return String(process.env.AGLIT_ENABLE_LOCAL_SCREEN_VISION || '').trim() === '1';
+}
+
 @singleton()
 export class ScreenVisionService {
   private cache = new Map<string, ScreenVisionPayload>();
@@ -120,6 +124,9 @@ export class ScreenVisionService {
     }
 
     const originalSize = await this.getImageSize(params.imagePath);
+    if (!isLocalScreenVisionRuntimeEnabled()) {
+      return await this.writeDisabledPayload(params.outputDir, originalSize);
+    }
     const envDownscale = Number(process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '');
     const downscaleTarget =
       typeof params.downscaleWidth === 'number'
@@ -186,6 +193,9 @@ export class ScreenVisionService {
   }
 
   prewarmWorker(): void {
+    if (!isLocalScreenVisionRuntimeEnabled()) {
+      return;
+    }
     if (this.prewarmTriggered) {
       return;
     }
@@ -199,10 +209,26 @@ export class ScreenVisionService {
   }
 
   private async ensureRuntimeReady(reason: string): Promise<void> {
+    if (!isLocalScreenVisionRuntimeEnabled()) {
+      throw new Error('Local Screen Vision runtime is disabled.');
+    }
     const ready = await ensureVisionRuntimeInstall({ reason: `screen-vision-${reason}` });
     if (!ready) {
       throw new Error(ScreenVisionService.dependencyErrorMessage);
     }
+  }
+
+  private async writeDisabledPayload(
+    outputDir: string,
+    originalSize: { width: number; height: number } | null
+  ): Promise<ScreenVisionResult> {
+    const payload: ScreenVisionPayload = {
+      s: [originalSize?.width ?? 0, originalSize?.height ?? 0],
+      e: [],
+    };
+    const indexPath = path.join(outputDir, 'index.json');
+    await fs.promises.writeFile(indexPath, JSON.stringify(payload), 'utf8');
+    return { indexPath, payload };
   }
 
   private async getImageSize(imagePath: string): Promise<{ width: number; height: number } | null> {

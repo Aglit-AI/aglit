@@ -101,9 +101,9 @@ const buildRefreshTaskSequence = (requestedAgentId: string) => ({
     description: REFRESH_TASK_DESCRIPTION,
     config: {
       toolId: 'p1_chat',
+      agentId: MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
       arguments: {
         action: 'send_message',
-        agent_id: MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
         message: buildPersonalizationRefreshPrompt(requestedAgentId),
         create_session_id: '{{workflow.runId}}',
         await_response: false,

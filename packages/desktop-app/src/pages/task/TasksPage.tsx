@@ -1885,11 +1885,9 @@ ${indentCode(inlineCode, 6)}
 const parseChatConfig = (node?: ToolActionNode | null): ChatTaskConfig => {
   const args = isRecord(node?.config?.arguments) ? node.config.arguments : {};
   const agentId =
-    typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
-      ? args.agent_id.trim()
-      : typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : DEFAULT_CHAT_AGENT_ID;
+    typeof node?.config?.agentId === 'string' && node.config.agentId.trim().length > 0
+      ? node.config.agentId.trim()
+      : DEFAULT_CHAT_AGENT_ID;
   const message =
     typeof args.message === 'string' && args.message.trim().length > 0
       ? args.message
@@ -2016,9 +2014,9 @@ const buildChatToolNode = (
     description: currentNode?.description ?? 'Send a message to an agent.',
     config: {
       toolId: CHAT_TASK_TOOL_ID,
+      agentId: config.agentId.trim() || DEFAULT_CHAT_AGENT_ID,
       arguments: {
         action: 'send_message',
-        agent_id: config.agentId.trim() || DEFAULT_CHAT_AGENT_ID,
         message: config.message,
         create_session_id: '{{workflow.runId}}',
         ...(config.attachments.length > 0 ? { attachments: config.attachments } : {}),
@@ -2041,6 +2039,7 @@ const buildLambdaToolNode = (
     description: currentNode?.description ?? 'Execute inline code or a module entry path.',
     config: {
       toolId: LAMBDA_RUNTIME_TOOL_ID,
+      agentId: DEFAULT_CHAT_AGENT_ID,
       arguments: {
         action: 'execute_app_js',
         code: buildLambdaRuntimeCode(config, errorMessages),
@@ -2436,6 +2435,7 @@ function createDefaultToolNode(): ToolActionNode {
       description: 'Send a message to an agent.',
       config: {
         toolId: CHAT_TASK_TOOL_ID,
+        agentId: DEFAULT_CHAT_AGENT_ID,
         arguments: {},
       } as ToolActionConfig,
     } as ToolActionNode

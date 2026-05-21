@@ -5,7 +5,10 @@ import type { ChatLandingAglitOption } from '../types/mobileApp';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
-import type { RemoteDesktopDevice } from '../remote-access/deviceSessionSelection';
+import {
+  hasStoredRemoteSessionForDevice,
+  type RemoteDesktopDevice,
+} from '../remote-access/deviceSessionSelection';
 
 const normalizeMobileDeviceName = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -138,7 +141,9 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   const linkedDeviceIds = useMemo(() => {
     const linked: Record<string, boolean> = {};
     for (const deviceId of Object.keys(remoteSessionByDevice)) {
-      linked[deviceId] = true;
+      if (hasStoredRemoteSessionForDevice(remoteSessionByDevice, deviceId)) {
+        linked[deviceId] = true;
+      }
     }
     return linked;
   }, [remoteSessionByDevice]);
@@ -168,7 +173,10 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     return orderedDevices;
   }, [remoteDevices]);
   const unlinkedRemoteDevices = useMemo(
-    () => unifiedRemoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
+    () =>
+      unifiedRemoteDevices.filter(
+        device => !hasStoredRemoteSessionForDevice(remoteSessionByDevice, device.deviceId)
+      ),
     [remoteSessionByDevice, unifiedRemoteDevices]
   );
   const devicePickerDevices = useMemo(

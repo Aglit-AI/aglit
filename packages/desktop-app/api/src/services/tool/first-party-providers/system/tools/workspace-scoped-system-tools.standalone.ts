@@ -222,6 +222,7 @@ async function main() {
             type: 'call-tool',
             config: {
               toolId: 'p1_system',
+              agentId: 'root-agent',
               arguments: { action: 'wait', seconds: 1 },
             },
           },

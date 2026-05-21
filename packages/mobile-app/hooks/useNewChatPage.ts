@@ -121,6 +121,24 @@ const extractTaskPreviewMetadata = (
   };
 };
 
+const isEmailTriggeredTask = (task: Record<string, unknown>): boolean => {
+  const id = typeof task.id === 'string' ? task.id.trim() : '';
+  if (id.endsWith('-email-trigger')) {
+    return true;
+  }
+  const systemTaskKey = typeof task.systemTaskKey === 'string' ? task.systemTaskKey : '';
+  if (systemTaskKey.includes('email-trigger')) {
+    return true;
+  }
+  const triggers = Array.isArray(task.trigger) ? task.trigger : [];
+  return triggers.some(
+    trigger =>
+      trigger &&
+      typeof trigger === 'object' &&
+      (trigger as Record<string, unknown>).type === 'email'
+  );
+};
+
 const toObjectRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -322,6 +340,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
     const itemsById = new Map<string, Record<string, unknown>>();
 
     for (const task of chatLandingFeedTaskItems) {
+      if (isEmailTriggeredTask(task as Record<string, unknown>)) {
+        continue;
+      }
       const matchedTask = chatLandingSortedTasks.find(candidate => candidate.id === task.id);
       const matchedTaskRecord = matchedTask ? (matchedTask as Record<string, unknown>) : null;
       const matchedPreview = matchedTaskRecord ? extractTaskPreviewMetadata(matchedTaskRecord) : {};
@@ -353,6 +374,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
     }
 
     for (const task of chatLandingSortedTasks) {
+      if (isEmailTriggeredTask(task as Record<string, unknown>)) {
+        continue;
+      }
       if (itemsById.has(`task-${task.id}`)) {
         continue;
       }

@@ -693,19 +693,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           // transparent gaps or stale portrait-sized containers behind.
           style.textContent =
             ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;' +
-            (${JSON.stringify(isRemoteControlSurface)}
-              ? 'background:#020617!important;'
-              : '') +
+            'background:#020617!important;' +
             '}' +
             'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;' +
+            'background:#020617!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
-              ? 'background:#020617!important;'
+              ? ''
               : 'overflow-x:hidden!important;') +
             '}' +
             'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;}' +
             '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;' +
+            'background:#020617!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
-              ? 'background:#020617!important;'
+              ? ''
               : 'overflow-x:hidden!important;') +
             '}' +
             '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +

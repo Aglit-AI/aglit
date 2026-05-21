@@ -61,17 +61,15 @@ jest.mock('../../../../core/motion/motion-recording-service', () => ({
   MotionRecordingService: jest.fn(),
 }));
 
-jest.mock('./kokoro-bridge', () => ({
+jest.mock('../../../../voice/cartesia-speech-service', () => ({
   speak: jest.fn().mockResolvedValue({ success: true }),
-  speakStreaming: jest.fn(),
-  playAudioFile: jest.fn(),
   getVoiceForLanguage: jest.fn().mockReturnValue({ voice: 'af_heart', lang: 'en-us' }),
   isLanguageSupported: jest.fn().mockReturnValue(true),
   resolveVoiceAndLanguage: jest
     .fn()
     .mockReturnValue({ voice: 'af_heart', lang: 'en-us', blended: false }),
   parseActionMarkers: jest.fn().mockReturnValue([]),
-  warmupKokoroEnvironment: jest.fn(),
+  prewarmCartesiaSpeech: jest.fn(),
 }));
 
 jest.mock('../../../../voice/voice-tts-service', () => ({
@@ -560,7 +558,7 @@ describe('AvatarTool', () => {
 
     it('applies dedicated speak_action and speak_emotion params', async () => {
       const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
-      const { parseActionMarkers } = require('./kokoro-bridge');
+      const { parseActionMarkers } = require('../../../../voice/cartesia-speech-service');
 
       parseActionMarkers.mockReturnValue([]);
 
@@ -631,7 +629,7 @@ describe('AvatarTool', () => {
     });
 
     it('does not duplicate leading animation when marker already schedules same action', async () => {
-      const { parseActionMarkers } = require('./kokoro-bridge');
+      const { parseActionMarkers } = require('../../../../voice/cartesia-speech-service');
 
       parseActionMarkers.mockReturnValue([{ name: 'wave', time: 0, duration: 2.5 }]);
 

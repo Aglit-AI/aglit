@@ -70,7 +70,6 @@ run('pnpm run clean:dist');
 run("node -e \"require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})\"");
 run('node scripts/ensure-sharp-deps.js');
 run('pnpm run install:electron');
-run('pnpm run build:kokoro-tts-helper');
 
 if (serial) {
   // Serial mode avoids random SIGKILL (137) failures on 16GB machines under memory pressure.

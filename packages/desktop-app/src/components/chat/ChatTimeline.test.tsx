@@ -380,6 +380,58 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('uses respond_to_user tool text instead of a later chat-title tool reason', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Hi',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'respond-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            finalMessage: 'Hi! How can I help?',
+          },
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+        },
+        {
+          id: 'title-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'set_chat_title',
+            title: 'Greeting',
+            x_aglit_ai_tool_reason: 'Set a concise chat title',
+          },
+          timestamp: new Date('2026-02-25T16:52:30.488Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Hi! How can I help?');
+    expect(host.textContent).not.toContain('Set a concise chat title');
+
+    await cleanup();
+  });
+
   it('hides synthetic filler text when an assistant thought is already visible', async () => {
     const session = {
       id: 'session-1',

@@ -587,8 +587,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'remoteSessionAuthRequired') {
-        const reason =
-          typeof parsed.detail?.reason === 'string' ? parsed.detail.reason.trim() : '';
+        const reason = typeof parsed.detail?.reason === 'string' ? parsed.detail.reason.trim() : '';
         if (!reason || !REMOTE_SESSION_INVALIDATION_REASONS.has(reason)) {
           console.warn('[2FA] Auth required from WebView, reason:', reason);
           console.warn('[2FA] Auth event without actionable reason; leaving current state intact');
@@ -716,7 +715,8 @@ export function useMobileChatWebViewBridge(props: any) {
 
       const payload = parsed.payload ?? {};
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : null;
-      if (!sessionId || payload.status !== 'completed') {
+      const isCompletedStatus = payload.status === 'completed' || payload.status === 'ended';
+      if (!sessionId || !isCompletedStatus) {
         return;
       }
       upsertMobileCachedConversation({

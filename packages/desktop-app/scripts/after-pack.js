@@ -234,22 +234,6 @@ module.exports = async function afterPack(context) {
         warn('⚠️  Playwright browser installation failed, but continuing build');
       }
 
-      // Setup vision dependencies (Python packages and YOLO model)
-      log('📦 Setting up vision dependencies...');
-      const setupVisionScript = path.join(__dirname, 'setup-vision-assets.js');
-      if (fs.existsSync(setupVisionScript)) {
-        const visionResult = spawnSync('node', [setupVisionScript], {
-          stdio: 'inherit',
-          cwd: path.dirname(__dirname),
-        });
-        if (visionResult.status === 0) {
-          log('✅ Vision dependencies installed successfully');
-        } else {
-          warn('⚠️  Vision setup failed, detector will use fallback mode');
-        }
-      } else {
-        warn('⚠️  Vision setup script not found, skipping');
-      }
       endTimer('runtime installers');
     }
 

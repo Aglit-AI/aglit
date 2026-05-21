@@ -271,12 +271,12 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
     const node = task.sequence.tool as ToolActionNode | undefined;
     const mode = parseActionMode(task);
     const nodeArgs = (node?.config?.arguments as Record<string, unknown> | undefined) ?? {};
+    const nodeAgentId =
+      typeof node?.config?.agentId === 'string' && node.config.agentId.trim().length > 0
+        ? node.config.agentId.trim()
+        : 'root-agent';
     setActionMode(mode);
-    setChatAgentId(
-      (typeof nodeArgs.agent_id === 'string' && nodeArgs.agent_id) ||
-        (typeof nodeArgs.agentId === 'string' && nodeArgs.agentId) ||
-        'root-agent'
-    );
+    setChatAgentId(nodeAgentId);
     setChatMessage(typeof nodeArgs.message === 'string' ? nodeArgs.message : '');
     setToolId(typeof node?.config?.toolId === 'string' ? node.config.toolId : '');
     setToolArguments(JSON.stringify(nodeArgs, null, 2));
@@ -338,9 +338,9 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
             description: 'Send a message to an agent.',
             config: {
               toolId: 'p1_chat',
+              agentId: chatAgentId.trim() || 'root-agent',
               arguments: {
                 action: 'send_message',
-                agent_id: chatAgentId.trim() || 'root-agent',
                 message: chatMessage,
               },
             },
@@ -355,6 +355,7 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
             description: 'Execute app JS for this task.',
             config: {
               toolId: 'p1_system',
+              agentId: chatAgentId.trim() || 'root-agent',
               arguments: {
                 action: 'execute_app_js',
                 code: appJsCode,
@@ -372,6 +373,11 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
             description: currentNode?.description,
             config: {
               toolId: toolId.trim(),
+              agentId:
+                chatAgentId.trim() ||
+                (typeof currentNode?.config?.agentId === 'string'
+                  ? currentNode.config.agentId
+                  : 'root-agent'),
               arguments: parseJsonRecord(toolArguments, {}),
             },
           },

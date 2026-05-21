@@ -9,11 +9,9 @@ import { CallToolResult, WELL_KNOWN_APP_IDS, FileFrame, LiveStream } from '@agli
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import {
-  transcribeAudio,
-  transcribeAudioWithDiarization,
-  transcribeAudioStreaming,
-  WhisperTranscriptionSegment,
-} from '../../../../stt-bridge';
+  CARTESIA_STT_MODEL,
+  transcribeFileWithCartesia,
+} from '../../../../voice/cartesia-speech-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { createTextAssetEventMetadata } from '../../file/file-tool-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -69,20 +67,20 @@ export class TranscribeAudioTool extends BaseTool {
   }
 
   get description(): string {
-    return `Transcribe audio to text with multi-speaker diarization (MLX on Apple Silicon).
+    return `Transcribe audio to text with Cartesia STT.
 
 **File Mode:** Pass audio_path to transcribe an existing file.
-**Note:** Diarization is enabled by default; set diarize=false to disable.
+**Note:** Speaker diarization is no longer performed locally; diarize=true labels the single Cartesia transcript stream as one speaker.
 **Output:** Transcripts are written to a text file and opened by default; live streaming is on by default.
 **Labels:** If the filename contains "-mic" or "-system", the transcript is prefixed with "Microphone" or "Speaker".
 **Timestamps:** Enabled by default (set include_timestamps=false to disable).
-**Word Boundaries:** In diarization mode, each segment can include per-word timestamps in \`segments[].words[]\` (use \`word_timestamps=false\` to omit).
+**Word Boundaries:** Word timestamps are included when Cartesia returns them (use \`word_timestamps=false\` to omit).
 
 Use the audio recording tools to capture microphone/speaker audio before transcribing.`;
   }
 
   get shortDescription(): string {
-    return 'Transcribe audio with diarization and word timestamps';
+    return 'Transcribe audio with Cartesia STT';
   }
 
   get categories(): string[] {
@@ -205,7 +203,6 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       audio_path,
       model = 'base',
       language,
-      num_speakers,
       live_stream = true,
       diarize,
       include_timestamps = true,
@@ -266,230 +263,19 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       console.log(`[TranscribeAudio] Live stream started for file: ${streamId}`);
     }
 
-    if (!shouldDiarize && live_stream) {
-      const transcriptLines: TranscriptLine[] = [];
-      let detectedLanguage: string | undefined;
-      let audioDuration: number | undefined;
-      let lastFileWriteAt = 0;
-
-      const streamResult = await transcribeAudioStreaming(
-        resolvedPath,
-        { model, language },
-        {
-          onInfo: info => {
-            detectedLanguage = info.language;
-            audioDuration = info.duration;
-          },
-          onSegment: (segment: WhisperTranscriptionSegment) => {
-            transcriptLines.push({
-              speaker: 'Speaker',
-              text: segment.text?.trim() || '',
-              timestamp: segment.start * 1000,
-            });
-
-            if (shouldWriteFile && transcriptPath) {
-              const now = Date.now();
-              if (now - lastFileWriteAt > 200) {
-                this.writeTranscriptFile(
-                  transcriptPath,
-                  this.buildTranscriptContent(transcriptLines, formatOptions)
-                );
-                lastFileWriteAt = now;
-              }
-            }
-
-            if (streamId && agentId && sessionId) {
-              this.publishTranscriptStream(
-                agentId,
-                sessionId,
-                streamId,
-                transcriptLines,
-                'running',
-                `Transcribing... (${transcriptLines.length} segments)`,
-                transcriptPath,
-                formatOptions
-              ).catch(console.warn);
-            }
-          },
-          onDone: () => {
-            // no-op
-          },
-        }
+    let transcription: TranscriptionResult;
+    try {
+      const cartesiaResult = await transcribeFileWithCartesia(resolvedPath, {
+        modelId: typeof model === 'string' && model.startsWith('ink-') ? model : CARTESIA_STT_MODEL,
+        language,
+      });
+      transcription = this.createTranscriptionResultFromCartesia(
+        cartesiaResult,
+        word_timestamps !== false,
+        shouldDiarize
       );
-
-      if (streamResult.error) {
-        if (streamId && agentId && sessionId) {
-          await this.publishTranscriptStream(
-            agentId,
-            sessionId,
-            streamId,
-            [{ speaker: 'Error', text: streamResult.error, timestamp: Date.now() }],
-            'ended',
-            'Transcription failed',
-            transcriptPath
-          );
-        }
-        return this.createErrorResult(streamResult.error, { windowId: 'system' });
-      }
-
-      if (streamId && agentId && sessionId) {
-        await this.publishTranscriptStream(
-          agentId,
-          sessionId,
-          streamId,
-          transcriptLines,
-          'ended',
-          `Transcription complete (${transcriptLines.length} segments)`,
-          transcriptPath,
-          formatOptions
-        );
-        console.log(`[TranscribeAudio] Live stream ended: ${streamId}`);
-      }
-
-      const transcriptText = this.formatTranscriptLines(transcriptLines, formatOptions);
-      const fullText = transcriptLines.map(line => line.text).join(' ');
-      const duration = audioDuration ? `${audioDuration.toFixed(1)}s` : 'unknown';
-
-      let assetEvent: ReturnType<typeof createTextAssetEventMetadata> | undefined;
-      if (shouldWriteFile && transcriptPath) {
-        this.writeTranscriptFile(transcriptPath, transcriptText);
-        assetEvent = this.createTranscriptAssetEvent(transcriptPath, transcriptText, {
-          durationSeconds: audioDuration,
-          segmentCount: transcriptLines.length,
-        });
-      }
-
-      if (shouldOpenFile && transcriptPath) {
-        await this.openTranscriptFile(transcriptPath);
-      }
-
-      const message = [
-        `**Transcription Complete**`,
-        '',
-        `- Language: ${detectedLanguage || 'auto-detected'}`,
-        `- Duration: ${duration}`,
-        `- Segments: ${transcriptLines.length}`,
-        '',
-        '**Text:**',
-        '',
-        transcriptText || '(No speech detected)',
-      ].join('\n');
-
-      const toolResult = this.createSuccessResult(
-        {
-          success: true,
-          text: fullText,
-          language: detectedLanguage,
-          duration: audioDuration,
-          segments: transcriptLines.map((line, index) => ({
-            start: line.timestamp / 1000,
-            end: transcriptLines[index + 1]?.timestamp / 1000 || (line.timestamp + 5000) / 1000,
-            text: line.text,
-          })),
-          streamId,
-          transcript_path: transcriptPath,
-        },
-        'system',
-        message
-      );
-
-      if (transcriptPath) {
-        (toolResult._meta as any).filePath = transcriptPath;
-        (toolResult._meta as any).transcriptPath = transcriptPath;
-        if (assetEvent) {
-          (toolResult._meta as any).assetEvent = assetEvent;
-        }
-      }
-
-      return toolResult;
-    }
-
-    if (!shouldDiarize) {
-      const result = await transcribeAudio(resolvedPath, { model, language });
-
-      if (result.error || !result.data) {
-        const errorMessage = result.error || 'Transcription failed';
-        if (streamId && agentId && sessionId) {
-          await this.publishTranscriptStream(
-            agentId,
-            sessionId,
-            streamId,
-            [{ speaker: 'Error', text: errorMessage, timestamp: Date.now() }],
-            'ended',
-            'Transcription failed',
-            transcriptPath
-          );
-        }
-        return this.createErrorResult(errorMessage, { windowId: 'system' });
-      }
-
-      const transcription = result.data as TranscriptionResult;
-      const duration = transcription.duration ? `${transcription.duration.toFixed(1)}s` : 'unknown';
-      const formattedTranscript = this.formatSegmentsAsTranscript(
-        transcription.segments || [],
-        formatOptions
-      );
-      const transcriptText = formattedTranscript || transcription.text || '';
-
-      let assetEvent: ReturnType<typeof createTextAssetEventMetadata> | undefined;
-      if (shouldWriteFile && transcriptPath) {
-        this.writeTranscriptFile(transcriptPath, transcriptText);
-        assetEvent = this.createTranscriptAssetEvent(transcriptPath, transcriptText, {
-          durationSeconds: transcription.duration,
-          segmentCount: transcription.segments?.length ?? 0,
-        });
-      }
-
-      if (shouldOpenFile && transcriptPath) {
-        await this.openTranscriptFile(transcriptPath);
-      }
-
-      const message = [
-        `**Transcription Complete**`,
-        '',
-        `- Language: ${transcription.language || 'auto-detected'}`,
-        `- Duration: ${duration}`,
-        `- Segments: ${transcription.segments?.length || 0}`,
-        '',
-        '**Text:**',
-        '',
-        transcriptText || '(No speech detected)',
-      ].join('\n');
-
-      const toolResult = this.createSuccessResult(
-        {
-          success: true,
-          text: transcription.text,
-          language: transcription.language,
-          language_probability: transcription.language_probability,
-          duration: transcription.duration,
-          segments: transcription.segments,
-          streamId,
-          transcript_path: transcriptPath,
-        },
-        'system',
-        message
-      );
-
-      if (transcriptPath) {
-        (toolResult._meta as any).filePath = transcriptPath;
-        (toolResult._meta as any).transcriptPath = transcriptPath;
-        if (assetEvent) {
-          (toolResult._meta as any).assetEvent = assetEvent;
-        }
-      }
-
-      return toolResult;
-    }
-
-    const diarizeResult = await transcribeAudioWithDiarization(resolvedPath, {
-      model,
-      numSpeakers: num_speakers,
-      language,
-    });
-
-    if (diarizeResult.error || !diarizeResult.data) {
-      const errorMessage = diarizeResult.error || 'Transcription failed';
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Transcription failed';
       if (streamId && agentId && sessionId) {
         await this.publishTranscriptStream(
           agentId,
@@ -503,8 +289,6 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       }
       return this.createErrorResult(errorMessage, { windowId: 'system' });
     }
-
-    const transcription = diarizeResult.data as TranscriptionResult;
 
     if (word_timestamps === false && Array.isArray(transcription.segments)) {
       transcription.segments = transcription.segments.map(({ words, ...segment }) => segment);
@@ -594,6 +378,52 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     }
 
     return toolResult;
+  }
+
+  private createTranscriptionResultFromCartesia(
+    result: Awaited<ReturnType<typeof transcribeFileWithCartesia>>,
+    includeWordTimestamps: boolean,
+    diarizeRequested: boolean
+  ): TranscriptionResult {
+    const words = Array.isArray(result.words)
+      ? result.words
+          .filter(
+            word =>
+              typeof word.word === 'string' &&
+              word.word.trim().length > 0 &&
+              typeof word.start === 'number' &&
+              typeof word.end === 'number'
+          )
+          .map(word => ({
+            word: word.word!.trim(),
+            start: word.start!,
+            end: word.end!,
+            ...(diarizeRequested ? { speaker: 'Speaker' } : {}),
+          }))
+      : [];
+    const text = result.text?.trim() || '';
+    const start = words[0]?.start ?? 0;
+    const end = words[words.length - 1]?.end ?? result.durationSeconds ?? start;
+    const segments: TranscriptionSegment[] = text
+      ? [
+          {
+            start,
+            end,
+            text,
+            ...(diarizeRequested ? { speaker: 'Speaker' } : {}),
+            ...(includeWordTimestamps && words.length > 0 ? { words } : {}),
+          },
+        ]
+      : [];
+
+    return {
+      text,
+      language: result.language,
+      duration: result.durationSeconds,
+      segments,
+      ...(diarizeRequested && text ? { speakers: ['Speaker'], speaker_count: 1 } : {}),
+      ...(diarizeRequested ? { diarization_backend: 'cartesia_no_speaker_diarization' } : {}),
+    };
   }
 
   private formatTranscriptLines(

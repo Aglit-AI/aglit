@@ -1,6 +1,7 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { Apple, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -11,11 +12,9 @@ import {
   streamMatchesTargetTuple,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
+import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
-import { SKETCH_APP_ID } from '../sketch/sketchConstants';
-import { LiveStreamWindow } from './LiveStreamWindow';
-import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
-import { canRenderDesktopFramePreview, isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -25,12 +24,10 @@ interface CollapsedStreamPreviewProps {
   workspaceId?: string | null;
 }
 
-const INNER_WIDTH = PREVIEW_MAX_WIDTH_COMPACT;
-const INNER_HEIGHT = PREVIEW_COMPACT_HEIGHT;
-const DEFAULT_SCALE = 0.5;
-const EMPHASIZED_SCALE = 0.72;
-const DEFAULT_MAX_WIDTH = 220;
-const EMPHASIZED_MAX_WIDTH = 288;
+const INNER_WIDTH = 260;
+const INNER_HEIGHT = 150;
+const DEFAULT_SCALE = 0.74;
+const EMPHASIZED_SCALE = 0.92;
 
 // Inner dimensions - sized to the viewport at the given scale
 
@@ -39,7 +36,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   streamId,
   onExpand,
   emphasized = false,
-  workspaceId = null,
 }: CollapsedStreamPreviewProps) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -53,95 +49,78 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     )
   );
 
+  const previewFrame = previewEntry ? getLatestRenderableVisualFrame(previewEntry) : null;
+  const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(null);
+  const [stablePreviewFrameSrc, setStablePreviewFrameSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (previewFrame?.path) {
+      setStablePreviewFramePath(previewFrame.path);
+    }
+  }, [previewFrame?.path]);
+
+  const displayFramePath = previewFrame?.path ?? stablePreviewFramePath;
+  const previewFrameSrc = displayFramePath
+    ? (resolveSessionAssetSrc([displayFramePath], {
+        hostFileContext: {
+          agentId: previewEntry?.agentId,
+          sessionId: previewEntry?.sessionId,
+        },
+      }) ?? displayFramePath)
+    : undefined;
+  useEffect(() => {
+    if (previewFrameSrc) {
+      setStablePreviewFrameSrc(previewFrameSrc);
+    }
+  }, [previewFrameSrc]);
+
+  const displayFrameSrc = previewFrameSrc ?? stablePreviewFrameSrc;
+
   if (!liveEntry) return null;
 
-  const { appName, windowName, tabName, appIcon } = liveEntry;
-  const displayAppName = appName || 'Live Stream';
-  const secondaryLabel = tabName || windowName;
-  const displayWindowName = secondaryLabel && secondaryLabel !== appName ? secondaryLabel : null;
-  const isVisualPreviewStream =
-    liveEntry.appId !== WELL_KNOWN_APP_IDS.TERMINAL &&
-    liveEntry.appId !== WELL_KNOWN_APP_IDS.FILE &&
-    liveEntry.appId !== WELL_KNOWN_APP_IDS.MUSIC &&
-    liveEntry.appId !== SKETCH_APP_ID;
-  const isEndedDesktopPreview =
-    isDesktopLiveStream(liveEntry) && !canRenderDesktopFramePreview(liveEntry);
-  const isRunningDesktopPreview = isDesktopLiveStream(liveEntry) && liveEntry.status === 'running';
-  const hasPreviewFrame =
-    previewEntry != null &&
-    getRenderableVisualFrames(previewEntry).some(
-      frame => typeof frame.path === 'string' && frame.path.trim().length > 0
-    );
-  const showPreviewFrame =
-    isRunningDesktopPreview ||
-    (!isEndedDesktopPreview && (!isVisualPreviewStream || hasPreviewFrame));
+  const { appIcon } = liveEntry;
+  const isDesktopPreviewStream = isDesktopLiveStream(liveEntry);
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
-  const maxWidth = emphasized ? EMPHASIZED_MAX_WIDTH : DEFAULT_MAX_WIDTH;
+  const iconSizeClass = emphasized ? 'h-4 w-4' : 'h-3.5 w-3.5';
+
+  if (!displayFrameSrc) {
+    return null;
+  }
 
   return (
     <button
       onClick={onExpand}
-      className={`stream-preview-card group flex items-center rounded-lg transition-all duration-200 flex-shrink-0 ${
-        emphasized ? 'gap-3 p-1.5' : 'gap-2 p-1'
-      }`}
-      style={{ maxWidth }}
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200"
     >
-      {/* Preview container - fixed size, clips the scaled content */}
-      {showPreviewFrame ? (
-        <div
-          className="stream-preview-frame relative flex-shrink-0 overflow-hidden rounded"
-          style={{ width: previewWidth, height: previewHeight }}
-        >
-          {/* Scaled inner container - rendered larger then scaled down */}
-          <div
-            className="absolute top-0 left-0 origin-top-left overflow-hidden"
-            style={{
-              width: INNER_WIDTH,
-              height: INNER_HEIGHT,
-              transform: `scale(${scale})`,
-              transformOrigin: 'top left',
-            }}
-          >
-            <LiveStreamWindow
-              event={previewEntry ?? liveEntry}
-              workspaceId={workspaceId}
-              variant="preview"
-              fitPreviewToContent
-              showControls={false}
-              borderless
-              className="w-full h-full"
-            />
-          </div>
-        </div>
-      ) : null}
-
-      {/* Labels on the right */}
-      <div className="flex-1 min-w-0 flex flex-col items-start">
-        <div className="flex w-full min-w-0 items-center gap-1.5">
+      <div className="pointer-events-none absolute -left-2 -top-2 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/90 text-slate-100 shadow-sm">
+        {isDesktopPreviewStream ? (
+          <DevicePlatformIcon
+            platform={normalizeDesktopPlatform(liveEntry.desktopPlatform)}
+            className={`${iconSizeClass} text-slate-100`}
+          />
+        ) : (
           <ToolPillIcon
             src={appIcon}
-            sizeClassName={emphasized ? 'h-4 w-4' : 'h-3.5 w-3.5'}
-            className="shrink-0"
+            sizeClassName={iconSizeClass}
+            fallback={<MonitorSmartphone className={`${iconSizeClass} text-slate-100`} />}
+            className="text-slate-100"
+            forceWhite
           />
-          <span
-            className={`stream-preview-title truncate min-w-0 flex-1 text-left ${
-              emphasized ? 'text-sm' : 'text-[12px]'
-            }`}
-          >
-            {displayAppName}
-          </span>
-        </div>
-        {displayWindowName ? (
-          <span
-            className={`stream-preview-subtitle truncate w-full text-left ${
-              emphasized ? 'text-xs' : 'text-[11px]'
-            }`}
-          >
-            {displayWindowName}
-          </span>
-        ) : null}
+        )}
+      </div>
+      <div
+        className="stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg"
+        style={{ width: previewWidth, height: previewHeight }}
+      >
+        <SecureImage
+          src={displayFrameSrc}
+          assetId={displayFramePath ?? undefined}
+          alt=""
+          draggable={false}
+          className="h-full w-full object-contain"
+        />
       </div>
     </button>
   );
@@ -231,3 +210,49 @@ function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>)
     frame => typeof frame.path === 'string' && frame.path.trim().length > 0
   );
 }
+
+function getLatestRenderableVisualFrame(
+  entry: NonNullable<SessionStreamMap[string]>
+): VisualFrame | null {
+  return getRenderableVisualFrames(entry).reduce<VisualFrame | null>((latest, frame) => {
+    if (!latest || frame.timestamp > latest.timestamp) {
+      return frame;
+    }
+    return latest;
+  }, null);
+}
+
+type DevicePlatform = 'mac' | 'win' | 'linux';
+
+function normalizeDesktopPlatform(platform?: string | null): DevicePlatform | undefined {
+  const normalized = platform?.trim().toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+  if (normalized === 'darwin' || normalized === 'mac' || normalized === 'macos') {
+    return 'mac';
+  }
+  if (normalized === 'win32' || normalized === 'windows' || normalized === 'win') {
+    return 'win';
+  }
+  if (normalized === 'linux') {
+    return 'linux';
+  }
+  return undefined;
+}
+
+const DevicePlatformIcon = ({
+  platform,
+  className,
+}: {
+  platform?: DevicePlatform;
+  className?: string;
+}) => {
+  if (platform === 'mac') {
+    return <Apple className={className} aria-hidden="true" />;
+  }
+  if (platform === 'win') {
+    return <PanelsTopLeft className={className} aria-hidden="true" />;
+  }
+  return <MonitorSmartphone className={className} aria-hidden="true" />;
+};

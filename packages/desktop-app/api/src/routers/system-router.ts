@@ -48,8 +48,11 @@ import { RemoteSessionService } from '../services/remote/remote-session-service'
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
-import { speak } from '../services/tool/first-party-providers/system/tools/kokoro-bridge';
-import { transcribeAudio } from '../services/stt-bridge';
+import {
+  CARTESIA_DEFAULT_VOICE_ID,
+  speak,
+  transcribeWithCartesia,
+} from '../services/voice/cartesia-speech-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
@@ -5035,23 +5038,23 @@ export function createSystemRouter(
     try {
       const result = await speak({
         text,
-        voice: voice || 'af_bella',
+        voice: voice || CARTESIA_DEFAULT_VOICE_ID,
         speed: 1.0,
-        lang: 'en-us',
+        lang: 'en',
       });
 
-      if (result.error) {
-        res.status(500).json({ success: false, error: result.error });
+      if (result.error || !result.path) {
+        res.status(500).json({ success: false, error: result.error || 'TTS returned no audio' });
         return;
       }
 
       // Read the audio file and return as base64
-      const audioBuffer = fs.readFileSync(result.outputPath);
+      const audioBuffer = fs.readFileSync(result.path);
       const base64Audio = audioBuffer.toString('base64');
 
       // Clean up temp file
       try {
-        fs.unlinkSync(result.outputPath);
+        fs.unlinkSync(result.path);
       } catch {
         // Ignore cleanup errors
       }
@@ -5089,28 +5092,11 @@ export function createSystemRouter(
       // Decode base64 audio
       const audioBuffer = Buffer.from(audio, 'base64');
 
-      // Write to temp file
-      const tempPath = path.join(os.tmpdir(), `stt-preview-${Date.now()}.wav`);
-      fs.writeFileSync(tempPath, audioBuffer);
-
-      // Transcribe
-      const result = await transcribeAudio(tempPath);
-
-      // Clean up temp file
-      try {
-        fs.unlinkSync(tempPath);
-      } catch {
-        // Ignore cleanup errors
-      }
-
-      if (result.error) {
-        res.status(500).json({ success: false, error: result.error });
-        return;
-      }
+      const result = await transcribeWithCartesia(audioBuffer, { sampleRate: 16000 });
 
       res.json({
         success: true,
-        text: result.data?.text || '',
+        text: result.text || '',
       });
     } catch (error) {
       console.error('❌ [SystemRouter] STT preview failed:', error);

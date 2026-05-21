@@ -393,16 +393,6 @@ module.exports = async function beforePack(context) {
   ensureTransformersSharpVendor({ packageNodeModules, platform: context.electronPlatformName });
   endTimer('validate critical bundled deps');
 
-  startTimer('validate kokoro mlx helper');
-  try {
-    validateKokoroMlxHelperArtifacts({ platform: context.electronPlatformName });
-    endTimer('validate kokoro mlx helper');
-  } catch (error) {
-    err('\n❌ PACKAGING ABORTED: Kokoro MLX helper validation failed');
-    err(error.message || error);
-    process.exit(1);
-  }
-
   const platform = context.electronPlatformName; // darwin, win32, linux
   const shouldBundleRuntimePython = (process.env.AGLIT_BUNDLE_RUNTIME_PYTHON || '').trim() !== '0';
   if (shouldBundleRuntimePython) {
@@ -424,7 +414,7 @@ module.exports = async function beforePack(context) {
     }
     endTimer('bundle python venvs');
 
-    // Validate bundled venvs to avoid shipping broken Whisper/STT bundles
+    // Validate bundled venvs to avoid shipping broken Python helper bundles.
     startTimer('validate python venv bundles');
     try {
       validateBundledVenvs({ platform });
@@ -459,53 +449,6 @@ module.exports = async function beforePack(context) {
   } else {
     log('⚡ Runtime Python bundling disabled (AGLIT_BUNDLE_RUNTIME_PYTHON=0)');
   }
-
-  // Bundle Kokoro MLX models if available
-  startTimer('bundle kokoro models');
-  log('📦 Bundling Kokoro MLX models...');
-  try {
-    const { spawnSync } = require('child_process');
-    const bundleScript = path.join(__dirname, 'bundle-kokoro-mlx-models.js');
-    const result = spawnSync('node', [bundleScript], {
-      stdio: 'inherit',
-      cwd: path.join(__dirname, '..'),
-    });
-    if (result.status !== 0) {
-      warn('⚠️  Kokoro MLX model bundling failed, continuing without bundled models');
-    }
-  } catch (error) {
-    warn(`⚠️  Kokoro MLX model bundling error: ${error.message}`);
-  }
-
-  endTimer('bundle kokoro models');
-
-  startTimer('validate kokoro mlx models');
-  try {
-    validateBundledKokoroMlxModels({ platform });
-    endTimer('validate kokoro mlx models');
-  } catch (error) {
-    err('\n❌ PACKAGING ABORTED: Kokoro MLX model validation failed');
-    err(error.message || error);
-    process.exit(1);
-  }
-
-  // Bundle Kokoro ONNX voices into extraResources so packaged builds can run offline.
-  // (The ONNX model itself is still downloaded on demand; voices are ~27MB and stable.)
-  startTimer('bundle kokoro voices');
-  try {
-    const src = path.join(__dirname, '..', 'api', 'assets', 'kokoro', 'voices-v1.0.bin');
-    const dest = path.join(__dirname, '..', 'resources', 'assets', 'kokoro', 'voices-v1.0.bin');
-    if (!fs.existsSync(src)) {
-      warn(`⚠️  Kokoro voices not found at ${src} (will require runtime download)`);
-    } else {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(src, dest);
-      log('  ✅ Bundled Kokoro voices into resources/assets/kokoro/voices-v1.0.bin');
-    }
-  } catch (error) {
-    warn(`⚠️  Failed to bundle Kokoro voices: ${error.message}`);
-  }
-  endTimer('bundle kokoro voices');
 
   log('✅ beforePack completed');
   endTimer('beforePack');
@@ -1104,7 +1047,7 @@ function validateBundledVenvs({ platform }) {
 
   const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
   const bundleMap = new Map(bundles.map(bundle => [bundle.name, bundle]));
-  const requiredVenvs = ['whisper'];
+  const requiredVenvs = [];
   // Default behavior on Windows: keep the installer/bundle smaller and faster to produce by
   // downloading heavy Python venv archives at runtime (first run) if they aren't bundled.
   // CI/release pipelines can force strict bundling by setting AGLIT_REQUIRE_BUNDLED_VENVS=1.
@@ -1133,185 +1076,7 @@ function validateBundledVenvs({ platform }) {
           `Or allow runtime download by setting AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD=1 (default on win32).`
       );
     }
-    if (platform === 'darwin' && name === 'whisper') {
-      validateWhisperArchive(archivePath);
-    }
   }
-}
-
-function validateWhisperArchive(archivePath) {
-  const result = spawnSync('tar', ['-tzf', archivePath], { encoding: 'utf8' });
-  if (result.status !== 0) {
-    const stderr = (result.stderr || '').trim();
-    throw new Error(
-      `Unable to inspect whisper archive (${archivePath}): ${stderr || 'tar failed'}`
-    );
-  }
-
-  const entries = (result.stdout || '').split('\n');
-  const hasPython = entries.some(entry => entry.startsWith('whisper/bin/python'));
-  const hasMlx = entries.some(entry =>
-    /\/site-packages\/mlx_whisper\/__init__\.py$/i.test(entry.trim())
-  );
-
-  if (!hasPython) {
-    throw new Error(`Whisper archive missing python binary: ${archivePath}`);
-  }
-  if (!hasMlx) {
-    throw new Error(
-      `Whisper archive missing mlx_whisper package. Rebuild the whisper venv before packaging.`
-    );
-  }
-}
-
-function validateKokoroMlxHelperArtifacts({ platform }) {
-  if (platform !== 'darwin') return;
-
-  const packageRoot = path.join(__dirname, '..');
-  const helperPath = path.join(
-    packageRoot,
-    'dist-electron',
-    'desktop-app',
-    'bin',
-    'kokoro-tts-helper'
-  );
-  const metallibPath = path.join(
-    packageRoot,
-    'dist-electron',
-    'desktop-app',
-    'bin',
-    'mlx-swift_Cmlx.bundle',
-    'Contents',
-    'Resources',
-    'default.metallib'
-  );
-
-  const missing = [];
-  if (!fs.existsSync(helperPath)) missing.push(helperPath);
-  if (!fs.existsSync(metallibPath)) missing.push(metallibPath);
-
-  // SwiftPM resource bundles required by the helper at runtime (Bundle.module).
-  // If these are missing, the helper may work on the build machine (due to an absolute
-  // fallback path baked into the binary) but will crash on customer machines.
-  const requiredBundles = [
-    'KokoroSwift_KokoroSwift.bundle',
-    'MisakiSwift_MisakiSwift.bundle',
-    'ZIPFoundation_ZIPFoundation.bundle',
-  ];
-  for (const bundleName of requiredBundles) {
-    const bundlePath = path.join(packageRoot, 'dist-electron', 'desktop-app', 'bin', bundleName);
-    if (!fs.existsSync(bundlePath)) missing.push(bundlePath);
-  }
-
-  // Some builds link Kokoro/Misaki statically (no dylibs). Only require the dylibs when the
-  // helper actually depends on them via @rpath.
-  const deps = (() => {
-    try {
-      const { spawnSync } = require('child_process');
-      const result = spawnSync('otool', ['-L', helperPath], { encoding: 'utf8' });
-      const output = `${result.stdout || ''}\n${result.stderr || ''}`;
-      return {
-        raw: output,
-        needsKokoroSwift: /@rpath\/libKokoroSwift\.dylib/i.test(output),
-        needsMisakiSwift: /@rpath\/libMisakiSwift\.dylib/i.test(output),
-      };
-    } catch {
-      return { raw: '', needsKokoroSwift: false, needsMisakiSwift: false };
-    }
-  })();
-
-  if (deps.needsKokoroSwift) {
-    const kokoroSwiftLibPath = path.join(
-      packageRoot,
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'libKokoroSwift.dylib'
-    );
-    if (!fs.existsSync(kokoroSwiftLibPath)) missing.push(kokoroSwiftLibPath);
-  }
-  if (deps.needsMisakiSwift) {
-    const misakiSwiftLibPath = path.join(
-      packageRoot,
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'libMisakiSwift.dylib'
-    );
-    if (!fs.existsSync(misakiSwiftLibPath)) missing.push(misakiSwiftLibPath);
-  }
-
-  if (missing.length > 0) {
-    throw new Error(
-      `Kokoro MLX helper artifacts missing:\n${missing.join('\n')}\n` +
-        'Run: pnpm --filter @aglit-ai/desktop-app run build:kokoro-tts-helper\n' +
-        'If you really need to bypass this locally, set AGLIT_ALLOW_MISSING_KOKORO_METALLIB=1.'
-    );
-  }
-}
-
-function validateBundledKokoroMlxModels({ platform }) {
-  if (platform !== 'darwin') return;
-  if (process.env.AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD === '1') {
-    return;
-  }
-
-  const packageRoot = path.join(__dirname, '..');
-  const modelDir = path.join(packageRoot, 'resources', 'kokoro-mlx', 'models');
-  const modelPath = path.join(modelDir, 'kokoro-v1_0.safetensors');
-  const voicesPath = path.join(modelDir, 'voices.npz');
-
-  const missing = [];
-  if (!fs.existsSync(modelPath)) missing.push(modelPath);
-  if (!fs.existsSync(voicesPath)) missing.push(voicesPath);
-
-  const isLikelyGitLfsPointer = filePath => {
-    try {
-      const fd = fs.openSync(filePath, 'r');
-      try {
-        const buf = Buffer.alloc(64);
-        const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
-        const head = buf.slice(0, bytes).toString('utf8');
-        return head.startsWith('version https://git-lfs.github.com/spec/v1');
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch {
-      return false;
-    }
-  };
-
-  const MIN_MODEL_BYTES = 50 * 1024 * 1024;
-  const MIN_VOICES_BYTES = 1 * 1024 * 1024;
-  const isTooSmall = (filePath, minBytes) => {
-    try {
-      return fs.statSync(filePath).size < minBytes;
-    } catch {
-      return true;
-    }
-  };
-
-  if (missing.length === 0) {
-    if (isLikelyGitLfsPointer(modelPath) || isTooSmall(modelPath, MIN_MODEL_BYTES)) {
-      throw new Error(
-        `Kokoro MLX model file is missing or invalid (likely LFS pointer): ${modelPath}\n` +
-          `Ensure Git LFS assets are fetched, or set AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD=1 to allow runtime download.`
-      );
-    }
-    if (isLikelyGitLfsPointer(voicesPath) || isTooSmall(voicesPath, MIN_VOICES_BYTES)) {
-      throw new Error(
-        `Kokoro MLX voices file is missing or invalid (likely LFS pointer): ${voicesPath}\n` +
-          `Ensure Git LFS assets are fetched, or set AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD=1 to allow runtime download.`
-      );
-    }
-    return;
-  }
-
-  throw new Error(
-    `Kokoro MLX model files missing:\n${missing.join('\n')}\n` +
-      `Ensure Git LFS assets are fetched (kokoro-v1_0.safetensors, voices.npz).\n` +
-      `Or set AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD=1 to allow runtime download (not recommended for releases).`
-  );
 }
 
 // Helper function to copy directories recursively with symlink support

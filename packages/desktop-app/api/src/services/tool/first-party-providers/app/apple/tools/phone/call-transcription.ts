@@ -6,7 +6,10 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { BaseAppleTool } from '../../base-apple-tool';
-import { transcribeAudio } from '../../../../../../stt-bridge';
+import {
+  CARTESIA_STT_MODEL,
+  transcribeFileWithCartesia,
+} from '../../../../../../voice/cartesia-speech-service';
 import { PathManager } from '../../../../../../../utils/path-manager';
 
 interface AudioCaptureResponse {
@@ -27,6 +30,13 @@ interface CallSession {
   startTime: Date;
   isActive: boolean;
 }
+
+type CallTranscription = {
+  text: string;
+  language?: string;
+  duration?: number;
+  segments: Array<{ start: number; end: number; text: string }>;
+};
 
 // Global state for the active call session
 let activeSession: CallSession | null = null;
@@ -219,10 +229,7 @@ export class CallTool extends BaseAppleTool {
       const fileStats = fs.statSync(audioPath);
       if (fileStats.size > 1000) {
         console.log('📝 [CallTranscription] Transcribing audio...');
-        const result = await transcribeAudio(audioPath, { model: 'base', language: 'en' });
-        if (result.data) {
-          transcription = result.data;
-        }
+        transcription = await this.transcribeCallAudio(audioPath);
       }
       // Cleanup audio file
       try {
@@ -289,23 +296,24 @@ export class CallTool extends BaseAppleTool {
 
     // Transcribe current audio
     console.log('📝 [CallTranscription] Transcribing current audio...');
-    const result = await transcribeAudio(audioPath, { model: 'base', language: 'en' });
+    let transcription: CallTranscription | null = null;
 
-    if (result.error) {
+    try {
+      transcription = await this.transcribeCallAudio(audioPath);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       return this.formatSuccessResult(
         `📞 **Call Active**\n\n` +
           `**To:** ${activeSession.phoneNumber}\n` +
           `**Duration:** ${duration.toFixed(1)}s\n\n` +
-          `(Transcription error: ${result.error})`,
+          `(Transcription error: ${message})`,
         {
           phoneNumber: activeSession.phoneNumber,
           durationSeconds: duration,
-          error: result.error,
+          error: message,
         }
       );
     }
-
-    const transcription = result.data;
 
     return this.formatSuccessResult(
       `📞 **Call Active** (Live Transcription)\n\n` +
@@ -323,6 +331,26 @@ export class CallTool extends BaseAppleTool {
         isLive: true,
       }
     );
+  }
+
+  private async transcribeCallAudio(audioPath: string): Promise<CallTranscription> {
+    const result = await transcribeFileWithCartesia(audioPath, {
+      modelId: CARTESIA_STT_MODEL,
+      language: 'en',
+    });
+    const words = Array.isArray(result.words) ? result.words : [];
+    const start = typeof words[0]?.start === 'number' ? words[0]!.start! : 0;
+    const end =
+      typeof words[words.length - 1]?.end === 'number'
+        ? words[words.length - 1]!.end!
+        : result.durationSeconds || start;
+    const text = result.text?.trim() || '';
+    return {
+      text,
+      language: result.language || 'en',
+      duration: result.durationSeconds,
+      segments: text ? [{ start, end, text }] : [],
+    };
   }
 
   private async initiateCall(phoneNumber: string): Promise<{ success: boolean; error?: string }> {

@@ -11,11 +11,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import {
-  getVoiceForLanguage,
-  resolveVoiceAndLanguage,
-  synthesizeToFile,
-  KokoroLangCode,
-} from '../tool/first-party-providers/system/tools/kokoro-bridge';
+  CARTESIA_DEFAULT_VOICE_ID,
+  CARTESIA_TTS_MODEL,
+  synthesizeCartesiaToFile,
+} from './cartesia-speech-service';
 import {
   substituteVariables,
   stripNamespaceMarkers,
@@ -64,7 +63,7 @@ export function getTTSCacheKey(
   config: { provider?: string; voice: string; speed: number; lang: string }
 ): string {
   const normalized = [
-    config.provider || 'kokoro',
+    config.provider || 'cartesia',
     config.voice,
     config.speed.toFixed(2),
     config.lang,
@@ -446,9 +445,9 @@ class VoiceTTSService {
     state.isProcessing = true;
     const callbacks = state.callbacks;
 
-    // Speed from config (voice/lang resolved per-item for language detection)
+    // Speed from config.
     const speed = config.ttsSpeed || config.speed || 1.2;
-    const requestedVoice = config.ttsVoice || config.voice;
+    const requestedVoice = config.ttsVoice || config.voice || CARTESIA_DEFAULT_VOICE_ID;
     const requestedLang = config.language || config.lang || 'en';
 
     // Debug: log voice config to trace why it might be empty
@@ -533,15 +532,13 @@ class VoiceTTSService {
           const chunk = chunks[i];
           if (!chunk) continue;
 
-          // Resolve voice and language per chunk
-          const resolved = resolveVoiceAndLanguage(requestedVoice, requestedLang, chunk);
-          const voice = resolved.voice;
-          const lang = resolved.lang;
+          const voice = requestedVoice || CARTESIA_DEFAULT_VOICE_ID;
+          const lang = requestedLang;
 
           // Check cache
           const cacheKey = TTS_CACHE_ENABLED
             ? getTTSCacheKey(chunk, {
-                voice: requestedVoice || 'am_adam:0.5+af_nicole:0.5',
+                voice,
                 speed,
                 lang: requestedLang,
               })
@@ -555,20 +552,19 @@ class VoiceTTSService {
           } else {
             ttsLog(`🎤 [TTS] Generating: voice=${voice}, speed=${speed}, lang=${lang}`);
             const synthStart = Date.now();
-            const result = await synthesizeToFile(chunk, cachePath, {
-              voice,
+            await synthesizeCartesiaToFile(chunk, {
+              outputPath: cachePath,
+              voiceId: voice,
+              modelId: CARTESIA_TTS_MODEL,
               speed,
-              lang: lang as KokoroLangCode,
-              preprocessText: false,
+              language: lang,
             });
             ttsLog(`⏱️ [TTS] synthesizeToFile ${Date.now() - synthStart}ms (voice=${voice})`);
-            if (result.success && fs.existsSync(cachePath)) {
+            if (fs.existsSync(cachePath)) {
               audioToStream = fs.readFileSync(cachePath);
               if (!TTS_CACHE_ENABLED) {
                 cleanupTempTtsPath(cachePath);
               }
-            } else if (result.error) {
-              ttsLog(`⚠️ [TTS] Error: ${result.error}`);
             }
           }
 
@@ -689,14 +685,14 @@ export const voiceTTSService = new VoiceTTSService();
  * Uses the same config that will be used during actual TTS playback.
  */
 const DEFAULT_PREWARM_CONFIG = {
-  voice: 'af_nicole', // Simple voice for faster fallback
+  voice: CARTESIA_DEFAULT_VOICE_ID,
   speed: 1.2,
-  lang: 'en-us' as const,
+  lang: 'en' as const,
 };
 
 /**
  * Prewarm TTS cache by pre-generating audio for filler phrases.
- * Call this at startup after warmupKokoroEnvironment() to ensure
+ * Call this at startup after Cartesia speech warmup to ensure
  * filler phrases play instantly when windowed chat opens.
  *
  * @param phrases - Phrases to prewarm (defaults to ROOT_AGENT_FILLER_PHRASES)
@@ -736,19 +732,16 @@ export async function prewarmTTSCache(
 
     try {
       // Generate and cache the audio
-      const result = await synthesizeToFile(cleanedPhrase, cachePath, {
-        voice,
+      await synthesizeCartesiaToFile(cleanedPhrase, {
+        outputPath: cachePath,
+        voiceId: voice,
+        modelId: CARTESIA_TTS_MODEL,
         speed,
-        lang: lang as KokoroLangCode,
-        preprocessText: false,
+        language: lang,
       });
 
-      if (result.success) {
-        generated++;
-        ttsLog(`📦 [TTS] Cached: "${cleanedPhrase.slice(0, 30)}..."`);
-      } else {
-        ttsLog(`⚠️ [TTS] Failed to cache "${cleanedPhrase.slice(0, 30)}...": ${result.error}`);
-      }
+      generated++;
+      ttsLog(`📦 [TTS] Cached: "${cleanedPhrase.slice(0, 30)}..."`);
     } catch (error) {
       ttsLog(`⚠️ [TTS] Error caching "${cleanedPhrase.slice(0, 30)}...": ${error}`);
     }
@@ -786,13 +779,14 @@ export async function generateSpeechWithSentenceSplitting(
 
   if (sentences.length === 1) {
     // Single sentence - generate directly to output
-    const result = await synthesizeToFile(sentences[0], outputPath, {
-      voice,
+    await synthesizeCartesiaToFile(sentences[0], {
+      outputPath,
+      voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
+      modelId: CARTESIA_TTS_MODEL,
       speed,
-      lang: lang as KokoroLangCode,
-      preprocessText: false,
+      language: lang,
     });
-    return { success: result.success, error: result.error };
+    return { success: true };
   }
 
   // Multiple sentences - pipeline generation
@@ -800,7 +794,7 @@ export async function generateSpeechWithSentenceSplitting(
   const tempPaths: string[] = [];
   const audioChunks: Buffer[] = [];
 
-  let nextGenPromise: Promise<{ success: boolean; error?: string; tempPath: string }> | null = null;
+  let nextGenPromise: Promise<{ success: boolean; tempPath: string }> | null = null;
 
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
@@ -814,8 +808,6 @@ export async function generateSpeechWithSentenceSplitting(
       if (result.success && fs.existsSync(result.tempPath)) {
         audioChunks.push(fs.readFileSync(result.tempPath));
         ttsLog(`⚡ [TTS:File] Got pre-generated chunk ${i - 1}`);
-      } else if (result.error) {
-        ttsLog(`⚠️ [TTS:File] Pre-gen error: ${result.error}`);
       }
     }
 
@@ -825,24 +817,26 @@ export async function generateSpeechWithSentenceSplitting(
       const nextTempPath = path.join(tempDir, `aglit-tts-sent-${Date.now()}-${i + 1}.wav`);
       tempPaths.push(nextTempPath);
       ttsLog(`🔄 [TTS:File] Pre-generating sentence ${i + 1}...`);
-      nextGenPromise = synthesizeToFile(nextSentence, nextTempPath, {
-        voice,
+      nextGenPromise = synthesizeCartesiaToFile(nextSentence, {
+        outputPath: nextTempPath,
+        voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
+        modelId: CARTESIA_TTS_MODEL,
         speed,
-        lang: lang as KokoroLangCode,
-        preprocessText: false,
-      }).then(result => ({ ...result, tempPath: nextTempPath }));
+        language: lang,
+      }).then(() => ({ success: true, tempPath: nextTempPath }));
     }
 
     // Generate current sentence (or use pre-generated if this is not the first)
     if (i === 0 || !audioChunks[i]) {
       ttsLog(`🎤 [TTS:File] Generating sentence ${i}: "${sentence.slice(0, 30)}..."`);
-      const result = await synthesizeToFile(sentence, tempPath, {
-        voice,
+      await synthesizeCartesiaToFile(sentence, {
+        outputPath: tempPath,
+        voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
+        modelId: CARTESIA_TTS_MODEL,
         speed,
-        lang: lang as KokoroLangCode,
-        preprocessText: false,
+        language: lang,
       });
-      if (result.success && fs.existsSync(tempPath)) {
+      if (fs.existsSync(tempPath)) {
         audioChunks.push(fs.readFileSync(tempPath));
       } else {
         // Clean up and return error
@@ -853,7 +847,7 @@ export async function generateSpeechWithSentenceSplitting(
             /* ignore */
           }
         }
-        return { success: false, error: result.error || 'Failed to generate sentence' };
+        return { success: false, error: 'Failed to generate sentence' };
       }
     }
   }

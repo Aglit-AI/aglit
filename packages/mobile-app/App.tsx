@@ -156,6 +156,10 @@ import { useMobileDeepLinkNotifications } from './hooks/useMobileDeepLinkNotific
 import { useMobileHomeLayout } from './hooks/useMobileHomeLayout';
 import { useMobileHomeResources } from './hooks/useMobileHomeResources';
 import { useMobileHomeTaskRunner } from './hooks/useMobileHomeTaskRunner';
+import {
+  isMobileVoiceMode,
+  useMobileNativeVoiceSession,
+} from './hooks/useMobileNativeVoiceSession';
 import { useMobileProviderSettings } from './hooks/useMobileProviderSettings';
 import { useMobileRemoteAuthTransport } from './hooks/useMobileRemoteAuthTransport';
 import { useMobileRemoteDevicePickerHandlers } from './hooks/useMobileRemoteDevicePickerHandlers';
@@ -385,21 +389,14 @@ const toEmailLocalPart = (value: string): string =>
 
 const getTaskSequenceAgentId = (task: TaskSummary): string | null => {
   const sequenceTool = (task as any)?.sequence?.tool;
-  const args = sequenceTool?.config?.arguments;
-  return args && typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
-    ? args.agent_id.trim()
+  const agentId = sequenceTool?.config?.agentId;
+  return typeof agentId === 'string' && agentId.trim().length > 0
+    ? agentId.trim()
     : null;
 };
 
 const getTaskAssociatedAgentId = (task: TaskSummary): string | null => {
-  const record = task as any;
-  const directAgentId =
-    typeof record.agentId === 'string' && record.agentId.trim().length > 0
-      ? record.agentId.trim()
-      : typeof record.agent_id === 'string' && record.agent_id.trim().length > 0
-        ? record.agent_id.trim()
-        : null;
-  return directAgentId ?? getTaskSequenceAgentId(task);
+  return getTaskSequenceAgentId(task);
 };
 
 const matchesTaskAgentId = (selectedAgentId: string, taskAgentId: string): boolean => {
@@ -725,6 +722,17 @@ function AppContent(): React.JSX.Element {
       analytics_platform: mobileAnalyticsPlatform,
     });
   }, [mobileAnalyticsPlatform]);
+
+  const { startNativeVoiceSession, stopNativeVoiceSession } = useMobileNativeVoiceSession({
+    logAppEvent,
+  });
+
+  useEffect(() => {
+    if (activeChat && isMobileVoiceMode(activeChat.mode)) {
+      return;
+    }
+    void stopNativeVoiceSession(activeChat ? 'non_voice_chat_active' : 'chat_closed');
+  }, [activeChat?.mode, stopNativeVoiceSession]);
 
   const buildActorAuthHeadersForSpoofing = useCallback((): Record<string, string> => {
     const sessionId = publicSessionIdRef.current;
@@ -1349,9 +1357,29 @@ function AppContent(): React.JSX.Element {
             sessionId: repairedSessionId,
           }
         : pendingTarget;
+    if (
+      repairedSessionId &&
+      isMobileVoiceMode(repairedTarget.mode) &&
+      typeof repairedTarget.agentId === 'string'
+    ) {
+      void startNativeVoiceSession({
+        agentId: repairedTarget.agentId,
+        sessionId: repairedSessionId,
+        title: repairedTarget.title ?? null,
+        workspaceId: repairedTarget.workspaceId ?? null,
+        deviceId: repairedDeviceId,
+        source: 'post_auth_resume',
+      });
+    }
     queueActiveChat(repairedTarget);
     return true;
-  }, [pendingChatTargetRef, queueActiveChat, remoteSessionByDeviceRef, remoteSessionIdRef]);
+  }, [
+    pendingChatTargetRef,
+    queueActiveChat,
+    remoteSessionByDeviceRef,
+    remoteSessionIdRef,
+    startNativeVoiceSession,
+  ]);
 
   const {
     clearAuthState,
@@ -2203,6 +2231,7 @@ function AppContent(): React.JSX.Element {
     setChatLandingSubmitting,
     setChatLandingDraft,
     initializeChatSession,
+    startNativeVoiceSession,
     executeChatTool,
     resolveSelectedWorkspaceId: resolveRemoteOverlayWorkspaceId,
     t,

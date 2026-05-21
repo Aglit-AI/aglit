@@ -332,8 +332,7 @@ describe('p1_music E2E (auto-install + edit)', () => {
       );
       console.log(`p1_music stage_ms: ${JSON.stringify(stageMs, null, 2)}`);
 
-      // Whisper verification (MLX Whisper on Apple Silicon):
-      // Don’t rely on manual listening; assert the expected phrase appears in the transcript.
+      // Do not rely on manual listening; assert the expected phrase appears in the transcript.
       const transcriptResult = await harness.executeCustomTool(
         'p1_office',
         {

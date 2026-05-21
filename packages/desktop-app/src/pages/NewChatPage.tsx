@@ -154,21 +154,14 @@ const toEmailLocalPart = (value: string): string =>
 
 const getTaskSequenceAgentId = (task: UITask): string | null => {
   const sequenceTool = task.sequence?.tool;
-  const args = sequenceTool?.config?.arguments;
-  return args && typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
-    ? args.agent_id.trim()
+  const agentId = sequenceTool?.config?.agentId;
+  return typeof agentId === 'string' && agentId.trim().length > 0
+    ? agentId.trim()
     : null;
 };
 
 const getTaskAssociatedAgentId = (task: UITask): string | null => {
-  const record = task as any;
-  const directAgentId =
-    typeof record.agentId === 'string' && record.agentId.trim().length > 0
-      ? record.agentId.trim()
-      : typeof record.agent_id === 'string' && record.agent_id.trim().length > 0
-        ? record.agent_id.trim()
-        : null;
-  return directAgentId ?? getTaskSequenceAgentId(task);
+  return getTaskSequenceAgentId(task);
 };
 
 const toBaseAgentId = (agentId: string): string => {
@@ -225,6 +218,19 @@ const collectEmailTriggerMailboxes = (
       const rightMatchesAgent = right.toLowerCase().startsWith(`${agentLocalPart}@`);
       return Number(rightMatchesAgent) - Number(leftMatchesAgent);
     });
+};
+
+const isEmailTriggeredTask = (task: Partial<UITask> & Record<string, unknown>): boolean => {
+  if (typeof task.systemTaskKey === 'string' && task.systemTaskKey.includes('email-trigger')) {
+    return true;
+  }
+  if (typeof task.id === 'string' && task.id.trim().endsWith('-email-trigger')) {
+    return true;
+  }
+  const triggers = Array.isArray(task.trigger) ? task.trigger : [];
+  return triggers.some(
+    trigger => trigger && typeof trigger === 'object' && trigger.type === 'email'
+  );
 };
 
 type WorkspaceAssistantOption = {
@@ -1674,32 +1680,35 @@ export const NewChatPage = React.memo(function NewChatPage() {
     !isRemoteScopedLocation() &&
     Boolean((window as any).electronAPI?.avatarMode?.enable);
   const workspaceTaskEntries = React.useMemo(() => {
-    const runtimeItems = homeTasks.map(task => {
-      const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-      const managedSource = resolveManagedTaskSource(task);
-      const workspaceIconUrl = resolveTaskRailImageUrl(
-        resolveWorkspaceIconUrl(managedSource?.workspaceId, managedSource?.companyLogoUrl) ??
-          undefined
-      );
-      const taskName = preview.title || task.name?.trim() || 'Untitled Task';
-      const taskSubtitle = preview.subtitle || task.description?.trim() || '';
-      const previewImageUrl = resolveTaskRailImageUrl(preview.imageUrl);
-      return {
-        id: task.id,
-        runTaskId: task.id,
-        taskName,
-        taskSubtitle,
-        previewImageUrl,
-        thumbImageUrl: workspaceIconUrl,
-        isPersonalized: (task as Record<string, unknown>).source === 'personalization',
-      };
-    });
+    const runtimeItems = homeTasks
+      .filter(task => !isEmailTriggeredTask(task as unknown as Record<string, unknown>))
+      .map(task => {
+        const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+        const managedSource = resolveManagedTaskSource(task);
+        const workspaceIconUrl = resolveTaskRailImageUrl(
+          resolveWorkspaceIconUrl(managedSource?.workspaceId, managedSource?.companyLogoUrl) ??
+            undefined
+        );
+        const taskName = preview.title || task.name?.trim() || 'Untitled Task';
+        const taskSubtitle = preview.subtitle || task.description?.trim() || '';
+        const previewImageUrl = resolveTaskRailImageUrl(preview.imageUrl);
+        return {
+          id: task.id,
+          runTaskId: task.id,
+          taskName,
+          taskSubtitle,
+          previewImageUrl,
+          thumbImageUrl: workspaceIconUrl,
+          isPersonalized: (task as Record<string, unknown>).source === 'personalization',
+        };
+      });
     const workspaceIconUrl = resolveTaskRailImageUrl(
       resolveWorkspaceIconUrl(selectedWorkspace.id, selectedWorkspace.companyLogoUrl) ?? undefined
     );
     const referenceItems =
       !isDefaultSelectedWorkspace && workspaceReferenceResources.tasks.length > 0
         ? [...workspaceReferenceResources.tasks]
+            .filter(task => !isEmailTriggeredTask(task as unknown as Record<string, unknown>))
             .sort((left, right) => {
               const selectedDelta =
                 Number(Boolean(right.selected)) - Number(Boolean(left.selected));
@@ -1869,7 +1878,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 const runResult = await runTaskMutation.mutateAsync({
                   taskId: resolvedTaskId,
                   triggerSource: 'manual',
-                  agentId: primaryAssistantId || agentId,
                   ...(!isDefaultSelectedWorkspace
                     ? {
                         workspaceId: selectedWorkspace.id,
@@ -1897,7 +1905,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 });
                 if (taskSessionId) {
                   if (isRemoteWorkspace) {
-                    const taskChatAgentId = agentId || primaryAssistantId || ROOT_AGENT_ID;
+                    const taskChatAgentId =
+                      runResult.agentId || primaryAssistantId || ROOT_AGENT_ID;
                     markOptimisticRemoteSessionActive(
                       taskSessionId,
                       taskChatAgentId,
@@ -2482,11 +2491,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const existingSessionToken = getRemoteSessionToken()?.trim() || '';
     const existingSessionId = getRemoteSessionId()?.trim() || '';
     const existingEncryptionKey = await hasEncryptionKey().catch(() => false);
-    if (
-      existingSessionToken.length > 0 &&
-      existingEncryptionKey &&
-      isRemoteAccessAuthReady()
-    ) {
+    if (existingSessionToken.length > 0 && existingEncryptionKey && isRemoteAccessAuthReady()) {
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse', {
         authReady: isRemoteAccessAuthReady(),
         hasSessionToken: existingSessionToken.length > 0,

@@ -233,8 +233,8 @@ const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '1') !== '0';
 const commands = [
   'node scripts/run-dev-service.js --label update-feed --port 5500 --host localhost -- pnpm run dev:update-server',
   `node scripts/run-dev-service.js --label public-api --port ${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'} --host localhost -- pnpm --filter @aglit-ai/public-api run dev`,
-  'pnpm run dev:electron',
   'node scripts/run-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 -- pnpm run dev:web',
+  'node scripts/wait-for-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 --timeout-ms 180000 && pnpm run dev:electron',
 ];
 
 if (enableWebAppWatch) {

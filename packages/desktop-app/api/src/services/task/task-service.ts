@@ -834,9 +834,9 @@ export class TaskService {
         description: 'Send a message to an agent',
         config: {
           toolId: TOOL_IDS.chat,
+          agentId: 'root-agent',
           arguments: {
             action: 'send_message',
-            agent_id: 'root-agent',
             message: 'Describe the task that should be performed.',
             create_session_id: '{{workflow.runId}}',
           },

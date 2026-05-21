@@ -11,7 +11,7 @@ import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { normalizeLanguageCode, type PrimaryLanguageCode } from '@aglit-ai/types';
 import { sttCorrectionsService } from './stt-corrections-service';
-import { calculateEnergy, transcribeAudioBuffer } from './voice-stt-service';
+import { calculateEnergy, voiceSTTService } from './voice-stt-service';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
@@ -135,7 +135,7 @@ export interface WakeWordState {
 /** Options for transcribing wake word audio */
 export interface TranscribeWakeWordOptions {
   /** STT model to use */
-  model?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
+  model?: string;
   /** Language code */
   language?: string;
 }
@@ -454,10 +454,11 @@ class VoiceWakeWordService {
     );
 
     try {
-      const result = await transcribeAudioBuffer(audioBuffer, {
+      const result = await voiceSTTService.transcribe(audioBuffer, {
         model,
         language,
         skipConfidenceFilter: true, // Short phrases often have higher no_speech_prob
+        filterGibberish: false,
       });
 
       if (result.error) {
@@ -465,7 +466,7 @@ class VoiceWakeWordService {
         return { text: '', error: result.error };
       }
 
-      const text = result.data?.text?.trim() || '';
+      const text = result.text?.trim() || '';
       if (text) {
         wakeWordLog(`👂 [WakeWord] Transcribed: "${text}"`);
       }

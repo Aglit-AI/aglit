@@ -96,21 +96,9 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
   {
     id: 'python',
     name: 'Python 3.8+',
-    description: 'Required for speech-to-text and AI features',
+    description: 'Required for local AI features',
     checkCommand: 'python3 --version || python --version',
     installerScript: 'install-python.js',
-    required: true,
-  },
-  {
-    id: 'whisper',
-    name: 'OpenAI Whisper',
-    description: 'Speech-to-text transcription',
-    checkCommand: `[ -f "${path.join(
-      PathManager.getAppInstallationPath(),
-      'status',
-      'whisper-installed.json'
-    )}" ] || [ -x "${getShellPythonVenvsPath()}/whisper/bin/python3" ]`,
-    installerScript: 'install-whisper.js',
     required: true,
   },
 ];
@@ -206,33 +194,6 @@ else
     warn "Install Python manually from https://www.python.org/downloads/."
   fi
 fi`;
-    case 'whisper':
-      return `section "Ensuring OpenAI Whisper"
-WHISPER_BIN="${getShellPythonVenvsPath()}/whisper/bin/python3"
-WHISPER_ARGS=("--model" "base")
-
-verify_whisper() {
-  [[ -x "$WHISPER_BIN" ]] && "$WHISPER_BIN" -c "import whisper" >/dev/null 2>&1
-}
-
-install_whisper() {
-  if [[ -n "$WHISPER_INSTALLER" && -f "$WHISPER_INSTALLER" && -n "$NODE_BIN" ]]; then
-    run_command "Installing OpenAI Whisper" "$NODE_BIN" "$WHISPER_INSTALLER" "\${WHISPER_ARGS[@]}"
-    if verify_whisper; then
-      success "OpenAI Whisper installed"
-    else
-      warn "Whisper install finished but validation failed. Try running the installer manually from Settings → Dependencies."
-    fi
-  else
-    warn "Whisper installer unavailable; install manually from Settings → Dependencies."
-  fi
-}
-
-if verify_whisper; then
-  success "OpenAI Whisper already installed"
-else
-  install_whisper
-fi`;
     case 'piper':
       return `section "Ensuring Piper TTS"
 if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
@@ -259,7 +220,6 @@ export function buildDependencyBootstrapScript(options: {
   bundledNodeExecutable: string | null;
   pythonInstaller: string | null;
   playwrightInstaller: string | null;
-  whisperInstaller: string | null;
   piperInstaller: string | null;
   podmanInstaller: string | null;
   cloudflaredInstaller: string | null;
@@ -270,7 +230,6 @@ export function buildDependencyBootstrapScript(options: {
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
   const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
   const playwrightInstallerEscaped = options.playwrightInstaller?.replace(/"/g, '\\"') ?? '';
-  const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
   const podmanInstallerEscaped = options.podmanInstaller?.replace(/"/g, '\\"') ?? '';
   const cloudflaredInstallerEscaped = options.cloudflaredInstaller?.replace(/"/g, '\\"') ?? '';
@@ -291,7 +250,6 @@ NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
 PYTHON_INSTALLER="${pythonInstallerEscaped}"
 PLAYWRIGHT_INSTALLER="${playwrightInstallerEscaped}"
-WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
 PODMAN_INSTALLER="${podmanInstallerEscaped}"
 CLOUDFLARED_INSTALLER="${cloudflaredInstallerEscaped}"
@@ -349,7 +307,7 @@ function select_node() {
 select_node
 
 if [[ -z "$NODE_BIN" ]]; then
-  warn "Node executable not available; Whisper/Piper installers may need to be run manually."
+  warn "Node executable not available; optional installers may need to be run manually."
 else
   if [[ -n "$RUNTIME_INSTALLER" ]]; then
     if [[ ! -f "$RUNTIME_INSTALLER" ]]; then

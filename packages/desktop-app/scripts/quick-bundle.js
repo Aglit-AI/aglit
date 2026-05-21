@@ -102,7 +102,6 @@ async function main() {
   run('pnpm', ['run', 'build:home-assistant-helper']);
   run('pnpm', ['run', 'build:sdk-xpc-client']);
   run('pnpm', ['run', 'build:sdk-xpc-broker']);
-  run('pnpm', ['run', 'build:kokoro-tts-helper']);
 
   // Step 2: Build dependencies if needed
   log('\nStep 2/4: Building dependencies...');

@@ -267,13 +267,14 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'lucas',
         arguments: {
           action: 'send_message',
-          agent_id: 'lucas',
           message: 'Refresh personalization',
         },
       },
     } as any;
+    task.sequence = { tool: node };
 
     const context = {
       taskId: 'task-123',
@@ -320,7 +321,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('routes email-triggered chat sends to the preferred enterprise Lucas agent', async () => {
+  it('routes email-triggered chat sends using the configured enterprise Lucas agent', async () => {
     const service = createService();
     service.emailRelayService.parseInboundMessage.mockReturnValue({
       eventType: 'email.received',
@@ -332,9 +333,6 @@ describe('TaskSchedulerService chat task session routing', () => {
       ccEmails: [],
       subject: 'Need help',
     });
-    service.emailRelayService.resolvePreferredAgentIdForInbound.mockResolvedValue(
-      'xai-lucas-agent'
-    );
     service.toolsProviderService.executeTool
       .mockResolvedValueOnce({
         isError: false,
@@ -358,13 +356,14 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'xai-lucas-agent',
         arguments: {
           action: 'send_message',
-          agent_id: 'root-agent',
           message: 'Handle the inbound email request fully.',
         },
       },
     } as any;
+    task.sequence = { tool: node };
 
     const context = {
       taskId: 'task-email-xai',
@@ -388,12 +387,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     const result = await (service as any).executeToolNode(task, node, context);
 
     expect(result.status).toBe('succeeded');
-    expect(service.emailRelayService.resolvePreferredAgentIdForInbound).toHaveBeenCalledWith(
-      expect.objectContaining({
-        fromEmail: 'allen@aglit.ai',
-      }),
-      'root-agent'
-    );
+    expect(service.emailRelayService.resolvePreferredAgentIdForInbound).not.toHaveBeenCalled();
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       1,
       'p1_chat',
@@ -449,13 +443,14 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'meridian-lucas',
         arguments: {
           action: 'send_message',
-          agent_id: 'meridian-lucas',
           message: 'Handle the inbound email request fully.',
         },
       },
     } as any;
+    task.sequence = { tool: node };
 
     const context = {
       taskId: 'task-email-merdy',
@@ -530,9 +525,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'aglit-agle-agent',
         arguments: {
           action: 'send_message',
-          agent_id: 'aglit-agle-agent',
           message: 'Run the design task',
         },
         metadata: {
@@ -542,6 +537,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
+    task.sequence = { tool: node };
 
     const context = {
       taskId: 'aglit-designer-on-demand',
@@ -627,9 +623,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'import-acme-agent',
         arguments: {
           action: 'send_message',
-          agent_id: 'import-acme-agent',
           message: 'Run enterprise task',
         },
         metadata: {
@@ -639,6 +635,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
+    task.sequence = { tool: node };
 
     const context = {
       taskId: 'enterprise-task-run',
@@ -728,14 +725,15 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'lucas',
         arguments: {
           action: 'send_message',
-          agent_id: 'lucas',
           message: 'Refresh personalization',
           await_final_message: true,
         },
       },
     } as any;
+    task.sequence = { tool: node };
 
     const context = {
       taskId: 'task-123',
@@ -794,13 +792,14 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_chat',
+        agentId: 'lucas',
         arguments: {
           action: 'send_message',
-          agent_id: 'lucas',
           message: 'Handle inbound Slack message',
         },
       },
     } as any;
+    task.sequence = { tool: node };
     const context = {
       taskId: 'task-slack-1',
       taskName: 'Slack task',
@@ -1107,6 +1106,20 @@ describe('TaskSchedulerService chat task session routing', () => {
         id: 'task-email-1',
         name: 'Email relay smoke test',
         trigger: [],
+        sequence: {
+          tool: {
+            id: 'node-email-1',
+            type: 'call-tool',
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'root-agent',
+              arguments: {
+                action: 'send_message',
+                message: 'Please reply to this email.',
+              },
+            },
+          },
+        },
       },
       {
         triggerSource: 'webhook',
@@ -1186,6 +1199,8 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_desktop',
+        agentId: 'import9b4f348eb0_meridian-lucas',
+        arguments: {},
         metadata: {
           taskExecution: {
             autoApproveTools: true,
@@ -1193,6 +1208,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
+    task.sequence = { tool: node };
     const context = {
       taskId: 'meridian-smoke-test-on-demand',
       taskName: 'Meridian Regression Testing',
@@ -1201,11 +1217,6 @@ describe('TaskSchedulerService chat task session routing', () => {
       triggeredAt: new Date().toISOString(),
       trigger: [],
       triggerSource: 'manual',
-      runtime: {
-        toolExecutionContext: {
-          agentId: 'import9b4f348eb0_meridian-lucas',
-        },
-      },
       results: {},
       nodes: {},
       logs: [],
@@ -1257,6 +1268,8 @@ describe('TaskSchedulerService chat task session routing', () => {
       type: 'call-tool',
       config: {
         toolId: 'p1_desktop',
+        agentId: 'import9b4f348eb0_meridian-lucas',
+        arguments: {},
         metadata: {
           taskExecution: {
             autoApproveTools: false,
@@ -1264,6 +1277,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
+    task.sequence = { tool: node };
     const context = {
       taskId: 'meridian-smoke-test-on-demand',
       taskName: 'Meridian Regression Testing',
@@ -1275,9 +1289,6 @@ describe('TaskSchedulerService chat task session routing', () => {
       runtime: {
         taskExecution: {
           autoApproveTools: true,
-        },
-        toolExecutionContext: {
-          agentId: 'import9b4f348eb0_meridian-lucas',
         },
       },
       results: {},
@@ -1308,6 +1319,20 @@ describe('TaskSchedulerService chat task session routing', () => {
       id: 'task-concurrent-1',
       name: 'Concurrent Task',
       trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-concurrent-1',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Run concurrent task',
+            },
+          },
+        },
+      },
     } as any;
     service.taskService.getTask.mockResolvedValue(task);
 
@@ -1363,6 +1388,20 @@ describe('TaskSchedulerService chat task session routing', () => {
       name: 'Running Task',
       trigger: [],
       nextRunAt: null,
+      sequence: {
+        tool: {
+          id: 'node-running-1',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Run task',
+            },
+          },
+        },
+      },
     } as any;
     service.taskService.getTask.mockResolvedValue(task);
 
@@ -1392,6 +1431,39 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     releaseExecution?.();
     await Promise.resolve();
+  });
+
+  it('returns the configured task agent when starting a run', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-agent-config-1',
+      name: 'Configured Agent Task',
+      trigger: [],
+      sequence: {
+        tool: {
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'configured-lucas-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Run configured task',
+            },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTask.mockResolvedValue(task);
+    jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
+
+    const run = await service.runTaskNow(task.id, { triggerSource: 'manual' });
+
+    expect(run).toEqual(
+      expect.objectContaining({
+        runId: expect.any(String),
+        sessionId: expect.stringMatching(/^task-task-agent-config-1-/),
+        agentId: 'configured-lucas-agent',
+      })
+    );
   });
 
   it('ignores the deprecated default email router system task', async () => {

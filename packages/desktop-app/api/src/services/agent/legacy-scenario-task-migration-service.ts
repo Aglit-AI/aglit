@@ -508,6 +508,7 @@ ${indentCode(inlineCode, 4)}
         description: input.existingDescription ?? 'Execute migrated legacy scenario as lambda.',
         config: {
           toolId: LAMBDA_RUNTIME_TOOL_ID,
+          agentId: input.agentId,
           arguments: {
             action: LAMBDA_RUNTIME_ACTION,
             code: this.buildLambdaRuntimeCode(inlineCode),

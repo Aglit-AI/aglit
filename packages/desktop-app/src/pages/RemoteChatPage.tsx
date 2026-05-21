@@ -1172,6 +1172,7 @@ export function RemoteChatPage() {
     useState<string | null>(null);
   const [remoteNewChatLaunchGateVersion, setRemoteNewChatLaunchGateVersion] = useState(0);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
+  const sessionThumbnailRef = useRef<Record<string, string | null | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
   const hasExplicitModeParamRef = useRef(false);
@@ -5352,24 +5353,36 @@ export function RemoteChatPage() {
     }
 
     const previousStatuses = sessionStatusRef.current;
+    const previousThumbnails = sessionThumbnailRef.current;
     const nextStatuses: Record<string, string | undefined> = {};
+    const nextThumbnails: Record<string, string | null | undefined> = {};
 
     Object.entries(activeSessions).forEach(([sessionId, session]) => {
       const currentStatus = session?.status;
       const previousStatus = previousStatuses[sessionId];
       nextStatuses[sessionId] = currentStatus;
 
-      if (currentStatus !== 'ended' || previousStatus === 'ended') {
+      if (currentStatus !== 'ended') {
         return;
       }
 
       const thumbnailUrl = getLatestVisualFrameUrl(sessionId);
+      const previousThumbnailUrl = previousThumbnails[sessionId] ?? null;
+      nextThumbnails[sessionId] = thumbnailUrl;
+      const hasNewThumbnail =
+        typeof thumbnailUrl === 'string' &&
+        thumbnailUrl.trim().length > 0 &&
+        thumbnailUrl !== previousThumbnailUrl;
+
+      if (previousStatus === 'ended' && !hasNewThumbnail) {
+        return;
+      }
 
       const message = {
         type: 'publicChatSessionStatus',
         payload: {
           sessionId,
-          status: currentStatus,
+          status: 'completed',
           agentId: session?.agentId ?? null,
           agentName: session?.agentName ?? null,
           title: session?.title ?? null,
@@ -5386,6 +5399,7 @@ export function RemoteChatPage() {
     });
 
     sessionStatusRef.current = nextStatuses;
+    sessionThumbnailRef.current = nextThumbnails;
   }, [activeSessions, getLatestVisualFrameUrl]);
 
   const hasInitialSessionData =
@@ -5704,7 +5718,7 @@ export function RemoteChatPage() {
   }
 
   const rootContainerClassName =
-    'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-transparent';
+    'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-slate-950';
   const remoteChatDialogKey = `${agentId ?? 'unknown-agent'}:${sessionIdParam ?? 'latest'}`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;

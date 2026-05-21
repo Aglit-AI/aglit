@@ -700,20 +700,17 @@ body,
 }
 
 .stream-preview-card {
-  border: 1px solid rgb(51 65 85 / 0.54);
   background:
     linear-gradient(135deg, rgb(15 23 42 / 0.82), rgb(15 23 42 / 0.72)), rgb(15 23 42 / 0.82);
 }
 
 .stream-preview-card:hover {
-  border-color: rgb(71 85 105 / 0.9);
   background:
     linear-gradient(135deg, rgb(30 41 59 / 0.84), rgb(15 23 42 / 0.8)), rgb(15 23 42 / 0.86);
 }
 
 .stream-preview-frame {
   background: rgb(2 6 23 / 0.94);
-  border: 1px solid rgb(51 65 85 / 0.48);
 }
 
 .stream-preview-title {
@@ -861,7 +858,6 @@ body,
 }
 
 .workspace-chat-theme-active .stream-preview-card {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28);
   background:
     linear-gradient(
       135deg,
@@ -869,14 +865,6 @@ body,
       rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.05)
     ),
     rgb(2 6 23 / 0.74);
-}
-
-.workspace-chat-theme-active .stream-preview-card:hover {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44);
-}
-
-.workspace-chat-theme-active .stream-preview-frame {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.22);
 }
 
 .workspace-chat-theme-active .stream-preview-title {

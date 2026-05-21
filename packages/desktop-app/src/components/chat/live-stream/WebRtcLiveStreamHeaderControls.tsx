@@ -80,9 +80,7 @@ export function WebRtcLiveStreamHeaderControls({
     isTouchLayout ? 'text-base leading-6' : 'text-xs'
   }`;
   const panelPositionClass =
-    panelPlacement === 'dock-left'
-      ? 'right-[calc(100%+0.5rem)] top-0'
-      : 'right-0 top-11';
+    panelPlacement === 'dock-left' ? 'right-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
   const dockLeftTouchPanelWidthClass = 'w-[min(20rem,calc(100vw-7.25rem))]';
   const typePanelWidthClass =
     panelPlacement === 'dock-left' && isTouchLayout
@@ -143,16 +141,18 @@ export function WebRtcLiveStreamHeaderControls({
 
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
     <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
-      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">
-        {label}
-      </span>
+      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">{label}</span>
       {icon}
     </span>
   );
 
   return (
     <div className="relative min-w-0 pr-1">
-      <div className="flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-stretch overflow-y-auto scrollbar-none">
+      <div
+        className={
+          'flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-stretch overflow-y-auto scrollbar-none'
+        }
+      >
         <button
           type="button"
           disabled={!canUseInteractiveActions}

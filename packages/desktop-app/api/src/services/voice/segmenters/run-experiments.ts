@@ -10,8 +10,8 @@ import {
 } from './index';
 import {
   filterGibberish,
-  transcribeAudioBuffer,
-  type TranscribeOptions,
+  voiceSTTService,
+  type TranscribeAudioOptions,
 } from '../voice-stt-service';
 
 type WavClip = {
@@ -69,13 +69,13 @@ function getRecentRollingClips(limit: number): WavClip[] {
 }
 
 async function transcribeSegment(pcm: Buffer): Promise<{ text: string; gibberish: boolean }> {
-  const options: TranscribeOptions = {
-    model: 'small',
+  const options: TranscribeAudioOptions = {
+    model: 'ink-whisper',
     language: 'en',
     skipConfidenceFilter: false,
   };
-  const result = await transcribeAudioBuffer(pcm, options);
-  const text = result.data?.text?.trim() ?? '';
+  const result = await voiceSTTService.transcribe(pcm, options);
+  const text = result.text?.trim() ?? '';
   const gibberish =
     text.length > 0 ? filterGibberish(text).isGibberish : result.error ? true : false;
   return { text, gibberish };

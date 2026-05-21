@@ -30,6 +30,7 @@ jest.mock('./workspace-scope', () => {
 });
 
 jest.mock('../../../../task/task-scheduler-service', () => ({
+  getConfiguredTaskAgentId: (task: any) => task?.sequence?.tool?.config?.agentId,
   TaskSchedulerService: class MockTaskSchedulerService {},
 }));
 
@@ -249,6 +250,8 @@ describe('TaskTool', () => {
         sequence: {
           tool: {
             config: {
+              toolId: 'p1_chat',
+              agentId: 'root-agent',
               metadata: {
                 taskExecution: {
                   autoApproveTools: true,
@@ -282,5 +285,65 @@ describe('TaskTool', () => {
         }),
       })
     );
+  });
+
+  it('returns the task sequence agent for task runs', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+
+    const scheduler = {
+      runTaskNow: jest.fn().mockResolvedValue({
+        runId: 'run-123',
+        sessionId: 'session-123',
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'TaskSchedulerService') {
+        return scheduler;
+      }
+      if (token?.name === 'AgentManagementService') {
+        return { getAgent: jest.fn() };
+      }
+      return scheduler;
+    });
+
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue({
+        id: 'task-configured-agent',
+        name: 'Configured Agent Task',
+        sequence: {
+          tool: {
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'configured-agent',
+              arguments: {},
+            },
+          },
+        },
+      }),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'run',
+        taskId: 'task-configured-agent',
+      },
+      {
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result?.agentId).toBe('configured-agent');
+    const [, runOptions] = scheduler.runTaskNow.mock.calls[0] ?? [];
+    expect(runOptions).toEqual(expect.objectContaining({ triggerSource: 'manual' }));
+    expect(JSON.stringify(runOptions)).not.toContain('agentId');
   });
 });

@@ -13,10 +13,7 @@ import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
-import {
-  type MediaContentRect,
-  getContainedMediaContentRect,
-} from './mediaContentRect';
+import { type MediaContentRect, getContainedMediaContentRect } from './mediaContentRect';
 import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
 import {
   type ActiveTouchGestureState,
@@ -379,10 +376,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (objectFit === 'fill') {
         return rawRect;
       }
-      return getContainedMediaContentRect(
-        rawRect,
-        getMediaNaturalSize(media)
-      );
+      return getContainedMediaContentRect(rawRect, getMediaNaturalSize(media));
     },
     [getMediaNaturalSize]
   );
@@ -613,48 +607,86 @@ export const useWebRtcLiveStreamInteractions = ({
         currentFrame.viewportHeight ?? naturalHeight
       );
       const encodedSurfaceWidth =
-        streamType === 'desktop' && surfaceWidth
-          ? surfaceWidth * devicePixelRatio
-          : naturalWidth;
+        streamType === 'desktop' && surfaceWidth ? surfaceWidth * devicePixelRatio : naturalWidth;
       const encodedSurfaceHeight =
         streamType === 'desktop' && surfaceHeight
           ? surfaceHeight * devicePixelRatio
           : naturalHeight;
-      const encodedInsetX =
-        streamType === 'desktop' && naturalWidth > encodedSurfaceWidth
-          ? (naturalWidth - encodedSurfaceWidth) / 2
-          : 0;
-      const encodedInsetY =
-        streamType === 'desktop' && naturalHeight > encodedSurfaceHeight
-          ? (naturalHeight - encodedSurfaceHeight) / 2
-          : 0;
+      const sourceEncodedWidth =
+        streamType === 'desktop'
+          ? resolveDimension(currentFrame.captureWidth, encodedSurfaceWidth || naturalWidth)
+          : encodedSurfaceWidth || naturalWidth;
+      const sourceEncodedHeight =
+        streamType === 'desktop'
+          ? resolveDimension(currentFrame.captureHeight, encodedSurfaceHeight || naturalHeight)
+          : encodedSurfaceHeight || naturalHeight;
+      const encodedContentRect =
+        streamType === 'desktop' &&
+        sourceEncodedWidth > 0 &&
+        sourceEncodedHeight > 0 &&
+        naturalWidth > 0 &&
+        naturalHeight > 0
+          ? getContainedMediaContentRect(
+              {
+                left: 0,
+                top: 0,
+                right: naturalWidth,
+                bottom: naturalHeight,
+                width: naturalWidth,
+                height: naturalHeight,
+              },
+              { width: sourceEncodedWidth, height: sourceEncodedHeight }
+            )
+          : {
+              left: 0,
+              top: 0,
+              width: encodedSurfaceWidth || naturalWidth,
+              height: encodedSurfaceHeight || naturalHeight,
+            };
       const activeCaptureX = Math.min(
-        Math.max(captureX - encodedInsetX, 0),
-        encodedSurfaceWidth || naturalWidth
+        Math.max(captureX - encodedContentRect.left, 0),
+        encodedContentRect.width || sourceEncodedWidth || naturalWidth
       );
       const activeCaptureY = Math.min(
-        Math.max(captureY - encodedInsetY, 0),
-        encodedSurfaceHeight || naturalHeight
+        Math.max(captureY - encodedContentRect.top, 0),
+        encodedContentRect.height || sourceEncodedHeight || naturalHeight
       );
 
       const viewportWidth = resolveDimension(
         currentFrame.viewportWidth,
-        (encodedSurfaceWidth || naturalWidth) / devicePixelRatio
+        (sourceEncodedWidth || naturalWidth) / devicePixelRatio
       );
       const viewportHeight = resolveDimension(
         currentFrame.viewportHeight,
-        (encodedSurfaceHeight || naturalHeight) / devicePixelRatio
+        (sourceEncodedHeight || naturalHeight) / devicePixelRatio
       );
       if (viewportWidth && viewportHeight) {
         coords.viewport = {
-          x: Math.round(clampValue(activeCaptureX / devicePixelRatio, viewportWidth)),
-          y: Math.round(clampValue(activeCaptureY / devicePixelRatio, viewportHeight)),
+          x: Math.round(
+            clampValue(
+              ((activeCaptureX / (encodedContentRect.width || sourceEncodedWidth || naturalWidth)) *
+                (sourceEncodedWidth || naturalWidth)) /
+                devicePixelRatio,
+              viewportWidth
+            )
+          ),
+          y: Math.round(
+            clampValue(
+              ((activeCaptureY /
+                (encodedContentRect.height || sourceEncodedHeight || naturalHeight)) *
+                (sourceEncodedHeight || naturalHeight)) /
+                devicePixelRatio,
+              viewportHeight
+            )
+          ),
         };
       }
 
       if (surfaceWidth && surfaceHeight) {
-        const coordinateSurfaceWidth = encodedSurfaceWidth || naturalWidth;
-        const coordinateSurfaceHeight = encodedSurfaceHeight || naturalHeight;
+        const coordinateSurfaceWidth =
+          encodedContentRect.width || sourceEncodedWidth || naturalWidth;
+        const coordinateSurfaceHeight =
+          encodedContentRect.height || sourceEncodedHeight || naturalHeight;
         const rounded = {
           x: Math.round(
             clampValue((activeCaptureX / coordinateSurfaceWidth) * surfaceWidth, surfaceWidth)

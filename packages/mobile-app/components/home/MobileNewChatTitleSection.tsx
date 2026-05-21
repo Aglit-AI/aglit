@@ -1,4 +1,5 @@
-import { Alert, Linking, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { Alert, Linking, Pressable, Text, TouchableOpacity, View } from 'react-native';
 
 import { AlertTriangle, ChevronLeft, ChevronRight, Mail } from 'lucide-react-native';
 
@@ -34,6 +35,14 @@ export function MobileNewChatTitleSection({
 }: MobileNewChatTitleSectionProps) {
   const primaryEmailMailbox = emailTriggerMailboxes[0] ?? null;
   const showEmailTriggerHint = Boolean(primaryEmailMailbox);
+  const emailHintAlertVisibleRef = useRef(false);
+  const [isEmailHintAlertVisible, setIsEmailHintAlertVisible] = useState(false);
+
+  const clearEmailHintAlertVisible = useCallback(() => {
+    emailHintAlertVisibleRef.current = false;
+    setIsEmailHintAlertVisible(false);
+  }, []);
+
   const handleDemoHintPress = () => {
     Alert.alert(
       'Shared demo device',
@@ -49,31 +58,50 @@ export function MobileNewChatTitleSection({
       ]
     );
   };
-  const handleEmailHintPress = () => {
+
+  const handleEmailHintPress = useCallback(() => {
     if (!primaryEmailMailbox) {
       return;
     }
+    if (emailHintAlertVisibleRef.current) {
+      return;
+    }
+    emailHintAlertVisibleRef.current = true;
+    setIsEmailHintAlertVisible(true);
+
     const additionalMailboxCount = Math.max(0, emailTriggerMailboxes.length - 1);
-    Alert.alert(
-      'Email this agent',
-      `You can email ${primaryEmailMailbox} from your corporate email to ask ${selectedChatLandingAgentName} to run email-triggered tasks.${
-        additionalMailboxCount > 0
-          ? ` This agent also has ${additionalMailboxCount} other configured email address${
-              additionalMailboxCount === 1 ? '' : 'es'
-            }.`
-          : ''
-      }`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Open Mail',
-          onPress: () => {
-            void Linking.openURL(`mailto:${primaryEmailMailbox}`);
+
+    requestAnimationFrame(() => {
+      Alert.alert(
+        'Email this agent',
+        `You can email ${primaryEmailMailbox} from your corporate email to ask ${selectedChatLandingAgentName} to run email-triggered tasks.${
+          additionalMailboxCount > 0
+            ? ` This agent also has ${additionalMailboxCount} other configured email address${
+                additionalMailboxCount === 1 ? '' : 'es'
+              }.`
+            : ''
+        }`,
+        [
+          { text: 'Cancel', style: 'cancel', onPress: clearEmailHintAlertVisible },
+          {
+            text: 'Open Mail',
+            onPress: () => {
+              clearEmailHintAlertVisible();
+              void Linking.openURL(`mailto:${primaryEmailMailbox}`);
+            },
           },
+        ],
+        {
+          onDismiss: clearEmailHintAlertVisible,
         },
-      ]
-    );
-  };
+      );
+    });
+  }, [
+    clearEmailHintAlertVisible,
+    emailTriggerMailboxes.length,
+    primaryEmailMailbox,
+    selectedChatLandingAgentName,
+  ]);
 
   return (
     <View style={styles.chatLandingTopSection}>
@@ -114,16 +142,19 @@ export function MobileNewChatTitleSection({
               </TouchableOpacity>
             ) : null}
             {showEmailTriggerHint ? (
-              <TouchableOpacity
-                style={styles.chatLandingTitleHintButton}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.chatLandingTitleHintButton,
+                  (pressed || isEmailHintAlertVisible) && styles.chatLandingTitleHintButtonActive,
+                ]}
                 onPress={handleEmailHintPress}
-                activeOpacity={0.85}
+                disabled={isEmailHintAlertVisible}
                 accessibilityRole="button"
                 accessibilityLabel={`Show email access hint for ${selectedChatLandingAgentName}`}
                 hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
               >
                 <Mail size={16} color="#7dd3fc" strokeWidth={2.2} />
-              </TouchableOpacity>
+              </Pressable>
             ) : null}
           </View>
         </View>

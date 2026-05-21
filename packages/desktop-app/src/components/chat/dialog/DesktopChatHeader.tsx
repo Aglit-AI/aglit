@@ -16,7 +16,6 @@ import {
   BrainCircuit,
   Bug,
   Maximize2,
-  Monitor,
   MoreHorizontal,
   Settings,
   Shield,
@@ -90,9 +89,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   chatSubtitle,
   onOpenSettings,
   onOpenMemory,
-  onOpenComputer,
-  computerDisabled = false,
-  computerActive = false,
   onOpenTerminal,
   terminalActive = false,
   terminalDisabled = false,
@@ -213,7 +209,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const noDrag = shouldEnableDrag
     ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
     : undefined;
-  const showComputerButton = Boolean(onOpenComputer);
   const showAgentMenu =
     typeof onToggleStickyChatWindow === 'function' ||
     typeof onApprovalModeChange === 'function' ||
@@ -483,24 +478,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               style={noDrag}
             >
               <Terminal className="h-3.5 w-3.5 text-white" />
-            </button>
-          ) : null}
-          {showComputerButton ? (
-            <button
-              type="button"
-              onClick={onOpenComputer!}
-              disabled={computerDisabled}
-              aria-pressed={computerActive}
-              className={`flex-shrink-0 inline-flex items-center justify-center rounded-full border p-1.5 transition focus-visible:outline-none ${
-                computerActive && !computerDisabled
-                  ? 'aglit-accent-icon-button aglit-accent-icon-button-active'
-                  : 'aglit-accent-icon-button'
-              } ${computerDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''}`}
-              title={t('chatHeader.openComputer')}
-              aria-label={t('chatHeader.openComputer')}
-              style={noDrag}
-            >
-              <Monitor className="h-3.5 w-3.5 text-white" />
             </button>
           ) : null}
           {isWindowed && typeof onCloseWindow === 'function' ? (

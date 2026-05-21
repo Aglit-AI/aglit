@@ -30,7 +30,7 @@
  *    - Checks if ttsProvider === 'custom'
  *    - Looks up endpoint by ttsEndpointId in customEndpoints
  *    - Calls custom endpoint's /v1/tts/synthesize via custom-tts-bridge.ts
- *    - Falls back to Kokoro on error
+ *    - Falls back to the configured default TTS path on error
  *
  * Run with: npx tsx api/src/services/tool/first-party-providers/system/tools/model-spi.e2e.test.ts
  *
@@ -1135,13 +1135,12 @@ describe('Backend Integration Tests', () => {
       console.log('   ✅ Mock server received TTS request');
       console.log(`   Text: "${body?.text}"`);
     } else {
-      // Custom endpoint might not have been used if there's an error
-      // Check if Kokoro fallback was used
-      console.log('   ⚠️  Mock server did not receive request - likely fell back to Kokoro');
+      // Custom endpoint might not have been used if there's an error.
+      console.log('   ⚠️  Mock server did not receive request - likely used default TTS fallback');
       console.log(`   Tool result: ${result.success ? 'success' : 'error'}`);
     }
 
-    // The tool should succeed (either via custom endpoint or Kokoro fallback)
+    // The tool should succeed either via custom endpoint or default fallback.
     expect(result.success).toBe(true);
 
     console.log('✅ Custom TTS endpoint integration test completed');

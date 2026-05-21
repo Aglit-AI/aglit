@@ -5,7 +5,10 @@ import { runtimeAPI } from '../api/runtime-api';
 import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
-import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
+import {
+  getTaskRunAgentIdFromRunResponse,
+  getTaskRunSessionIdFromRunResponse,
+} from '../utils/taskRunSession';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
@@ -51,6 +54,7 @@ export type RunTaskResponse = {
   taskId: string;
   runId: string;
   sessionId?: string;
+  agentId?: string;
   run?: TaskRunDetail;
 };
 export type CreateTaskRequest = ApiCreateTaskRequest;
@@ -160,12 +164,16 @@ const resolveTaskRunLaunchContext = async (
   }
 ): Promise<{
   sessionId?: string;
+  agentId?: string;
   run?: TaskRunDetail;
 }> => {
   const initialSessionId =
     readOptionalSessionId(initialResult.data) ??
     getTaskRunSessionIdFromRunResponse(initialResult.data) ??
     getTaskRunSessionIdFromRunResponse(initialResult.raw);
+  const initialAgentId =
+    getTaskRunAgentIdFromRunResponse(initialResult.data) ??
+    getTaskRunAgentIdFromRunResponse(initialResult.raw);
 
   const initialRunRecord =
     initialResult.data &&
@@ -175,9 +183,10 @@ const resolveTaskRunLaunchContext = async (
       ? (initialResult.data as { run?: ApiTaskRunDetail }).run
       : undefined;
 
-  if (initialSessionId || initialRunRecord) {
+  if (initialSessionId || initialAgentId || initialRunRecord) {
     return {
       ...(initialSessionId ? { sessionId: initialSessionId } : {}),
+      ...(initialAgentId ? { agentId: initialAgentId } : {}),
       ...(initialRunRecord ? { run: normalizeTaskRunDetail(initialRunRecord) } : {}),
     };
   }
@@ -209,10 +218,15 @@ const resolveTaskRunLaunchContext = async (
       getTaskRunSessionIdFromRunResponse(runResult.data) ??
       getTaskRunSessionIdFromRunResponse(runResult.raw) ??
       getTaskRunSessionIdFromRunResponse(run);
+    const agentId =
+      getTaskRunAgentIdFromRunResponse(runResult.data) ??
+      getTaskRunAgentIdFromRunResponse(runResult.raw) ??
+      getTaskRunAgentIdFromRunResponse(run);
 
-    if (sessionId || run) {
+    if (sessionId || agentId || run) {
       return {
         ...(sessionId ? { sessionId } : {}),
+        ...(agentId ? { agentId } : {}),
         run,
       };
     }
@@ -457,7 +471,6 @@ export function useRunTask() {
       executionContext,
       workspaceId,
       defaultWorkspaceId,
-      agentId,
     }: {
       taskId: string;
       triggerSource?: 'manual' | 'scenario';
@@ -466,7 +479,6 @@ export function useRunTask() {
       executionContext?: Record<string, unknown>;
       workspaceId?: string;
       defaultWorkspaceId?: string;
-      agentId?: string;
     }): Promise<RunTaskResponse> => {
       const result = await executeTool({
         toolName: 'p1_task',
@@ -482,7 +494,6 @@ export function useRunTask() {
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
         hiddenFromConversation: false,
-        ...(agentId ? { agentId } : {}),
       });
       if (!result.success || !result.data?.runId) {
         throw new Error(result.error || 'Failed to run task');
@@ -512,6 +523,7 @@ export function useRunTask() {
         taskId,
         runId,
         sessionId: launchContext.sessionId,
+        agentId: launchContext.agentId,
         run: launchContext.run,
       };
     },

@@ -25,7 +25,10 @@ import {
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TaskService } from '../../../../task/task-service';
-import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
+import {
+  getConfiguredTaskAgentId,
+  TaskSchedulerService,
+} from '../../../../task/task-scheduler-service';
 import { TaskSlackSocketModeService } from '../../../../task/task-slack-socket-mode-service';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
@@ -273,6 +276,56 @@ const materializeTaskForOutput = (task: Task): Task => {
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
+
+const readNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const readRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+const extractAgentIdFromToolResult = (value: unknown): string | undefined => {
+  const record = readRecord(value);
+  const meta = readRecord(record?._meta);
+  return readNonEmptyString(meta?.agentId) ?? readNonEmptyString(meta?.agent_id);
+};
+
+const extractTaskRunAgentId = (run: unknown): string | undefined => {
+  const runRecord = readRecord(run);
+  const actionSnapshot = readRecord(runRecord?.actionSnapshot);
+  const workflowContext = readRecord(actionSnapshot?.workflowContext);
+  const nodes = readRecord(workflowContext?.nodes);
+  if (nodes) {
+    for (const nodeValue of Object.values(nodes)) {
+      const metadata = readRecord(readRecord(nodeValue)?.metadata);
+      const nodeAgentId =
+        readNonEmptyString(metadata?.chatAgentId) ??
+        readNonEmptyString(metadata?.agentId) ??
+        readNonEmptyString(metadata?.agent_id);
+      if (nodeAgentId) {
+        return nodeAgentId;
+      }
+    }
+  }
+
+  const results = readRecord(workflowContext?.results);
+  if (results) {
+    for (const resultValue of Object.values(results)) {
+      const resultAgentId = extractAgentIdFromToolResult(resultValue);
+      if (resultAgentId) {
+        return resultAgentId;
+      }
+    }
+  }
+
+  return undefined;
+};
 
 export class TaskTool extends BaseTool {
   constructor(
@@ -618,6 +671,7 @@ export class TaskTool extends BaseTool {
             config: {
               toolId:
                 options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_browser',
+              agentId: 'root-agent',
               arguments:
                 options.openMode === 'native-browser'
                   ? {
@@ -815,6 +869,7 @@ export class TaskTool extends BaseTool {
               : `Play ${options.mediaType} in the built-in media player.`,
             config: {
               toolId,
+              agentId: 'root-agent',
               arguments: toolArguments,
               metadata: {
                 taskExecution: {
@@ -1114,10 +1169,6 @@ export class TaskTool extends BaseTool {
     const scheduler = container.resolve(TaskSchedulerService);
     const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
 
-    const topLevelAgentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : undefined;
     const topLevelSessionId =
       typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
         ? args.sessionId.trim()
@@ -1153,9 +1204,6 @@ export class TaskTool extends BaseTool {
         autoApproveTools,
       },
       toolExecutionContext: {
-        ...(typeof executionContext?.agentId === 'string'
-          ? { agentId: executionContext.agentId }
-          : {}),
         ...(typeof executionContext?.sessionId === 'string'
           ? { sessionId: executionContext.sessionId }
           : {}),
@@ -1172,7 +1220,6 @@ export class TaskTool extends BaseTool {
         ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
           ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
           : {}),
-        ...(topLevelAgentId ? { agentId: topLevelAgentId } : {}),
         ...(topLevelSessionId ? { sessionId: topLevelSessionId } : {}),
       },
     };
@@ -1202,12 +1249,15 @@ export class TaskTool extends BaseTool {
         : {}),
     });
 
+    const taskAgentId = runResult.agentId ?? getConfiguredTaskAgentId(task);
+
     return this.createSuccessResult({
       success: true,
       action: 'run',
       taskId: task.id,
       runId: runResult.runId,
       ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
+      ...(taskAgentId ? { agentId: taskAgentId } : {}),
     });
   }
 
@@ -1259,11 +1309,20 @@ export class TaskTool extends BaseTool {
     }
 
     const runs = await this.taskService.getTaskRunList(task.id);
+    const taskAgentId = getConfiguredTaskAgentId(task);
+    const runItems = Array.isArray(runs) ? runs : (runs.runs ?? []);
     return this.createSuccessResult({
       success: true,
       action: 'list_runs',
       taskId,
-      runs: runs.runs ?? runs,
+      ...(taskAgentId ? { agentId: taskAgentId } : {}),
+      runs: runItems.map(run => {
+        const runAgentId = extractTaskRunAgentId(run) ?? taskAgentId;
+        return {
+          ...run,
+          ...(runAgentId ? { agentId: runAgentId } : {}),
+        };
+      }),
     });
   }
 
@@ -1288,11 +1347,13 @@ export class TaskTool extends BaseTool {
     if (!run) {
       return this.createErrorResult(`Task run not found: ${taskId}/${runId}`);
     }
+    const runAgentId = extractTaskRunAgentId(run) ?? getConfiguredTaskAgentId(task);
 
     return this.createSuccessResult({
       success: true,
       action: 'get_run',
       taskId,
+      ...(runAgentId ? { agentId: runAgentId } : {}),
       run,
     });
   }

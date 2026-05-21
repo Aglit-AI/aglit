@@ -4,7 +4,7 @@
  * Purpose:
  * - Force a clean reinstall of the ACE-Step runtime under userData/audio-models
  * - Run a short generation job end-to-end
- * - Verify the expected phrase via Whisper transcription (p1_office)
+ * - Verify the expected phrase via p1_office transcription
  *
  * Prerequisites:
  * - Dev server running locally (pnpm run dev)
@@ -263,7 +263,7 @@ describe('p1_music E2E (reinstall + run)', () => {
       );
       console.log(`p1_music stage_ms: ${JSON.stringify(stageMs, null, 2)}`);
 
-      // 3) Whisper verification (do not rely on manual listening)
+      // 3) Transcription verification (do not rely on manual listening)
       const transcriptResult = await harness.executeCustomTool(
         'p1_office',
         {

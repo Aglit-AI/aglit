@@ -71,7 +71,7 @@ const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
   path.join('@img', 'sharp-win32-x64', 'package.json'),
   path.join('@img', 'sharp-libvips-win32-x64', 'package.json'),
 ];
-const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = [
+const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES = [
   path.join('@aglit-ai', 'sdk', 'package.json'),
   path.join('@aglit-ai', 'types', 'package.json'),
   path.join('@openai', 'codex', 'package.json'),
@@ -85,7 +85,11 @@ const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = [
     'codex.exe'
   ),
   path.join('debug', 'package.json'),
+  path.join('long', 'package.json'),
+  path.join('playwright', 'package.json'),
+  path.join('playwright-core', 'package.json'),
 ];
+const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = ['package.json'];
 const MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE = '@openai/codex-win32-x64';
 const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
   ...new Set([
@@ -94,6 +98,9 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
     '@aglit-ai/types',
     '@aglit-ai/sdk',
     'debug',
+    'long',
+    'playwright',
+    'playwright-core',
   ]),
 ];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
@@ -400,7 +407,6 @@ const MANAGED_FAST_PATH_BLOCKED_PREFIXES = [
   'packages/desktop-app/scripts/build:camera-capture-helper',
   'packages/desktop-app/scripts/build:sdk-xpc-client',
   'packages/desktop-app/scripts/build:sdk-xpc-broker',
-  'packages/desktop-app/scripts/build:kokoro-tts-helper',
   'packages/desktop-app/electron-builder',
 ];
 const MANAGED_FAST_WINDOWS_RESOURCES_DIR = path.join(
@@ -414,6 +420,18 @@ const MANAGED_FAST_WINDOWS_RUNTIME_ARCHIVE_PATH = path.join(
   'managed-fast',
   'windows',
   'dist-electron-runtime.tar'
+);
+const MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'windows',
+  'root-node-modules-repair.tar'
+);
+const MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'windows',
+  'root-node-modules-repair-stage'
 );
 const MANAGED_FAST_WINDOWS_RUNTIME_STAGE_DIR = path.join(
   DEPLOY_STATE_DIR,
@@ -1862,52 +1880,7 @@ function isLikelyGitLfsPointerFile(filePath) {
 }
 
 function ensureKokoroModelsAvailableViaGitLfs() {
-  if (process.platform !== 'darwin') {
-    return;
-  }
-
-  const relDir = 'packages/desktop-app/resources/kokoro-mlx/models';
-  const absDir = path.join(REPO_ROOT, relDir);
-  const modelFile = path.join(absDir, 'kokoro-v1_0.safetensors');
-  const voicesFile = path.join(absDir, 'voices.npz');
-
-  // If the files are missing or still LFS pointers, pull them. These are used to
-  // generate the runtime assets (tts-model.safetensors, tts-voices.npz) on deploy.
-  const needsPull =
-    !fs.existsSync(modelFile) ||
-    !fs.existsSync(voicesFile) ||
-    isLikelyGitLfsPointerFile(modelFile) ||
-    isLikelyGitLfsPointerFile(voicesFile);
-
-  if (!needsPull) {
-    return;
-  }
-
-  log('📥 Kokoro MLX models appear missing/unfetched; running git-lfs pull...');
-  try {
-    run('git lfs version', { silent: true });
-  } catch {
-    throw new Error(
-      'git-lfs is required to fetch Kokoro MLX models for deploy.\n' +
-        'Install: brew install git-lfs && git lfs install'
-    );
-  }
-
-  // Pull just the Kokoro model directory to keep this fast.
-  run(`git lfs pull --include=${quote(`${relDir}/*`)} --exclude=""`, { stdio: 'inherit' });
-
-  if (
-    !fs.existsSync(modelFile) ||
-    !fs.existsSync(voicesFile) ||
-    isLikelyGitLfsPointerFile(modelFile) ||
-    isLikelyGitLfsPointerFile(voicesFile)
-  ) {
-    throw new Error(
-      'Kokoro MLX models are still not available after git lfs pull.\n' +
-        `Expected real files at:\n  - ${modelFile}\n  - ${voicesFile}\n` +
-        'If these are tracked by LFS, ensure the remote has LFS objects and your token has access.'
-    );
-  }
+  return;
 }
 
 function collectVenvManifestPaths() {
@@ -2035,13 +2008,21 @@ function collectRuntimeAssetMappings() {
         });
       }
       for (const bundle of bundles) {
+        const archiveName = typeof bundle?.archive === 'string' ? bundle.archive : '';
+        const assetName = typeof bundle?.asset === 'string' ? bundle.asset : archiveName;
+        if (
+          ['stt.tar.gz', 'tts.tar.gz', 'vision.tar.gz', 'whisper.tar.gz'].includes(assetName) ||
+          ['whisper.tar.gz', 'kokoro-tts.tar.gz', 'vision.tar.gz'].includes(archiveName)
+        ) {
+          continue;
+        }
         const sourcePath = path.join(venvRoot, bundle.archive);
         if (!fs.existsSync(sourcePath)) {
           continue;
         }
         mappings.push({
           source: sourcePath,
-          name: bundle.asset || bundle.archive,
+          name: assetName,
         });
       }
     } catch (error) {
@@ -2049,158 +2030,7 @@ function collectRuntimeAssetMappings() {
     }
   }
 
-  if (process.platform === 'darwin') {
-    const MIN_MODEL_BYTES = 50 * 1024 * 1024; // ~327MB expected
-    const MIN_VOICES_BYTES = 1 * 1024 * 1024; // ~28MB expected
-
-    const isLikelyGitLfsPointer = filePath => {
-      try {
-        const fd = fs.openSync(filePath, 'r');
-        try {
-          const buf = Buffer.alloc(64);
-          const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
-          const head = buf.slice(0, bytes).toString('utf8');
-          return head.startsWith('version https://git-lfs.github.com/spec/v1');
-        } finally {
-          fs.closeSync(fd);
-        }
-      } catch {
-        return false;
-      }
-    };
-
-    const isValidKokoroFile = (filePath, minBytes) => {
-      try {
-        if (!fs.existsSync(filePath)) return false;
-        const size = fs.statSync(filePath).size;
-        if (size < minBytes) return false;
-        if (isLikelyGitLfsPointer(filePath)) return false;
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    // Prefer real model files from a local source directory over repo resources, because
-    // repo resources may contain Git LFS pointer files.
-    const resolveHomePath = input => {
-      if (!input) return input;
-      if (input === '~') return os.homedir();
-      if (input.startsWith('~/')) return path.join(os.homedir(), input.slice(2));
-      return input;
-    };
-
-    const envSource = resolveHomePath(process.env.AGLIT_KOKORO_MLX_MODEL_SOURCE);
-    const prodUserData =
-      resolveHomePath(process.env.AGLIT_USER_DATA_PATH) ||
-      path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
-    const devUserData = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
-
-    const candidates = [
-      envSource,
-      path.join(prodUserData, 'models', 'kokoro'),
-      path.join(devUserData, 'models', 'kokoro'),
-      path.join(__dirname, '..', 'resources', 'kokoro-mlx', 'models'),
-    ].filter(Boolean);
-
-    let selectedDir = null;
-    for (const candidate of candidates) {
-      const modelPath = path.join(candidate, 'kokoro-v1_0.safetensors');
-      const voicesPath = path.join(candidate, 'voices.npz');
-      if (
-        isValidKokoroFile(modelPath, MIN_MODEL_BYTES) &&
-        isValidKokoroFile(voicesPath, MIN_VOICES_BYTES)
-      ) {
-        selectedDir = candidate;
-        break;
-      }
-    }
-
-    if (selectedDir) {
-      const kokoroModel = path.join(selectedDir, 'kokoro-v1_0.safetensors');
-      const kokoroVoices = path.join(selectedDir, 'voices.npz');
-      mappings.push({ source: kokoroModel, name: 'tts-model.safetensors' });
-      mappings.push({ source: kokoroVoices, name: 'tts-voices.npz' });
-    } else {
-      log(
-        '⚠️  Kokoro MLX model files not found (or invalid/LFS pointers). Skipping Kokoro runtime assets.'
-      );
-      log('    Provide valid files via:');
-      log('      - AGLIT_KOKORO_MLX_MODEL_SOURCE=/path/to/models');
-      log('      - or ensure they exist in ~/Library/Application Support/Aglit AI/models/kokoro');
-    }
-  }
-
-  // Include lightweight vision model assets when present so runtime setup can
-  // fetch them from the same release channel instead of third-party URLs.
-  const visionModelRoot = path.join(__dirname, '..', 'resources', 'vision', 'models');
-  const optionalRuntimeFiles = [
-    {
-      name: 'yolov8n.pt',
-      candidates: [path.join(visionModelRoot, 'yolov8n.pt')],
-      minBytes: 1024 * 1024,
-    },
-    {
-      name: 'mobilenetv2-7.onnx',
-      candidates: [path.join(visionModelRoot, 'mobilenetv2-7.onnx')],
-      minBytes: 1024 * 1024,
-    },
-    {
-      name: 'imagenet-simple-labels.json',
-      candidates: [path.join(visionModelRoot, 'imagenet-simple-labels.json')],
-      minBytes: 1024,
-    },
-    {
-      name: 'voices-v1.0.bin',
-      candidates: [
-        path.join(__dirname, '..', 'resources', 'assets', 'kokoro', 'voices-v1.0.bin'),
-        path.join(__dirname, '..', 'api', 'assets', 'kokoro', 'voices-v1.0.bin'),
-      ],
-      minBytes: 1024 * 1024,
-    },
-  ];
-
-  const resolveHomePath = input => {
-    if (!input) return input;
-    if (input === '~') return os.homedir();
-    if (input.startsWith('~/')) return path.join(os.homedir(), input.slice(2));
-    return input;
-  };
-
-  const runtimeModelDirOverride = resolveHomePath(process.env.AGLIT_KOKORO_ONNX_MODEL_SOURCE);
-  const prodUserData =
-    resolveHomePath(process.env.AGLIT_USER_DATA_PATH) ||
-    (process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
-      : process.platform === 'win32'
-        ? path.join(
-            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-            'Aglit AI'
-          )
-        : path.join(os.homedir(), '.config', 'Aglit AI'));
-  const devUserData =
-    process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)')
-      : process.platform === 'win32'
-        ? path.join(
-            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-            'Aglit AI (Dev)'
-          )
-        : path.join(os.homedir(), '.config', 'Aglit AI (Dev)');
-
-  const runtimeKokoroCandidates = [
-    runtimeModelDirOverride,
-    path.join(prodUserData, 'python-venvs', process.platform, 'kokoro-tts', 'models'),
-    path.join(devUserData, 'python-venvs', process.platform, 'kokoro-tts', 'models'),
-    path.join(__dirname, '..', 'resources', 'assets', 'kokoro'),
-    path.join(__dirname, '..', 'api', 'assets', 'kokoro'),
-  ].filter(Boolean);
-
-  optionalRuntimeFiles.push({
-    name: 'kokoro-v1.0.onnx',
-    candidates: runtimeKokoroCandidates.map(dir => path.join(dir, 'kokoro-v1.0.onnx')),
-    minBytes: 50 * 1024 * 1024,
-  });
+  const optionalRuntimeFiles = [];
 
   const mappedNames = new Set(mappings.map(item => item.name));
   for (const entry of optionalRuntimeFiles) {
@@ -2772,65 +2602,7 @@ function stageRuntimeToolsBundle(releaseDir, { forceRebuild = false } = {}) {
 }
 
 function assertRequiredRuntimeAssets(mappings) {
-  if (process.platform !== 'darwin') {
-    return;
-  }
-
-  if ((process.env.AGLIT_ALLOW_MISSING_KOKORO_MLX_ASSETS || '').trim() === '1') {
-    return;
-  }
-
-  const required = ['tts-model.safetensors', 'tts-voices.npz'];
-  const present = new Set(mappings.map(m => m.name));
-  const missing = required.filter(name => !present.has(name));
-  if (missing.length > 0) {
-    throw new Error(
-      `Missing required macOS Kokoro MLX runtime assets: ${missing.join(', ')}.\n` +
-        'These are used by ensureKokoroMLXModels() to bootstrap TTS on Apple Silicon.\n' +
-        'Fix: ensure Kokoro model files exist locally so beforePack can bundle them into ' +
-        '`packages/desktop-app/resources/kokoro-mlx/models/`, then re-run deploy.\n' +
-        'Hints:\n' +
-        '- Put files in ~/Library/Application Support/Aglit AI/models/kokoro (or (Dev))\n' +
-        '- Or set AGLIT_KOKORO_MLX_MODEL_SOURCE to a folder containing kokoro-v1_0.safetensors and voices.npz\n' +
-        'Override (not recommended): set AGLIT_ALLOW_MISSING_KOKORO_MLX_ASSETS=1'
-    );
-  }
-
-  // Also validate size/content so we don't upload Git LFS pointers or truncated files.
-  const MIN_MODEL_BYTES = 50 * 1024 * 1024;
-  const MIN_VOICES_BYTES = 1 * 1024 * 1024;
-  const isLikelyGitLfsPointer = filePath => {
-    try {
-      const fd = fs.openSync(filePath, 'r');
-      try {
-        const buf = Buffer.alloc(64);
-        const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
-        const head = buf.slice(0, bytes).toString('utf8');
-        return head.startsWith('version https://git-lfs.github.com/spec/v1');
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch {
-      return false;
-    }
-  };
-  const mappingByName = new Map(mappings.map(m => [m.name, m.source]));
-  const modelPath = mappingByName.get('tts-model.safetensors');
-  const voicesPath = mappingByName.get('tts-voices.npz');
-  const validateFile = (label, filePath, minBytes) => {
-    if (!filePath || !fs.existsSync(filePath)) {
-      throw new Error(`Missing Kokoro runtime asset source for ${label}: ${filePath || '(unset)'}`);
-    }
-    const size = fs.statSync(filePath).size;
-    if (size < minBytes) {
-      throw new Error(`Kokoro runtime asset ${label} is too small (${size} bytes): ${filePath}`);
-    }
-    if (isLikelyGitLfsPointer(filePath)) {
-      throw new Error(`Kokoro runtime asset ${label} appears to be a Git LFS pointer: ${filePath}`);
-    }
-  };
-  validateFile('tts-model.safetensors', modelPath, MIN_MODEL_BYTES);
-  validateFile('tts-voices.npz', voicesPath, MIN_VOICES_BYTES);
+  return;
 }
 
 function ensureTag(tagName) {
@@ -3066,8 +2838,6 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
   });
   run('node scripts/ensure-sharp-deps.js', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run install:electron', { env, cwd: DESKTOP_APP_DIR });
-  run('pnpm run build:kokoro-tts-helper', { env, cwd: DESKTOP_APP_DIR });
-
   runManagedNxWorkspaceBuilds({ files: changedFiles, env });
 
   run('pnpm run build:screen-capture-helper', { env, cwd: DESKTOP_APP_DIR });
@@ -3966,8 +3736,9 @@ function prepareManagedPlatformBuildSources(platform) {
   if ((platform === 'win' || platform === 'linux') && !platformDistElectronOverride) {
     const runtimeDir = path.join(distElectronTarget, 'runtime');
     fs.rmSync(runtimeDir, { recursive: true, force: true });
+    pruneHostNativeManagedDesktopArtifacts(distElectronTarget, platform);
     log(
-      `Prepared managed ${platform} build folder without host-native runtime: ${distElectronTarget}`
+      `Prepared managed ${platform} build folder without host-native runtime/helpers: ${distElectronTarget}`
     );
   }
 
@@ -3980,6 +3751,139 @@ function prepareManagedPlatformBuildSources(platform) {
     desktopElectronAppDist: path.join(distElectronTarget, 'desktop-app'),
     desktopUiDist: distTarget,
   };
+}
+
+function pruneHostNativeManagedDesktopArtifacts(distElectronDir, platform) {
+  if (platform === 'mac') {
+    return;
+  }
+
+  const prunedPaths = [
+    path.join(distElectronDir, 'desktop-app', 'bin'),
+    path.join(
+      distElectronDir,
+      'desktop-app',
+      'scripts',
+      'vendor',
+      '@ffmpeg-installer',
+      'darwin-arm64'
+    ),
+    path.join(
+      distElectronDir,
+      'desktop-app',
+      'scripts',
+      'vendor',
+      '@ffmpeg-installer',
+      'darwin-x64'
+    ),
+  ];
+
+  let removedAny = false;
+  for (const artifactPath of prunedPaths) {
+    if (!fs.existsSync(artifactPath)) {
+      continue;
+    }
+    fs.rmSync(artifactPath, { recursive: true, force: true });
+    removedAny = true;
+  }
+
+  if (removedAny) {
+    log(
+      `Omitted host-native desktop helper artifacts from managed ${platform} fast payload; VM preserves target-native helpers from its baseline.`
+    );
+  }
+}
+
+function collectFilesUnder(rootDir) {
+  if (!fs.existsSync(rootDir)) {
+    return [];
+  }
+
+  const files = [];
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch (error) {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const absolutePath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(absolutePath);
+      } else if (entry.isFile()) {
+        files.push(absolutePath);
+      }
+    }
+  }
+  return files;
+}
+
+function isPotentialNativePayloadFile(filePath) {
+  const normalizedPath = filePath.split(path.sep).join('/');
+  const basename = path.basename(filePath);
+  if (basename.endsWith('.node')) {
+    return true;
+  }
+  if (normalizedPath.includes('/desktop-app/bin/')) {
+    return true;
+  }
+  if (normalizedPath.includes('/scripts/vendor/@ffmpeg-installer/')) {
+    return true;
+  }
+  if (['node', 'ffmpeg', 'codex', 'cloudflared'].includes(basename)) {
+    return true;
+  }
+
+  try {
+    return (fs.statSync(filePath).mode & 0o111) !== 0;
+  } catch (error) {
+    return false;
+  }
+}
+
+function describeFileType(filePath) {
+  const result = spawnSync('file', ['-b', filePath], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.status !== 0) {
+    return '';
+  }
+  return String(result.stdout || '').trim();
+}
+
+function assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir) {
+  const offenders = [];
+  for (const filePath of collectFilesUnder(stageDir)) {
+    if (!isPotentialNativePayloadFile(filePath)) {
+      continue;
+    }
+
+    const description = describeFileType(filePath);
+    if (!description) {
+      continue;
+    }
+    if (description.includes('Mach-O') || description.includes('PE32')) {
+      offenders.push({
+        relativePath: path.relative(stageDir, filePath),
+        description,
+      });
+    }
+  }
+
+  if (offenders.length > 0) {
+    throw new Error(
+      [
+        'Managed Linux fast payload contains non-Linux native binary artifacts:',
+        ...offenders.map(offender => `  ${offender.relativePath}: ${offender.description}`),
+        'Use a Linux-built baseline or platform-specific dist-electron override; do not ship host-native binaries in Linux deltas.',
+      ].join('\n')
+    );
+  }
 }
 
 function copyManagedLinuxSourceToPlatformBuild(sourceApp) {
@@ -4498,6 +4402,12 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   const missingRequired = [];
 
   try {
+    fs.mkdirSync(unpackedRootDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(DESKTOP_APP_DIR, 'package.json'),
+      path.join(unpackedRootDir, 'package.json')
+    );
+
     for (const packageName of packagesToCopy) {
       const sourceDir = resolveRuntimePackageSourceDir({
         packageName,
@@ -4542,11 +4452,58 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   );
 }
 
+function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
+  if (process.env.AGLIT_MANAGED_WINDOWS_INCLUDE_UNPACKED_ROOT_NODE_MODULES === '1') {
+    return true;
+  }
+  if (!Array.isArray(changedFiles)) {
+    return true;
+  }
+  return changedFiles.some(filePath => {
+    const normalized = normalizeOptionalString(filePath);
+    return (
+      normalized === 'pnpm-lock.yaml' ||
+      normalized === 'package.json' ||
+      normalized === 'packages/desktop-app/package.json' ||
+      normalized.startsWith('packages/desktop-app/scripts/deploy.js')
+    );
+  });
+}
+
+function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {}) {
+  if (shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles)) {
+    fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH, { force: true });
+    fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR, { recursive: true, force: true });
+    return null;
+  }
+  fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR, { recursive: true, force: true });
+  const unpackedRootDir = path.join(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR, 'app.asar.unpacked');
+  fs.mkdirSync(unpackedRootDir, { recursive: true });
+  copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+  validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+  createTarArchive({
+    sourceDir: MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR,
+    archivePath: MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH,
+    gzip: true,
+  });
+  log(
+    `Prepared managed Windows repair payload for missing root node_modules: ${MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH}`
+  );
+  return MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH;
+}
+
 function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
-  const missing = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
+  const missingRoot = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
+    return !fs.existsSync(path.join(unpackedRootDir, relativePath));
+  });
+  const missingNodeModules = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES.filter(relativePath => {
     return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
   });
+  const missing = [
+    ...missingRoot,
+    ...missingNodeModules.map(relativePath => path.join('node_modules', relativePath)),
+  ];
   if (missing.length > 0) {
     throw new Error(
       `Managed Windows unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
@@ -4632,7 +4589,12 @@ function writeManagedWindowsPayloadManifest({
         completeWindowsRuntime,
         requiresExistingWindowsRuntime,
         requiredElectronRuntimeFiles: MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES,
-        requiredUnpackedRootFiles: MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES,
+        requiredUnpackedRootFiles: [
+          ...MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES,
+          ...MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES.map(relativePath =>
+            path.join('node_modules', relativePath)
+          ),
+        ],
       },
       null,
       2
@@ -4734,14 +4696,22 @@ async function prepareManagedWindowsFastPayload({
       pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
       copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
     }
-    copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
-    validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+    const includeRootNodeModules = shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles);
+    if (includeRootNodeModules) {
+      copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+      validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+    } else {
+      log(
+        'Omitted Windows app.asar.unpacked root node_modules from fast payload; VM preserves existing Codex/runtime packages.'
+      );
+    }
     writeManagedWindowsPayloadManifest({
       stageDir,
       patchMode,
       completeWindowsRuntime: process.platform === 'win32',
       requiresExistingWindowsRuntime: process.platform !== 'win32',
     });
+    const repairArchivePath = createManagedWindowsRootNodeModulesRepairArchive({ changedFiles });
     createTarArchive({ sourceDir: stageDir, archivePath, gzip: true });
     success(
       `Prepared managed Windows fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
@@ -4749,7 +4719,10 @@ async function prepareManagedWindowsFastPayload({
     return {
       sourceApp: archivePath,
       mode: 'fast-patch',
-      extraArgs: ['--unpacked-runtime-only'],
+      extraArgs: [
+        '--unpacked-runtime-only',
+        ...(repairArchivePath ? ['--repair-package-archive', repairArchivePath] : []),
+      ],
     };
   }
 
@@ -4840,6 +4813,7 @@ function prepareManagedLinuxFastPayload() {
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
   syncManagedActionToolsResources(resourcesDir);
+  assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
     sourceDir: stageDir,
     archivePath: MANAGED_FAST_LINUX_DELTA_ARCHIVE_PATH,
@@ -5638,28 +5612,16 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
     return results;
   }
 
-  const platformGroupsByName = new Map();
-  hosts.forEach((host, index) => {
-    const platform = host.platform || 'unknown';
-    const group = platformGroupsByName.get(platform) || [];
-    group.push({ host, index });
-    platformGroupsByName.set(platform, group);
-  });
-
-  const platformGroups = Array.from(platformGroupsByName.entries());
-  const concurrency = parseManagedRolloutConcurrency(platformGroups.length);
+  const concurrency = parseManagedRolloutConcurrency(hosts.length);
   log(
-    `Deploying ${hosts.length} managed host(s) across ${platformGroups.length} platform group(s) with concurrency=${concurrency}`
+    `Deploying ${hosts.length} managed host(s) with host-level concurrency=${concurrency}`
   );
   let cursor = 0;
   const workers = Array.from({ length: concurrency }, async () => {
-    while (cursor < platformGroups.length) {
+    while (cursor < hosts.length) {
       const index = cursor;
       cursor += 1;
-      const [, group] = platformGroups[index];
-      for (const target of group) {
-        results[target.index] = await deployOneHost(target.host);
-      }
+      results[index] = await deployOneHost(hosts[index]);
     }
   });
   await Promise.all(workers);
@@ -6776,8 +6738,6 @@ async function main() {
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
-    // Ensure LFS-tracked Kokoro model files are actually present locally before we
-    // proceed. If these are just pointer files, runtime assets won't be uploaded.
     ensureKokoroModelsAvailableViaGitLfs();
     let managedBundleMetadata = null;
     let precomputedReusableManagedBundle = null;

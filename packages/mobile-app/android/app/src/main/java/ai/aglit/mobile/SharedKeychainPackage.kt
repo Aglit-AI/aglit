@@ -6,7 +6,10 @@ import com.facebook.react.uimanager.ViewManager
 
 class SharedKeychainPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext) =
-    listOf(SharedKeychainModule(reactContext))
+    listOf(
+      SharedKeychainModule(reactContext),
+      MobileVoiceSessionModule(reactContext)
+    )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
     emptyList()

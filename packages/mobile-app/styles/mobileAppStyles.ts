@@ -9,6 +9,7 @@ const CHAT_LANDING_SUGGESTION_TALL_CARD_WIDTH = 224;
 const CHAT_LANDING_SUGGESTION_TALL_CARD_HEIGHT = 88;
 const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
+const CHAT_OVERLAY_BACKGROUND = '#020617';
 
 const ANDROID_STATUS_BAR_HEIGHT = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
@@ -1139,8 +1140,12 @@ export const mobileAppStyles = StyleSheet.create({
   chatLandingTitleHintButton: {
     width: 20,
     height: 20,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  chatLandingTitleHintButtonActive: {
+    backgroundColor: 'rgba(14,165,233,0.16)',
   },
   chatLandingTitleHintWarningButton: {
     transform: [{ translateY: -1 }],
@@ -2939,11 +2944,11 @@ export const mobileAppStyles = StyleSheet.create({
   activeDot3: {},
   chatModalContainer: {
     flex: 1,
-    backgroundColor: '#0b1224',
+    backgroundColor: CHAT_OVERLAY_BACKGROUND,
   },
   chatOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#0b1224',
+    backgroundColor: CHAT_OVERLAY_BACKGROUND,
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
     zIndex: 9999,
   },
@@ -2957,7 +2962,7 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatSafeArea: {
     flex: 1,
-    backgroundColor: '#0b1224',
+    backgroundColor: CHAT_OVERLAY_BACKGROUND,
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   chatContent: {
@@ -3054,7 +3059,7 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatWebView: {
     flex: 1,
-    backgroundColor: '#0b1224',
+    backgroundColor: CHAT_OVERLAY_BACKGROUND,
   },
   assistantFabWrapper: {
     position: 'absolute',

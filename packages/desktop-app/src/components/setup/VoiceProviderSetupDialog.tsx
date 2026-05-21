@@ -54,6 +54,10 @@ interface VoiceProviderSetupDialogProps {
 
 type ProviderMode = 'builtin' | 'custom';
 
+const DEFAULT_CARTESIA_TTS_MODEL = 'sonic-3.5';
+const DEFAULT_CARTESIA_TTS_VOICE = 'f786b574-daa5-4673-aa0c-cbe3e8534c02';
+const DEFAULT_CARTESIA_STT_MODEL = 'ink-whisper';
+
 // Generate a unique ID for new endpoints
 function generateEndpointId(): string {
   return `ep_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
@@ -322,10 +326,10 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
     providerSettings.ttsEndpointId ?? null
   );
   const [selectedTTSModel, setSelectedTTSModel] = useState<string>(
-    providerSettings.ttsModel ?? 'kokoro-v1.0'
+    providerSettings.ttsModel ?? DEFAULT_CARTESIA_TTS_MODEL
   );
   const [selectedTTSVoice, setSelectedTTSVoice] = useState<string>(
-    providerSettings.ttsVoice ?? 'af_heart'
+    providerSettings.ttsVoice ?? DEFAULT_CARTESIA_TTS_VOICE
   );
   const [customTTSConfig, setCustomTTSConfig] = useState<CustomEndpointState>(
     createCustomEndpointState()
@@ -338,7 +342,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
     providerSettings.sttEndpointId ?? null
   );
   const [selectedSTTModel, setSelectedSTTModel] = useState<string>(
-    providerSettings.sttModel ?? 'base'
+    providerSettings.sttModel ?? DEFAULT_CARTESIA_STT_MODEL
   );
   const [customSTTConfig, setCustomSTTConfig] = useState<CustomEndpointState>(
     createCustomEndpointState()
@@ -374,15 +378,15 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
       setRegisteredEndpoints(providerSettings.customEndpoints ?? []);
 
       // TTS state
-      setSelectedTTSModel(providerSettings.ttsModel ?? 'kokoro-v1.0');
-      setSelectedTTSVoice(providerSettings.ttsVoice ?? 'af_heart');
+      setSelectedTTSModel(providerSettings.ttsModel ?? DEFAULT_CARTESIA_TTS_MODEL);
+      setSelectedTTSVoice(providerSettings.ttsVoice ?? DEFAULT_CARTESIA_TTS_VOICE);
       setSelectedTTSEndpointId(providerSettings.ttsEndpointId ?? null);
       setTTSMode(providerSettings.ttsProvider === 'custom' ? 'custom' : 'builtin');
       setIsAddingTTSEndpoint(false);
       setCustomTTSConfig(createCustomEndpointState());
 
       // STT state
-      setSelectedSTTModel(providerSettings.sttModel ?? 'base');
+      setSelectedSTTModel(providerSettings.sttModel ?? DEFAULT_CARTESIA_STT_MODEL);
       setSelectedSTTEndpointId(providerSettings.sttEndpointId ?? null);
       setSTTMode(providerSettings.sttProvider === 'custom' ? 'custom' : 'builtin');
       setIsAddingSTTEndpoint(false);
@@ -521,7 +525,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
 
       // TTS settings
       if (ttsMode === 'builtin') {
-        settings.ttsProvider = 'kokoro';
+        settings.ttsProvider = 'cartesia';
         settings.ttsModel = selectedTTSModel;
         settings.ttsVoice = selectedTTSVoice;
         settings.ttsEndpointId = null;
@@ -537,7 +541,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
 
       // STT settings
       if (sttMode === 'builtin') {
-        settings.sttProvider = 'whisper';
+        settings.sttProvider = 'cartesia';
         settings.sttModel = selectedSTTModel;
         settings.sttEndpointId = null;
       } else {
@@ -581,11 +585,11 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
     onClose,
   ]);
 
-  const ttsModels = TTS_MODELS['kokoro'] ?? [];
+  const ttsModels = TTS_MODELS['cartesia'] ?? [];
   const currentTTSModel = ttsModels.find(m => m.id === selectedTTSModel);
   const voices = currentTTSModel?.voices ?? [];
 
-  const sttModels = STT_MODELS['whisper'] ?? [];
+  const sttModels = STT_MODELS['cartesia'] ?? [];
   const dialogTitle = useMemo(
     () =>
       mode === 'tts'

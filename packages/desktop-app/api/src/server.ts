@@ -704,10 +704,10 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     // Load all warmup modules in parallel, then kick off their async warmup functions
     Promise.allSettled([
       import('./services/provider/adapters/claude-adapter'),
-      import('./services/tool/first-party-providers/system/tools/kokoro-bridge'),
-      import('./services/stt-bridge'),
+      import('./services/voice/cartesia-speech-service'),
+      import('./services/voice/voice-stt-service'),
       import('./services/core/window/window-management-service'),
-    ]).then(([claudeResult, kokoroResult, sttResult, windowResult]) => {
+    ]).then(([claudeResult, cartesiaResult, sttResult, windowResult]) => {
       // Claude adapter cache warmup
       if (claudeResult.status === 'fulfilled') {
         claudeResult.value.initializeClaudeAdapterCache?.().catch((err: any) => {
@@ -717,11 +717,13 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
         console.warn('[API Server] Failed to import Claude adapter:', claudeResult.reason);
       }
 
-      // Kokoro TTS warmup
-      if (kokoroResult.status === 'fulfilled') {
-        kokoroResult.value.warmupKokoroEnvironment?.();
+      // Cartesia speech warmup
+      if (cartesiaResult.status === 'fulfilled') {
+        cartesiaResult.value.prewarmCartesiaSpeech?.().catch((err: any) => {
+          console.warn('[API Server] Cartesia warmup failed:', err.message);
+        });
       } else {
-        console.warn('[API Server] Kokoro warmup failed:', kokoroResult.reason);
+        console.warn('[API Server] Cartesia warmup import failed:', cartesiaResult.reason);
       }
 
       // STT warmup

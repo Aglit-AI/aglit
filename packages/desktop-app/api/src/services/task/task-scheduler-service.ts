@@ -71,7 +71,6 @@ export type TaskExecutionRuntimeOptions = {
   toolArguments?: Record<string, unknown>;
   taskExecution?: Partial<TaskExecutionMetadata>;
   toolExecutionContext?: {
-    agentId?: string;
     sessionId?: string;
     userHidden?: boolean;
     hiddenFromConversation?: boolean;
@@ -725,12 +724,10 @@ function coerceOptionalString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function getChatSendMessageAgentId(toolArgs: Partial<SendMessageInput>): string | undefined {
-  return coerceOptionalString(toolArgs.agent_id);
-}
-
-function getLegacyToolAgentId(toolArgs: Record<string, unknown>): string | undefined {
-  return coerceOptionalString(toolArgs.agentId) ?? coerceOptionalString(toolArgs.agent_id);
+export function getConfiguredTaskAgentId(task: Pick<Task, 'sequence'>): string | undefined {
+  const toolNode = task.sequence?.tool;
+  const config = isRecord(toolNode?.config) ? toolNode.config : undefined;
+  return coerceOptionalString((config as Record<string, unknown> | undefined)?.agentId);
 }
 
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
@@ -1099,7 +1096,7 @@ export class TaskSchedulerService {
       triggerEvent?: Partial<WebhookEvent> & { eventType?: string; payload?: unknown };
       runtime?: TaskExecutionRuntimeOptions;
     }
-  ): Promise<{ runId: string; sessionId: string }> {
+  ): Promise<{ runId: string; sessionId: string; agentId?: string }> {
     const task = await this.taskService.getTask(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
@@ -1127,6 +1124,7 @@ export class TaskSchedulerService {
     return {
       runId: execution.runId,
       sessionId: execution.sessionId,
+      ...(execution.agentId ? { agentId: execution.agentId } : {}),
     };
   }
 
@@ -1464,10 +1462,14 @@ export class TaskSchedulerService {
       slackInbound?: Parameters<TaskSlackRelayService['bindInboundToSession']>[0];
       emailInbound?: Parameters<TaskEmailRelayService['bindInboundToSession']>[0];
     }
-  ): Promise<{ runId: string; sessionId: string; completion: Promise<void> }> {
+  ): Promise<{ runId: string; sessionId: string; agentId?: string; completion: Promise<void> }> {
     const startedAt = new Date();
     const runId = randomUUID();
     const taskSessionId = `task-${task.id}-${runId}`;
+    const configuredAgentId = getConfiguredTaskAgentId(task);
+    if (!configuredAgentId) {
+      throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
+    }
     const triggerSource = options?.triggerSource ?? 'time';
     const workflowContext: WorkflowContext = {
       taskId: task.id,
@@ -1525,6 +1527,7 @@ export class TaskSchedulerService {
     return {
       runId,
       sessionId: taskSessionId,
+      ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
       completion: this.executeTask(task, workflowContext, startedAt, options),
     };
   }
@@ -1708,9 +1711,22 @@ export class TaskSchedulerService {
     if (isRecord(context.runtime?.toolArguments)) {
       Object.assign(toolArgs, context.runtime.toolArguments);
     }
+    const configuredTaskAgentId = getConfiguredTaskAgentId(task);
     const isNativeOpenUrl = node.config.toolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
+    if (configuredTaskAgentId) {
+      if (isChatSendMessage) {
+        (toolArgs as Partial<SendMessageInput>).agent_id = configuredTaskAgentId;
+        delete (toolArgs as Record<string, unknown>).agentId;
+      } else {
+        toolArgs.agentId = configuredTaskAgentId;
+        delete toolArgs.agent_id;
+      }
+    } else {
+      delete toolArgs.agentId;
+      delete toolArgs.agent_id;
+    }
     const slackInbound = context.event
       ? this.slackRelayService.parseInboundMessage(context.event)
       : null;
@@ -1735,20 +1751,6 @@ export class TaskSchedulerService {
     if (isChatSendMessage && !hasExplicitSessionId && mappedEmailSessionId) {
       toolArgs.sessionId = mappedEmailSessionId;
       hasExplicitSessionId = true;
-    }
-    if (isChatSendMessage && emailInbound) {
-      const currentAgentId =
-        getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>) ?? null;
-      if (!currentAgentId || currentAgentId === 'root-agent') {
-        const preferredEmailAgentId =
-          await this.emailRelayService.resolvePreferredAgentIdForInbound(
-            emailInbound,
-            currentAgentId
-          );
-        if (preferredEmailAgentId) {
-          (toolArgs as Partial<SendMessageInput>).agent_id = preferredEmailAgentId;
-        }
-      }
     }
     const implicitCreateSessionId =
       isChatSendMessage && !hasExplicitSessionId ? context.sessionId : null;
@@ -1793,9 +1795,7 @@ export class TaskSchedulerService {
       }
     }
 
-    const executionAgentId = isChatSendMessage
-      ? undefined
-      : (coerceOptionalString(runtimeExecutionContext.agentId) ?? getLegacyToolAgentId(toolArgs));
+    const executionAgentId = isChatSendMessage ? undefined : configuredTaskAgentId;
     const baseExecutionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,
       sessionId: implicitCreateSessionId
@@ -1837,8 +1837,8 @@ export class TaskSchedulerService {
 
     const chatSessionSeedAgentId =
       (isChatSendMessage
-        ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
-        : (executionContext.agentId ?? getLegacyToolAgentId(toolArgs))) ?? null;
+        ? configuredTaskAgentId
+        : (executionContext.agentId ?? configuredTaskAgentId)) ?? null;
 
     if (
       isChatSendMessage &&
@@ -2032,13 +2032,10 @@ export class TaskSchedulerService {
 
     if (!resultIsError && isChatSendMessage) {
       const sessionId = getSessionIdFromToolResult(result);
-      const chatAgentId =
-        getAgentIdFromToolResult(result) ??
-        (isChatSendMessage ? undefined : executionContext.agentId) ??
-        (isChatSendMessage
-          ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
-          : getLegacyToolAgentId(toolArgs)) ??
-        'root-agent';
+      const chatAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
+      if (!chatAgentId) {
+        throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
+      }
       autopilotSessionId = sessionId;
       this.ensureTaskSessionRegistered(task, context, {
         agentId: chatAgentId,
@@ -2126,9 +2123,7 @@ export class TaskSchedulerService {
     const postToolAgentId =
       getAgentIdFromToolResult(result) ??
       (isChatSendMessage ? undefined : executionContext.agentId) ??
-      (isChatSendMessage
-        ? getChatSendMessageAgentId(toolArgs as Partial<SendMessageInput>)
-        : getLegacyToolAgentId(toolArgs)) ??
+      configuredTaskAgentId ??
       undefined;
     this.ensureTaskSessionRegistered(task, context, {
       agentId: postToolAgentId,
@@ -2143,9 +2138,11 @@ export class TaskSchedulerService {
       metadata: {
         ...baseMetadata,
         taskSessionId: ensuredTaskSessionId,
+        ...(postToolAgentId ? { agentId: postToolAgentId } : {}),
         ...(isChatSendMessage
           ? {
               chatSessionId: autopilotSessionId,
+              chatAgentId: postToolAgentId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
             }
@@ -2193,7 +2190,7 @@ export class TaskSchedulerService {
     };
   }
 
-  // Legacy graph execution removed - tasks execute a single tool node now.
+  // Tasks execute a single tool node.
 
   private appendLog(
     context: WorkflowContext,
@@ -2229,10 +2226,10 @@ export class TaskSchedulerService {
       this.emailRelayService.transferSessionRelayTarget(context.sessionId, sessionId);
     }
 
-    const agentId =
-      coerceOptionalString(options?.agentId) ??
-      coerceOptionalString(context.runtime?.toolExecutionContext?.agentId) ??
-      'root-agent';
+    const agentId = coerceOptionalString(options?.agentId) ?? getConfiguredTaskAgentId(task);
+    if (!agentId) {
+      throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
+    }
 
     const existing = getActiveProviderInvocations(true).find(
       entry => entry.sessionId === sessionId

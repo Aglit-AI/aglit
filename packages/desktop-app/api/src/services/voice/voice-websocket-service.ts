@@ -51,11 +51,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { randomUUID, createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
 import {
-  warmupKokoroEnvironment,
-  getVoiceForLanguage,
-  primeAgentVoice,
-} from '../tool/first-party-providers/system/tools/kokoro-bridge';
-import {
   stripNamespaceMarkers,
   substituteVariables,
 } from '../tool/first-party-providers/system/tools/avatar-tool';
@@ -106,21 +101,18 @@ import {
   VAD_CONFIG,
   VAD_TIMING_CONFIG,
   MAX_AUDIO_BUFFER_BYTES,
-  WHISPER_MODEL,
+  DEFAULT_STT_MODEL,
   calculateEnergy,
   calculateVADEnergy,
   SpeakerSegment,
   writeWavFile,
-  removeClipping,
-  normalizeAudio,
   trimSilence,
   filterGibberish,
-  transcribeAudio,
-  transcribeAudioBuffer,
-  transcribeAudioWithDiarization,
-  TranscribeOptions,
-  WhisperSpeakerSegment,
 } from './voice-stt-service';
+import {
+  CARTESIA_DEFAULT_VOICE_ID,
+  prewarmCartesiaSpeech,
+} from './cartesia-speech-service';
 import { voiceWakeWordService } from './voice-wake-word-service';
 import type {
   ToolStartEventPayload,
@@ -257,7 +249,7 @@ const SAMPLE_RATE = VAD_CONFIG.sampleRate;
 const BYTES_PER_SAMPLE = VAD_CONFIG.bytesPerSample;
 const UTTERANCE_TIMEOUT_MS = VAD_TIMING_CONFIG.utteranceTimeoutMs;
 const UTTERANCE_MAX_DURATION_MS = VAD_TIMING_CONFIG.utteranceMaxDurationMs;
-const VOICE_WHISPER_MODEL = WHISPER_MODEL;
+const VOICE_STT_MODEL = DEFAULT_STT_MODEL;
 // Wake word VAD should allow longer pauses before cutting off.
 // Increased from 1200ms to 1800ms to reduce mid-sentence cutoffs (e.g. "roku" -> "ro-")
 const WAKE_WORD_SILENCE_MS = Math.max(VAD_SILENCE_DURATION_MS, 1500);
@@ -853,8 +845,10 @@ class VoiceWebSocketService {
     if (!this.warmupsStarted) {
       this.warmupsStarted = true;
 
-      // Prewarm TTS and STT environments in background (installs if needed)
-      warmupKokoroEnvironment();
+      // Prewarm cloud speech path in the background when credentials are available.
+      void prewarmCartesiaSpeech().catch(err => {
+        voiceLog(`⚠️ [VoiceWS] Cartesia warmup failed: ${err}`);
+      });
 
       // Prewarm TTS cache for filler phrases after Kokoro is ready (reduces first-speak latency)
       // Use root agent's configured voice for prewarming
@@ -1581,18 +1575,12 @@ class VoiceWebSocketService {
           });
         }
 
-        // Prime the voice in the background to reduce first-utterance latency
-        // Only prime if voice is set, this is a voice session (serverLoop=true), and not already primed
+        // Prime Cartesia in the background to reduce first-utterance latency.
         if (ttsVoice && session.config.serverLoop && !this.primedVoices.has(ttsVoice)) {
           this.primedVoices.add(ttsVoice);
           voiceLog(`🔊 [VoiceWS] Priming voice: ${ttsVoice}`);
-          void primeAgentVoice({
-            voice: ttsVoice,
-            speed: ttsSpeed ?? 1.2,
-            lang: 'en-us',
-          }).catch(err => {
+          void prewarmCartesiaSpeech().catch(err => {
             voiceLog(`⚠️ [VoiceWS] Voice priming failed: ${err}`);
-            // Remove from primed set so we can retry later
             this.primedVoices.delete(ttsVoice!);
           });
         }
@@ -3201,164 +3189,33 @@ class VoiceWebSocketService {
       const sessionAudioPath = this.saveSessionAudioClip(session, trimmedAudio);
       const debugAudioPath = sessionAudioPath ?? this.saveDebugAudioClip(session, trimmedAudio);
 
-      // Transcribe with Whisper (with or without diarization)
+      // Transcribe with configured STT provider.
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
 
       const isWakeWordCheck =
         session.wakeWordPendingCheck === true || session.awaitingWakeWord === true;
 
-      const transcribeOptions: TranscribeOptions = {
-        model: VOICE_WHISPER_MODEL,
-        language: session.config.language,
-        // Wake word detection should be permissive; confidence filtering can drop short utterances.
-        skipConfidenceFilter: isWakeWordCheck,
-      };
-
       let transcription = '';
       let speakerSegments: SpeakerTranscription[] = [];
-
-      // For diarization we need file I/O
-      // For basic transcription, use direct buffer (faster, no file I/O)
-      const needsFileIO = session.config.diarize;
-      let audioPath: string | null = null;
-
-      if (needsFileIO) {
-        // Remove clipping artifacts (mic pops) before writing to file
-        const processedAudio = removeClipping(trimmedAudio);
-
-        // Write to temp WAV file for diarization/streaming
-        const tempDir = os.tmpdir();
-        const timestamp = Date.now();
-        const chatSessionId = session.config.sessionId || 'unknown';
-        audioPath = path.join(tempDir, `voice-ws-${chatSessionId}-${session.id}-${timestamp}.wav`);
-        writeWavFile(audioPath, processedAudio, session.config.sampleRate || SAMPLE_RATE);
-
-        // Debug audio already saved via saveDebugAudioClip().
+      const result = await voiceSTTService.transcribe(trimmedAudio, {
+        model: VOICE_STT_MODEL,
+        language: session.config.language,
+        diarize: session.config.diarize,
+        skipConfidenceFilter: isWakeWordCheck,
+        sampleRate: session.config.sampleRate || SAMPLE_RATE,
+      });
+      if (result.error) {
+        this.sendJson(session.ws, { type: 'error', message: result.error });
+        session.isProcessing = false;
+        return;
       }
-
-      if (session.config.diarize && audioPath) {
-        // Use diarization to identify speakers
-        const diarizeStart = Date.now();
-        const diarizeTimeoutMs = Math.min(
-          Number(process.env.AGLIT_DIARIZE_MAX_WAIT_MS) || 90000,
-          Math.max(30000, audioDurationMs * 6)
-        );
-        voiceConsoleLog(
-          `🎤 [VoiceWS] Diarization starting: duration=${Math.round(
-            audioDurationMs
-          )}ms, timeout=${diarizeTimeoutMs}ms, model=${transcribeOptions.model}`
-        );
-        const result = await Promise.race([
-          transcribeAudioWithDiarization(audioPath, transcribeOptions),
-          new Promise<Awaited<ReturnType<typeof transcribeAudioWithDiarization>>>(resolve =>
-            setTimeout(
-              () => resolve({ error: `Diarization timed out after ${diarizeTimeoutMs}ms` }),
-              diarizeTimeoutMs
-            )
-          ),
-        ]);
-        const diarizeDurationMs = Date.now() - diarizeStart;
-
-        if (result.error) {
-          voiceConsoleLog(
-            `⚠️ [VoiceWS] Diarization failed after ${diarizeDurationMs}ms: ${result.error}`
-          );
-          // Fallback to regular transcription if diarization fails
-          console.warn(
-            '⚠️ [VoiceWS] Diarization failed, falling back to basic transcription:',
-            result.error
-          );
-          const fallbackResult = await transcribeAudio(audioPath, transcribeOptions);
-          if (fallbackResult.data?.text) {
-            transcription = fallbackResult.data.text.trim();
-          }
-        } else if (result.data) {
-          // Parse diarized result
-          const diarizeSessionId = session.config.sessionId || session.id;
-          const speakerMap = this.mapSpeakersToPersistentIds(
-            diarizeSessionId,
-            result.data.speaker_embeddings
-          );
-          const mapSpeakerId = (speakerId: string): string => speakerMap[speakerId] || speakerId;
-
-          transcription = result.data.text?.trim() || '';
-          if (Object.keys(speakerMap).length > 0) {
-            transcription = transcription.replace(/\[SPEAKER_(\d+)\]:/g, (_match, digits) => {
-              const label = `SPEAKER_${String(digits).padStart(2, '0')}`;
-              return `[${mapSpeakerId(label)}]:`;
-            });
-          }
-
-          speakerSegments = (result.data.segments || []).map((seg: WhisperSpeakerSegment) => ({
-            speaker: mapSpeakerId(seg.speaker),
-            text: seg.text,
-            start: seg.start,
-            end: seg.end,
-          }));
-
-          const mappedSpeakers = new Set(speakerSegments.map(seg => seg.speaker));
-          voiceConsoleLog(
-            `🎤 [VoiceWS] Diarization found ${result.data.speaker_count} speakers in ${diarizeDurationMs}ms (mapped=${mappedSpeakers.size})`
-          );
-        }
-      } else {
-        // Basic transcription - use direct buffer (fastest path, no file I/O)
-        // Normalize audio before transcription
-        const normalizedAudio = normalizeAudio(trimmedAudio);
-        const result = await transcribeAudioBuffer(normalizedAudio, transcribeOptions);
-        voiceLog(
-          `🎤 [VoiceWS] Direct buffer result:`,
-          JSON.stringify(result.data),
-          'error:',
-          result.error
-        );
-        if (result.data?.text) {
-          transcription = result.data.text.trim();
-        } else if (result.error) {
-          const shouldFallback =
-            result.error.includes('timeout') ||
-            result.error.includes('Server process exited') ||
-            result.error.includes('Failed to send request') ||
-            result.error.includes('exited before ready') ||
-            result.error.includes('startup timeout');
-          if (shouldFallback) {
-            const tempDir = os.tmpdir();
-            const timestamp = Date.now();
-            const chatSessionId = session.config.sessionId || session.id;
-            const fallbackPath = path.join(
-              tempDir,
-              `voice-ws-fallback-${chatSessionId}-${timestamp}.wav`
-            );
-            writeWavFile(fallbackPath, normalizedAudio, session.config.sampleRate || SAMPLE_RATE);
-            const fallbackResult = await transcribeAudio(fallbackPath, transcribeOptions);
-            if (fallbackResult.data?.text) {
-              transcription = fallbackResult.data.text.trim();
-            } else if (fallbackResult.error) {
-              this.sendJson(session.ws, { type: 'error', message: fallbackResult.error });
-              session.isProcessing = false;
-              return;
-            }
-            try {
-              fs.unlinkSync(fallbackPath);
-            } catch {
-              // Ignore cleanup failures.
-            }
-          } else {
-            this.sendJson(session.ws, { type: 'error', message: result.error });
-            session.isProcessing = false;
-            return;
-          }
-        }
-      }
-
-      // Clean up temp file if we created one
-      if (audioPath) {
-        try {
-          fs.unlinkSync(audioPath);
-        } catch (e) {
-          // Ignore
-        }
-      }
+      transcription = result.text.trim();
+      speakerSegments = (result.speakers || []).map(seg => ({
+        speaker: seg.speaker,
+        text: seg.text,
+        start: seg.start,
+        end: seg.end,
+      }));
 
       // Filter out empty transcriptions only - allow single characters like "no", letters, etc.
       if (!transcription || transcription.trim().length === 0) {
@@ -6560,11 +6417,8 @@ class VoiceWebSocketService {
       sendText: (text: string) => this.sendTextToDialog(chatSessionId, text),
     };
 
-    // Use session's voice config, falling back to language's default voice
-    // This ensures consistent voice between intro, approval messages, and responses
     const lang = session.config.language || 'en';
-    const defaultVoice = getVoiceForLanguage(lang);
-    const effectiveVoice = session.config.ttsVoice || defaultVoice.voice;
+    const effectiveVoice = session.config.ttsVoice || CARTESIA_DEFAULT_VOICE_ID;
 
     const config = {
       voice: effectiveVoice,

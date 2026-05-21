@@ -1984,7 +1984,6 @@ import { ProviderProcessManagerService } from '../api/src/services/provider/prov
 import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
 import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
-import { ensureVisionRuntimeInBackground } from '../api/src/services/vision/vision-runtime-manager';
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
@@ -7286,20 +7285,22 @@ async function initializeServices() {
             console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
             console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
 
-            // Prewarm TTS on server start
+            // Prewarm cloud speech on server start
             try {
               const {
-                warmupKokoroEnvironment,
-              } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
-              console.log('🔊 [Main] Starting Kokoro TTS warmup...');
+                prewarmCartesiaSpeech,
+              } = require('../api/src/services/voice/cartesia-speech-service');
+              console.log('🔊 [Main] Starting Cartesia speech warmup...');
               {
                 const start = Date.now();
-                appendStartupProfile('kokoro_warmup_start');
-                warmupKokoroEnvironment();
-                appendStartupProfile('kokoro_warmup_end', { durationMs: Date.now() - start });
+                appendStartupProfile('cartesia_speech_warmup_start');
+                prewarmCartesiaSpeech();
+                appendStartupProfile('cartesia_speech_warmup_end', {
+                  durationMs: Date.now() - start,
+                });
               }
-            } catch (kokoroErr) {
-              console.warn('⚠️ [Main] Kokoro warmup failed:', kokoroErr);
+            } catch (speechErr) {
+              console.warn('⚠️ [Main] Cartesia speech warmup failed:', speechErr);
             }
 
             // Set up WebSocket server for voice streaming
@@ -9393,9 +9394,6 @@ if (shouldStartElectronApp) {
 
       await processPendingDeepLinks();
 
-      if (String(process.env.AGLIT_PREWARM_VISION_ON_STARTUP || '').trim() === '1') {
-        ensureVisionRuntimeInBackground('electron-startup');
-      }
     } catch (error) {
       console.error('❌ Failed to initialize application:', error);
       if (!isMCPOnly) {
@@ -9418,9 +9416,6 @@ if (shouldStartElectronApp) {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
       console.log('✅ MCP Server started successfully in Node.js mode');
-      if (String(process.env.AGLIT_PREWARM_VISION_ON_STARTUP || '').trim() === '1') {
-        ensureVisionRuntimeInBackground('node-startup');
-      }
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {
       console.error('❌ Failed to initialize MCP server:', error);

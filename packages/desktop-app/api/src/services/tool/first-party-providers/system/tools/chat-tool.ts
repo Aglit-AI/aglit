@@ -153,7 +153,10 @@ import {
   parseSessionFocusFlag,
 } from '../../../../../utils/chat-session-focus';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
-import { resolveVoiceAndLanguage, synthesizeToFile } from './kokoro-bridge';
+import {
+  resolveVoiceAndLanguage,
+  synthesizeCartesiaToFile,
+} from '../../../../voice/cartesia-speech-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 
 /**
@@ -2348,12 +2351,13 @@ export class ChatTool extends ChatInvocationTool {
           path.dirname(audioPath),
           `voice-fallback-${sessionId}-${Date.now()}.wav`
         );
-        const ttsResult = await synthesizeToFile(fallbackResponse, fallbackPath, {
-          voice,
+        await synthesizeCartesiaToFile(fallbackResponse, {
+          outputPath: fallbackPath,
+          voiceId: voice,
           speed,
-          lang,
+          language: lang,
         });
-        if (ttsResult.success && fs.existsSync(fallbackPath)) {
+        if (fs.existsSync(fallbackPath)) {
           const wavBuffer = fs.readFileSync(fallbackPath);
           const inputDurationMs = (pcm.length / 2 / sampleRate) * 1000;
           ttsSegments.push({

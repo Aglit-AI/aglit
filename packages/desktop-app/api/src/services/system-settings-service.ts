@@ -456,7 +456,7 @@ export class SystemSettingsService {
       // TTS provider settings
       if ('ttsProvider' in updates.providerSettings) {
         const val = updates.providerSettings.ttsProvider;
-        const validTtsProviders: TTSProvider[] = ['kokoro', 'custom'];
+        const validTtsProviders: TTSProvider[] = ['cartesia', 'custom'];
         ps.ttsProvider =
           typeof val === 'string' && validTtsProviders.includes(val as TTSProvider)
             ? (val as TTSProvider)
@@ -499,7 +499,7 @@ export class SystemSettingsService {
       // STT provider settings
       if ('sttProvider' in updates.providerSettings) {
         const val = updates.providerSettings.sttProvider;
-        const validSttProviders: STTProvider[] = ['whisper', 'custom'];
+        const validSttProviders: STTProvider[] = ['cartesia', 'custom'];
         ps.sttProvider =
           typeof val === 'string' && validSttProviders.includes(val as STTProvider)
             ? (val as STTProvider)

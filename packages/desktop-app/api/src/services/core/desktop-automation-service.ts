@@ -1631,6 +1631,35 @@ export class DesktopService {
         await this.stopDesktopCaptureForStream(key);
         const stopDesktopCaptureMs = Date.now() - stopCaptureStartedAt;
 
+        if (requestedTransport === 'webrtc') {
+          void this.captureFrameForTarget({
+            agentId,
+            sessionId,
+            streamId,
+            streamType,
+            label,
+            captureTarget,
+            streamTransport: 'webrtc',
+            metadata:
+              captureTarget.type === 'display'
+                ? {
+                    displayId: captureTarget.displayId,
+                    captureSource: 'webrtc_preview_seed',
+                  }
+                : {
+                    appId: captureTarget.appId,
+                    windowId: captureTarget.windowId,
+                    appName: captureTarget.appName,
+                    captureSource: 'webrtc_preview_seed',
+                  },
+          }).catch(error => {
+            console.warn(
+              `⚠️ [DesktopService] Failed to seed WebRTC preview frame for ${streamId}:`,
+              error
+            );
+          });
+        }
+
         const restartFallbackCaptureStartedAt = Date.now();
         if (requestedTransport !== 'webrtc') {
           void this.startDesktopStreamCaptureLoop({
@@ -1659,9 +1688,7 @@ export class DesktopService {
         });
 
         if (requestedTransport === 'webrtc') {
-          console.log(
-            `✅ [DesktopService] Started interactive WebRTC transport for ${streamId}`
-          );
+          console.log(`✅ [DesktopService] Started interactive WebRTC transport for ${streamId}`);
           return { success: true };
         }
 

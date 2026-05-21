@@ -272,9 +272,6 @@ export function fixVenvConfig(venvName: string): void {
  * All known Python venvs that may need cross-platform fixing.
  */
 const KNOWN_VENVS = [
-  'whisper',
-  'whisper-diarize-local',
-  'kokoro-tts',
   'vision',
   'home-assistant',
   'eventkit',

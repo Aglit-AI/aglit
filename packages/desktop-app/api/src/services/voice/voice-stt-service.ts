@@ -3,28 +3,24 @@
  *
  * Single source of truth for Speech-to-Text processing.
  * Reads STT settings from SystemSettingsService and routes to either:
- * - Local Whisper (default)
+ * - Cartesia Ink Whisper (default)
  * - Custom STT endpoint (when sttProvider === 'custom')
  */
 
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
-import {
-  transcribeAudio,
-  transcribeAudioBuffer,
-  transcribeAudioWithDiarization,
-  TranscribeOptions,
-  WhisperSpeakerSegment,
-  prewarmWhisper,
-} from '../stt-bridge';
 import {
   transcribeWithCustomEndpoint,
   findCustomEndpoint,
   endpointSupportsSTT,
 } from '../tool/first-party-providers/system/tools/custom-stt-bridge';
+import {
+  CARTESIA_STT_MODEL,
+  transcribeWithCartesia,
+  prewarmCartesiaSpeech,
+} from './cartesia-speech-service';
 import { filterGibberish, GibberishFilterResult } from './gibberish-filter';
 import { checkCompleteness } from './voice-intent-classifier';
 import {
@@ -91,18 +87,7 @@ export const VAD_TIMING_CONFIG = {
 export const MAX_AUDIO_BUFFER_BYTES =
   VAD_TIMING_CONFIG.maxAudioDurationSeconds * VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample;
 
-/** Whisper model selection - uses AGLIT_STT_MODEL to match Python server preload */
-export const WHISPER_MODEL = (() => {
-  const allowed = ['tiny', 'base', 'small', 'medium', 'large', 'turbo'] as const;
-  // Check both env vars for backwards compatibility
-  const raw = process.env.AGLIT_STT_MODEL || process.env.AGLIT_VOICE_WHISPER_MODEL;
-  if (raw && allowed.includes(raw as (typeof allowed)[number])) {
-    return raw as (typeof allowed)[number];
-  }
-  return 'small'; // Match Python server default
-})();
-
-export type WhisperModel = 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
+export const DEFAULT_STT_MODEL = process.env.AGLIT_STT_MODEL || CARTESIA_STT_MODEL;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -139,8 +124,8 @@ export interface TranscribeAudioOptions {
   language?: string;
   /** Enable speaker diarization */
   diarize?: boolean;
-  /** Whisper model to use */
-  model?: WhisperModel;
+  /** STT model to use */
+  model?: string;
   /** Callback for partial transcription results */
   onPartial?: (text: string) => void;
   /** Skip confidence filtering (for wake word detection) */
@@ -398,7 +383,7 @@ class VoiceSTTService {
    * Returns provider, model, and endpoint info.
    */
   private async getSTTSettings(): Promise<{
-    provider: 'whisper' | 'custom';
+    provider: 'cartesia' | 'custom';
     model: string;
     endpointId?: string;
     customEndpoints?: any[];
@@ -409,20 +394,20 @@ class VoiceSTTService {
       const ps = settings?.providerSettings;
 
       return {
-        provider: ps?.sttProvider || 'whisper',
-        model: ps?.sttModel || WHISPER_MODEL,
+        provider: ps?.sttProvider === 'custom' ? 'custom' : 'cartesia',
+        model: ps?.sttModel || DEFAULT_STT_MODEL,
         endpointId: ps?.sttEndpointId,
         customEndpoints: ps?.customEndpoints,
       };
     } catch (error) {
       sttLog(`⚠️ [STT] Failed to get settings, using defaults: ${error}`);
-      return { provider: 'whisper', model: WHISPER_MODEL };
+      return { provider: 'cartesia', model: DEFAULT_STT_MODEL };
     }
   }
 
   /**
    * Transcribe audio buffer to text.
-   * Automatically routes to custom endpoint or local Whisper based on settings.
+   * Automatically routes to custom endpoint or Cartesia based on settings.
    */
   async transcribe(
     audioBuffer: Buffer,
@@ -463,15 +448,12 @@ class VoiceSTTService {
         sttLog(`🎤 [STT] Using custom endpoint: ${endpoint.name}`);
         return this.transcribeWithCustom(trimmedAudio, endpoint, options);
       } else {
-        sttLog(
-          `⚠️ [STT] Custom endpoint not found or doesn't support STT, falling back to Whisper`
-        );
+        sttLog(`⚠️ [STT] Custom endpoint not found or doesn't support STT, using Cartesia`);
       }
     }
 
-    // Use local Whisper
-    const model = (options.model || settings.model || WHISPER_MODEL) as WhisperModel;
-    return this.transcribeWithWhisper(trimmedAudio, { ...options, model });
+    const model = options.model || settings.model || DEFAULT_STT_MODEL;
+    return this.transcribeWithCartesia(trimmedAudio, { ...options, model });
   }
 
   /**
@@ -496,9 +478,8 @@ class VoiceSTTService {
       });
 
       if (result.error) {
-        sttLog(`⚠️ [STT] Custom endpoint error, falling back to Whisper: ${result.error}`);
-        // Fall back to local Whisper
-        return this.transcribeWithWhisper(audioBuffer, options);
+        sttLog(`⚠️ [STT] Custom endpoint error, falling back to Cartesia: ${result.error}`);
+        return this.transcribeWithCartesia(audioBuffer, options);
       }
 
       const transcription = result.text || '';
@@ -528,91 +509,33 @@ class VoiceSTTService {
         speakerCount: result.speakerCount,
       };
     } catch (error) {
-      sttLog(`❌ [STT] Custom endpoint exception, falling back to Whisper: ${error}`);
-      return this.transcribeWithWhisper(audioBuffer, options);
+      sttLog(`❌ [STT] Custom endpoint exception, falling back to Cartesia: ${error}`);
+      return this.transcribeWithCartesia(audioBuffer, options);
     }
   }
 
   /**
-   * Transcribe using local Whisper.
+   * Transcribe using Cartesia Ink Whisper.
    */
-  private async transcribeWithWhisper(
+  private async transcribeWithCartesia(
     audioBuffer: Buffer,
     options: TranscribeAudioOptions
   ): Promise<TranscriptionResult> {
     const {
       language,
-      diarize = false,
-      model = WHISPER_MODEL,
-      onPartial,
-      skipConfidenceFilter = false,
+      model = DEFAULT_STT_MODEL,
       sampleRate = VAD_CONFIG.sampleRate,
       filterGibberish: doFilterGibberish = true,
     } = options;
 
-    // Check if we need file I/O (for diarization)
-    const needsFileIO = diarize;
-
-    const transcribeOptions: TranscribeOptions = {
-      model,
-      language,
-      skipConfidenceFilter,
-    };
-
-    let transcription = '';
-    let speakerSegments: SpeakerSegment[] = [];
-    let speakerCount = 0;
-
     try {
-      if (needsFileIO) {
-        // Write to temp file
-        const tempDir = os.tmpdir();
-        const timestamp = Date.now();
-        const audioPath = path.join(tempDir, `voice-stt-${timestamp}.wav`);
-        writeWavFile(audioPath, audioBuffer, sampleRate);
-
-        try {
-          if (diarize) {
-            // Diarized transcription
-            const result = await transcribeAudioWithDiarization(audioPath, transcribeOptions);
-
-            if (result.error) {
-              // Fallback to basic transcription
-              sttLog(`⚠️ [STT] Diarization failed, falling back: ${result.error}`);
-              const fallbackResult = await transcribeAudio(audioPath, transcribeOptions);
-              if (fallbackResult.data?.text) {
-                transcription = fallbackResult.data.text.trim();
-              }
-            } else if (result.data) {
-              transcription = result.data.text?.trim() || '';
-              speakerCount = result.data.speaker_count || 0;
-              speakerSegments = (result.data.segments || []).map((seg: WhisperSpeakerSegment) => ({
-                speaker: seg.speaker,
-                text: seg.text,
-                start: seg.start,
-                end: seg.end,
-              }));
-            }
-          }
-        } finally {
-          // Clean up temp file
-          try {
-            fs.unlinkSync(audioPath);
-          } catch {
-            // Ignore
-          }
-        }
-      } else {
-        // Direct buffer transcription (fastest)
-        const normalizedAudio = normalizeAudio(audioBuffer);
-        const result = await transcribeAudioBuffer(normalizedAudio, transcribeOptions);
-
-        if (result.data?.text) {
-          transcription = result.data.text.trim();
-        } else if (result.error) {
-          return { text: '', error: result.error };
-        }
-      }
+      const normalizedAudio = normalizeAudio(audioBuffer);
+      const result = await transcribeWithCartesia(normalizedAudio, {
+        modelId: model,
+        language,
+        sampleRate,
+      });
+      const transcription = result.text || '';
 
       // Filter gibberish if enabled
       if (doFilterGibberish && transcription) {
@@ -629,11 +552,10 @@ class VoiceSTTService {
 
       return {
         text: transcription,
-        speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
-        speakerCount: speakerCount > 0 ? speakerCount : undefined,
+        language: result.language,
       };
     } catch (error) {
-      sttLog(`❌ [STT] Transcription error: ${error}`);
+      sttLog(`❌ [STT] Cartesia transcription error: ${error}`);
       return {
         text: '',
         error: error instanceof Error ? error.message : String(error),
@@ -646,9 +568,8 @@ class VoiceSTTService {
    * Uses smaller model and English-only for speed.
    */
   async transcribeForWakeWord(audioBuffer: Buffer): Promise<TranscriptionResult> {
-    const model = (process.env.AGLIT_STT_MODEL as WhisperModel) || 'small';
     return this.transcribe(audioBuffer, {
-      model,
+      model: process.env.AGLIT_STT_MODEL || CARTESIA_STT_MODEL,
       language: 'en',
       skipConfidenceFilter: true,
       filterGibberish: false,
@@ -674,8 +595,8 @@ class VoiceSTTService {
    */
   async prewarm(): Promise<void> {
     try {
-      await prewarmWhisper();
-      sttLog('✅ [STT] Whisper prewarmed');
+      await prewarmCartesiaSpeech();
+      sttLog('✅ [STT] Cartesia prewarmed');
 
       if (isNoiseSuppressionEnabled()) {
         await prewarmNoiseSuppression();
@@ -690,16 +611,12 @@ class VoiceSTTService {
 // Singleton instance
 export const voiceSTTService = new VoiceSTTService();
 
-// Re-export types and functions from stt-bridge for centralized imports
-export type { TranscribeOptions, WhisperSpeakerSegment } from '../stt-bridge';
 export type { GibberishFilterResult };
 export { filterGibberish };
-export {
-  transcribeAudio,
-  transcribeAudioBuffer,
-  transcribeAudioWithDiarization,
-  prewarmWhisper,
-} from '../stt-bridge';
+
+export async function prewarmWhisper(): Promise<void> {
+  await prewarmCartesiaSpeech();
+}
 
 // Re-export noise suppression functions
 export {

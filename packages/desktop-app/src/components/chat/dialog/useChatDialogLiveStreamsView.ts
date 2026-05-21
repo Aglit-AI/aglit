@@ -264,9 +264,14 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       }
     });
 
-    return normalizedStreams.sort(
+    const sortedStreams = normalizedStreams.sort(
       (a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a)
     );
+    const desktopStreams = sortedStreams.filter(isDesktopStream);
+    if (desktopStreams.length === 0) {
+      return sortedStreams;
+    }
+    return [...desktopStreams, ...sortedStreams.filter(stream => !isDesktopStream(stream))];
   }, [liveStreams, resolveStreamEntryRecency]);
 
   const visualStreams = useMemo(() => {

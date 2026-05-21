@@ -83,6 +83,7 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
 
   const applyRemoteSessionForDevice = useCallback(
     (deviceId: string | null, options?: { reloadWebView?: boolean }) => {
+      const previousActiveDeviceId = activeRemoteDeviceIdRef.current;
       activeRemoteDeviceIdRef.current = deviceId;
       setActiveRemoteDeviceId(deviceId);
       if (deviceId && deviceId.trim().length > 0) {
@@ -104,7 +105,9 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
         currentEncryptionKeys.serverPublicKeyBase64.trim().length > 0
           ? currentEncryptionKeys.serverPublicKeyBase64.trim()
           : null;
-      const usableServerPublicKey = sessionServerPublicKey ?? currentServerPublicKey;
+      const canReuseCurrentServerPublicKey = !deviceId || previousActiveDeviceId === deviceId;
+      const usableServerPublicKey =
+        sessionServerPublicKey ?? (canReuseCurrentServerPublicKey ? currentServerPublicKey : null);
       if (session?.sessionToken && session.sessionId && usableServerPublicKey) {
         remoteSessionTokenRef.current = session.sessionToken;
         remoteSessionIdRef.current = session.sessionId;

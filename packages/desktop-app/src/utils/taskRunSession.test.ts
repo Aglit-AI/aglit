@@ -1,6 +1,10 @@
 /// <reference types="jest" />
 
-import { getTaskRunSessionId, getTaskRunSessionIdFromRunResponse } from './taskRunSession';
+import {
+  getTaskRunAgentIdFromRunResponse,
+  getTaskRunSessionId,
+  getTaskRunSessionIdFromRunResponse,
+} from './taskRunSession';
 
 describe('taskRunSession', () => {
   it('prefers explicit sessionId from a run response', () => {
@@ -47,5 +51,33 @@ describe('taskRunSession', () => {
         },
       })
     ).toBe('task-anthropic-create-rl-environment-on-demand-run-123');
+  });
+
+  it('extracts the task run agent from explicit response and node metadata', () => {
+    expect(
+      getTaskRunAgentIdFromRunResponse({
+        success: true,
+        agentId: 'anthropic-lucas-agent',
+      })
+    ).toBe('anthropic-lucas-agent');
+
+    expect(
+      getTaskRunAgentIdFromRunResponse({
+        success: true,
+        run: {
+          actionSnapshot: {
+            workflowContext: {
+              nodes: {
+                'node-chat-1': {
+                  metadata: {
+                    chatAgentId: 'netflix-lucas-agent',
+                  },
+                },
+              },
+            },
+          },
+        },
+      })
+    ).toBe('netflix-lucas-agent');
   });
 });

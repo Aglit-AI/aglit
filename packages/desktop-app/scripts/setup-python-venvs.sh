@@ -10,7 +10,7 @@
 #
 # Examples:
 #   ./scripts/setup-python-venvs.sh           # Setup all venvs
-#   ./scripts/setup-python-venvs.sh whisper   # Setup only whisper venv
+#   ./scripts/setup-python-venvs.sh eventkit  # Setup only eventkit venv
 #
 
 set -e
@@ -104,42 +104,6 @@ create_venv() {
   "$pip_path" install --quiet --upgrade pip
 }
 
-# Install packages for each venv
-setup_whisper() {
-  local venv_path="$VENVS_DIR/whisper"
-  create_venv "whisper"
-
-  echo "  whisper: Installing packages..."
-  # Install mlx-whisper WITHOUT torch (it's declared as a dep but never imported at runtime).
-  # We use --no-deps to skip torch (~386MB), then install the actual runtime deps explicitly.
-  "$venv_path/bin/pip" install --quiet --no-deps mlx-whisper
-  "$venv_path/bin/pip" install --quiet \
-    "mlx>=0.11" \
-    numba \
-    numpy \
-    tqdm \
-    more-itertools \
-    tiktoken \
-    huggingface_hub \
-    scipy
-  echo "  whisper: Done"
-}
-
-setup_vision() {
-  local venv_path="$VENVS_DIR/vision"
-  create_venv "vision"
-
-  echo "  vision: Installing packages..."
-  "$venv_path/bin/pip" install --quiet \
-    easyocr \
-    opencv-python-headless \
-    pillow \
-    numpy \
-    matplotlib \
-    polars
-  echo "  vision: Done"
-}
-
 setup_home_assistant() {
   local venv_path="$VENVS_DIR/home-assistant"
   create_venv "home-assistant"
@@ -171,16 +135,12 @@ mkdir -p "$VENVS_DIR"
 if [[ -n "$1" ]]; then
   # Setup specific venv
   case "$1" in
-    whisper) setup_whisper ;;
-    vision) setup_vision ;;
     home-assistant) setup_home_assistant ;;
     eventkit) setup_eventkit ;;
     *) echo "Unknown venv: $1"; exit 1 ;;
   esac
 else
   # Setup all venvs
-  setup_whisper
-  setup_vision
   setup_home_assistant
   setup_eventkit
 fi

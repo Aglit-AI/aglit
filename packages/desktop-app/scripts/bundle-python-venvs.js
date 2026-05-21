@@ -7,7 +7,7 @@
  * 2. Fixes venv symlinks to use bundled Python instead of system Python
  * 3. Compresses specified venvs into tar.gz archives
  * 4. Places them in resources/python-venvs/<platform>/ for Electron to bundle
- * 5. Skips platform-specific venvs (e.g., kokoro-tts only on Windows)
+ * 5. Skips platform-specific venvs
  * 6. Expects source venvs under python-venvs/<platform>/
  *
  * Usage:
@@ -29,26 +29,15 @@ const VENV_BASE = path.join(ROOT, 'python-venvs');
 const BUNDLE_ROOT = path.join(ROOT, 'resources', 'python-venvs');
 const CACHE_VERSION = '5'; // v5: signed macOS runtime venv archives for notarization
 const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
-const REQUIRED_VENVS = new Set(['whisper']);
+const REQUIRED_VENVS = new Set();
 const ALLOW_STALE_VENV_ARCHIVES = process.env.AGLIT_ALLOW_STALE_VENV_ARCHIVES === '1';
-const SKIP_VENV_IMPORT_CHECK = process.env.AGLIT_SKIP_VENV_IMPORT_CHECK === '1';
-const BUNDLE_VISION_VENV = process.env.AGLIT_BUNDLE_VISION_VENV === '1';
-
-const VENV_ASSET_OVERRIDES = {
-  whisper: 'stt.tar.gz',
-  'kokoro-tts': 'tts.tar.gz',
-};
+const VENV_ASSET_OVERRIDES = {};
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
 const VENV_CONFIGS = {
-  whisper: { platforms: null, description: 'Speech-to-text (STT)' },
-  vision: { platforms: null, description: 'Screen understanding' },
   eventkit: { platforms: ['darwin'], description: 'Apple Calendar/Contacts' },
   'home-assistant': { platforms: null, description: 'Smart home' },
-  'kokoro-tts': { platforms: ['win32'], description: 'Text-to-speech (Windows)' },
-  // Optional venvs - not bundled by default
-  // 'whisper-diarize-local': { platforms: null, description: 'Speaker diarization' },
 };
 
 function log(msg) {
@@ -112,48 +101,6 @@ function validateVenvLayout(venvPath, platform) {
 function recordVenvLayoutError(venvName, reason) {
   venvLayoutErrors.push(`${venvName}: ${reason}`);
   log(`❌ ${venvName}: ${reason}`);
-}
-
-function verifyWhisperImports(venvPath, platform) {
-  if (SKIP_VENV_IMPORT_CHECK) {
-    return { ok: true };
-  }
-
-  const pythonCandidates = getVenvPythonCandidates(venvPath, platform);
-  const pythonBin = pythonCandidates.find(candidate => fs.existsSync(candidate));
-  if (!pythonBin) {
-    return {
-      ok: false,
-      reason: `whisper venv missing python binary (${pythonCandidates.join(', ')})`,
-    };
-  }
-
-  const backendModule = platform === 'darwin' ? 'mlx_whisper' : 'whisper';
-  const importProbeCommand =
-    platform === 'win32'
-      ? [
-          'import importlib.util, sys',
-          'import colorama, tqdm',
-          "spec = importlib.util.find_spec('whisper')",
-          "sys.exit(0 if (spec and hasattr(colorama, 'init')) else 1)",
-        ].join('; ')
-      : `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${backendModule}') else 1)`;
-
-  const result = spawnSync(pythonBin, ['-c', importProbeCommand], {
-    encoding: 'utf8',
-    timeout: 10000,
-    windowsHide: true,
-  });
-
-  if (result.status !== 0) {
-    const stderr = (result.stderr || '').trim();
-    return {
-      ok: false,
-      reason: stderr || `${backendModule} not importable in whisper venv`,
-    };
-  }
-
-  return { ok: true };
 }
 
 function getBundleDest(platform) {
@@ -413,7 +360,7 @@ async function compressArchive(tempDir, venvName, archivePath) {
  *
  * The bundled app structure will be:
  * - Resources/python-standalone/python/bin/python3.11
- * - Resources/python-venvs/<platform>/whisper/bin/python3 -> ../../python-standalone/python/bin/python3.11
+ * - Resources/python-venvs/<platform>/<venv>/bin/python3 -> ../../python-standalone/python/bin/python3.11
  *
  * This function rewrites the symlinks to use relative paths to the bundled Python.
  */
@@ -426,10 +373,10 @@ function fixVenvPythonSymlinks(venvPath, platform) {
   }
 
   // Relative path from venv/bin to python-standalone/python/bin
-  // From: Resources/python-venvs/<platform>/whisper/bin/
+  // From: Resources/python-venvs/<platform>/<venv>/bin/
   // To:   Resources/python-standalone/python/bin/python3.11
   // Need: ../../../python-standalone/python/bin/python3.11
-  // (3 levels up: bin -> whisper -> python-venvs -> Resources)
+  // (3 levels up: bin -> <venv> -> python-venvs -> Resources)
   const relativePythonPath =
     platform === 'win32'
       ? '..\\..\\..\\python-standalone\\python\\python.exe'
@@ -619,9 +566,6 @@ function getPlatform() {
 }
 
 function shouldBundleVenv(venvName, platform) {
-  if (venvName === 'vision' && !BUNDLE_VISION_VENV) {
-    return false;
-  }
   const config = VENV_CONFIGS[venvName];
   if (!config) return false;
   if (config.platforms === null) return true;
@@ -676,20 +620,6 @@ async function compressVenvAsync(venvName, platform) {
     }
     return null;
   }
-  if (venvName === 'whisper') {
-    const whisperCheck = verifyWhisperImports(venvPath, platform);
-    if (!whisperCheck.ok) {
-      const existingArchive = tryUseExistingArchive(`import check failed (${whisperCheck.reason})`);
-      if (existingArchive) {
-        return existingArchive;
-      }
-      throw new Error(
-        `Whisper venv failed dependency check: ${whisperCheck.reason}. ` +
-          'Run scripts/setup-python-venvs.sh whisper to rebuild.'
-      );
-    }
-  }
-
   // On signed macOS builds these archives live inside the notarized app bundle, and Apple scans
   // native binaries even when they are nested inside the tar.gz payload. Sign them before
   // compression so notarization does not fail on extracted runtime artifacts.

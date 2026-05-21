@@ -17,16 +17,8 @@ const filesToCopy = [
   },
   // API scripts
   {
-    source: path.join(packageDir, 'api', 'scripts', 'whisper_server.py'),
-    target: path.join(runtimeScriptsDir, 'whisper_server.py'),
-  },
-  {
     source: path.join(packageDir, 'api', 'scripts', 'audio_preprocessing.py'),
     target: path.join(runtimeScriptsDir, 'audio_preprocessing.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
-    target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
   },
   {
     source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_runner.py'),
@@ -47,10 +39,6 @@ const filesToCopy = [
   {
     source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
     target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'kokoro_server.py'),
-    target: path.join(runtimeScriptsDir, 'kokoro_server.py'),
   },
   {
     source: path.join(packageDir, 'electron', 'splash.html'),
@@ -75,10 +63,6 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'install-playwright-browsers.js'),
   },
   {
-    source: path.join(packageDir, 'scripts', 'setup-vision-assets.js'),
-    target: path.join(runtimeScriptsDir, 'setup-vision-assets.js'),
-  },
-  {
     source: path.join(packageDir, 'scripts', 'ensure-runtime-models.js'),
     target: path.join(runtimeScriptsDir, 'ensure-runtime-models.js'),
   },
@@ -86,10 +70,6 @@ const filesToCopy = [
   //   source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
   //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
   // },
-  {
-    source: path.join(projectRoot, 'scripts', 'install', 'install-whisper.js'),
-    target: path.join(runtimeScriptsDir, 'install-whisper.js'),
-  },
   {
     source: path.join(
       projectRoot,

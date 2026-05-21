@@ -1177,7 +1177,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: t('settings.speechRecognition'),
             description: t('settingsDialog.sttModelWhisper'),
             Icon: Mic,
-            status: 'Whisper',
+            status: 'Cartesia',
           },
         ];
       case 'system':

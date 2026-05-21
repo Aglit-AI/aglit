@@ -10,7 +10,7 @@ import type { MobileToolExecutor } from './useMobileToolExecutors';
 type TaskRecord = {
   id: string;
   name?: string;
-  agentId?: unknown;
+  sequence?: unknown;
 };
 
 type TaskRunPayload = Record<string, unknown>;
@@ -221,6 +221,14 @@ const extractTaskRunAgentId = (payload: TaskRunPayload): string | null => {
   );
 };
 
+const extractTaskConfiguredAgentId = (task: TaskRecord): string | null => {
+  const taskRecord = toObjectRecord(task);
+  const sequence = toObjectRecord(taskRecord?.sequence);
+  const tool = toObjectRecord(sequence?.tool);
+  const config = toObjectRecord(tool?.config);
+  return toTrimmedString(config?.agentId);
+};
+
 export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
   const {
     runningTaskId,
@@ -308,12 +316,9 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
         });
         let launchedSessionId = extractTaskRunSessionId(runResult);
         let launchedAgentId =
-          extractTaskRunAgentId(runResult) ??
-          toTrimmedString(task.agentId) ??
-          selectedChatLandingAgentIdRef.current ??
-          null;
+          extractTaskRunAgentId(runResult) ?? extractTaskConfiguredAgentId(task) ?? null;
         const runId = extractTaskRunId(runResult);
-        if (!launchedSessionId && runId) {
+        if ((!launchedSessionId || !launchedAgentId) && runId) {
           const runDetailResult = await executeTaskTool(
             {
               action: 'get_run',
@@ -323,10 +328,10 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             },
             `UI: Resolve session for task run ${task.id}/${runId}`
           );
-          launchedSessionId = extractTaskRunSessionId(runDetailResult);
+          launchedSessionId = extractTaskRunSessionId(runDetailResult) ?? launchedSessionId;
           launchedAgentId = extractTaskRunAgentId(runDetailResult) ?? launchedAgentId;
         }
-        if (!launchedSessionId) {
+        if (!launchedSessionId || !launchedAgentId) {
           const listRunsResult = await executeTaskTool(
             {
               action: 'list_runs',
@@ -335,7 +340,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             },
             `UI: Resolve latest run session for task ${task.id}`
           );
-          launchedSessionId = extractTaskRunSessionId(listRunsResult);
+          launchedSessionId = extractTaskRunSessionId(listRunsResult) ?? launchedSessionId;
           launchedAgentId = extractTaskRunAgentId(listRunsResult) ?? launchedAgentId;
         }
         if (launchedSessionId) {
@@ -350,7 +355,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             selectedChatLandingAgentId: selectedChatLandingAgentIdRef.current,
             selectedWorkspaceId: selectedWorkspaceIdRef.current,
           });
-          const taskChatAgentId = rootAgentId;
+          const taskChatAgentId = launchedAgentId ?? rootAgentId;
           const resolvedAgent = resolveAgentTarget(
             taskChatAgentId,
             activeRemoteDeviceIdRef.current

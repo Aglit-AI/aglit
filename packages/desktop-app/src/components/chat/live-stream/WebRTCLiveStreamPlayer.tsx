@@ -6,8 +6,8 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type TouchEvent,
   type WheelEvent,
@@ -22,12 +22,12 @@ import {
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Loader2, MousePointer2 } from 'lucide-react';
 
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
-import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 
 type WebRTCLiveStreamPlayerProps = {
   title: string;
@@ -190,9 +190,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     height: number;
   } | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
-    typeof window === 'undefined'
-      ? null
-      : { width: window.innerWidth, height: window.innerHeight }
+    typeof window === 'undefined' ? null : { width: window.innerWidth, height: window.innerHeight }
   );
   const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
@@ -626,7 +624,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         <div
           data-dock-action="true"
-          className={`pointer-events-auto absolute z-[70] max-h-[calc(100%-4.5rem)] touch-none ${dockPositionClassName}`}
+          data-testid="webrtc-live-stream-action-rail"
+          className={`pointer-events-auto absolute z-[70] touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}
           onPointerDownCapture={stopControlEvent}
         >
           <div
@@ -639,7 +638,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               color: '#ffffff',
             }}
           >
-            <div className="flex min-h-0 flex-col items-stretch overflow-visible">
+            <div
+              className="flex min-h-0 flex-col items-stretch overflow-visible"
+            >
               {controlsContent ? (
                 <div
                   data-dock-action="true"
@@ -867,7 +868,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {webRtcConnected && webRtcRemoteStream ? (
           <div
             className={`relative flex h-full w-full items-center justify-center ${
-              hideWindowChrome && !mobileClient ? 'px-0 py-2 sm:py-3' : hideWindowChrome ? '' : 'p-2'
+              hideWindowChrome && !mobileClient
+                ? 'px-0 py-2 sm:py-3'
+                : hideWindowChrome
+                  ? ''
+                  : 'p-2'
             }`}
           >
             {hideWindowChrome && !mobileClient ? (
@@ -894,10 +899,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     ? {
                         aspectRatio: renderSurfaceAspectRatio,
                         width: '100%',
-                      maxWidth: '100%',
-                      maxHeight: '100%',
-                    }
-                  : { height: '100%', width: '100%' }),
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                      }
+                    : { height: '100%', width: '100%' }),
               }}
             >
               <video
@@ -907,10 +912,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   shouldUseTinyLandscapeStreamLayout
                     ? 'h-full w-full object-cover'
                     : mobileClient
-                    ? 'h-auto w-auto max-h-full max-w-full object-contain'
-                    : shouldRenderInMetadataAspect
-                      ? 'h-full max-w-none object-fill'
-                      : 'h-auto w-auto max-h-full max-w-full object-contain'
+                      ? 'h-auto w-auto max-h-full max-w-full object-contain'
+                      : shouldRenderInMetadataAspect
+                        ? 'h-full max-w-none object-fill'
+                        : 'h-auto w-auto max-h-full max-w-full object-contain'
                 }`}
                 style={{
                   ...(encodedFrameCropStyle ?? {}),

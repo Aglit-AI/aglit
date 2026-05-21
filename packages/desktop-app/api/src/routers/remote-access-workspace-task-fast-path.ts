@@ -5,7 +5,10 @@ import { container } from 'tsyringe';
 import type { Task } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { TaskService } from '../services/task/task-service';
-import { TaskSchedulerService } from '../services/task/task-scheduler-service';
+import {
+  getConfiguredTaskAgentId,
+  TaskSchedulerService,
+} from '../services/task/task-scheduler-service';
 import { isTaskAccessibleForWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -338,7 +341,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
       }
 
       const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
-      const topLevelAgentId = parseOptionalNonEmptyString(args.agentId);
       const topLevelSessionId = parseOptionalNonEmptyString(args.sessionId);
       const topLevelProvider = parseOptionalNonEmptyString(args.provider);
       const requestedAutoApproveTools =
@@ -374,9 +376,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
           autoApproveTools: requestedAutoApproveTools,
         },
         toolExecutionContext: {
-          ...(typeof executionContext?.agentId === 'string'
-            ? { agentId: executionContext.agentId }
-            : {}),
           ...(typeof executionContext?.sessionId === 'string'
             ? { sessionId: executionContext.sessionId }
             : {}),
@@ -392,7 +391,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
           ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
             ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
             : {}),
-          ...(topLevelAgentId ? { agentId: topLevelAgentId } : {}),
           ...(topLevelSessionId ? { sessionId: topLevelSessionId } : {}),
         },
       };
@@ -409,6 +407,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
           : {}),
         runtime,
       });
+      const taskAgentId = runResult.agentId ?? getConfiguredTaskAgentId(task);
 
       res.status(200).json(
         buildDirectJsonRpcResponse(
@@ -420,6 +419,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
               taskId: task.id,
               runId: runResult.runId,
               ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
+              ...(taskAgentId ? { agentId: taskAgentId } : {}),
             },
             'Started task'
           )
@@ -441,6 +441,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         return true;
       }
       const runs = await taskService.getTaskRunList(task.id);
+      const taskAgentId = getConfiguredTaskAgentId(task);
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,
@@ -449,6 +450,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
               success: true,
               action: 'list_runs',
               taskId: task.id,
+              ...(taskAgentId ? { agentId: taskAgentId } : {}),
               runs: runs.runs ?? [],
             },
             'Listed task runs'
@@ -494,6 +496,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
           );
         return true;
       }
+      const taskAgentId = getConfiguredTaskAgentId(task);
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,
@@ -502,6 +505,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
               success: true,
               action: 'get_run',
               taskId: task.id,
+              ...(taskAgentId ? { agentId: taskAgentId } : {}),
               run,
             },
             'Loaded task run'

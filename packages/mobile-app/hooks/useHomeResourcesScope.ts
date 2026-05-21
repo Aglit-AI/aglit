@@ -44,6 +44,14 @@ const matchesAgentId = (agentId: string, candidateId: string): boolean => {
   return parseCompositeAgentId(normalizedCandidateId).agentId === normalizedAgentId;
 };
 
+const getTaskConfigAgentId = (task: TaskSummary): string | null => {
+  const record = task as unknown as Record<string, unknown>;
+  const sequence = record.sequence as Record<string, unknown> | undefined;
+  const tool = sequence?.tool as Record<string, unknown> | undefined;
+  const config = tool?.config as Record<string, unknown> | undefined;
+  return toTrimmedString(config?.agentId) ?? null;
+};
+
 export function useHomeResourcesScope({
   availableHomeReferences,
   selectedHomeScopeValue,
@@ -243,7 +251,7 @@ export function useHomeResourcesScope({
         return false;
       }
 
-      const taskAgentId = toTrimmedString(record.agentId);
+      const taskAgentId = getTaskConfigAgentId(task);
       return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });
   }, [
@@ -272,7 +280,7 @@ export function useHomeResourcesScope({
     return tasks.filter(task => {
       const record = task as unknown as Record<string, unknown>;
       const managedSource = toManagedScopeSource(record.managedSource);
-      const taskAgentId = toTrimmedString(record.agentId);
+      const taskAgentId = getTaskConfigAgentId(task);
 
       if (normalizedSelectedChatLandingAglit.kind === 'default') {
         if (hasManagedScopeIdentity(managedSource)) {

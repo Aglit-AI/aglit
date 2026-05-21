@@ -55,17 +55,48 @@ const resolveSystemAction = (
   return hasFinalMessage ? 'respond_to_user' : '';
 };
 
+const resolveSystemToolAction = (
+  toolId: string,
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): string => {
+  const action = resolveSystemAction(args, metadata);
+  if (action) {
+    return action;
+  }
+  const normalized = normalizeToolIdentifier(toolId);
+  return normalized.startsWith('p1_system_') ? normalized.slice('p1_system_'.length) : '';
+};
+
 const isFinalizationSystemTool = (
   toolId: string,
   args?: Record<string, unknown> | null,
   metadata?: Record<string, unknown> | null
 ): boolean => {
   const normalized = normalizeToolIdentifier(toolId);
-  if (normalized !== 'p1_system') {
+  if (normalized !== 'p1_system' && !normalized.startsWith('p1_system_')) {
     return false;
   }
-  const action = resolveSystemAction(args, metadata);
+  const action = resolveSystemToolAction(toolId, args, metadata);
   return action === 'respond_to_user' || action === 'request_clarification';
+};
+
+const isSystemMetadataUpdateTool = (
+  toolId: string,
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): boolean => {
+  const normalized = normalizeToolIdentifier(toolId);
+  const isSystemTool = normalized === 'p1_system' || normalized.startsWith('p1_system_');
+  if (!isSystemTool) {
+    return false;
+  }
+  const action = resolveSystemToolAction(toolId, args, metadata);
+  return (
+    action === 'set_chat_title' ||
+    action === 'view_action_input_schema' ||
+    action === 'view_tool_result'
+  );
 };
 
 const isToolHiddenFromConversation = (tool: ToolExecutionRecord | null | undefined): boolean => {
@@ -523,9 +554,24 @@ export function buildTimelineItems(
     return fromResult || null;
   };
   const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
-    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const rawToolId =
+      typeof tool.toolId === 'string'
+        ? tool.toolId
+        : typeof tool.toolName === 'string'
+          ? tool.toolName
+          : '';
+    const normalizedToolId = normalizeToolIdentifier(rawToolId);
     const action = resolveToolAction(tool).toLowerCase();
     if (normalizedToolId === 'p1_system' && action === 'respond_to_user') {
+      return true;
+    }
+    if (
+      isSystemMetadataUpdateTool(
+        rawToolId,
+        (tool.arguments as Record<string, unknown> | undefined) ?? null,
+        (tool.metadata as Record<string, unknown> | undefined) ?? null
+      )
+    ) {
       return true;
     }
     return reason.trim().toLowerCase() === 'wrapping up';
@@ -535,20 +581,33 @@ export function buildTimelineItems(
   ): { text: string; isReasoning: boolean } | null => {
     if (!tools.length) return null;
     const sortedTools = prioritizeFallbackTools([...tools].sort(compareToolsByTimelineDesc));
-    const latestTool = sortedTools[0];
-    if (latestTool) {
-      const speakText = resolveSpeakText(latestTool);
+    for (const tool of sortedTools) {
+      const speakText = resolveSpeakText(tool);
       if (speakText) {
         return { text: speakText, isReasoning: false };
       }
     }
-    for (const tool of sortedTools) {
+    const reasonTools = sortedTools.filter(tool => {
+      const rawToolId =
+        typeof tool.toolId === 'string'
+          ? tool.toolId
+          : typeof tool.toolName === 'string'
+            ? tool.toolName
+            : '';
+      return !isSystemMetadataUpdateTool(
+        rawToolId,
+        (tool.arguments as Record<string, unknown> | undefined) ?? null,
+        (tool.metadata as Record<string, unknown> | undefined) ?? null
+      );
+    });
+    for (const tool of reasonTools) {
       const reason = resolveToolReason(tool);
       if (reason && !shouldSkipReason(tool, reason)) {
         return { text: formatToolReasonText(reason) ?? reason, isReasoning: true };
       }
     }
     // Last resort: use tool display name as fallback
+    const latestTool = reasonTools[0];
     if (latestTool) {
       const presentation = resolveToolPresentationModel({ execution: latestTool });
       if (presentation.label) {
@@ -897,10 +956,17 @@ export function buildTimelineItems(
           : typeof metadata?.resolvedToolId === 'string'
             ? (metadata.resolvedToolId as string)
             : '') ?? '';
-    return !isFinalizationSystemTool(
-      toolId,
-      (tool.arguments as Record<string, unknown> | undefined) ?? null,
-      metadata
+    return (
+      !isFinalizationSystemTool(
+        toolId,
+        (tool.arguments as Record<string, unknown> | undefined) ?? null,
+        metadata
+      ) &&
+      !isSystemMetadataUpdateTool(
+        toolId,
+        (tool.arguments as Record<string, unknown> | undefined) ?? null,
+        metadata
+      )
     );
   });
   const pendingTools = actionableTools.filter(tool => {
@@ -1537,8 +1603,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isAwaitingUserMessage =
     session.sessionContext?.awaitingUserMessage === true ||
     session.sessionContext?.hiddenUntilUserMessage === true;
-  const effectiveIsAwaitingUserMessage =
-    isAwaitingUserMessage && localUserMessagePending !== true;
+  const effectiveIsAwaitingUserMessage = isAwaitingUserMessage && localUserMessagePending !== true;
   const prewarmExamplePhrases = useMemo(() => {
     const raw = session.sessionContext?.prewarmExamplePhrases;
     if (!Array.isArray(raw)) return [];

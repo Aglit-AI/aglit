@@ -5,6 +5,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { useApprovalsDialogStateStore } from '../stores/approvals-dialog-state-store';
 import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-state-store';
 import { resolveConversationPreviewParts } from '../lib/mobilePreviewHelpers';
+import { isMobileVoiceMode } from './useMobileNativeVoiceSession';
 
 type ChatProviderOverride = 'codex' | 'claude' | 'gemini';
 
@@ -185,6 +186,7 @@ export function useMobileChatOpeners(props: any) {
     setChatLandingSubmitting,
     setChatLandingDraft,
     initializeChatSession,
+    startNativeVoiceSession,
     resolveSelectedWorkspaceId,
     t,
     chats,
@@ -221,7 +223,25 @@ export function useMobileChatOpeners(props: any) {
       }
 
       const existing = remoteSessionByDeviceRef.current[deviceId];
-      if (existing?.sessionId && existing?.sessionToken) {
+      const existingServerPublicKey =
+        typeof existing?.serverPublicKey === 'string' && existing.serverPublicKey.trim().length > 0
+          ? existing.serverPublicKey.trim()
+          : null;
+      const currentServerPublicKey =
+        typeof encryptionKeysRef.current?.serverPublicKeyBase64 === 'string' &&
+        encryptionKeysRef.current.serverPublicKeyBase64.trim().length > 0
+          ? encryptionKeysRef.current.serverPublicKeyBase64.trim()
+          : null;
+      const canUseCurrentActiveSessionKey =
+        activeRemoteDeviceIdRef.current === deviceId &&
+        remoteSessionIdRef.current === existing?.sessionId &&
+        remoteSessionTokenRef.current === existing?.sessionToken &&
+        Boolean(currentServerPublicKey);
+      if (
+        existing?.sessionId &&
+        existing?.sessionToken &&
+        (existingServerPublicKey || canUseCurrentActiveSessionKey)
+      ) {
         if (deviceId !== activeRemoteDeviceIdRef.current) {
           applyRemoteSessionForDevice(deviceId);
         }
@@ -354,6 +374,16 @@ export function useMobileChatOpeners(props: any) {
         });
         const examplePhraseFilter =
           resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined;
+        if (isMobileVoiceMode(mode) && typeof startNativeVoiceSession === 'function') {
+          await startNativeVoiceSession({
+            agentId: resolvedAgent.agentId,
+            sessionId: initialized.sessionId,
+            title: agent.name,
+            workspaceId: initialized.workspaceId ?? workspaceId ?? null,
+            deviceId: resolvedAgent.deviceId ?? null,
+            source: 'agent_card',
+          });
+        }
         queueActiveChat({
           agentId: resolvedAgent.agentId,
           sessionId: initialized.sessionId,
@@ -383,6 +413,7 @@ export function useMobileChatOpeners(props: any) {
       resolveSelectedWorkspaceId,
       rootAgentId,
       shouldOpenTwoFactorForMissingSession,
+      startNativeVoiceSession,
       showRemoteSessionRecoveryError,
       t,
     ]
@@ -400,34 +431,35 @@ export function useMobileChatOpeners(props: any) {
       );
       const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
       const analyticsMode = mode === 'voice' ? 'voice' : 'text';
-      const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
-      if (!sessionReady.ok) {
-        console.log(
-          '[openChatLandingAgent] Missing session for device after reuse probe:',
-          resolvedAgent.deviceId,
-          sessionReady.reason
-        );
-        if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
-          showRemoteSessionRecoveryError('openChatLandingAgent', sessionReady);
-          return;
-        }
-        queuePendingChatTargetAfterAuth?.({
-          agentId: resolvedAgent.agentId,
-          title: selectedChatLandingAgentName,
-          workspaceId: workspaceId ?? undefined,
-          examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
-          mode,
-        });
-        logAppEvent('chat_create_blocked', {
-          source: 'chat_home',
-          chat_mode: analyticsMode,
-          reason: sessionReady.reason ?? 'missing_remote_session',
-        });
-        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
-        return;
-      }
       setChatLandingSubmitting(true);
       try {
+        const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
+        if (!sessionReady.ok) {
+          console.log(
+            '[openChatLandingAgent] Missing session for device after reuse probe:',
+            resolvedAgent.deviceId,
+            sessionReady.reason
+          );
+          if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
+            showRemoteSessionRecoveryError('openChatLandingAgent', sessionReady);
+            return;
+          }
+          queuePendingChatTargetAfterAuth?.({
+            agentId: resolvedAgent.agentId,
+            title: selectedChatLandingAgentName,
+            workspaceId: workspaceId ?? undefined,
+            examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
+            mode,
+          });
+          logAppEvent('chat_create_blocked', {
+            source: 'chat_home',
+            chat_mode: analyticsMode,
+            reason: sessionReady.reason ?? 'missing_remote_session',
+          });
+          openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+          return;
+        }
+
         const initialized = await initializeChatSession({
           agentId: selectedChatLandingAgentId,
           deviceId: resolvedAgent.deviceId,
@@ -443,6 +475,16 @@ export function useMobileChatOpeners(props: any) {
           source: 'chat_home',
           agent_id: selectedChatLandingAgentId,
         });
+        if (isMobileVoiceMode(mode) && typeof startNativeVoiceSession === 'function') {
+          await startNativeVoiceSession({
+            agentId: resolvedAgent.agentId,
+            sessionId: initialized.sessionId,
+            title: selectedChatLandingAgentName,
+            workspaceId: initialized.workspaceId ?? workspaceId ?? null,
+            deviceId: resolvedAgent.deviceId ?? null,
+            source: 'chat_home',
+          });
+        }
         queueActiveChat({
           agentId: resolvedAgent.agentId,
           sessionId: initialized.sessionId,
@@ -478,6 +520,7 @@ export function useMobileChatOpeners(props: any) {
       selectedChatLandingAgentName,
       setChatLandingSubmitting,
       shouldOpenTwoFactorForMissingSession,
+      startNativeVoiceSession,
       showRemoteSessionRecoveryError,
       t,
     ]
@@ -501,28 +544,29 @@ export function useMobileChatOpeners(props: any) {
         return;
       }
 
+      setChatLandingSubmitting(true);
       const resolvedAgent = resolveAgentTarget(
         selectedChatLandingAgentId,
         activeRemoteDeviceIdRef.current
       );
       const workspaceId = firstLocalNonEmptyString(resolveSelectedWorkspaceId?.());
-      const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
-      if (!sessionReady.ok) {
-        if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
-          showRemoteSessionRecoveryError('handleSubmitChatLanding', sessionReady);
+
+      try {
+        const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
+        if (!sessionReady.ok) {
+          if (!shouldOpenTwoFactorForMissingSession(sessionReady)) {
+            showRemoteSessionRecoveryError('handleSubmitChatLanding', sessionReady);
+            return;
+          }
+          logAppEvent('chat_create_blocked', {
+            source: 'chat_home',
+            chat_mode: 'text',
+            reason: sessionReady.reason ?? 'missing_remote_session',
+          });
+          openTwoFactorDialogForDevice(resolvedAgent.deviceId);
           return;
         }
-        logAppEvent('chat_create_blocked', {
-          source: 'chat_home',
-          chat_mode: 'text',
-          reason: sessionReady.reason ?? 'missing_remote_session',
-        });
-        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
-        return;
-      }
 
-      setChatLandingSubmitting(true);
-      try {
         logAppEvent('chat_created', {
           source: 'chat_home',
           chat_mode: 'text',

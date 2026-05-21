@@ -313,7 +313,6 @@ function preparePackagedLikeResources(runtimeContainerDir) {
   const linkedDirs = [
     ['python-standalone', path.join(PACKAGE_DIR, 'resources', 'python-standalone')],
     ['assets', path.join(PACKAGE_DIR, 'resources', 'assets')],
-    ['vision', path.join(PACKAGE_DIR, 'resources', 'vision')],
     ['audio-runtime', path.join(PACKAGE_DIR, 'resources', 'audio-runtime')],
   ];
 
@@ -323,7 +322,7 @@ function preparePackagedLikeResources(runtimeContainerDir) {
   }
 
   // Local dev should work even when the current version isn't published to GitHub Releases yet.
-  // Prefer linking local venv archives (whisper.tar.gz / vision.tar.gz) into the emulated resources
+  // Prefer linking local venv archives into the emulated resources
   // root, and fall back to manifest-only when symlinks aren't available (common on Windows).
   const includeArchives = process.env.AGLIT_DEV_RUNTIME_INCLUDE_VENV_ARCHIVES !== '0';
   const venvSourceRoot = path.join(PACKAGE_DIR, 'resources', 'python-venvs');

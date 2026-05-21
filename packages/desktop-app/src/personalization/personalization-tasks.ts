@@ -176,9 +176,9 @@ const buildRefreshTaskSequence = (
     description: options.description,
     config: {
       toolId: 'p1_chat',
+      agentId: executionAgentId,
       arguments: {
         action: 'send_message',
-        agent_id: executionAgentId,
         message: buildPersonalizationRefreshPrompt(),
         create_session_id: '{{workflow.runId}}',
         await_response: false,

@@ -1612,7 +1612,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionAgentFromStore,
   ]);
   const workspaceThemeStyle = useWorkspaceThemeStyle(workspaceBrandingScope);
-  const workspaceThemeActive = workspaceBrandingScope.kind === 'reference';
+  const workspaceThemeActive = Boolean(workspaceThemeStyle);
 
   const resolvedAgent = useMemo<ChatAgentSummary | null>(
     () => toAgentSummary(resolvedApiAgent),

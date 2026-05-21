@@ -43,6 +43,27 @@ interface OrientationLockModuleInterface {
   unlockAll(): Promise<boolean>;
 }
 
+interface MobileVoiceSessionModuleInterface {
+  startVoiceSession(options: {
+    agentId: string;
+    sessionId: string;
+    title?: string | null;
+    workspaceId?: string | null;
+    deviceId?: string | null;
+  }): Promise<{
+    active: boolean;
+    platform: string;
+    sessionId?: string;
+  }>;
+  stopVoiceSession(): Promise<boolean>;
+  getCurrentVoiceSession(): Promise<{
+    active: boolean;
+    agentId?: string | null;
+    sessionId?: string | null;
+    title?: string | null;
+  }>;
+}
+
 export const SharedKeychainModule: SharedKeychainModuleInterface | undefined =
   Platform.OS === 'ios' || Platform.OS === 'android'
     ? NativeModules.SharedKeychainModule
@@ -50,6 +71,11 @@ export const SharedKeychainModule: SharedKeychainModuleInterface | undefined =
 
 export const OrientationLockModule: OrientationLockModuleInterface | undefined =
   Platform.OS === 'ios' ? NativeModules.OrientationLockModule : undefined;
+
+export const MobileVoiceSessionModule: MobileVoiceSessionModuleInterface | undefined =
+  Platform.OS === 'ios' || Platform.OS === 'android'
+    ? NativeModules.MobileVoiceSessionModule
+    : undefined;
 
 export const AGENTS_PER_ROW = 2;
 export const DEVICE_SWIPE_ACTION_WIDTH = 86;
