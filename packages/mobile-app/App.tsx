@@ -2031,6 +2031,7 @@ function AppContent(): React.JSX.Element {
     twoFactorTargetDeviceIdRef,
     pinnedRemoteDeviceIdRef,
     activeRemoteDeviceIdRef,
+    remoteDevicesRef,
     remoteSessionByDeviceRef,
     userEmail,
     registerDeviceWithBackend,

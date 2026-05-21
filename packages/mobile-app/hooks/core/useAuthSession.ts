@@ -231,17 +231,10 @@ export function useAuthSession(props: any) {
       await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
       await SecureStore.deleteItemAsync(X_OAUTH_REQUEST_STORAGE_KEY);
-      if (sharedKeychainModule) {
-        void sharedKeychainModule.deleteEncryptionKey().catch(() => {});
-      }
       oauthProviderRef.current = 'google';
       remoteSessionTokenRef.current = null;
       remoteSessionIdRef.current = null;
-      signingKeysRef.current = null;
-      encryptionKeysRef.current = null;
       derivedAesKeyRef.current = null;
       updateAccessToken(null);
     },
@@ -252,8 +245,6 @@ export function useAuthSession(props: any) {
       closeChatModal,
       csrfTokenRef,
       derivedAesKeyRef,
-      encryptionKeysRef,
-      ENCRYPTION_KEYS_STORAGE_KEY,
       hasUserSelectedWorkspaceRef,
       oauthProviderRef,
       OAUTH_PROVIDER_STORAGE_KEY,
@@ -281,9 +272,6 @@ export function useAuthSession(props: any) {
       setTasks,
       setUserEmail,
       resetSelectedMainSection,
-      sharedKeychainModule,
-      signingKeysRef,
-      SIGNING_KEYS_STORAGE_KEY,
       updateAccessToken,
       USER_EMAIL_STORAGE_KEY,
       X_OAUTH_REQUEST_STORAGE_KEY,

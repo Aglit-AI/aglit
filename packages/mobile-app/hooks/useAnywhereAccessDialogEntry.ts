@@ -65,16 +65,34 @@ export function useAnywhereAccessDialogEntry(props: any) {
   );
 
   const selectFallbackRemoteDeviceId = useCallback(
-    (excludeId?: string | null, availableDevices?: Array<{ deviceId: string }>): string | null => {
+    (
+      excludeId?: string | null,
+      availableDevices?: Array<{ deviceId: string; enabled?: boolean; isHealthy?: boolean }>
+    ): string | null => {
       const preferred = pickPreferredRemoteDeviceId(excludeId ?? null);
       if (preferred) {
         return preferred;
       }
       if (Array.isArray(availableDevices) && availableDevices.length > 0) {
+        const normalizedExcludeId = typeof excludeId === 'string' ? excludeId.trim() : '';
+        const available = availableDevices
+          .map(device => ({
+            deviceId: typeof device?.deviceId === 'string' ? device.deviceId.trim() : '',
+            enabled: device?.enabled,
+            isHealthy: device?.isHealthy,
+          }))
+          .filter(device => {
+            return (
+              device.deviceId.length > 0 &&
+              device.deviceId !== 'legacy' &&
+              device.deviceId !== normalizedExcludeId &&
+              device.enabled !== false
+            );
+          });
         const fallbackDeviceId =
-          availableDevices
-            .map(device => (typeof device?.deviceId === 'string' ? device.deviceId.trim() : ''))
-            .find(deviceId => deviceId.length > 0 && deviceId !== 'legacy') ?? '';
+          available.find(device => device.isHealthy !== false)?.deviceId ??
+          available[0]?.deviceId ??
+          '';
         return fallbackDeviceId || null;
       }
       return null;
@@ -95,10 +113,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
       } else {
         twoFactorTargetDeviceIdRef.current = null;
         if (allowAnyDeviceForTwoFactorRef.current) {
-          const fallbackDeviceId =
-            activeRemoteDeviceIdRef.current ||
-            pickPreferredRemoteDeviceId(null) ||
-            pinnedRemoteDeviceIdRef.current;
+          const fallbackDeviceId = selectFallbackRemoteDeviceId(null, remoteDevicesRef.current);
           if (fallbackDeviceId) {
             twoFactorTargetDeviceIdRef.current = fallbackDeviceId;
           }
@@ -110,12 +125,11 @@ export function useAnywhereAccessDialogEntry(props: any) {
       autoTwoFactorRequestedRef.current = false;
     },
     [
-      activeRemoteDeviceIdRef,
       allowAnyDeviceForTwoFactorRef,
       applyRemoteSessionForDevice,
       autoTwoFactorRequestedRef,
-      pickPreferredRemoteDeviceId,
-      pinnedRemoteDeviceIdRef,
+      remoteDevicesRef,
+      selectFallbackRemoteDeviceId,
       setTwoFactorChallenge,
       setTwoFactorCode,
       setTwoFactorError,

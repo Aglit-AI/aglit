@@ -8,7 +8,7 @@ import {
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
   TWO_FACTOR_REQUEST_TIMEOUT_MS,
-  REMOTE_ACCESS_API_URL,
+  REMOTE_SURFACE_HOST_URL,
 } from '../config/mobileRuntimeConfig';
 import { deriveECDHPublicKeyBase64 } from '../crypto';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
@@ -58,13 +58,32 @@ const isDesktopUnavailableResponse = (payload: any, status?: number): boolean =>
 };
 
 const remoteRuntimeClient = createRuntimeApiClient({
-  baseUrl: REMOTE_ACCESS_API_URL,
+  baseUrl: REMOTE_SURFACE_HOST_URL,
   context: 'remote',
 });
 
 const deleteRemoteSessionTokenHeaders = (headers: Record<string, string>): void => {
   delete headers['X-Aglit-Remote-Session'];
   delete headers['x-aglit-remote-session'];
+};
+
+const hasRemoteSessionTokenHeader = (headers: Record<string, string>): boolean =>
+  typeof headers['X-Aglit-Remote-Session'] === 'string' ||
+  typeof headers['x-aglit-remote-session'] === 'string';
+
+const isPublicAuthRequiredPayload = (payload: any): boolean => {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  const authModeHint = typeof payload.authModeHint === 'string' ? payload.authModeHint.trim() : '';
+  const authMode = typeof payload.authMode === 'string' ? payload.authMode.trim() : '';
+  return (
+    payload.authenticated === false &&
+    (payload.requiresEmail === true ||
+      payload.requiresApiKey === true ||
+      authModeHint.length > 0 ||
+      authMode.length > 0)
+  );
 };
 
 const requestRemoteAuthStatus = async (
@@ -154,6 +173,7 @@ export function useAnywhereAccessVerification(props: any) {
     twoFactorTargetDeviceIdRef,
     pinnedRemoteDeviceIdRef,
     activeRemoteDeviceIdRef,
+    remoteDevicesRef,
     remoteSessionByDeviceRef,
     sharedKeychainModule,
     userEmail,
@@ -236,6 +256,35 @@ export function useAnywhereAccessVerification(props: any) {
     void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, newId).catch(() => {});
     return newId;
   }, [clientInstanceIdRef, CLIENT_INSTANCE_STORAGE_KEY, generateNonce]);
+
+  const resolveActiveDeviceFallback = useCallback((): string | null => {
+    const activeDeviceId =
+      typeof activeRemoteDeviceIdRef.current === 'string'
+        ? activeRemoteDeviceIdRef.current.trim()
+        : '';
+    if (!activeDeviceId) {
+      return null;
+    }
+    const devices = Array.isArray(remoteDevicesRef?.current) ? remoteDevicesRef.current : [];
+    if (devices.length === 0) {
+      return activeDeviceId;
+    }
+    const activeDevice = devices.find(
+      (device: { deviceId?: string }) => device.deviceId?.trim() === activeDeviceId
+    );
+    return activeDevice && activeDevice.enabled !== false && activeDevice.isHealthy !== false
+      ? activeDeviceId
+      : null;
+  }, [activeRemoteDeviceIdRef, remoteDevicesRef]);
+
+  const resolveRemoteAuthWorkspaceId = useCallback((): string | null => {
+    const workspaceId = resolveRemoteOverlayWorkspaceId?.();
+    const normalized = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    if (!normalized || normalized === '__default__' || normalized === 'default') {
+      return null;
+    }
+    return normalized;
+  }, [resolveRemoteOverlayWorkspaceId]);
 
   const handleAnywhereAccessComplete = useCallback(
     (source: string) => {
@@ -396,8 +445,16 @@ export function useAnywhereAccessVerification(props: any) {
       headers: Record<string, string>,
       targetDeviceId: string | null,
       source: string,
-      query?: Record<string, string | number | boolean | null | undefined>
+      query?: Record<string, string | number | boolean | null | undefined>,
+      responsePayload?: any
     ): Promise<{ ok: true; payload: any } | { ok: false; handled: boolean }> => {
+      if (isPublicAuthRequiredPayload(responsePayload)) {
+        await handleExpiredSession();
+        return { ok: false, handled: true };
+      }
+      if (!hasRemoteSessionTokenHeader(headers)) {
+        return { ok: false, handled: false };
+      }
       const didReset = resetRemoteAccessCredentials?.(source) === true;
       if (!didReset) {
         return { ok: false, handled: false };
@@ -411,7 +468,7 @@ export function useAnywhereAccessVerification(props: any) {
       const retryHeaders = { ...headers };
       delete retryHeaders['X-Aglit-Remote-Session'];
 
-      const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
+      const workspaceId = resolveRemoteAuthWorkspaceId();
       const retryResponse = await requestRemoteAuthStatus(targetDeviceId, workspaceId, {
         headers: retryHeaders,
         credentials: 'include',
@@ -420,7 +477,12 @@ export function useAnywhereAccessVerification(props: any) {
 
       if (!retryResponse.ok) {
         if (retryResponse.status === 401) {
-          await handleExpiredSession();
+          const retryPayload = await retryResponse.json().catch(() => null);
+          if (isPublicAuthRequiredPayload(retryPayload)) {
+            await handleExpiredSession();
+          } else {
+            await handleExpiredSession();
+          }
           return { ok: false, handled: true };
         }
         const retryErrorPayload = await retryResponse.json().catch(() => null);
@@ -440,7 +502,7 @@ export function useAnywhereAccessVerification(props: any) {
       handleExpiredSession,
       requestRemoteAuthStatus,
       resetRemoteAccessCredentials,
-      resolveRemoteOverlayWorkspaceId,
+      resolveRemoteAuthWorkspaceId,
       setVisibleTwoFactorError,
     ]
   );
@@ -465,7 +527,7 @@ export function useAnywhereAccessVerification(props: any) {
       }
 
       const clientInstanceId = await getClientInstanceId();
-      const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
+      const workspaceId = resolveRemoteAuthWorkspaceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
       const existingSigningKeys = signingKeysRef.current;
       let existingEncryptionKeys = encryptionKeysRef.current;
@@ -590,6 +652,8 @@ export function useAnywhereAccessVerification(props: any) {
           console.warn('[2FA] Silent key bootstrap failed after auth refresh', {
             source,
             status: retryResponse.status,
+            payloadError: retryPayload?.error,
+            payloadCode: retryPayload?.code,
             payloadReason: retryPayload?.reason,
             payloadMessage: retryPayload?.message,
             targetDeviceId,
@@ -625,6 +689,8 @@ export function useAnywhereAccessVerification(props: any) {
         console.warn('[2FA] Silent key bootstrap failed', {
           source,
           status: response.status,
+          payloadError: payload?.error,
+          payloadCode: payload?.code,
           payloadReason: payload?.reason,
           payloadMessage: payload?.message,
           targetDeviceId,
@@ -722,7 +788,7 @@ export function useAnywhereAccessVerification(props: any) {
       REMOTE_SESSION_ID_STORAGE_KEY,
       remoteSessionTokenRef,
       REMOTE_SESSION_TOKEN_STORAGE_KEY,
-      resolveRemoteOverlayWorkspaceId,
+      resolveRemoteAuthWorkspaceId,
       sharedKeychainModule,
       signingKeysRef,
       SIGNING_KEYS_STORAGE_KEY,
@@ -769,7 +835,7 @@ export function useAnywhereAccessVerification(props: any) {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
         try {
-          const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
+          const workspaceId = resolveRemoteAuthWorkspaceId();
           return await requestRemoteAuthStatus(requestTargetDeviceId, workspaceId, {
             ...init,
             signal: controller.signal,
@@ -792,23 +858,21 @@ export function useAnywhereAccessVerification(props: any) {
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
-      const pinnedTargetDeviceId =
-        challengeDeviceId ||
-        twoFactorTargetDeviceIdRef.current ||
-        pinnedRemoteDeviceIdRef.current ||
-        activeRemoteDeviceIdRef.current ||
-        null;
-      const preferredTargetDeviceId = pinnedTargetDeviceId
-        ? null
-        : pickPreferredRemoteDeviceId(null);
+      const explicitTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? challengeDeviceId || null
+        : challengeDeviceId ||
+          twoFactorTargetDeviceIdRef.current ||
+          pinnedRemoteDeviceIdRef.current ||
+          null;
+      const preferredTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? pickPreferredRemoteDeviceId(null)
+        : null;
+      const activeTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? resolveActiveDeviceFallback()
+        : null;
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
-        ? (preferredTargetDeviceId ??
-          twoFactorTargetDeviceIdRef.current ??
-          pinnedRemoteDeviceIdRef.current ??
-          activeRemoteDeviceIdRef.current)
-        : (twoFactorTargetDeviceIdRef.current ??
-          pinnedRemoteDeviceIdRef.current ??
-          activeRemoteDeviceIdRef.current);
+        ? (preferredTargetDeviceId ?? explicitTargetDeviceId ?? activeTargetDeviceId)
+        : (explicitTargetDeviceId ?? activeRemoteDeviceIdRef.current);
       if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
         twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
       }
@@ -817,7 +881,7 @@ export function useAnywhereAccessVerification(props: any) {
         challengeDeviceId,
         fallbackTargetDeviceId,
         targetDeviceId,
-        workspaceId: resolveRemoteOverlayWorkspaceId?.() ?? null,
+        workspaceId: resolveRemoteAuthWorkspaceId(),
         flow: twoFactorFlowRef.current,
       });
 
@@ -858,11 +922,13 @@ export function useAnywhereAccessVerification(props: any) {
 
         if (!resetResponse.ok) {
           if (resetResponse.status === 401) {
+            const resetAuthPayload = await resetResponse.json().catch(() => null);
             const retried = await retryChallengeProbeAfterCredentialReset(
               resetHeaders,
               targetDeviceId ?? null,
               'requestTwoFactorChallengeReset',
-              { resetChallenge: '1' }
+              { resetChallenge: '1' },
+              resetAuthPayload
             );
             if (retried.ok) {
               const resetPayload = retried.payload;
@@ -925,10 +991,13 @@ export function useAnywhereAccessVerification(props: any) {
       let payload: any = null;
       if (!response.ok) {
         if (response.status === 401) {
+          const authPayload = await response.json().catch(() => null);
           const retried = await retryChallengeProbeAfterCredentialReset(
             headers,
             targetDeviceId ?? null,
-            'requestTwoFactorChallenge'
+            'requestTwoFactorChallenge',
+            undefined,
+            authPayload
           );
           if (retried.ok) {
             payload = retried.payload;
@@ -1243,10 +1312,10 @@ export function useAnywhereAccessVerification(props: any) {
           });
           const hasUsableLocalEncryptionContext = Boolean(
             signingKeysRef.current?.privateKeyBase64 &&
-              encryptionKeysRef.current?.privateKeyBase64 &&
-              encryptionKeysRef.current?.publicKeyBase64 &&
-              encryptionKeysRef.current?.serverPublicKeyBase64 &&
-              derivedAesKeyRef.current
+            encryptionKeysRef.current?.privateKeyBase64 &&
+            encryptionKeysRef.current?.publicKeyBase64 &&
+            encryptionKeysRef.current?.serverPublicKeyBase64 &&
+            derivedAesKeyRef.current
           );
           if (
             targetDeviceId &&
@@ -1451,7 +1520,8 @@ export function useAnywhereAccessVerification(props: any) {
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
-    resolveRemoteOverlayWorkspaceId,
+    resolveActiveDeviceFallback,
+    resolveRemoteAuthWorkspaceId,
     retryChallengeProbeAfterCredentialReset,
     setIsTwoFactorLoading,
     setShowAnywhereAccessDialog,
@@ -1516,28 +1586,26 @@ export function useAnywhereAccessVerification(props: any) {
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
-      const pinnedTargetDeviceId =
-        challengeDeviceId ||
-        twoFactorTargetDeviceIdRef.current ||
-        pinnedRemoteDeviceIdRef.current ||
-        activeRemoteDeviceIdRef.current ||
-        null;
-      const preferredTargetDeviceId = pinnedTargetDeviceId
-        ? null
-        : pickPreferredRemoteDeviceId(null);
+      const explicitTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? challengeDeviceId || null
+        : challengeDeviceId ||
+          twoFactorTargetDeviceIdRef.current ||
+          pinnedRemoteDeviceIdRef.current ||
+          null;
+      const preferredTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? pickPreferredRemoteDeviceId(null)
+        : null;
+      const activeTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? resolveActiveDeviceFallback()
+        : null;
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
-        ? (preferredTargetDeviceId ??
-          twoFactorTargetDeviceIdRef.current ??
-          pinnedRemoteDeviceIdRef.current ??
-          activeRemoteDeviceIdRef.current)
-        : (twoFactorTargetDeviceIdRef.current ??
-          pinnedRemoteDeviceIdRef.current ??
-          activeRemoteDeviceIdRef.current);
+        ? (preferredTargetDeviceId ?? explicitTargetDeviceId ?? activeTargetDeviceId)
+        : (explicitTargetDeviceId ?? activeRemoteDeviceIdRef.current);
       if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
         twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
       }
       const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
-      const workspaceId = resolveRemoteOverlayWorkspaceId?.() ?? null;
+      const workspaceId = resolveRemoteAuthWorkspaceId();
 
       const existingSigningKeys = signingKeysRef.current;
       let existingEncryptionKeys = encryptionKeysRef.current;
@@ -1840,6 +1908,8 @@ export function useAnywhereAccessVerification(props: any) {
     REMOTE_SESSION_ID_STORAGE_KEY,
     remoteSessionTokenRef,
     REMOTE_SESSION_TOKEN_STORAGE_KEY,
+    resolveActiveDeviceFallback,
+    resolveRemoteAuthWorkspaceId,
     setIsTwoFactorVerifying,
     setTwoFactorChallenge,
     setTwoFactorCode,

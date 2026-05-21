@@ -63,11 +63,13 @@ export const pickPreferredRemoteDesktopDeviceId = (
   excludeId?: string | null
 ): string | null => {
   const normalizedExcludeId = typeof excludeId === 'string' ? excludeId.trim() : '';
-  const candidates = devices
+  const enabledCandidates = devices
     .filter(device => {
       const deviceId = device.deviceId?.trim();
       return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
-    })
+    });
+  const candidates = enabledCandidates.filter(device => device.isHealthy !== false);
+  const sortedCandidates = (candidates.length > 0 ? candidates : enabledCandidates)
     .sort((left, right) => {
       const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
       const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
@@ -83,5 +85,5 @@ export const pickPreferredRemoteDesktopDeviceId = (
       return rightTime - leftTime;
     });
 
-  return candidates[0]?.deviceId ?? null;
+  return sortedCandidates[0]?.deviceId ?? null;
 };

@@ -684,24 +684,14 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        signingKeysRef.current = null;
-        encryptionKeysRef.current = null;
-        derivedAesKeyRef.current = null;
         remoteSessionIdRef.current = null;
         remoteSessionTokenRef.current = null;
 
         if (typeof resetRemoteAccessCredentials === 'function') {
           resetRemoteAccessCredentials(reason);
         } else {
-          void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-          void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
           void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
           void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
-          if (sharedKeychainModule?.deleteEncryptionKey) {
-            void sharedKeychainModule.deleteEncryptionKey().catch((err: unknown) => {
-              console.warn('[2FA] Failed to clear shared encryption key:', err);
-            });
-          }
           setRemoteSessionCookieResetKey((value: number) => value + 1);
         }
 

@@ -41,6 +41,10 @@ type UseRemoteSessionStateProps = {
   remoteSessionIdStorageKey: string;
 };
 
+type ResetRemoteAccessCredentialsOptions = {
+  clearDeviceKeys?: boolean;
+};
+
 export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
   const {
     activeRemoteDeviceIdRef,
@@ -90,7 +94,18 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
       }
 
       const session = deviceId ? remoteSessionByDeviceRef.current[deviceId] : null;
-      if (session?.sessionToken && session.sessionId) {
+      const currentEncryptionKeys = encryptionKeysRef.current;
+      const sessionServerPublicKey =
+        typeof session?.serverPublicKey === 'string' && session.serverPublicKey.trim().length > 0
+          ? session.serverPublicKey.trim()
+          : null;
+      const currentServerPublicKey =
+        typeof currentEncryptionKeys?.serverPublicKeyBase64 === 'string' &&
+        currentEncryptionKeys.serverPublicKeyBase64.trim().length > 0
+          ? currentEncryptionKeys.serverPublicKeyBase64.trim()
+          : null;
+      const usableServerPublicKey = sessionServerPublicKey ?? currentServerPublicKey;
+      if (session?.sessionToken && session.sessionId && usableServerPublicKey) {
         remoteSessionTokenRef.current = session.sessionToken;
         remoteSessionIdRef.current = session.sessionId;
         void SecureStore.setItemAsync(remoteSessionTokenStorageKey, session.sessionToken).catch(
@@ -104,10 +119,8 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
         void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
       }
 
-      const currentEncryptionKeys = encryptionKeysRef.current;
       const privateKeyBase64 = currentEncryptionKeys?.privateKeyBase64;
-      const serverPublicKey =
-        session?.serverPublicKey ?? currentEncryptionKeys?.serverPublicKeyBase64 ?? null;
+      const serverPublicKey = usableServerPublicKey;
       if (serverPublicKey && privateKeyBase64) {
         const shouldPersistUpdatedServerKey =
           currentEncryptionKeys?.serverPublicKeyBase64 !== serverPublicKey;
@@ -206,23 +219,41 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
   );
 
   const resetRemoteAccessCredentials = useCallback(
-    (reason?: string) => {
+    (reason?: string, options?: ResetRemoteAccessCredentialsOptions) => {
+      const shouldClearDeviceKeys =
+        options?.clearDeviceKeys === true ||
+        reason === 'signing_failed' ||
+        reason === 'corrupt_device_keys';
       const hasCredentials =
         !!remoteSessionTokenRef.current ||
         !!remoteSessionIdRef.current ||
-        !!signingKeysRef.current ||
-        !!encryptionKeysRef.current ||
-        !!derivedAesKeyRef.current;
+        (shouldClearDeviceKeys &&
+          (!!signingKeysRef.current ||
+            !!encryptionKeysRef.current ||
+            !!derivedAesKeyRef.current));
 
       if (!hasCredentials) {
         return false;
       }
-      console.warn('[remote-access] Clearing device credentials to re-run 2FA', {
+      console.warn('[remote-access] Clearing remote session credentials to re-run 2FA', {
         reason,
+        clearDeviceKeys: shouldClearDeviceKeys,
       });
-      signingKeysRef.current = null;
-      encryptionKeysRef.current = null;
-      derivedAesKeyRef.current = null;
+      if (shouldClearDeviceKeys) {
+        signingKeysRef.current = null;
+        encryptionKeysRef.current = null;
+        derivedAesKeyRef.current = null;
+      } else {
+        const currentEncryptionKeys = encryptionKeysRef.current;
+        if (currentEncryptionKeys?.privateKeyBase64) {
+          encryptionKeysRef.current = {
+            privateKeyBase64: currentEncryptionKeys.privateKeyBase64,
+            publicKeyBase64: currentEncryptionKeys.publicKeyBase64,
+            serverPublicKeyBase64: '',
+          };
+        }
+        derivedAesKeyRef.current = null;
+      }
       remoteSessionTokenRef.current = null;
       remoteSessionIdRef.current = null;
       const activeDeviceId = activeRemoteDeviceIdRef.current;
@@ -242,11 +273,18 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
       forceNewChallengeRef.current = true;
       setRemoteSessionCookieResetKey(prev => prev + 1);
       injectMobileWebViewBridgeRepair(chatWebViewRef, 'remote-access-credentials-reset');
-      void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
-      void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
+      if (shouldClearDeviceKeys) {
+        void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
+        void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
+        void sharedKeychainModule?.deleteEncryptionKey?.().catch(() => {});
+      } else if (encryptionKeysRef.current?.privateKeyBase64) {
+        void SecureStore.setItemAsync(
+          encryptionKeysStorageKey,
+          JSON.stringify(encryptionKeysRef.current)
+        ).catch(() => {});
+      }
       void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
       void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
-      void sharedKeychainModule?.deleteEncryptionKey?.().catch(() => {});
       return true;
     },
     [

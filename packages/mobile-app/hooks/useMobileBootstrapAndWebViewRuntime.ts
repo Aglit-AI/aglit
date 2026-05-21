@@ -88,7 +88,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     deriveAESKey,
     generateNonce,
     clearRefreshTimer,
-    applyAuthPayload,
     refreshAccessToken,
     setUserEmail,
     setRemoteSessionByDevice,
@@ -628,10 +627,80 @@ true;
             injectMobileWebViewBridgeRepair(chatWebViewRef, 'bootstrap-refresh-server-public-key');
           }
         }
+        if (
+          remoteSessionTokenRef.current &&
+          (!encryptionKeysRef.current?.serverPublicKeyBase64 || !derivedAesKeyRef.current)
+        ) {
+          const activeDeviceId = activeRemoteDeviceIdRef.current;
+          if (activeDeviceId && remoteSessionByDeviceRef.current[activeDeviceId]) {
+            const nextMap = { ...remoteSessionByDeviceRef.current };
+            delete nextMap[activeDeviceId];
+            remoteSessionByDeviceRef.current = nextMap;
+            setRemoteSessionByDevice(nextMap);
+            if (Object.keys(nextMap).length > 0) {
+              void SecureStore.setItemAsync(remoteSessionMapStorageKey, JSON.stringify(nextMap)).catch(
+                () => {}
+              );
+            } else {
+              void SecureStore.deleteItemAsync(remoteSessionMapStorageKey).catch(() => {});
+            }
+          }
+          remoteSessionTokenRef.current = null;
+          remoteSessionIdRef.current = null;
+          void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+          void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
+          console.warn(
+            '[auth] Cleared unusable remote session restored without ECDH server material'
+          );
+        }
         if (!remoteSessionIdRef.current && storedRemoteSessionId) {
           remoteSessionIdRef.current = storedRemoteSessionId;
           console.log('[auth] Restored remote session ID from legacy storage');
         }
+        const recoverCookieBackedSessionTransfer = async (
+          publicApiClient: ReturnType<typeof createMobilePublicApiClient>,
+          headers: Record<string, string> = {}
+        ): Promise<boolean> => {
+          const transfer = await publicApiClient
+            .invoke('/users/me/session-transfer', {}, { headers, credentials: 'include' })
+            .catch(error => {
+              console.warn('[auth] Failed to recover cookie-backed session transfer:', error);
+              return null;
+            });
+          if (!transfer || typeof transfer !== 'object') {
+            return false;
+          }
+          const payload = transfer as {
+            sessionId?: unknown;
+            csrfToken?: unknown;
+            accessToken?: unknown;
+            refreshToken?: unknown;
+            accessTokenExpiresAt?: unknown;
+          };
+          if (
+            typeof payload.sessionId !== 'string' ||
+            payload.sessionId.trim().length === 0 ||
+            typeof payload.csrfToken !== 'string' ||
+            payload.csrfToken.trim().length === 0
+          ) {
+            return false;
+          }
+          const sessionId = payload.sessionId.trim();
+          const csrfToken = payload.csrfToken.trim();
+          publicSessionIdRef.current = sessionId;
+          csrfTokenRef.current = csrfToken;
+          await SecureStore.setItemAsync('aglit_public_session_id', sessionId);
+          await SecureStore.setItemAsync(csrfTokenStorageKey, csrfToken);
+          if (typeof payload.accessToken === 'string' && payload.accessToken.trim().length > 0) {
+            accessTokenRef.current = payload.accessToken.trim();
+          }
+          if (typeof payload.refreshToken === 'string' && payload.refreshToken.trim().length > 0) {
+            refreshTokenRef.current = payload.refreshToken.trim();
+            await SecureStore.setItemAsync(refreshTokenStorageKey, payload.refreshToken.trim());
+          }
+          console.log('[auth] Recovered cookie-backed session transfer for native requests');
+          return true;
+        };
         const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
 
         const storedProviderUsesOAuthRefresh =
@@ -703,10 +772,16 @@ true;
               setUserEmail(recoveredEmail);
               await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
             }
+            const recoveredSessionTransfer = await recoverCookieBackedSessionTransfer(
+              publicApiClient,
+              cookieHeaders
+            );
             setHasSession(true);
             setAuthError(null);
             setIsRestoringSession(false);
-            console.log('[auth] Restored validated cookie-backed session via /users/me');
+            console.log('[auth] Restored validated cookie-backed session via /users/me', {
+              recoveredSessionTransfer,
+            });
           } catch (error) {
             console.warn(
               '[auth] Cookie-backed session probe failed locally; preserving existing session state:',
@@ -738,10 +813,14 @@ true;
                 setUserEmail(recoveredEmail);
                 await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
               }
+              const recoveredSessionTransfer =
+                await recoverCookieBackedSessionTransfer(publicApiClient);
               setHasSession(true);
               setAuthError(null);
               setIsRestoringSession(false);
-              console.log('[auth] Restored cookie-backed session via /users/me bootstrap probe');
+              console.log('[auth] Restored cookie-backed session via /users/me bootstrap probe', {
+                recoveredSessionTransfer,
+              });
             } else {
               if (hasRecoverableLocalSessionState()) {
                 console.warn(
