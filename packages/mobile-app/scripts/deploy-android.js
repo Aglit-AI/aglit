@@ -59,6 +59,7 @@ const ANDROID_PROJECT_PATH = path.join(__dirname, '..', 'android');
 const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle');
 const GOOGLE_SERVICES_JSON_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'google-services.json');
 const RELEASE_KEYSTORE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
+const PLAY_CONSOLE_REVIEW_SCRIPT = path.join(__dirname, 'google-play-console-review.js');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const LOCAL_GRADLE_HOME = path.join(REPO_ROOT, '.gradle-local');
 
@@ -119,6 +120,31 @@ function quoteShellArg(value) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
   return `'${stringValue.replace(/'/g, `'\"'\"'`)}'`;
+}
+
+function runPlayConsoleReviewAutomation(action, options = {}) {
+  const { expectedRelease } = options;
+  if (!fs.existsSync(PLAY_CONSOLE_REVIEW_SCRIPT)) {
+    throw new Error(
+      `Play Console review automation helper not found: ${PLAY_CONSOLE_REVIEW_SCRIPT}`
+    );
+  }
+
+  const args = [quoteShellArg(PLAY_CONSOLE_REVIEW_SCRIPT), '--action', quoteShellArg(action)];
+  if (expectedRelease) {
+    args.push('--expected-release', quoteShellArg(expectedRelease));
+  }
+
+  log(`Running Google Play Console review automation: ${action}`);
+  run(`node ${args.join(' ')}`, { cwd: REPO_ROOT });
+}
+
+function isPlayConsoleReviewAutomationEnabled(enabledByOption = true) {
+  return (
+    enabledByOption &&
+    process.env.AGLIT_ANDROID_PLAY_CONSOLE_AUTOMATION !== '0' &&
+    process.env.GOOGLE_PLAY_CONSOLE_AUTOMATION !== '0'
+  );
 }
 
 function buildGradleSigningArgs() {
@@ -726,7 +752,7 @@ function buildEAS() {
 }
 
 async function submitToGooglePlay(artifactPath, track, options = {}) {
-  const { sendForReview = false } = options;
+  const { consoleAutomation = true, sendForReview = false } = options;
   log('Submitting Android app to Google Play...');
 
   if (typeof fetch !== 'function') {
@@ -779,6 +805,9 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     error('Android package name not found in app.json (expo.android.package)');
     return;
   }
+
+  const shouldAutomateConsoleReview =
+    sendForReview && isPlayConsoleReviewAutomationEnabled(consoleAutomation);
 
   const resolvedArtifact =
     artifactPath ||
@@ -877,8 +906,13 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     }),
   });
 
+  if (shouldAutomateConsoleReview) {
+    runPlayConsoleReviewAutomation('remove-current-review');
+  }
+
   log(sendForReview ? 'Committing edit and sending for review...' : 'Committing edit...');
   let committedPendingConsoleReview = false;
+  let submittedViaConsoleReview = false;
   if (sendForReview) {
     try {
       await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
@@ -929,12 +963,20 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     }
   }
 
+  if (committedPendingConsoleReview && shouldAutomateConsoleReview) {
+    runPlayConsoleReviewAutomation('send-latest-for-review', { expectedRelease: releaseName });
+    committedPendingConsoleReview = false;
+    submittedViaConsoleReview = true;
+  }
+
   success(
-    committedPendingConsoleReview
-      ? `Android app committed to Google Play Console and is pending manual Console review submission (${releaseTrack} track)`
-      : sendForReview
-        ? `Android app submitted to Google Play review (${releaseTrack} track)`
-        : `Android app submitted to Google Play Console (${releaseTrack} track)`
+    submittedViaConsoleReview
+      ? `Android app submitted to Google Play review via Play Console automation (${releaseTrack} track)`
+      : committedPendingConsoleReview
+        ? `Android app committed to Google Play Console and is pending manual Console review submission (${releaseTrack} track)`
+        : sendForReview
+          ? `Android app submitted to Google Play review (${releaseTrack} track)`
+          : `Android app submitted to Google Play Console (${releaseTrack} track)`
   );
 }
 
@@ -979,7 +1021,8 @@ Options:
   --skip-git         - Skip git commit/tag/push
   --track <name>     - Google Play track (internal, alpha, beta, production)
   --artifact <path>  - Override artifact path for submission
-  --send-for-review  - Commit Play edit without changesNotSentForReview=true
+  --send-for-review  - Send Play changes for review; uses Play Console automation when API review send is blocked
+  --no-console-automation - Disable Play Console UI automation fallback for review send/cancel
   --sync-google-services - Refresh android/app/google-services.json from Firebase via gcloud
   --android-only     - (Legacy) Android only mode (default behavior)
 
@@ -1004,6 +1047,7 @@ Requirements:
 - JDK matching .java-version (currently JDK 17)
 - Release keystore at android/app/release.keystore (auto-generated if missing)
 - For Google Play submission: GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH in .env.local
+- For Play Console review automation: Aglit/Codex browser tools logged into developers@aglit.ai
 `);
 }
 
@@ -1046,6 +1090,7 @@ async function main() {
   const skipMarketingVersionBump = args.includes('--no-version-bump');
   const skipClean = args.includes('--skip-clean');
   const skipGit = args.includes('--skip-git');
+  const consoleAutomation = !args.includes('--no-console-automation');
   const sendForReview =
     args.includes('--send-for-review') || process.env.GOOGLE_PLAY_SEND_FOR_REVIEW === '1';
   const syncGoogleServices =
@@ -1104,7 +1149,13 @@ async function main() {
   if (skipMarketingVersionBump) log('Keeping current app version and incrementing versionCode');
   if (skipClean) log('Skipping Gradle clean step');
   if (skipGit) log('Skipping git commit/tag/push');
-  if (sendForReview) log('Will send Google Play changes for review on commit');
+  if (sendForReview) {
+    log(
+      consoleAutomation
+        ? 'Will cancel current Play review changes and send latest changes via Play Console automation when needed'
+        : 'Will send Google Play changes for review on commit without Console automation fallback'
+    );
+  }
   if (syncGoogleServices) log('Will sync google-services.json from Firebase via gcloud');
   if (track) log(`Using Google Play track: ${track}`);
   if (artifactOverride) log(`Using artifact path: ${artifactOverride}`);
@@ -1223,7 +1274,7 @@ async function main() {
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      await submitToGooglePlay(artifactPath, track, { sendForReview });
+      await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview });
     } else {
       success(`Build complete! Artifact: ${artifactPath || '(EAS cloud)'}`);
       log('To submit later, run with --submit-only');
