@@ -371,7 +371,8 @@ async function removeCurrentReview(sdk, config) {
       textIncludes(page, 'Publishing overview') &&
       (textIncludes(page, 'Changes in review') ||
         textIncludes(page, 'Changes not yet sent for review') ||
-        textIncludes(page, 'No changes to send for review')),
+        textIncludes(page, 'No changes to send for review') ||
+        textIncludes(page, 'When you send your changes to Google for review')),
     'Publishing overview status'
   );
 
