@@ -3,12 +3,14 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.148",
+    "version": "1.0.149",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon-ios.png",
@@ -42,16 +44,28 @@
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
         "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
         "NSPhotoLibraryUsageDescription": "Aglit AI uses your phone photos to create photo-based chat suggestions on mobile.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": ["audio", "remote-notification"]
       }
     },
     "android": {
       "package": "ai.aglit.mobile",
-      "permissions": ["RECORD_AUDIO", "CAMERA", "READ_MEDIA_IMAGES"],
+      "permissions": [
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MICROPHONE",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "POST_NOTIFICATIONS"
+      ],
       "intentFilters": [
         {
           "action": "VIEW",
-          "category": ["BROWSABLE", "DEFAULT"],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ],
           "data": [
             {
               "scheme": "aglit-ai"
@@ -61,7 +75,9 @@
       ]
     },
     "autolinking": {
-      "exclude": ["@react-native-firebase/analytics"]
+      "exclude": [
+        "@react-native-firebase/analytics"
+      ]
     },
     "web": {
       "bundler": "metro"
@@ -92,6 +108,14 @@
     "plugins": [
       "expo-font",
       "expo-media-library",
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": true,
+          "microphonePermission": "Aglit AI needs microphone access for voice input and recording features in your agents."
+        }
+      ],
       [
         "expo-notifications",
         {
