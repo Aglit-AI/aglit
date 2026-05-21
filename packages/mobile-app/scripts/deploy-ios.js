@@ -737,9 +737,8 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
 async function listCandidateBuilds(token, appId, versionString, buildNumber) {
   const buildNumberString = buildNumber == null ? null : String(buildNumber);
   const buildsUrl = appendQuery(`/apps/${appId}/builds`, {
-    ...(buildNumberString ? { 'filter[version]': buildNumberString } : {}),
     'fields[builds]': 'version,processingState,uploadedDate',
-    limit: 20,
+    limit: 200,
   });
   const builds = await ascRequest(token, buildsUrl);
   return (builds.data || []).filter(build => {
@@ -778,6 +777,43 @@ async function waitForProcessedBuild(token, appId, versionString, buildNumber) {
       buildNumber ? ` (${buildNumber})` : ''
     } to finish processing.`
   );
+}
+
+function resolveUsesNonExemptEncryption() {
+  return ['1', 'true', 'yes'].includes(
+    (process.env.IOS_USES_NON_EXEMPT_ENCRYPTION || '').trim().toLowerCase()
+  );
+}
+
+async function updateBuildExportCompliance(token, buildId) {
+  const usesNonExemptEncryption = resolveUsesNonExemptEncryption();
+  log(
+    `Setting build export compliance: usesNonExemptEncryption=${usesNonExemptEncryption ? 'true' : 'false'}`
+  );
+  try {
+    await ascRequest(token, `/builds/${buildId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'builds',
+          id: buildId,
+          attributes: {
+            usesNonExemptEncryption,
+          },
+        },
+      }),
+    });
+  } catch (err) {
+    const alreadySet =
+      err?.status === 409 &&
+      JSON.stringify(err.payload || err.message || '').includes('already set');
+    if (!alreadySet) {
+      throw err;
+    }
+    log('Build export compliance already set.');
+    return;
+  }
+  success('Build export compliance updated');
 }
 
 async function listReviewSubmissions(token, appId, states) {
@@ -871,14 +907,13 @@ function resolveIosWhatsNew() {
   if (process.env.IOS_WHATS_NEW_FILE && fs.existsSync(process.env.IOS_WHATS_NEW_FILE)) {
     return fs.readFileSync(process.env.IOS_WHATS_NEW_FILE, 'utf8').trim();
   }
-  return null;
+  return 'Bug fixes and performance improvements.';
 }
 
 async function updateAppStoreReleaseNotes(token, versionId) {
   const whatsNew = resolveIosWhatsNew();
-  if (!whatsNew) {
-    log('No IOS_WHATS_NEW or IOS_WHATS_NEW_FILE set; keeping existing App Store release notes.');
-    return;
+  if (!process.env.IOS_WHATS_NEW && !process.env.IOS_WHATS_NEW_FILE) {
+    log('No IOS_WHATS_NEW or IOS_WHATS_NEW_FILE set; using default App Store release notes.');
   }
 
   const localizations = await ascRequest(
@@ -1010,19 +1045,26 @@ async function resolveBetaGroups(token, appId, selectors) {
 
 async function listBuildsSubmittedForBetaReview(token, appId) {
   const states = ['WAITING_FOR_REVIEW', 'IN_REVIEW'];
+  const response = await ascRequest(
+    token,
+    appendQuery(`/apps/${appId}/builds`, {
+      'fields[builds]': 'version,processingState,uploadedDate,expired',
+      limit: 200,
+    })
+  );
   const builds = [];
-  for (const state of states) {
-    const response = await ascRequest(
-      token,
-      appendQuery(`/apps/${appId}/builds`, {
-        'filter[betaReviewState]': state,
-        'filter[expired]': false,
-        'fields[builds]':
-          'version,processingState,uploadedDate,expired,betaReviewState,buildAudienceType',
-        limit: 200,
-      })
-    );
-    builds.push(...(Array.isArray(response?.data) ? response.data : []));
+  for (const build of Array.isArray(response?.data) ? response.data : []) {
+    if (build.attributes?.expired === true) {
+      continue;
+    }
+    const submission = await readBetaReviewSubmissionForBuild(token, build.id);
+    const state = submission?.attributes?.betaReviewState;
+    if (state && states.includes(state)) {
+      builds.push({
+        ...build,
+        betaReviewSubmission: submission,
+      });
+    }
   }
   return builds;
 }
@@ -1038,8 +1080,9 @@ async function expireBuildsSubmittedForBetaReview(token, appId, excludeBuildId =
 
   for (const build of builds) {
     const attrs = build.attributes || {};
+    const state = build.betaReviewSubmission?.attributes?.betaReviewState || 'unknown';
     log(
-      `Expiring TestFlight build ${attrs.version || build.id} (state=${attrs.betaReviewState || 'unknown'}) before new beta review...`
+      `Expiring TestFlight build ${attrs.version || build.id} (state=${state}) before new beta review...`
     );
     await ascRequest(token, `/builds/${build.id}`, {
       method: 'PATCH',
@@ -1060,6 +1103,9 @@ async function expireBuildsSubmittedForBetaReview(token, appId, excludeBuildId =
 }
 
 async function addBuildToBetaGroups(token, buildId, groups) {
+  if (!groups.length) {
+    return;
+  }
   log(`Adding build to TestFlight group(s): ${groups.map(formatBetaGroup).join(', ')}`);
   await ascRequest(token, `/builds/${buildId}/relationships/betaGroups`, {
     method: 'POST',
@@ -1071,6 +1117,13 @@ async function addBuildToBetaGroups(token, buildId, groups) {
     }),
   });
   success(`Build added to ${groups.length} TestFlight group(s)`);
+}
+
+function isExternallyAssignableStateError(err) {
+  return (
+    err?.status === 422 &&
+    JSON.stringify(err.payload || err.message || '').includes('externally assignable')
+  );
 }
 
 async function readBetaReviewSubmissionForBuild(token, buildId) {
@@ -1140,18 +1193,40 @@ async function submitBuildToTestFlight(params) {
   const config = resolveAppStoreConnectApiConfig();
   const token = createAppStoreConnectJwt(config);
   const processedBuild = await waitForProcessedBuild(token, config.appId, version, build);
+  await updateBuildExportCompliance(token, processedBuild.id);
   const groups = await resolveBetaGroups(token, config.appId, groupSelectors);
-  const hasExternalGroup = groups.some(group => group.attributes?.isInternalGroup === false);
+  const internalGroups = groups.filter(group => group.attributes?.isInternalGroup !== false);
+  const externalGroups = groups.filter(group => group.attributes?.isInternalGroup === false);
+  const hasExternalGroup = externalGroups.length > 0;
   if (hasExternalGroup && submitBetaReview) {
     await expireBuildsSubmittedForBetaReview(token, config.appId, processedBuild.id);
   }
 
-  await addBuildToBetaGroups(token, processedBuild.id, groups);
+  if (internalGroups.length) {
+    log(
+      `Internal TestFlight group(s) validated; App Store Connect does not assign builds directly to internal groups: ${internalGroups
+        .map(formatBetaGroup)
+        .join(', ')}`
+    );
+  }
 
   if (hasExternalGroup && submitBetaReview) {
     await submitBetaReviewForBuild(token, processedBuild.id);
+    try {
+      await addBuildToBetaGroups(token, processedBuild.id, externalGroups);
+    } catch (err) {
+      if (!isExternallyAssignableStateError(err)) {
+        throw err;
+      }
+      log(
+        `External TestFlight group assignment deferred by App Store Connect until beta review is assignable: ${externalGroups
+          .map(formatBetaGroup)
+          .join(', ')}`
+      );
+    }
   } else if (hasExternalGroup) {
     log('Skipping TestFlight beta review because --no-submit-beta-review was provided.');
+    await addBuildToBetaGroups(token, processedBuild.id, externalGroups);
   } else {
     log('Selected TestFlight groups are internal; beta review is not required.');
   }
@@ -1189,6 +1264,7 @@ async function submitAppStoreVersionForReview(params) {
   await cancelPendingReviewSubmissions(token, config.appId);
   const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version);
   const processedBuild = await waitForProcessedBuild(token, config.appId, version, build);
+  await updateBuildExportCompliance(token, processedBuild.id);
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
@@ -1482,6 +1558,7 @@ Options:
   --dry-run, -n      - Show what would happen without making changes
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload latest build without building
+  --submit-only      - Submit current version/build without rebuilding or uploading
   --submit-for-review - Submit uploaded build for App Review via App Store Connect API
   --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
   --no-testflight    - Skip TestFlight group assignment
@@ -1533,6 +1610,7 @@ async function main() {
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
+  const submitOnly = args.includes('--submit-only');
   const submitForReview =
     args.includes('--submit-for-review') || process.env.IOS_SUBMIT_FOR_REVIEW === '1';
   const submitToTestFlight =
@@ -1567,6 +1645,9 @@ async function main() {
   if (uploadOnly) {
     log('📤 Upload only - using latest build');
   }
+  if (submitOnly) {
+    log('📨 Submit only - using current version/build already uploaded to App Store Connect');
+  }
   if (submitForReview) {
     log('Will submit iOS build for App Review through App Store Connect API');
   }
@@ -1585,6 +1666,14 @@ async function main() {
     error(
       '--submit-for-review/--testflight/--agentic-submit cannot be combined with --build-only.'
     );
+    process.exit(1);
+  }
+  if (submitOnly && buildOnly) {
+    error('--submit-only cannot be combined with --build-only.');
+    process.exit(1);
+  }
+  if (submitOnly && uploadOnly) {
+    error('--submit-only cannot be combined with --upload-only.');
     process.exit(1);
   }
 
@@ -1668,7 +1757,7 @@ async function main() {
     // 1. Bump version and build number (unless upload-only)
     let newVersion = getCurrentVersion();
     let newBuild;
-    if (!uploadOnly) {
+    if (!uploadOnly && !submitOnly) {
       newVersion = bumpVersion(versionType);
       updateXcodeMarketingVersion(newVersion);
       newBuild = incrementBuildNumber();
@@ -1676,7 +1765,7 @@ async function main() {
 
     // 2. Build (unless upload-only)
     let ipaPath;
-    if (!uploadOnly) {
+    if (!uploadOnly && !submitOnly) {
       const exportPath = path.join(IOS_PROJECT_PATH, 'build', 'export');
 
       // Create export directory
@@ -1688,7 +1777,7 @@ async function main() {
       cleanBuild();
       const archivePath = buildArchive(exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
-    } else {
+    } else if (uploadOnly) {
       // Find latest IPA
       const exportPath = path.join(IOS_PROJECT_PATH, 'build', 'export');
       ipaPath = path.join(exportPath, `${SCHEME}.ipa`);
@@ -1699,14 +1788,20 @@ async function main() {
       }
 
       log(`Using existing IPA: ${ipaPath}`);
+    } else {
+      log(`Using current version/build: ${newVersion} (${getCurrentBuildNumber()})`);
     }
 
     // 3. Security scan before any upload step.
-    securityScanReleaseArtifact(ipaPath);
+    if (!submitOnly) {
+      securityScanReleaseArtifact(ipaPath);
+    }
 
     // 3. Upload to App Store (unless build-only)
     if (!buildOnly) {
-      uploadToAppStore(ipaPath);
+      if (!submitOnly) {
+        uploadToAppStore(ipaPath);
+      }
       if (submitToTestFlight) {
         await submitBuildToTestFlight({
           version: newVersion,
@@ -1734,7 +1829,7 @@ async function main() {
     }
 
     // 4. Commit and push (unless upload-only)
-    if (!uploadOnly) {
+    if (!uploadOnly && !submitOnly) {
       commitAndTag(newVersion, newBuild);
     }
 

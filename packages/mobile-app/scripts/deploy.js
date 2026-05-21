@@ -137,7 +137,10 @@ function main() {
     log('Deploying iOS...');
     run(path.join(__dirname, 'deploy-ios.js'), argsForIos(filteredArgs));
     log('Deploying Android...');
-    run(path.join(__dirname, 'deploy-android.js'), argsForAndroid(filteredArgs));
+    run(path.join(__dirname, 'deploy-android.js'), [
+      ...argsForAndroid(filteredArgs),
+      '--no-version-bump',
+    ]);
     return;
   }
 

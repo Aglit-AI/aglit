@@ -950,6 +950,7 @@ Options:
   --apk              - Build APK instead of AAB (for direct install)
   --eas              - Use EAS cloud build instead of local Gradle
   --no-bump          - Skip version bump (use current version)
+  --no-version-bump  - Keep current app version but still increment Android versionCode
   --skip-clean       - Skip Gradle clean step
   --skip-git         - Skip git commit/tag/push
   --track <name>     - Google Play track (internal, alpha, beta, production)
@@ -1018,6 +1019,7 @@ async function main() {
   const buildAPKFlag = args.includes('--apk');
   const useEAS = args.includes('--eas');
   const skipVersionBump = args.includes('--no-bump');
+  const skipMarketingVersionBump = args.includes('--no-version-bump');
   const skipClean = args.includes('--skip-clean');
   const skipGit = args.includes('--skip-git');
   const sendForReview =
@@ -1075,6 +1077,7 @@ async function main() {
   if (buildAPKFlag) log('Building APK (instead of AAB)');
   if (useEAS) log('Using EAS cloud build (instead of local Gradle)');
   if (skipVersionBump) log('Skipping version bump (using current version)');
+  if (skipMarketingVersionBump) log('Keeping current app version and incrementing versionCode');
   if (skipClean) log('Skipping Gradle clean step');
   if (skipGit) log('Skipping git commit/tag/push');
   if (sendForReview) log('Will send Google Play changes for review on commit');
@@ -1132,18 +1135,13 @@ async function main() {
       if (!skipVersionBump) {
         // Compute new version without writing
         const [major, minor, patchNum] = currentVersion.split('.').map(Number);
-        let newVersion;
-        switch (versionType) {
-          case 'major':
-            newVersion = `${major + 1}.0.0`;
-            break;
-          case 'minor':
-            newVersion = `${major}.${minor + 1}.0`;
-            break;
-          default:
-            newVersion = `${major}.${minor}.${patchNum + 1}`;
-            break;
-        }
+        const newVersion = skipMarketingVersionBump
+          ? currentVersion
+          : versionType === 'major'
+            ? `${major + 1}.0.0`
+            : versionType === 'minor'
+              ? `${major}.${minor + 1}.0`
+              : `${major}.${minor}.${patchNum + 1}`;
 
         log(`Would bump to: ${newVersion} (code ${currentCode + 1})`);
       } else {
@@ -1172,7 +1170,9 @@ async function main() {
     let newVersion = getCurrentVersion();
     let newVersionCode = getCurrentVersionCode();
     if (!submitOnly && !skipVersionBump) {
-      newVersion = bumpVersion(versionType);
+      if (!skipMarketingVersionBump) {
+        newVersion = bumpVersion(versionType);
+      }
       updateGradleVersionName(newVersion);
       newVersionCode = incrementVersionCode();
     }
