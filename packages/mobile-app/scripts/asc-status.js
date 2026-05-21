@@ -57,6 +57,13 @@ function parseArgs() {
   const buildsOnly = args.includes('--builds');
   const versionsOnly = args.includes('--versions');
   const betaGroupsOnly = args.includes('--beta-groups');
+  const readOption = name => {
+    const index = args.findIndex(arg => arg === `--${name}`);
+    const inline = args.find(arg => arg.startsWith(`--${name}=`));
+    if (inline) return inline.split('=')[1];
+    if (index !== -1) return args[index + 1];
+    return null;
+  };
   const limitIndex = args.findIndex(arg => arg === '--limit');
   const limitInline = args.find(arg => arg.startsWith('--limit='));
   const limit = limitInline
@@ -64,25 +71,15 @@ function parseArgs() {
     : limitIndex !== -1
       ? Number(args[limitIndex + 1])
       : 10;
-  const platformIndex = args.findIndex(arg => arg === '--platform');
-  const platformInline = args.find(arg => arg.startsWith('--platform='));
-  const platform = platformInline
-    ? platformInline.split('=')[1]
-    : platformIndex !== -1
-      ? args[platformIndex + 1]
-      : null;
-  const appIdIndex = args.findIndex(arg => arg === '--app-id');
-  const appIdInline = args.find(arg => arg.startsWith('--app-id='));
-  const appId = appIdInline
-    ? appIdInline.split('=')[1]
-    : appIdIndex !== -1
-      ? args[appIdIndex + 1]
-      : null;
+  const platform = readOption('platform');
+  const appId = readOption('app-id');
+  const version = readOption('version');
+  const build = readOption('build');
   const explicitMode = buildsOnly || versionsOnly || betaGroupsOnly;
   const showBuilds = buildsOnly || !explicitMode;
   const showVersions = versionsOnly || !explicitMode;
   const showBetaGroups = betaGroupsOnly;
-  return { json, showBuilds, showVersions, showBetaGroups, limit, platform, appId };
+  return { json, showBuilds, showVersions, showBetaGroups, limit, platform, appId, version, build };
 }
 
 function readPrivateKey(keyPath) {
@@ -165,13 +162,30 @@ function formatBetaGroup(group) {
   return `- ${name} | ${kind} | ${link} | id=${group.id}`;
 }
 
+function sortAppStoreVersions(versions) {
+  return [...versions].sort((left, right) => {
+    const leftCreated = left.attributes?.createdDate || '';
+    const rightCreated = right.attributes?.createdDate || '';
+    return rightCreated.localeCompare(leftCreated);
+  });
+}
+
+function sortBuilds(builds) {
+  return [...builds].sort((left, right) => {
+    const leftUploaded = left.attributes?.uploadedDate || '';
+    const rightUploaded = right.attributes?.uploadedDate || '';
+    return rightUploaded.localeCompare(leftUploaded);
+  });
+}
+
 async function main() {
   if (typeof fetch !== 'function') {
     error('Global fetch is not available. Use Node 18+.');
     process.exit(1);
   }
 
-  const { json, showBuilds, showVersions, showBetaGroups, limit, platform, appId } = parseArgs();
+  const { json, showBuilds, showVersions, showBetaGroups, limit, platform, appId, version, build } =
+    parseArgs();
 
   const issuerId = process.env.APP_STORE_CONNECT_ISSUER_ID || process.env.ASC_ISSUER_ID;
   const keyId = process.env.APP_STORE_CONNECT_KEY_ID || process.env.ASC_KEY_ID;
@@ -213,20 +227,42 @@ async function main() {
 
   const baseUrl = 'https://api.appstoreconnect.apple.com/v1';
   const queryParts = [];
-  if (limit && Number.isFinite(limit)) queryParts.push(`limit=${encodeURIComponent(limit)}`);
+  const requestLimit = build || version ? Math.max(limit || 0, 200) : limit;
+  if (requestLimit && Number.isFinite(requestLimit)) {
+    queryParts.push(`limit=${encodeURIComponent(requestLimit)}`);
+  }
   if (platform) queryParts.push(`filter[platform]=${encodeURIComponent(platform)}`);
 
   if (showVersions) {
     const versionsUrl = `${baseUrl}/apps/${appStoreAppId}/appStoreVersions?${
       queryParts.length ? `${queryParts.join('&')}&` : ''
-    }sort=-versionString&fields[appStoreVersions]=versionString,appStoreState,platform,createdDate,releaseType`;
+    }fields[appStoreVersions]=versionString,appStoreState,platform,createdDate,releaseType`;
     const versions = await ascRequest(versionsUrl, token);
 
     if (json) {
-      console.log(JSON.stringify({ appStoreVersions: versions }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            appStoreVersions: {
+              ...versions,
+              data: sortAppStoreVersions(
+                (Array.isArray(versions.data) ? versions.data : []).filter(entry =>
+                  version ? entry.attributes?.versionString === version : true
+                )
+              ),
+            },
+          },
+          null,
+          2
+        )
+      );
     } else {
       log('App Store Versions');
-      const data = Array.isArray(versions.data) ? versions.data : [];
+      const data = sortAppStoreVersions(
+        (Array.isArray(versions.data) ? versions.data : []).filter(entry =>
+          version ? entry.attributes?.versionString === version : true
+        )
+      );
       if (!data.length) {
         log('No App Store versions returned.');
       } else {
@@ -242,10 +278,29 @@ async function main() {
     const builds = await ascRequest(buildsUrl, token);
 
     if (json && !showVersions) {
-      console.log(JSON.stringify({ builds }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            builds: {
+              ...builds,
+              data: sortBuilds(
+                (Array.isArray(builds.data) ? builds.data : []).filter(entry =>
+                  build ? entry.attributes?.version === build : true
+                )
+              ),
+            },
+          },
+          null,
+          2
+        )
+      );
     } else if (!json) {
       log('Builds');
-      const data = Array.isArray(builds.data) ? builds.data : [];
+      const data = sortBuilds(
+        (Array.isArray(builds.data) ? builds.data : []).filter(entry =>
+          build ? entry.attributes?.version === build : true
+        )
+      );
       if (!data.length) {
         log('No builds returned.');
       } else {
