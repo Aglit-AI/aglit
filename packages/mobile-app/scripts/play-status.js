@@ -100,9 +100,11 @@ async function googlePlayRequest(url, token, options = {}) {
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await response.json()
-    : await response.text();
+  const responseText = await response.text();
+  const payload =
+    contentType.includes('application/json') && responseText
+      ? JSON.parse(responseText)
+      : responseText || null;
 
   if (!response.ok) {
     throw new Error(
@@ -111,6 +113,56 @@ async function googlePlayRequest(url, token, options = {}) {
   }
 
   return payload;
+}
+
+function run(command, options = {}) {
+  try {
+    return require('child_process').execSync(command, {
+      stdio: options.silent ? 'pipe' : 'inherit',
+      encoding: 'utf8',
+      env: process.env,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function quoteShellArg(value) {
+  const stringValue = String(value ?? '');
+  if (process.platform === 'win32') {
+    return `"${stringValue.replace(/"/g, '""')}"`;
+  }
+  return `'${stringValue.replace(/'/g, `'\"'\"'`)}'`;
+}
+
+function getGcloudAccessToken(scope) {
+  const scopeArg = scope ? ` --scopes=${quoteShellArg(scope)}` : '';
+  const token = run(`gcloud auth print-access-token${scopeArg}`, { silent: true });
+  if (!token) return null;
+  const trimmed = token.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolveServiceAccountKeyPath() {
+  const fromEnvPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+  if (fromEnvPath) {
+    const keyPath = path.isAbsolute(fromEnvPath)
+      ? fromEnvPath
+      : path.resolve(__dirname, '..', fromEnvPath);
+    if (fs.existsSync(keyPath) && fs.statSync(keyPath).size > 0) return keyPath;
+  }
+
+  const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
+  if (fromEnvJson && fromEnvJson.trim().startsWith('{')) {
+    const tmpPath = path.join(
+      require('os').tmpdir(),
+      `aglit-google-play-key-status-${Date.now()}.json`
+    );
+    fs.writeFileSync(tmpPath, fromEnvJson, { encoding: 'utf8', mode: 0o600 });
+    return tmpPath;
+  }
+
+  return null;
 }
 
 function parseArgs() {
@@ -143,33 +195,38 @@ async function main() {
     process.exit(1);
   }
 
-  const keyPathRaw = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
-  if (!keyPathRaw) {
-    error('GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH not set - cannot query Play Console.');
-    process.exit(1);
-  }
-
-  const keyPath = path.resolve(__dirname, '..', keyPathRaw);
-  if (!fs.existsSync(keyPath)) {
-    error(`Google Play service account key not found at: ${keyPath}`);
-    process.exit(1);
-  }
-
   const packageName = getAndroidPackageName();
   if (!packageName) {
     error('Android package name not found in app.json (expo.android.package).');
     process.exit(1);
   }
 
-  const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
-  if (!serviceAccount.client_email || !serviceAccount.private_key) {
-    error('Service account JSON missing client_email or private_key.');
+  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
+  const keyPath = resolveServiceAccountKeyPath();
+  if (keyPath) {
+    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      error('Service account JSON missing client_email or private_key.');
+      process.exit(1);
+    }
+    accessToken = await getGooglePlayAccessToken(serviceAccount);
+  }
+
+  if (!accessToken) {
+    accessToken = getGcloudAccessToken('https://www.googleapis.com/auth/androidpublisher');
+    if (accessToken) {
+      log('Using gcloud access token.');
+    }
+  }
+
+  if (!accessToken) {
+    error(
+      'No Google Play auth available. Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH, GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, GOOGLE_PLAY_ACCESS_TOKEN, or configure gcloud access.'
+    );
     process.exit(1);
   }
 
   const { track, json } = parseArgs();
-
-  const accessToken = await getGooglePlayAccessToken(serviceAccount);
   const baseUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}`;
 
   log(`Creating edit for ${packageName}...`);

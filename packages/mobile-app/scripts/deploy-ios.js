@@ -44,6 +44,7 @@ const envPreset =
 const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.production';
 loadEnvFile(path.join(repoRoot, rootEnvFile));
 loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
+loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -63,6 +64,7 @@ const IOS_APP_ICON_PATH = path.join(
 );
 const WORKSPACE = 'AglitAI.xcworkspace';
 const SCHEME = 'AglitAI';
+const ASC_BASE_URL = 'https://api.appstoreconnect.apple.com/v1';
 
 const HANDSHAKE_TYPE = 'handshake';
 const DEFAULT_IPC_TIMEOUT_MS = 60000;
@@ -475,14 +477,34 @@ function exportArchive(archivePath, exportPath, signingConfig) {
 function uploadToAppStore(ipaPath) {
   log('Uploading to App Store Connect...');
 
-  // Check for required credentials
-  if (!process.env.APPLE_ID || !process.env.APPLE_APP_SPECIFIC_PASSWORD) {
-    error('Missing Apple credentials in environment:');
-    error('Required: APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD');
-    error('Add these to root .env.development or export them before running');
-    process.exit(1);
+  const ascUploadConfig = resolveAppStoreConnectUploadConfig();
+  if (ascUploadConfig) {
+    log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
+    run(
+      `xcrun altool --upload-app \
+        --type ios \
+        --file "${ipaPath}" \
+        --apiKey "${ascUploadConfig.keyId}" \
+        --apiIssuer "${ascUploadConfig.issuerId}"`,
+      {
+        cwd: IOS_PROJECT_PATH,
+        env: {
+          API_PRIVATE_KEYS_DIR: ascUploadConfig.privateKeyDir,
+        },
+      }
+    );
+
+    success('Upload complete! Build will appear in App Store Connect shortly.');
+    return;
   }
 
+  // Fallback to Apple ID credentials for environments without an ASC API key file.
+  if (!process.env.APPLE_ID || !process.env.APPLE_APP_SPECIFIC_PASSWORD) {
+    error('Missing App Store Connect upload credentials in environment:');
+    error('Preferred: ASC_ISSUER_ID, ASC_KEY_ID, and ASC_KEY_PATH');
+    error('Fallback: APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD');
+    process.exit(1);
+  }
   const appleId = process.env.APPLE_ID;
   const appPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
 
@@ -497,7 +519,6 @@ function uploadToAppStore(ipaPath) {
   );
 
   success('Upload complete! Build will appear in App Store Connect shortly.');
-  success('Go to https://appstoreconnect.apple.com to submit for review.');
 }
 
 function securityScanReleaseArtifact(ipaPath) {
@@ -511,6 +532,721 @@ function securityScanReleaseArtifact(ipaPath) {
     process.exit(1);
   }
   success('Release security scan passed');
+}
+
+function base64UrlEncode(value) {
+  return Buffer.from(value)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function readAscPrivateKey(keyPathRaw) {
+  if (process.env.APP_STORE_CONNECT_PRIVATE_KEY || process.env.ASC_PRIVATE_KEY) {
+    return (process.env.APP_STORE_CONNECT_PRIVATE_KEY || process.env.ASC_PRIVATE_KEY).replace(
+      /\\n/g,
+      '\n'
+    );
+  }
+
+  const keyPath = path.isAbsolute(keyPathRaw)
+    ? keyPathRaw
+    : path.resolve(__dirname, '..', keyPathRaw);
+  if (!fs.existsSync(keyPath)) {
+    throw new Error(`App Store Connect API key not found at ${keyPath}`);
+  }
+  return fs.readFileSync(keyPath, 'utf8').trim();
+}
+
+function resolveAppStoreConnectApiConfig() {
+  const issuerId = process.env.APP_STORE_CONNECT_ISSUER_ID || process.env.ASC_ISSUER_ID;
+  const keyId = process.env.APP_STORE_CONNECT_KEY_ID || process.env.ASC_KEY_ID;
+  const keyPathRaw =
+    process.env.APP_STORE_CONNECT_KEY_PATH ||
+    process.env.APP_STORE_CONNECT_PRIVATE_KEY_PATH ||
+    process.env.ASC_KEY_PATH;
+  const appId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
+
+  if (
+    !issuerId ||
+    !keyId ||
+    (!keyPathRaw && !process.env.APP_STORE_CONNECT_PRIVATE_KEY && !process.env.ASC_PRIVATE_KEY)
+  ) {
+    throw new Error(
+      [
+        'Missing App Store Connect API credentials.',
+        'Set ASC_ISSUER_ID, ASC_KEY_ID, and ASC_KEY_PATH (or ASC_PRIVATE_KEY).',
+      ].join(' ')
+    );
+  }
+
+  if (!appId) {
+    throw new Error('ASC_APP_ID is required for App Store review submission.');
+  }
+
+  return {
+    appId,
+    issuerId,
+    keyId,
+    privateKey: readAscPrivateKey(keyPathRaw),
+  };
+}
+
+function resolveAppStoreConnectUploadConfig() {
+  const issuerId = process.env.APP_STORE_CONNECT_ISSUER_ID || process.env.ASC_ISSUER_ID;
+  const keyId = process.env.APP_STORE_CONNECT_KEY_ID || process.env.ASC_KEY_ID;
+  const keyPathRaw =
+    process.env.APP_STORE_CONNECT_KEY_PATH ||
+    process.env.APP_STORE_CONNECT_PRIVATE_KEY_PATH ||
+    process.env.ASC_KEY_PATH;
+
+  if (!issuerId || !keyId || !keyPathRaw) {
+    return null;
+  }
+
+  const keyPath = path.isAbsolute(keyPathRaw)
+    ? keyPathRaw
+    : path.resolve(__dirname, '..', keyPathRaw);
+  if (!fs.existsSync(keyPath)) {
+    throw new Error(`App Store Connect API key not found at ${keyPath}`);
+  }
+
+  const expectedName = `AuthKey_${keyId}.p8`;
+  if (path.basename(keyPath) !== expectedName) {
+    throw new Error(
+      `ASC_KEY_PATH must point to ${expectedName} for altool API-key upload auth. Current path: ${keyPath}`
+    );
+  }
+
+  return {
+    issuerId,
+    keyId,
+    privateKeyDir: path.dirname(keyPath),
+  };
+}
+
+function createAppStoreConnectJwt(config) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: 'ES256', kid: config.keyId, typ: 'JWT' };
+  const payload = {
+    iss: config.issuerId,
+    exp: now + 20 * 60,
+    aud: 'appstoreconnect-v1',
+    iat: now,
+  };
+  const unsigned = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(
+    JSON.stringify(payload)
+  )}`;
+  const signer = crypto.createSign('SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const signature = signer.sign({ key: config.privateKey, dsaEncoding: 'ieee-p1363' });
+  return `${unsigned}.${base64UrlEncode(signature)}`;
+}
+
+function appendQuery(url, params) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      query.set(key, String(value));
+    }
+  }
+  const queryString = query.toString();
+  return queryString ? `${url}?${queryString}` : url;
+}
+
+async function ascRequest(token, pathOrUrl, options = {}) {
+  const url = pathOrUrl.startsWith('https://') ? pathOrUrl : `${ASC_BASE_URL}${pathOrUrl}`;
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
+  });
+
+  const contentType = response.headers.get('content-type') || '';
+  const text = await response.text();
+  let payload = text;
+  if (contentType.includes('application/json') && text.trim()) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = text;
+    }
+  } else if (!text.trim()) {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const err = new Error(
+      `ASC API request failed (${response.status}) for ${url}: ${JSON.stringify(payload)}`
+    );
+    err.status = response.status;
+    err.payload = payload;
+    err.url = url;
+    throw err;
+  }
+
+  return payload;
+}
+
+async function findOrCreateAppStoreVersion(token, appId, versionString) {
+  const queryUrl = appendQuery(`/apps/${appId}/appStoreVersions`, {
+    'filter[platform]': 'IOS',
+    'filter[versionString]': versionString,
+    'fields[appStoreVersions]': 'versionString,appStoreState,platform',
+    limit: 10,
+  });
+  const versions = await ascRequest(token, queryUrl);
+  const existing = (versions.data || []).find(
+    entry =>
+      entry?.attributes?.versionString === versionString && entry?.attributes?.platform === 'IOS'
+  );
+  if (existing) {
+    log(
+      `Using App Store version ${versionString} (${existing.id}, state=${existing.attributes?.appStoreState || 'unknown'})`
+    );
+    return existing;
+  }
+
+  log(`Creating App Store version ${versionString}...`);
+  const created = await ascRequest(token, '/appStoreVersions', {
+    method: 'POST',
+    body: JSON.stringify({
+      data: {
+        type: 'appStoreVersions',
+        attributes: {
+          platform: 'IOS',
+          versionString,
+        },
+        relationships: {
+          app: {
+            data: { type: 'apps', id: appId },
+          },
+        },
+      },
+    }),
+  });
+  success(`Created App Store version ${versionString}`);
+  return created.data;
+}
+
+async function listCandidateBuilds(token, appId, versionString, buildNumber) {
+  const buildNumberString = buildNumber == null ? null : String(buildNumber);
+  const buildsUrl = appendQuery(`/apps/${appId}/builds`, {
+    ...(buildNumberString ? { 'filter[version]': buildNumberString } : {}),
+    'fields[builds]': 'version,processingState,uploadedDate',
+    limit: 20,
+  });
+  const builds = await ascRequest(token, buildsUrl);
+  return (builds.data || []).filter(build => {
+    const attrs = build.attributes || {};
+    return !buildNumberString || String(attrs.version) === buildNumberString;
+  });
+}
+
+async function waitForProcessedBuild(token, appId, versionString, buildNumber) {
+  const timeoutMs = process.env.IOS_REVIEW_SUBMIT_WAIT_MS
+    ? Number(process.env.IOS_REVIEW_SUBMIT_WAIT_MS)
+    : 45 * 60 * 1000;
+  const pollMs = process.env.IOS_REVIEW_SUBMIT_POLL_MS
+    ? Number(process.env.IOS_REVIEW_SUBMIT_POLL_MS)
+    : 60 * 1000;
+  const deadline = Date.now() + (Number.isFinite(timeoutMs) ? timeoutMs : 45 * 60 * 1000);
+  const interval = Number.isFinite(pollMs) ? pollMs : 60 * 1000;
+
+  while (Date.now() < deadline) {
+    const builds = await listCandidateBuilds(token, appId, versionString, buildNumber);
+    const validBuild = builds.find(build => build.attributes?.processingState === 'VALID');
+    if (validBuild) {
+      success(
+        `Found processed iOS build ${versionString} (${validBuild.attributes?.version || 'unknown'})`
+      );
+      return validBuild;
+    }
+
+    const latestState = builds[0]?.attributes?.processingState || 'not found yet';
+    log(`Waiting for App Store build processing (${latestState})...`);
+    await new Promise(resolve => setTimeout(resolve, interval));
+  }
+
+  throw new Error(
+    `Timed out waiting for App Store Connect build ${versionString}${
+      buildNumber ? ` (${buildNumber})` : ''
+    } to finish processing.`
+  );
+}
+
+async function listReviewSubmissions(token, appId, states) {
+  const submissions = [];
+  for (const state of states) {
+    const response = await ascRequest(
+      token,
+      appendQuery('/reviewSubmissions', {
+        'filter[app]': appId,
+        'filter[platform]': 'IOS',
+        'filter[state]': state,
+        'fields[reviewSubmissions]': 'platform,submittedDate,state',
+        limit: 200,
+      })
+    );
+    submissions.push(...(Array.isArray(response?.data) ? response.data : []));
+  }
+  return submissions;
+}
+
+async function waitForReviewSubmissionCancellation(token, appId) {
+  const timeoutMs = process.env.IOS_CANCEL_REVIEW_WAIT_MS
+    ? Number(process.env.IOS_CANCEL_REVIEW_WAIT_MS)
+    : 120 * 1000;
+  const pollMs = process.env.IOS_CANCEL_REVIEW_POLL_MS
+    ? Number(process.env.IOS_CANCEL_REVIEW_POLL_MS)
+    : 5 * 1000;
+  const deadline = Date.now() + (Number.isFinite(timeoutMs) ? timeoutMs : 120 * 1000);
+  const interval = Number.isFinite(pollMs) ? pollMs : 5 * 1000;
+
+  while (Date.now() < deadline) {
+    const canceling = await listReviewSubmissions(token, appId, ['CANCELING']);
+    if (!canceling.length) {
+      return;
+    }
+    log(`Waiting for ${canceling.length} App Store review submission cancellation(s)...`);
+    await new Promise(resolve => setTimeout(resolve, interval));
+  }
+
+  log('Timed out waiting for previous App Store review submission cancellation; continuing.');
+}
+
+async function cancelPendingReviewSubmissions(token, appId) {
+  const statesToCancel = ['WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES'];
+  const submissions = await listReviewSubmissions(token, appId, statesToCancel);
+  if (!submissions.length) {
+    log('No pending App Store review submissions to cancel.');
+    return [];
+  }
+
+  for (const submission of submissions) {
+    const state = submission.attributes?.state || 'unknown';
+    log(`Canceling pending App Store review submission ${submission.id} (state=${state})...`);
+    await ascRequest(token, `/reviewSubmissions/${submission.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'reviewSubmissions',
+          id: submission.id,
+          attributes: {
+            canceled: true,
+          },
+        },
+      }),
+    });
+  }
+
+  await waitForReviewSubmissionCancellation(token, appId);
+  success(`Canceled ${submissions.length} pending App Store review submission(s)`);
+  return submissions;
+}
+
+async function attachBuildToVersion(token, versionId, buildId) {
+  log('Attaching processed build to App Store version...');
+  await ascRequest(token, `/appStoreVersions/${versionId}/relationships/build`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      data: {
+        type: 'builds',
+        id: buildId,
+      },
+    }),
+  });
+  success('Build attached to App Store version');
+}
+
+function resolveIosWhatsNew() {
+  if (process.env.IOS_WHATS_NEW) {
+    return process.env.IOS_WHATS_NEW.trim();
+  }
+  if (process.env.IOS_WHATS_NEW_FILE && fs.existsSync(process.env.IOS_WHATS_NEW_FILE)) {
+    return fs.readFileSync(process.env.IOS_WHATS_NEW_FILE, 'utf8').trim();
+  }
+  return null;
+}
+
+async function updateAppStoreReleaseNotes(token, versionId) {
+  const whatsNew = resolveIosWhatsNew();
+  if (!whatsNew) {
+    log('No IOS_WHATS_NEW or IOS_WHATS_NEW_FILE set; keeping existing App Store release notes.');
+    return;
+  }
+
+  const localizations = await ascRequest(
+    token,
+    appendQuery(`/appStoreVersions/${versionId}/appStoreVersionLocalizations`, {
+      'fields[appStoreVersionLocalizations]': 'locale,whatsNew',
+      limit: 200,
+    })
+  );
+  const entries = Array.isArray(localizations.data) ? localizations.data : [];
+  if (!entries.length) {
+    log('No App Store version localizations returned; skipping release notes update.');
+    return;
+  }
+
+  for (const localization of entries) {
+    await ascRequest(token, `/appStoreVersionLocalizations/${localization.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'appStoreVersionLocalizations',
+          id: localization.id,
+          attributes: {
+            whatsNew,
+          },
+        },
+      }),
+    });
+  }
+  success(`Updated release notes for ${entries.length} App Store localization(s)`);
+}
+
+function getArgValue(args, name) {
+  const inline = args.find(arg => arg.startsWith(`${name}=`));
+  if (inline) return inline.slice(name.length + 1);
+  const index = args.indexOf(name);
+  return index !== -1 ? args[index + 1] : null;
+}
+
+function parseCsv(value) {
+  if (!value) return [];
+  return String(value)
+    .split(',')
+    .map(entry => entry.trim())
+    .filter(Boolean);
+}
+
+function parseTestFlightGroupSelectors(args) {
+  return parseCsv(
+    getArgValue(args, '--testflight-groups') ||
+      process.env.IOS_TESTFLIGHT_GROUPS ||
+      process.env.TESTFLIGHT_GROUPS ||
+      ''
+  );
+}
+
+async function listBetaGroups(token, appId) {
+  const groups = await ascRequest(
+    token,
+    appendQuery(`/apps/${appId}/betaGroups`, {
+      'fields[betaGroups]': 'name,isInternalGroup,publicLinkEnabled,publicLink,createdDate',
+      limit: 200,
+    })
+  );
+  return Array.isArray(groups.data) ? groups.data : [];
+}
+
+function formatBetaGroup(group) {
+  const attrs = group.attributes || {};
+  const kind = attrs.isInternalGroup ? 'internal' : 'external';
+  return `${attrs.name || group.id} (${kind}, id=${group.id})`;
+}
+
+async function resolveBetaGroups(token, appId, selectors) {
+  const groups = await listBetaGroups(token, appId);
+  if (!groups.length) {
+    throw new Error('No TestFlight beta groups returned for this app.');
+  }
+
+  if (selectors.includes('all') || selectors.includes('*')) {
+    return groups;
+  }
+
+  if (!selectors.length) {
+    if (groups.length === 1) {
+      log(
+        `No IOS_TESTFLIGHT_GROUPS set; using the only TestFlight group: ${formatBetaGroup(groups[0])}`
+      );
+      return groups;
+    }
+    throw new Error(
+      [
+        'Multiple TestFlight groups exist. Set IOS_TESTFLIGHT_GROUPS or pass --testflight-groups.',
+        `Available groups: ${groups.map(formatBetaGroup).join(', ')}`,
+      ].join(' ')
+    );
+  }
+
+  const normalized = selector => selector.trim().toLowerCase();
+  const selected = [];
+  const missing = [];
+  for (const selector of selectors) {
+    const idMatch = groups.find(group => group.id === selector);
+    const matches = idMatch
+      ? [idMatch]
+      : groups.filter(group => normalized(group.attributes?.name || '') === normalized(selector));
+    if (matches.length) {
+      for (const match of matches) {
+        if (!selected.some(group => group.id === match.id)) {
+          selected.push(match);
+        }
+      }
+    } else {
+      missing.push(selector);
+    }
+  }
+
+  if (missing.length) {
+    throw new Error(
+      [
+        `Unknown TestFlight group(s): ${missing.join(', ')}`,
+        `Available groups: ${groups.map(formatBetaGroup).join(', ')}`,
+      ].join(' ')
+    );
+  }
+
+  return selected;
+}
+
+async function listBuildsSubmittedForBetaReview(token, appId) {
+  const states = ['WAITING_FOR_REVIEW', 'IN_REVIEW'];
+  const builds = [];
+  for (const state of states) {
+    const response = await ascRequest(
+      token,
+      appendQuery(`/apps/${appId}/builds`, {
+        'filter[betaReviewState]': state,
+        'filter[expired]': false,
+        'fields[builds]':
+          'version,processingState,uploadedDate,expired,betaReviewState,buildAudienceType',
+        limit: 200,
+      })
+    );
+    builds.push(...(Array.isArray(response?.data) ? response.data : []));
+  }
+  return builds;
+}
+
+async function expireBuildsSubmittedForBetaReview(token, appId, excludeBuildId = null) {
+  const builds = (await listBuildsSubmittedForBetaReview(token, appId)).filter(
+    build => build.id !== excludeBuildId
+  );
+  if (!builds.length) {
+    log('No pending TestFlight beta review builds to expire.');
+    return [];
+  }
+
+  for (const build of builds) {
+    const attrs = build.attributes || {};
+    log(
+      `Expiring TestFlight build ${attrs.version || build.id} (state=${attrs.betaReviewState || 'unknown'}) before new beta review...`
+    );
+    await ascRequest(token, `/builds/${build.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'builds',
+          id: build.id,
+          attributes: {
+            expired: true,
+          },
+        },
+      }),
+    });
+  }
+
+  success(`Expired ${builds.length} pending TestFlight beta review build(s)`);
+  return builds;
+}
+
+async function addBuildToBetaGroups(token, buildId, groups) {
+  log(`Adding build to TestFlight group(s): ${groups.map(formatBetaGroup).join(', ')}`);
+  await ascRequest(token, `/builds/${buildId}/relationships/betaGroups`, {
+    method: 'POST',
+    body: JSON.stringify({
+      data: groups.map(group => ({
+        type: 'betaGroups',
+        id: group.id,
+      })),
+    }),
+  });
+  success(`Build added to ${groups.length} TestFlight group(s)`);
+}
+
+async function readBetaReviewSubmissionForBuild(token, buildId) {
+  try {
+    const submission = await ascRequest(
+      token,
+      appendQuery(`/builds/${buildId}/betaAppReviewSubmission`, {
+        'fields[betaAppReviewSubmissions]': 'betaReviewState,submittedDate',
+      })
+    );
+    return submission?.data || null;
+  } catch (err) {
+    if (err.status === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function submitBetaReviewForBuild(token, buildId) {
+  const existing = await readBetaReviewSubmissionForBuild(token, buildId);
+  if (existing) {
+    const state = existing.attributes?.betaReviewState || 'unknown';
+    success(`TestFlight beta review already exists (submission=${existing.id}, state=${state})`);
+    return existing;
+  }
+
+  log('Submitting build for TestFlight beta review...');
+  try {
+    const submission = await ascRequest(token, '/betaAppReviewSubmissions', {
+      method: 'POST',
+      body: JSON.stringify({
+        data: {
+          type: 'betaAppReviewSubmissions',
+          relationships: {
+            build: {
+              data: { type: 'builds', id: buildId },
+            },
+          },
+        },
+      }),
+    });
+    const state = submission?.data?.attributes?.betaReviewState || 'unknown';
+    success(`Build submitted for TestFlight beta review (state=${state})`);
+    return submission?.data || null;
+  } catch (err) {
+    if (err.status === 409) {
+      const afterConflict = await readBetaReviewSubmissionForBuild(token, buildId);
+      if (afterConflict) {
+        const state = afterConflict.attributes?.betaReviewState || 'unknown';
+        success(
+          `TestFlight beta review already exists after conflict (submission=${afterConflict.id}, state=${state})`
+        );
+        return afterConflict;
+      }
+    }
+    throw err;
+  }
+}
+
+async function submitBuildToTestFlight(params) {
+  const { version, build, groupSelectors, submitBetaReview } = params;
+  if (typeof globalThis.fetch !== 'function') {
+    throw new Error('TestFlight automation requires Node.js with global fetch (Node 18+).');
+  }
+
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  const processedBuild = await waitForProcessedBuild(token, config.appId, version, build);
+  const groups = await resolveBetaGroups(token, config.appId, groupSelectors);
+  const hasExternalGroup = groups.some(group => group.attributes?.isInternalGroup === false);
+  if (hasExternalGroup && submitBetaReview) {
+    await expireBuildsSubmittedForBetaReview(token, config.appId, processedBuild.id);
+  }
+
+  await addBuildToBetaGroups(token, processedBuild.id, groups);
+
+  if (hasExternalGroup && submitBetaReview) {
+    await submitBetaReviewForBuild(token, processedBuild.id);
+  } else if (hasExternalGroup) {
+    log('Skipping TestFlight beta review because --no-submit-beta-review was provided.');
+  } else {
+    log('Selected TestFlight groups are internal; beta review is not required.');
+  }
+
+  return {
+    buildId: processedBuild.id,
+    groups: groups.map(group => ({
+      id: group.id,
+      name: group.attributes?.name || group.id,
+      isInternalGroup: Boolean(group.attributes?.isInternalGroup),
+    })),
+  };
+}
+
+async function validateTestFlightConfig(params) {
+  const { groupSelectors } = params;
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  const groups = await resolveBetaGroups(token, config.appId, groupSelectors);
+  log(`Validated TestFlight group(s): ${groups.map(formatBetaGroup).join(', ')}`);
+  const hasExternalGroup = groups.some(group => group.attributes?.isInternalGroup === false);
+  if (hasExternalGroup) {
+    log('External TestFlight group selected; deploy will submit the build for beta review.');
+  }
+}
+
+async function submitAppStoreVersionForReview(params) {
+  const { version, build } = params;
+  if (typeof globalThis.fetch !== 'function') {
+    throw new Error('App Store review submit requires Node.js with global fetch (Node 18+).');
+  }
+
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  await cancelPendingReviewSubmissions(token, config.appId);
+  const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version);
+  const processedBuild = await waitForProcessedBuild(token, config.appId, version, build);
+
+  await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
+  await updateAppStoreReleaseNotes(token, appStoreVersion.id);
+
+  log('Creating App Store review submission...');
+  const submission = await ascRequest(token, '/reviewSubmissions', {
+    method: 'POST',
+    body: JSON.stringify({
+      data: {
+        type: 'reviewSubmissions',
+        relationships: {
+          app: {
+            data: { type: 'apps', id: config.appId },
+          },
+        },
+      },
+    }),
+  });
+  const submissionId = submission?.data?.id;
+  if (!submissionId) {
+    throw new Error(`Review submission response missing id: ${JSON.stringify(submission)}`);
+  }
+
+  log('Adding iOS app version to review submission...');
+  await ascRequest(token, '/reviewSubmissionItems', {
+    method: 'POST',
+    body: JSON.stringify({
+      data: {
+        type: 'reviewSubmissionItems',
+        relationships: {
+          reviewSubmission: {
+            data: { type: 'reviewSubmissions', id: submissionId },
+          },
+          appStoreVersion: {
+            data: { type: 'appStoreVersions', id: appStoreVersion.id },
+          },
+        },
+      },
+    }),
+  });
+
+  log('Submitting App Store review submission...');
+  const submitted = await ascRequest(token, `/reviewSubmissions/${submissionId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      data: {
+        type: 'reviewSubmissions',
+        id: submissionId,
+        attributes: {
+          submitted: true,
+        },
+      },
+    }),
+  });
+
+  const state = submitted?.data?.attributes?.state || 'unknown';
+  success(`iOS app submitted for App Review (submission=${submissionId}, state=${state})`);
+  return { submissionId, state };
 }
 
 async function maybeTriggerAgenticAppStoreSubmit(params) {
@@ -746,11 +1482,20 @@ Options:
   --dry-run, -n      - Show what would happen without making changes
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload latest build without building
+  --submit-for-review - Submit uploaded build for App Review via App Store Connect API
+  --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
+  --no-testflight    - Skip TestFlight group assignment
+  --testflight-groups <names-or-ids> - Comma-separated TestFlight group names or IDs
+  --submit-beta-review - Submit external TestFlight build for beta review (default with --testflight)
+  --no-submit-beta-review - Skip external TestFlight beta review
+  --agentic-submit   - Fallback: use local Aglit/Computer Use to submit in App Store Connect UI
 
 Examples:
-  pnpm run deploy:ios                 # Build and upload to App Store
+  pnpm run deploy:ios                 # Build, upload, and add to TestFlight groups
   pnpm run deploy:ios minor           # Minor version bump
   pnpm run deploy:ios -- --build-only # Build IPA without uploading
+  pnpm run deploy:ios -- --submit-for-review
+  pnpm run deploy:ios -- --testflight --testflight-groups "Internal Testers,External Testers"
   pnpm run deploy:ios -- --dry-run    # Test without changes
 
 This command will:
@@ -769,6 +1514,9 @@ Requirements:
   * APPLE_APP_SPECIFIC_PASSWORD - App-specific password from appleid.apple.com
 - Optional overrides:
   * APPLE_TEAM_ID - Override the default Team ID
+  * ASC_APP_ID, ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_PATH - Required for --submit-for-review
+  * IOS_TESTFLIGHT_GROUPS - Comma-separated TestFlight group names or IDs for --testflight
+  * IOS_WHATS_NEW or IOS_WHATS_NEW_FILE - Optional release notes for --submit-for-review
 - Valid signing certificates in Keychain
 - Provisioning profiles configured in Xcode
 `);
@@ -785,8 +1533,21 @@ async function main() {
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
-  const versionType =
-    args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
+  const submitForReview =
+    args.includes('--submit-for-review') || process.env.IOS_SUBMIT_FOR_REVIEW === '1';
+  const submitToTestFlight =
+    !args.includes('--no-testflight') &&
+    !buildOnly &&
+    process.env.IOS_SUBMIT_TESTFLIGHT !== '0' &&
+    process.env.IOS_SUBMIT_TESTFLIGHT !== 'false';
+  const submitBetaReview =
+    !args.includes('--no-submit-beta-review') &&
+    (submitToTestFlight ||
+      args.includes('--submit-beta-review') ||
+      process.env.IOS_SUBMIT_BETA_REVIEW === '1');
+  const testFlightGroupSelectors = parseTestFlightGroupSelectors(args);
+  const agenticSubmit = args.includes('--agentic-submit') || process.env.IOS_AGENTIC_SUBMIT === '1';
+  const versionType = args.find(arg => ['patch', 'minor', 'major'].includes(arg)) || 'patch';
 
   // Validate version type
   if (!['patch', 'minor', 'major'].includes(versionType)) {
@@ -805,6 +1566,26 @@ async function main() {
   }
   if (uploadOnly) {
     log('📤 Upload only - using latest build');
+  }
+  if (submitForReview) {
+    log('Will submit iOS build for App Review through App Store Connect API');
+  }
+  if (submitToTestFlight) {
+    log(
+      `Will submit iOS build to TestFlight${
+        testFlightGroupSelectors.length ? ` for groups: ${testFlightGroupSelectors.join(', ')}` : ''
+      }`
+    );
+  }
+  if (agenticSubmit) {
+    log('Will use local Aglit/Computer Use fallback for App Store Connect submission');
+  }
+
+  if (buildOnly && (submitForReview || submitToTestFlight || agenticSubmit)) {
+    error(
+      '--submit-for-review/--testflight/--agentic-submit cannot be combined with --build-only.'
+    );
+    process.exit(1);
   }
 
   const signingConfig = resolveSigningConfig();
@@ -836,9 +1617,14 @@ async function main() {
       const currentVersion = getCurrentVersion();
       const currentBuild = getCurrentBuildNumber();
       log(`Current version: ${currentVersion} (build ${currentBuild})`);
-      log(
-        `Would bump to: ${versionType === 'major' ? '1.0.0' : versionType === 'minor' ? '0.2.0' : '0.1.7'} (build ${currentBuild + 1})`
-      );
+      const [major, minor, patch] = currentVersion.split('.').map(Number);
+      const nextVersion =
+        versionType === 'major'
+          ? `${major + 1}.0.0`
+          : versionType === 'minor'
+            ? `${major}.${minor + 1}.0`
+            : `${major}.${minor}.${patch + 1}`;
+      log(`Would bump to: ${nextVersion} (build ${currentBuild + 1})`);
       log(
         signingConfig.hasProfiles
           ? `Using manual signing profiles:\n- ${signingConfig.appProfileName}\n- ${signingConfig.extensionProfileName}`
@@ -852,7 +1638,25 @@ async function main() {
       }
 
       if (!buildOnly) {
-        log('Would upload to App Store Connect');
+        const ascUploadConfig = resolveAppStoreConnectUploadConfig();
+        log(
+          ascUploadConfig
+            ? `Would upload to App Store Connect using ASC API key ${ascUploadConfig.keyId}`
+            : 'Would upload to App Store Connect using Apple ID fallback credentials'
+        );
+        if (submitForReview) {
+          log('Would submit the uploaded build for App Review via App Store Connect API');
+        }
+        if (submitToTestFlight) {
+          log('Would add the uploaded build to TestFlight groups');
+          await validateTestFlightConfig({ groupSelectors: testFlightGroupSelectors });
+          if (submitBetaReview) {
+            log('Would submit external TestFlight build for beta review when required');
+          }
+        }
+        if (agenticSubmit) {
+          log('Would start local Aglit/Computer Use App Store Connect submission fallback');
+        }
       }
 
       log('Would commit and push changes');
@@ -903,6 +1707,27 @@ async function main() {
     // 3. Upload to App Store (unless build-only)
     if (!buildOnly) {
       uploadToAppStore(ipaPath);
+      if (submitToTestFlight) {
+        await submitBuildToTestFlight({
+          version: newVersion,
+          build: newBuild ?? getCurrentBuildNumber(),
+          groupSelectors: testFlightGroupSelectors,
+          submitBetaReview,
+        });
+      }
+      if (submitForReview) {
+        await submitAppStoreVersionForReview({
+          version: newVersion,
+          build: newBuild ?? getCurrentBuildNumber(),
+        });
+      } else if (agenticSubmit) {
+        await maybeTriggerAgenticAppStoreSubmit({
+          enabled: true,
+          ipaPath,
+          version: newVersion,
+          build: newBuild ?? getCurrentBuildNumber(),
+        });
+      }
     } else {
       success(`Build complete! IPA location: ${ipaPath}`);
       log('To upload later, run with --upload-only');

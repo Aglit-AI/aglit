@@ -161,8 +161,12 @@ function getFirebaseProjectIdFromGoogleServices() {
   }
 }
 
-function getGcloudAccessToken() {
-  const token = run('gcloud auth print-access-token', { silent: true, allowFail: true });
+function getGcloudAccessToken(scope) {
+  const scopeArg = scope ? ` --scopes=${quoteShellArg(scope)}` : '';
+  const token = run(`gcloud auth print-access-token${scopeArg}`, {
+    silent: true,
+    allowFail: true,
+  });
   if (!token) {
     return null;
   }
@@ -195,9 +199,11 @@ async function firebaseRequest(url, accessToken, options = {}) {
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await response.json()
-    : await response.text();
+  const responseText = await response.text();
+  const payload =
+    contentType.includes('application/json') && responseText
+      ? JSON.parse(responseText)
+      : responseText || null;
 
   if (!response.ok) {
     if (response.status === 403) {
@@ -442,9 +448,11 @@ async function googlePlayRequest(url, token, options = {}) {
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await response.json()
-    : await response.text();
+  const responseText = await response.text();
+  const payload =
+    contentType.includes('application/json') && responseText
+      ? JSON.parse(responseText)
+      : responseText || null;
 
   if (!response.ok) {
     throw new Error(
@@ -717,7 +725,8 @@ function buildEAS() {
   success('Android build submitted to EAS');
 }
 
-async function submitToGooglePlay(artifactPath, track) {
+async function submitToGooglePlay(artifactPath, track, options = {}) {
+  const { sendForReview = false } = options;
   log('Submitting Android app to Google Play...');
 
   if (typeof fetch !== 'function') {
@@ -731,7 +740,7 @@ async function submitToGooglePlay(artifactPath, track) {
       const candidate = path.isAbsolute(fromEnvPath)
         ? fromEnvPath
         : path.resolve(__dirname, '..', fromEnvPath);
-      if (fs.existsSync(candidate)) return candidate;
+      if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) return candidate;
     }
 
     const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
@@ -765,15 +774,6 @@ async function submitToGooglePlay(artifactPath, track) {
     return null;
   };
 
-  const keyPath = resolveServiceAccountKeyPath();
-  if (!keyPath) {
-    error('Google Play service account key not available - skipping Google Play submission');
-    error(
-      'Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH in packages/mobile-app/.env.local, or set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, or configure gcloud access.'
-    );
-    return;
-  }
-
   const packageName = getAndroidPackageName();
   if (!packageName) {
     error('Android package name not found in app.json (expo.android.package)');
@@ -801,13 +801,32 @@ async function submitToGooglePlay(artifactPath, track) {
   // Last-chance scan for submit-only mode where main() didn't have an artifactPath.
   securityScanReleaseArtifact(resolvedArtifact);
 
-  const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
-  if (!serviceAccount.client_email || !serviceAccount.private_key) {
-    error('Service account JSON missing client_email or private_key');
+  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
+  const keyPath = resolveServiceAccountKeyPath();
+  if (keyPath) {
+    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      error('Service account JSON missing client_email or private_key');
+      return;
+    }
+    accessToken = await getGooglePlayAccessToken(serviceAccount);
+  }
+
+  if (!accessToken) {
+    accessToken = getGcloudAccessToken('https://www.googleapis.com/auth/androidpublisher');
+    if (accessToken) {
+      log('Using gcloud access token for Google Play submission.');
+    }
+  }
+
+  if (!accessToken) {
+    error('Google Play credentials not available - skipping Google Play submission');
+    error(
+      'Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH, GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, GOOGLE_PLAY_ACCESS_TOKEN, or configure gcloud access.'
+    );
     return;
   }
 
-  const accessToken = await getGooglePlayAccessToken(serviceAccount);
   const baseUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}`;
 
   log(`Creating edit for ${packageName}...`);
@@ -858,30 +877,41 @@ async function submitToGooglePlay(artifactPath, track) {
     }),
   });
 
-  log('Committing edit...');
-  try {
-    // Some Play Console states require this flag so commits don't auto-send for review.
-    await googlePlayRequest(
-      `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
-      accessToken,
-      {
-        method: 'POST',
-      }
-    );
-  } catch (commitError) {
-    const errorMessage = commitError instanceof Error ? commitError.message : String(commitError);
-    const shouldRetryWithoutFlag =
-      errorMessage.includes('changesNotSentForReview') && errorMessage.includes('must not be set');
-    if (!shouldRetryWithoutFlag) {
-      throw commitError;
-    }
-    log('Play rejected changesNotSentForReview flag; retrying commit without it...');
+  log(sendForReview ? 'Committing edit and sending for review...' : 'Committing edit...');
+  if (sendForReview) {
     await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
       method: 'POST',
     });
+  } else {
+    try {
+      // Some Play Console states require this flag so commits don't auto-send for review.
+      await googlePlayRequest(
+        `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+        accessToken,
+        {
+          method: 'POST',
+        }
+      );
+    } catch (commitError) {
+      const errorMessage = commitError instanceof Error ? commitError.message : String(commitError);
+      const shouldRetryWithoutFlag =
+        errorMessage.includes('changesNotSentForReview') &&
+        errorMessage.includes('must not be set');
+      if (!shouldRetryWithoutFlag) {
+        throw commitError;
+      }
+      log('Play rejected changesNotSentForReview flag; retrying commit without it...');
+      await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+        method: 'POST',
+      });
+    }
   }
 
-  success(`Android app submitted to Google Play Console (${releaseTrack} track)`);
+  success(
+    sendForReview
+      ? `Android app submitted to Google Play review (${releaseTrack} track)`
+      : `Android app submitted to Google Play Console (${releaseTrack} track)`
+  );
 }
 
 function commitAndTag(version, versionCode) {
@@ -924,6 +954,7 @@ Options:
   --skip-git         - Skip git commit/tag/push
   --track <name>     - Google Play track (internal, alpha, beta, production)
   --artifact <path>  - Override artifact path for submission
+  --send-for-review  - Commit Play edit without changesNotSentForReview=true
   --sync-google-services - Refresh android/app/google-services.json from Firebase via gcloud
   --android-only     - (Legacy) Android only mode (default behavior)
 
@@ -933,6 +964,7 @@ Examples:
   pnpm run deploy:android -- --build-only  # Build without store submission
   pnpm run deploy:android -- --apk         # Build APK for direct install
   pnpm run deploy:android -- --eas         # Use EAS cloud build
+  pnpm run deploy:android -- --send-for-review --track production
   pnpm run deploy:android -- --dry-run     # Test without changes
 
 This command will:
@@ -988,6 +1020,8 @@ async function main() {
   const skipVersionBump = args.includes('--no-bump');
   const skipClean = args.includes('--skip-clean');
   const skipGit = args.includes('--skip-git');
+  const sendForReview =
+    args.includes('--send-for-review') || process.env.GOOGLE_PLAY_SEND_FOR_REVIEW === '1';
   const syncGoogleServices =
     args.includes('--sync-google-services') ||
     process.env.AGLIT_ANDROID_SYNC_GOOGLE_SERVICES === '1';
@@ -1043,6 +1077,7 @@ async function main() {
   if (skipVersionBump) log('Skipping version bump (using current version)');
   if (skipClean) log('Skipping Gradle clean step');
   if (skipGit) log('Skipping git commit/tag/push');
+  if (sendForReview) log('Will send Google Play changes for review on commit');
   if (syncGoogleServices) log('Will sync google-services.json from Firebase via gcloud');
   if (track) log(`Using Google Play track: ${track}`);
   if (artifactOverride) log(`Using artifact path: ${artifactOverride}`);
@@ -1123,7 +1158,9 @@ async function main() {
       }
       if (!buildOnly) {
         log(
-          `Would submit to Google Play (${track || process.env.GOOGLE_PLAY_TRACK || 'internal'} track)`
+          `Would submit to Google Play (${track || process.env.GOOGLE_PLAY_TRACK || 'internal'} track)${
+            sendForReview ? ' and send for review' : ''
+          }`
         );
       }
       log('Would commit and push changes');
@@ -1162,7 +1199,7 @@ async function main() {
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      await submitToGooglePlay(artifactPath, track);
+      await submitToGooglePlay(artifactPath, track, { sendForReview });
     } else {
       success(`Build complete! Artifact: ${artifactPath || '(EAS cloud)'}`);
       log('To submit later, run with --submit-only');

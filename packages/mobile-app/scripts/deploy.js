@@ -29,6 +29,58 @@ function run(script, args) {
   }
 }
 
+function stripOptionsWithValues(args, optionNames) {
+  const result = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--') {
+      continue;
+    }
+    const inlineName = optionNames.find(name => arg.startsWith(`${name}=`));
+    if (inlineName) {
+      continue;
+    }
+    if (optionNames.includes(arg)) {
+      index += 1;
+      continue;
+    }
+    result.push(arg);
+  }
+  return result;
+}
+
+function argsForIos(args) {
+  return stripOptionsWithValues(args, ['--track', '--artifact']).filter(
+    arg =>
+      ![
+        '--android-only',
+        '--send-for-review',
+        '--sync-google-services',
+        '--apk',
+        '--eas',
+        '--skip-clean',
+      ].includes(arg)
+  );
+}
+
+function argsForAndroid(args) {
+  return stripOptionsWithValues(args, ['--testflight-groups'])
+    .filter(
+      arg =>
+        ![
+          '--',
+          '--submit-for-review',
+          '--agentic-submit',
+          '--testflight',
+          '--submit-testflight',
+          '--no-testflight',
+          '--submit-beta-review',
+          '--no-submit-beta-review',
+        ].includes(arg)
+    )
+    .concat('--android-only');
+}
+
 function showHelp() {
   console.log(`
 Mobile Deployment
@@ -50,6 +102,7 @@ Examples:
   pnpm run deploy minor -- --ios  # Force iOS deploy
   pnpm run deploy -- --android    # Force Android deploy
   pnpm run deploy -- --all        # iOS then Android (macOS only)
+  pnpm run deploy:review          # iOS + Android and send both for review
 
 This command delegates to:
   - scripts/deploy-ios.js
@@ -82,9 +135,9 @@ function main() {
       process.exit(1);
     }
     log('Deploying iOS...');
-    run(path.join(__dirname, 'deploy-ios.js'), filteredArgs);
+    run(path.join(__dirname, 'deploy-ios.js'), argsForIos(filteredArgs));
     log('Deploying Android...');
-    run(path.join(__dirname, 'deploy-android.js'), [...filteredArgs, '--android-only']);
+    run(path.join(__dirname, 'deploy-android.js'), argsForAndroid(filteredArgs));
     return;
   }
 
@@ -94,30 +147,30 @@ function main() {
   }
 
   if (wantsIos) {
-    run(path.join(__dirname, 'deploy-ios.js'), filteredArgs);
+    run(path.join(__dirname, 'deploy-ios.js'), argsForIos(filteredArgs));
     return;
   }
 
   if (wantsAndroid) {
-    run(path.join(__dirname, 'deploy-android.js'), [...filteredArgs, '--android-only']);
+    run(path.join(__dirname, 'deploy-android.js'), argsForAndroid(filteredArgs));
     return;
   }
 
   // Default: platform-appropriate deploy
   if (isMac) {
     log('Defaulting to iOS deployment on macOS.');
-    run(path.join(__dirname, 'deploy-ios.js'), filteredArgs);
+    run(path.join(__dirname, 'deploy-ios.js'), argsForIos(filteredArgs));
     return;
   }
 
   if (isWindows) {
     log('Defaulting to Android deployment on Windows.');
-    run(path.join(__dirname, 'deploy-android.js'), [...filteredArgs, '--android-only']);
+    run(path.join(__dirname, 'deploy-android.js'), argsForAndroid(filteredArgs));
     return;
   }
 
   log('Defaulting to Android deployment on non-macOS.');
-  run(path.join(__dirname, 'deploy-android.js'), [...filteredArgs, '--android-only']);
+  run(path.join(__dirname, 'deploy-android.js'), argsForAndroid(filteredArgs));
 }
 
 if (require.main === module) {

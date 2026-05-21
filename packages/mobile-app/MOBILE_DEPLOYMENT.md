@@ -10,7 +10,7 @@
 ```bash
 cd packages/mobile-app
 
-# Deploy iOS (builds locally with Xcode)
+# Deploy iOS (builds locally with Xcode, uploads, and assigns TestFlight groups)
 pnpm run deploy:ios
 
 # Deploy Android (builds locally with Gradle)
@@ -38,10 +38,10 @@ pnpm run dev:android      # Android emulator
 - Apple Developer account (Team ID: 8DVJD3J343)
 - Environment variables in `.env.local`:
   ```bash
-  APPLE_ID=developers@aglit.ai
-  # Generate in Apple ID -> Sign-In and Security -> App-Specific Passwords
-  # Never commit this value.
-  APPLE_APP_SPECIFIC_PASSWORD=xxxx-xxxx-xxxx-xxxx
+  ASC_APP_ID=1234567890
+  ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+  ASC_KEY_ID=XXXXXXXXXX
+  ASC_KEY_PATH=./AuthKey_XXXXXXXXXX.p8
   ```
 
 **Signing Setup:**
@@ -182,14 +182,20 @@ EXPO_TOKEN=your-expo-token-here
 Your `.env.local` should look like:
 
 ```bash
-# Apple Developer Configuration
-APPLE_ID=developers@aglit.ai
-APPLE_APP_SPECIFIC_PASSWORD=xxxx-xxxx-xxxx-xxxx
+# Apple Developer Configuration (fallback only; ASC API key is preferred for upload/review)
+# APPLE_ID=developers@aglit.ai
+# APPLE_APP_SPECIFIC_PASSWORD=xxxx-xxxx-xxxx-xxxx
 APPLE_TEAM_ID=8DVJD3J343
 ASC_APP_ID=1234567890  # Get from App Store Connect
+ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+ASC_KEY_ID=XXXXXXXXXX
+ASC_KEY_PATH=./AuthKey_XXXXXXXXXX.p8
+IOS_TESTFLIGHT_GROUPS=all
 
 # Google Play Configuration
 GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH=./google-play-key.json
+# Or use an already-configured gcloud service account:
+# CLOUDSDK_CORE_ACCOUNT=allen@aglit.ai
 
 # Android Release Keystore (auto-generated on first deploy if missing)
 ANDROID_KEYSTORE_PASSWORD=your-keystore-password
@@ -210,8 +216,14 @@ EXPO_TOKEN=your-expo-token-here
 ### iOS Deployment (Local Xcode Build)
 
 ```bash
-# Full deployment (build + upload to App Store)
+# Full deployment (build + upload to App Store + add to TestFlight groups)
 pnpm run deploy:ios
+
+# Full deployment + TestFlight + submit uploaded build for App Review
+pnpm run deploy:ios:review
+
+# Submit for review with explicit release notes
+IOS_WHATS_NEW_FILE=./release-notes.txt pnpm run deploy:ios:review
 
 # Version bumps
 pnpm run deploy:ios patch   # 0.1.0 → 0.1.1 (default)
@@ -224,14 +236,14 @@ pnpm run deploy:ios -- --build-only
 # Upload only (use existing IPA)
 pnpm run deploy:ios -- --upload-only
 
+# Skip default TestFlight group assignment
+pnpm run deploy:ios -- --no-testflight
+
 # Dry run (test without changes)
 pnpm run deploy:ios -- --dry-run
 
-# Upload + start an agentic chat to finish App Store Connect steps (default)
-IOS_WHATS_NEW_FILE=./release-notes.txt pnpm run deploy:ios
-
-# Skip agentic submission if you want to handle App Store Connect manually
-pnpm run deploy:ios -- --no-agentic-submit
+# Submit App Store review with explicit release notes
+IOS_WHATS_NEW_FILE=./release-notes.txt pnpm run deploy:ios:review
 ```
 
 ### Agentic App Store Connect Submission (Optional)
@@ -264,6 +276,9 @@ Configuration (env vars):
 # Full deployment (build AAB locally + upload to Google Play)
 pnpm run deploy:android
 
+# Full deployment + send Google Play production changes for review
+pnpm run deploy:android:review
+
 # Version bumps
 pnpm run deploy:android patch   # 0.1.0 → 0.1.1 (default)
 pnpm run deploy:android minor   # 0.1.0 → 0.2.0
@@ -281,6 +296,12 @@ pnpm run deploy:android -- --eas
 # Submit latest build without rebuilding
 pnpm run deploy:android -- --submit-only
 
+# Submit latest build and send changes for review
+pnpm run deploy:android -- --submit-only --send-for-review
+
+# Use a non-production review track if needed
+pnpm run deploy:android:review -- --track internal
+
 # Dry run (test without changes)
 pnpm run deploy:android -- --dry-run
 ```
@@ -290,6 +311,9 @@ pnpm run deploy:android -- --dry-run
 ```bash
 # iOS (local Xcode) + Android (local Gradle)
 pnpm run deploy
+
+# iOS + Android and submit both for review (macOS only, Android production track)
+pnpm run deploy:review
 
 # With version bumps
 pnpm run deploy minor
@@ -322,8 +346,20 @@ pnpm run deploy:android -- --dry-run
 2. **Clean Build**: Clean previous Xcode builds
 3. **Create Archive**: Build iOS archive with Xcode (~5-10 minutes)
 4. **Export IPA**: Export IPA for App Store distribution
-5. **Upload**: Upload to App Store Connect using `altool`
-6. **Git Tag**: Create and push git tag `mobile-ios-v{version}`
+5. **Upload**: Upload to App Store Connect using `altool` with the ASC API key
+6. **TestFlight**: Add the processed build to configured TestFlight groups
+7. **Git Tag**: Create and push git tag `mobile-ios-v{version}`
+
+`pnpm run deploy:ios` adds each uploaded build to TestFlight by default. Set
+`IOS_TESTFLIGHT_GROUPS` to comma-separated TestFlight group names or IDs, or `all` to target every
+group. Pass `--no-testflight` or set `IOS_SUBMIT_TESTFLIGHT=0` to skip group assignment.
+
+Use `pnpm run deploy:ios:review` to also submit the processed build for App Review via the App Store
+Connect API. If any configured TestFlight group is external, the deploy submits the build for
+TestFlight beta review as well. Before creating new submissions, the script cancels pending App
+Store review submissions and expires any previous TestFlight build waiting for, or currently in,
+beta review. This requires `ASC_APP_ID`, `ASC_ISSUER_ID`, `ASC_KEY_ID`, and `ASC_KEY_PATH` in the
+environment or `packages/mobile-app/.env.local`.
 
 **Benefits:**
 - ⚡ Faster (no cloud queue wait)
@@ -340,8 +376,12 @@ pnpm run deploy:android -- --dry-run
 3. **Generate Keystore**: Auto-generate release keystore if missing (first deploy only)
 4. **Clean Build**: Clean previous Gradle builds
 5. **Build AAB**: Build release AAB with `./gradlew bundleRelease`
-6. **Submit**: Upload to Google Play Console (internal track) via `eas submit`
+6. **Submit**: Upload to Google Play Console (internal track by default)
 7. **Git Tag**: Create and push git tag `mobile-android-v{version}`
+
+Use `pnpm run deploy:android:review` to upload to the production track and commit the Play edit
+without `changesNotSentForReview=true`, which sends the release changes for Google review. Pass
+`--track internal`, `--track alpha`, or `--track beta` to target another track.
 
 **Benefits (local build):**
 - Unlimited builds (no EAS quota)
@@ -416,8 +456,9 @@ xcode-select --install
 4. Try build again
 
 **"Upload failed: Invalid credentials"**
-- Verify `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD` in `.env.local`
-- Get new app-specific password from https://appleid.apple.com
+- Verify `ASC_ISSUER_ID`, `ASC_KEY_ID`, and `ASC_KEY_PATH` in `.env.local`
+- Confirm the `.p8` filename is `AuthKey_<ASC_KEY_ID>.p8`
+- Fallback only: verify `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`
 
 **"Build succeeded but IPA too large"**
 - Check for unnecessary assets in `assets/` folder
@@ -500,6 +541,8 @@ cat app.json | grep version
 - [ ] Create app in App Store Connect
 - [ ] Get App Store Connect App ID (ASC_APP_ID)
 - [ ] Add Apple credentials to `.env.local`
+- [ ] Create an App Store Connect API key with App Manager access
+- [ ] Add `ASC_ISSUER_ID`, `ASC_KEY_ID`, and `ASC_KEY_PATH` to `.env.local`
 
 ### Android
 - [ ] Install JDK 17: `brew install --cask temurin@17` (version locked in `.java-version`)
@@ -510,6 +553,7 @@ cat app.json | grep version
 - [ ] Create Google Cloud service account for Play Store uploads
 - [ ] Download `google-play-key.json` to `packages/mobile-app/`
 - [ ] Grant service account access in Play Console
+- [ ] Grant service account permission to create/edit releases and send changes for review
 
 ### Common
 - [ ] Fill in all values in `.env.local` (copy from `.env.local.example`)

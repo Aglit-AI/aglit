@@ -56,6 +56,7 @@ function parseArgs() {
   const json = args.includes('--json');
   const buildsOnly = args.includes('--builds');
   const versionsOnly = args.includes('--versions');
+  const betaGroupsOnly = args.includes('--beta-groups');
   const limitIndex = args.findIndex(arg => arg === '--limit');
   const limitInline = args.find(arg => arg.startsWith('--limit='));
   const limit = limitInline
@@ -77,9 +78,11 @@ function parseArgs() {
     : appIdIndex !== -1
       ? args[appIdIndex + 1]
       : null;
-  const showBuilds = buildsOnly || (!buildsOnly && !versionsOnly);
-  const showVersions = versionsOnly || (!buildsOnly && !versionsOnly);
-  return { json, showBuilds, showVersions, limit, platform, appId };
+  const explicitMode = buildsOnly || versionsOnly || betaGroupsOnly;
+  const showBuilds = buildsOnly || !explicitMode;
+  const showVersions = versionsOnly || !explicitMode;
+  const showBetaGroups = betaGroupsOnly;
+  return { json, showBuilds, showVersions, showBetaGroups, limit, platform, appId };
 }
 
 function readPrivateKey(keyPath) {
@@ -116,9 +119,17 @@ async function ascRequest(url, token, options = {}) {
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await response.json()
-    : await response.text();
+  const text = await response.text();
+  let payload = text;
+  if (contentType.includes('application/json') && text.trim()) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = text;
+    }
+  } else if (!text.trim()) {
+    payload = null;
+  }
 
   if (!response.ok) {
     throw new Error(`ASC API request failed (${response.status}): ${JSON.stringify(payload)}`);
@@ -129,13 +140,11 @@ async function ascRequest(url, token, options = {}) {
 
 function formatBuild(build) {
   const attrs = build.attributes || {};
-  const version = attrs.version || 'unknown';
-  const buildNumber = attrs.buildNumber || 'unknown';
-  const platform = attrs.platform || 'unknown';
+  const buildNumber = attrs.version || 'unknown';
   const state = attrs.processingState || 'unknown';
   const uploaded = attrs.uploadedDate || 'unknown';
   const expires = attrs.expirationDate || 'n/a';
-  return `- ${version} (${buildNumber}) | platform=${platform} | processing=${state} | uploaded=${uploaded} | expires=${expires}`;
+  return `- build=${buildNumber} | processing=${state} | uploaded=${uploaded} | expires=${expires}`;
 }
 
 function formatVersion(version) {
@@ -148,13 +157,21 @@ function formatVersion(version) {
   return `- ${versionString} | platform=${platform} | state=${state} | releaseType=${releaseType} | created=${created}`;
 }
 
+function formatBetaGroup(group) {
+  const attrs = group.attributes || {};
+  const name = attrs.name || group.id;
+  const kind = attrs.isInternalGroup ? 'internal' : 'external';
+  const link = attrs.publicLinkEnabled ? 'publicLink=enabled' : 'publicLink=disabled';
+  return `- ${name} | ${kind} | ${link} | id=${group.id}`;
+}
+
 async function main() {
   if (typeof fetch !== 'function') {
     error('Global fetch is not available. Use Node 18+.');
     process.exit(1);
   }
 
-  const { json, showBuilds, showVersions, limit, platform, appId } = parseArgs();
+  const { json, showBuilds, showVersions, showBetaGroups, limit, platform, appId } = parseArgs();
 
   const issuerId = process.env.APP_STORE_CONNECT_ISSUER_ID || process.env.ASC_ISSUER_ID;
   const keyId = process.env.APP_STORE_CONNECT_KEY_ID || process.env.ASC_KEY_ID;
@@ -221,7 +238,7 @@ async function main() {
   if (showBuilds) {
     const buildsUrl = `${baseUrl}/apps/${appStoreAppId}/builds?${
       queryParts.length ? `${queryParts.join('&')}&` : ''
-    }sort=-uploadedDate&fields[builds]=version,buildNumber,platform,processingState,uploadedDate,expirationDate`;
+    }fields[builds]=version,processingState,uploadedDate,expirationDate`;
     const builds = await ascRequest(buildsUrl, token);
 
     if (json && !showVersions) {
@@ -233,6 +250,23 @@ async function main() {
         log('No builds returned.');
       } else {
         data.forEach(entry => console.log(formatBuild(entry)));
+      }
+    }
+  }
+
+  if (showBetaGroups) {
+    const betaGroupsUrl = `${baseUrl}/apps/${appStoreAppId}/betaGroups?limit=200&fields[betaGroups]=name,isInternalGroup,publicLinkEnabled,publicLink,createdDate`;
+    const betaGroups = await ascRequest(betaGroupsUrl, token);
+
+    if (json && !showVersions && !showBuilds) {
+      console.log(JSON.stringify({ betaGroups }, null, 2));
+    } else if (!json) {
+      log('TestFlight Beta Groups');
+      const data = Array.isArray(betaGroups.data) ? betaGroups.data : [];
+      if (!data.length) {
+        log('No TestFlight beta groups returned.');
+      } else {
+        data.forEach(entry => console.log(formatBetaGroup(entry)));
       }
     }
   }
