@@ -154,6 +154,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   APNS_TEAM_ID: string;
   APNS_USE_SANDBOX?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
+  AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
+  AGLIT_APP_REVIEW_LOGIN_CODE?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?: string;
   GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
@@ -2588,7 +2590,10 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
         const { user } = await userService.getUser(session.userId);
         userProfile = user;
       } catch (error) {
-        console.warn('[UserManagement] Failed to load user profile for public session header:', error);
+        console.warn(
+          '[UserManagement] Failed to load user profile for public session header:',
+          error
+        );
       }
 
       const authenticatedUser = {
@@ -2962,6 +2967,29 @@ const normalizeEmailAddress = (value: unknown): string | null => {
     return null;
   }
   return normalized;
+};
+
+const resolveAppReviewLoginCode = (env: Env): string | null => {
+  const code = env.AGLIT_APP_REVIEW_LOGIN_CODE?.trim();
+  return code && EMAIL_LOGIN_CODE_RE.test(code) ? code : null;
+};
+
+const resolveAppReviewLoginEmails = (env: Env): string[] =>
+  (env.AGLIT_APP_REVIEW_LOGIN_EMAILS || '')
+    .split(',')
+    .map(entry => normalizeEmailAddress(entry))
+    .filter((entry): entry is string => Boolean(entry));
+
+const isAppReviewLoginEmail = (env: Env, email: string): boolean =>
+  Boolean(resolveAppReviewLoginCode(env)) && resolveAppReviewLoginEmails(env).includes(email);
+
+const isAppReviewLoginCode = (env: Env, email: string, code: string): boolean => {
+  const reviewCode = resolveAppReviewLoginCode(env);
+  return (
+    Boolean(reviewCode) &&
+    resolveAppReviewLoginEmails(env).includes(email) &&
+    timingSafeEqualHex(reviewCode!, code)
+  );
 };
 
 const resolveClientIp = (req: WorkerContext['req']): string => {
@@ -3522,6 +3550,15 @@ app.post('/auth/email/request-code', async c => {
       });
     }
 
+    if (isAppReviewLoginEmail(c.env, normalizedEmail)) {
+      return c.json({
+        success: true,
+        codeSent: true,
+        expiresInSeconds: 24 * 60 * 60,
+        delivery: 'app-review-fixed-code',
+      });
+    }
+
     const clientIp = resolveClientIp(c.req);
     const requestIpCount = await incrementRateLimit(
       c.env.USER_SESSIONS,
@@ -3722,75 +3759,79 @@ app.post('/auth/email/verify-code', async c => {
       );
     }
 
-    const challengeKey = challengeKeyForEmail(normalizedEmail);
-    const challengeRaw = await c.env.USER_SESSIONS.get(challengeKey, 'text');
-    if (!challengeRaw) {
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid or expired verification code.',
-        },
-        401
-      );
-    }
+    const appReviewCodeMatches = isAppReviewLoginCode(c.env, normalizedEmail, normalizedCode);
 
-    let challenge: EmailLoginChallengeRecord;
-    try {
-      challenge = JSON.parse(challengeRaw) as EmailLoginChallengeRecord;
-    } catch {
-      await c.env.USER_SESSIONS.delete(challengeKey);
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid or expired verification code.',
-        },
-        401
-      );
-    }
-
-    const now = Date.now();
-    if (challenge.expiresAt <= now) {
-      await c.env.USER_SESSIONS.delete(challengeKey);
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid or expired verification code.',
-        },
-        401
-      );
-    }
-
-    const storedCode = typeof challenge.code === 'string' ? challenge.code.trim() : '';
-    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
-    const matches =
-      storedCode.length > 0
-        ? timingSafeEqualHex(storedCode, normalizedCode)
-        : signingSecret && challenge.codeHash
-          ? timingSafeEqualHex(
-              await hashEmailLoginCode(signingSecret!, normalizedEmail, normalizedCode),
-              challenge.codeHash!
-            )
-          : false;
-    if (!matches) {
-      challenge.attempts = Number.isFinite(challenge.attempts) ? challenge.attempts + 1 : 1;
-      if (challenge.attempts >= EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS) {
-        await c.env.USER_SESSIONS.delete(challengeKey);
-      } else {
-        const remainingTtlSeconds = Math.max(1, Math.floor((challenge.expiresAt - now) / 1000));
-        await c.env.USER_SESSIONS.put(challengeKey, JSON.stringify(challenge), {
-          expirationTtl: remainingTtlSeconds,
-        });
+    if (!appReviewCodeMatches) {
+      const challengeKey = challengeKeyForEmail(normalizedEmail);
+      const challengeRaw = await c.env.USER_SESSIONS.get(challengeKey, 'text');
+      if (!challengeRaw) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid or expired verification code.',
+          },
+          401
+        );
       }
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid or expired verification code.',
-        },
-        401
-      );
-    }
 
-    await c.env.USER_SESSIONS.delete(challengeKey);
+      let challenge: EmailLoginChallengeRecord;
+      try {
+        challenge = JSON.parse(challengeRaw) as EmailLoginChallengeRecord;
+      } catch {
+        await c.env.USER_SESSIONS.delete(challengeKey);
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid or expired verification code.',
+          },
+          401
+        );
+      }
+
+      const now = Date.now();
+      if (challenge.expiresAt <= now) {
+        await c.env.USER_SESSIONS.delete(challengeKey);
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid or expired verification code.',
+          },
+          401
+        );
+      }
+
+      const storedCode = typeof challenge.code === 'string' ? challenge.code.trim() : '';
+      const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
+      const matches =
+        storedCode.length > 0
+          ? timingSafeEqualHex(storedCode, normalizedCode)
+          : signingSecret && challenge.codeHash
+            ? timingSafeEqualHex(
+                await hashEmailLoginCode(signingSecret!, normalizedEmail, normalizedCode),
+                challenge.codeHash!
+              )
+            : false;
+      if (!matches) {
+        challenge.attempts = Number.isFinite(challenge.attempts) ? challenge.attempts + 1 : 1;
+        if (challenge.attempts >= EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS) {
+          await c.env.USER_SESSIONS.delete(challengeKey);
+        } else {
+          const remainingTtlSeconds = Math.max(1, Math.floor((challenge.expiresAt - now) / 1000));
+          await c.env.USER_SESSIONS.put(challengeKey, JSON.stringify(challenge), {
+            expirationTtl: remainingTtlSeconds,
+          });
+        }
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid or expired verification code.',
+          },
+          401
+        );
+      }
+
+      await c.env.USER_SESSIONS.delete(challengeKey);
+    }
 
     const userService = c.get('userService');
     const authService = c.get('authService');
@@ -5993,8 +6034,7 @@ app.post('/me/devices', requireAuth, async c => {
     }
 
     const body = (await c.req.json()) as Record<string, unknown>;
-    const deviceId =
-      typeof body.deviceId === 'string' ? body.deviceId.trim().toLowerCase() : '';
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim().toLowerCase() : '';
     const deviceName = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
 
     if (!deviceId || !deviceName) {
@@ -6308,10 +6348,10 @@ app.get('/me/devices', requireAuth, async c => {
     const managedDeviceHealthCheckedAt = new Date().toISOString();
     const managedDeviceHealth = new Map<string, boolean>(
       await Promise.all(
-        managedDevices.map(async device => [
-          device.deviceId,
-          await checkManagedDeviceHealth(c.env, device.deviceId),
-        ] as const)
+        managedDevices.map(
+          async device =>
+            [device.deviceId, await checkManagedDeviceHealth(c.env, device.deviceId)] as const
+        )
       )
     );
 

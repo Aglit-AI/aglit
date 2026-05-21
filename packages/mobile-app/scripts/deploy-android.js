@@ -878,10 +878,32 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   });
 
   log(sendForReview ? 'Committing edit and sending for review...' : 'Committing edit...');
+  let committedPendingConsoleReview = false;
   if (sendForReview) {
-    await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
-      method: 'POST',
-    });
+    try {
+      await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+        method: 'POST',
+      });
+    } catch (commitError) {
+      const errorMessage = commitError instanceof Error ? commitError.message : String(commitError);
+      const shouldCommitWithoutReview =
+        errorMessage.includes('Changes cannot be sent for review automatically') ||
+        errorMessage.includes('changesNotSentForReview to true');
+      if (!shouldCommitWithoutReview) {
+        throw commitError;
+      }
+      log(
+        'Play requires review submission from the Console UI; committing edit with changesNotSentForReview=true...'
+      );
+      await googlePlayRequest(
+        `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+        accessToken,
+        {
+          method: 'POST',
+        }
+      );
+      committedPendingConsoleReview = true;
+    }
   } else {
     try {
       // Some Play Console states require this flag so commits don't auto-send for review.
@@ -908,9 +930,11 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   }
 
   success(
-    sendForReview
-      ? `Android app submitted to Google Play review (${releaseTrack} track)`
-      : `Android app submitted to Google Play Console (${releaseTrack} track)`
+    committedPendingConsoleReview
+      ? `Android app committed to Google Play Console and is pending manual Console review submission (${releaseTrack} track)`
+      : sendForReview
+        ? `Android app submitted to Google Play review (${releaseTrack} track)`
+        : `Android app submitted to Google Play Console (${releaseTrack} track)`
   );
 }
 
