@@ -206,7 +206,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://aglit.aglit.ai/remote-access/api/chats/auth',
+      'https://aglit.aglit.ai/remote-access/api/auth',
       {
         method: 'GET',
         headers: {
@@ -222,7 +222,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/api/chats/auth');
+    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/api/auth');
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       AGLIT_WORKSPACE_ID

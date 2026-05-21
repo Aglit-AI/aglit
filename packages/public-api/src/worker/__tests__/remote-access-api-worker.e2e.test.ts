@@ -1250,7 +1250,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
       const url = typeof input === 'string' ? input : (request?.url ?? '');
-      if (url.includes('/remote-access/api/chats/auth')) {
+      if (url.includes('/remote-access/api/auth')) {
         proxiedAuthUrls.push(url);
         return new Response(JSON.stringify({ authenticated: true, sessionId: 'workspace-demo' }), {
           status: 200,
@@ -1266,7 +1266,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?deviceId=vm-device%3Aaglit.ai%3Ademo_mac&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
+        'https://aglit.aglit.ai/remote-access/api/auth?deviceId=vm-device%3Aaglit.ai%3Ademo_mac&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
         {
           method: 'GET',
           headers: {
@@ -3494,7 +3494,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
   it('rejects legacy workspace-nested API paths', async () => {
     const app = createApp();
     const response = await app.request(
-      'https://xai.aglit.ai/remote-access/api/chats/auth?workspaceId=46fb942c6f30c888a746928b04a33b7a',
+      'https://xai.aglit.ai/remote-access/api/auth?workspaceId=46fb942c6f30c888a746928b04a33b7a',
       { method: 'GET' },
       createProdEnv() as any
     );
@@ -3701,7 +3701,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/chats/auth')) {
+      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth')) {
         return new Response(
           JSON.stringify({
             authenticated: false,
@@ -3721,7 +3721,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
         {
           method: 'GET',
         },
@@ -3785,11 +3785,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (
-        request.url.startsWith(
-          'https://linux-owner-tunnel.example.com/remote-access/api/chats/auth'
-        )
-      ) {
+      if (request.url.startsWith('https://linux-owner-tunnel.example.com/remote-access/api/auth')) {
         return new Response(
           JSON.stringify({
             authenticated: false,
@@ -3815,7 +3811,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
         {
           method: 'GET',
         },
@@ -3897,10 +3893,8 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
       if (
-        request.url.startsWith(
-          'https://linux-owner-tunnel.example.com/remote-access/api/chats/auth'
-        ) ||
-        request.url.startsWith('https://demo-mac-tunnel.example.com/remote-access/api/chats/auth')
+        request.url.startsWith('https://linux-owner-tunnel.example.com/remote-access/api/auth') ||
+        request.url.startsWith('https://demo-mac-tunnel.example.com/remote-access/api/auth')
       ) {
         throw new Error(`Simulated tunnel outage for ${request.url}`);
       }
@@ -3909,7 +3903,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-linux',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-linux',
         {
           method: 'GET',
         },
@@ -3992,7 +3986,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
@@ -4040,7 +4034,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/chats/auth')) {
+      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth')) {
         const body = JSON.parse(await request.text()) as Record<string, unknown>;
         expect(body.email).toBe('allen@aglit.ai');
         expect(body.code).toBeUndefined();
@@ -4067,7 +4061,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -4105,7 +4099,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/chats/auth')) {
+      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth')) {
         expect(request.headers.get('x-aglit-public-chat-session')).toBe('session_from_query_123');
         return new Response(
           JSON.stringify({
@@ -4125,7 +4119,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&publicChatSessionId=session_from_query_123',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&publicChatSessionId=session_from_query_123',
         {
           method: 'GET',
         },
@@ -4162,7 +4156,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/chats/auth')) {
+      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth')) {
         return new Response(
           JSON.stringify({
             authenticated: false,
@@ -4178,9 +4172,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       }
 
       if (
-        request.url.startsWith(
-          'https://legacy-owner-tunnel.example.com/remote-access/api/chats/auth'
-        )
+        request.url.startsWith('https://legacy-owner-tunnel.example.com/remote-access/api/auth')
       ) {
         throw new Error(`Legacy tunnel should not be selected: ${request.url}`);
       }
@@ -4190,7 +4182,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
         {
           method: 'GET',
         },

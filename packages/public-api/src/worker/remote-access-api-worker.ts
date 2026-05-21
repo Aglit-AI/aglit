@@ -70,7 +70,7 @@ const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
-const REMOTE_ACCESS_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
+const REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
@@ -563,8 +563,10 @@ const remoteDeviceIdsMatch = (
 const resolveManagedRegistryDeviceMetadata = (
   deviceId: string | null | undefined,
   managedByRegistry: boolean | null | undefined
-): Pick<DeviceRegistration, 'deviceName'> &
-  Partial<Pick<DeviceRegistration, 'platform' | 'specs'>> | null => {
+):
+  | (Pick<DeviceRegistration, 'deviceName'> &
+      Partial<Pick<DeviceRegistration, 'platform' | 'specs'>>)
+  | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   if (!normalizedDeviceId) {
     return null;
@@ -1029,16 +1031,20 @@ const scopedRemoteDeviceToDeviceRegistration = (
   );
   return {
     deviceId: device.deviceId,
-    deviceName: resolveDeviceDisplayName(device.deviceId, registryMetadata?.deviceName, device.deviceName),
+    deviceName: resolveDeviceDisplayName(
+      device.deviceId,
+      registryMetadata?.deviceName,
+      device.deviceName
+    ),
     enabled: true,
     registeredAt: device.registeredAt || '',
     lastUpdated: device.lastUpdated || '',
     ...(device.lastSeen ? { lastSeen: device.lastSeen } : {}),
     ...(device.managedByRegistry === true ? { managedByRegistry: true } : {}),
-    ...(registryMetadata?.platform ?? device.platform
+    ...((registryMetadata?.platform ?? device.platform)
       ? { platform: registryMetadata?.platform ?? device.platform }
       : {}),
-    ...(registryMetadata?.specs ?? device.specs
+    ...((registryMetadata?.specs ?? device.specs)
       ? { specs: registryMetadata?.specs ?? device.specs }
       : {}),
   };
@@ -5655,7 +5661,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
         : {}),
       ...(effectiveSharedDevice.managedByRegistry === true ? { managedByRegistry: true } : {}),
       ...(normalizedSharedDevicePlatform ? { platform: normalizedSharedDevicePlatform } : {}),
-      ...(registryMetadata?.specs ?? effectiveSharedDevice.specs
+      ...((registryMetadata?.specs ?? effectiveSharedDevice.specs)
         ? { specs: registryMetadata?.specs ?? effectiveSharedDevice.specs }
         : {}),
     };
@@ -6436,15 +6442,14 @@ const createProxiedRequest = async (
     : user?.accessToken?.trim() || null;
   const shouldAttemptModelProxyToken = Boolean(workerIdentityEmail || workerIdentityDeviceId);
   const modelProxyTokenStartedAt = Date.now();
-  const scopedModelProxyToken =
-    shouldAttemptModelProxyToken
-      ? await createModelProxyAuthToken({
-          secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
-          email: workerIdentityEmail,
-          deviceId: workerIdentityDeviceId,
-          userId: options?.workerIdentity?.userId ?? user?.id ?? null,
-        })
-      : null;
+  const scopedModelProxyToken = shouldAttemptModelProxyToken
+    ? await createModelProxyAuthToken({
+        secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
+        email: workerIdentityEmail,
+        deviceId: workerIdentityDeviceId,
+        userId: options?.workerIdentity?.userId ?? user?.id ?? null,
+      })
+    : null;
   const modelProxyTokenCreateMs = shouldAttemptModelProxyToken
     ? elapsedMs(modelProxyTokenStartedAt)
     : 0;
@@ -7387,14 +7392,21 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return assetResponse ?? respondWithMissingRemoteAsset();
   }
   const canonicalPathname = canonicalizeRemoteAccessPath(rawPathname);
+  if (canonicalPathname === REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH) {
+    return c.json(
+      {
+        error: 'route_gone',
+        message: 'Use /remote-access/api/auth for remote access authentication.',
+      },
+      410
+    );
+  }
   if (canonicalPathname !== rawPathname && SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
     const redirectUrl = new URL(url.toString());
     redirectUrl.pathname = canonicalPathname;
     return Response.redirect(redirectUrl.toString(), 302);
   }
-  const isAuthRequest =
-    canonicalPathname === REMOTE_ACCESS_AUTH_PATH ||
-    canonicalPathname === REMOTE_ACCESS_CHAT_AUTH_PATH;
+  const isAuthRequest = canonicalPathname === REMOTE_ACCESS_AUTH_PATH;
   const pageEntryMatch = matchRemoteBrowserRoute(canonicalPathname);
 
   url.pathname = canonicalPathname;
@@ -8279,8 +8291,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   };
 
-  const isScopedChatAuthRoute =
-    url.pathname === REMOTE_ACCESS_CHAT_AUTH_PATH || url.pathname === REMOTE_ACCESS_AUTH_PATH;
+  const isScopedChatAuthRoute = url.pathname === REMOTE_ACCESS_AUTH_PATH;
   if (isScopedChatAuthRoute) {
     const authMethod = c.req.raw.method.toUpperCase();
     const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);
@@ -8331,6 +8342,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         console.warn('[RemoteChatProxy] Failed to parse auth body for challengeId', error);
       }
     }
+    const isInitialRemoteSessionKeyBootstrap =
+      isVerifyRequest &&
+      parsedAuthBody != null &&
+      typeof parsedAuthBody.signingPublicKey === 'string' &&
+      parsedAuthBody.signingPublicKey.trim().length > 0 &&
+      typeof parsedAuthBody.encryptionPublicKey === 'string' &&
+      parsedAuthBody.encryptionPublicKey.trim().length > 0 &&
+      typeof parsedAuthBody.challengeId !== 'string' &&
+      typeof parsedAuthBody.code !== 'string' &&
+      parsedAuthBody.requestCode !== true;
+    const shouldStripAuthRemoteSession =
+      shouldStripCrossDeviceRemoteSession || isInitialRemoteSessionKeyBootstrap;
 
     const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
       hasRemoteSession,
@@ -8827,8 +8850,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               agentId,
               bootstrapBodyBuffer,
               {
-                stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
-                remoteSessionOverride: remoteSessionHeaderOverride,
+                stripRemoteSessionHeader: shouldStripAuthRemoteSession,
+                remoteSessionOverride: shouldStripAuthRemoteSession
+                  ? null
+                  : remoteSessionHeaderOverride,
                 workerIdentity: {
                   email: normalizedEmail,
                   userId: null,
@@ -8891,8 +8916,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             agentId,
             authBodyBuffer,
             {
-              stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
-              remoteSessionOverride: remoteSessionHeaderOverride,
+              stripRemoteSessionHeader: shouldStripAuthRemoteSession,
+              remoteSessionOverride: shouldStripAuthRemoteSession
+                ? null
+                : remoteSessionHeaderOverride,
               workerIdentity: {
                 email: proxiedAuthenticatedUser?.email ?? null,
                 userId: authenticatedUser?.id ?? null,
