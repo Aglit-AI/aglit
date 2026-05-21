@@ -320,13 +320,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
 
   const chatLandingTaskItems = useMemo(() => {
     const itemsById = new Map<string, Record<string, unknown>>();
-    const restrictToWorkspaceFeed = selectedChatLandingAglit.kind === 'reference';
 
     for (const task of chatLandingFeedTaskItems) {
       const matchedTask = chatLandingSortedTasks.find(candidate => candidate.id === task.id);
-      if (restrictToWorkspaceFeed && !matchedTask) {
-        continue;
-      }
       const matchedTaskRecord = matchedTask ? (matchedTask as Record<string, unknown>) : null;
       const matchedPreview = matchedTaskRecord ? extractTaskPreviewMetadata(matchedTaskRecord) : {};
       const previewImageUrl = firstNonEmptyString(
@@ -392,7 +388,6 @@ export function useNewChatPage(props: Record<string, unknown>) {
           typeof selectedChatLandingAglit.id === 'string' ? selectedChatLandingAglit.id : null,
         workspaceKind:
           typeof selectedChatLandingAglit.kind === 'string' ? selectedChatLandingAglit.kind : null,
-        restrictToWorkspaceFeed,
         feedTaskCount: chatLandingFeedTaskItems.length,
         sortedTaskCount: chatLandingSortedTasks.length,
         renderedTaskCount: nextItems.length,
