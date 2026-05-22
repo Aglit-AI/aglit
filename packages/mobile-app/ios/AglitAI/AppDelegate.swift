@@ -1,5 +1,6 @@
 import Expo
 import Firebase
+import GoogleSignIn
 import React
 import ReactAppDependencyProvider
 
@@ -42,6 +43,10 @@ public class AppDelegate: ExpoAppDelegate {
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
+    if GIDSignIn.sharedInstance.handle(url) {
+      return true
+    }
+
     return super.application(app, open: url, options: options) || RCTLinkingManager.application(app, open: url, options: options)
   }
 

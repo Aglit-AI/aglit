@@ -228,7 +228,7 @@ describe('Workspace-scoped system tools E2E', () => {
           workspaceId: workspaceA.id,
           name: taskName,
           status: 'draft',
-          trigger: [{ type: 'scenario', scenarioId: `workspace-scope-${nonce}` }],
+          trigger: [],
           sequence: {
             tool: {
               id: `wait-${nonce}`,

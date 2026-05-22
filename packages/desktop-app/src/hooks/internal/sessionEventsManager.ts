@@ -6,16 +6,13 @@ import { getPublicChatAuthSessionId, isRemoteAccessPagePath } from '../../config
 import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
 import { createConversationPipeline } from '../useConversationPipeline';
-import {
-  decryptPayload,
-  isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
-} from '../../utils/requestEncryption';
+import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
+import { isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
 import {
   decryptBody as decryptSymmetricBody,
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../../utils/symmetricCrypto';
-import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
+import { signUrl, urlNeedsSigning } from '@aglit-ai/crypto';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
@@ -797,6 +794,10 @@ class SessionEventsManager {
 
         const publicAuthSessionId = getPublicChatAuthSessionId();
         const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
+        const remoteSessionAesKeyBase64 =
+          isEncryptedStream && !publicAuthSessionId
+            ? await tryGetDerivedAesKeyBase64()
+            : null;
 
         // Successfully connected - reset retry state
         if (store) {
@@ -851,7 +852,10 @@ class SessionEventsManager {
                   event = await decryptSymmetricBody(publicAuthSessionId, event);
                 }
               } else if (isEncryptedStream && isEncryptedEnvelope(event)) {
-                event = await decryptPayload(event as EncryptedPayloadEnvelope);
+                event = await decryptPayloadWithAesKeyBase64(
+                  event as EncryptedPayloadEnvelope,
+                  remoteSessionAesKeyBase64
+                );
               }
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {

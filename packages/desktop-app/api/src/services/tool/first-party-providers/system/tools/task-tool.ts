@@ -650,15 +650,7 @@ export class TaskTool extends BaseTool {
         categories,
         source: workspaceSource || sourceRaw,
         status: 'draft',
-        trigger: [
-          {
-            type: 'scenario',
-            scenarioId: 'ephemeral-browser-link',
-            initialInput: {
-              url: normalizedUrl,
-            },
-          },
-        ],
+        trigger: [],
         sequence: {
           tool: {
             id: `open-link-${Date.now()}`,
@@ -852,13 +844,7 @@ export class TaskTool extends BaseTool {
         categories,
         source: workspaceSource || sourceRaw,
         status: 'draft',
-        trigger: [
-          {
-            type: 'scenario',
-            scenarioId: `ephemeral-${options.mediaType}-playback`,
-            initialInput: normalizedUrl ? { url: normalizedUrl } : { path: playbackPath },
-          },
-        ],
+        trigger: [],
         sequence: {
           tool: {
             id: `play-${options.mediaType}-${Date.now()}`,

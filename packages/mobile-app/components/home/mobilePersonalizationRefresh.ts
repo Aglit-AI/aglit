@@ -177,12 +177,7 @@ export const ensureMobilePersonalizationRefreshTask = async (
     isSystemTask: true,
     systemTaskKey: MOBILE_MYRA_PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY,
     status: 'active' as const,
-    trigger: [
-      {
-        type: 'scenario' as const,
-        scenarioId: 'personalization-refresh',
-      },
-    ],
+    trigger: [],
     sequence: buildRefreshTaskSequence(agentId),
   };
 

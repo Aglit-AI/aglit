@@ -1,5 +1,6 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { buildAglitEmailLoginCodeContent } from '@aglit-ai/types';
+import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
@@ -26,9 +27,11 @@ type EmailLoginChallengeRecord = {
 
 export type EmailLoginEnv = {
   USER_SESSIONS: KVNamespace;
-  GOOGLE_GMAIL_SEND_CLIENT_ID: string;
-  GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
+  GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   ENVIRONMENT?: string;
 };
@@ -37,9 +40,7 @@ export type EmailLoginSendOptions = {
   refreshTokenOverride?: string | null;
 };
 
-type EmailLoginDeliveryResult =
-  | { delivery: 'gmail' }
-  | { delivery: 'dev-fallback'; debugCode: string };
+type EmailLoginDeliveryResult = { delivery: 'gmail-service-account' };
 
 export class EmailLoginError extends Error {
   status: number;
@@ -162,64 +163,18 @@ const sendEmailLoginCode = async (
   code: string,
   options: EmailLoginSendOptions = {}
 ): Promise<EmailLoginDeliveryResult> => {
-  const clientId = env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim();
-  const clientSecret = env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim();
-  const refreshToken =
-    options.refreshTokenOverride?.trim() || env.GOOGLE_GMAIL_SEND_REFRESH_TOKEN?.trim();
-  if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error('Dedicated Gmail-send credentials are not configured.');
-  }
-
   const content = buildAglitEmailLoginCodeContent(code, {
     expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
   });
   const raw = buildMimeMessage({
-    from: EMAIL_LOGIN_FROM,
+    from: getGmailSendFromEmail(env, EMAIL_LOGIN_FROM),
     to,
     subject: EMAIL_LOGIN_SUBJECT,
     text: content.text,
     html: content.html,
   });
 
-  const tokenBody = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: refreshToken,
-    grant_type: 'refresh_token',
-  });
-
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: tokenBody.toString(),
-  });
-  if (!tokenResponse.ok) {
-    throw new Error('Failed to refresh Gmail access token.');
-  }
-  const tokenPayload = (await tokenResponse.json()) as { access_token?: string };
-  if (!tokenPayload.access_token) {
-    throw new Error('Gmail access token response was missing access_token.');
-  }
-
-  const rawBase64 = btoa(unescape(encodeURIComponent(raw)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-
-  const sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${tokenPayload.access_token}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({ raw: rawBase64 }),
-  });
-  if (!sendResponse.ok) {
-    const text = await sendResponse.text().catch(() => '');
-    throw new Error(text || 'Failed to send email login code.');
-  }
-
-  return { delivery: 'gmail' };
+  return sendGmailRawMessage(env, raw, options);
 };
 
 const getSigningSecret = (env: EmailLoginEnv): string => {
@@ -239,8 +194,7 @@ export const requestEmailLoginChallengeCode = async (
   success: true;
   codeSent: true;
   expiresInSeconds: number;
-  delivery: 'gmail' | 'dev-fallback';
-  debugCode?: string;
+  delivery: 'gmail-service-account';
 }> => {
   const normalizedEmail = normalizeEmailAddress(email);
   if (!normalizedEmail) {
@@ -299,9 +253,6 @@ export const requestEmailLoginChallengeCode = async (
       codeSent: true,
       expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
       delivery: deliveryResult.delivery,
-      ...(deliveryResult.delivery === 'dev-fallback'
-        ? { debugCode: deliveryResult.debugCode }
-        : {}),
     };
   } catch (error) {
     await env.USER_SESSIONS.delete(challengeKeyForEmail(normalizedEmail));

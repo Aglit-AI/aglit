@@ -106,10 +106,11 @@ export function createPublicApiRouter(
   const getPublicAgentsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
       // Verify OAuth email matches the desktop app owner
-      const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+      const currentUserEmail = (await getCurrentUserEmail())?.trim().toLowerCase() || '';
+      const requestUserEmail = req.userEmail?.trim().toLowerCase() || '';
+      if (currentUserEmail && currentUserEmail !== requestUserEmail) {
         console.error(
-          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+          `❌ [Security] OAuth email ${requestUserEmail} does not match desktop app owner ${currentUserEmail}`
         );
         return res.status(403).json({
           success: false,
@@ -208,10 +209,11 @@ export function createPublicApiRouter(
       console.log(`💬 [PublicAPI] Getting chats for OAuth user: ${req.userEmail}`);
 
       // Verify OAuth email matches the desktop app owner
-      const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+      const currentUserEmail = (await getCurrentUserEmail())?.trim().toLowerCase() || '';
+      const requestUserEmail = req.userEmail?.trim().toLowerCase() || '';
+      if (currentUserEmail && currentUserEmail !== requestUserEmail) {
         console.error(
-          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+          `❌ [Security] OAuth email ${requestUserEmail} does not match desktop app owner ${currentUserEmail}`
         );
         return res.status(403).json({
           success: false,
@@ -219,7 +221,7 @@ export function createPublicApiRouter(
         });
       }
 
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+      console.log(`✅ [Security] OAuth email validated: ${requestUserEmail}`);
 
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
@@ -287,10 +289,11 @@ export function createPublicApiRouter(
       );
 
       // Verify OAuth email matches the desktop app owner
-      const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+      const currentUserEmail = (await getCurrentUserEmail())?.trim().toLowerCase() || '';
+      const requestUserEmail = req.userEmail?.trim().toLowerCase() || '';
+      if (currentUserEmail && currentUserEmail !== requestUserEmail) {
         console.error(
-          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+          `❌ [Security] OAuth email ${requestUserEmail} does not match desktop app owner ${currentUserEmail}`
         );
         return res.status(403).json({
           success: false,
@@ -298,7 +301,7 @@ export function createPublicApiRouter(
         });
       }
 
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+      console.log(`✅ [Security] OAuth email validated: ${requestUserEmail}`);
 
       const conversation = await sessionsService.getConversationById(sessionId, agentId);
 
@@ -348,10 +351,11 @@ export function createPublicApiRouter(
       }
 
       // Verify OAuth email matches the desktop app owner
-      const currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+      const currentUserEmail = (await getCurrentUserEmail())?.trim().toLowerCase() || '';
+      const requestUserEmail = req.userEmail?.trim().toLowerCase() || '';
+      if (currentUserEmail && currentUserEmail !== requestUserEmail) {
         console.error(
-          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+          `❌ [Security] OAuth email ${requestUserEmail} does not match desktop app owner ${currentUserEmail}`
         );
         return res.status(403).json({
           success: false,
@@ -359,7 +363,7 @@ export function createPublicApiRouter(
         });
       }
 
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+      console.log(`✅ [Security] OAuth email validated: ${requestUserEmail}`);
 
       if (!conversationSearchService) {
         return res.status(503).json({

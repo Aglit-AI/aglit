@@ -5,8 +5,8 @@ import type { ToolApprovalMode } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
 import { crossWindowSync } from './crossWindowSync';
 import { typedApi } from '../api/desktop-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { hasEncryptionKey } from '../utils/requestEncryption';
 
 interface ProviderSettingsState {
   // LLM Provider settings
@@ -195,7 +195,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // TTS settings - defaults
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
-    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+    ttsVoice: '630ed21c-2c5c-41cf-9d82-10a7fd668370',
     ttsSpeed: 1.0,
     ttsEndpointId: null,
     voicePersonality: 'casual',
@@ -269,7 +269,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           ttsProvider: (settings as any).ttsProvider ?? 'cartesia',
           ttsModel: (settings as any).ttsModel ?? 'sonic-3.5',
           ttsVoice:
-            (settings as any).ttsVoice ?? 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+            (settings as any).ttsVoice ?? '630ed21c-2c5c-41cf-9d82-10a7fd668370',
           ttsSpeed: (settings as any).ttsSpeed ?? 1.0,
           ttsEndpointId: (settings as any).ttsEndpointId ?? null,
           voicePersonality: (settings as any).voicePersonality ?? 'casual',
@@ -653,7 +653,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         if (runtime.enabled && !runtime.authReady) {
           return;
         }
-        if (runtime.enabled && !(await hasEncryptionKey().catch(() => false))) {
+        if (runtime.enabled && !(await runtimeAPI.hasSecurityEncryptionKey().catch(() => false))) {
           return;
         }
 

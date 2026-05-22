@@ -2065,7 +2065,6 @@ components:
         - $ref: '#/components/schemas/TimeBasedTrigger'
         - $ref: '#/components/schemas/WebhookTrigger'
         - $ref: '#/components/schemas/EmailTrigger'
-        - $ref: '#/components/schemas/ScenarioTrigger'
 
     TimeBasedTrigger:
       type: object
@@ -2164,22 +2163,6 @@ components:
         consumeMessage:
           type: boolean
           description: When true, consumed inbound emails should not be processed by later email-trigger tasks.
-
-    ScenarioTrigger:
-      type: object
-      additionalProperties: false
-      required: [type, scenarioId]
-      properties:
-        type:
-          type: string
-          enum: [scenario]
-        scenarioId:
-          type: string
-          description: Stable scenario identifier mapped onto a task-backed automation.
-        initialInput:
-          type: object
-          additionalProperties: true
-          description: Optional default input payload injected when the scenario is launched.
 
     TaskSequenceGraph:
       type: object

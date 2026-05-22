@@ -726,13 +726,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
         console.warn('[API Server] Cartesia warmup import failed:', cartesiaResult.reason);
       }
 
-      // STT warmup
-      if (sttResult.status === 'fulfilled') {
-        sttResult.value.prewarmWhisper?.().catch((err: any) => {
-          console.warn('[API Server] STT prewarm failed:', err.message);
-        });
-      } else {
-        console.warn('[API Server] Failed to import STT bridge:', sttResult.reason);
+      if (sttResult.status === 'rejected') {
+        console.warn('[API Server] Failed to import STT service:', sttResult.reason);
       }
 
       // Window enumeration warmup

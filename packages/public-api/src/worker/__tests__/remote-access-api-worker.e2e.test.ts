@@ -80,6 +80,21 @@ const createProdEnv = () => ({
 
 const base64EncodeBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
 
+const createTestServiceAccountPrivateKey = async (): Promise<string> => {
+  const keyPair = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+  return `REDACTED PRIVATE KEY`;
+};
+
 const createEnvWithRemoteWorkerIdentity = async () => {
   const keyPair = await crypto.subtle.generateKey(
     {
@@ -3944,9 +3959,12 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const env = createEnv();
     (env as any).DOMAIN_NAME = 'aglit.aglit.ai';
     (env as any).AGLIT_EMAIL_LOGIN_SIGNING_KEY = 'email-login-secret';
-    (env as any).GOOGLE_GMAIL_SEND_CLIENT_ID = 'gmail-send-client-id';
-    (env as any).GOOGLE_GMAIL_SEND_CLIENT_SECRET = 'gmail-send-client-secret';
-    (env as any).GOOGLE_GMAIL_SEND_REFRESH_TOKEN = 'refresh-token';
+    (env as any).GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      client_email: 'allen@aglit.ai',
+      private_key: await createTestServiceAccountPrivateKey(),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    });
+    (env as any).GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL = 'no-reply@aglit.ai';
     await seedGlobalSharedDevice(env, {
       deviceId: 'device-global',
       tunnelUrl: 'https://owner-tunnel.example.com',

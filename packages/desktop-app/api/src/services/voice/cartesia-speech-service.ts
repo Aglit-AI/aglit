@@ -14,8 +14,11 @@ import { normalizeSpeechTextForTts } from './speech-text-normalizer';
 export const CARTESIA_API_VERSION = '2026-03-01';
 export const CARTESIA_STT_MODEL = 'ink-whisper';
 export const CARTESIA_TTS_MODEL = 'sonic-3.5';
-export const CARTESIA_DEFAULT_VOICE_ID = 'f786b574-daa5-4673-aa0c-cbe3e8534c02';
+export const CARTESIA_DEFAULT_VOICE_ID = '630ed21c-2c5c-41cf-9d82-10a7fd668370';
 export const CARTESIA_DEFAULT_SAMPLE_RATE = 44100;
+
+const UUID_VOICE_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 interface CartesiaWord {
   word?: string;
@@ -95,6 +98,7 @@ const SIGNATURE_ALGORITHM = 'RSA-SHA256';
 
 let cachedStorageManager: FileStorageManager | null = null;
 let cachedPrivateKey: string | null = null;
+let cachedPrivateKeyFingerprint: string | null = null;
 
 function resolveThirdPartyAPIBaseUrl(): string {
   return (
@@ -134,8 +138,54 @@ function getAppPrivateKey(): string {
   return cachedPrivateKey;
 }
 
+function getAppPrivateKeyFingerprint(): string {
+  if (cachedPrivateKeyFingerprint) {
+    return cachedPrivateKeyFingerprint;
+  }
+  const publicKeyDer = crypto
+    .createPublicKey(getAppPrivateKey())
+    .export({ format: 'der', type: 'spki' });
+  cachedPrivateKeyFingerprint = crypto.createHash('sha256').update(publicKeyDer).digest('hex');
+  return cachedPrivateKeyFingerprint;
+}
+
+function getStoredRemoteAccessDeviceId(): string | null {
+  try {
+    const settingsPath = getStorageManager().getFullFilePath(['system-settings.json']);
+    if (!fs.existsSync(settingsPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(settingsPath, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      settings?: {
+        remoteAccessDeviceId?: unknown;
+      };
+    };
+    const deviceId = parsed.settings?.remoteAccessDeviceId;
+    return typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveSignedDeviceId(): string {
-  return getManagedRemoteAccessDeviceOverrides().deviceId || getDeviceId();
+  return (
+    getManagedRemoteAccessDeviceOverrides().deviceId ||
+    getStoredRemoteAccessDeviceId() ||
+    getDeviceId()
+  );
+}
+
+export function getCartesiaSignedDeviceDiagnostics(): {
+  deviceId: string;
+  keyFingerprint: string;
+  baseUrl: string;
+} {
+  return {
+    deviceId: resolveSignedDeviceId(),
+    keyFingerprint: getAppPrivateKeyFingerprint(),
+    baseUrl: resolveThirdPartyAPIBaseUrl(),
+  };
 }
 
 function sha256Hex(buffer: Buffer): string {
@@ -200,12 +250,26 @@ async function signedDeviceFetch(input: RequestInfo | URL, init?: RequestInit): 
   headers.set('x-aglit-signature-algorithm', SIGNATURE_ALGORITHM);
   headers.set('x-aglit-request-signature', base64Url(signature));
 
-  return fetch(request.url, {
+  const response = await fetch(request.url, {
     ...init,
     method,
     headers,
     body: body.length > 0 ? body : undefined,
   } as RequestInit);
+  if (!response.ok) {
+    const errorText = await response
+      .clone()
+      .text()
+      .catch(() => '');
+    console.warn('[CartesiaSpeech] Signed 3P API request failed', {
+      status: response.status,
+      deviceId,
+      signedPath,
+      keyFingerprint: getAppPrivateKeyFingerprint(),
+      error: errorText.slice(0, 500),
+    });
+  }
+  return response;
 }
 
 function createCartesiaClient(): Cartesia {
@@ -255,6 +319,14 @@ function normalizeLanguage(language?: string): string | undefined {
   return normalized || undefined;
 }
 
+export function normalizeCartesiaVoiceId(voiceId?: string): string {
+  const normalized = voiceId?.trim();
+  if (normalized && UUID_VOICE_ID_PATTERN.test(normalized)) {
+    return normalized;
+  }
+  return CARTESIA_DEFAULT_VOICE_ID;
+}
+
 export function getVoiceForLanguage(_langCode: string): { voice: string; lang: string } {
   return { voice: CARTESIA_DEFAULT_VOICE_ID, lang: 'en' };
 }
@@ -269,7 +341,7 @@ export function resolveVoiceAndLanguage(
   _text?: string
 ): { voice: string; lang: string; detectedLang?: string; blended?: boolean } {
   return {
-    voice: voice || CARTESIA_DEFAULT_VOICE_ID,
+    voice: normalizeCartesiaVoiceId(voice),
     lang: normalizeLanguage(language) || 'en',
     blended: false,
   };
@@ -403,7 +475,7 @@ export async function synthesizeCartesiaToFile(
     transcript: normalizedText,
     voice: {
       mode: 'id',
-      id: options.voiceId || CARTESIA_DEFAULT_VOICE_ID,
+      id: normalizeCartesiaVoiceId(options.voiceId),
     },
     output_format: {
       container: 'wav',

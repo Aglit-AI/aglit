@@ -1,19 +1,75 @@
 package ai.aglit.mobile
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
+import android.util.Base64
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.io.File
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
   private var activeSession: ReadableMap? = null
+  private val okHttpClient = OkHttpClient.Builder()
+    .pingInterval(20, TimeUnit.SECONDS)
+    .build()
+  @Volatile private var webSocket: WebSocket? = null
+  @Volatile private var audioRecord: AudioRecord? = null
+  @Volatile private var captureThread: Thread? = null
+  @Volatile private var aesKey: ByteArray? = null
+  @Volatile private var lastAudioLevelEventAtMs: Long = 0
+  @Volatile private var sentAudioFrameCount: Long = 0
+  @Volatile private var lastNativeLogAtMs: Long = 0
+  @Volatile private var lastTransportOptions: ReadableMap? = null
+  @Volatile private var transportStoppedExplicitly: Boolean = false
+  @Volatile private var reconnectAttemptCount: Int = 0
+  @Volatile private var reconnectScheduled: Boolean = false
+  private val secureRandom = SecureRandom()
+  private val mediaPlayers = mutableSetOf<MediaPlayer>()
+
+  companion object {
+    private const val MAX_WEBSOCKET_QUEUE_BYTES = 256 * 1024L
+    private const val AUDIO_LEVEL_EVENT_INTERVAL_MS = 100L
+    private const val MAX_RECONNECT_ATTEMPTS = 4
+    private const val TAG = "MobileVoiceSession"
+  }
 
   override fun getName(): String = "MobileVoiceSessionModule"
+
+  @ReactMethod
+  fun addListener(eventName: String) {
+    // Required by NativeEventEmitter.
+  }
+
+  @ReactMethod
+  fun removeListeners(count: Int) {
+    // Required by NativeEventEmitter.
+  }
 
   @ReactMethod
   fun startVoiceSession(options: ReadableMap, promise: Promise) {
@@ -26,20 +82,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
     try {
       activeSession = options
-      val intent = Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
-        putExtra(MobileVoiceForegroundService.EXTRA_AGENT_ID, agentId)
-        putExtra(MobileVoiceForegroundService.EXTRA_SESSION_ID, sessionId)
-        putExtra(
-          MobileVoiceForegroundService.EXTRA_TITLE,
-          options.getStringOrNull("title")?.takeIf { it.isNotBlank() } ?: "Aglit voice"
-        )
-      }
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        reactContext.startForegroundService(intent)
-      } else {
-        reactContext.startService(intent)
-      }
-
+      startForegroundSession(agentId, sessionId, options.getStringOrNull("title"))
       promise.resolve(
         Arguments.createMap().apply {
           putBoolean("active", true)
@@ -55,14 +98,15 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   @ReactMethod
   fun stopVoiceSession(promise: Promise) {
     try {
+      transportStoppedExplicitly = true
+      stopVoiceTransportInternal()
       activeSession = null
-      val intent = Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
+      reactContext.startService(Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
         action = MobileVoiceForegroundService.ACTION_STOP
-      }
-      reactContext.startService(intent)
+      })
       promise.resolve(true)
     } catch (error: Exception) {
-      promise.reject("VOICE_SESSION_ERROR", "Failed to stop native voice session", error)
+      promise.reject("VOICE_SESSION_ERROR", "Failed to stop voice session", error)
     }
   }
 
@@ -70,11 +114,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   fun getCurrentVoiceSession(promise: Promise) {
     val session = activeSession
     if (session == null) {
-      promise.resolve(
-        Arguments.createMap().apply {
-          putBoolean("active", false)
-        }
-      )
+      promise.resolve(Arguments.createMap().apply { putBoolean("active", false) })
       return
     }
     promise.resolve(
@@ -85,6 +125,419 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
         putString("title", session.getStringOrNull("title"))
       }
     )
+  }
+
+  @ReactMethod
+  fun startVoiceTransport(options: ReadableMap, promise: Promise) {
+    val wsUrl = options.getStringOrNull("wsUrl")
+    val configJson = options.getStringOrNull("configJson")
+    if (wsUrl.isNullOrBlank() || configJson.isNullOrBlank()) {
+      promise.reject("INVALID_ARGUMENTS", "wsUrl and configJson are required")
+      return
+    }
+    val agentId = options.getStringOrNull("agentId")
+    val sessionId = options.getStringOrNull("sessionId")
+
+    try {
+      transportStoppedExplicitly = false
+      lastTransportOptions = options
+      reconnectAttemptCount = 0
+      stopVoiceTransportInternal(clearStoredOptions = false)
+      aesKey = options.getStringOrNull("aesKeyBase64")?.takeIf { it.isNotBlank() }?.let {
+        Base64.decode(it, Base64.DEFAULT)
+      }
+      if (!agentId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
+        startForegroundSession(agentId, sessionId, options.getStringOrNull("title"))
+      }
+
+      val requestBuilder = Request.Builder().url(wsUrl)
+      if (options.hasKey("headers")) {
+        options.getMap("headers")?.let { headers ->
+          val iterator = headers.keySetIterator()
+          while (iterator.hasNextKey()) {
+            val key = iterator.nextKey()
+            val value = headers.getStringOrNull(key)
+            if (key.isNotBlank() && !value.isNullOrBlank()) {
+              requestBuilder.header(key, value)
+            }
+          }
+        }
+      }
+      val request = requestBuilder.build()
+      webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+        override fun onOpen(ws: WebSocket, response: Response) {
+          Log.i(TAG, "voice websocket opened sessionId=${sessionId ?: "unknown"}")
+          ws.send(configJson)
+          startAudioCapture(ws)
+        }
+
+        override fun onMessage(ws: WebSocket, text: String) {
+          emitEvent(Arguments.createMap().apply {
+            putString("type", "json")
+            putString("payloadJson", text)
+          })
+        }
+
+        override fun onMessage(ws: WebSocket, bytes: ByteString) {
+          val data = decryptIfNeeded(bytes.toByteArray()) ?: bytes.toByteArray()
+          Log.i(TAG, "tts audio received bytes=${data.size}")
+          playAudio(data)
+          emitEvent(Arguments.createMap().apply {
+            putString("type", "tts_audio")
+            putInt("byteLength", data.size)
+          })
+        }
+
+        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+          Log.w(TAG, "voice websocket failed: ${t.message ?: "unknown"}")
+          handleTransportFailure("websocket failure", t)
+        }
+
+        override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+          Log.i(TAG, "voice websocket closed code=$code reason=$reason")
+          stopAudioCapture()
+          if (!transportStoppedExplicitly) {
+            handleTransportFailure("websocket closed", RuntimeException(reason.ifBlank { "closed" }))
+          }
+        }
+      })
+
+      promise.resolve(
+        Arguments.createMap().apply {
+          putBoolean("active", true)
+          putString("platform", "android")
+          putString("sessionId", sessionId)
+        }
+      )
+    } catch (error: Exception) {
+      stopVoiceTransportInternal()
+      promise.reject("VOICE_TRANSPORT_ERROR", "Failed to start native voice transport", error)
+    }
+  }
+
+  @ReactMethod
+  fun stopVoiceTransport(promise: Promise) {
+    transportStoppedExplicitly = true
+    stopVoiceTransportInternal()
+    promise.resolve(true)
+  }
+
+  @ReactMethod
+  fun sendVoiceTransportMessage(messageJson: String, promise: Promise) {
+    val sent = webSocket?.send(messageJson) == true
+    if (!sent) {
+      handleTransportFailure("message send", RuntimeException("websocket not accepting message"))
+    }
+    promise.resolve(sent)
+  }
+
+  private fun startForegroundSession(agentId: String, sessionId: String, title: String?) {
+    val intent = Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
+      putExtra(MobileVoiceForegroundService.EXTRA_AGENT_ID, agentId)
+      putExtra(MobileVoiceForegroundService.EXTRA_SESSION_ID, sessionId)
+      putExtra(MobileVoiceForegroundService.EXTRA_TITLE, title?.takeIf { it.isNotBlank() } ?: "Aglit voice")
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      reactContext.startForegroundService(intent)
+    } else {
+      reactContext.startService(intent)
+    }
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startAudioCapture(ws: WebSocket) {
+    if (
+      ContextCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+      emitError("Microphone permission denied")
+      return
+    }
+
+    val sampleRate = 16_000
+    val minBuffer = AudioRecord.getMinBufferSize(
+      sampleRate,
+      AudioFormat.CHANNEL_IN_MONO,
+      AudioFormat.ENCODING_PCM_16BIT
+    )
+    val bufferSize = maxOf(minBuffer, 4096)
+    val recorder = AudioRecord(
+      MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+      sampleRate,
+      AudioFormat.CHANNEL_IN_MONO,
+      AudioFormat.ENCODING_PCM_16BIT,
+      bufferSize
+    )
+    audioRecord = recorder
+    sentAudioFrameCount = 0
+    lastNativeLogAtMs = 0
+    recorder.startRecording()
+    Log.i(TAG, "voice capture started bufferSize=$bufferSize")
+    captureThread = Thread {
+      val buffer = ByteArray(bufferSize)
+      while (!Thread.currentThread().isInterrupted && audioRecord === recorder) {
+        val read = recorder.read(buffer, 0, buffer.size)
+        if (read <= 0) {
+          continue
+        }
+        if (ws.queueSize() > MAX_WEBSOCKET_QUEUE_BYTES) {
+          continue
+        }
+        emitAudioLevel(buffer, read)
+        val pcm = buffer.copyOf(read)
+        val payload = encryptIfNeeded(pcm) ?: pcm
+        if (!ws.send(ByteString.of(*payload))) {
+          handleTransportFailure("audio send", RuntimeException("websocket not accepting audio"))
+          break
+        }
+        noteAudioFrameSent(payload.size)
+      }
+    }.apply {
+      name = "AglitVoiceCapture"
+      start()
+    }
+  }
+
+  private fun handleTransportFailure(stage: String, error: Throwable) {
+    if (transportStoppedExplicitly) return
+    val options = lastTransportOptions ?: run {
+      emitError("Voice WebSocket error: ${error.message ?: "unknown"}")
+      return
+    }
+    if (reconnectAttemptCount >= MAX_RECONNECT_ATTEMPTS) {
+      emitError("Voice WebSocket error: ${error.message ?: "unknown"}")
+      return
+    }
+    if (reconnectScheduled) return
+    reconnectAttemptCount += 1
+    reconnectScheduled = true
+    val attempt = reconnectAttemptCount
+    val delayMs = minOf(3000L, 750L * attempt)
+    Log.i(TAG, "voice transport reconnect scheduled stage=$stage attempt=$attempt delayMs=$delayMs")
+    Thread {
+      try {
+        Thread.sleep(delayMs)
+      } catch (_: InterruptedException) {
+      }
+      reconnectScheduled = false
+      restartVoiceTransport(options)
+    }.apply {
+      name = "AglitVoiceReconnect"
+      start()
+    }
+  }
+
+  private fun restartVoiceTransport(options: ReadableMap) {
+    if (transportStoppedExplicitly) return
+    val wsUrl = options.getStringOrNull("wsUrl")
+    val configJson = options.getStringOrNull("configJson")
+    if (wsUrl.isNullOrBlank() || configJson.isNullOrBlank()) {
+      emitError("Voice WebSocket error: missing reconnect options")
+      return
+    }
+    try {
+      stopVoiceTransportInternal(clearStoredOptions = false)
+      aesKey = options.getStringOrNull("aesKeyBase64")?.takeIf { it.isNotBlank() }?.let {
+        Base64.decode(it, Base64.DEFAULT)
+      }
+      val requestBuilder = Request.Builder().url(wsUrl)
+      if (options.hasKey("headers")) {
+        options.getMap("headers")?.let { headers ->
+          val iterator = headers.keySetIterator()
+          while (iterator.hasNextKey()) {
+            val key = iterator.nextKey()
+            val value = headers.getStringOrNull(key)
+            if (key.isNotBlank() && !value.isNullOrBlank()) {
+              requestBuilder.header(key, value)
+            }
+          }
+        }
+      }
+      val sessionId = options.getStringOrNull("sessionId")
+      webSocket = okHttpClient.newWebSocket(requestBuilder.build(), object : WebSocketListener() {
+        override fun onOpen(ws: WebSocket, response: Response) {
+          Log.i(TAG, "voice websocket reconnected sessionId=${sessionId ?: "unknown"} attempt=$reconnectAttemptCount")
+          reconnectAttemptCount = 0
+          ws.send(configJson)
+          startAudioCapture(ws)
+        }
+
+        override fun onMessage(ws: WebSocket, text: String) {
+          emitEvent(Arguments.createMap().apply {
+            putString("type", "json")
+            putString("payloadJson", text)
+          })
+        }
+
+        override fun onMessage(ws: WebSocket, bytes: ByteString) {
+          val data = decryptIfNeeded(bytes.toByteArray()) ?: bytes.toByteArray()
+          Log.i(TAG, "tts audio received bytes=${data.size}")
+          playAudio(data)
+          emitEvent(Arguments.createMap().apply {
+            putString("type", "tts_audio")
+            putInt("byteLength", data.size)
+          })
+        }
+
+        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+          Log.w(TAG, "voice websocket reconnect failed: ${t.message ?: "unknown"}")
+          handleTransportFailure("websocket reconnect failure", t)
+        }
+
+        override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+          Log.i(TAG, "voice websocket reconnected socket closed code=$code reason=$reason")
+          stopAudioCapture()
+          if (!transportStoppedExplicitly) {
+            handleTransportFailure("websocket reconnect closed", RuntimeException(reason.ifBlank { "closed" }))
+          }
+        }
+      })
+    } catch (error: Exception) {
+      handleTransportFailure("reconnect", error)
+    }
+  }
+
+  private fun stopVoiceTransportInternal(clearStoredOptions: Boolean = true) {
+    stopAudioCapture()
+    webSocket?.close(1000, "native voice transport stopped")
+    webSocket = null
+    aesKey = null
+    reconnectScheduled = false
+    if (clearStoredOptions) {
+      lastTransportOptions = null
+      reconnectAttemptCount = 0
+    }
+    synchronized(mediaPlayers) {
+      mediaPlayers.forEach { player ->
+        try {
+          player.stop()
+          player.release()
+        } catch (_: Exception) {
+        }
+      }
+      mediaPlayers.clear()
+    }
+  }
+
+  private fun stopAudioCapture() {
+    captureThread?.interrupt()
+    captureThread = null
+    audioRecord?.let { recorder ->
+      try {
+        recorder.stop()
+      } catch (_: Exception) {
+      }
+      recorder.release()
+    }
+    audioRecord = null
+    lastAudioLevelEventAtMs = 0
+    Log.i(TAG, "voice capture stopped")
+  }
+
+  private fun noteAudioFrameSent(byteCount: Int) {
+    sentAudioFrameCount += 1
+    val now = System.currentTimeMillis()
+    if (sentAudioFrameCount <= 3 || sentAudioFrameCount % 250L == 0L || now - lastNativeLogAtMs >= 10_000L) {
+      lastNativeLogAtMs = now
+      Log.i(TAG, "audio frame sent frames=$sentAudioFrameCount bytes=$byteCount")
+    }
+  }
+
+  private fun encryptIfNeeded(data: ByteArray): ByteArray? {
+    val key = aesKey ?: return null
+    return try {
+      val nonce = ByteArray(12)
+      secureRandom.nextBytes(nonce)
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+      nonce + cipher.doFinal(data)
+    } catch (error: Exception) {
+      emitError("Failed to encrypt voice audio: ${error.message ?: "unknown"}")
+      null
+    }
+  }
+
+  private fun decryptIfNeeded(data: ByteArray): ByteArray? {
+    val key = aesKey ?: return data
+    if (data.size <= 28) return null
+    return try {
+      val nonce = data.copyOfRange(0, 12)
+      val encrypted = data.copyOfRange(12, data.size)
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+      cipher.doFinal(encrypted)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun playAudio(data: ByteArray) {
+    try {
+      val file = File.createTempFile("aglit-voice-tts-", ".audio", reactContext.cacheDir)
+      file.writeBytes(data)
+      val player = MediaPlayer().apply {
+        setDataSource(file.absolutePath)
+        setOnCompletionListener {
+          synchronized(mediaPlayers) {
+            mediaPlayers.remove(it)
+          }
+          it.release()
+          file.delete()
+        }
+        setOnErrorListener { mp, _, _ ->
+          synchronized(mediaPlayers) {
+            mediaPlayers.remove(mp)
+          }
+          mp.release()
+          file.delete()
+          true
+        }
+        prepare()
+        start()
+      }
+      synchronized(mediaPlayers) {
+        mediaPlayers.add(player)
+      }
+    } catch (error: Exception) {
+      emitError("Failed to play voice audio: ${error.message ?: "unknown"}")
+    }
+  }
+
+  private fun emitAudioLevel(buffer: ByteArray, byteCount: Int) {
+    var sumSquares = 0.0
+    var samples = 0
+    var index = 0
+    while (index + 1 < byteCount) {
+      val sample = ((buffer[index + 1].toInt() shl 8) or (buffer[index].toInt() and 0xff)).toShort()
+      val normalized = sample.toDouble() / 32768.0
+      sumSquares += normalized * normalized
+      samples += 1
+      index += 2
+    }
+    if (samples <= 0) return
+    val now = System.currentTimeMillis()
+    if (now - lastAudioLevelEventAtMs < AUDIO_LEVEL_EVENT_INTERVAL_MS) {
+      return
+    }
+    lastAudioLevelEventAtMs = now
+    val level = kotlin.math.sqrt(sumSquares / samples).coerceIn(0.0, 1.0)
+    emitEvent(Arguments.createMap().apply {
+      putString("type", "audio_level")
+      putDouble("audioLevel", (level * 2.5).coerceIn(0.0, 1.0))
+    })
+  }
+
+  private fun emitError(message: String) {
+    emitEvent(Arguments.createMap().apply {
+      putString("type", "error")
+      putString("message", message)
+    })
+  }
+
+  private fun emitEvent(payload: com.facebook.react.bridge.WritableMap) {
+    reactContext
+      .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+      .emit("MobileVoiceTransportEvent", payload)
   }
 }
 

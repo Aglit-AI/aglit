@@ -278,6 +278,10 @@ export default defineConfig(({ mode }) => ({
         replacement: resolve(__dirname, '../types/src/generated/public-api-types.ts'),
       },
       {
+        find: /^@aglit-ai\/public-api-client\/(.+)$/,
+        replacement: resolve(__dirname, '../public-api-client/src/$1.ts'),
+      },
+      {
         find: '@aglit-ai/public-api-client',
         replacement: resolve(__dirname, '../public-api-client/src/index.ts'),
       },

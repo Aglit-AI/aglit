@@ -1,12 +1,10 @@
 const MODEL_PROXY_TOKEN_PREFIX = 'aglit_model_proxy_v1';
-const DEFAULT_TTL_SECONDS = 10 * 60;
 
 type ModelProxyTokenPayload = {
   scope: 'model-proxy';
   email?: string;
   userId?: string;
   deviceId?: string;
-  exp: number;
   nonce: string;
 };
 
@@ -50,7 +48,6 @@ export const createModelProxyAuthToken = async (params: {
   email?: string | null;
   userId?: string | null;
   deviceId?: string | null;
-  ttlSeconds?: number;
 }): Promise<string | null> => {
   const secret = getSigningSecret(params.secretMaterial);
   const email = params.email?.trim().toLowerCase() || null;
@@ -64,7 +61,6 @@ export const createModelProxyAuthToken = async (params: {
     ...(email ? { email } : {}),
     ...(params.userId?.trim() ? { userId: params.userId.trim() } : {}),
     ...(deviceId ? { deviceId } : {}),
-    exp: Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? DEFAULT_TTL_SECONDS),
     nonce: crypto.randomUUID(),
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
@@ -113,9 +109,7 @@ export const verifyModelProxyAuthToken = async (
 
   if (
     payload.scope !== 'model-proxy' ||
-    (!payload.email && !payload.deviceId) ||
-    !payload.exp ||
-    payload.exp < Math.floor(Date.now() / 1000)
+    (!payload.email && !payload.deviceId)
   ) {
     return null;
   }

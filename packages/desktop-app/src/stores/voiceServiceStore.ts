@@ -19,23 +19,11 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import { runtimeAPI } from '../api/runtime-api';
 import {
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getAccessTokenFromCookie,
-  getRemoteUserToken,
-  getRemoteUserAuthHeaders,
-  getApiUrl,
-} from '../config/api';
-import { signUrl } from '../utils/requestSigning';
-import {
-  encryptBinary,
-  decryptBinary,
-  isE2EEncryptionReady,
-  clearDerivedKeyCache,
-  setServerEncryptionPublicKey,
-  getStoredServerPublicKey,
-  getEncryptionKeyInfo,
-} from '../utils/requestEncryption';
+  getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, getRemoteUserToken, } from '../config/api';
+import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
+import { signUrl } from '@aglit-ai/crypto';
+import { encryptBinary } from '@aglit-ai/crypto';
+import { decryptBinary } from '@aglit-ai/crypto';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
 // Re-export types for consumers
@@ -60,6 +48,36 @@ interface AvatarOverlayAPI {
   // Accepts explicit agentId/sessionId to handle race condition where
   // message is sent before onInit sets the preload's cached IDs
   sendMessage: (message: string, agentId?: string, sessionId?: string) => void;
+}
+
+interface MobileNativeVoiceTransport {
+  isAvailable?: boolean;
+  start: (payload: {
+    wsUrl: string;
+    configJson: string;
+    aesKeyBase64?: string | null;
+    agentId?: string | null;
+    sessionId?: string | null;
+    title?: string | null;
+  }) => Promise<unknown>;
+  stop: () => Promise<unknown>;
+  sendMessage?: (messageJson: string) => boolean;
+}
+
+function getMobileNativeVoiceTransport(): MobileNativeVoiceTransport | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const transport = (window as Window & { __AGLIT_NATIVE_VOICE_TRANSPORT__?: unknown })
+    .__AGLIT_NATIVE_VOICE_TRANSPORT__;
+  if (!transport || typeof transport !== 'object') {
+    return null;
+  }
+  const candidate = transport as Partial<MobileNativeVoiceTransport>;
+  if (typeof candidate.start !== 'function' || typeof candidate.stop !== 'function') {
+    return null;
+  }
+  return candidate as MobileNativeVoiceTransport;
 }
 
 // Cache the overlay window detection result after first check
@@ -206,9 +224,7 @@ const buildConfigPayload = (
   wakeWords: string[]
 ): Record<string, unknown> => {
   const isWakeWordSummonListener = primarySub.agentId === 'wake-word-summon-listener';
-  const isRemoteContext = runtimeAPI.isRemote();
   const shouldDisableWakeWord =
-    !isRemoteContext &&
     !isWakeWordSummonListener &&
     primarySub.serverLoop &&
     state.connectionReasons.has('voiceChat');
@@ -407,6 +423,8 @@ interface VoiceServiceState {
   _ipcUnsubscribe: (() => void) | null; // IPC event listener cleanup for overlay mode
   _overlayCapturePending: boolean;
   _overlayCaptureUnsubscribe: (() => void) | null;
+  _nativeVoiceTransportActive: boolean;
+  _nativeVoiceTransportUnsubscribe: (() => void) | null;
 }
 
 type VoiceRoutingState = Pick<
@@ -709,6 +727,7 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
     const sessionToken = getRemoteSessionToken();
     if (sessionToken) {
       baseUrl.searchParams.set('session', sessionToken);
+      baseUrl.searchParams.set('remoteSession', sessionToken);
     }
     // Try to get access token for WebSocket auth (browsers can't send Authorization headers)
     // First try cookie (mobile uses this), then fall back to remote user token from meta tag
@@ -718,6 +737,10 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
     }
     if (options?.e2eEnabled) {
       baseUrl.searchParams.set('e2e', '1');
+    }
+    const remoteRuntime = getRemoteRuntime();
+    if (hasRemoteWorkspaceContext(remoteRuntime) && remoteRuntime.workspaceId) {
+      baseUrl.searchParams.set('workspaceId', remoteRuntime.workspaceId);
     }
     if (runtimeAPI.isUserRemoteContext()) {
       const clientInstanceId = getRemoteSessionClientId();
@@ -734,121 +757,6 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
 
 function normalizeWakeWord(value: string): string {
   return value.trim().toLowerCase();
-}
-
-/**
- * Sync the server encryption public key by fetching from the auth endpoint.
- * This ensures we have the latest server key before attempting E2E encrypted connections.
- * Returns true if sync was successful, false otherwise.
- */
-async function syncServerEncryptionKey(): Promise<boolean> {
-  try {
-    // Build auth URL similar to RemoteChatPage
-    if (!runtimeAPI.isUserRemoteContext()) {
-      // Only remote sessions with end-to-end keys need server key sync.
-      return true;
-    }
-
-    // Use getApiUrl which handles the remote access prefix correctly
-    const authUrl = getApiUrl('/auth');
-    console.log('🎤 [VoiceService] Syncing server encryption key from:', authUrl);
-
-    const headers: Record<string, string> = {
-      ...getRemoteUserAuthHeaders(),
-      'X-Requested-With': 'XMLHttpRequest',
-      'Cache-Control': 'no-cache',
-    };
-
-    const sessionToken = getRemoteSessionToken();
-    if (sessionToken) {
-      headers['X-Aglit-Remote-Session'] = sessionToken;
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-    let response: Response;
-    try {
-      response = await fetch(authUrl, {
-        method: 'GET',
-        credentials: 'include',
-        headers,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
-
-    if (!response.ok) {
-      console.warn('🎤 [VoiceService] Failed to fetch auth for key sync:', response.status);
-      return false;
-    }
-
-    let payload: any = null;
-    try {
-      payload = await response.json();
-    } catch {
-      return false;
-    }
-
-    if (payload?.authenticated && typeof payload.serverEncryptionPublicKey === 'string') {
-      const serverKey = payload.serverEncryptionPublicKey.trim();
-      if (serverKey.length > 0) {
-        // Check if the server key has changed
-        const storedKey = await getStoredServerPublicKey();
-        if (storedKey !== serverKey) {
-          console.log('🎤 [VoiceService] Updating server encryption key (key changed)', {
-            storedKeyPrefix: storedKey?.slice(0, 20),
-            newKeyPrefix: serverKey.slice(0, 20),
-          });
-          await setServerEncryptionPublicKey(serverKey);
-          clearDerivedKeyCache();
-        } else {
-          console.log('🎤 [VoiceService] Server encryption key unchanged');
-        }
-
-        // Check if the client's public key matches what the server has stored
-        // If they don't match, the client must have regenerated its keypair (e.g., cleared browser data)
-        // without re-doing 2FA, so the server has a stale client public key
-        const serverStoredClientKey =
-          typeof payload.clientEncryptionPublicKey === 'string'
-            ? payload.clientEncryptionPublicKey.trim()
-            : null;
-        if (serverStoredClientKey) {
-          const clientKeyInfo = await getEncryptionKeyInfo();
-          if (clientKeyInfo && clientKeyInfo.publicKeyBase64 !== serverStoredClientKey) {
-            console.warn(
-              '🎤 [VoiceService] Client public key mismatch - server has stale key, need re-auth',
-              {
-                clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
-                serverStoredPrefix: serverStoredClientKey.slice(0, 20),
-              }
-            );
-            // Trigger re-authentication event so the UI can prompt for 2FA
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('remoteSessionAuthRequired', {
-                  detail: { source: 'voice-service', reason: 'client_key_mismatch' },
-                })
-              );
-            }
-            return false;
-          }
-        }
-
-        return true;
-      }
-    }
-
-    console.warn('🎤 [VoiceService] Auth response missing serverEncryptionPublicKey', {
-      authenticated: payload?.authenticated,
-      hasServerKey: typeof payload?.serverEncryptionPublicKey === 'string',
-    });
-    return false;
-  } catch (error) {
-    console.warn('🎤 [VoiceService] Failed to sync server encryption key:', error);
-    return false;
-  }
 }
 
 function matchWakeWord(text: string, wakeWords: string[]): string | null {
@@ -922,6 +830,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _ipcUnsubscribe: null,
     _overlayCapturePending: false,
     _overlayCaptureUnsubscribe: null,
+    _nativeVoiceTransportActive: false,
+    _nativeVoiceTransportUnsubscribe: null,
 
     // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -1029,72 +939,24 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       set({ connectionState: 'connecting', error: null, _connectionInProgress: true });
 
       try {
-        // Check E2E encryption
         const isRemoteContext = runtimeAPI.isRemote();
         let e2eEnabled = false;
         if (isRemoteContext) {
-          const sessionToken = getRemoteSessionToken();
-          if (!sessionToken) {
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('remoteSessionAuthRequired', {
-                  detail: { source: 'voice-service', reason: 'no_encryption_key' },
-                })
-              );
-            }
-            set({
-              error: 'Voice encryption not ready. Approve the device to enable voice.',
-              connectionState: 'error',
-              _connectionInProgress: false,
-            });
-            return;
-          }
-
-          // Sync server encryption key to ensure we have the latest key
-          // This fetches the current server public key from the auth endpoint
-          // and updates our stored key if it has changed
-          // Returns false if there's a key mismatch that requires re-authentication
-          const syncSuccess = await syncServerEncryptionKey();
-          if (!syncSuccess) {
-            console.warn('🎤 [VoiceService] Key sync failed - encryption keys may be mismatched');
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('remoteSessionAuthRequired', {
-                  detail: { source: 'voice-service', reason: 'e2e_decrypt_failed' },
-                })
-              );
-            }
-            set({
-              error: 'Voice encryption keys need to be re-verified. Please re-authenticate.',
-              connectionState: 'error',
-              _connectionInProgress: false,
-            });
-            return;
-          }
-
-          // Clear cached derived key to ensure we use fresh key material
-          // This handles cases where the server's public key may have changed
-          clearDerivedKeyCache();
-          e2eEnabled = await isE2EEncryptionReady();
-        }
-
-        if (isRemoteContext && !e2eEnabled) {
-          console.warn(
-            '🎤 [VoiceService] Remote voice requires E2E encryption. Device keys not ready.'
-          );
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('remoteSessionAuthRequired', {
-                detail: { source: 'voice-service', reason: 'no_encryption_key' },
-              })
-            );
-          }
-          set({
-            error: 'Voice encryption not ready. Approve the device to enable voice.',
-            connectionState: 'error',
-            _connectionInProgress: false,
+          const encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
+            source: 'voice-service',
           });
-          return;
+          if (!encryptionStatus.ready) {
+            set({
+              error:
+                encryptionStatus.reason === 'client_key_mismatch'
+                  ? 'Voice encryption keys need to be re-verified. Please re-authenticate.'
+                  : 'Voice encryption not ready. Approve the device to enable voice.',
+              connectionState: 'error',
+              _connectionInProgress: false,
+            });
+            return;
+          }
+          e2eEnabled = encryptionStatus.e2eEnabled;
         }
 
         const wsUrl = await getWebSocketUrl({ e2eEnabled });
@@ -1403,6 +1265,24 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
 
+      if (state._nativeVoiceTransportActive) {
+        void getMobileNativeVoiceTransport()?.stop().catch(error => {
+          console.warn('🎤 [VoiceService] Native voice transport stop failed:', error);
+        });
+        state._nativeVoiceTransportUnsubscribe?.();
+        set({
+          _nativeVoiceTransportActive: false,
+          _nativeVoiceTransportUnsubscribe: null,
+          connectionState: 'disconnected',
+          isCapturing: false,
+          audioLevel: 0,
+          _hasConfigAck: false,
+          _lastSentConfigPayload: null,
+          _pendingTextMessages: [],
+        });
+        return;
+      }
+
       // WebSocket mode cleanup
       if (state._ws) {
         state._ws.close();
@@ -1498,6 +1378,155 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       // Mark capture as in progress BEFORE any async operations
       set({ _captureInProgress: true });
+
+      const nativeTransport = getMobileNativeVoiceTransport();
+      if (nativeTransport) {
+        try {
+          console.log('🎤 [VoiceService] Starting native mobile voice transport');
+          set({ error: null, connectionState: 'connecting' });
+
+          const isRemoteContext = runtimeAPI.isRemote();
+          let e2eEnabled = false;
+          let aesKeyBase64: string | null = null;
+          if (isRemoteContext) {
+            const encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
+              source: 'voice-service-native',
+            });
+            if (!encryptionStatus.ready) {
+              set({
+                error:
+                  encryptionStatus.reason === 'client_key_mismatch'
+                    ? 'Voice encryption keys need to be re-verified. Please re-authenticate.'
+                    : 'Voice encryption not ready. Approve the device to enable voice.',
+                connectionState: 'error',
+                _captureInProgress: false,
+              });
+              return;
+            }
+            e2eEnabled = encryptionStatus.e2eEnabled;
+            aesKeyBase64 = encryptionStatus.aesKeyBase64;
+          }
+
+          const latestState = get();
+          const allWakeWords = Array.from(latestState.subscriptions.values()).flatMap(
+            sub => sub.wakeWords
+          );
+          const uniqueWakeWords = [...new Set(allWakeWords)];
+          const primarySub = selectPrimaryConfigSubscription(
+            latestState,
+            latestState.subscriptions,
+            latestState.activeAgentId
+          );
+          if (!primarySub) {
+            set({
+              error: 'No voice subscription available for native voice transport.',
+              connectionState: 'error',
+              _captureInProgress: false,
+            });
+            return;
+          }
+
+          const prepared = prepareConfigSubscription(primarySub);
+          if (!prepared.sessionId && !prepared.shouldRequestInit) {
+            set({
+              error: 'No session ID available for native voice transport.',
+              connectionState: 'error',
+              _captureInProgress: false,
+            });
+            return;
+          }
+
+          const configJson = JSON.stringify(
+            buildConfigPayload(latestState, prepared.subscription, uniqueWakeWords)
+          );
+          const wsUrl = await getWebSocketUrl({ e2eEnabled });
+          if (e2eEnabled && !aesKeyBase64) {
+            set({
+              error: 'Native voice encryption key is unavailable.',
+              connectionState: 'error',
+              _captureInProgress: false,
+            });
+            return;
+          }
+
+          latestState._nativeVoiceTransportUnsubscribe?.();
+          const onNativeVoiceEvent = (event: Event) => {
+            const detail = (event as CustomEvent).detail as
+              | {
+                  type?: string;
+                  payload?: VoiceEvent;
+                  payloadJson?: string;
+                  message?: string;
+                  audioLevel?: number;
+                }
+              | undefined;
+            if (!detail || typeof detail !== 'object') {
+              return;
+            }
+            if (detail.type === 'json') {
+              try {
+                const payload =
+                  detail.payload ??
+                  (typeof detail.payloadJson === 'string'
+                    ? (JSON.parse(detail.payloadJson) as VoiceEvent)
+                    : null);
+                if (payload) {
+                  get()._handleVoiceEvent(payload);
+                }
+              } catch (error) {
+                console.warn('🎤 [VoiceService] Failed to parse native voice event:', error);
+              }
+              return;
+            }
+            if (detail.type === 'error') {
+              set({
+                error: detail.message ?? 'Native voice transport error',
+                connectionState: 'error',
+              });
+              return;
+            }
+            if (detail.type === 'audio_level' && typeof detail.audioLevel === 'number') {
+              set({ audioLevel: Math.max(0, Math.min(1, detail.audioLevel)) });
+            }
+          };
+          window.addEventListener('aglit-native-voice-transport-event', onNativeVoiceEvent);
+          const unsubscribeNativeVoice = () => {
+            window.removeEventListener('aglit-native-voice-transport-event', onNativeVoiceEvent);
+          };
+
+          await nativeTransport.start({
+            wsUrl,
+            configJson,
+            aesKeyBase64,
+            agentId: prepared.subscription.agentId,
+            sessionId: prepared.sessionId,
+            title: prepared.subscription.agentName ?? null,
+          });
+
+          set({
+            connectionState: 'connected',
+            _e2eEnabled: e2eEnabled,
+            _hasConfigAck: true,
+            _lastSentConfigPayload: configJson,
+            _nativeVoiceTransportActive: true,
+            _nativeVoiceTransportUnsubscribe: unsubscribeNativeVoice,
+            isCapturing: true,
+            _captureInProgress: false,
+            audioLevel: 0,
+          });
+          console.log('🎤 [VoiceService] Native mobile voice transport started');
+          return;
+        } catch (err: any) {
+          console.error('❌ [VoiceService] Native voice transport failed:', err);
+          set({
+            error: err?.message || 'Native voice transport failed',
+            connectionState: 'error',
+            _captureInProgress: false,
+            isCapturing: false,
+          });
+          return;
+        }
+      }
 
       if (state.connectionState !== 'connected') {
         await get().connect();
@@ -1789,14 +1818,32 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           console.log('🎤 [VoiceService] Sending stop capture command via IPC');
           overlayAPI.stopVoiceInput();
         }
-        if (state._overlayCaptureUnsubscribe) {
-          state._overlayCaptureUnsubscribe();
-        }
-        set({
-          isCapturing: false,
+      if (state._overlayCaptureUnsubscribe) {
+        state._overlayCaptureUnsubscribe();
+      }
+      set({
+        isCapturing: false,
           audioLevel: 0,
           _overlayCapturePending: false,
           _overlayCaptureUnsubscribe: null,
+        });
+        return;
+      }
+
+      if (state._nativeVoiceTransportActive) {
+        void getMobileNativeVoiceTransport()?.stop().catch(error => {
+          console.warn('🎤 [VoiceService] Native voice transport stop failed:', error);
+        });
+        state._nativeVoiceTransportUnsubscribe?.();
+        set({
+          _nativeVoiceTransportActive: false,
+          _nativeVoiceTransportUnsubscribe: null,
+          connectionState: 'disconnected',
+          isCapturing: false,
+          _captureInProgress: false,
+          audioLevel: 0,
+          _hasConfigAck: false,
+          _lastSentConfigPayload: null,
         });
         return;
       }
@@ -2049,6 +2096,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       const state = get();
       const ws = state._ws;
+      if (state._nativeVoiceTransportActive) {
+        const sent = getMobileNativeVoiceTransport()?.sendMessage?.(
+          JSON.stringify({
+            type: 'text_message',
+            text,
+            agentId,
+            sessionId,
+          })
+        );
+        if (sent) {
+          console.log('🎤 [VoiceService] Sent text message via native transport', {
+            sessionId,
+            agentId,
+          });
+          return;
+        }
+      }
       if (!ws || ws.readyState !== WebSocket.OPEN || !state._hasConfigAck) {
         const queuedMessage: PendingTextMessage = {
           id: crypto.randomUUID(),
@@ -2105,6 +2169,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         });
 
         const ws = state._ws;
+        if (state._nativeVoiceTransportActive) {
+          getMobileNativeVoiceTransport()?.sendMessage?.(JSON.stringify({ type: 'tts_start' }));
+        }
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'tts_start' }));
         }
@@ -2119,6 +2186,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         });
 
         const ws = state._ws;
+        if (state._nativeVoiceTransportActive) {
+          getMobileNativeVoiceTransport()?.sendMessage?.(JSON.stringify({ type: 'tts_stop' }));
+        }
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'tts_stop' }));
         }

@@ -1,16 +1,9 @@
 import { runtimeAPI } from '../api/runtime-api';
 import {
-  getPublicChatAuthSessionId,
-  isRemoteUserChat,
-  isRemoteAccessPagePath,
-} from '../config/api';
+  getPublicChatAuthSessionId, isRemoteUserChat, isRemoteAccessPagePath, } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import {
-  decryptPayload,
-  encryptPayload,
-  isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
-} from '../utils/requestEncryption';
+import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
+import { encryptPayload, isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
 import {
   decryptBody as decryptSymmetricBody,
   encryptBody as encryptSymmetricBody,
@@ -207,6 +200,9 @@ export async function streamProviderInvocation(
       path: '/chats/stream',
     });
     headers['Accept'] = 'text/event-stream';
+    const remoteSessionAesKeyBase64 = isRemoteSessionContext
+      ? await tryGetDerivedAesKeyBase64()
+      : null;
 
     const response = await fetch(url, {
       method: 'POST',
@@ -250,7 +246,10 @@ export async function streamProviderInvocation(
           let event = JSON.parse(payload);
           if (isEncryptedStream && isUserRemote && isEncryptedEnvelope(event)) {
             try {
-              event = await decryptPayload(event as EncryptedPayloadEnvelope);
+              event = await decryptPayloadWithAesKeyBase64(
+                event as EncryptedPayloadEnvelope,
+                remoteSessionAesKeyBase64
+              );
             } catch (decryptError) {
               console.warn(
                 '⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:',
@@ -289,7 +288,10 @@ export async function streamProviderInvocation(
           let event = JSON.parse(payload);
           if (isEncryptedStream && isUserRemote && isEncryptedEnvelope(event)) {
             try {
-              event = await decryptPayload(event as EncryptedPayloadEnvelope);
+              event = await decryptPayloadWithAesKeyBase64(
+                event as EncryptedPayloadEnvelope,
+                remoteSessionAesKeyBase64
+              );
             } catch (decryptError) {
               console.warn(
                 '⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:',

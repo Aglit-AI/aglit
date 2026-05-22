@@ -15,7 +15,7 @@ import {
   generateEncryptionKeyPair,
   hasEncryptionKey,
   storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
+} from '@aglit-ai/public-api-client';
 import { generateKeyPair, getSigningKeyInfo, storeKeyPair } from '../utils/requestSigning';
 import { Loader2, Monitor, Shield, Wifi, WifiOff, X } from './icons';
 

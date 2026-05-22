@@ -90,14 +90,17 @@ jest.mock('../utils/symmetricCrypto', () => ({
   storeApiKey: jest.fn(),
 }));
 
-jest.mock('../utils/requestEncryption', () => ({
+jest.mock('@aglit-ai/public-api-client', () => ({
+  decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
   decryptPayload: jest.fn(),
   encryptPayload: jest.fn(),
+  getDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
   isEncryptedEnvelope: jest.fn().mockReturnValue(false),
+  tryGetDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
 }));
 
 import { RuntimeAPI } from './runtime-api';
-import { encryptPayload } from '../utils/requestEncryption';
+import { encryptPayload } from '@aglit-ai/crypto';
 
 const createMockResponse = (status: number, body: unknown) =>
   ({
@@ -360,5 +363,39 @@ describe('RuntimeAPI remote routing', () => {
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/user/api/agents/root-agent/tools/execute');
     expect(String(url)).toContain('deviceId=device_demo_123');
+  });
+
+  it('uses the scoped workspace tool route for remote workspace execution', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse(200, { jsonrpc: '2.0', id: 'tool:1', result: { ok: true } })
+    );
+
+    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
+    await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        method: 'tools/call',
+        params: {
+          name: 'p1_task',
+          arguments: {
+            action: 'run',
+            taskId: 'task-123',
+            x_aglit_ai_tool_reason: 'UI: Run task now',
+          },
+        },
+        context: { agentId: 'workspace-agent-1' },
+        _meta: { stream: false },
+      },
+      'workspace-agent-1'
+    );
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/api/tools/execute');
+    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).toContain('deviceId=device_demo_123');
+    expect(String(url)).not.toContain('/agents/workspace-agent-1/tools/execute');
   });
 });

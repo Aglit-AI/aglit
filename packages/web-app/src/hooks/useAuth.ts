@@ -7,7 +7,7 @@ import {
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
-import { clearEncryptionKey } from '../utils/requestEncryption';
+import { clearEncryptionKey } from '@aglit-ai/public-api-client';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import { isLocalWebAppHost, isLocalWebDevHost } from '../config';

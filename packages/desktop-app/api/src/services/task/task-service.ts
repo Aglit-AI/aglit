@@ -231,6 +231,29 @@ function isLegacyPackageImportedTask(task: Task): boolean {
   return parsePackageSlugFromSourceUrl(importSourceUrl) !== null;
 }
 
+function normalizeTaskTriggers(triggers: unknown): Task['trigger'] {
+  if (!Array.isArray(triggers)) {
+    return [];
+  }
+  return triggers.filter((trigger): trigger is Task['trigger'][number] => {
+    const triggerRecord = asRecord(trigger);
+    const type = triggerRecord?.type;
+    return type === 'time' || type === 'webhook' || type === 'email';
+  });
+}
+
+function normalizeTask(task: Task): Task {
+  const rawTriggers = (task as { trigger?: unknown }).trigger;
+  const normalizedTriggers = normalizeTaskTriggers(rawTriggers);
+  if (Array.isArray(rawTriggers) && normalizedTriggers.length === rawTriggers.length) {
+    return task;
+  }
+  return {
+    ...task,
+    trigger: normalizedTriggers,
+  };
+}
+
 function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId: string): boolean {
   if (!candidateId) {
     return false;
@@ -700,10 +723,14 @@ export class TaskService {
         if (!task) {
           return { task: null, expiredTaskId: null as string | null };
         }
-        if (isTaskExpired(task, now)) {
-          return { task: null, expiredTaskId: task.id };
+        const normalizedTask = normalizeTask(task);
+        if (normalizedTask !== task) {
+          await this.storageManager.put(TASK_DATABASE, key, normalizedTask);
         }
-        return { task, expiredTaskId: null as string | null };
+        if (isTaskExpired(normalizedTask, now)) {
+          return { task: null, expiredTaskId: normalizedTask.id };
+        }
+        return { task: normalizedTask, expiredTaskId: null as string | null };
       })
     );
     const localTasksLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -746,7 +773,7 @@ export class TaskService {
     const managedTasksWithRuntime = await Promise.all(
       scopedManagedEntries.map(async entry => {
         const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
-        return this.applyManagedTaskRuntimeState(entry.task, runtimeState);
+        return normalizeTask(this.applyManagedTaskRuntimeState(entry.task, runtimeState));
       })
     );
     const managedRuntimeLoadedAt =
@@ -792,7 +819,7 @@ export class TaskService {
     const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
     if (managed) {
       const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
-      return this.applyManagedTaskRuntimeState(managed.task, runtimeState);
+      return normalizeTask(this.applyManagedTaskRuntimeState(managed.task, runtimeState));
     }
 
     const local = await this.storageManager.get<Task>(
@@ -804,7 +831,15 @@ export class TaskService {
         await this.deleteLocalTaskAndRuns(canonicalTaskId);
         return null;
       }
-      return local;
+      const normalizedTask = normalizeTask(local);
+      if (normalizedTask !== local) {
+        await this.storageManager.put(
+          TASK_DATABASE,
+          this.getTaskKey(canonicalTaskId),
+          normalizedTask
+        );
+      }
+      return normalizedTask;
     }
     return null;
   }
@@ -868,7 +903,7 @@ export class TaskService {
       ...(toOptionalSystemTaskKey(payload.systemTaskKey)
         ? { systemTaskKey: toOptionalSystemTaskKey(payload.systemTaskKey) }
         : {}),
-      trigger: payload.trigger ?? this.createDefaultTrigger(),
+      trigger: normalizeTaskTriggers(payload.trigger ?? this.createDefaultTrigger()),
       sequence: payload.sequence
         ? withDefaultTaskExecutionMetadata(payload.sequence)
         : this.createDefaultSequence(),
@@ -945,7 +980,7 @@ export class TaskService {
         updates.systemTaskKey === undefined
           ? existing.systemTaskKey
           : toOptionalSystemTaskKey(updates.systemTaskKey),
-      trigger: updates.trigger ?? existing.trigger,
+      trigger: normalizeTaskTriggers(updates.trigger ?? existing.trigger),
       sequence: updates.sequence
         ? withDefaultTaskExecutionMetadata(updates.sequence)
         : existing.sequence,

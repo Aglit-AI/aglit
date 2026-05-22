@@ -295,6 +295,14 @@ export default defineConfig(async ({ mode, command }) => {
         'micromark-util-symbol/values.js': micromarkUtilSymbolValuesPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
+        '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(
+          __dirname,
+          '../public-api-client/src/browser-remote-session-client.ts'
+        ),
+        '@aglit-ai/public-api-client/mobile-remote-session-client': path.resolve(
+          __dirname,
+          '../public-api-client/src/mobile-remote-session-client.ts'
+        ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
         '@aglit-ai/default-workspace/agents/root-agent': path.resolve(
           __dirname,

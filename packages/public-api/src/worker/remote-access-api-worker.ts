@@ -328,9 +328,11 @@ interface RemoteChatEnv {
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
-  GOOGLE_GMAIL_SEND_CLIENT_ID: string;
-  GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
+  GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   ASSETS?: Fetcher;
   __STATIC_CONTENT?: KVNamespace;
@@ -2292,33 +2294,6 @@ const storeDeviceSessionTokenMapping = async (
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to persist device->session mapping', error);
   }
-};
-
-const loadDeviceSessionTokenMapping = async (
-  env: RemoteChatEnv,
-  userId: string,
-  deviceId: string
-): Promise<string | null> => {
-  if (!env.USER_SESSIONS) {
-    return null;
-  }
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
-    return null;
-  }
-  try {
-    const stored = await env.USER_SESSIONS.get(
-      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
-      'json'
-    );
-    if (stored && typeof (stored as any).sessionToken === 'string') {
-      const token = String((stored as any).sessionToken).trim();
-      return token.length > 0 ? token : null;
-    }
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to load device->session mapping', error);
-  }
-  return null;
 };
 
 const loadRemoteSessionDeviceMapping = async (
@@ -8077,38 +8052,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     remoteSessionMappedDeviceId !== requestedDeviceId
   );
   let remoteSessionHeaderOverride: string | null = null;
-  if (shouldStripCrossDeviceRemoteSession && requestedDeviceId && user?.id) {
-    const cachedDeviceSessionToken = await loadDeviceSessionTokenMapping(
-      getRemoteEnv(c),
-      user.id,
-      requestedDeviceId
-    );
-    if (cachedDeviceSessionToken) {
-      const cachedMappedDeviceId = await loadRemoteSessionDeviceMapping(
-        getRemoteEnv(c),
-        user.id,
-        cachedDeviceSessionToken
-      );
-      if (cachedMappedDeviceId && cachedMappedDeviceId === requestedDeviceId) {
-        remoteSessionHeaderOverride = cachedDeviceSessionToken;
-        shouldStripCrossDeviceRemoteSession = false;
-        infoLog('[RemoteChatProxy] Reusing cached remote session for explicit device request', {
-          path: url.pathname,
-          requestedDeviceId,
-          requestedDeviceSource,
-        });
-      } else {
-        console.warn(
-          '[RemoteChatProxy] Cached device session token does not map to requested device, ignoring',
-          {
-            path: url.pathname,
-            requestedDeviceId,
-            cachedMappedDeviceId: cachedMappedDeviceId ?? null,
-          }
-        );
-      }
-    }
-  }
+  void remoteSessionHeaderOverride;
   if (shouldStripCrossDeviceRemoteSession) {
     infoLog('[RemoteChatProxy] Ignoring cross-device remote session for explicit device request', {
       path: url.pathname,
@@ -9388,12 +9332,50 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (wsRemoteSessionToken) {
       wsHeaders.set('x-aglit-remote-session', wsRemoteSessionToken);
     }
-    // Add user info for desktop validation
-    if (proxiedAuthenticatedUser?.email) {
-      wsHeaders.set('x-aglit-user-email', proxiedAuthenticatedUser.email);
+    const wsWorkerIdentityEmail =
+      proxiedAuthenticatedUser?.email?.trim().toLowerCase() ||
+      authenticatedUser?.email?.trim().toLowerCase() ||
+      null;
+    const wsWorkerIdentityDeviceId = requestedDeviceId?.trim() || null;
+    const wsWorkerIdentityUserId = authenticatedUser?.id ?? proxiedAuthenticatedUser?.id ?? null;
+    const wsWorkerIdentityUserToken = proxiedAuthenticatedUser?.accessToken?.trim() || null;
+    const shouldAttemptWsModelProxyToken = Boolean(
+      wsWorkerIdentityEmail || wsWorkerIdentityDeviceId
+    );
+    const wsModelProxyTokenStartedAt = Date.now();
+    const wsScopedModelProxyToken = shouldAttemptWsModelProxyToken
+      ? await createModelProxyAuthToken({
+          secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
+          email: wsWorkerIdentityEmail,
+          deviceId: wsWorkerIdentityDeviceId,
+          userId: wsWorkerIdentityUserId,
+        })
+      : null;
+    const wsModelProxyTokenCreateMs = shouldAttemptWsModelProxyToken
+      ? elapsedMs(wsModelProxyTokenStartedAt)
+      : 0;
+    wsHeaders.delete('authorization');
+    wsHeaders.delete('Authorization');
+    wsHeaders.delete('x-aglit-authorization');
+    wsHeaders.delete('x-aglit-user-token');
+    wsHeaders.delete('x-aglit-model-proxy-token');
+    wsHeaders.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
+    wsHeaders.delete('x-aglit-user-id');
+    // Add scoped user/model identity for desktop validation and voice/model dispatch.
+    if (wsWorkerIdentityEmail) {
+      wsHeaders.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, wsWorkerIdentityEmail);
+      wsHeaders.set('x-aglit-user-email', wsWorkerIdentityEmail);
+    } else {
+      wsHeaders.delete('x-aglit-user-email');
     }
-    if (authenticatedUser?.id) {
-      wsHeaders.set('x-aglit-user-id', authenticatedUser.id);
+    if (wsWorkerIdentityUserToken) {
+      wsHeaders.set('x-aglit-user-token', wsWorkerIdentityUserToken);
+    }
+    if (wsScopedModelProxyToken) {
+      wsHeaders.set('x-aglit-model-proxy-token', wsScopedModelProxyToken);
+    }
+    if (wsWorkerIdentityUserId) {
+      wsHeaders.set('x-aglit-user-id', wsWorkerIdentityUserId);
     }
 
     infoLog(
@@ -9407,6 +9389,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             ? '(query)'
             : '(none)'
     );
+    infoLog('[RemoteChatProxy] WebSocket model proxy token instrumentation', {
+      targetPath: upstreamForwardedPath,
+      hasWorkerIdentityEmail: Boolean(wsWorkerIdentityEmail),
+      workerIdentityEmailDomain: emailDomainForLog(wsWorkerIdentityEmail),
+      hasWorkerIdentityDeviceId: Boolean(wsWorkerIdentityDeviceId),
+      hasWorkerIdentityUserToken: Boolean(wsWorkerIdentityUserToken),
+      tokenAttempted: shouldAttemptWsModelProxyToken,
+      tokenAttached: Boolean(wsScopedModelProxyToken),
+      tokenCreateMs: wsModelProxyTokenCreateMs,
+    });
     infoLog('[RemoteChatProxy]   Headers being sent:', headersForLog(wsHeaders));
     infoLog('[RemoteChatProxy] =============================================');
 
@@ -9428,8 +9420,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         wsTarget.searchParams.set('remoteSession', wsRemoteSessionToken);
       }
       // Add user email for logging/validation
-      if (proxiedAuthenticatedUser?.email) {
-        wsTarget.searchParams.set('userEmail', proxiedAuthenticatedUser.email);
+      if (wsWorkerIdentityEmail) {
+        wsTarget.searchParams.set('userEmail', wsWorkerIdentityEmail);
+      }
+      const wsRequestScopedToken = wsScopedModelProxyToken || wsWorkerIdentityUserToken;
+      if (wsRequestScopedToken) {
+        wsTarget.searchParams.set('token', wsRequestScopedToken);
       }
       const wsTargetUrl = wsTarget.toString();
       infoLog('[RemoteChatProxy] Local dev WebSocket target:', urlForLog(wsTargetUrl));

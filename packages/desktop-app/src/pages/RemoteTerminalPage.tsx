@@ -192,8 +192,7 @@ export function RemoteTerminalPage() {
     normalizeWorkspaceScopedAgentId(remoteResolvedContext?.resolvedAgentId, effectiveWorkspaceId) ||
     ROOT_AGENT_ID;
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
-  const explicitAgentId = effectiveAgentId;
-  const resolvedTerminalAgentId = ROOT_AGENT_ID;
+  const resolvedTerminalAgentId = effectiveAgentId ?? ROOT_AGENT_ID;
 
   useEffect(() => {
     const pageStartMs = getNow();
@@ -414,8 +413,6 @@ export function RemoteTerminalPage() {
     };
   }, [
     canonicalRemoteDeviceSurface,
-    effectiveAgentId,
-    explicitAgentId,
     replaceRoute,
     resolvedTerminalAgentId,
     effectiveWorkspaceId,
@@ -593,7 +590,11 @@ export function RemoteTerminalPage() {
         showTextInputBridge={!isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
-        metadata={{ surface: 'remote-device-terminal', userInitiated: true }}
+        metadata={{
+          surface: 'remote-device-terminal',
+          userInitiated: true,
+          agentId: resolvedTerminalAgentId,
+        }}
       />
     </div>
   );

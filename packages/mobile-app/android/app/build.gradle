@@ -174,10 +174,37 @@ configurations.configureEach {
     exclude group: "com.google.android.gms", module: "play-services-ads-identifier"
 }
 
+def debugKeystoreFile = file('debug.keystore')
+def ensureDebugKeystore = tasks.register('ensureDebugKeystore') {
+    outputs.file(debugKeystoreFile)
+    doLast {
+        if (!debugKeystoreFile.exists()) {
+            ant.genkey(
+                    alias: 'androiddebugkey',
+                    storepass: 'android',
+                    keypass: 'android',
+                    keystore: debugKeystoreFile,
+                    dname: 'CN=Android Debug,O=Android,C=US',
+                    validity: '10000',
+                    keyalg: 'RSA',
+                    keysize: '2048',
+                    storetype: 'PKCS12'
+            )
+        }
+    }
+}
+
+tasks.matching { task ->
+    task.name == 'validateSigningDebug' || task.name == 'validateSigningRelease'
+}.configureEach {
+    dependsOn(ensureDebugKeystore)
+}
+
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Keep Firebase Android SDK versions aligned across messaging + analytics.
     implementation(platform("com.google.firebase:firebase-bom:34.9.0"))
     implementation("com.google.firebase:firebase-messaging")

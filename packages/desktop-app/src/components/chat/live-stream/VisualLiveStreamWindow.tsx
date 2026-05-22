@@ -30,7 +30,7 @@ import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
-import { signUrl } from '../../../utils/requestSigning';
+import { signUrl } from '@aglit-ai/crypto';
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';

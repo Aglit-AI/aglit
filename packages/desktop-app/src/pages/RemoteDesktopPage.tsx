@@ -23,7 +23,6 @@ import {
   handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
@@ -815,7 +814,7 @@ export function RemoteDesktopPage() {
               preflightAuthCheck,
             });
             if (preflightAuthCheck?.authenticated) {
-              await applyRemoteSessionBootstrapPayload(preflightAuthCheck, {
+              await runtimeAPI.applySecurityBootstrapPayload(preflightAuthCheck, {
                 logPrefix: '[RemoteComputerPage]',
               });
             } else {

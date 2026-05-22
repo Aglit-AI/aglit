@@ -372,6 +372,8 @@ interface VoiceSession {
   id: string;
   ws: WebSocket;
   connectionKey?: string;
+  /** Request-scoped public auth token used to route remote voice turns through the model proxy. */
+  requestScopedPublicApiToken?: string | null;
   /** True after a valid config message is processed for this websocket session. */
   isConfigured: boolean;
   config: VoiceWebSocketConfig;
@@ -391,6 +393,10 @@ interface VoiceSession {
   preSpeechBuffer: Buffer[];
   /** Frame counter for debugging */
   frameCount?: number;
+  /** Last frame count heartbeat logged for debugging long-running native transports. */
+  lastFrameHeartbeatCount?: number;
+  /** Last wall-clock frame heartbeat logged for debugging long-running native transports. */
+  lastFrameHeartbeatAt?: number;
   /** Last energy level for debugging */
   lastEnergy?: number;
   /** Peak energy during current speech burst (for relative drop detection) */
@@ -574,6 +580,38 @@ class VoiceWebSocketService {
       speakers: Map<string, { embedding: number[]; lastSeen: number }>;
     }
   >();
+
+  private normalizeRequestScopedAccessToken(value: unknown): string | null {
+    const raw = Array.isArray(value) ? value[0] : value;
+    if (typeof raw !== 'string') {
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    return trimmed.replace(/^Bearer\s+/i, '');
+  }
+
+  private resolveRequestScopedPublicApiToken(req: IncomingMessage): string | null {
+    let queryToken: string | null = null;
+    if (typeof req.url === 'string' && req.url.trim().length > 0) {
+      try {
+        const url = new URL(req.url, 'http://localhost');
+        queryToken = this.normalizeRequestScopedAccessToken(url.searchParams.get('token'));
+      } catch {
+        queryToken = null;
+      }
+    }
+
+    return (
+      this.normalizeRequestScopedAccessToken(req.headers['x-aglit-model-proxy-token']) ||
+      this.normalizeRequestScopedAccessToken(req.headers['x-aglit-user-token']) ||
+      this.normalizeRequestScopedAccessToken(req.headers.authorization) ||
+      this.normalizeRequestScopedAccessToken(req.headers['x-aglit-authorization']) ||
+      queryToken
+    );
+  }
 
   /**
    * Lazily resolve the voice interrupt handler.
@@ -1072,12 +1110,14 @@ class VoiceWebSocketService {
     const url = new URL(req.url || '', `http://${req.headers.host}`);
     const remoteSessionKey = url.searchParams.get('session');
     const clientInstanceKey = url.searchParams.get('clientInstanceId');
-    const connectionKey = remoteSessionKey || clientInstanceKey || 'local';
+    const connectionKey = remoteSessionKey || clientInstanceKey || undefined;
     const e2eEnabled = url.searchParams.get('e2e') === '1';
+    const scopedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || '';
 
     // Detect if this is a remote session (requires E2E encryption)
     const isRemoteSession =
       url.pathname.startsWith('/remote-access/') || url.searchParams.has('session');
+    const isScopedWorkspaceRemoteSession = isRemoteSession && scopedWorkspaceId.length > 0;
 
     // Check if encryption key was attached by remote-access-server or proxy headers
     const headerKey = req.headers['x-aglit-voice-e2e-key'];
@@ -1094,14 +1134,14 @@ class VoiceWebSocketService {
       ((req as any).__e2eEncryptionKey as Buffer | undefined) ?? encryptionKeyFromHeader;
 
     // Reject remote sessions without E2E encryption
-    if (isRemoteSession && !e2eEnabled) {
+    if (isRemoteSession && !isScopedWorkspaceRemoteSession && !e2eEnabled) {
       console.warn(`🚫 [VoiceWS] Rejecting remote session ${sessionId}: E2E encryption required`);
       ws.close(4401, 'E2E encryption required for remote voice sessions');
       return;
     }
 
     // Reject remote sessions with E2E enabled but no encryption key
-    if (isRemoteSession && e2eEnabled && !encryptionKey) {
+    if (isRemoteSession && !isScopedWorkspaceRemoteSession && e2eEnabled && !encryptionKey) {
       console.warn(
         `🚫 [VoiceWS] Rejecting remote session ${sessionId}: encryption key not provided`
       );
@@ -1109,8 +1149,8 @@ class VoiceWebSocketService {
       return;
     }
 
-    const existingConnection = this.connectionKeyIndex.get(connectionKey);
-    if (existingConnection && existingConnection !== sessionId) {
+    const existingConnection = connectionKey ? this.connectionKeyIndex.get(connectionKey) : undefined;
+    if (connectionKey && existingConnection && existingConnection !== sessionId) {
       const existingSession = this.sessions.get(existingConnection);
       if (existingSession?.ws.readyState === WebSocket.OPEN) {
         voiceConsoleLog(
@@ -1121,12 +1161,15 @@ class VoiceWebSocketService {
         this.sessions.delete(existingConnection);
       }
     }
-    this.connectionKeyIndex.set(connectionKey, sessionId);
+    if (connectionKey) {
+      this.connectionKeyIndex.set(connectionKey, sessionId);
+    }
 
     const session: VoiceSession = {
       id: sessionId,
       ws,
       connectionKey,
+      requestScopedPublicApiToken: this.resolveRequestScopedPublicApiToken(req),
       isConfigured: false,
       config: {
         sessionId: '',
@@ -1196,6 +1239,9 @@ class VoiceWebSocketService {
         `🔐 [VoiceWS] E2E encryption enabled for session ${sessionId}, key: ${encryptionKey ? 'present' : 'missing'}, fingerprint: ${keyFingerprint}`
       );
     }
+    voiceLog(
+      `🔑 [VoiceWS] Request-scoped public auth ${session.requestScopedPublicApiToken ? 'present' : 'missing'} for voice session ${sessionId}`
+    );
 
     this.sessions.set(sessionId, session);
 
@@ -1269,7 +1315,8 @@ class VoiceWebSocketService {
         void this.handleJsonMessage(session, jsonMessage);
         return;
       }
-      // Log first few binary messages to verify audio is arriving (skip if muted)
+      // Log first few binary messages to verify audio is arriving (skip if muted).
+      // Ongoing frame heartbeats are emitted after decryption in handleAudioData.
       if (!session.micMuted && (!session.frameCount || session.frameCount < 3)) {
         voiceConsoleLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
         voiceLog(
@@ -1597,11 +1644,21 @@ class VoiceWebSocketService {
           }
         }
 
+        const newWakeWords = session.config.wakeWords?.length
+          ? voiceWakeWordService.expandWakeWordsForLocale(
+              session.config.wakeWords,
+              session.config.language
+            )
+          : [];
+
         // ─── Wake Word Mode (always on for voice unless disabled) ──────────────
-        const disableWakeWord = msg.disableWakeWord === true;
+        const isSummonListener = session.config.agentId === 'wake-word-summon-listener';
+        const noWakeWordsForServerLoop =
+          session.config.serverLoop === true && !isSummonListener && newWakeWords.length === 0;
+        const disableWakeWord = msg.disableWakeWord === true || noWakeWordsForServerLoop;
         if (disableWakeWord) {
           voiceConsoleLog(
-            `🎤 [VoiceWS] Config: disableWakeWord=true, sessionId=${session.config.sessionId}, wsSession=${session.id}, agentName="${session.config.agentName ?? ''}", wakeWords=none`
+            `🎤 [VoiceWS] Config: disableWakeWord=true, sessionId=${session.config.sessionId}, wsSession=${session.id}, agentName="${session.config.agentName ?? ''}", wakeWords=none, reason=${msg.disableWakeWord === true ? 'client' : 'no-wake-words'}`
           );
           session.wakeWordEnabled = false;
           session.awaitingWakeWord = false;
@@ -1615,12 +1672,6 @@ class VoiceWebSocketService {
         } else {
           // Voice mode always uses wake word detection to filter noise
           // Use wake words from config - this should be set by the UI from agent settings
-          const newWakeWords = session.config.wakeWords?.length
-            ? voiceWakeWordService.expandWakeWordsForLocale(
-                session.config.wakeWords,
-                session.config.language
-              )
-            : [];
           const wakeWordsChanged = !this.areWakeWordsEqual(session.wakeWords, newWakeWords);
           const wakeWordContextChanged =
             previousSessionId !== session.config.sessionId ||
@@ -2432,6 +2483,15 @@ class VoiceWebSocketService {
     // Calculate audio energy for VAD
     const energy = calculateEnergy(decryptedData);
     session.lastEnergy = energy; // Store for silence check interval
+    const lastFrameHeartbeatAt = session.lastFrameHeartbeatAt ?? 0;
+    const framesSinceHeartbeat = session.frameCount - (session.lastFrameHeartbeatCount ?? 0);
+    if (!session.micMuted && (framesSinceHeartbeat >= 250 || Date.now() - lastFrameHeartbeatAt >= 10_000)) {
+      session.lastFrameHeartbeatAt = Date.now();
+      session.lastFrameHeartbeatCount = session.frameCount;
+      voiceLog(
+        `🎤 [VoiceWS] Audio frame heartbeat sessionId=${session.config.sessionId} frames=${session.frameCount} bytes=${decryptedData.length} energy=${energy.toFixed(6)} speaking=${session.isSpeaking} awaitingWakeWord=${session.awaitingWakeWord}`
+      );
+    }
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
     const isBargeInSpeech = energy > BARGE_IN_SPEECH_THRESHOLD;
 
@@ -4822,6 +4882,7 @@ class VoiceWebSocketService {
         query: invocationQuery,
         voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
         streamId,
+        requestScopedPublicApiToken: session.requestScopedPublicApiToken ?? null,
         ...(imageAttachment ? { imageAttachment } : {}),
       })
         .then(invocationStarted => {

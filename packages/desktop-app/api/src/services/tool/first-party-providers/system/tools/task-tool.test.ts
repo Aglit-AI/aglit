@@ -85,7 +85,7 @@ describe('TaskTool', () => {
         action: 'create',
         name: 'Agent-created task',
         status: 'draft',
-        trigger: [{ type: 'scenario', scenarioId: 'agent-create-task' }],
+        trigger: [],
       },
       {
         agentId: 'workspace-agent',
@@ -139,7 +139,7 @@ describe('TaskTool', () => {
         workspaceId: 'explicit-workspace',
         name: 'Explicit workspace task',
         status: 'draft',
-        trigger: [{ type: 'scenario', scenarioId: 'explicit-create-task' }],
+        trigger: [],
       },
       {
         agentId: 'workspace-agent',

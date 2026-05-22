@@ -2,67 +2,28 @@ import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import {
-  type CSSProperties,
-  FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+  type CSSProperties, FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState, } from 'react';
 
 import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
-  Provider,
-  REMOTE_ACCESS_ERRORS,
-  SessionConversation,
-  normalizeChatModeParam,
-} from '@aglit-ai/types';
+  Provider, REMOTE_ACCESS_ERRORS, SessionConversation, normalizeChatModeParam, } from '@aglit-ai/types';
 import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import { getRuntimeAPI } from '../api/runtime-api';
 import {
-  CompanyEmailLoginDialog,
-  type CompanyEmailLoginSuccessPayload,
-} from '../components/CompanyEmailLoginDialog';
+  CompanyEmailLoginDialog, type CompanyEmailLoginSuccessPayload, } from '../components/CompanyEmailLoginDialog';
 import {
-  type AglitWorkspace,
-  isDefaultWorkspace,
-  normalizePrimaryAssistantAgentId,
-} from '../components/aglit/aglitWorkspaceModel';
+  type AglitWorkspace, isDefaultWorkspace, normalizePrimaryAssistantAgentId, } from '../components/aglit/aglitWorkspaceModel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog/types';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
-  REMOTE_API_PREFIX,
-  clearPublicChatAuthSessionId,
-  clearPublicRuntimeApiKey,
-  clearRemoteSessionToken,
-  getDesktopLocalApiBaseUrl,
-  getPublicChatAuthSessionId,
-  getPublicChatSessionOwnerToken,
-  getPublicRuntimeApiKey,
-  getRemoteDeviceId,
-  getRemoteSessionClientId,
-  getRemoteSessionId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  getResolvedPublicAuthContext,
-  isRemoteAccessAuthReady,
-  isRemoteAccessPagePath,
-  isRemoteChatPagePath,
-  setPublicRuntimeApiKey,
-  setRemoteSessionId,
-} from '../config/api';
+  REMOTE_API_PREFIX, clearPublicChatAuthSessionId, clearPublicRuntimeApiKey, clearRemoteSessionToken, getDesktopLocalApiBaseUrl, getPublicChatAuthSessionId, getPublicChatSessionOwnerToken, getPublicRuntimeApiKey, getRemoteDeviceId, getRemoteSessionClientId, getRemoteSessionId, getRemoteSessionToken, getRemoteUserAuthHeaders, getResolvedPublicAuthContext, isRemoteAccessAuthReady, isRemoteAccessPagePath, isRemoteChatPagePath, setPublicRuntimeApiKey, setRemoteSessionId, } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import {
-  getRemoteRuntime,
-  hasRemoteWorkspaceContext,
-  isUserRemoteRuntime,
-} from '../config/remote-runtime';
+  getRemoteRuntime, hasRemoteWorkspaceContext, isUserRemoteRuntime, } from '../config/remote-runtime';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -76,24 +37,10 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
+import { runtimeAPI } from '../api/runtime-api';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
-import {
-  clearEncryptionKey,
-  generateEncryptionKeyPair,
-  getEncryptionKeyInfo,
-  hasEncryptionKey,
-  setServerEncryptionPublicKey,
-  storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
-import {
-  generateKeyPair,
-  getSigningHeaders,
-  hasSigningKey,
-  importAndStoreKeyPair,
-  storeKeyPair,
-} from '../utils/requestSigning';
+import { getSigningHeaders, importAndStoreKeyPair } from '@aglit-ai/crypto';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 
@@ -314,6 +261,11 @@ const RECONNECTABLE_AUTH_REASONS = new Set([
   'signature_expired',
   'invalid_timestamp',
   'nonce_reused',
+]);
+const SCOPED_WORKSPACE_IGNORED_E2E_REASONS = new Set([
+  'no_encryption_key',
+  'client_key_mismatch',
+  'e2e_decrypt_failed',
 ]);
 const MAX_RECONNECTABLE_AUTH_RETRIES = 4;
 
@@ -1730,7 +1682,7 @@ export function RemoteChatPage() {
         restoredSigningKeysRef.current = { publicKeyBase64, algorithm: restoredAlgorithm };
         setSigningKeysRestored(true);
       })
-      .catch(error => {
+      .catch((error: unknown) => {
         console.warn('[RemoteChat] Failed to restore signing keys:', error);
         restoredSigningKeysRef.current = null;
         // Still mark as restored so session validation can proceed
@@ -1936,7 +1888,7 @@ export function RemoteChatPage() {
               next_mode: newMode,
             });
           })
-          .catch(error => {
+          .catch((error: unknown) => {
             console.warn('[RemoteChatPage] Failed to persist default voice mode:', error);
             trackRemoteEvent('remote_chat_mode_persist_failed', {
               next_mode: newMode,
@@ -2757,7 +2709,7 @@ export function RemoteChatPage() {
         syncRecoveredWorkspaceDeviceId(payload);
 
         if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
-          await applyRemoteSessionBootstrapPayload(payload, {
+          await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
             persistChatAuthSession: true,
           });
@@ -2987,7 +2939,7 @@ export function RemoteChatPage() {
             };
           }
           reconnectableAuthRetryRef.current = 0;
-          const bootstrapResult = await applyRemoteSessionBootstrapPayload(payload, {
+          const bootstrapResult = await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
             persistChatAuthSession: isPublicChat,
           });
@@ -3024,22 +2976,12 @@ export function RemoteChatPage() {
 
           if (isPublicChat) {
             const [hasPublicSigningKey, hasPublicEncryptionKey] = await Promise.all([
-              hasSigningKey().catch(() => false),
-              hasEncryptionKey().catch(() => false),
+              runtimeAPI.hasSecuritySigningKey().catch(() => false),
+              runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
             ]);
             if (!hasPublicSigningKey || !hasPublicEncryptionKey) {
               clearRetryState();
               try {
-                let generatedKeyPair: {
-                  publicKeyBase64: string;
-                  privateKey: CryptoKey;
-                  privateKeyBase64?: string;
-                  algorithm: 'Ed25519' | 'RSA-SHA256';
-                } | null = null;
-                let encryptionKeyPair: {
-                  privateKey: CryptoKey;
-                  publicKeyBase64: string;
-                } | null = null;
                 const restoredSigningKeys = restoredSigningKeysRef.current;
                 const usingRestoredSigningKeys =
                   isMobileEmbed &&
@@ -3050,13 +2992,7 @@ export function RemoteChatPage() {
                   console.log(
                     '[RemoteChat] Reusing restored signing keys for public session repair'
                   );
-                } else {
-                  generatedKeyPair = await generateKeyPair(
-                    isMobileEmbed,
-                    isMobileEmbed ? 'RSA-SHA256' : undefined
-                  );
                 }
-                encryptionKeyPair = await generateEncryptionKeyPair();
 
                 const repairHeaders: Record<string, string> = {
                   'Content-Type': 'application/json',
@@ -3074,76 +3010,49 @@ export function RemoteChatPage() {
                   repairHeaders['X-Aglit-Remote-Session'] = existingRepairToken;
                 }
 
-                const repairResponse = await fetch(remoteChatAuthPath, {
-                  method: 'POST',
-                  credentials: 'include',
-                  headers: repairHeaders,
-                  body: JSON.stringify({
-                    clientInstanceId: repairClientInstanceId ?? undefined,
-                    deviceLabel: resolvedLabel,
-                    signingPublicKey: usingRestoredSigningKeys
-                      ? restoredSigningKeys?.publicKeyBase64
-                      : generatedKeyPair?.publicKeyBase64,
-                    signingKeyAlgorithm: usingRestoredSigningKeys
-                      ? restoredSigningKeys?.algorithm
-                      : generatedKeyPair?.algorithm,
-                    encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-                  }),
+                const repairResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+                  clientInstanceId: repairClientInstanceId ?? getRemoteSessionClientId(),
+                  logPrefix: '[RemoteChat]',
+                  persistChatAuthSession: true,
+                  signingKeyExtractable: isMobileEmbed,
+                  signingKeyPreferredAlgorithm: isMobileEmbed ? 'RSA-SHA256' : undefined,
+                  externalSigningPublicKey: usingRestoredSigningKeys
+                    ? restoredSigningKeys?.publicKeyBase64
+                    : null,
+                  externalSigningKeyAlgorithm: usingRestoredSigningKeys
+                    ? restoredSigningKeys?.algorithm
+                    : null,
+                  request: async authBody => {
+                    const repairResponse = await fetch(remoteChatAuthPath, {
+                      method: 'POST',
+                      credentials: 'include',
+                      headers: repairHeaders,
+                      body: JSON.stringify({
+                        clientInstanceId: repairClientInstanceId ?? undefined,
+                        deviceLabel: resolvedLabel,
+                        signingPublicKey: authBody.signingPublicKey,
+                        signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
+                        encryptionPublicKey: authBody.encryptionPublicKey,
+                      }),
+                    });
+                    try {
+                      const repairedPayload = await repairResponse.json();
+                      return repairResponse.ok && repairedPayload?.authenticated === true
+                        ? repairedPayload
+                        : null;
+                    } catch {
+                      return null;
+                    }
+                  },
                 });
 
-                let repairedPayload: any = null;
-                try {
-                  repairedPayload = await repairResponse.json();
-                } catch {
-                  repairedPayload = null;
-                }
-
-                if (repairResponse.ok && repairedPayload?.authenticated === true) {
-                  const repairedBootstrap = await applyRemoteSessionBootstrapPayload(
-                    repairedPayload,
-                    {
-                      logPrefix: '[RemoteChat]',
-                      persistChatAuthSession: true,
-                    }
-                  );
+                if (repairResult?.payload?.authenticated === true) {
+                  const repairedBootstrap = repairResult.bootstrap;
                   const repairedSessionId = repairedBootstrap.sessionId ?? getRemoteSessionId();
-                  const repairedEmail =
-                    repairedBootstrap.authenticatedEmail ??
-                    (typeof repairedPayload?.authenticatedEmail === 'string'
-                      ? repairedPayload.authenticatedEmail.trim().toLowerCase()
-                      : null) ??
-                    'remote-user';
-
-                  if (generatedKeyPair) {
-                    await storeKeyPair(
-                      repairedEmail,
-                      generatedKeyPair.privateKey,
-                      generatedKeyPair.publicKeyBase64,
-                      generatedKeyPair.algorithm
-                    ).catch(error =>
-                      console.warn('[RemoteChat] Failed to store repaired signing keypair:', error)
-                    );
-                  }
-
-                  if (repairedBootstrap.serverEncryptionPublicKey) {
-                    await storeEncryptionKeyPair(
-                      repairedEmail,
-                      encryptionKeyPair.privateKey,
-                      encryptionKeyPair.publicKeyBase64,
-                      {
-                        serverPublicKeyBase64: repairedBootstrap.serverEncryptionPublicKey,
-                      }
-                    ).catch(error =>
-                      console.warn(
-                        '[RemoteChat] Failed to store repaired encryption keypair:',
-                        error
-                      )
-                    );
-                  }
 
                   const [repairedSigningKeyReady, repairedEncryptionKeyReady] = await Promise.all([
-                    hasSigningKey().catch(() => false),
-                    hasEncryptionKey().catch(() => false),
+                    runtimeAPI.hasSecuritySigningKey().catch(() => false),
+                    runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
                   ]);
 
                   if (repairedSessionId && repairedSigningKeyReady && repairedEncryptionKeyReady) {
@@ -3171,7 +3080,7 @@ export function RemoteChatPage() {
             const serverPublicKey = bootstrapResult.serverEncryptionPublicKey;
             if (serverPublicKey) {
               try {
-                await setServerEncryptionPublicKey(serverPublicKey);
+                await runtimeAPI.setSecurityServerEncryptionPublicKey(serverPublicKey);
               } catch (error) {
                 const errorMessage = error instanceof Error ? error.message : String(error);
                 console.warn('[RemoteChat] Failed to persist server encryption key:', errorMessage);
@@ -3227,7 +3136,7 @@ export function RemoteChatPage() {
             // but we can't actually make encrypted API calls
             let hasKeys = false;
             try {
-              hasKeys = await hasEncryptionKey();
+              hasKeys = await runtimeAPI.hasSecurityEncryptionKey();
             } catch (keyError) {
               console.warn('[RemoteChat] Failed to check encryption keys:', keyError);
             }
@@ -3288,7 +3197,7 @@ export function RemoteChatPage() {
                 Boolean(injectedEncryptionKeys && injectedEncryptionKeys.aesKeyBase64);
               if (!isMobileContext) {
                 try {
-                  const keyInfo = await getEncryptionKeyInfo();
+                  const keyInfo = await runtimeAPI.getSecurityEncryptionKeyInfo();
                   if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
                     clearRetryState();
                     console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
@@ -3297,7 +3206,7 @@ export function RemoteChatPage() {
                     });
                     clearRemoteSessionToken();
                     setRemoteSessionId(null);
-                    await clearEncryptionKey();
+                    await runtimeAPI.clearSecurityEncryptionKey();
                     setRequiresTwoFactor(true);
                     setIsAuthenticated(false);
                     setShowLoginDialog(false);
@@ -3355,7 +3264,7 @@ export function RemoteChatPage() {
         ) {
           encryptionRepairAttemptedRef.current = true;
           try {
-            await setServerEncryptionPublicKey(String(payload.serverEncryptionPublicKey));
+            await runtimeAPI.setSecurityServerEncryptionPublicKey(String(payload.serverEncryptionPublicKey));
             await runSessionValidation({ silent: true, bypassInFlightGuard: true });
             return;
           } catch (repairError) {
@@ -3752,6 +3661,17 @@ export function RemoteChatPage() {
       const detail = (event as CustomEvent)?.detail || {};
       const reason = detail.reason as string | undefined;
 
+      if (
+        reason &&
+        SCOPED_WORKSPACE_IGNORED_E2E_REASONS.has(reason) &&
+        hasRemoteWorkspaceContext(getRemoteRuntime())
+      ) {
+        console.log('[RemoteChatPage] Ignoring E2E auth event for scoped workspace chat', {
+          reason,
+        });
+        return;
+      }
+
       // If already showing 2FA form, don't process more auth events to prevent loops
       if (requiresTwoFactorRef.current) {
         console.log('[RemoteChatPage] Already showing 2FA form, ignoring auth event');
@@ -3782,7 +3702,7 @@ export function RemoteChatPage() {
         clearPublicChatAuthSessionId();
         clearPublicRuntimeApiKey();
         if (authSessionId) {
-          void deleteApiKey(authSessionId).catch(error => {
+          void deleteApiKey(authSessionId).catch((error: unknown) => {
             console.warn('[RemoteChatPage] Failed to clear public chat crypto keys:', error);
           });
         }
@@ -3808,7 +3728,7 @@ export function RemoteChatPage() {
       if (reason === 'e2e_decrypt_failed' || reason === 'client_key_mismatch') {
         clearRemoteSessionToken();
         setRemoteSessionId(null);
-        void clearEncryptionKey().catch(err => {
+        void runtimeAPI.clearSecurityEncryptionKey().catch(err => {
           console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
         });
         encryptionRepairAttemptedRef.current = false;
@@ -3829,7 +3749,7 @@ export function RemoteChatPage() {
           console.warn('[RemoteChatPage] Session repair failed, clearing keys');
           clearRemoteSessionToken();
           setRemoteSessionId(null);
-          void clearEncryptionKey().catch(err => {
+          void runtimeAPI.clearSecurityEncryptionKey().catch(err => {
             console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
           });
           setRequiresTwoFactor(true);
@@ -3948,57 +3868,14 @@ export function RemoteChatPage() {
         setVerifyingTwoFactor(true);
         setTwoFactorError(null);
 
-        // Generate a signing keypair for request signing (if supported).
-        // The private key stays in the browser; public key is sent to the server.
-        // When in mobile embed, prefer reusing restored native keys to avoid
-        // overwriting the device's RSA keys with WebView-generated Ed25519 keys.
-        let generatedKeyPair: {
-          privateKey: CryptoKey;
-          publicKey: CryptoKey;
-          publicKeyBase64: string;
-          privateKeyBase64?: string;
-          algorithm: 'Ed25519' | 'RSA-SHA256';
-        } | null = null;
-        let encryptionKeyPair: {
-          privateKey: CryptoKey;
-          publicKeyBase64: string;
-        } | null = null;
         const restoredSigningKeys = restoredSigningKeysRef.current;
         const usingRestoredSigningKeys =
           isMobileEmbed &&
           !!restoredSigningKeys?.publicKeyBase64 &&
           !!restoredSigningKeys?.algorithm;
 
-        try {
-          if (usingRestoredSigningKeys) {
-            console.log('[RemoteChat] Using restored signing keys from native client');
-          } else {
-            // Generate extractable keys in mobile embed for backup to native storage
-            const shouldExtractKeys = isMobileEmbed;
-            const preferredAlgorithm = isMobileEmbed ? 'RSA-SHA256' : undefined;
-            generatedKeyPair = await generateKeyPair(shouldExtractKeys, preferredAlgorithm);
-            console.log(
-              `[RemoteChat] Generated ${generatedKeyPair.algorithm} keypair for request signing`
-            );
-          }
-        } catch (keyGenError) {
-          // Non-fatal: continue without request signing
-          console.warn('[RemoteChat] Failed to generate signing keypair:', keyGenError);
-        }
-
-        try {
-          encryptionKeyPair = await generateEncryptionKeyPair();
-        } catch (keyError) {
-          console.error('[RemoteChat] Failed to generate encryption keypair:', keyError);
-          setTwoFactorError('Unable to create encryption keys in this browser.');
-          setVerifyingTwoFactor(false);
-          return;
-        }
-
-        if (!encryptionKeyPair) {
-          setTwoFactorError('Encryption support is required to continue.');
-          setVerifyingTwoFactor(false);
-          return;
+        if (usingRestoredSigningKeys) {
+          console.log('[RemoteChat] Using restored signing keys from native client');
         }
 
         const headers: Record<string, string> = {
@@ -4018,62 +3895,67 @@ export function RemoteChatPage() {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
-        const signingPublicKey = usingRestoredSigningKeys
-          ? restoredSigningKeys?.publicKeyBase64
-          : generatedKeyPair?.publicKeyBase64;
-        const signingKeyAlgorithm = usingRestoredSigningKeys
-          ? restoredSigningKeys?.algorithm
-          : generatedKeyPair?.algorithm;
-
-        const requestBody: Record<string, string | undefined> = {
-          challengeId: twoFactorChallenge.challengeId,
-          code: digits,
-          deviceLabel: resolvedLabel,
-          clientInstanceId,
-          // Include public key for server-side storage (enables request signing)
-          signingPublicKey,
-          signingKeyAlgorithm,
-          encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-        };
-
-        // Add timeout to prevent hanging on network issues
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-        let response: Response;
-        try {
-          response = await fetch(remoteChatAuthPath, {
-            method: 'POST',
-            credentials: 'include',
-            headers,
-            body: JSON.stringify(requestBody),
-            signal: controller.signal,
-          });
-        } finally {
-          clearTimeout(timeoutId);
-        }
-
         let payload: any = null;
         let responseBodyText: string | null = null;
         try {
-          responseBodyText = await response.text();
-          const trimmedBody = responseBodyText.trim();
-          if (trimmedBody.length > 0) {
-            payload = JSON.parse(trimmedBody);
+          const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+            clientInstanceId: clientInstanceId ?? getRemoteSessionClientId(),
+            logPrefix: '[RemoteChat]',
+            signingKeyExtractable: isMobileEmbed,
+            signingKeyPreferredAlgorithm: isMobileEmbed ? 'RSA-SHA256' : undefined,
+            externalSigningPublicKey: usingRestoredSigningKeys
+              ? restoredSigningKeys?.publicKeyBase64
+              : null,
+            externalSigningKeyAlgorithm: usingRestoredSigningKeys
+              ? restoredSigningKeys?.algorithm
+              : null,
+            request: async authBody => {
+              const requestBody: Record<string, string | undefined> = {
+                challengeId: twoFactorChallenge.challengeId,
+                code: digits,
+                deviceLabel: resolvedLabel,
+                clientInstanceId,
+                signingPublicKey: authBody.signingPublicKey,
+                signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
+                encryptionPublicKey: authBody.encryptionPublicKey,
+              };
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 15000);
+              let response: Response;
+              try {
+                response = await fetch(remoteChatAuthPath, {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers,
+                  body: JSON.stringify(requestBody),
+                  signal: controller.signal,
+                });
+              } finally {
+                clearTimeout(timeoutId);
+              }
+              responseBodyText = await response.text();
+              const trimmedBody = responseBodyText.trim();
+              const nextPayload = trimmedBody.length > 0 ? JSON.parse(trimmedBody) : null;
+              payload = nextPayload;
+              return response.ok && nextPayload?.authenticated ? nextPayload : null;
+            },
+          });
+          if (authResult?.payload) {
+            payload = authResult.payload;
           }
         } catch {
-          payload = null;
+          if (!responseBodyText) {
+            payload = null;
+          }
         }
         const responseMessage = sanitizeRemoteErrorMessage(
           payload && typeof payload?.message === 'string' ? payload.message : null
         );
 
-        if (response.ok && payload?.authenticated) {
-          const bootstrapResult = await applyRemoteSessionBootstrapPayload(payload, {
+        if (payload?.authenticated) {
+          await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
           });
-          const sessionId = bootstrapResult.sessionId;
-
           if (
             !payload.serverEncryptionPublicKey ||
             typeof payload.serverEncryptionPublicKey !== 'string'
@@ -4081,70 +3963,6 @@ export function RemoteChatPage() {
             setTwoFactorError('Server did not provide encryption key material.');
             setVerifyingTwoFactor(false);
             return;
-          }
-
-          // Store the signing keypair after successful authentication
-          if (generatedKeyPair && sessionId) {
-            try {
-              // Use a placeholder email since we may not have it here
-              const userEmail = 'remote-user';
-              await storeKeyPair(
-                userEmail,
-                generatedKeyPair.privateKey,
-                generatedKeyPair.publicKeyBase64,
-                generatedKeyPair.algorithm
-              );
-              console.log('[RemoteChat] Stored device signing keypair');
-
-              // Send signing keys to React Native for persistence across reinstalls
-              // The mobile app stores these in SecureStore with iCloud Keychain sync
-              if (isMobileEmbed && generatedKeyPair.privateKeyBase64) {
-                const bridge = (window as any).ReactNativeWebView;
-                if (bridge && typeof bridge.postMessage === 'function') {
-                  try {
-                    bridge.postMessage(
-                      JSON.stringify({
-                        type: 'signingKeys',
-                        sessionId,
-                        privateKeyBase64: generatedKeyPair.privateKeyBase64,
-                        publicKeyBase64: generatedKeyPair.publicKeyBase64,
-                        algorithm: generatedKeyPair.algorithm,
-                      })
-                    );
-                    console.log(
-                      `[RemoteChat] Sent signing keys to React Native for session ${sessionId}`
-                    );
-                  } catch (postError) {
-                    console.warn(
-                      '[RemoteChat] Failed to send signing keys to React Native:',
-                      postError
-                    );
-                  }
-                }
-              }
-            } catch (storeError) {
-              // Non-fatal: session works, but requests won't be signed
-              console.warn('[RemoteChat] Failed to store signing keypair:', storeError);
-            }
-          }
-
-          if (encryptionKeyPair) {
-            try {
-              await storeEncryptionKeyPair(
-                'remote-user',
-                encryptionKeyPair.privateKey,
-                encryptionKeyPair.publicKeyBase64,
-                {
-                  serverPublicKeyBase64: payload.serverEncryptionPublicKey,
-                }
-              );
-              console.log('[RemoteChat] Stored device encryption keypair');
-            } catch (storeError) {
-              console.error('[RemoteChat] Failed to store encryption keypair:', storeError);
-              setTwoFactorError('Unable to store encryption keys for this session.');
-              setVerifyingTwoFactor(false);
-              return;
-            }
           }
 
           setTwoFactorCode('');
@@ -4723,7 +4541,7 @@ export function RemoteChatPage() {
           },
           body: JSON.stringify({ auditToken }),
         }
-      ).catch(error => {
+      ).catch((error: unknown) => {
         console.warn('[RemoteChatPage] Failed to request audit-link refresh:', error);
       });
     }, 3000);

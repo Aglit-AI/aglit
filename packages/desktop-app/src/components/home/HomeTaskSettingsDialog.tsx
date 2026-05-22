@@ -213,8 +213,6 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
   const [runOnNextAvailability, setRunOnNextAvailability] = useState(false);
 
   const [webhookEvents, setWebhookEvents] = useState('');
-  const [scenarioId, setScenarioId] = useState('');
-  const [scenarioInitialInput, setScenarioInitialInput] = useState('{}');
 
   const [actionMode, setActionMode] = useState<ActionMode>('send_message');
   const [chatAgentId, setChatAgentId] = useState('root-agent');
@@ -246,9 +244,6 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
     const webhookTriggers = task.trigger.filter(trigger => trigger.type === 'webhook') as Array<{
       eventType: string;
     }>;
-    const scenarioTrigger = task.trigger.find(trigger => trigger.type === 'scenario') as
-      | ({ scenarioId?: string; initialInput?: Record<string, unknown> } & TaskTrigger)
-      | undefined;
 
     const defaultTimeTrigger = timeTrigger ?? createDefaultTimeTrigger();
     setTimeTriggerEnabled(Boolean(timeTrigger));
@@ -261,12 +256,6 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
     setRunOnNextAvailability(defaultTimeTrigger.runOnNextAvailability === true);
 
     setWebhookEvents(webhookTriggers.map(trigger => trigger.eventType).join('\n'));
-    setScenarioId(
-      typeof scenarioTrigger?.scenarioId === 'string' ? scenarioTrigger.scenarioId : ''
-    );
-    setScenarioInitialInput(
-      JSON.stringify((scenarioTrigger?.initialInput as Record<string, unknown>) ?? {}, null, 2)
-    );
 
     const node = task.sequence.tool as ToolActionNode | undefined;
     const mode = parseActionMode(task);
@@ -317,14 +306,6 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
         .map(value => value.trim())
         .filter(Boolean)) {
         nextTriggers.push({ type: 'webhook', eventType });
-      }
-
-      if (scenarioId.trim()) {
-        nextTriggers.push({
-          type: 'scenario',
-          scenarioId: scenarioId.trim(),
-          initialInput: parseJsonRecord(scenarioInitialInput, {}),
-        });
       }
 
       const currentNode = task.sequence.tool as ToolActionNode | undefined;
@@ -427,7 +408,7 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
     <div className="space-y-5">
       <SectionIntro
         title="Trigger"
-        description="Configure when this task runs: scheduled, webhook, or scenario."
+        description="Configure when this task runs: scheduled or webhook."
       />
       <SectionCard
         title="Scheduled"
@@ -513,25 +494,6 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
           className={textareaClassName}
           placeholder="order.created&#10;calendar.event.updated"
         />
-      </SectionCard>
-      <SectionCard
-        title="Scenario"
-        description="Set a scenario id and optional initial input payload."
-      >
-        <div className="space-y-3">
-          <input
-            value={scenarioId}
-            onChange={event => setScenarioId(event.target.value)}
-            className={inputClassName}
-            placeholder="scenario-id"
-          />
-          <textarea
-            value={scenarioInitialInput}
-            onChange={event => setScenarioInitialInput(event.target.value)}
-            className={textareaClassName}
-            placeholder={`{\n  "foo": "bar"\n}`}
-          />
-        </div>
       </SectionCard>
     </div>
   );

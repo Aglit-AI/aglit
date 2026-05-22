@@ -90,7 +90,7 @@ describe('Voice Wake Word Routing E2E Tests', () => {
   });
 
   describe('Session Deduplication', () => {
-    it('should keep existing session when same sessionId connects (ignores duplicate)', async () => {
+    it('should replace the existing connection when the same sessionId reconnects', async () => {
       if (!serverAvailable) return;
       let ws1: WebSocket | null = null;
       let ws2: WebSocket | null = null;
@@ -122,7 +122,6 @@ describe('Voice Wake Word Routing E2E Tests', () => {
           serverLoop: false,
         });
 
-        // Server ignores duplicate config but still sends config_ack
         const secondAck = await waitForMessage(ws2, 'config_ack');
         if (!secondAck) {
           console.log('  ⚠ config_ack not received - skipping');
@@ -132,10 +131,10 @@ describe('Voice Wake Word Routing E2E Tests', () => {
 
         await new Promise(r => setTimeout(r, 500));
 
-        // Server keeps the existing session open (does not replace)
-        expect(ws1Closed).toBe(false);
-        expect(ws1?.readyState).toBe(WebSocket.OPEN);
-        console.log('  ✓ First session stays open (server ignores duplicate config)');
+        expect(ws1Closed).toBe(true);
+        expect(ws1?.readyState).toBe(WebSocket.CLOSED);
+        expect(ws2?.readyState).toBe(WebSocket.OPEN);
+        console.log('  ✓ First session closed and second connection took over');
       } finally {
         if (ws1?.readyState === WebSocket.OPEN) ws1.close();
         if (ws2?.readyState === WebSocket.OPEN) ws2.close();

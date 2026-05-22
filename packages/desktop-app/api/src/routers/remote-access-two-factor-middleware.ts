@@ -268,40 +268,6 @@ const validateSessionForRequest = async (
     reason?: RemoteSessionFailureReason;
   } | null = null;
 
-  if (token) {
-    tokenResult = await remoteSessionService.validateSessionToken({
-      userEmail: remoteUserEmail,
-      sessionToken: token,
-      userAgent,
-      ipAddress: clientIp,
-    });
-
-    if (tokenResult.session) {
-      return {
-        session: tokenResult.session,
-        reason: tokenResult.reason,
-        token,
-        source,
-      };
-    }
-  }
-
-  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
-    userEmail: remoteUserEmail,
-    userAgent,
-    clientInstanceId,
-    ipAddress: clientIp,
-  });
-
-  if (deviceResult.session) {
-    return {
-      session: deviceResult.session,
-      reason: tokenResult?.reason ?? deviceResult.reason,
-      token: null,
-      source: 'device',
-    };
-  }
-
   const signatureInfo = getSignatureInfo(req);
   if (signatureInfo.signature && signatureInfo.nonce && signatureInfo.source) {
     let signatureResult;
@@ -340,10 +306,40 @@ const validateSessionForRequest = async (
         source: 'device',
       };
     }
+  }
 
-    if (signatureResult.reason) {
-      return { session: null, reason: signatureResult.reason, token: null, source: null };
+  if (token) {
+    tokenResult = await remoteSessionService.validateSessionToken({
+      userEmail: remoteUserEmail,
+      sessionToken: token,
+      userAgent,
+      ipAddress: clientIp,
+    });
+
+    if (tokenResult.session) {
+      return {
+        session: tokenResult.session,
+        reason: tokenResult.reason,
+        token,
+        source,
+      };
     }
+  }
+
+  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
+    userEmail: remoteUserEmail,
+    userAgent,
+    clientInstanceId,
+    ipAddress: clientIp,
+  });
+
+  if (deviceResult.session) {
+    return {
+      session: deviceResult.session,
+      reason: tokenResult?.reason ?? deviceResult.reason,
+      token: null,
+      source: 'device',
+    };
   }
 
   if (!token) {

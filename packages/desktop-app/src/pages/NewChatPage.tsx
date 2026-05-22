@@ -117,14 +117,7 @@ import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
-import {
-  generateEncryptionKeyPair,
-  hasEncryptionKey,
-  storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
-import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
@@ -2490,12 +2483,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
     const existingSessionToken = getRemoteSessionToken()?.trim() || '';
     const existingSessionId = getRemoteSessionId()?.trim() || '';
-    const existingEncryptionKey = await hasEncryptionKey().catch(() => false);
-    if (existingSessionToken.length > 0 && existingEncryptionKey && isRemoteAccessAuthReady()) {
+    const [existingSigningKey, existingEncryptionKey] = await Promise.all([
+      runtimeAPI.hasSecuritySigningKey().catch(() => false),
+      runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
+    ]);
+    if (
+      existingSessionToken.length > 0 &&
+      existingSigningKey &&
+      existingEncryptionKey &&
+      isRemoteAccessAuthReady()
+    ) {
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse', {
         authReady: isRemoteAccessAuthReady(),
         hasSessionToken: existingSessionToken.length > 0,
         hasSessionId: existingSessionId.length > 0,
+        hasSigningKey: existingSigningKey,
         hasEncryptionKey: existingEncryptionKey,
       });
       return;
@@ -2506,77 +2508,45 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const deviceId = getRemoteDeviceId();
     const clientInstanceId = getRemoteSessionClientId();
 
-    let signingKeyPair:
-      | {
-          privateKey: CryptoKey;
-          publicKeyBase64: string;
-          algorithm: 'Ed25519' | 'RSA-SHA256';
-        }
-      | undefined;
-    try {
-      signingKeyPair = await generateKeyPair();
-    } catch (signingError) {
-      console.warn('[NewChatPage] Failed to generate signing keypair:', signingError);
-    }
-
-    const encryptionKeyPair = await generateEncryptionKeyPair();
     console.log('[NewChatPage] ensureRemoteScopedSession:authenticate:start', {
       workspaceId: workspaceId ?? null,
       deviceId: deviceId ?? null,
       hasExistingSessionToken: existingSessionToken.length > 0,
       hasExistingSessionId: existingSessionId.length > 0,
+      hasExistingSigningKey: existingSigningKey,
       hasExistingEncryptionKey: existingEncryptionKey,
       authReady: isRemoteAccessAuthReady(),
     });
-    const { ok, payload } = await authenticateRemoteSurface({
-      workspaceId,
-      deviceId,
-      headers: deviceId ? { 'X-Aglit-Device-Label': `remote-device:${deviceId}` } : undefined,
-      body: {
-        clientInstanceId,
-        signingPublicKey: signingKeyPair?.publicKeyBase64,
-        signingKeyAlgorithm: signingKeyPair?.algorithm,
-        encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(deviceId ? { deviceId } : {}),
+    const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+      clientInstanceId,
+      logPrefix: '[NewChatPage]',
+      request: async authBody => {
+        const { ok, payload } = await authenticateRemoteSurface({
+          workspaceId,
+          deviceId,
+          headers: deviceId ? { 'X-Aglit-Device-Label': `remote-device:${deviceId}` } : undefined,
+          body: {
+            ...authBody,
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(deviceId ? { deviceId } : {}),
+          },
+        });
+        if (!ok || payload?.authenticated !== true) {
+          throw new Error(
+            payload && typeof payload.message === 'string'
+              ? payload.message
+              : 'Failed to establish remote session.'
+          );
+        }
+        return payload;
       },
     });
-
-    if (!ok || payload?.authenticated !== true) {
-      throw new Error(
-        payload && typeof payload.message === 'string'
-          ? payload.message
-          : 'Failed to establish remote session.'
-      );
+    if (!result?.bootstrap?.sessionId || !result.bootstrap.sessionToken) {
+      throw new Error('Failed to establish remote session.');
     }
-
+    const payload = result?.payload;
     const authenticatedEmail =
       typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail.trim() : '';
-    if (signingKeyPair && authenticatedEmail) {
-      await storeKeyPair(
-        authenticatedEmail,
-        signingKeyPair.privateKey,
-        signingKeyPair.publicKeyBase64,
-        signingKeyPair.algorithm
-      );
-    }
-
-    const serverPublicKey =
-      typeof payload?.serverEncryptionPublicKey === 'string'
-        ? payload.serverEncryptionPublicKey.trim()
-        : '';
-    if (authenticatedEmail && serverPublicKey) {
-      await storeEncryptionKeyPair(
-        authenticatedEmail,
-        encryptionKeyPair.privateKey,
-        encryptionKeyPair.publicKeyBase64,
-        { serverPublicKeyBase64: serverPublicKey }
-      );
-    }
-
-    await applyRemoteSessionBootstrapPayload(payload, {
-      logPrefix: '[NewChatPage]',
-    });
     console.log('[NewChatPage] ensureRemoteScopedSession:authenticate:done', {
       workspaceId: workspaceId ?? null,
       deviceId: deviceId ?? null,

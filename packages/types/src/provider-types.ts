@@ -367,7 +367,7 @@ export const TTS_MODELS: Record<Exclude<TTSProvider, 'custom'>, TTSModelInfo[]> 
     {
       id: 'sonic-3.5',
       name: 'Cartesia Sonic 3.5',
-      voices: ['f786b574-daa5-4673-aa0c-cbe3e8534c02'],
+      voices: ['630ed21c-2c5c-41cf-9d82-10a7fd668370'],
       isDefault: true,
     },
   ],

@@ -20,7 +20,7 @@ import {
   GOOGLE_NATIVE_STATE_MARKER,
   X_OAUTH_REQUEST_TTL_MS,
 } from '../config/mobileRuntimeConfig';
-import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '../crypto';
+import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '@aglit-ai/public-api-client';
 import { parseDeepLink, type DeepLinkTarget } from '../links/mobileDeepLinks';
 import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';

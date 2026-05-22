@@ -50,6 +50,7 @@ import {
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
 import type { PushNotificationManagementWorkerDependencies } from './push-notification-management-worker';
+import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 import {
   type AgentEmailBox,
   type DeviceRegistration,
@@ -113,6 +114,11 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_ANDROID_CLIENT_ID?: string;
   GOOGLE_GMAIL_SEND_CLIENT_ID: string;
   GOOGLE_GMAIL_SEND_CLIENT_SECRET: string;
+  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?: string;
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
+  GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?: string;
   // Preferred credentials for Facebook Login (user sign-in via /create-with-oauth).
   FACEBOOK_LOGIN_APP_ID?: string;
   FACEBOOK_LOGIN_APP_SECRET?: string;
@@ -158,7 +164,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?: string;
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: string;
   // FCM Push Notification configuration (Android)
   FCM_SERVICE_ACCOUNT_JSON?: string;
   FCM_PROJECT_ID?: string;
@@ -3102,63 +3107,19 @@ const sendEmailLoginCode = async (
   to: string,
   code: string,
   options: { refreshTokenOverride?: string | null } = {}
-): Promise<{ delivery: 'gmail' } | { delivery: 'dev-fallback'; debugCode: string }> => {
-  const clientId = env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim();
-  const clientSecret = env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim();
-  const refreshToken =
-    options.refreshTokenOverride?.trim() || env.GOOGLE_GMAIL_SEND_REFRESH_TOKEN?.trim();
-  if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error('Dedicated Gmail-send credentials are not configured.');
-  }
-
+): Promise<{ delivery: 'gmail-service-account' }> => {
   const content = buildAglitEmailLoginCodeContent(code, {
     expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
   });
   const raw = buildMimeMessage({
-    from: EMAIL_LOGIN_FROM,
+    from: getGmailSendFromEmail(env, EMAIL_LOGIN_FROM),
     to,
     subject: EMAIL_LOGIN_SUBJECT,
     text: content.text,
     html: content.html,
   });
 
-  const tokenBody = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: refreshToken,
-    grant_type: 'refresh_token',
-  });
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: tokenBody.toString(),
-  });
-  if (!tokenResponse.ok) {
-    const tokenError = await tokenResponse.text().catch(() => '');
-    throw new Error(`Failed to refresh Google OAuth token: ${tokenError || tokenResponse.status}`);
-  }
-  const tokenPayload = (await tokenResponse.json()) as { access_token?: string };
-  const accessToken = tokenPayload.access_token?.trim();
-  if (!accessToken) {
-    throw new Error('Gmail access token response was missing access_token.');
-  }
-
-  const sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      raw: base64urlEncode(new TextEncoder().encode(raw)),
-    }),
-  });
-  if (!sendResponse.ok) {
-    const sendError = await sendResponse.text().catch(() => '');
-    throw new Error(`Failed to send Gmail message: ${sendError || sendResponse.status}`);
-  }
-
-  return { delivery: 'gmail' };
+  return sendGmailRawMessage(env, raw, options);
 };
 
 const shouldDelegateEmailLoginAuth = (_env: Env): boolean => false;
@@ -3625,13 +3586,18 @@ app.post('/auth/email/request-code', async c => {
         codeSent: true,
         expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
         delivery: deliveryResult.delivery,
-        ...(deliveryResult.delivery === 'dev-fallback'
-          ? { debugCode: deliveryResult.debugCode }
-          : {}),
       });
     } catch (error) {
+      console.error('Email login code delivery error:', error);
       await c.env.USER_SESSIONS.delete(challengeKeyForEmail(normalizedEmail));
-      throw error;
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message: 'Email verification is temporarily unavailable. Please try again later.',
+          reason: 'email_login_delivery_unavailable',
+        },
+        503
+      );
     }
   } catch (error) {
     console.error('Email login code request error:', error);

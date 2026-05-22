@@ -14,10 +14,5 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  // Managed devices can still be on a bundled Codex runtime that rejects gpt-5.5.
-  if (trimmed === 'gpt-5.5') {
-    return 'gpt-5.4';
-  }
-
   return trimmed;
 };

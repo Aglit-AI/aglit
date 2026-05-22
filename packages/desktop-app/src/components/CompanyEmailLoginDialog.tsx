@@ -9,6 +9,7 @@ import {
 import { getLocalPublicApiOrigin, getProductionAppOrigin } from '@aglit-ai/types';
 
 import analyticsService from '../analytics';
+import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
@@ -23,10 +24,7 @@ import {
   getPersistedWorkspaceAccess,
   useWorkspaceAccessStore,
 } from '../stores/workspaceAccessStore';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
-import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
-import { generateKeyPair, storeKeyPair } from '../utils/requestSigning';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
@@ -440,32 +438,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         return { ok: false, message: companyScopedError };
       }
 
-      let signingKeyPair:
-        | {
-            privateKey: CryptoKey;
-            publicKeyBase64: string;
-            algorithm: 'Ed25519' | 'RSA-SHA256';
-          }
-        | undefined;
-      try {
-        signingKeyPair = await generateKeyPair();
-      } catch (signingError) {
-        console.warn('[CompanyEmailLoginDialog] Failed to generate signing keypair:', signingError);
-      }
-
-      let encryptionKeyPair: { privateKey: CryptoKey; publicKeyBase64: string };
-      try {
-        encryptionKeyPair = await generateEncryptionKeyPair();
-      } catch (encryptionError) {
-        return {
-          ok: false,
-          message:
-            encryptionError instanceof Error
-              ? encryptionError.message
-              : 'Encryption support is required to continue.',
-        };
-      }
-
       try {
         const verifyPayload = await publicApiClient.invoke('/auth/email/verify-code', {
           email: normalizedEmail,
@@ -497,69 +469,49 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       }
 
       const clientInstanceId = getRemoteSessionClientId();
-      const { ok, payload } = await authenticateRemoteSurface({
-        workspaceId,
-        deviceId,
-        includeRemoteSessionToken: false,
-        headers: deviceId
-          ? { 'X-Aglit-Device-Label': resolvedCompanyName || `remote-device:${deviceId}` }
-          : undefined,
-        body: {
+      let payload: any = null;
+      try {
+        const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
           clientInstanceId,
-          signingPublicKey: signingKeyPair?.publicKeyBase64,
-          signingKeyAlgorithm: signingKeyPair?.algorithm,
-          encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(deviceId ? { deviceId } : {}),
-        },
-      });
+          logPrefix: '[CompanyEmailLoginDialog]',
+          request: async authBody => {
+            const authenticateResult = await authenticateRemoteSurface({
+              workspaceId,
+              deviceId,
+              includeRemoteSessionToken: false,
+              headers: deviceId
+                ? { 'X-Aglit-Device-Label': resolvedCompanyName || `remote-device:${deviceId}` }
+                : undefined,
+              body: {
+                ...authBody,
+                ...(workspaceId ? { workspaceId } : {}),
+                ...(deviceId ? { deviceId } : {}),
+              },
+            });
+            if (!authenticateResult.ok || authenticateResult.payload?.authenticated !== true) {
+              payload = authenticateResult.payload;
+              return null;
+            }
+            return authenticateResult.payload;
+          },
+        });
+        payload = result?.payload ?? payload;
+      } catch (storeError) {
+        return {
+          ok: false,
+          message:
+            storeError instanceof Error
+              ? storeError.message
+              : 'Unable to store encryption keys for this session.',
+        };
+      }
 
-      if (!ok || payload?.authenticated !== true) {
+      if (payload?.authenticated !== true) {
         const message =
           payload && typeof payload.message === 'string'
             ? payload.message
             : 'Invalid or expired verification code.';
         return { ok: false, message };
-      }
-
-      if (signingKeyPair) {
-        try {
-          await storeKeyPair(
-            normalizedEmail,
-            signingKeyPair.privateKey,
-            signingKeyPair.publicKeyBase64,
-            signingKeyPair.algorithm
-          );
-        } catch (storeError) {
-          console.warn('[CompanyEmailLoginDialog] Failed to store signing keypair:', storeError);
-        }
-      }
-
-      const serverPublicKey =
-        typeof payload?.serverEncryptionPublicKey === 'string'
-          ? payload.serverEncryptionPublicKey
-          : null;
-      if (serverPublicKey) {
-        try {
-          await storeEncryptionKeyPair(
-            normalizedEmail,
-            encryptionKeyPair.privateKey,
-            encryptionKeyPair.publicKeyBase64,
-            { serverPublicKeyBase64: serverPublicKey }
-          );
-        } catch (storeError) {
-          return {
-            ok: false,
-            message:
-              storeError instanceof Error
-                ? storeError.message
-                : 'Unable to store encryption keys for this session.',
-          };
-        }
-
-        await applyRemoteSessionBootstrapPayload(payload, {
-          logPrefix: '[CompanyEmailLoginDialog]',
-        });
       }
 
       setRemoteUserEmail(normalizedEmail);

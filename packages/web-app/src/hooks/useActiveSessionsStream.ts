@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { getSigningHeaders } from '../utils/requestSigning';
-import { decryptPayload, isEncryptedEnvelope } from '../utils/requestEncryption';
+import { decryptPayload, isEncryptedEnvelope } from '@aglit-ai/public-api-client';
 import {
   getPinnedRemoteDeviceId,
   getRemoteSessionId,

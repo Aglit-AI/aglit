@@ -8,14 +8,12 @@ function isRemoteAssetSurface(): boolean {
 }
 
 export function getAssetPath(fileName: string): string {
-  // Bundled frontend assets should stay root-relative on remote surfaces so they can be served
-  // directly from the public app origin/CDN instead of flowing through scoped API routes.
   if (isRemoteAssetSurface()) {
     if (!fileName) {
-      return '/';
+      return '/remote-access/';
     }
     const cleanFileName = fileName.startsWith('/') ? fileName.slice(1) : fileName;
-    return `/${cleanFileName}`;
+    return `/remote-access/${cleanFileName}`;
   }
 
   // In local/desktop mode, resolve against the current location so it works for

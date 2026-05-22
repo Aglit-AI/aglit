@@ -417,12 +417,7 @@ async function ensureGlintTasks(
     isSystemTask: true,
     systemTaskKey: PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY,
     status: 'active' as const,
-    trigger: [
-      {
-        type: 'scenario' as const,
-        scenarioId: 'personalization-refresh',
-      },
-    ],
+    trigger: [],
     sequence: buildRefreshTaskSequence(agentId, MYRA_PERSONALIZATION_AGENT_ID, {
       nodeId: 'refresh-glint',
       label: REFRESH_TASK_NAME,

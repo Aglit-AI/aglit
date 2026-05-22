@@ -11,8 +11,8 @@ import {
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { typedApi } from '../api/desktop-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { hasEncryptionKey } from './requestEncryption';
 
 type ProviderSettings = ProviderModelSettings & {
   chatProvider: Provider;
@@ -131,7 +131,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
   if (runtime.enabled && !runtime.authReady) {
     return buildDefaultProviderSettings();
   }
-  if (runtime.enabled && !(await hasEncryptionKey().catch(() => false))) {
+  if (runtime.enabled && !(await runtimeAPI.hasSecurityEncryptionKey().catch(() => false))) {
     return buildDefaultProviderSettings();
   }
 

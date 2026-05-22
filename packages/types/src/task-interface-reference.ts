@@ -32,16 +32,7 @@ export interface WebhookTrigger {
   eventType: string;
 }
 
-export interface ScenarioTrigger {
-  /** Trigger type for scenario-backed execution. */
-  type: 'scenario';
-  /** Stable scenario identifier. */
-  scenarioId: string;
-  /** Optional payload injected when launched as a scenario. */
-  initialInput?: Record<string, unknown>;
-}
-
-export type TaskTrigger = TimeBasedTrigger | WebhookTrigger | ScenarioTrigger;
+export type TaskTrigger = TimeBasedTrigger | WebhookTrigger;
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
 

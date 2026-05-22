@@ -3,27 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import {
-  getApiUrl,
-  getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
-  getPublicChatAuthSessionId,
-  getPublicRuntimeApiKey,
-  getPublicChatSessionOwnerToken,
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteChatPagePath,
-  isRemoteUserChat,
-} from '../../../config/api';
+  getApiUrl, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, getPublicChatAuthSessionId, getPublicRuntimeApiKey, getPublicChatSessionOwnerToken, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteChatPagePath, isRemoteUserChat, } from '../../../config/api';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
-import {
-  decryptPayload,
-  encryptPayload,
-  isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
-} from '../../../utils/requestEncryption';
-import { getSigningHeaders } from '../../../utils/requestSigning';
+import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
+import { encryptPayload, isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
+import { getSigningHeaders } from '@aglit-ai/crypto';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 
@@ -414,6 +399,10 @@ export function useTerminalStream({
           }
           headers['Content-Type'] = 'application/json';
 
+          const remoteSessionAesKeyBase64 = shouldSign
+            ? await tryGetDerivedAesKeyBase64()
+            : null;
+
           const response = await fetch(url, {
             method: 'POST',
             headers,
@@ -458,7 +447,10 @@ export function useTerminalStream({
                   return;
                 }
                 try {
-                  parsed = await decryptPayload(parsed as EncryptedPayloadEnvelope);
+                  parsed = await decryptPayloadWithAesKeyBase64(
+                    parsed as EncryptedPayloadEnvelope,
+                    remoteSessionAesKeyBase64
+                  );
                 } catch (decryptError) {
                   console.warn(
                     '[useTerminalStream] Decryption failed, triggering re-auth:',
@@ -476,7 +468,10 @@ export function useTerminalStream({
                 }
               } else if (isEncryptedEnvelope(parsed)) {
                 try {
-                  parsed = await decryptPayload(parsed as EncryptedPayloadEnvelope);
+                  parsed = await decryptPayloadWithAesKeyBase64(
+                    parsed as EncryptedPayloadEnvelope,
+                    remoteSessionAesKeyBase64
+                  );
                 } catch (decryptError) {
                   console.warn(
                     '[useTerminalStream] Decryption failed, triggering re-auth:',

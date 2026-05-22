@@ -1061,6 +1061,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       if (
         mode === 'remote' &&
         requestedWorkspaceId &&
+        !allowRemoteWithoutAgent &&
         !explicitBodyAgentId &&
         !explicitQueryAgentId &&
         !explicitParamAgentId
@@ -1099,6 +1100,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           agentId = explicitPathAgentId;
         } else if (isRemoteAuthBootstrapRoute) {
           agentId = null;
+        } else if (allowRemoteWithoutAgent) {
+          agentId = null;
         } else if (requestedWorkspaceId) {
           const workspaceAgentId =
             resolvedWorkspaceAgentId ??
@@ -1116,8 +1119,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               code: 'AGENT_RESOLUTION_FAILED',
             });
           }
-        } else if (allowRemoteWithoutAgent) {
-          agentId = null;
         } else {
           // Fall back to subdomain resolution (for direct tunnel access)
           try {

@@ -5,7 +5,7 @@ import {
   REMOTE_SURFACE_HOST_URL,
   buildRemoteDeviceApiOrigin,
 } from '../config/mobileRuntimeConfig';
-import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '../crypto';
+import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '@aglit-ai/public-api-client';
 import {
   isProtectedSessionAssetUrl,
   resolveRemoteProtectedAssetUrl,

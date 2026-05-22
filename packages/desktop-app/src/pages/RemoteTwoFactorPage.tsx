@@ -5,24 +5,18 @@ import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'reac
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
+import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteWorkspaceIdFromLocation,
   isRemoteUserChat,
-  setRemoteSessionId,
-  setRemoteSessionToken,
 } from '../config/api';
 import {
   authenticateRemoteSurface,
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
-import {
-  generateEncryptionKeyPair,
-  setServerEncryptionPublicKey,
-  storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
-import { generateKeyPair, getSigningHeaders, storeKeyPair } from '../utils/requestSigning';
+import { getSigningHeaders } from '@aglit-ai/crypto';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -193,16 +187,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         if (ok && payload?.authenticated) {
           // Already authenticated - redirect or notify
           setIsComplete(true);
-          const serverPublicKey =
-            typeof payload.serverEncryptionPublicKey === 'string' &&
-            payload.serverEncryptionPublicKey.trim().length > 0
-              ? payload.serverEncryptionPublicKey.trim()
-              : null;
-          if (serverPublicKey) {
-            void setServerEncryptionPublicKey(serverPublicKey).catch(error => {
-              console.warn('[RemoteTwoFactor] Failed to persist server encryption key:', error);
-            });
-          }
+          void runtimeAPI.applySecurityBootstrapPayload(payload, {
+            logPrefix: '[RemoteTwoFactor]',
+            persistChatAuthSession: true,
+          });
           if (onComplete) {
             onComplete({
               sessionToken: authPayloadString(payload.sessionToken) ?? '',
@@ -326,96 +314,49 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         setVerifyingTwoFactor(true);
         setTwoFactorError(null);
 
-        // Generate Ed25519 keypair for request signing (if supported and not provided externally)
-        let generatedKeyPair: {
-          privateKey: CryptoKey;
-          publicKey: CryptoKey;
-          publicKeyBase64: string;
-          algorithm: 'Ed25519' | 'RSA-SHA256';
-        } | null = null;
-
-        // If external public key is provided (from mobile), use that instead of generating
         const useExternalKey =
           typeof externalPublicKey === 'string' && externalPublicKey.length > 0;
 
-        let encryptionKeyPair: {
-          privateKey: CryptoKey;
-          publicKeyBase64: string;
-        } | null = null;
-
-        if (!useExternalKey) {
-          try {
-            generatedKeyPair = await generateKeyPair();
-            console.log(
-              `[RemoteTwoFactor] Generated ${generatedKeyPair.algorithm} keypair for request signing`
-            );
-          } catch (keyGenError) {
-            // Non-fatal: continue without request signing
-            console.warn('[RemoteTwoFactor] Failed to generate signing keypair:', keyGenError);
-          }
-        }
-
-        try {
-          encryptionKeyPair = await generateEncryptionKeyPair();
-        } catch (encryptionError) {
-          console.error(
-            '[RemoteTwoFactor] Failed to generate encryption keypair:',
-            encryptionError
-          );
-          setTwoFactorError(t('security.twoFactor.encryptionKeysError'));
-          setVerifyingTwoFactor(false);
-          return;
-        }
-
-        if (!encryptionKeyPair) {
-          setTwoFactorError(t('security.twoFactor.encryptionRequired'));
-          setVerifyingTwoFactor(false);
-          return;
-        }
-
         const clientInstanceId = clientInstanceIdRef.current;
-
-        // Use external public key if provided, otherwise use generated key
-        const signingPublicKey = useExternalKey
-          ? externalPublicKey
-          : generatedKeyPair?.publicKeyBase64;
-
-        const requestBody: Record<string, string | undefined> = {
-          challengeId: twoFactorChallenge.challengeId,
-          code: digits,
-          deviceLabel: resolvedLabel,
-          clientInstanceId,
-          signingPublicKey,
-          signingKeyAlgorithm: useExternalKey ? undefined : generatedKeyPair?.algorithm,
-          encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-        };
         const workspaceId = getRemoteWorkspaceIdFromLocation();
         const deviceId = getRemoteDeviceId();
-        if (workspaceId) {
-          requestBody.workspaceId = workspaceId;
-        }
-        if (deviceId) {
-          requestBody.deviceId = deviceId;
-        }
-
-        const { ok, payload } = await authenticateRemoteSurface({
-          workspaceId,
-          deviceId,
-          headers: {
-            'X-Aglit-Device-Label': resolvedLabel,
+        let payload: any = null;
+        const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+          clientInstanceId,
+          logPrefix: '[RemoteTwoFactor]',
+          persistChatAuthSession: true,
+          externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
+          request: async authBody => {
+            const requestBody: Record<string, string | undefined> = {
+              challengeId: twoFactorChallenge.challengeId,
+              code: digits,
+              deviceLabel: resolvedLabel,
+              clientInstanceId,
+              signingPublicKey: authBody.signingPublicKey,
+              signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
+              encryptionPublicKey: authBody.encryptionPublicKey,
+              ...(workspaceId ? { workspaceId } : {}),
+              ...(deviceId ? { deviceId } : {}),
+            };
+            const authResponse = await authenticateRemoteSurface({
+              workspaceId,
+              deviceId,
+              headers: {
+                'X-Aglit-Device-Label': resolvedLabel,
+              },
+              body: requestBody,
+            });
+            payload = authResponse.payload;
+            return authResponse.ok && authResponse.payload?.authenticated
+              ? authResponse.payload
+              : null;
           },
-          body: requestBody,
         });
+        payload = authResult?.payload ?? payload;
 
-        if (ok && payload?.authenticated) {
-          const sessionToken =
-            typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0
-              ? payload.sessionToken.trim()
-              : null;
-          const sessionId =
-            typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
-              ? payload.sessionId.trim()
-              : null;
+        if (payload?.authenticated) {
+          const sessionToken = authResult?.bootstrap?.sessionToken ?? authPayloadString(payload.sessionToken);
+          const sessionId = authResult?.bootstrap?.sessionId ?? authPayloadString(payload.sessionId);
 
           if (
             !payload.serverEncryptionPublicKey ||
@@ -426,50 +367,6 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             return;
           }
 
-          if (sessionToken) {
-            setRemoteSessionToken(sessionToken);
-          }
-
-          if (sessionId) {
-            setRemoteSessionId(sessionId);
-          }
-
-          // Store the signing keypair after successful authentication (only if we generated it locally)
-          if (!useExternalKey && generatedKeyPair && sessionId && payload.signingKeyRegistered) {
-            try {
-              const userEmail = 'remote-user';
-              await storeKeyPair(
-                userEmail,
-                generatedKeyPair.privateKey,
-                generatedKeyPair.publicKeyBase64,
-                generatedKeyPair.algorithm
-              );
-              console.log('[RemoteTwoFactor] Stored device signing keypair');
-            } catch (storeError) {
-              // Non-fatal: session works, but requests won't be signed
-              console.warn('[RemoteTwoFactor] Failed to store signing keypair:', storeError);
-            }
-          }
-
-          if (encryptionKeyPair && payload.encryptionKeyRegistered) {
-            try {
-              await storeEncryptionKeyPair(
-                'remote-user',
-                encryptionKeyPair.privateKey,
-                encryptionKeyPair.publicKeyBase64,
-                {
-                  serverPublicKeyBase64: payload.serverEncryptionPublicKey,
-                }
-              );
-              console.log('[RemoteTwoFactor] Stored device encryption keypair');
-            } catch (storeError) {
-              console.error('[RemoteTwoFactor] Failed to store encryption keypair:', storeError);
-              setTwoFactorError(t('security.twoFactor.storeKeysError'));
-              setVerifyingTwoFactor(false);
-              return;
-            }
-          }
-
           setTwoFactorCode('');
           setTwoFactorError(null);
           setIsComplete(true);
@@ -478,7 +375,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           const result = {
             sessionToken: sessionToken || '',
             sessionId: sessionId || '',
-            publicKeyBase64: signingPublicKey,
+            publicKeyBase64: useExternalKey ? externalPublicKey : undefined,
           };
 
           if (onComplete) {

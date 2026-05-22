@@ -263,6 +263,10 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/agents',
   '/chats',
   '/chats/active',
+  '/system/cli-auth-status',
+  '/system/settings',
+  '/system/user-settings',
+  '/system/user-settings/setup-status',
   AUTH_ROUTE,
 ]);
 
@@ -309,9 +313,31 @@ const buildRemoteSessionAuthSuccessPayload = (
   ...(session.encryptionServerPublicKey
     ? { serverEncryptionPublicKey: session.encryptionServerPublicKey }
     : {}),
+  ...(session.encryptionPublicKey ? { clientEncryptionPublicKey: session.encryptionPublicKey } : {}),
   signingKeyRegistered: Boolean(session.signingPublicKey),
   encryptionKeyRegistered: Boolean(session.encryptionPublicKey),
 });
+
+const ensureSessionEncryptionBootstrap = async (
+  remoteSessionService: RemoteSessionService,
+  session: {
+    sessionId: string;
+    encryptionPublicKey?: string | null;
+    encryptionServerPublicKey?: string | null;
+  }
+): Promise<string | null> => {
+  if (!session.encryptionPublicKey || session.encryptionServerPublicKey) {
+    return session.encryptionServerPublicKey ?? null;
+  }
+
+  const repair = await remoteSessionService.repairEncryptionKeys(session.sessionId);
+  if (repair.repaired && repair.serverPublicKey) {
+    session.encryptionServerPublicKey = repair.serverPublicKey;
+    return repair.serverPublicKey;
+  }
+
+  return session.encryptionServerPublicKey ?? null;
+};
 
 const buildWorkspaceRemoteSessionBootstrapPayload = (
   session: {
@@ -583,6 +609,7 @@ const handleDeviceRemoteRouteAuthState = async (
       ipAddress: clientIp,
     });
     if (tokenResult.session) {
+      await ensureSessionEncryptionBootstrap(remoteSessionService, tokenResult.session);
       const ownerSession = await resolveScopedOwnerSessionPayload(req);
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
       res.json({
@@ -607,6 +634,7 @@ const handleDeviceRemoteRouteAuthState = async (
       ipAddress: clientIp,
     });
     if (deviceResult.session) {
+      await ensureSessionEncryptionBootstrap(remoteSessionService, deviceResult.session);
       const rotatedToken = await remoteSessionService.rotateSessionToken(
         deviceResult.session.sessionId
       );

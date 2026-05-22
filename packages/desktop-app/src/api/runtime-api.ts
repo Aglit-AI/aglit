@@ -56,24 +56,12 @@
  */
 
 import {
-  Chat,
-  RuntimeApiEndpoint,
-  buildRuntimeApiPath,
-  createRuntimeApiClient,
-  type GetAgentOutput,
-  type ListAgentsOutput,
-  type ProviderStreamPublicInput,
-  type RuntimeApiEndpointType,
-  type RuntimeApiInput,
-  type RuntimeApiOutput,
-  type RuntimeApiQueryParams,
-  type ToolExecutionRequest,
-  RUNTIME_API_ROUTE_DEFS,
-} from '@aglit-ai/types';
+  Chat, RuntimeApiEndpoint, buildRuntimeApiPath, createRuntimeApiClient, type GetAgentOutput, type ListAgentsOutput, type ProviderStreamPublicInput, type RuntimeApiEndpointType, type RuntimeApiInput, type RuntimeApiOutput, type RuntimeApiQueryParams, type ToolExecutionRequest, RUNTIME_API_ROUTE_DEFS, } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { HomePersonalization } from '@aglit-ai/types';
 import type { ApiAgent } from '../types/api';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 
 const { buildRemoteSessionHeaders } = publicApiClient;
 
@@ -88,13 +76,17 @@ function getScopedAglitReferenceId(): string | null {
 
 function withScopedRemoteWorkspaceContext(path: string): string {
   const deviceId = getRemoteDeviceId();
-  if (!deviceId || typeof window === 'undefined') {
+  const workspaceId = getScopedAglitReferenceId();
+  if ((!deviceId && !workspaceId) || typeof window === 'undefined') {
     return path;
   }
   try {
     const target = new URL(path, window.location.origin);
-    if (!target.searchParams.has('deviceId')) {
+    if (deviceId && !target.searchParams.has('deviceId')) {
       target.searchParams.set('deviceId', deviceId);
+    }
+    if (workspaceId && !target.searchParams.has('workspaceId')) {
+      target.searchParams.set('workspaceId', workspaceId);
     }
     return `${target.pathname}${target.search}${target.hash}`;
   } catch {
@@ -103,10 +95,7 @@ function withScopedRemoteWorkspaceContext(path: string): string {
 }
 
 const REMOTE_AGENT_SCOPED_SYSTEM_PATHS = new Set([
-  '/system/cli-auth-status',
-  '/system/settings',
-  '/system/user-settings',
-]);
+  '/agents', '/chats/active', '/system/cli-auth-status', '/system/settings', '/system/user-settings', ]);
 
 function withScopedRemoteAgentContext(path: string): string {
   if (typeof window === 'undefined') {
@@ -114,13 +103,21 @@ function withScopedRemoteAgentContext(path: string): string {
   }
   try {
     const target = new URL(path, window.location.origin);
-    if (!REMOTE_AGENT_SCOPED_SYSTEM_PATHS.has(target.pathname)) {
+    const routePath = target.pathname.replace(/^\/remote-access\/api/, '');
+    if (
+      !REMOTE_AGENT_SCOPED_SYSTEM_PATHS.has(routePath) ||
+      routePath === '/auth' ||
+      routePath.endsWith('/auth') ||
+      /^\/agents\/[^/]+(?:\/|$)/.test(routePath)
+    ) {
       return path;
     }
     if (target.searchParams.has('agentId')) {
       return path;
     }
-    const resolvedAgentId = useRemoteScopeStore.getState().activeContext?.resolvedAgentId?.trim();
+    const resolvedAgentId =
+      useRemoteScopeStore.getState().activeContext?.resolvedAgentId?.trim() ||
+      getExplicitAgentIdFromLocation();
     if (!resolvedAgentId) {
       return path;
     }
@@ -139,6 +136,50 @@ function hasRemoteAccessContext(): boolean {
     return false;
   }
   return hasRemoteWorkspaceContext();
+}
+
+function isMobileRemoteEmbedContext(): boolean {
+  return detectMobileEmbed() || hasMobileRemoteAuthMaterial();
+}
+
+function dispatchRemoteSessionAuthRequired(source: string, reason: string): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent('remoteSessionAuthRequired', {
+      detail: { source, reason }, })
+  );
+}
+
+function requestMobileRemoteSessionMaterial(): Promise<void> {
+  if (!isMobileRemoteEmbedContext() || typeof window === 'undefined') {
+    return Promise.resolve();
+  }
+  const rn = (window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } })
+    .ReactNativeWebView;
+  if (typeof rn?.postMessage !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', finish);
+      window.clearTimeout(timeoutId);
+      resolve();
+    };
+    const timeoutId = window.setTimeout(finish, 1200);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
+    try {
+      rn.postMessage?.(JSON.stringify({ type: 'requestRemoteSessionMaterial' }));
+    } catch {
+      finish();
+    }
+  });
 }
 
 const getResolvedRemoteApiPrefix = (): string => {
@@ -169,31 +210,83 @@ const normalizeRuntimeAgentId = (value: string | null | undefined): string | nul
 };
 
 import {
-  getApiBaseUrl,
-  getPublicChatSessionOwnerToken,
-  getRemoteDeviceId,
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  REMOTE_API_PREFIX,
-  getRemoteWorkspaceIdFromLocation,
-  getRemoteUserAuthHeaders,
-  setDesktopDirectUrl,
-  setPublicChatAuthSessionId,
-  setPublicChatSessionOwnerToken,
-} from '../config/api';
+  getApiBaseUrl, getApiUrl, clearPublicChatAuthSessionId, clearRemoteSessionId, clearRemoteSessionToken, getPublicChatSessionOwnerToken, getRemoteDeviceId, getRemoteSessionClientId, getRemoteSessionToken, REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation, getRemoteUserAuthHeaders, setDesktopDirectUrl, setPublicChatAuthSessionId, setPublicChatSessionOwnerToken, setRemoteSessionId, setRemoteSessionToken, setRemoteUserEmail, } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
-import { getSigningHeaders } from '../utils/requestSigning';
+import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
+import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import {
-  decryptBody as decryptSymmetricBody,
-  isEncryptedPayload as isSymmetricEncryptedPayload,
-} from '../utils/symmetricCrypto';
+  configureRequestSigningRuntimeContext, deleteSigningKey, generateKeyPair, getSigningHeaders, hasSigningKey, storeKeyPair, } from '@aglit-ai/crypto';
 import {
-  decryptPayload,
-  encryptPayload,
-  isEncryptedEnvelope,
-  setServerEncryptionPublicKey,
-  type EncryptedPayloadEnvelope,
-} from '../utils/requestEncryption';
+  decryptBody as decryptSymmetricBody, isEncryptedPayload as isSymmetricEncryptedPayload, } from '../utils/symmetricCrypto';
+import { clearEncryptionKey } from '@aglit-ai/crypto';
+import { encryptPayload, getDerivedAesKeyBase64, getEncryptionKeyInfo, getStoredServerPublicKey, isE2EEncryptionReady, isEncryptedEnvelope, clearDerivedKeyCache, decryptPayloadWithAesKeyBase64, setServerEncryptionPublicKey, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
+
+configureRequestSigningRuntimeContext({
+  getRemoteSessionClientId,
+  isRemoteUserChat: () => getRemoteRuntime().enabled === true,
+});
+
+const runtimePublicApiClient = publicApiClient.createPublicApiClient({
+  baseUrl:
+    typeof window !== 'undefined' && typeof window.location?.origin === 'string'
+      ? window.location.origin
+      : 'https://app.aglit.ai',
+  credentials: 'include',
+  security: {
+    setRemoteSessionToken,
+    setRemoteSessionId,
+    setRemoteUserEmail,
+    setPublicChatAuthSessionId,
+    setPublicChatSessionOwnerToken,
+    clearRemoteSessionToken,
+    clearRemoteSessionId,
+    clearPublicChatAuthSessionId,
+    generateSigningKeyPair: (extractable, preferredAlgorithm) =>
+      generateKeyPair(
+        extractable,
+        preferredAlgorithm === 'Ed25519' || preferredAlgorithm === 'RSA-SHA256'
+          ? preferredAlgorithm
+          : undefined
+      ),
+    hasSigningKey,
+    storeSigningKeyPair: (userEmail, privateKey, publicKeyBase64, algorithm) =>
+      storeKeyPair(
+        userEmail,
+        privateKey,
+        publicKeyBase64,
+        algorithm === 'Ed25519' || algorithm === 'RSA-SHA256' ? algorithm : undefined
+      ),
+    onGeneratedSigningKeyPair: (keyPair, context) => {
+      if (typeof window === 'undefined' || !keyPair.privateKeyBase64 || !context.sessionId) {
+        return;
+      }
+      const bridge = (window as any).ReactNativeWebView;
+      if (!bridge || typeof bridge.postMessage !== 'function') {
+        return;
+      }
+      bridge.postMessage(
+        JSON.stringify({
+          type: 'signingKeys',
+          sessionId: context.sessionId,
+          privateKeyBase64: keyPair.privateKeyBase64,
+          publicKeyBase64: keyPair.publicKeyBase64,
+          algorithm: keyPair.algorithm,
+        })
+      );
+    },
+    applyRemoteResolvedContextPayload,
+    applyWorkspaceAccessPayload,
+  },
+});
+
+const runtimePublicApiSecurity = runtimePublicApiClient.security;
+
+const requireRuntimePublicApiSecurity = () => {
+  if (!runtimePublicApiSecurity) {
+    throw new Error('Runtime public API client security bindings are not initialized.');
+  }
+  return runtimePublicApiSecurity;
+};
 
 // ============================================================================
 // Types
@@ -259,6 +352,13 @@ export interface StopChatResponse {
   success: boolean;
   error?: string;
 }
+
+export type RemoteSessionEncryptionStatus = {
+  ready: boolean;
+  e2eEnabled: boolean;
+  aesKeyBase64: string | null;
+  reason?: string;
+};
 
 export interface UpdateVoiceModeResponse {
   success: boolean;
@@ -358,20 +458,6 @@ type RuntimeRequestOptions = {
   cache?: RequestCache;
   signal?: AbortSignal;
 };
-
-const REMOTE_SESSION_SETUP_REASONS = new Set([
-  'challenge_required',
-  'signing_key_missing',
-  'signature_required',
-  'invalid_signature',
-  'invalid_session',
-  'missing_session',
-  'no_encryption_key',
-  'encryption_required',
-  'client_key_mismatch',
-  'e2e_decrypt_failed',
-  'no_signing_key',
-]);
 
 // ============================================================================
 // Context Detection
@@ -495,22 +581,15 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');
 
   if (scopedPath.startsWith('/remote-access/')) {
-    try {
-      const base = new URL(
-        baseUrl,
-        typeof window !== 'undefined' ? window.location.origin : undefined
-      );
-      return `${base.origin}${scopedPath}`;
-    } catch {
-      if (
-        typeof window !== 'undefined' &&
-        typeof window.location?.origin === 'string' &&
-        !window.location.origin.startsWith('file://')
-      ) {
-        return `${window.location.origin}${scopedPath}`;
-      }
-      return `${baseUrl}${scopedPath}`;
+    if (
+      context === 'remote' &&
+      typeof window !== 'undefined' &&
+      typeof window.location?.origin === 'string' &&
+      !window.location.origin.startsWith('file://')
+    ) {
+      return `${window.location.origin}${scopedPath}`;
     }
+    return `${baseUrl}${scopedPath}`;
   }
 
   // Check if baseUrl already contains a remote access prefix
@@ -529,14 +608,36 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 
 const parseResponsePayload = async (
   response: Response,
-  publicAuthSessionId: string | null
+  publicAuthSessionId: string | null,
+  remoteSessionAesKeyBase64?: string | null
 ): Promise<any> => {
   const serverEncryptionPublicKey = response.headers.get('x-aglit-server-encryption-key');
-  if (serverEncryptionPublicKey && serverEncryptionPublicKey.trim().length > 0) {
-    await setServerEncryptionPublicKey(serverEncryptionPublicKey.trim()).catch(error => {
+  const applyServerEncryptionPublicKey = async () => {
+    if (!serverEncryptionPublicKey || serverEncryptionPublicKey.trim().length === 0) {
+      return;
+    }
+    await setServerEncryptionPublicKey(serverEncryptionPublicKey.trim()).catch((error: unknown) => {
       console.warn('[RuntimeAPI] Failed to apply server encryption key from response:', error);
     });
-  }
+  };
+  const decryptRemoteEnvelope = async (envelope: EncryptedPayloadEnvelope): Promise<any> => {
+    try {
+      return await decryptPayloadWithAesKeyBase64(envelope, remoteSessionAesKeyBase64);
+    } catch (decryptError) {
+      if (serverEncryptionPublicKey && serverEncryptionPublicKey.trim().length > 0) {
+        await applyServerEncryptionPublicKey();
+        try {
+          return await decryptPayloadWithAesKeyBase64(envelope, null);
+        } catch (retryError) {
+          console.warn(
+            '[RuntimeAPI] Failed to decrypt response after applying response encryption key:',
+            retryError
+          );
+        }
+      }
+      throw decryptError;
+    }
+  };
 
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
@@ -547,10 +648,12 @@ const parseResponsePayload = async (
     trimmedText.startsWith('[');
 
   if (!shouldParseJson) {
+    await applyServerEncryptionPublicKey();
     return rawText;
   }
 
   if (!rawText || trimmedText.length === 0) {
+    await applyServerEncryptionPublicKey();
     return null;
   }
 
@@ -562,16 +665,21 @@ const parseResponsePayload = async (
       console.error('[RuntimeAPI] Failed to parse JSON response:', error, rawText);
       throw new Error('Invalid JSON response received from server');
     }
+    await applyServerEncryptionPublicKey();
     return rawText;
   }
 
   if (isEncryptedEnvelope(parsed)) {
     try {
-      return await decryptPayload(parsed as EncryptedPayloadEnvelope);
+      const decrypted = await decryptRemoteEnvelope(parsed as EncryptedPayloadEnvelope);
+      await applyServerEncryptionPublicKey();
+      return decrypted;
     } catch (decryptError) {
       if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
         try {
-          return await decryptSymmetricBody(publicAuthSessionId, parsed);
+          const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
+          await applyServerEncryptionPublicKey();
+          return decrypted;
         } catch (symmetricDecryptError) {
           console.warn(
             '[RuntimeAPI] Failed to decrypt response with both device and public chat keys:',
@@ -588,7 +696,9 @@ const parseResponsePayload = async (
 
   if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
     try {
-      return await decryptSymmetricBody(publicAuthSessionId, parsed);
+      const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
+      await applyServerEncryptionPublicKey();
+      return decrypted;
     } catch (decryptError) {
       console.warn('[RuntimeAPI] Failed to decrypt public chat response:', decryptError);
       const error = new Error('Failed to decrypt public chat response');
@@ -597,6 +707,7 @@ const parseResponsePayload = async (
     }
   }
 
+  await applyServerEncryptionPublicKey();
   return parsed;
 };
 
@@ -731,7 +842,15 @@ const extractAgentIdFromRequestBody = (body: unknown): string | null => {
   if (!body || typeof body !== 'object') {
     return null;
   }
-  return normalizeRuntimeAgentId((body as { agentId?: string | null | undefined }).agentId);
+  const record = body as Record<string, unknown>;
+  return (
+    normalizeRuntimeAgentId(record.agentId as string | null | undefined) ??
+    normalizeRuntimeAgentId((record.context as { agentId?: string | null | undefined } | undefined)?.agentId) ??
+    normalizeRuntimeAgentId(
+      ((record.params as { context?: { agentId?: string | null | undefined } } | undefined)
+        ?.context as { agentId?: string | null | undefined } | undefined)?.agentId
+    )
+  );
 };
 
 const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<boolean> => {
@@ -764,6 +883,127 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
   }
 };
 
+let remoteSessionRepairInflight: Promise<boolean> | null = null;
+
+const clearRemoteSessionCredentialState = async (): Promise<void> => {
+  clearRemoteSessionToken();
+  clearRemoteSessionId();
+  clearPublicChatAuthSessionId();
+  clearDerivedKeyCache();
+  await Promise.all([
+    deleteSigningKey().catch((error: unknown) => {
+      console.warn('[RuntimeAPI] Failed to clear stale signing key during repair:', error);
+    }),
+    clearEncryptionKey().catch((error: unknown) => {
+      console.warn('[RuntimeAPI] Failed to clear stale encryption key during repair:', error);
+    }),
+  ]);
+};
+
+const readRemoteAuthPayload = async (response: Response): Promise<Record<string, any> | null> => {
+  const rawText = await response.text().catch(() => '');
+  if (!rawText.trim()) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (error) {
+    console.warn('[RuntimeAPI] Failed to parse remote auth repair response:', error);
+    return null;
+  }
+};
+
+const repairRemoteSessionAuth = async (
+  context: ChatContext,
+  reason: string,
+  sourcePath: string
+): Promise<boolean> => {
+  if (context !== 'remote' || typeof window === 'undefined') {
+    return false;
+  }
+
+  if (isMobileRemoteEmbedContext()) {
+    await requestMobileRemoteSessionMaterial();
+    clearDerivedKeyCache();
+    return Boolean(getRemoteSessionToken());
+  }
+
+  if (remoteSessionRepairInflight) {
+    return remoteSessionRepairInflight;
+  }
+
+  remoteSessionRepairInflight = (async (): Promise<boolean> => {
+    const workspaceId = getScopedAglitReferenceId();
+    const deviceId = getRemoteDeviceId();
+    const clientInstanceId = getRemoteSessionClientId();
+
+    console.warn('[RuntimeAPI] Repairing remote session auth binding', {
+      reason,
+      path: sourcePath,
+      hasWorkspaceId: Boolean(workspaceId),
+      hasDeviceId: Boolean(deviceId),
+    });
+
+    await clearRemoteSessionCredentialState();
+
+    let authPath = `${getResolvedRemoteApiPrefix()}/auth`;
+    if (workspaceId) {
+      authPath = appendQueryParamIfMissing(authPath, 'workspaceId', workspaceId);
+    }
+    if (deviceId) {
+      authPath = appendQueryParamIfMissing(authPath, 'deviceId', deviceId);
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getRemoteUserAuthHeaders(),
+      'X-Aglit-Client-Instance': clientInstanceId,
+      'X-Aglit-Remote-Session': '',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (deviceId) {
+      headers['X-Aglit-Device-Label'] = `remote-device:${deviceId}`;
+    }
+
+    const result = await requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap({
+      clientInstanceId,
+      logPrefix: '[RuntimeAPI]',
+      persistChatAuthSession: true,
+      persistServerEncryptionKey: false,
+      request: async authBody => {
+        const response = await fetch(buildUrlForContext(context, authPath), {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            ...authBody,
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(deviceId ? { deviceId } : {}),
+          }),
+        });
+        const payload = await readRemoteAuthPayload(response);
+        if (!response.ok || payload?.authenticated !== true) {
+          console.warn('[RuntimeAPI] Remote session auth repair failed', {
+            status: response.status,
+            authenticated: payload?.authenticated,
+            reason: payload?.reason ?? payload?.error ?? payload?.message ?? null,
+          });
+          return null;
+        }
+        return payload;
+      },
+    });
+
+    clearDerivedKeyCache();
+    return Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
+  })().finally(() => {
+    remoteSessionRepairInflight = null;
+  });
+
+  return remoteSessionRepairInflight;
+};
+
 const buildHeaders = async (
   context: ChatContext,
   _path: string,
@@ -775,6 +1015,9 @@ const buildHeaders = async (
     'Content-Type': 'application/json',
   };
   const isRemoteSessionContext = context === 'remote';
+  if (isRemoteSessionContext) {
+    await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
+  }
 
   if (isRemoteSessionContext) {
     const remoteAuthHeaders = getRemoteUserAuthHeaders();
@@ -889,14 +1132,23 @@ const makeRequest = async <T>(
       });
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
-      // Dispatch event to trigger re-auth flow
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'runtime-api', reason: 'no_encryption_key' },
-          })
+      if (!remoteDecryptRecoveryAttempted) {
+        const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
+          error => {
+            console.warn('[RuntimeAPI] Remote session repair after encryption failure failed:', error);
+            return false;
+          }
         );
+        if (repaired) {
+          return makeRequest<T>(context, method, path, body, options, {
+            publicAuthRecoveryAttempted,
+            publicOwnerRecoveryAttempted,
+            remoteDecryptRecoveryAttempted: true,
+          });
+        }
       }
+      // Dispatch event to trigger re-auth flow
+      dispatchRemoteSessionAuthRequired('runtime-api', 'no_encryption_key');
       // Throw an error that triggers re-auth
       const error = new Error('Encryption key missing or invalid - please re-authenticate');
       (error as any).status = 401;
@@ -926,6 +1178,9 @@ const makeRequest = async <T>(
   }
   const requestPublicAuthSessionId = null;
   const url = buildUrlForContext(context, path);
+  const remoteSessionAesKeyBase64 = isRemoteSessionContext
+    ? await tryGetDerivedAesKeyBase64()
+    : null;
 
   let response: Response;
   try {
@@ -950,7 +1205,11 @@ const makeRequest = async <T>(
 
   let parsedBody: any;
   try {
-    parsedBody = await parseResponsePayload(response, requestPublicAuthSessionId);
+    parsedBody = await parseResponsePayload(
+      response,
+      requestPublicAuthSessionId,
+      remoteSessionAesKeyBase64
+    );
   } catch (parseError) {
     const parseErrorCode =
       parseError && typeof parseError === 'object' && 'code' in parseError
@@ -963,11 +1222,27 @@ const makeRequest = async <T>(
       parseErrorCode === 'encrypted_response_decrypt_failed' &&
       typeof window !== 'undefined'
     ) {
-      window.dispatchEvent(
-        new CustomEvent('remoteSessionAuthRequired', {
-          detail: { source: 'runtime-api', reason: 'client_key_mismatch' },
-        })
-      );
+      if (!remoteDecryptRecoveryAttempted) {
+        const repaired = await repairRemoteSessionAuth(context, 'client_key_mismatch', path).catch(
+          error => {
+            console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
+            return false;
+          }
+        );
+        if (repaired) {
+          console.warn('[RuntimeAPI] Retrying remote request after session auth repair', {
+            method,
+            path,
+            sessionId: requestSessionId,
+          });
+          return makeRequest<T>(context, method, path, body, options, {
+            publicAuthRecoveryAttempted,
+            publicOwnerRecoveryAttempted,
+            remoteDecryptRecoveryAttempted: true,
+          });
+        }
+      }
+      dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
       const authError = new Error('Encryption key missing or invalid - please re-authenticate');
       (authError as any).status = 401;
       (authError as any).body = { reason: 'client_key_mismatch' };
@@ -1015,24 +1290,54 @@ const makeRequest = async <T>(
         reason === 'e2e_decrypt_failed' ||
         (typeof errorMessage === 'string' &&
           errorMessage.toLowerCase().includes('encrypted payload could not be decrypted')));
+    const isRemoteEncryptionBootstrapRepair =
+      isRemoteSessionContext &&
+      response.status === 401 &&
+      reason === 'no_encryption_key' &&
+      typeof parsedBody?.serverEncryptionPublicKey === 'string' &&
+      parsedBody.serverEncryptionPublicKey.trim().length > 0;
+    if (isRemoteEncryptionBootstrapRepair && !remoteDecryptRecoveryAttempted) {
+      const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
+        error => {
+          console.warn('[RuntimeAPI] Remote session repair after missing key failed:', error);
+          return false;
+        }
+      );
+      if (repaired) {
+        console.warn('[RuntimeAPI] Retrying remote request after server encryption key repair', {
+          method,
+          path,
+          sessionId: requestSessionId,
+        });
+        return makeRequest<T>(context, method, path, body, options, {
+          publicAuthRecoveryAttempted,
+          publicOwnerRecoveryAttempted,
+          remoteDecryptRecoveryAttempted: true,
+        });
+      }
+    }
     if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted) {
-      console.warn('[RuntimeAPI] Retrying remote request after decrypt failure', {
-        method,
-        path,
-        sessionId: requestSessionId,
-      });
-      return makeRequest<T>(context, method, path, body, options, {
-        publicAuthRecoveryAttempted,
-        publicOwnerRecoveryAttempted,
-        remoteDecryptRecoveryAttempted: true,
-      });
+      const repaired = await repairRemoteSessionAuth(context, reason ?? 'e2e_decrypt_failed', path).catch(
+        error => {
+          console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
+          return false;
+        }
+      );
+      if (repaired) {
+        console.warn('[RuntimeAPI] Retrying remote request after decrypt failure repair', {
+          method,
+          path,
+          sessionId: requestSessionId,
+        });
+        return makeRequest<T>(context, method, path, body, options, {
+          publicAuthRecoveryAttempted,
+          publicOwnerRecoveryAttempted,
+          remoteDecryptRecoveryAttempted: true,
+        });
+      }
     }
     if (isRemoteDecryptFailure && remoteDecryptRecoveryAttempted && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('remoteSessionAuthRequired', {
-          detail: { source: 'runtime-api', reason: 'client_key_mismatch' },
-        })
-      );
+      dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
     }
 
     // Check if the error message contains an encrypted payload (key mismatch)
@@ -1043,13 +1348,7 @@ const makeRequest = async <T>(
     ) {
       console.warn('[RuntimeAPI] Error contains encrypted payload - encryption keys out of sync');
       // Dispatch event to trigger re-auth flow
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'runtime-api', reason: 'client_key_mismatch' },
-          })
-        );
-      }
+      dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
       errorMessage = 'Encryption keys out of sync - please re-authenticate';
     }
 
@@ -1057,14 +1356,10 @@ const makeRequest = async <T>(
       isRemoteSessionContext &&
       response.status === 401 &&
       reason &&
-      REMOTE_SESSION_SETUP_REASONS.has(reason) &&
+      publicApiClient.isRemoteSessionSetupRequiredReason(reason) &&
       typeof window !== 'undefined'
     ) {
-      window.dispatchEvent(
-        new CustomEvent('remoteSessionAuthRequired', {
-          detail: { source: 'runtime-api', reason },
-        })
-      );
+      dispatchRemoteSessionAuthRequired('runtime-api', reason);
     }
 
     if (
@@ -1214,7 +1509,11 @@ export class RuntimeAPI {
   }
 
   isUserRemoteContext(): boolean {
-    return this.context === 'remote';
+    if (this.context !== 'remote') {
+      return false;
+    }
+    const runtime = getRemoteRuntime();
+    return runtime.enabled && !hasRemoteWorkspaceContext(runtime) && runtime.authReady;
   }
 
   isSharedRemoteContext(): boolean {
@@ -1959,6 +2258,157 @@ export class RuntimeAPI {
     return buildUrlForContext(this.context, path);
   }
 
+  async ensureRemoteSessionEncryptionReady(options?: {
+    source?: string;
+    requireSessionToken?: boolean;
+  }): Promise<RemoteSessionEncryptionStatus> {
+    if (!this.isRemote()) {
+      return { ready: true, e2eEnabled: false, aesKeyBase64: null };
+    }
+
+    const source = options?.source ?? 'runtime-api';
+    const requiresUserSessionEncryption =
+      this.isUserRemoteContext() && !hasRemoteWorkspaceContext(getRemoteRuntime());
+    if (!requiresUserSessionEncryption) {
+      return { ready: true, e2eEnabled: false, aesKeyBase64: null };
+    }
+
+    let sessionToken = getRemoteSessionToken();
+    if (!sessionToken && isMobileRemoteEmbedContext()) {
+      await requestMobileRemoteSessionMaterial();
+      sessionToken = getRemoteSessionToken();
+    }
+    if (options?.requireSessionToken !== false && !sessionToken) {
+      dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
+      return {
+        ready: false,
+        e2eEnabled: false,
+        aesKeyBase64: null,
+        reason: 'no_encryption_key',
+      };
+    }
+
+    if (this.isUserRemoteContext()) {
+      const authUrl = getApiUrl('/auth');
+      const headers: Record<string, string> = {
+        ...getRemoteUserAuthHeaders(),
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+      };
+      if (sessionToken) {
+        headers['X-Aglit-Remote-Session'] = sessionToken;
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      let payload: any = null;
+      try {
+        const response = await fetch(authUrl, {
+          method: 'GET',
+          credentials: 'include',
+          headers,
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          console.warn('[RuntimeAPI] Failed to fetch remote auth for encryption readiness:', {
+            status: response.status,
+            source,
+          });
+          dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
+          return {
+            ready: false,
+            e2eEnabled: false,
+            aesKeyBase64: null,
+            reason: 'no_encryption_key',
+          };
+        }
+        payload = await response.json().catch(() => null);
+      } catch (error) {
+        console.warn('[RuntimeAPI] Failed to sync remote encryption readiness:', error);
+        dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
+        return {
+          ready: false,
+          e2eEnabled: false,
+          aesKeyBase64: null,
+          reason: 'no_encryption_key',
+        };
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (!payload?.authenticated || typeof payload.serverEncryptionPublicKey !== 'string') {
+        console.warn('[RuntimeAPI] Remote auth response missing encryption readiness fields', {
+          authenticated: payload?.authenticated,
+          hasServerKey: typeof payload?.serverEncryptionPublicKey === 'string',
+          source,
+        });
+        dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
+        return {
+          ready: false,
+          e2eEnabled: false,
+          aesKeyBase64: null,
+          reason: 'no_encryption_key',
+        };
+      }
+
+      const serverKey = payload.serverEncryptionPublicKey.trim();
+      if (serverKey.length > 0) {
+        const storedKey = await getStoredServerPublicKey().catch(() => null);
+        if (storedKey !== serverKey) {
+          await setServerEncryptionPublicKey(serverKey);
+          clearDerivedKeyCache();
+        }
+      }
+
+      const serverStoredClientKey =
+        typeof payload.clientEncryptionPublicKey === 'string'
+          ? payload.clientEncryptionPublicKey.trim()
+          : '';
+      if (serverStoredClientKey && !isMobileRemoteEmbedContext()) {
+        const clientKeyInfo = await getEncryptionKeyInfo().catch(() => null);
+        if (clientKeyInfo && clientKeyInfo.publicKeyBase64 !== serverStoredClientKey) {
+          console.warn('[RuntimeAPI] Client encryption key mismatch', {
+            source,
+            clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
+            serverKeyPrefix: serverStoredClientKey.slice(0, 20),
+          });
+          dispatchRemoteSessionAuthRequired(source, 'client_key_mismatch');
+          return {
+            ready: false,
+            e2eEnabled: false,
+            aesKeyBase64: null,
+            reason: 'client_key_mismatch',
+          };
+        }
+      }
+    }
+
+    let e2eEnabled = await isE2EEncryptionReady();
+    if (!e2eEnabled && isMobileRemoteEmbedContext()) {
+      await requestMobileRemoteSessionMaterial();
+      e2eEnabled = await isE2EEncryptionReady();
+    }
+    if (!e2eEnabled) {
+      dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
+      return {
+        ready: false,
+        e2eEnabled: false,
+        aesKeyBase64: null,
+        reason: 'no_encryption_key',
+      };
+    }
+
+    const aesKeyBase64 = await getDerivedAesKeyBase64().catch((error: unknown) => {
+      console.warn('[RuntimeAPI] Failed to export remote AES key for native voice:', error);
+      return null;
+    });
+    return {
+      ready: true,
+      e2eEnabled,
+      aesKeyBase64,
+    };
+  }
+
   // ---------------------------------------------------------------------------
   // Request Headers
   // ---------------------------------------------------------------------------
@@ -2154,13 +2604,11 @@ export class RuntimeAPI {
     const resolvedContextAgentId = normalizeRuntimeAgentId(request.context?.agentId);
     const effectiveContextAgentId =
       requestedAgentId ??
-      (!isWorkspaceScopedRemote ? (resolvedContextAgentId ?? resolvedAgentId) : null);
+      resolvedContextAgentId ??
+      (!isWorkspaceScopedRemote ? resolvedAgentId : null);
     const requestContext: ToolExecutionRequest['context'] = {
       ...request.context,
     };
-    if (isWorkspaceScopedRemote && !requestedAgentId) {
-      delete (requestContext as { agentId?: string }).agentId;
-    }
     if (effectiveContextAgentId) {
       requestContext.agentId = effectiveContextAgentId;
     }
@@ -2551,6 +2999,48 @@ export const runtimeAPI = {
   // Generic fetch method
   requestEndpoint(endpoint: RuntimeApiEndpointType, options?: any): Promise<any> {
     return getRuntimeAPI().requestEndpoint(endpoint as any, options as any);
+  },
+
+  ensureRemoteSessionEncryptionReady(options?: {
+    source?: string;
+    requireSessionToken?: boolean;
+  }): Promise<RemoteSessionEncryptionStatus> {
+    return getRuntimeAPI().ensureRemoteSessionEncryptionReady(options);
+  },
+
+  applySecurityBootstrapPayload(
+    payload: publicApiClient.PublicApiSecurityBootstrapPayload | null | undefined,
+    options: publicApiClient.ApplyPublicApiSecurityBootstrapOptions
+  ): Promise<publicApiClient.PublicApiSecurityBootstrapResult> {
+    return requireRuntimePublicApiSecurity().applyBootstrapPayload(payload, options);
+  },
+
+  authenticateAndCommitSecurityBootstrap(
+    options: publicApiClient.PublicApiSecurityAuthenticateAndCommitOptions
+  ): Promise<publicApiClient.PublicApiSecurityAuthenticationResult | null> {
+    return requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap(options);
+  },
+
+  hasSecuritySigningKey(): Promise<boolean> {
+    return requireRuntimePublicApiSecurity().hasSigningKey();
+  },
+
+  hasSecurityEncryptionKey(): Promise<boolean> {
+    return requireRuntimePublicApiSecurity().hasEncryptionKey();
+  },
+
+  getSecurityEncryptionKeyInfo(): ReturnType<typeof getEncryptionKeyInfo> {
+    return getEncryptionKeyInfo();
+  },
+
+  clearSecurityEncryptionKey(): ReturnType<typeof clearEncryptionKey> {
+    return clearEncryptionKey();
+  },
+
+  setSecurityServerEncryptionPublicKey(
+    serverPublicKeyBase64: string
+  ): ReturnType<typeof setServerEncryptionPublicKey> {
+    return setServerEncryptionPublicKey(serverPublicKeyBase64);
   },
 
   fetchJson<T = any>(

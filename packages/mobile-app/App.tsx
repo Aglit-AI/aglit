@@ -15,6 +15,7 @@ import {
 
 import { HOME_PERSONALIZATION_SESSION_ID, buildRootAgentSession } from '@aglit-ai/types';
 import { useFonts } from 'expo-font';
+import { useKeepAwake } from 'expo-keep-awake';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 
@@ -115,7 +116,7 @@ import {
   isEncryptedEnvelope,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
-} from './crypto';
+} from '@aglit-ai/public-api-client';
 import {
   DEFAULT_FETCH_RETRY_ATTEMPTS,
   DEFAULT_FETCH_RETRY_DELAY_MS,
@@ -240,6 +241,7 @@ configureMobileNotificationSetup();
 const accessibleCompanyRolesCacheByUser = new Map<string, CompanyRoleRecord[]>();
 const accessibleCompanyRolesRequestByUser = new Map<string, Promise<CompanyRoleRecord[]>>();
 const WORKSPACE_COLOR_THEMES_ENABLED = false;
+const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 
 type MobileRgbColor = {
   r: number;
@@ -482,6 +484,11 @@ const collectDeviceAgentEmailMailboxes = (
     })
   );
 };
+
+function MobileKeepAwake(): null {
+  useKeepAwake(MOBILE_KEEP_AWAKE_TAG, { suppressDeactivateWarnings: true });
+  return null;
+}
 
 function AppContent(): React.JSX.Element {
   const { t } = useTypedTranslation();
@@ -2792,5 +2799,10 @@ export default function App(): React.JSX.Element {
     }
   }, [fontLoadError]);
 
-  return <AppContent />;
+  return (
+    <>
+      {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
+      <AppContent />
+    </>
+  );
 }

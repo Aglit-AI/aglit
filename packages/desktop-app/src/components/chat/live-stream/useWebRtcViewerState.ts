@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { hasEncryptionKey } from '../../../utils/requestEncryption';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
 import {
   WEBRTC_RETRY_EVENT,
@@ -159,7 +159,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     let cancelled = false;
 
     const refreshCryptoReady = async () => {
-      const nextReady = await hasEncryptionKey().catch(() => false);
+      const nextReady = await runtimeAPI.hasSecurityEncryptionKey().catch(() => false);
       if (!cancelled) {
         setWebRtcRemoteCryptoReady(prev => (prev === nextReady ? prev : nextReady));
       }

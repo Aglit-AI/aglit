@@ -2,26 +2,12 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 import {
-  getApiUrl,
-  getRemoteAuthSessionId,
-  getRemoteOwnerSessionContext,
-  getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
-  REMOTE_API_PREFIX,
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteAccessPagePath,
-} from '../config/api';
+  getApiUrl, getRemoteAuthSessionId, getRemoteOwnerSessionContext, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, REMOTE_API_PREFIX, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessPagePath, } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
-import { getSigningHeaders } from '../utils/requestSigning';
-import {
-  decryptPayload,
-  encryptPayload,
-  isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
-} from '../utils/requestEncryption';
+import { getSigningHeaders } from '@aglit-ai/crypto';
+import { decryptPayload } from '@aglit-ai/crypto';
+import { encryptPayload, isEncryptedEnvelope, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
 import {
   decryptBody as decryptSymmetricBody,
   encryptBody as encryptSymmetricBody,

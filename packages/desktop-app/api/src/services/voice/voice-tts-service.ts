@@ -2,7 +2,7 @@
  * Voice TTS Service
  *
  * Single source of truth for Text-to-Speech queue management.
- * Handles queue processing, caching, sentence chunking, and text preprocessing.
+ * Handles queue processing, caching, and text preprocessing.
  * Uses callbacks for actual audio streaming (provided by VoiceWebSocketService).
  */
 
@@ -13,6 +13,8 @@ import { createHash, randomUUID } from 'crypto';
 import {
   CARTESIA_DEFAULT_VOICE_ID,
   CARTESIA_TTS_MODEL,
+  getCartesiaSignedDeviceDiagnostics,
+  normalizeCartesiaVoiceId,
   synthesizeCartesiaToFile,
 } from './cartesia-speech-service';
 import {
@@ -447,13 +449,19 @@ class VoiceTTSService {
 
     // Speed from config.
     const speed = config.ttsSpeed || config.speed || 1.2;
-    const requestedVoice = config.ttsVoice || config.voice || CARTESIA_DEFAULT_VOICE_ID;
+    const configuredVoice = config.ttsVoice || config.voice || CARTESIA_DEFAULT_VOICE_ID;
+    const requestedVoice = normalizeCartesiaVoiceId(configuredVoice);
     const requestedLang = config.language || config.lang || 'en';
 
     // Debug: log voice config to trace why it might be empty
     console.log(
       `🔊 [TTS:DEBUG] processQueue config: ttsVoice="${config.ttsVoice}", voice="${config.voice}", resolved="${requestedVoice}"`
     );
+    if (configuredVoice !== requestedVoice) {
+      ttsLog(
+        `⚠️ [TTS] Replaced unsupported Cartesia voice "${configuredVoice}" with default "${requestedVoice}"`
+      );
+    }
 
     while (state.queue.length > 0) {
       const item = state.queue.shift();
@@ -499,10 +507,8 @@ class VoiceTTSService {
           continue;
         }
 
-        // Split speech items into sentences for lower UPL
-        const chunks = splitIntoSentenceChunks(normalizedSpeechText);
-
-        if (chunks.length === 0) {
+        const clipText = normalizedSpeechText.trim();
+        if (!clipText) {
           item.resolve();
           continue;
         }
@@ -510,14 +516,14 @@ class VoiceTTSService {
         ttsLog(
           `⏱️ [TTS] Dequeued: queueWait=${queueWaitMs}ms text="${cleanedText.slice(0, 50)}..."`
         );
-        ttsLog(`🔊 [TTS] Processing: ${chunks.length} chunk(s)`);
+        ttsLog(`🔊 [TTS] Processing: single clip`);
 
         // Send the text being spoken to sync UI (1:1 text/speech)
         if (callbacks.sendText) {
           callbacks.sendText(cleanedText);
         }
 
-        // Start TTS stream ONCE for all chunks (not per-chunk)
+        // Start TTS stream once for the full utterance.
         const streamStarted = callbacks.startStream('wav');
         if (!streamStarted) {
           ttsLog(`⚠️ [TTS] startStream returned false - skipping speech`);
@@ -525,68 +531,53 @@ class VoiceTTSService {
           continue;
         }
 
-        let anyChunkSent = false;
-        const debugChunks: Buffer[] | null = TTS_DEBUG_ENABLED ? [] : null;
-
-        for (let i = 0; i < chunks.length; i++) {
-          const chunk = chunks[i];
-          if (!chunk) continue;
-
-          const voice = requestedVoice || CARTESIA_DEFAULT_VOICE_ID;
-          const lang = requestedLang;
-
-          // Check cache
-          const cacheKey = TTS_CACHE_ENABLED
-            ? getTTSCacheKey(chunk, {
-                voice,
-                speed,
-                lang: requestedLang,
-              })
-            : undefined;
-          const cachePath = getTtsOutputPath(cacheKey);
-          const hasCachedAudio = TTS_CACHE_ENABLED && fs.existsSync(cachePath);
-          let audioToStream: Buffer | null = null;
-          if (hasCachedAudio) {
-            ttsLog(`📦 [TTS] Using cached: ${cacheKey}`);
-            audioToStream = fs.readFileSync(cachePath);
-          } else {
-            ttsLog(`🎤 [TTS] Generating: voice=${voice}, speed=${speed}, lang=${lang}`);
-            const synthStart = Date.now();
-            await synthesizeCartesiaToFile(chunk, {
-              outputPath: cachePath,
-              voiceId: voice,
-              modelId: CARTESIA_TTS_MODEL,
+        const voice = requestedVoice || CARTESIA_DEFAULT_VOICE_ID;
+        const lang = requestedLang;
+        const cacheKey = TTS_CACHE_ENABLED
+          ? getTTSCacheKey(clipText, {
+              voice,
               speed,
-              language: lang,
-            });
-            ttsLog(`⏱️ [TTS] synthesizeToFile ${Date.now() - synthStart}ms (voice=${voice})`);
-            if (fs.existsSync(cachePath)) {
-              audioToStream = fs.readFileSync(cachePath);
-              if (!TTS_CACHE_ENABLED) {
-                cleanupTempTtsPath(cachePath);
-              }
+              lang: requestedLang,
+            })
+          : undefined;
+        const cachePath = getTtsOutputPath(cacheKey);
+        const hasCachedAudio = TTS_CACHE_ENABLED && fs.existsSync(cachePath);
+        let audioToStream: Buffer | null = null;
+        if (hasCachedAudio) {
+          ttsLog(`📦 [TTS] Using cached: ${cacheKey}`);
+          audioToStream = fs.readFileSync(cachePath);
+        } else {
+          ttsLog(`🎤 [TTS] Generating single clip: voice=${voice}, speed=${speed}, lang=${lang}`);
+          ttsLog('[TTS] Signed 3P device', getCartesiaSignedDeviceDiagnostics());
+          const synthStart = Date.now();
+          await synthesizeCartesiaToFile(clipText, {
+            outputPath: cachePath,
+            voiceId: voice,
+            modelId: CARTESIA_TTS_MODEL,
+            speed,
+            language: lang,
+          });
+          ttsLog(`⏱️ [TTS] synthesizeToFile ${Date.now() - synthStart}ms (voice=${voice})`);
+          if (fs.existsSync(cachePath)) {
+            audioToStream = fs.readFileSync(cachePath);
+            if (!TTS_CACHE_ENABLED) {
+              cleanupTempTtsPath(cachePath);
             }
-          }
-
-          if (audioToStream) {
-            ttsLog(`📤 [TTS] Sending ${audioToStream.length} bytes`);
-            markFirstChunk();
-            callbacks.sendChunk(audioToStream);
-            debugChunks?.push(audioToStream);
-            anyChunkSent = true;
           }
         }
 
-        // End TTS stream ONCE after all chunks are sent
-        if (anyChunkSent) {
+        if (audioToStream) {
+          ttsLog(`📤 [TTS] Sending ${audioToStream.length} bytes`);
+          markFirstChunk();
+          callbacks.sendChunk(audioToStream);
           callbacks.endStream('wav');
         }
 
-        if (TTS_DEBUG_ENABLED && debugChunks && debugChunks.length > 0) {
+        if (TTS_DEBUG_ENABLED && audioToStream) {
           try {
             fs.mkdirSync(TTS_DEBUG_DIR, { recursive: true });
             const debugPath = path.join(TTS_DEBUG_DIR, `tts-${chatSessionId}-${item.id}.wav`);
-            await concatenateWavBuffers(debugChunks, debugPath);
+            fs.writeFileSync(debugPath, audioToStream);
             ttsLog(`🎧 [TTS] Saved debug audio: ${debugPath}`);
           } catch (error) {
             ttsLog(`⚠️ [TTS] Failed to save debug audio: ${error}`);
@@ -751,14 +742,10 @@ export async function prewarmTTSCache(
   console.log(`🔥 [TTS] Prewarm complete: ${generated} new, ${cached} cached`);
 }
 
-// ─── Sentence-Split TTS for File Output ───────────────────────────────────────
+// ─── TTS File Output ──────────────────────────────────────────────────────────
 
 /**
- * Generate speech with sentence splitting and pipelining, outputting to a single file.
- * Uses the same approach as the TTS queue: generate first sentence, pre-generate next
- * while processing current, concatenate all into final output.
- *
- * This reduces total generation time by parallelizing sentence generation.
+ * Generate speech as one clip, outputting to a single file.
  */
 export async function generateSpeechWithSentenceSplitting(
   text: string,
@@ -769,174 +756,23 @@ export async function generateSpeechWithSentenceSplitting(
 
   // Strip action markers only so spoken output stays aligned with visible text.
   const cleanedText = stripNamespaceMarkers(text).replace(/\s+/g, ' ').trim();
-  const sentences = splitIntoSentenceChunks(cleanedText);
 
-  if (sentences.length === 0) {
+  if (!cleanedText) {
     return { success: false, error: 'No speakable text after processing' };
   }
 
-  ttsLog(`🔊 [TTS:File] Generating ${sentences.length} sentence(s) with pipelining`);
-
-  if (sentences.length === 1) {
-    // Single sentence - generate directly to output
-    await synthesizeCartesiaToFile(sentences[0], {
+  try {
+    ttsLog(`🔊 [TTS:File] Generating single clip: "${cleanedText.slice(0, 60)}..."`);
+    await synthesizeCartesiaToFile(cleanedText, {
       outputPath,
       voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
       modelId: CARTESIA_TTS_MODEL,
       speed,
       language: lang,
     });
-    return { success: true };
-  }
-
-  // Multiple sentences - pipeline generation
-  const tempDir = os.tmpdir();
-  const tempPaths: string[] = [];
-  const audioChunks: Buffer[] = [];
-
-  let nextGenPromise: Promise<{ success: boolean; tempPath: string }> | null = null;
-
-  for (let i = 0; i < sentences.length; i++) {
-    const sentence = sentences[i];
-    const tempPath = path.join(tempDir, `aglit-tts-sent-${Date.now()}-${i}.wav`);
-    tempPaths.push(tempPath);
-
-    // Wait for any pending pre-generation from previous iteration
-    if (nextGenPromise) {
-      const result = await nextGenPromise;
-      nextGenPromise = null;
-      if (result.success && fs.existsSync(result.tempPath)) {
-        audioChunks.push(fs.readFileSync(result.tempPath));
-        ttsLog(`⚡ [TTS:File] Got pre-generated chunk ${i - 1}`);
-      }
-    }
-
-    // Start pre-generating NEXT sentence while we generate current
-    const nextSentence = sentences[i + 1];
-    if (nextSentence) {
-      const nextTempPath = path.join(tempDir, `aglit-tts-sent-${Date.now()}-${i + 1}.wav`);
-      tempPaths.push(nextTempPath);
-      ttsLog(`🔄 [TTS:File] Pre-generating sentence ${i + 1}...`);
-      nextGenPromise = synthesizeCartesiaToFile(nextSentence, {
-        outputPath: nextTempPath,
-        voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
-        modelId: CARTESIA_TTS_MODEL,
-        speed,
-        language: lang,
-      }).then(() => ({ success: true, tempPath: nextTempPath }));
-    }
-
-    // Generate current sentence (or use pre-generated if this is not the first)
-    if (i === 0 || !audioChunks[i]) {
-      ttsLog(`🎤 [TTS:File] Generating sentence ${i}: "${sentence.slice(0, 30)}..."`);
-      await synthesizeCartesiaToFile(sentence, {
-        outputPath: tempPath,
-        voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
-        modelId: CARTESIA_TTS_MODEL,
-        speed,
-        language: lang,
-      });
-      if (fs.existsSync(tempPath)) {
-        audioChunks.push(fs.readFileSync(tempPath));
-      } else {
-        // Clean up and return error
-        for (const p of tempPaths) {
-          try {
-            if (fs.existsSync(p)) fs.unlinkSync(p);
-          } catch {
-            /* ignore */
-          }
-        }
-        return { success: false, error: 'Failed to generate sentence' };
-      }
-    }
-  }
-
-  // Wait for final pre-generation if any
-  if (nextGenPromise) {
-    const result = await nextGenPromise;
-    if (result.success && fs.existsSync(result.tempPath)) {
-      audioChunks.push(fs.readFileSync(result.tempPath));
-    }
-  }
-
-  // Concatenate all audio chunks into final output
-  try {
-    await concatenateWavBuffers(audioChunks, outputPath);
-    ttsLog(`✅ [TTS:File] Concatenated ${audioChunks.length} chunks to ${outputPath}`);
   } catch (err) {
-    return { success: false, error: `Concatenation failed: ${err}` };
-  } finally {
-    // Clean up temp files
-    for (const p of tempPaths) {
-      try {
-        if (fs.existsSync(p)) fs.unlinkSync(p);
-      } catch {
-        /* ignore */
-      }
-    }
+    return { success: false, error: `Synthesis failed: ${err}` };
   }
 
   return { success: true };
-}
-
-/**
- * Concatenate multiple WAV buffers into a single output file.
- */
-async function concatenateWavBuffers(buffers: Buffer[], outputPath: string): Promise<void> {
-  if (buffers.length === 0) {
-    throw new Error('No buffers to concatenate');
-  }
-
-  if (buffers.length === 1) {
-    fs.writeFileSync(outputPath, buffers[0]);
-    return;
-  }
-
-  // Read format from first buffer
-  const first = buffers[0];
-  if (first.length < 44) throw new Error('Invalid WAV buffer');
-
-  const numChannels = first.readUInt16LE(22);
-  const sampleRate = first.readUInt32LE(24);
-  const bitsPerSample = first.readUInt16LE(34);
-  const byteRate = first.readUInt32LE(28);
-  const blockAlign = first.readUInt16LE(32);
-
-  // Extract audio data from all buffers
-  const audioChunks: Buffer[] = [];
-  let totalDataSize = 0;
-
-  for (const buf of buffers) {
-    let dataOffset = 12;
-    while (dataOffset < buf.length - 8) {
-      const chunkId = buf.toString('ascii', dataOffset, dataOffset + 4);
-      const chunkSize = buf.readUInt32LE(dataOffset + 4);
-      if (chunkId === 'data') {
-        const audioData = buf.subarray(dataOffset + 8, dataOffset + 8 + chunkSize);
-        audioChunks.push(audioData);
-        totalDataSize += chunkSize;
-        break;
-      }
-      dataOffset += 8 + chunkSize + (chunkSize % 2);
-    }
-  }
-
-  // Build output WAV
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + totalDataSize, 4);
-  header.write('WAVE', 8);
-  header.write('fmt ', 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(numChannels, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(byteRate, 28);
-  header.writeUInt16LE(blockAlign, 32);
-  header.writeUInt16LE(bitsPerSample, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(totalDataSize, 40);
-
-  fs.writeFileSync(outputPath, Buffer.concat([header, ...audioChunks]));
 }

@@ -1,19 +1,12 @@
 /* eslint-disable max-lines */
-import {
-  ActiveSessionSnapshot,
-  createToolPresentation,
-  SessionPausedAction,
-} from '@aglit-ai/types';
+import { ActiveSessionSnapshot, createToolPresentation, SessionPausedAction, } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../api/runtime-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
 import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
-import {
-  decryptPayload,
-  isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
-} from '../../utils/requestEncryption';
-import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
+import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
+import { isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
+import { signUrl, urlNeedsSigning } from '@aglit-ai/crypto';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { agentKeys } from '../useAgents';
@@ -824,6 +817,9 @@ class SSESubscriptionManager {
           throw new Error('Failed to connect to active sessions stream: missing body');
         }
         const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
+        const remoteSessionAesKeyBase64 = isEncryptedStream
+          ? await tryGetDerivedAesKeyBase64()
+          : null;
 
         debugLog('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
@@ -862,7 +858,10 @@ class SSESubscriptionManager {
               let event = JSON.parse(payload);
               if (isEncryptedStream && isEncryptedEnvelope(event)) {
                 try {
-                  event = await decryptPayload(event as EncryptedPayloadEnvelope);
+                  event = await decryptPayloadWithAesKeyBase64(
+                    event as EncryptedPayloadEnvelope,
+                    remoteSessionAesKeyBase64
+                  );
                 } catch (decryptError) {
                   debugWarn('⚠️ [SSEManager] Decryption failed, triggering re-auth:', decryptError);
                   emitAuthFailure('no_encryption_key');

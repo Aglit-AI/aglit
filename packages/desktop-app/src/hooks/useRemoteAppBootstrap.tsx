@@ -3,12 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type PublicApiDeviceListResponse,
   createPublicApiClient,
+  isRemoteSessionSetupRequiredReason,
 } from '@aglit-ai/public-api-client';
-import {
-  buildWorkspacePackageReferencesPath,
-  getLocalPublicApiOrigin,
-  getProductionAppOrigin,
-} from '@aglit-ai/types';
+import { buildWorkspacePackageReferencesPath, getLocalPublicApiOrigin, getProductionAppOrigin, } from '@aglit-ai/types';
 import { Smartphone } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -18,21 +15,7 @@ import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceS
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import {
-  REMOTE_API_PREFIX,
-  buildRemoteAccessViewPath,
-  clearPublicChatAuthSessionId,
-  clearRemoteSessionId,
-  clearRemoteSessionToken,
-  getApiUrl,
-  getPublicRemoteDeviceId,
-  getRemoteSessionClientId,
-  getRemoteSessionId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteAccessAuthReady,
-  resolveRemoteRuntimeApiBaseUrl,
-  resolveWorkspaceIconUrl,
-} from '../config/api';
+  REMOTE_API_PREFIX, buildRemoteAccessViewPath, clearPublicChatAuthSessionId, clearRemoteSessionId, clearRemoteSessionToken, getApiUrl, getPublicRemoteDeviceId, getRemoteSessionClientId, getRemoteSessionId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessAuthReady, resolveRemoteRuntimeApiBaseUrl, resolveWorkspaceIconUrl, } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -41,35 +24,19 @@ import { useRemoteUserDeviceNames } from '../hooks/useRemoteUserDeviceNames';
 import type { View } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import {
-  applyRemoteResolvedContextPayload,
-  useRemoteResolvedContextStore,
-} from '../stores/remoteResolvedContextStore';
+  applyRemoteResolvedContextPayload, useRemoteResolvedContextStore, } from '../stores/remoteResolvedContextStore';
 import {
-  type RemoteRouteView,
-  isCanonicalRemoteDeviceSurface,
-  useRemoteRouteStore,
-} from '../stores/remoteRouteStore';
+  type RemoteRouteView, isCanonicalRemoteDeviceSurface, useRemoteRouteStore, } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import {
-  detectMobileEmbed,
-  hasMobileBridgeReady,
-  hasMobileRemoteAuthMaterial,
-} from '../utils/mobileEmbed';
+  detectMobileEmbed, hasMobileBridgeReady, hasMobileRemoteAuthMaterial, } from '../utils/mobileEmbed';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
-  buildRemoteAuthenticatedAccountState,
-  fetchRemoteAuthenticatedAccountEmail,
-} from '../utils/remoteAuthenticatedAccount';
-import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
+  buildRemoteAuthenticatedAccountState, fetchRemoteAuthenticatedAccountEmail, } from '../utils/remoteAuthenticatedAccount';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
-import {
-  generateEncryptionKeyPair,
-  hasEncryptionKey,
-  storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
-import { generateKeyPair, hasSigningKey, storeKeyPair } from '../utils/requestSigning';
+import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
 
 const clearStaleRemoteWorkspaceSessionState = (): void => {
   clearRemoteSessionToken();
@@ -170,26 +137,6 @@ const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
-const REMOTE_SESSION_SETUP_REASONS = new Set([
-  'challenge_required',
-  'challenge_revoked',
-  'revoked',
-  'expired',
-  'signing_key_missing',
-  'signature_required',
-  'invalid_signature',
-  'signature_expired',
-  'invalid_timestamp',
-  'nonce_reused',
-  'invalid_session',
-  'missing_session',
-  'no_encryption_key',
-  'encryption_required',
-  'client_key_mismatch',
-  'e2e_decrypt_failed',
-  'no_signing_key',
-]);
-
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
@@ -1020,7 +967,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const canExposeRemoteRuntimeScope = isAuthenticated || canOptimisticallyRenderMobileRemoteApp;
   const { remoteUserDeviceNameById, refreshRemoteUserDeviceNames } = useRemoteUserDeviceNames({
     client: publicApiClient,
-    enabled: canExposeRemoteRuntimeScope,
+    enabled: canExposeRemoteRuntimeScope && authenticatedAccountUsesUserOauth,
   });
   const [remoteHeaderSelectedDeviceId, setRemoteHeaderSelectedDeviceId] = useState<string | null>(
     shouldIgnoreInjectedDeviceSelection
@@ -1562,181 +1509,119 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           });
         }
 
-        let bootstrap = await applyRemoteSessionBootstrapPayload(payload, {
-          logPrefix: '[RemoteSurface]',
-          persistChatAuthSession: true,
-        });
         const [signingReady, encryptionReady] = await Promise.all([
-          hasSigningKey().catch(() => false),
-          hasEncryptionKey().catch(() => false),
+          runtimeAPI.hasSecuritySigningKey().catch(() => false),
+          runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
         ]);
-        if (!bootstrap.sessionId || !bootstrap.sessionToken) {
-          const signingKeyPair = await generateKeyPair().catch(error => {
-            console.warn('[RemoteSurface] Failed to generate signing keypair:', error);
+        let storedEncryptionMatchesServer = true;
+        const serverStoredClientKey =
+          typeof payload?.clientEncryptionPublicKey === 'string'
+            ? payload.clientEncryptionPublicKey.trim()
+            : '';
+        if (!isMobileEmbed && serverStoredClientKey && encryptionReady) {
+          const localEncryptionInfo = await runtimeAPI.getSecurityEncryptionKeyInfo().catch((error: unknown) => {
+            console.warn('[RemoteSurface] Failed to read stored encryption key info:', error);
             return null;
           });
-          const encryptionKeyPair = await generateEncryptionKeyPair().catch(error => {
-            console.warn('[RemoteSurface] Failed to generate encryption keypair:', error);
-            return null;
-          });
-          if (!encryptionKeyPair?.publicKeyBase64) {
-            throw new Error('Encryption support is required to continue.');
+          storedEncryptionMatchesServer =
+            localEncryptionInfo?.publicKeyBase64 === serverStoredClientKey &&
+            localEncryptionInfo.hasServerKey;
+          if (!storedEncryptionMatchesServer) {
+            console.warn('[RemoteSurface] Stored encryption key mismatch', {
+              localKeyPrefix: localEncryptionInfo?.publicKeyBase64?.slice(0, 16) ?? null,
+              serverKeyPrefix: serverStoredClientKey.slice(0, 16),
+            });
+            clearStaleRemoteWorkspaceSessionState();
+            await runtimeAPI.clearSecurityEncryptionKey().catch((error: unknown) => {
+              console.warn('[RemoteSurface] Failed to clear stale encryption key:', error);
+            });
           }
+        }
 
-          const authenticateClientInstanceId = getRemoteSessionClientId();
-          const authenticateResult = await authenticateRemoteSurface({
-            workspaceId: resolvedWorkspaceId || workspaceReferenceId,
-            deviceId: payloadDeviceId || effectiveDeviceId || undefined,
-            body: {
+        const authenticateWithFreshKeyBinding =
+          async (): Promise<PublicApiSecurityBootstrapResult | null> => {
+            const injectedRemoteUserEmail =
+              typeof window !== 'undefined'
+                ? readTrimmedString((window as any).__AGLIT_REMOTE_USER_EMAIL__)?.toLowerCase()
+                : null;
+            const fallbackAuthenticatedEmail =
+              (typeof payload?.authenticatedEmail === 'string'
+                ? payload.authenticatedEmail.trim().toLowerCase()
+                : null) ?? injectedRemoteUserEmail;
+
+            const authenticateClientInstanceId = getRemoteSessionClientId();
+            const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
               clientInstanceId: authenticateClientInstanceId,
-              signingPublicKey: signingKeyPair?.publicKeyBase64,
-              signingKeyAlgorithm: signingKeyPair?.algorithm,
-              encryptionPublicKey: encryptionKeyPair?.publicKeyBase64,
-              ...(resolvedWorkspaceId || workspaceReferenceId
-                ? { workspaceId: resolvedWorkspaceId || workspaceReferenceId }
-                : {}),
-              ...(payloadDeviceId || effectiveDeviceId
-                ? { deviceId: payloadDeviceId || effectiveDeviceId }
-                : {}),
-            },
-          });
-          const authenticatePayload = authenticateResult.payload;
-
-          if (authenticateResult.ok && authenticatePayload?.authenticated === true) {
-            bootstrap = await applyRemoteSessionBootstrapPayload(authenticatePayload, {
               logPrefix: '[RemoteSurface]',
               persistChatAuthSession: true,
+              persistServerEncryptionKey: false,
+              authenticatedEmail: fallbackAuthenticatedEmail,
+              request: async authBody => {
+                const authenticateResult = await authenticateRemoteSurface({
+                  workspaceId: resolvedWorkspaceId || workspaceReferenceId,
+                  deviceId: payloadDeviceId || effectiveDeviceId || undefined,
+                  body: {
+                    ...authBody,
+                    ...(resolvedWorkspaceId || workspaceReferenceId
+                      ? { workspaceId: resolvedWorkspaceId || workspaceReferenceId }
+                      : {}),
+                    ...(payloadDeviceId || effectiveDeviceId
+                      ? { deviceId: payloadDeviceId || effectiveDeviceId }
+                      : {}),
+                  },
+                });
+                return authenticateResult.ok && authenticateResult.payload?.authenticated === true
+                  ? authenticateResult.payload
+                  : null;
+              },
             });
-            const authenticatedEmail =
-              bootstrap.authenticatedEmail ??
-              (typeof authenticatePayload?.authenticatedEmail === 'string'
-                ? authenticatePayload.authenticatedEmail.trim().toLowerCase()
-                : null);
+            const authenticatePayload = result?.payload ?? null;
 
-            if (signingKeyPair && authenticatedEmail) {
-              await storeKeyPair(
-                authenticatedEmail,
-                signingKeyPair.privateKey,
-                signingKeyPair.publicKeyBase64,
-                signingKeyPair.algorithm
-              ).catch(error =>
-                console.warn('[RemoteSurface] Failed to store signing keypair:', error)
-              );
-            }
+            if (authenticatePayload?.authenticated === true && result?.bootstrap) {
+              const serverEncryptionPublicKey =
+                typeof authenticatePayload?.serverEncryptionPublicKey === 'string'
+                  ? authenticatePayload.serverEncryptionPublicKey.trim()
+                  : null;
+              const authenticatedEmail =
+                fallbackAuthenticatedEmail ??
+                (typeof authenticatePayload?.authenticatedEmail === 'string'
+                  ? authenticatePayload.authenticatedEmail.trim().toLowerCase()
+                  : null);
 
-            if (encryptionKeyPair && authenticatedEmail && bootstrap.serverEncryptionPublicKey) {
-              await storeEncryptionKeyPair(
-                authenticatedEmail,
-                encryptionKeyPair.privateKey,
-                encryptionKeyPair.publicKeyBase64,
-                {
-                  serverPublicKeyBase64: bootstrap.serverEncryptionPublicKey,
-                }
-              ).catch(error =>
-                console.warn('[RemoteSurface] Failed to store encryption keypair:', error)
-              );
-            }
-          }
-        } else if (!signingReady || !encryptionReady) {
-          const injectedRemoteUserEmail =
-            typeof window !== 'undefined'
-              ? readTrimmedString((window as any).__AGLIT_REMOTE_USER_EMAIL__)?.toLowerCase()
-              : null;
-          const authenticatedEmail =
-            bootstrap.authenticatedEmail ??
-            (typeof payload?.authenticatedEmail === 'string'
-              ? payload.authenticatedEmail.trim().toLowerCase()
-              : null) ??
-            injectedRemoteUserEmail;
-          try {
-            const signingKeyPair = signingReady
-              ? null
-              : await generateKeyPair().catch(error => {
-                  console.warn(
-                    '[RemoteSurface] Failed to generate signing key repair pair:',
-                    error
-                  );
-                  return null;
-                });
-            const encryptionKeyPair = encryptionReady
-              ? null
-              : await generateEncryptionKeyPair().catch(error => {
-                  console.warn(
-                    '[RemoteSurface] Failed to generate encryption key repair pair:',
-                    error
-                  );
-                  return null;
-                });
-
-            if (signingKeyPair && authenticatedEmail) {
-              await storeKeyPair(
-                authenticatedEmail,
-                signingKeyPair.privateKey,
-                signingKeyPair.publicKeyBase64,
-                signingKeyPair.algorithm
-              ).catch(error =>
-                console.warn('[RemoteSurface] Failed to store repaired signing keypair:', error)
-              );
-            }
-
-            if (encryptionKeyPair) {
-              const repairClientInstanceId = getRemoteSessionClientId();
-              const repairResult = await authenticateRemoteSurface({
-                workspaceId: resolvedWorkspaceId || workspaceReferenceId,
-                deviceId: payloadDeviceId || effectiveDeviceId || undefined,
-                body: {
-                  clientInstanceId: repairClientInstanceId,
-                  ...(signingKeyPair?.publicKeyBase64
-                    ? {
-                        signingPublicKey: signingKeyPair.publicKeyBase64,
-                        signingKeyAlgorithm: signingKeyPair.algorithm,
-                      }
-                    : {}),
-                  encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-                  encryptionKeyAlgorithm: 'ECDH-P256',
-                  ...(resolvedWorkspaceId || workspaceReferenceId
-                    ? { workspaceId: resolvedWorkspaceId || workspaceReferenceId }
-                    : {}),
-                  ...(payloadDeviceId || effectiveDeviceId
-                    ? { deviceId: payloadDeviceId || effectiveDeviceId }
-                    : {}),
-                },
-              });
-              if (repairResult.ok && repairResult.payload?.authenticated === true) {
-                const repairedBootstrap = await applyRemoteSessionBootstrapPayload(
-                  repairResult.payload,
-                  {
-                    logPrefix: '[RemoteSurface]',
-                    persistChatAuthSession: true,
-                    persistServerEncryptionKey: false,
-                  }
-                );
-                const repairedAuthenticatedEmail =
-                  repairedBootstrap.authenticatedEmail ?? authenticatedEmail;
-                if (repairedAuthenticatedEmail && repairedBootstrap.serverEncryptionPublicKey) {
-                  await storeEncryptionKeyPair(
-                    repairedAuthenticatedEmail,
-                    encryptionKeyPair.privateKey,
-                    encryptionKeyPair.publicKeyBase64,
-                    {
-                      serverPublicKeyBase64: repairedBootstrap.serverEncryptionPublicKey,
-                    }
-                  ).catch(error =>
-                    console.warn(
-                      '[RemoteSurface] Failed to store repaired encryption keypair:',
-                      error
-                    )
-                  );
-                }
-                bootstrap = {
-                  ...bootstrap,
-                  ...repairedBootstrap,
-                };
+              if (!authenticatedEmail || !serverEncryptionPublicKey) {
+                return null;
               }
+
+              return result.bootstrap;
             }
+
+            return null;
+          };
+
+        const payloadSessionToken = readTrimmedString(payload?.sessionToken);
+        const payloadSessionId =
+          readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
+        let bootstrap: PublicApiSecurityBootstrapResult | null = null;
+        if (
+          !payloadSessionId ||
+          !payloadSessionToken ||
+          !signingReady ||
+          !encryptionReady ||
+          !storedEncryptionMatchesServer
+        ) {
+          try {
+            bootstrap = await authenticateWithFreshKeyBinding();
           } catch (repairError) {
             console.warn('[RemoteSurface] Key repair failed:', repairError);
           }
+        }
+
+        if (!bootstrap) {
+          bootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
+            logPrefix: '[RemoteSurface]',
+            persistChatAuthSession: true,
+            persistServerEncryptionKey: encryptionReady,
+          });
         }
 
         const finalRemoteSessionId = bootstrap.sessionId ?? getRemoteSessionId();
@@ -1750,25 +1635,32 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           authenticatedEmail: payload?.authenticatedEmail,
           fetchedUserEmail,
         });
-        await loadRemoteUserDeviceList(publicApiClient)
-          .then(devicesResponse => {
-            const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-            if (userDevices.length === 0) {
-              return;
-            }
-            setRemoteHeaderDevices(userDevices);
-            const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
-            const selectedUserDevice = authenticatedDeviceId
-              ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
-              : null;
-            setRemoteHeaderSelectedDeviceId(
-              selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
-            );
-          })
-          .catch(error => {
-            console.warn('[RemoteSurface] Failed to refresh authenticated user device list', error);
-          });
-        await refreshRemoteUserDeviceNames();
+        if (fetchedUserEmail) {
+          await loadRemoteUserDeviceList(publicApiClient)
+            .then(devicesResponse => {
+              const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+              if (userDevices.length === 0) {
+                return;
+              }
+              setRemoteHeaderDevices(userDevices);
+              const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+              const selectedUserDevice = authenticatedDeviceId
+                ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+                : null;
+              setRemoteHeaderSelectedDeviceId(
+                selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
+              );
+            })
+            .catch((error: unknown) => {
+              console.warn(
+                '[RemoteSurface] Failed to refresh authenticated user device list',
+                error
+              );
+            });
+        }
+        if (fetchedUserEmail) {
+          await refreshRemoteUserDeviceNames();
+        }
         setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
         setAuthenticatedAccountLabel(accountState.label);
         setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
@@ -1787,7 +1679,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const reason = readTrimmedString(payload?.reason);
       const requiresTwoFactor =
         payload?.requiresTwoFactor === true ||
-        (reason !== null && REMOTE_SESSION_SETUP_REASONS.has(reason));
+        (reason !== null && isRemoteSessionSetupRequiredReason(reason));
       const requiresEmail = payload?.requiresEmail === true;
 
       if (status === 401) {

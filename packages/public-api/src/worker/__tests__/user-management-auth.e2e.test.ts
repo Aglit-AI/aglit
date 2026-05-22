@@ -287,7 +287,12 @@ const createEnv = () => ({
   AGLIT_EMAIL_LOGIN_SIGNING_KEY: 'email-login-signing-secret',
   GOOGLE_GMAIL_SEND_CLIENT_ID: 'gmail-send-client-id',
   GOOGLE_GMAIL_SEND_CLIENT_SECRET: 'gmail-send-client-secret',
-  GOOGLE_GMAIL_SEND_REFRESH_TOKEN: 'gmail-refresh-token',
+  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON: JSON.stringify({
+    client_email: 'allen@aglit.ai',
+    private_key: TEST_GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY,
+    token_uri: 'https://oauth2.googleapis.com/token',
+  }),
+  GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL: 'no-reply@aglit.ai',
   DOMAIN_NAME: 'example.aglit.ai',
   STRIPE_SECRET_KEY: 'sk_test_dummy',
   STRIPE_PRO_PRICE_ID: 'stripe-pro',
@@ -297,6 +302,8 @@ const createEnv = () => ({
 });
 
 const sessionCookie = 'aglit_session_id=session-123; aglit_csrf_token=csrf-token';
+
+const TEST_GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY = `REDACTED PRIVATE KEY`;
 
 const putCompanyMembership = async (
   env: ReturnType<typeof createEnv>,
@@ -1500,6 +1507,69 @@ describe('User management auth routes', () => {
       expect(mockAuthService.createSession).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'google_existing-1', email: 'linked@example.com' })
       );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('returns a sanitized service error and clears the email login challenge when delivery fails', async () => {
+    const env = createEnv();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = resolveFetchUrl(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(
+          JSON.stringify({
+            error: 'invalid_grant',
+            error_description: 'Token has been expired or revoked.',
+          }),
+          {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }
+        );
+      }
+
+      throw new Error(`Unexpected fetch URL in test: ${url}`);
+    });
+
+    try {
+      const requestCodeResponse = await app.request(
+        'http://localhost/auth/email/request-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'LocalDebug@Example.com ' }),
+        },
+        env
+      );
+
+      expect(requestCodeResponse.status).toBe(503);
+      const requestPayload = (await requestCodeResponse.json()) as {
+        error?: string;
+        message?: string;
+        reason?: string;
+      };
+      expect(requestPayload).toEqual({
+        error: 'Service Unavailable',
+        message: 'Email verification is temporarily unavailable. Please try again later.',
+        reason: 'email_login_delivery_unavailable',
+      });
+      expect(JSON.stringify(requestPayload)).not.toContain('invalid_grant');
+
+      const verifyCodeResponse = await app.request(
+        'http://localhost/auth/email/verify-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'localdebug@example.com',
+            code: '123456',
+          }),
+        },
+        env
+      );
+
+      expect(verifyCodeResponse.status).toBe(401);
     } finally {
       fetchSpy.mockRestore();
     }

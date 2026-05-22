@@ -1011,7 +1011,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (
       !includeRecentHistory ||
       !isRemoteWorkspaceContext ||
-      (!remoteAuthApiKeyFilter && !remoteAuthUserEmailFilter) ||
       (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)
     ) {
       if (

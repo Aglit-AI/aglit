@@ -8,41 +8,15 @@
  *
  * These components handle the async signing transparently.
  */
-import {
-  AudioHTMLAttributes,
-  ImgHTMLAttributes,
-  TrackHTMLAttributes,
-  VideoHTMLAttributes,
-  forwardRef,
-  memo,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { AudioHTMLAttributes, ImgHTMLAttributes, TrackHTMLAttributes, VideoHTMLAttributes, forwardRef, memo, useEffect, useRef, useState, } from 'react';
 
 import {
-  API_CONFIG,
-  REMOTE_API_PREFIX,
-  ensureRemoteAgentContext,
-  getApiUrl,
-  getPublicChatSessionOwnerToken,
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteAccessAuthReady,
-  isRemoteAccessPagePath,
-  isRemoteChatPagePath,
-  isRemoteUserChat,
-  readMetaContent,
-} from '../../config/api';
+  API_CONFIG, REMOTE_API_PREFIX, ensureRemoteAgentContext, getApiUrl, getPublicChatSessionOwnerToken, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessAuthReady, isRemoteAccessPagePath, isRemoteChatPagePath, isRemoteUserChat, readMetaContent, } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
-import {
-  type EncryptedPayloadEnvelope,
-  decryptPayload,
-  isEncryptedEnvelope,
-} from '../../utils/requestEncryption';
-import { getSigningHeaders, signUrl } from '../../utils/requestSigning';
+import { type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
+import { decryptPayload, isEncryptedEnvelope } from '@aglit-ai/crypto';
+import { getSigningHeaders, signUrl } from '@aglit-ai/crypto';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;

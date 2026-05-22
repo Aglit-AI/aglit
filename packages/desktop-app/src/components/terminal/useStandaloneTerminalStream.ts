@@ -1,18 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteUserChat,
-} from '@/config/api';
+  getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteUserChat, } from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
-import {
-  decryptPayload,
-  isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
-} from '@/utils/requestEncryption';
-import { getSigningHeaders } from '@/utils/requestSigning';
+import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
+import { isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
+import { getSigningHeaders } from '@aglit-ai/crypto';
 import {
   appendTerminalChunk,
   capTerminalContentForVariant,
@@ -186,6 +179,9 @@ export function useStandaloneTerminalStream({
           }
           headers['X-Aglit-Encrypted'] = '1';
         }
+        const remoteSessionAesKeyBase64 = shouldSign
+          ? await tryGetDerivedAesKeyBase64()
+          : null;
 
         const response = await fetch(url, {
           method: 'GET',
@@ -231,7 +227,10 @@ export function useStandaloneTerminalStream({
                 return;
               }
               try {
-                message = await decryptPayload(message as EncryptedPayloadEnvelope);
+                message = await decryptPayloadWithAesKeyBase64(
+                  message as EncryptedPayloadEnvelope,
+                  remoteSessionAesKeyBase64
+                );
               } catch (decryptError) {
                 console.warn(
                   '[useStandaloneTerminalStream] Decryption failed, triggering re-auth:',
@@ -248,7 +247,10 @@ export function useStandaloneTerminalStream({
               }
             } else if (isEncryptedEnvelope(message)) {
               try {
-                message = await decryptPayload(message as EncryptedPayloadEnvelope);
+                message = await decryptPayloadWithAesKeyBase64(
+                  message as EncryptedPayloadEnvelope,
+                  remoteSessionAesKeyBase64
+                );
               } catch (decryptError) {
                 console.warn(
                   '[useStandaloneTerminalStream] Decryption failed, triggering re-auth:',

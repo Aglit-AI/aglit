@@ -4,7 +4,7 @@ import { BackHandler, Platform } from 'react-native';
 import type { ScrollView as ScrollViewType } from 'react-native';
 
 import type { MobileAnalyticsParams } from '../analytics';
-import { arrayBufferToBase64 } from '../crypto';
+import { arrayBufferToBase64 } from '@aglit-ai/public-api-client';
 import {
   ANDROID_GA_MEASUREMENT_ID,
   IOS_GA_MEASUREMENT_ID,
@@ -435,7 +435,10 @@ export function useChatOverlayState({
     targetRemoteSession.sessionToken.trim().length > 0
       ? targetRemoteSession.sessionToken.trim()
       : null;
+  const shouldRestoreEncryptionMaterial =
+    renderedSurfaceMode === 'remote-surface' || !renderedChatTarget?.workspaceId;
   const targetServerPublicKey =
+    shouldRestoreEncryptionMaterial &&
     typeof targetRemoteSession?.serverPublicKey === 'string' &&
     targetRemoteSession.serverPublicKey.trim().length > 0
       ? targetRemoteSession.serverPublicKey.trim()
@@ -456,7 +459,7 @@ export function useChatOverlayState({
   const csrfTokenToRestore = csrfTokenRef.current;
   const signingKeysToRestore = canUseCurrentRemoteSessionFallback ? signingKeysRef.current : null;
   const encryptionKeysToRestore =
-    !canUseCurrentRemoteSessionFallback
+    !shouldRestoreEncryptionMaterial || !canUseCurrentRemoteSessionFallback
       ? null
       : encryptionKeysRef.current && targetServerPublicKey
       ? {
@@ -466,6 +469,7 @@ export function useChatOverlayState({
       : encryptionKeysRef.current;
   const clientInstanceIdToRestore = clientInstanceIdRef.current;
   const derivedAesKeyBase64ToRestore =
+    shouldRestoreEncryptionMaterial &&
     canUseCurrentRemoteSessionFallback &&
     derivedAesKeyRef.current &&
     (!targetServerPublicKey ||

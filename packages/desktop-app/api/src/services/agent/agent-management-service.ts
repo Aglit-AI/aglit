@@ -58,7 +58,6 @@ import { ToolsProviderService } from '../tool/tools-provider-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
 import type { AgentLearningService } from './agent-learning-service';
-import { LegacyScenarioTaskMigrationService } from './legacy-scenario-task-migration-service';
 import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -1186,7 +1185,6 @@ export class AgentManagementService {
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
   >();
-  private legacyScenarioTasksMigrated = false;
   // Cache to track sessions that have been initialized this process - avoids redundant file I/O
   private initializedSessions: Set<string> = new Set();
   private userInformationService?: UserInformationService;
@@ -1212,8 +1210,6 @@ export class AgentManagementService {
     @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsServiceLike,
-    @inject(delay(() => LegacyScenarioTaskMigrationService))
-    private legacyScenarioTaskMigrationService?: LegacyScenarioTaskMigrationService,
     @inject('AgentLearningService')
     private agentLearningService?: AgentLearningService
   ) {
@@ -2043,38 +2039,8 @@ try {
     return undefined;
   }
 
-  private async migrateLegacyScenarioTasksIfNeeded(): Promise<void> {
-    if (this.legacyScenarioTasksMigrated) {
-      return;
-    }
-
-    if (!this.legacyScenarioTaskMigrationService) {
-      this.legacyScenarioTasksMigrated = true;
-      return;
-    }
-
-    try {
-      const result =
-        await this.legacyScenarioTaskMigrationService.migrateLegacyYahooScenarioTaskToLambda();
-      if (result.updated > 0) {
-        console.log(
-          `🧹 [AgentManagement] Migrated ${result.updated} legacy Yahoo scenario task(s) to lambda tasks`
-        );
-      }
-    } catch (error) {
-      console.warn(
-        '⚠️ [AgentManagement] Failed to migrate legacy scenario tasks:',
-        error instanceof Error ? error.message : error
-      );
-    } finally {
-      this.legacyScenarioTasksMigrated = true;
-    }
-  }
-
   private async loadAgentsFromDisk(): Promise<void> {
     try {
-      await this.migrateLegacyScenarioTasksIfNeeded();
-
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
       const normalizeLegacyImportedName = (name: unknown): string | null => {
         if (typeof name !== 'string') {
@@ -2363,8 +2329,11 @@ try {
         ? defaultRootAgentSanitized.systemPrompt.trim()
         : '';
     const hasPromptDrift = storedPrompt !== packagedPrompt;
+    const hasToolDrift =
+      JSON.stringify(storedRootAgent.toolIds ?? []) !==
+      JSON.stringify(defaultRootAgentSanitized.toolIds ?? []);
 
-    if (storedVersion < packagedVersion || forceRefresh || hasPromptDrift) {
+    if (storedVersion < packagedVersion || forceRefresh || hasPromptDrift || hasToolDrift) {
       // Preserve user overrides (remote access config, etc.)
       const preservedFields = {
         remoteMcpEnabled: storedRootAgent.remoteMcpEnabled,
@@ -2403,11 +2372,14 @@ try {
 
       this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
       await this.saveAgentsToDisk();
+      resolvedAgentCache.clear();
       const refreshReason = forceRefresh
         ? 'refresh'
         : storedVersion < packagedVersion
           ? `v${storedVersion} -> v${packagedVersion}`
-          : 'prompt drift';
+          : hasPromptDrift
+            ? 'prompt drift'
+            : 'tool drift';
       console.log(
         `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (${refreshReason}), preserved user overrides`
       );
@@ -2998,6 +2970,10 @@ try {
     if (baseAgentId === agent.id) {
       console.warn(`⚠️ [AgentManagement] Agent ${agent.id} cannot inherit from itself`);
       return agent;
+    }
+
+    if (baseAgentId === ROOT_AGENT_ID) {
+      await this.ensureRootAgentUpToDateIfStale();
     }
 
     const baseAgent = await this.getRawAgentById(baseAgentId, { skipReload: true });
