@@ -1,11 +1,17 @@
-import { useCallback } from 'react';
-import { Platform } from 'react-native';
+import { useCallback, useEffect } from 'react';
+import { NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
 
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
+import {
+  arrayBufferToBase64,
+  decideRemoteSessionRepair,
+  isRemoteSessionSetupRequiredReason,
+} from '@aglit-ai/public-api-client';
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
+import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
@@ -14,18 +20,6 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
-const REMOTE_SESSION_INVALIDATION_REASONS = new Set([
-  'signing_key_missing',
-  'signature_required',
-  'invalid_signature',
-  'missing_session',
-  'invalid_session',
-  'challenge_required',
-  'encryption_required',
-  'client_key_mismatch',
-  'e2e_decrypt_failed',
-  'no_signing_key',
-]);
 
 export function useMobileChatWebViewBridge(props: any) {
   const {
@@ -49,10 +43,12 @@ export function useMobileChatWebViewBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    buildAuthHeaders,
     repairRemoteSessionAuth,
     setWebViewReloadKey,
     runtime,
     isRemoteSurface = false,
+    mountedChatTarget,
     closeCurrentView,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
@@ -306,6 +302,203 @@ export function useMobileChatWebViewBridge(props: any) {
             'microphone-permission-response',
             `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
           );
+        }
+        return;
+      }
+      if (parsed.type === 'requestRemoteSessionMaterial') {
+        if (!activeWebViewRef.current?.injectJavaScript) {
+          return;
+        }
+        const encryptionKeys = encryptionKeysRef.current;
+        const derivedAesKeyBase64 = derivedAesKeyRef.current
+          ? arrayBufferToBase64(derivedAesKeyRef.current)
+          : null;
+        const material = {
+          remoteSessionId: remoteSessionIdRef.current,
+          remoteSessionToken: remoteSessionTokenRef.current,
+          clientInstanceId: runtime.clientInstanceIdRef?.current ?? null,
+          signingKeys: signingKeysRef.current,
+          encryptionKeys,
+          aesKeyBase64: derivedAesKeyBase64,
+        };
+        injectSafeMobileJavaScript(
+          activeWebViewRef.current,
+          'remote-session-material-response',
+          `
+            (function() {
+              var material = ${JSON.stringify(material)};
+              if (material.remoteSessionId) {
+                window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = material.remoteSessionId;
+                window.__AGLIT_REMOTE_SESSION_ID__ = material.remoteSessionId;
+                try { window.localStorage.setItem('aglit.remoteSession.sessionId', material.remoteSessionId); } catch (error) {}
+              }
+              if (material.remoteSessionToken) {
+                window.__AGLIT_REMOTE_SESSION_TOKEN__ = material.remoteSessionToken;
+                try { window.localStorage.setItem('aglit.remoteSession.token', material.remoteSessionToken); } catch (error) {}
+                document.cookie = 'aglit_remote_session=' + encodeURIComponent(material.remoteSessionToken) + '; path=/; SameSite=Lax';
+                document.cookie = 'aglit_remote_session_token=' + encodeURIComponent(material.remoteSessionToken) + '; path=/; SameSite=Lax';
+              }
+              if (material.clientInstanceId) {
+                window.__AGLIT_REMOTE_CLIENT_ID__ = material.clientInstanceId;
+                try { window.localStorage.setItem('aglit.remoteSession.clientId', material.clientInstanceId); } catch (error) {}
+              }
+              if (material.signingKeys) {
+                window.__AGLIT_RESTORED_SIGNING_KEYS__ = material.signingKeys;
+              }
+              if (material.aesKeyBase64 || material.encryptionKeys) {
+                window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
+                  aesKeyBase64: material.aesKeyBase64 || undefined,
+                  privateKeyBase64: material.encryptionKeys && material.encryptionKeys.privateKeyBase64 ? material.encryptionKeys.privateKeyBase64 : undefined,
+                  publicKeyBase64: material.encryptionKeys && material.encryptionKeys.publicKeyBase64 ? material.encryptionKeys.publicKeyBase64 : undefined,
+                  serverPublicKeyBase64: material.encryptionKeys && material.encryptionKeys.serverPublicKeyBase64 ? material.encryptionKeys.serverPublicKeyBase64 : undefined
+                };
+              }
+              window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', { detail: { source: 'requestRemoteSessionMaterial' } }));
+            })();
+            true;
+          `
+        );
+        return;
+      }
+
+      if (parsed.type === 'nativeVoiceTransportStart') {
+        const id = typeof parsed.id === 'string' ? parsed.id : null;
+        const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};
+        const respond = (result: unknown, error?: string) => {
+          if (!id || !activeWebViewRef.current?.injectJavaScript) {
+            return;
+          }
+          injectSafeMobileJavaScript(
+            activeWebViewRef.current,
+            'native-voice-transport-start-response',
+            `window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__(${JSON.stringify({ id, result, error: error ?? null })}); true;`
+          );
+        };
+        if (!MobileVoiceSessionModule?.startVoiceTransport) {
+          respond(null, 'native_voice_transport_unavailable');
+          return;
+        }
+        try {
+          const nativeAuthHeaders =
+            typeof buildAuthHeaders === 'function' ? buildAuthHeaders({ type: 'voice_ws' }) : {};
+          const nativeVoiceHeaders: Record<string, string> = {};
+          Object.entries(nativeAuthHeaders).forEach(([key, value]) => {
+            if (
+              typeof value === 'string' &&
+              value.length > 0 &&
+              /^(cookie|authorization|x-aglit-authorization|x-aglit-csrf|x-aglit-public-chat-session|x-aglit-user-email|x-cloudflare-oauth-email)$/i.test(
+                key
+              )
+            ) {
+              nativeVoiceHeaders[key] = value;
+            }
+          });
+          let sanitizedWsUrl: Record<string, unknown> | null = null;
+          if (typeof payload.wsUrl === 'string' && payload.wsUrl.length > 0) {
+            try {
+              const wsUrl = new URL(payload.wsUrl);
+              const queryKeys: string[] = [];
+              wsUrl.searchParams.forEach((_value, key) => {
+                queryKeys.push(key);
+              });
+              queryKeys.sort();
+              sanitizedWsUrl = {
+                origin: wsUrl.origin,
+                pathname: wsUrl.pathname,
+                queryKeys,
+                hasToken: wsUrl.searchParams.has('token'),
+                hasRemoteSession: wsUrl.searchParams.has('remoteSession'),
+                hasSession: wsUrl.searchParams.has('session'),
+                hasSignature: wsUrl.searchParams.has('_sig'),
+              };
+            } catch (urlError) {
+              sanitizedWsUrl = { parseError: urlError instanceof Error ? urlError.message : String(urlError) };
+            }
+          }
+          console.log('[mobile voice] Starting native transport', {
+            wsUrl: sanitizedWsUrl,
+            hasConfig: typeof payload.configJson === 'string' && payload.configJson.length > 0,
+            hasE2eKey: typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0,
+            headerKeys: Object.keys(nativeVoiceHeaders).sort(),
+            hasCookieHeader: Object.keys(nativeVoiceHeaders).some(key => key.toLowerCase() === 'cookie'),
+            hasPublicSessionHeader: Object.keys(nativeVoiceHeaders).some(
+              key => key.toLowerCase() === 'x-aglit-public-chat-session'
+            ),
+            hasCsrfHeader: Object.keys(nativeVoiceHeaders).some(
+              key => key.toLowerCase() === 'x-aglit-csrf'
+            ),
+            agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
+            sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
+          });
+          const result = await MobileVoiceSessionModule.startVoiceTransport({
+            wsUrl: typeof payload.wsUrl === 'string' ? payload.wsUrl : '',
+            configJson: typeof payload.configJson === 'string' ? payload.configJson : '{}',
+            headers: nativeVoiceHeaders,
+            aesKeyBase64:
+              typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0
+                ? payload.aesKeyBase64
+                : null,
+            agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
+            sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
+            title: typeof payload.title === 'string' ? payload.title : null,
+          });
+          logAppEvent('mobile_voice_native_transport_started', {
+            session_id: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
+            agent_id: typeof payload.agentId === 'string' ? payload.agentId : undefined,
+            has_e2e_key: typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0,
+          });
+          respond(result);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn('[mobile voice] Native transport start failed', error);
+          logAppEvent('mobile_voice_native_transport_failed', {
+            error: message,
+          });
+          respond(null, message);
+        }
+        return;
+      }
+
+      if (parsed.type === 'nativeVoiceTransportStop') {
+        const id = typeof parsed.id === 'string' ? parsed.id : null;
+        const respond = (result: unknown, error?: string) => {
+          if (!id || !activeWebViewRef.current?.injectJavaScript) {
+            return;
+          }
+          injectSafeMobileJavaScript(
+            activeWebViewRef.current,
+            'native-voice-transport-stop-response',
+            `window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__(${JSON.stringify({ id, result, error: error ?? null })}); true;`
+          );
+        };
+        if (!MobileVoiceSessionModule?.stopVoiceTransport) {
+          respond(false, 'native_voice_transport_unavailable');
+          return;
+        }
+        try {
+          const result = await MobileVoiceSessionModule.stopVoiceTransport();
+          logAppEvent('mobile_voice_native_transport_stopped');
+          respond(result);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn('[mobile voice] Native transport stop failed', error);
+          respond(false, message);
+        }
+        return;
+      }
+
+      if (parsed.type === 'nativeVoiceTransportSendMessage') {
+        if (!MobileVoiceSessionModule?.sendVoiceTransportMessage) {
+          return;
+        }
+        const messageJson =
+          typeof parsed.messageJson === 'string' && parsed.messageJson.length > 0
+            ? parsed.messageJson
+            : '{}';
+        try {
+          await MobileVoiceSessionModule.sendVoiceTransportMessage(messageJson);
+        } catch (error) {
+          console.warn('[mobile voice] Native transport send failed', error);
         }
         return;
       }
@@ -588,9 +781,28 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'remoteSessionAuthRequired') {
         const reason = typeof parsed.detail?.reason === 'string' ? parsed.detail.reason.trim() : '';
-        if (!reason || !REMOTE_SESSION_INVALIDATION_REASONS.has(reason)) {
+        if (!reason || !isRemoteSessionSetupRequiredReason(reason)) {
           console.warn('[2FA] Auth required from WebView, reason:', reason);
           console.warn('[2FA] Auth event without actionable reason; leaving current state intact');
+          return;
+        }
+
+        const isScopedWorkspaceChat =
+          !isRemoteSurface &&
+          mountedChatTarget &&
+          (mountedChatTarget.surface ?? 'chat') === 'chat' &&
+          typeof mountedChatTarget.workspaceId === 'string' &&
+          mountedChatTarget.workspaceId.trim().length > 0;
+        if (
+          isScopedWorkspaceChat &&
+          (reason === 'no_encryption_key' ||
+            reason === 'client_key_mismatch' ||
+            reason === 'e2e_decrypt_failed')
+        ) {
+          console.log('[2FA] Ignoring E2E auth event for scoped workspace chat', {
+            reason,
+            workspaceId: mountedChatTarget.workspaceId,
+          });
           return;
         }
 
@@ -599,8 +811,8 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        const canRepairSilently =
-          reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed';
+        const repairDecision = decideRemoteSessionRepair({ reason });
+        const canRepairSilently = repairDecision.action === 'bootstrap_or_regenerate_keys';
         const shouldKeepSilentRefreshMounted =
           pendingSilentTwoFactorRequestRef.current &&
           (reason === 'invalid_session' ||
@@ -626,7 +838,7 @@ export function useMobileChatWebViewBridge(props: any) {
         }
         authRepairInProgressRef.current = true;
         reconnectAttemptRef.current = 0;
-        forceNewChallengeRef.current = true;
+        forceNewChallengeRef.current = repairDecision.forceNewChallenge;
 
         if (canRepairSilently) {
           const repaired =
@@ -660,34 +872,43 @@ export function useMobileChatWebViewBridge(props: any) {
             return;
           }
 
-          console.warn('[2FA] Remote session repair deferred to silent auth refresh', {
-            reason,
-            isRemoteSurface,
-          });
-          pendingSilentTwoFactorRequestRef.current = true;
-          setTwoFactorChallenge(null);
-          setTwoFactorCode('');
-          setTwoFactorError(null);
-          autoTwoFactorRequestedRef.current = false;
-          openedAnywhereAccessDialogRef.current = false;
-          setShowAnywhereAccessDialog(false);
-          setRemoteSessionCookieResetKey((value: number) => value + 1);
-          reconnectTimeoutRef.current = setTimeout(() => {
-            if (typeof setWebViewReloadKey === 'function') {
-              setWebViewReloadKey((value: number) => value + 1);
-            } else if (activeWebViewRef.current?.reload) {
-              activeWebViewRef.current.reload();
-            }
-          }, 1200);
-          authRepairInProgressRef.current = false;
-          return;
+          if (reason === 'no_encryption_key') {
+            console.warn('[2FA] Silent encryption repair failed; requiring device re-approval', {
+              reason,
+              isRemoteSurface,
+            });
+          } else {
+            console.warn('[2FA] Remote session repair deferred to silent auth refresh', {
+              reason,
+              isRemoteSurface,
+            });
+            pendingSilentTwoFactorRequestRef.current = true;
+            setTwoFactorChallenge(null);
+            setTwoFactorCode('');
+            setTwoFactorError(null);
+            autoTwoFactorRequestedRef.current = false;
+            openedAnywhereAccessDialogRef.current = false;
+            setShowAnywhereAccessDialog(false);
+            setRemoteSessionCookieResetKey((value: number) => value + 1);
+            reconnectTimeoutRef.current = setTimeout(() => {
+              if (typeof setWebViewReloadKey === 'function') {
+                setWebViewReloadKey((value: number) => value + 1);
+              } else if (activeWebViewRef.current?.reload) {
+                activeWebViewRef.current.reload();
+              }
+            }, 1200);
+            authRepairInProgressRef.current = false;
+            return;
+          }
         }
 
         remoteSessionIdRef.current = null;
         remoteSessionTokenRef.current = null;
 
         if (typeof resetRemoteAccessCredentials === 'function') {
-          resetRemoteAccessCredentials(reason);
+          resetRemoteAccessCredentials(reason, {
+            clearDeviceKeys: repairDecision.clearDeviceKeys,
+          });
         } else {
           void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
           void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
@@ -848,6 +1069,26 @@ export function useMobileChatWebViewBridge(props: any) {
       twoFactorFlowRef,
     ]
   );
+
+  useEffect(() => {
+    if (!MobileVoiceSessionModule || Platform.OS === 'web') {
+      return;
+    }
+    const emitter = new NativeEventEmitter(MobileVoiceSessionModule as any);
+    const subscription = emitter.addListener('MobileVoiceTransportEvent', payload => {
+      if (!activeWebViewRef.current?.injectJavaScript) {
+        return;
+      }
+      injectSafeMobileJavaScript(
+        activeWebViewRef.current,
+        'native-voice-transport-event',
+        `window.dispatchEvent(new CustomEvent('aglit-native-voice-transport-event', { detail: ${JSON.stringify(payload ?? {})} })); true;`
+      );
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [activeWebViewRef]);
 
   return {
     handleWebViewMessage,

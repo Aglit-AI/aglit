@@ -6,8 +6,47 @@ const monorepoRoot = path.resolve(__dirname, '../..');
 const mobileNodeModules = path.resolve(__dirname, 'node_modules');
 const typesPackageRoot = path.resolve(monorepoRoot, 'packages/types');
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
+const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 
 const config = getDefaultConfig(__dirname);
+
+const explicitWorkspaceModuleMap = new Map([
+  ['@aglit-ai/public-api-client', path.resolve(publicApiClientPackageRoot, 'src/index.ts')],
+  [
+    '@aglit-ai/public-api-client/mobile-remote-session-client',
+    path.resolve(publicApiClientPackageRoot, 'src/mobile-remote-session-client.ts'),
+  ],
+  [
+    '@aglit-ai/public-api-client/browser-remote-session-client',
+    path.resolve(publicApiClientPackageRoot, 'src/browser-remote-session-client.ts'),
+  ],
+  ['@aglit-ai/crypto/remote-session', path.resolve(cryptoPackageRoot, 'src/remote-session.ts')],
+  [
+    '@aglit-ai/crypto/remote-session-client',
+    path.resolve(cryptoPackageRoot, 'src/remote-session-client.ts'),
+  ],
+  [
+    '@aglit-ai/crypto/remote-session-crypto',
+    path.resolve(cryptoPackageRoot, 'src/remote-session-crypto.ts'),
+  ],
+  [
+    '@aglit-ai/crypto/remote-session-repair',
+    path.resolve(cryptoPackageRoot, 'src/remote-session-repair.ts'),
+  ],
+  [
+    '@aglit-ai/crypto/mobile-remote-session-crypto',
+    path.resolve(cryptoPackageRoot, 'src/mobile-remote-session-crypto.ts'),
+  ],
+  [
+    '@aglit-ai/crypto/browser-remote-session-encryption',
+    path.resolve(cryptoPackageRoot, 'src/browser-remote-session-encryption.ts'),
+  ],
+  ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
+  [
+    '@aglit-ai/types/generated/public-api-types',
+    path.resolve(typesPackageRoot, 'src/generated/public-api-types.ts'),
+  ],
+]);
 
 // Exclude problematic directories from Metro file watching (Windows symlink/permission issues)
 const extraBlockList = [
@@ -43,12 +82,28 @@ config.resolver.blockList = new RegExp(combinedPattern);
 
 // Watch only the shared workspace packages this app imports directly.
 // This keeps HMR working for shared code without making Metro watch the entire monorepo.
-config.watchFolders = [typesPackageRoot, publicApiClientPackageRoot];
+config.watchFolders = [typesPackageRoot, publicApiClientPackageRoot, cryptoPackageRoot];
 config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
 ];
 config.resolver.disableHierarchicalLookup = true;
+const defaultResolveRequest = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const explicitFilePath = explicitWorkspaceModuleMap.get(moduleName);
+  if (explicitFilePath) {
+    return {
+      type: 'sourceFile',
+      filePath: explicitFilePath,
+    };
+  }
+
+  if (defaultResolveRequest) {
+    return defaultResolveRequest(context, moduleName, platform);
+  }
+
+  return context.resolveRequest(context, moduleName, platform);
+};
 
 // Force Metro to always resolve React from the mobile app's node_modules to
 // avoid duplicate React copies from the desktop/web workspaces.
@@ -56,7 +111,29 @@ config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   react: path.join(mobileNodeModules, 'react'),
   'react-dom': path.join(mobileNodeModules, 'react-dom'),
+  '@aglit-ai/crypto': cryptoPackageRoot,
+  '@aglit-ai/crypto/remote-session': path.resolve(cryptoPackageRoot, 'src/remote-session.ts'),
+  '@aglit-ai/crypto/remote-session-client': path.resolve(
+    cryptoPackageRoot,
+    'src/remote-session-client.ts'
+  ),
+  '@aglit-ai/crypto/remote-session-crypto': path.resolve(
+    cryptoPackageRoot,
+    'src/remote-session-crypto.ts'
+  ),
+  '@aglit-ai/crypto/remote-session-repair': path.resolve(
+    cryptoPackageRoot,
+    'src/remote-session-repair.ts'
+  ),
+  '@aglit-ai/crypto/mobile-remote-session-crypto': path.resolve(
+    cryptoPackageRoot,
+    'src/mobile-remote-session-crypto.ts'
+  ),
   '@aglit-ai/public-api-client': path.resolve(publicApiClientPackageRoot, 'src/index.ts'),
+  '@aglit-ai/public-api-client/mobile-remote-session-client': path.resolve(
+    publicApiClientPackageRoot,
+    'src/mobile-remote-session-client.ts'
+  ),
   '@aglit-ai/types': path.resolve(typesPackageRoot, 'src/index.ts'),
   '@aglit-ai/types/generated/public-api-types': path.resolve(
     typesPackageRoot,

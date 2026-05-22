@@ -228,6 +228,102 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-signing-error', error);
     }
 
+    // Native voice transport bridge. The WebView voice runtime computes the signed
+    // WebSocket URL and config, then native owns mic capture/playback so voice can
+    // survive app backgrounding and lock-screen transitions.
+    try {
+      if (!window.__AGLIT_NATIVE_VOICE_TRANSPORT__) {
+        var nativeVoicePending = {};
+        var nativeVoiceCounter = 0;
+        window.__AGLIT_NATIVE_VOICE_TRANSPORT__ = {
+          isAvailable: true,
+          start: function(payload) {
+            return new Promise(function(resolve, reject) {
+              var id = String(++nativeVoiceCounter);
+              nativeVoicePending[id] = { resolve: resolve, reject: reject };
+              try {
+                var bridge = window.ReactNativeWebView;
+                if (!bridge || typeof bridge.postMessage !== 'function') {
+                  delete nativeVoicePending[id];
+                  reject(new Error('ReactNativeWebView bridge missing'));
+                  return;
+                }
+                bridge.postMessage(
+                  JSON.stringify({
+                    type: 'nativeVoiceTransportStart',
+                    id: id,
+                    payload: payload || {}
+                  })
+                );
+              } catch (error) {
+                delete nativeVoicePending[id];
+                reject(error);
+              }
+            });
+          },
+          stop: function() {
+            return new Promise(function(resolve, reject) {
+              var id = String(++nativeVoiceCounter);
+              nativeVoicePending[id] = { resolve: resolve, reject: reject };
+              try {
+                var bridge = window.ReactNativeWebView;
+                if (!bridge || typeof bridge.postMessage !== 'function') {
+                  delete nativeVoicePending[id];
+                  reject(new Error('ReactNativeWebView bridge missing'));
+                  return;
+                }
+                bridge.postMessage(
+                  JSON.stringify({
+                    type: 'nativeVoiceTransportStop',
+                    id: id
+                  })
+                );
+              } catch (error) {
+                delete nativeVoicePending[id];
+                reject(error);
+              }
+            });
+          },
+          sendMessage: function(messageJson) {
+            try {
+              var bridge = window.ReactNativeWebView;
+              if (!bridge || typeof bridge.postMessage !== 'function') {
+                return false;
+              }
+              bridge.postMessage(
+                JSON.stringify({
+                  type: 'nativeVoiceTransportSendMessage',
+                  messageJson: String(messageJson || '{}')
+                })
+              );
+              return true;
+            } catch (error) {
+              return false;
+            }
+          }
+        };
+        window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__ = function(response) {
+          try {
+            var id = response && response.id ? String(response.id) : '';
+            var entry = nativeVoicePending[id];
+            if (!entry) {
+              return;
+            }
+            delete nativeVoicePending[id];
+            if (response && response.error) {
+              entry.reject(new Error(String(response.error)));
+            } else {
+              entry.resolve(response ? response.result : null);
+            }
+          } catch (error) {
+            // ignore
+          }
+        };
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-native-voice-error', error);
+    }
+
     // Configure remote access API globals (required for proper URL prefixing)
     // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/api/chats/...
     try {

@@ -20,7 +20,7 @@ import {
   encryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
-} from './requestEncryption';
+} from '@aglit-ai/public-api-client';
 
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';

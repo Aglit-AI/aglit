@@ -20,7 +20,7 @@ import {
   GOOGLE_OAUTH_REDIRECT_URI,
   X_OAUTH_REDIRECT_URI,
 } from '../../config/mobileRuntimeConfig';
-import { deriveAESKey, generateNonce } from '../../crypto';
+import { deriveAESKey, generateNonce } from '@aglit-ai/public-api-client';
 import { setMobileTelemetryAccessToken } from '../../datadog';
 import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';

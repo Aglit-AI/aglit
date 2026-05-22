@@ -20,7 +20,28 @@
  * signature query parameters instead of headers.
  */
 
-import { getRemoteSessionClientId, isRemoteUserChat } from '../config/api';
+export type RequestSigningRuntimeContext = {
+  getRemoteSessionClientId?: () => string | null | undefined;
+  isRemoteUserChat?: () => boolean;
+};
+
+let runtimeContext: RequestSigningRuntimeContext = {};
+
+export function configureRequestSigningRuntimeContext(
+  context: RequestSigningRuntimeContext
+): void {
+  runtimeContext = {
+    ...runtimeContext,
+    ...context,
+  };
+}
+
+const getConfiguredRemoteSessionClientId = (): string | null => {
+  const value = runtimeContext.getRemoteSessionClientId?.();
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+};
+
+const isConfiguredRemoteUserChat = (): boolean => runtimeContext.isRemoteUserChat?.() === true;
 
 type SigningKeyAlgorithm = 'Ed25519' | 'RSA-SHA256';
 
@@ -806,7 +827,7 @@ export async function isEd25519Supported(): Promise<boolean> {
 export async function signUrl(url: string): Promise<string> {
   if (!url) return url;
 
-  if (!isRemoteUserChat()) {
+  if (!isConfiguredRemoteUserChat()) {
     // Not in user-remote chat mode, no signing needed
     return url;
   }
@@ -821,7 +842,7 @@ export async function signUrl(url: string): Promise<string> {
       return url;
     }
 
-    const clientInstanceId = getRemoteSessionClientId();
+    const clientInstanceId = getConfiguredRemoteSessionClientId();
     if (clientInstanceId && !parsedUrl.searchParams.has('clientInstanceId')) {
       parsedUrl.searchParams.set('clientInstanceId', clientInstanceId);
     }
@@ -897,7 +918,7 @@ export async function signUrl(url: string): Promise<string> {
 export function urlNeedsSigning(url: string): boolean {
   if (!url) return false;
 
-  if (!isRemoteUserChat()) return false;
+  if (!isConfiguredRemoteUserChat()) return false;
 
   // Check if this is a session asset or API URL that needs signing
   return (

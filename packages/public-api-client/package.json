@@ -4,13 +4,37 @@
   "description": "Typed client for Aglit public API routes used by desktop, web, and mobile",
   "main": "dist/index.js",
   "module": "dist/index.js",
+  "react-native": "src/index.ts",
   "types": "dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "mobile-remote-session-client": [
+        "dist/mobile-remote-session-client.d.ts"
+      ],
+      "browser-remote-session-client": [
+        "dist/browser-remote-session-client.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./mobile-remote-session-client": {
+      "types": "./dist/mobile-remote-session-client.d.ts",
+      "react-native": "./src/mobile-remote-session-client.ts",
+      "import": "./dist/mobile-remote-session-client.js",
+      "require": "./dist/mobile-remote-session-client.js",
+      "default": "./dist/mobile-remote-session-client.js"
+    },
+    "./browser-remote-session-client": {
+      "types": "./dist/browser-remote-session-client.d.ts",
+      "import": "./dist/browser-remote-session-client.js",
+      "require": "./dist/browser-remote-session-client.js",
+      "default": "./dist/browser-remote-session-client.js"
     }
   },
   "scripts": {
@@ -30,10 +54,8 @@
   ],
   "author": "Aglit AI",
   "dependencies": {
-    "@aglit-ai/types": "workspace:*",
-    "@noble/ciphers": "^1.2.1",
-    "@noble/curves": "^1.7.0",
-    "@noble/hashes": "^1.6.0"
+    "@aglit-ai/crypto": "workspace:*",
+    "@aglit-ai/types": "workspace:*"
   },
   "devDependencies": {
     "prettier": "^3.6.2",

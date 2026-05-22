@@ -5,6 +5,11 @@ import {
   LOCAL_PUBLIC_API_PORT,
   REMOTE_ACCESS_SESSION_SYNC_PATH,
 } from '@aglit-ai/types';
+import {
+  getRemoteSessionErrorReason,
+  isRemoteSessionSetupRequiredError,
+  shouldClearRemoteSessionDeviceKeys,
+} from '@aglit-ai/public-api-client';
 
 const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {
@@ -328,57 +333,14 @@ export const MAX_RECONNECT_ATTEMPTS = 3;
 export const RECONNECT_BACKOFF_MS = [2000, 5000, 10000];
 export const TWO_FACTOR_REQUEST_TIMEOUT_MS = 20000;
 
-const REMOTE_SESSION_SETUP_REASONS = new Set([
-  'challenge_required',
-  'signing_key_missing',
-  'signature_required',
-  'request signing key is required for this session.',
-  'invalid_signature',
-  'invalid_session',
-  'missing_session',
-  'no_encryption_key',
-  'encryption_required',
-  'client_key_mismatch',
-  'e2e_decrypt_failed',
-]);
+export const REMOTE_CREDENTIAL_RESET_REASONS = {
+  has: shouldClearRemoteSessionDeviceKeys,
+};
 
-export const REMOTE_CREDENTIAL_RESET_REASONS = new Set([
-  'invalid_signature',
-  'signing_key_missing',
-  'no_signing_key',
-  'request signing key is required for this session.',
-]);
+export { getRemoteSessionErrorReason, isRemoteSessionSetupRequiredError };
 
 const readErrorRecord = (error: unknown): Record<string, unknown> | null =>
   error && typeof error === 'object' ? (error as Record<string, unknown>) : null;
-
-const readErrorBodyRecord = (error: unknown): Record<string, unknown> | null => {
-  const top = readErrorRecord(error);
-  return top && top.body && typeof top.body === 'object' && !Array.isArray(top.body)
-    ? (top.body as Record<string, unknown>)
-    : null;
-};
-
-export const getRemoteSessionErrorReason = (error: unknown): string | null => {
-  const top = readErrorRecord(error);
-  const body = readErrorBodyRecord(error);
-  const reason = top?.code ?? body?.reason ?? body?.error ?? body?.message;
-  return typeof reason === 'string' && reason.trim().length > 0 ? reason.trim() : null;
-};
-
-export const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
-  const reason = getRemoteSessionErrorReason(error);
-  if (reason && REMOTE_SESSION_SETUP_REASONS.has(reason)) {
-    return true;
-  }
-  if (reason) {
-    const normalized = reason.toLowerCase();
-    if (normalized.includes('signing key') || normalized.includes('signature')) {
-      return true;
-    }
-  }
-  return false;
-};
 
 export const isDesktopUnreachableError = (error: unknown): boolean => {
   const top = readErrorRecord(error);

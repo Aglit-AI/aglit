@@ -1,11 +1,19 @@
-import { p256 } from '@noble/curves/p256';
-import type { EncryptionKeyAlgorithm } from '@aglit-ai/types';
+import {
+  decryptRemoteSessionPayload,
+  deriveRemoteSessionAesKeyFromEcdh,
+  encryptRemoteSessionPayload,
+  isRemoteSessionEncryptedPayload,
+  remoteSessionBase64ToBytes,
+  remoteSessionBytesToBase64,
+  type RemoteSessionEncryptedPayloadEnvelope,
+} from './remote-session-crypto';
+
+type EncryptionKeyAlgorithm = 'ECDH-P256';
 
 const DB_NAME = 'aglit-request-encryption';
 const STORE_NAME = 'encryption-keys';
 const DB_VERSION = 2; // Bumped for device-based key storage
 const DEFAULT_ALGORITHM: EncryptionKeyAlgorithm = 'ECDH-P256';
-const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 const AES_GCM_NONCE_LENGTH = 12;
 const DEVICE_KEY = 'device'; // Single fixed key for the one device entry
 const INDEXED_DB_OPEN_TIMEOUT_MS = 5000;
@@ -22,6 +30,8 @@ interface StoredEncryptionEntry {
 
 let cachedDb: IDBDatabase | null = null;
 let cachedDeviceKey: CryptoKey | null = null; // Cache the derived AES key
+let cachedRawDeviceKey: Uint8Array | null = null;
+let credentialUpdatePromise: Promise<void> | null = null;
 let mobileBridgeCacheInvalidationInstalled = false;
 
 function installMobileBridgeCacheInvalidation(): void {
@@ -35,6 +45,7 @@ function installMobileBridgeCacheInvalidation(): void {
   mobileBridgeCacheInvalidationInstalled = true;
   window.addEventListener('aglitMobileBridgeRuntimeUpdated', () => {
     cachedDeviceKey = null;
+    cachedRawDeviceKey = null;
   });
 }
 
@@ -129,6 +140,7 @@ export async function storeEncryptionKeyPair(
   options: { serverPublicKeyBase64?: string | null } = {}
 ): Promise<void> {
   cachedDeviceKey = null; // Clear cache when storing new key
+  cachedRawDeviceKey = null;
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');
@@ -161,6 +173,7 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
       return;
     }
     cachedDeviceKey = null; // Clear cache when server key changes
+    cachedRawDeviceKey = null;
     // Mobile embeds inject raw ECDH material instead of IndexedDB CryptoKeys.
     // When the server rotates its public key during auth bootstrap, update the
     // injected material and discard any derived AES key so requests re-derive
@@ -188,6 +201,7 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
   }
 
   cachedDeviceKey = null; // Clear cache when server key changes
+  cachedRawDeviceKey = null;
 
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
@@ -244,43 +258,6 @@ function ensureArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
   return buffer;
 }
 
-function extractP256PublicKeyFromSpki(spkiBytes: Uint8Array): Uint8Array {
-  if (spkiBytes.length === 91) {
-    return spkiBytes.slice(26);
-  }
-  if (spkiBytes.length === 65 && spkiBytes[0] === 0x04) {
-    return spkiBytes;
-  }
-  if (spkiBytes.length === 33 && (spkiBytes[0] === 0x02 || spkiBytes[0] === 0x03)) {
-    return spkiBytes;
-  }
-  throw new Error(`Invalid P-256 public key length: ${spkiBytes.length}`);
-}
-
-function rawPrivateKeyToJwk(privateKeyBytes: Uint8Array): JsonWebKey {
-  if (privateKeyBytes.length !== 32) {
-    throw new Error(`Invalid P-256 private key length: ${privateKeyBytes.length}`);
-  }
-  const privateKey = p256RawToBase64Url(privateKeyBytes);
-  const publicKey = extractP256PublicKeyFromSpki(p256.getPublicKey(privateKeyBytes, false));
-  return {
-    kty: 'EC',
-    crv: 'P-256',
-    d: privateKey,
-    x: p256RawToBase64Url(publicKey.slice(1, 33)),
-    y: p256RawToBase64Url(publicKey.slice(33, 65)),
-    ext: false,
-    key_ops: ['deriveBits'],
-  };
-}
-
-function p256RawToBase64Url(bytes: Uint8Array): string {
-  return arrayBufferToBase64(ensureArrayBuffer(bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-}
-
 async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
   const db = await openDatabase();
   const entry = await new Promise<StoredEncryptionEntry | undefined>((resolve, reject) => {
@@ -335,70 +312,34 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
         typeof injectedKeys.serverPublicKeyBase64 === 'string' &&
         injectedKeys.serverPublicKeyBase64.length > 0
       ) {
-        let privateKeyBytes = new Uint8Array(base64ToArrayBuffer(injectedKeys.privateKeyBase64));
-        if (privateKeyBytes.length === 33 && privateKeyBytes[32] === 0) {
-          privateKeyBytes = privateKeyBytes.slice(0, 32);
-        }
-        const clientPrivateKey =
-          privateKeyBytes.length === 32
-            ? await crypto.subtle.importKey(
-                'jwk',
-                rawPrivateKeyToJwk(privateKeyBytes),
-                {
-                  name: 'ECDH',
-                  namedCurve: 'P-256',
-                },
-                false,
-                ['deriveBits']
-              )
-            : await crypto.subtle.importKey(
-                'pkcs8',
-                base64ToArrayBuffer(injectedKeys.privateKeyBase64),
-                {
-                  name: 'ECDH',
-                  namedCurve: 'P-256',
-                },
-                false,
-                ['deriveBits']
-              );
-        const serverPublicKey = await crypto.subtle.importKey(
-          'spki',
-          base64ToArrayBuffer(injectedKeys.serverPublicKeyBase64),
-          {
-            name: 'ECDH',
-            namedCurve: 'P-256',
-          },
-          false,
-          []
-        );
-        const sharedSecret = await crypto.subtle.deriveBits(
-          {
-            name: 'ECDH',
-            public: serverPublicKey,
-          },
-          clientPrivateKey,
-          256
-        );
-        const hashedSecret = await crypto.subtle.digest('SHA-256', sharedSecret);
+        const hashedSecret = deriveRemoteSessionAesKeyFromEcdh({
+          privateKeyBase64: injectedKeys.privateKeyBase64,
+          serverPublicKeyBase64: injectedKeys.serverPublicKeyBase64,
+        });
         const aesKey = await crypto.subtle.importKey(
           'raw',
-          hashedSecret,
+          ensureArrayBuffer(hashedSecret),
           { name: 'AES-GCM' },
           false,
           ['encrypt', 'decrypt']
         );
         cachedDeviceKey = aesKey;
+        cachedRawDeviceKey = hashedSecret;
         console.log('[requestEncryption] Derived AES key from injected mobile ECDH material');
         return aesKey;
       }
 
       if (typeof injectedKeys.aesKeyBase64 === 'string' && injectedKeys.aesKeyBase64.length > 0) {
-        const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
-        const aesKey = await crypto.subtle.importKey('raw', keyBuffer, { name: 'AES-GCM' }, false, [
-          'encrypt',
-          'decrypt',
-        ]);
+        const rawKey = remoteSessionBase64ToBytes(injectedKeys.aesKeyBase64);
+        const aesKey = await crypto.subtle.importKey(
+          'raw',
+          ensureArrayBuffer(rawKey),
+          { name: 'AES-GCM' },
+          false,
+          ['encrypt', 'decrypt']
+        );
         cachedDeviceKey = aesKey;
+        cachedRawDeviceKey = rawKey;
         console.warn('[requestEncryption] Using legacy injected AES key from mobile app');
         return aesKey;
       }
@@ -444,6 +385,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
   // Hash the shared secret with SHA-256 to derive the AES key
   // This matches the server, mobile, and web-app implementations
   const hashedSecret = await crypto.subtle.digest('SHA-256', sharedSecret);
+  const rawAesKey = new Uint8Array(hashedSecret);
   const aesKey = await crypto.subtle.importKey('raw', hashedSecret, { name: 'AES-GCM' }, false, [
     'encrypt',
     'decrypt',
@@ -451,8 +393,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
 
   // Log key fingerprint for debugging E2E encryption mismatches
   // Fingerprint is SHA-256 of the derived key material (first 8 hex chars)
-  const keyBytes = new Uint8Array(hashedSecret);
-  const fingerprintDigest = await crypto.subtle.digest('SHA-256', keyBytes);
+  const fingerprintDigest = await crypto.subtle.digest('SHA-256', rawAesKey);
   const fingerprint = Array.from(new Uint8Array(fingerprintDigest))
     .slice(0, 4)
     .map(b => b.toString(16).padStart(2, '0'))
@@ -460,65 +401,67 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
   console.log(`🔐 [E2E] Derived AES key, fingerprint: ${fingerprint}`);
 
   cachedDeviceKey = aesKey;
+  cachedRawDeviceKey = rawAesKey;
   return aesKey;
 }
 
-export interface EncryptedPayloadEnvelope {
-  _aglitEncrypted: true;
-  algorithm: typeof ENCRYPTED_PAYLOAD_ALGORITHM;
-  nonce: string;
-  ciphertext: string;
+export type EncryptedPayloadEnvelope = RemoteSessionEncryptedPayloadEnvelope;
+
+async function getDerivedAesKeyBytes(): Promise<Uint8Array> {
+  await getDerivedAesKey();
+  if (!cachedRawDeviceKey) {
+    throw new Error('Encryption key material missing - complete 2FA setup');
+  }
+  return cachedRawDeviceKey;
+}
+
+export async function getDerivedAesKeyBase64(): Promise<string> {
+  return remoteSessionBytesToBase64(await getDerivedAesKeyBytes());
+}
+
+export async function tryGetDerivedAesKeyBase64(): Promise<string | null> {
+  try {
+    return await getDerivedAesKeyBase64();
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Encrypt a payload using the device's encryption key.
  */
 export async function encryptPayload(payload: unknown): Promise<EncryptedPayloadEnvelope> {
-  const key = await getDerivedAesKey();
-  const ivBuffer = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
-  const iv = ensureArrayBuffer(ivBuffer);
-  const data = new TextEncoder().encode(JSON.stringify(payload));
-  const ciphertext = await crypto.subtle.encrypt(
-    {
-      name: 'AES-GCM',
-      iv,
-    },
-    key,
-    data
+  return encryptRemoteSessionPayload(payload, await getDerivedAesKeyBytes(), length =>
+    crypto.getRandomValues(new Uint8Array(length))
   );
-  return {
-    _aglitEncrypted: true,
-    algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
-    nonce: arrayBufferToBase64(iv),
-    ciphertext: arrayBufferToBase64(ciphertext),
-  };
 }
 
 /**
  * Decrypt a payload using the device's encryption key.
  */
 export async function decryptPayload(envelope: EncryptedPayloadEnvelope): Promise<any> {
-  const key = await getDerivedAesKey();
-  const ivBuffer = base64ToArrayBuffer(envelope.nonce);
-  const ciphertext = base64ToArrayBuffer(envelope.ciphertext);
-  const plaintext = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: ivBuffer,
-    },
-    key,
-    ciphertext
-  );
-  const decoded = new TextDecoder().decode(plaintext);
-  return JSON.parse(decoded);
+  return decryptRemoteSessionPayload(await getDerivedAesKeyBytes(), envelope);
+}
+
+/**
+ * Decrypt a payload using a captured AES key snapshot. This is for long-lived
+ * requests and SSE streams whose response was encrypted with the key active
+ * when the request opened, even if browser storage changes later.
+ */
+export async function decryptPayloadWithAesKeyBase64(
+  envelope: EncryptedPayloadEnvelope,
+  aesKeyBase64?: string | null
+): Promise<any> {
+  const normalizedKey = typeof aesKeyBase64 === 'string' ? aesKeyBase64.trim() : '';
+  if (!normalizedKey) {
+    return decryptPayload(envelope);
+  }
+
+  return decryptRemoteSessionPayload(remoteSessionBase64ToBytes(normalizedKey), envelope);
 }
 
 export function isEncryptedEnvelope(payload: unknown): payload is EncryptedPayloadEnvelope {
-  if (!payload || typeof payload !== 'object') {
-    return false;
-  }
-  const envelope = payload as Partial<EncryptedPayloadEnvelope>;
-  return envelope._aglitEncrypted === true && envelope.algorithm === ENCRYPTED_PAYLOAD_ALGORITHM;
+  return isRemoteSessionEncryptedPayload(payload);
 }
 
 /**
@@ -628,6 +571,41 @@ export async function getEncryptionKeyInfo(): Promise<{
  */
 export function clearDerivedKeyCache(): void {
   cachedDeviceKey = null;
+  cachedRawDeviceKey = null;
+}
+
+export async function waitForRemoteSessionCredentialUpdate(): Promise<void> {
+  const current = credentialUpdatePromise;
+  if (!current) {
+    return;
+  }
+  await current.catch(() => {
+    // The updater reports its own failure. Waiters continue so the request
+    // path can surface the current auth state.
+  });
+}
+
+export async function runRemoteSessionCredentialUpdate<T>(
+  operation: () => Promise<T>
+): Promise<T> {
+  const previous = credentialUpdatePromise;
+  let releaseCurrent: () => void = () => {};
+  const current = new Promise<void>(resolve => {
+    releaseCurrent = resolve;
+  });
+  credentialUpdatePromise = current;
+
+  try {
+    if (previous) {
+      await previous.catch(() => {});
+    }
+    return await operation();
+  } finally {
+    releaseCurrent();
+    if (credentialUpdatePromise === current) {
+      credentialUpdatePromise = null;
+    }
+  }
 }
 
 /**
@@ -635,6 +613,7 @@ export function clearDerivedKeyCache(): void {
  */
 export async function clearEncryptionKey(): Promise<void> {
   cachedDeviceKey = null;
+  cachedRawDeviceKey = null;
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');

@@ -151,10 +151,12 @@ export function useAnywhereAccessBridge(props: any) {
     setNotificationsEnabled,
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
+    buildAuthHeaders,
     repairRemoteSessionAuth,
     setWebViewReloadKey,
     isRemoteSurface:
       mountedChatTarget?.surface === 'computer' || mountedChatTarget?.surface === 'terminal',
+    mountedChatTarget,
     runtime,
   });
 

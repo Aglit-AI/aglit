@@ -62,6 +62,21 @@ interface MobileVoiceSessionModuleInterface {
     sessionId?: string | null;
     title?: string | null;
   }>;
+  startVoiceTransport(options: {
+    wsUrl: string;
+    configJson: string;
+    headers?: Record<string, string> | null;
+    aesKeyBase64?: string | null;
+    agentId?: string | null;
+    sessionId?: string | null;
+    title?: string | null;
+  }): Promise<{
+    active: boolean;
+    platform: string;
+    sessionId?: string;
+  }>;
+  stopVoiceTransport(): Promise<boolean>;
+  sendVoiceTransportMessage(messageJson: string): Promise<boolean>;
 }
 
 export const SharedKeychainModule: SharedKeychainModuleInterface | undefined =

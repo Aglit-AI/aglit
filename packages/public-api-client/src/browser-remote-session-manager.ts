@@ -1,0 +1,309 @@
+import {
+  generateEncryptionKeyPair,
+  hasEncryptionKey,
+  runRemoteSessionCredentialUpdate,
+  setServerEncryptionPublicKey,
+  storeEncryptionKeyPair,
+  waitForRemoteSessionCredentialUpdate,
+  type EncryptedPayloadEnvelope,
+} from './browser-remote-session-client';
+
+export type PublicApiSecurityBootstrapPayload = {
+  authenticated?: unknown;
+  message?: unknown;
+  error?: unknown;
+  reason?: unknown;
+  sessionToken?: unknown;
+  sessionId?: unknown;
+  remoteSessionId?: unknown;
+  sessionOwnerSessionId?: unknown;
+  sessionOwnerToken?: unknown;
+  authenticatedEmail?: unknown;
+  serverEncryptionPublicKey?: unknown;
+  aglitAccess?: unknown;
+  workspaceId?: unknown;
+  deviceId?: unknown;
+  resolvedAgentId?: unknown;
+  resolvedAgentName?: unknown;
+  resolvedAgentShortDescription?: unknown;
+  resolvedAgentExamplePhrases?: unknown;
+};
+
+export type PublicApiSecurityBootstrapResult = {
+  sessionToken: string | null;
+  sessionId: string | null;
+  sessionOwnerToken: string | null;
+  authenticatedEmail: string | null;
+  serverEncryptionPublicKey: string | null;
+};
+
+export type PublicApiSecuritySigningKeyPair = {
+  privateKey: CryptoKey;
+  publicKeyBase64: string;
+  privateKeyBase64?: string;
+  algorithm?: string | null;
+};
+
+export type PublicApiSecurityEncryptionKeyPair = {
+  privateKey: CryptoKey;
+  publicKeyBase64: string;
+};
+
+export type PublicApiSecurityBindings = {
+  setRemoteSessionToken: (value: string) => void;
+  setRemoteSessionId: (value: string) => void;
+  setRemoteUserEmail: (value: string) => void;
+  setPublicChatAuthSessionId: (value: string) => void;
+  setPublicChatSessionOwnerToken: (sessionId: string, token: string) => void;
+  clearRemoteSessionToken: () => void;
+  clearRemoteSessionId: () => void;
+  clearPublicChatAuthSessionId: () => void;
+  storeSigningKeyPair: (
+    userEmail: string,
+    privateKey: CryptoKey,
+    publicKeyBase64: string,
+    algorithm?: string | null
+  ) => Promise<void>;
+  generateSigningKeyPair: (
+    extractable?: boolean,
+    preferredAlgorithm?: string
+  ) => Promise<PublicApiSecuritySigningKeyPair>;
+  onGeneratedSigningKeyPair?: (
+    keyPair: PublicApiSecuritySigningKeyPair,
+    context: {
+      sessionId: string | null;
+      payload: PublicApiSecurityBootstrapPayload;
+    }
+  ) => void | Promise<void>;
+  hasSigningKey: () => Promise<boolean>;
+  applyRemoteResolvedContextPayload?: (payload: PublicApiSecurityBootstrapPayload) => void;
+  applyWorkspaceAccessPayload?: (payload: unknown) => void;
+};
+
+export type ApplyPublicApiSecurityBootstrapOptions = {
+  logPrefix: string;
+  persistChatAuthSession?: boolean;
+  persistServerEncryptionKey?: boolean;
+};
+
+export type CommitPublicApiSecurityBootstrapOptions =
+  ApplyPublicApiSecurityBootstrapOptions & {
+    signingKeyPair?: PublicApiSecuritySigningKeyPair | null;
+    encryptionKeyPair: PublicApiSecurityEncryptionKeyPair;
+    authenticatedEmail?: string | null;
+    clearExistingSession?: boolean;
+  };
+
+export type PublicApiSecurityAuthenticationBody = {
+  clientInstanceId: string;
+  signingPublicKey: string;
+  signingKeyAlgorithm?: string | null;
+  encryptionPublicKey: string;
+  encryptionKeyAlgorithm: 'ECDH-P256';
+};
+
+export type PublicApiSecurityAuthenticateAndCommitOptions =
+  ApplyPublicApiSecurityBootstrapOptions & {
+    clientInstanceId: string;
+    authenticatedEmail?: string | null;
+    clearExistingSession?: boolean;
+    signingKeyExtractable?: boolean;
+    signingKeyPreferredAlgorithm?: string;
+    externalSigningPublicKey?: string | null;
+    externalSigningKeyAlgorithm?: string | null;
+    request: (
+      body: PublicApiSecurityAuthenticationBody
+    ) => Promise<PublicApiSecurityBootstrapPayload | null | undefined>;
+  };
+
+export type PublicApiSecurityAuthenticationResult = {
+  payload: PublicApiSecurityBootstrapPayload;
+  bootstrap: PublicApiSecurityBootstrapResult;
+};
+
+const readTrimmedString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const normalizeEmail = (...values: Array<unknown>): string | null => {
+  for (const value of values) {
+    const trimmed = readTrimmedString(value);
+    if (trimmed) {
+      return trimmed.toLowerCase();
+    }
+  }
+  return null;
+};
+
+export function readPublicApiSecurityBootstrapPayload(
+  payload: PublicApiSecurityBootstrapPayload | null | undefined
+): PublicApiSecurityBootstrapResult {
+  const sessionToken = readTrimmedString(payload?.sessionToken);
+  const sessionId =
+    readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
+  const sessionOwnerToken = readTrimmedString(payload?.sessionOwnerToken);
+  const authenticatedEmail = normalizeEmail(payload?.authenticatedEmail);
+  const serverEncryptionPublicKey = readTrimmedString(payload?.serverEncryptionPublicKey);
+
+  return {
+    sessionToken,
+    sessionId,
+    sessionOwnerToken,
+    authenticatedEmail,
+    serverEncryptionPublicKey,
+  };
+}
+
+export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindings) {
+  const applyBootstrapPayload = async (
+    payload: PublicApiSecurityBootstrapPayload | null | undefined,
+    options: ApplyPublicApiSecurityBootstrapOptions
+  ): Promise<PublicApiSecurityBootstrapResult> => {
+    const bootstrap = readPublicApiSecurityBootstrapPayload(payload);
+    const sessionOwnerSessionId =
+      readTrimmedString(payload?.sessionOwnerSessionId) ?? bootstrap.sessionId;
+
+    if (bootstrap.sessionToken) {
+      bindings.setRemoteSessionToken(bootstrap.sessionToken);
+    }
+    if (bootstrap.sessionId) {
+      bindings.setRemoteSessionId(bootstrap.sessionId);
+    }
+    if (bootstrap.authenticatedEmail) {
+      bindings.setRemoteUserEmail(bootstrap.authenticatedEmail);
+    }
+    if (bootstrap.sessionId && options.persistChatAuthSession) {
+      bindings.setPublicChatAuthSessionId(bootstrap.sessionId);
+    }
+    if (sessionOwnerSessionId && bootstrap.sessionOwnerToken) {
+      bindings.setPublicChatSessionOwnerToken(sessionOwnerSessionId, bootstrap.sessionOwnerToken);
+    }
+    if (payload && typeof payload === 'object') {
+      bindings.applyRemoteResolvedContextPayload?.(payload);
+      if (payload.aglitAccess) {
+        bindings.applyWorkspaceAccessPayload?.(payload.aglitAccess);
+      }
+    }
+
+    if (bootstrap.serverEncryptionPublicKey && options.persistServerEncryptionKey !== false) {
+      try {
+        await setServerEncryptionPublicKey(bootstrap.serverEncryptionPublicKey);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(
+          `${options.logPrefix} Failed to persist server encryption key during auth bootstrap:`,
+          message
+        );
+      }
+    }
+
+    return bootstrap;
+  };
+
+  const clearSessionState = (): void => {
+    bindings.clearRemoteSessionToken();
+    bindings.clearRemoteSessionId();
+    bindings.clearPublicChatAuthSessionId();
+  };
+
+  const commitAuthenticatedBootstrap = async (
+    payload: PublicApiSecurityBootstrapPayload,
+    options: CommitPublicApiSecurityBootstrapOptions
+  ): Promise<PublicApiSecurityBootstrapResult> =>
+    runRemoteSessionCredentialUpdate(async () => {
+      const bootstrap = readPublicApiSecurityBootstrapPayload(payload);
+      const authenticatedEmail = normalizeEmail(
+        options.authenticatedEmail,
+        bootstrap.authenticatedEmail
+      );
+      const serverEncryptionPublicKey = bootstrap.serverEncryptionPublicKey;
+      if (!authenticatedEmail || !serverEncryptionPublicKey) {
+        throw new Error('Remote session bootstrap is missing authenticated key material.');
+      }
+
+      if (options.clearExistingSession !== false) {
+        clearSessionState();
+      }
+
+      const storeOperations: Array<Promise<void>> = [
+        storeEncryptionKeyPair(
+          authenticatedEmail,
+          options.encryptionKeyPair.privateKey,
+          options.encryptionKeyPair.publicKeyBase64,
+          {
+            serverPublicKeyBase64: serverEncryptionPublicKey,
+          }
+        ),
+      ];
+      if (options.signingKeyPair) {
+        storeOperations.push(
+          bindings.storeSigningKeyPair(
+            authenticatedEmail,
+            options.signingKeyPair.privateKey,
+            options.signingKeyPair.publicKeyBase64,
+            options.signingKeyPair.algorithm
+          )
+        );
+      }
+      await Promise.all(storeOperations);
+
+      return applyBootstrapPayload(payload, {
+        logPrefix: options.logPrefix,
+        persistChatAuthSession: options.persistChatAuthSession,
+        persistServerEncryptionKey: false,
+      });
+    });
+
+  const authenticateAndCommitBootstrap = async (
+    options: PublicApiSecurityAuthenticateAndCommitOptions
+  ): Promise<PublicApiSecurityAuthenticationResult | null> => {
+    const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
+    const signingKeyPair = externalSigningPublicKey
+      ? null
+      : await bindings.generateSigningKeyPair(
+          options.signingKeyExtractable,
+          options.signingKeyPreferredAlgorithm
+        );
+    const encryptionKeyPair = await generateEncryptionKeyPair();
+    const payload = await options.request({
+      clientInstanceId: options.clientInstanceId,
+      signingPublicKey: externalSigningPublicKey ?? signingKeyPair?.publicKeyBase64 ?? '',
+      signingKeyAlgorithm: externalSigningPublicKey
+        ? readTrimmedString(options.externalSigningKeyAlgorithm)
+        : signingKeyPair?.algorithm,
+      encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+    if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
+      return null;
+    }
+
+    const bootstrap = await commitAuthenticatedBootstrap(payload, {
+      logPrefix: options.logPrefix,
+      persistChatAuthSession: options.persistChatAuthSession,
+      persistServerEncryptionKey: options.persistServerEncryptionKey,
+      authenticatedEmail: options.authenticatedEmail,
+      clearExistingSession: options.clearExistingSession,
+      signingKeyPair,
+      encryptionKeyPair,
+    });
+    if (signingKeyPair) {
+      await bindings.onGeneratedSigningKeyPair?.(signingKeyPair, {
+        sessionId: bootstrap.sessionId,
+        payload,
+      });
+    }
+    return { payload, bootstrap };
+  };
+
+  return {
+    applyBootstrapPayload,
+    authenticateAndCommitBootstrap,
+    clearSessionState,
+    commitAuthenticatedBootstrap,
+    hasEncryptionKey,
+    hasSigningKey: bindings.hasSigningKey,
+    waitForCredentialUpdate: waitForRemoteSessionCredentialUpdate,
+  };
+}
+
+export type { EncryptedPayloadEnvelope };

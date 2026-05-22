@@ -27,6 +27,10 @@ import {
   GENERATED_PUBLIC_API_ROUTE_SPECS,
   type GeneratedPublicApiRoutes,
 } from './generated-routes';
+import {
+  createPublicApiSecurityManager,
+  type PublicApiSecurityBindings,
+} from './browser-remote-session-manager';
 
 type MaybePromise<T> = T | Promise<T>;
 export type HeadersInput = HeadersInit | undefined;
@@ -444,6 +448,7 @@ export type PublicApiClientConfig = {
   headers?: HeadersInput;
   resolveHeaders?: PublicApiHeaderResolver;
   prepareRequest?: PublicApiRequestPreparer;
+  security?: PublicApiSecurityBindings;
 };
 
 export type PublicApiInvokeOptions = {
@@ -844,6 +849,7 @@ const resolveResponseKind = <Path extends PublicApiRoutePath>(
 
 export const createPublicApiClient = (config: PublicApiClientConfig) => {
   const bases = normalizePublicApiBaseUrl(config.baseUrl);
+  const security = config.security ? createPublicApiSecurityManager(config.security) : null;
 
   const resolveUrl = <Path extends PublicApiRoutePath>(
     path: Path,
@@ -991,10 +997,23 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
     invoke,
     request,
     resolveUrl,
+    security,
   };
 };
 
 export type PublicApiClient = ReturnType<typeof createPublicApiClient>;
+export type {
+  ApplyPublicApiSecurityBootstrapOptions,
+  CommitPublicApiSecurityBootstrapOptions,
+  PublicApiSecurityBindings,
+  PublicApiSecurityBootstrapPayload,
+  PublicApiSecurityBootstrapResult,
+  PublicApiSecurityAuthenticateAndCommitOptions,
+  PublicApiSecurityAuthenticationBody,
+  PublicApiSecurityAuthenticationResult,
+  PublicApiSecurityEncryptionKeyPair,
+  PublicApiSecuritySigningKeyPair,
+} from './browser-remote-session-manager';
 export {
   REMOTE_SESSION_AUTH_REQUIRED_EVENT,
   REMOTE_SESSION_SETUP_REASONS,
@@ -1014,6 +1033,7 @@ export {
   type RemoteSessionHeaderBuildOptions,
 } from './remote-session-client';
 export {
+  decryptRemoteSessionPayload,
   deriveRemoteSessionAesKeyFromEcdh,
   encryptRemoteSessionPayload,
   isRemoteSessionEncryptedPayload,

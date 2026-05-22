@@ -14,21 +14,7 @@
 
 import { redirectToLogin } from '../hooks/useAuth';
 import { isLocalWebAppHost } from '../config';
-
-/**
- * Error codes that indicate the user is authenticated but needs to complete device setup.
- * These should NOT trigger a redirect to login.
- */
-const REMOTE_SESSION_SETUP_CODES = new Set([
-  'challenge_required',
-  'signing_key_missing',
-  'signature_required',
-  'invalid_session',
-  'missing_session',
-  'no_encryption_key',
-  'encryption_required',
-  'REMOTE_USER_CHAT_DISABLED',
-]);
+import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 
 /**
  * Read a cookie value by name
@@ -172,7 +158,10 @@ export function setupGlobalFetchInterceptor(): void {
         const clonedResponse = response.clone();
         const body = await clonedResponse.json();
         const reason = body?.reason || body?.code || body?.error?.code;
-        if (typeof reason === 'string' && REMOTE_SESSION_SETUP_CODES.has(reason)) {
+        if (
+          typeof reason === 'string' &&
+          (isRemoteSessionSetupRequiredReason(reason) || reason === 'REMOTE_USER_CHAT_DISABLED')
+        ) {
           // This is a setup-required error, don't redirect
           return response;
         }

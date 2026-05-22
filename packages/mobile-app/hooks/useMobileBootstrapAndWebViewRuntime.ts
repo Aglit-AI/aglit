@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
-import { arrayBufferToBase64, deriveECDHPublicKeyBase64 } from '../crypto';
+import { arrayBufferToBase64, deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client';
 
 const resolveMountedTargetDeviceId = (
   target: { deviceId?: unknown } | null | undefined,
@@ -664,7 +664,20 @@ true;
           const transfer = await publicApiClient
             .invoke('/users/me/session-transfer', {}, { headers, credentials: 'include' })
             .catch(error => {
-              console.warn('[auth] Failed to recover cookie-backed session transfer:', error);
+              const status = (error as { status?: unknown } | null)?.status;
+              const message =
+                error instanceof Error
+                  ? error.message
+                  : typeof error === 'string'
+                    ? error
+                    : '';
+              const isExpectedMissingAuth =
+                status === 401 && message.toLowerCase().includes('missing authentication');
+              if (isExpectedMissingAuth) {
+                console.log('[auth] No cookie-backed session transfer available');
+              } else {
+                console.warn('[auth] Failed to recover cookie-backed session transfer:', error);
+              }
               return null;
             });
           if (!transfer || typeof transfer !== 'object') {
