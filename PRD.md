@@ -8,12 +8,12 @@ Keep web, mobile, and desktop remote-access flows production-parity in local dev
 
 ## Product Invariants
 
-- Public remote-access routes use the stable device alias shape: `/devices/:deviceId/workspaces/:workspaceId/...`.
+- Public remote-access routes use the stable scoped device/workspace alias shape. Testers should select or resolve the current Demo device at run time instead of hardcoding volatile device identifiers in this PRD.
 - Public and local-dev API calls go through `/remote-access/api/*` for device-scoped data and actions.
 - User-global data stays on the public API surface, for example `/api/users/me/devices`; do not proxy it through remote access.
 - Generated typed runtime/public clients are preferred over hand-built frontend URLs.
 - Do not surface `agentId` in scoped web URLs. Agent identity must travel through explicit API/tool parameters and typed route/runtime inputs.
-- Before auth, static HTML and public bootstraps must not expose `deviceId`, `workspaceId`, agent IDs, runtime access globals, device lists, or debug bootstrap globals.
+- Before auth, static HTML and public bootstraps must not expose device/workspace identifiers, agent IDs, runtime access globals, device lists, or debug bootstrap globals.
 - Before auth, the only allowed vanity metadata is company logo/icon URL, brand colors, and allowed email hint/patterns.
 - After auth, the runtime API hook resolves agent/workspace/device context. Chat pages should not infer provider or domain metadata in the frontend.
 - Browser/web chat views keep the normal chat shell and sidebar for new chats, existing chats, task progress, tool approvals, and stream side panels.
@@ -36,8 +36,7 @@ Production is the required target for both web and mobile canary runs. Use local
 
 ### Web
 
-1. Open the stable scoped workspace route:
-   - `https://aglit.aglit.ai/devices/<deviceId>/workspaces/<workspaceId>/chats`
+1. Open the stable scoped workspace route for the current Demo device and `Aglit` workspace, resolved from the managed-device registry or product UI at run time.
 2. Sign in with the normal web login flow when needed.
 3. Select the `Aglit` workspace from the web workspace UI. Do not launch tasks from a hand-built URL, raw tunnel hostname, or internal quick-tunnel address.
 4. Verify the page shows the expected device, workspace name, agents, and task list before starting the canary.
@@ -71,6 +70,7 @@ Use this matrix as the expected behavior checklist and as the template for the f
 | Google Docs | Creates a document with headings, bullets, table content, bold/italic formatting, and an embedded or attached image. | Mobile can open/view the created document proof. | Doc URL and screenshot. |
 | Gmail | Sends a message from `allen@aglit.ai` to `allen@aglit.ai` with formatted content and an attachment or image. | Mobile can open/view sent-message proof. | Gmail message ID or screenshot with attachment evidence. |
 | Google Sheets | Creates a sheet with multiple sections or tabs, formulas, formatting, and a chart or summary table. | Mobile can open/view the created sheet proof. | Sheet URL and screenshot. |
+| Recent chats | Authenticated recent chats render after cold load and route refresh for the signed-in user. Owner email filtering is case-insensitive and does not hide valid chats when public auth is restored. | Mobile recents render after cold app launch/session restore. | Screenshot of populated recents plus redacted auth/filter debug state if empty. |
 | Assets/HMR | Local `app.localhost:8788` serves public worker routes and correct MIME types for `/remote-access/assets/*`, `/devices/assets/*`, JS, CSS, and fonts. | Mobile static shell assets load from remote asset routes without HTML-as-JS failures. | Network status or verification JSON. |
 
 ## Ordered Canary Tasks
@@ -111,10 +111,8 @@ Run these tasks in order from the Aglit workspace task list on web, then repeat 
 Managed account credentials are part of managed-device setup, not ad hoc test input. The credential source must be the same trust boundary as the managed-device private key:
 
 - Primary source: Google Secret Manager in the same GCP project used by `scripts/deploy/managed-device-identity-secrets.mjs`.
-- Private key secret: `aglit-managed-device-identity-<deviceId>`.
-- Account credential secret: `aglit-managed-device-accounts-<deviceId>`.
-- Local restored private key source: `packages/managed-devices/secrets/identities/<deviceId>/app-rsa-key.pem`.
-- Local restored account source: `packages/managed-devices/secrets/accounts/<deviceId>/accounts.json`.
+- Private key secret and account credential secret are resolved from the current managed Demo device selected for the run.
+- Local restored private key and account files live under `packages/managed-devices/secrets/` using the current managed Demo device identity resolved at run time.
 - `packages/managed-devices/secrets/` is gitignored. Use `pnpm --filter @aglit-ai/managed-devices run secrets:restore:canary` to restore local copies from Secret Manager.
 - The initial required account is `allen@aglit.ai`.
 - The account credential payload may include provider entries for `google`, `github`, and `vercel`, but task output must only show redacted presence/status. Never print raw passwords, cookies, refresh tokens, access tokens, managed private keys, or full secret payloads.
@@ -122,7 +120,7 @@ Managed account credentials are part of managed-device setup, not ad hoc test in
 
 Google browser login is not enough for the integration canary. The `Account Login` task must also ensure the local desktop OAuth session has the scopes required by Gmail, Docs, Sheets, and Drive-backed proof:
 
-1. Resolve the current managed `deviceId`, then read the account credential for `allen@aglit.ai` from the managed account secret or restored package-local account file.
+1. Resolve the current managed Demo device, then read the account credential for `allen@aglit.ai` from the managed account secret or restored package-local account file.
 2. Sign in to Google visibly in the managed browser profile as `allen@aglit.ai`.
 3. Generate a Google OAuth consent URL from the desktop runtime, preferably through SDK IPC. Use `GET /oauth/google/auth-url` for the default full workspace scope set, or pass explicit `scopes` if debugging a narrower mailbox flow.
 4. Open the returned `authUrl` in the same managed browser profile, select `allen@aglit.ai`, and approve consent for the requested scopes.
@@ -221,37 +219,32 @@ Every managed-device canary report must end with concise markdown tables and mus
 
 The summary table must include network errors explicitly. Do not hide HTTP failures, console errors, WebRTC offer/answer failures, terminal route failures, stale-tunnel responses, or model-dispatch errors in prose only.
 
-### Web Summary By OS
-
-Use one row per managed-device OS in the web section. If more than one device exists for the same OS, add one row per device and keep the `OS` value explicit.
-
-| OS | Device | Auth | Tasks | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| macOS | Demo Mac `<deviceId>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add decoded stream dimensions, concrete failure reason, and links to the inline evidence rows. |
-| Windows | Demo Windows `<deviceId>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add decoded stream dimensions, concrete failure reason, and links to the inline evidence rows. |
-| Linux | Demo Linux `<deviceId>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add decoded stream dimensions, concrete failure reason, and links to the inline evidence rows. |
-
 ### iOS Summary
 
 Use one row per iOS device or simulator tested. The iOS section must cover cold app launch, native auth restore, scoped workspace bootstrap, chat, desktop/app stream, terminal, task launch, and provider/integration proof when applicable.
 
-| Device | iOS Version | Auth | Tasks | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| iPhone/iPad `<device-or-simulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, and redacted 401/auth details. |
+| Device | iOS Version | Auth | Tasks | Tool Approvals | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| iPhone/iPad `<device-or-simulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, and redacted 401/auth details. |
 
 ### Android Summary
 
 Use one row per Android device or emulator tested. The Android section must cover cold app launch, native auth restore, scoped workspace bootstrap, chat, desktop/app stream, terminal, task launch, and provider/integration proof when applicable.
 
-| Device | Android Version | Auth | Tasks | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Android `<device-or-emulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, and redacted 401/auth details. |
+| Device | Android Version | Auth | Tasks | Tool Approvals | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Android `<device-or-emulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, and redacted 401/auth details. |
 
-Then include feature evidence tables with the expected behavior, actual behavior, inline screenshots, network/console errors, and result for each core feature checked. Group evidence under `Web`, `iOS`, and `Android` headings. Screenshot proof must be inline in the rendered report, not path-only. In markdown reports, use image syntax such as `![Demo Mac terminal](./docs/remote-access/screenshots/<file>.png)` in the `Inline Proof` column. In HTML reports, render the image directly with an `<img>` tag or equivalent, and include the path as a caption or link below the image.
+Then include feature evidence tables with the expected behavior, actual behavior, inline screenshots, network/console errors, and result for each core feature checked. Group evidence under `Web Summary By OS`, `iOS`, and `Android` headings. Screenshot proof must be inline in the rendered report, not path-only. In markdown reports, use image syntax such as `![Demo Mac terminal](./docs/remote-access/screenshots/<file>.png)` in the `Inline Proof` column. In HTML reports, render the image directly with an `<img>` tag or equivalent, and include the path as a caption or link below the image.
+
+### Web Summary By OS
+
+Use feature-level rows for each managed-device OS in the web section. If more than one device exists for the same OS, add feature rows for each device and keep the `OS / Version` value explicit.
 
 | Platform | OS / Version | Device | Feature | Expected | Actual | Inline Proof | Network / Console Errors | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Web | macOS | `<deviceId>` | Desktop/app stream | WebRTC video has `srcObject`, non-zero decoded dimensions, advancing time, click/input works without disconnecting, and the action bar is fixed on the right in a vertical stack. | `<observed behavior>` | `![screenshot](./docs/remote-access/screenshots/<file>.png)` plus verification JSON link when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Desktop/app stream | WebRTC video has `srcObject`, non-zero decoded dimensions, advancing time, click/input works without disconnecting, and the action bar is fixed on the right in a vertical stack. | `<observed behavior>` | `![screenshot](./docs/remote-access/screenshots/<file>.png)` plus verification JSON link when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Recent chats | Authenticated recent chats appear after cold load and refresh for the signed-in user; owner email filtering must be case-insensitive and must not hide valid chats when public auth is restored. | `<observed behavior>` | `![screenshot](./docs/remote-access/screenshots/<file>.png)` plus verification JSON link when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
 
 For every report, create an HTML artifact under `docs/remote-access/` named `canary-report-<timestamp-or-scope>.html` or a similarly specific filename. The HTML report must contain the same web-by-OS, iOS, Android, and feature evidence tables as the markdown result, with screenshots shown inline beside the relevant rows. It must include a compact network error section or column showing the request URL/path, status code, platform, timestamp, and redacted error body for every captured failure.
 
@@ -272,13 +265,13 @@ Each managed device passes only when:
 - GitHub, Vercel, Google Docs, Gmail, and Google Sheets checks create real proof artifacts during `Integrations Sanity`.
 - Tool approval behavior is scoped to risky actions.
 - No secret, token, OAuth credential, managed private key, or raw password is exposed.
-- The final result includes the device ID, workspace ID, surface, task IDs, artifact links, screenshots, and pass/fail status.
+- The final result includes the resolved Demo device label, workspace, surface, task IDs, artifact links, screenshots, and pass/fail status.
 
 ## Failure Capture
 
 For any failure, save:
 
-- Scoped URL, surface, device ID, workspace ID, task ID, chat session ID, and timestamp.
+- Scoped URL, surface, resolved Demo device label, workspace, task ID, chat session ID, and timestamp. Redact volatile device/workspace identifiers when the report is meant to serve as a durable PRD artifact.
 - Screenshot or recording of the failing screen.
 - Browser console errors and network status for public auth, remote auth, chat send, task launch, WebRTC offer/answer, terminal, session assets, and tool approval routes.
 - For mobile 401s: redacted evidence of cookie, CSRF, remote session token, signing key, encryption key, and bridge bootstrap state.
@@ -293,7 +286,7 @@ For any failure, save:
 - Start or reuse the normal local stack with `pnpm run dev` or the existing `aglit-dev` tmux session.
 - For desktop-app debugging, start or reuse the desktop dev runtime with the smallest relevant desktop command or existing `aglit-dev` pane.
 - For mobile-app debugging, rebuild/restart the mobile dev client when native auth, keychain, URL handling, bridge, or native module behavior is part of the failure.
-- Use `http://app.localhost:8788/devices/:deviceId/workspaces/:workspaceId/...` for validation, not raw tunnel hostnames.
+- Use the local stable scoped device/workspace route for validation, not raw tunnel hostnames.
 - Local dev should route `/devices/*`, `/remote-access/*`, `/api/*`, and `/auth/*` through the public API worker so it matches prod routing.
 - Record local findings as debugging evidence, then retest the same web/mobile path in production before marking a canary pass.
 - Rebuild and sync remote app assets after renderer changes:

@@ -102,7 +102,10 @@ const SECRET_VARS = [
   'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
   'GOOGLE_CLIENT_SECRET',
   'GOOGLE_GMAIL_SEND_CLIENT_SECRET',
-  'GOOGLE_GMAIL_SEND_REFRESH_TOKEN',
+  'GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON',
+  'GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL',
+  'GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY',
+  'GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL',
   'GOOGLE_OAUTH_REFRESH_TOKEN',
   'GOOGLE_OAUTH_ACCESS_TOKEN',
   'FACEBOOK_APP_SECRET',
@@ -1256,7 +1259,7 @@ function killExistingProcesses() {
 
     // Also kill any remaining wrangler/workerd processes
     try {
-      execSync('pkill -9 -f "wrangler|workerd"', { stdio: 'ignore' });
+      execSync('pkill -9 -f "[w]rangler|[w]orkerd"', { stdio: 'ignore' });
       console.log(`${GREEN}✓ Killed remaining wrangler/workerd processes${RESET}`);
       killedAny = true;
     } catch (err) {

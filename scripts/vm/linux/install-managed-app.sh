@@ -487,11 +487,32 @@ assert_linux_node_pty_native() {
   local pty_path="${release_dir}/pty.node"
   local spawn_helper_path="${release_dir}/spawn-helper"
   local cache_root="${AGLIT_LINUX_NODE_PTY_NATIVE_CACHE_DIR:-${HOME}/.cache/aglit/native/node-pty}"
+  local packaged_prebuild_root="${APPDIR_VALUE}/resources/app.asar.unpacked/node_modules"
+  local packaged_prebuild_path=""
   local pty_description=""
   local spawn_description=""
 
   if [[ -f "${pty_path}" ]]; then
     pty_description="$(file -b "${pty_path}" 2>/dev/null || true)"
+  fi
+  if ! linux_native_description_matches_arch "${pty_description}"; then
+    packaged_prebuild_path="$(
+      find "${packaged_prebuild_root}" \
+        -path '*/@lydell/node-pty-linux-*/pty.node' \
+        -type f \
+        -print 2>/dev/null | sort -r | head -1
+    )"
+    if [[ -n "${packaged_prebuild_path}" && -f "${packaged_prebuild_path}" ]]; then
+      local packaged_description
+      packaged_description="$(file -b "${packaged_prebuild_path}" 2>/dev/null || true)"
+      if linux_native_description_matches_arch "${packaged_description}"; then
+        mkdir -p "${release_dir}"
+        cp "${packaged_prebuild_path}" "${pty_path}"
+        chmod 755 "${pty_path}"
+        echo "Repaired Linux node-pty pty.node from packaged @lydell prebuild."
+        pty_description="${packaged_description}"
+      fi
+    fi
   fi
   if ! linux_native_description_matches_arch "${pty_description}"; then
     if copy_linux_node_pty_cache_file "${cache_root}" "pty.node" "${pty_path}"; then
@@ -510,15 +531,18 @@ assert_linux_node_pty_native() {
     fi
   fi
 
-  if ! linux_native_description_matches_arch "${pty_description}" || ! linux_native_description_matches_arch "${spawn_description}"; then
+  if ! linux_native_description_matches_arch "${pty_description}"; then
     cat >&2 <<EOF_NATIVE
 Linux node-pty native module is missing or not a Linux binary for this VM.
   pty.node: ${pty_description:-missing}
-  spawn-helper: ${spawn_description:-missing}
 
 Terminal sessions require a Linux-built node-pty baseline. Deploy a full Linux-built AppImage/AppDir first, or seed ${cache_root} with Linux node-pty build/Release artifacts before applying fast deltas.
 EOF_NATIVE
     exit 1
+  fi
+
+  if ! linux_native_description_matches_arch "${spawn_description}"; then
+    echo "Linux node-pty spawn-helper is not present; continuing because the packaged Linux @lydell node-pty prebuild does not use spawn-helper."
   fi
 }
 

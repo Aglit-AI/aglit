@@ -6,7 +6,7 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
     (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
   )
 ) -ScriptBlock {
-  $matches = Get-ChildItem -Path 'C:\Users' -Filter 'systemSettings.json' -Recurse -ErrorAction SilentlyContinue |
+  $matches = Get-ChildItem -Path 'C:\Users' -Filter 'system-settings.json' -Recurse -ErrorAction SilentlyContinue |
     Where-Object {
       $_.FullName -match 'Aglit'
     } |

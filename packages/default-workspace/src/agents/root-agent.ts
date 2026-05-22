@@ -687,7 +687,7 @@ export const ROOT_AGENT: AgentConfig = {
     avatarModel: 'aglit',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
-    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+    ttsVoice: '630ed21c-2c5c-41cf-9d82-10a7fd668370',
     ttsSpeed: 1.2,
     sttProvider: 'cartesia',
     sttModel: 'ink-whisper',

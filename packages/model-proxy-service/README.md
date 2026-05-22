@@ -27,7 +27,7 @@ All paths are proxied as-is. For example, a public request to `/api/models/v1/re
 
 When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `MODEL_PROXY_CODEX_HOME/auth.json`. If the access token is expired or the Codex backend returns `401`, the proxy uses the stored `tokens.refresh_token` to refresh the auth file, then retries the original request once. If direct refresh fails, it falls back to a minimal `codex exec` probe so the pinned CLI can repair auth when possible.
 
-The service verifies every non-health request with one configured public API worker public key. `/health` reports that trusted public key fingerprint, not the raw key material, so deploys can verify that the public API signer and model proxy verifier match.
+The service verifies every non-health request with one configured public API worker public key. `/health` reports that trusted public key fingerprint, not the raw key material, so deploys can verify that the public API signer and model proxy verifier match. Model dispatch uses the same `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY` as remote worker identity; do not add a separate model-proxy signer unless the verifier is rotated at the same time.
 
 ## Deploying Mike
 

@@ -10,7 +10,7 @@ $scriptBlock = {
   ) | Where-Object { Test-Path $_ }
 
   $matches = foreach ($root in $roots) {
-    Get-ChildItem -Path $root -Recurse -File -Filter 'systemSettings.json' -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $root -Recurse -File -Filter 'system-settings.json' -ErrorAction SilentlyContinue |
       Select-Object FullName
   }
 

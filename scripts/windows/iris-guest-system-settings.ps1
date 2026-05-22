@@ -33,10 +33,10 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
 
   $appData = [Environment]::GetFolderPath('ApplicationData')
   $candidatePaths = @(
-    (Join-Path $appData 'Aglit AI\\systemSettings.json'),
-    (Join-Path $appData 'Aglit AI (Dev)\\systemSettings.json'),
-    'C:\Users\User\AppData\Roaming\Aglit AI\systemSettings.json',
-    'C:\Users\aglit.WINDEV2407EVAL\AppData\Roaming\Aglit AI\systemSettings.json'
+    (Join-Path $appData 'Aglit AI\\system-settings.json'),
+    (Join-Path $appData 'Aglit AI (Dev)\\system-settings.json'),
+    'C:\Users\User\AppData\Roaming\Aglit AI\system-settings.json',
+    'C:\Users\aglit.WINDEV2407EVAL\AppData\Roaming\Aglit AI\system-settings.json'
   )
 
   $files = foreach ($path in $candidatePaths | Select-Object -Unique) {

@@ -22,7 +22,7 @@ Options:
   --deploy-root <path>            Shared deploy root on host and guest
                                   Default: /Applications/.aglit-deploys
   --smoke-wait-seconds <n>        Seconds to wait for guest staged/canonical launch readiness
-                                  Default: 45
+                                  Default: 90
   --remote-port <port>            Fallback remote access server port for guest verification
                                   Default: 49118
   --sign-identity <name>          macOS signing identity to use inside guests
@@ -47,13 +47,14 @@ TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/mac-arm64/Aglit AI.app"
 TARGET_APP="/Applications/Aglit AI.app"
 DEPLOY_ROOT="/Applications/.aglit-deploys"
-SMOKE_WAIT_SECONDS=45
+SMOKE_WAIT_SECONDS=90
 SIGN_STAGED_APP=1
 SIGN_IDENTITY="-"
 REMOTE_PORT="49118"
 TAILSCALE_HOST=""
 HOST_LOCAL_MODE=0
 GUEST_SIGN_TIMEOUT_SECONDS=900
+REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 
@@ -283,11 +284,46 @@ run_host_shell() {
 }
 
 release_remote_lock() {
-  run_host_shell "rmdir '$remote_lock_dir' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+  run_host_shell "
+if [ ! -f '$remote_lock_dir/deploy_id' ] || [ \"\$(cat '$remote_lock_dir/deploy_id' 2>/dev/null || true)\" = '$deploy_id' ]; then
+  rm -rf '$remote_lock_dir'
+fi
+" >/dev/null 2>&1 || true
 }
 
 cleanup_remote_host_stage() {
   run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null 2>&1 || true
+}
+
+acquire_remote_lock() {
+  run_host_shell "
+set -e
+mkdir -p '$DEPLOY_ROOT/backups'
+mkdir -p '$host_payload_cache_root'
+now=\$(date +%s)
+if mkdir '$remote_lock_dir' 2>/dev/null; then
+  printf '%s\n' \"\$now\" > '$remote_lock_dir/created_at'
+  printf '%s\n' '$deploy_id' > '$remote_lock_dir/deploy_id'
+  printf '%s\n' '$$' > '$remote_lock_dir/owner_pid'
+  exit 0
+fi
+created=\$(cat '$remote_lock_dir/created_at' 2>/dev/null || stat -f %m '$remote_lock_dir' 2>/dev/null || echo 0)
+case \"\$created\" in
+  ''|*[!0-9]*) created=0 ;;
+esac
+age=\$((now - created))
+if [ \"\$age\" -gt '$REMOTE_LOCK_TTL_SECONDS' ]; then
+  rm -rf '$remote_lock_dir'
+  mkdir '$remote_lock_dir'
+  printf '%s\n' \"\$now\" > '$remote_lock_dir/created_at'
+  printf '%s\n' '$deploy_id' > '$remote_lock_dir/deploy_id'
+  printf '%s\n' '$$' > '$remote_lock_dir/owner_pid'
+  echo \"reclaimed stale managed deploy lock for this host (age \${age}s)\" >&2
+  exit 0
+fi
+echo \"another managed deploy is already running for this host (lock age \${age}s; ttl ${REMOTE_LOCK_TTL_SECONDS}s)\" >&2
+exit 1
+"
 }
 
 prune_remote_host_deploy_cache() {
@@ -334,13 +370,15 @@ verify_managed_guest_anywhere_access() {
       run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$server_port/health >/dev/null && curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && curl -fsS http://127.0.0.1:$server_port/system/remote-user-access'" 2>/dev/null || true
     )"
     is_enabled="$(
-      printf '%s' "$status_raw" | node -e '
+      printf '%s' "$status_raw" | EXPECTED_DEVICE_ID="$device_id" node -e '
 const fs = require("fs");
 const raw = fs.readFileSync(0, "utf8").trim();
 if (!raw) process.exit(0);
 try {
   const parsed = JSON.parse(raw);
   const enabled = parsed?.status?.enabled === true || parsed?.enabled === true;
+  const reportedDeviceId = parsed?.status?.deviceId ?? parsed?.deviceId;
+  const expectedDeviceId = process.env.EXPECTED_DEVICE_ID || "";
   const tunnelUrl =
     parsed?.status?.tunnelUrl ??
     parsed?.tunnelUrl ??
@@ -348,7 +386,12 @@ try {
     parsed?.tunnelInfo?.url ??
     parsed?.status?.publicUrl ??
     parsed?.publicUrl;
-  if (enabled && typeof tunnelUrl === "string" && tunnelUrl.trim()) process.stdout.write("1");
+  if (
+    enabled &&
+    reportedDeviceId === expectedDeviceId &&
+    typeof tunnelUrl === "string" &&
+    tunnelUrl.trim()
+  ) process.stdout.write("1");
 } catch {}
 ' 2>/dev/null
     )"
@@ -374,18 +417,14 @@ try {
   return 1
 }
 
-trap 'cleanup_remote_host_stage; release_remote_lock' ERR
-
 run_host_shell "
 set -e
 mkdir -p '$DEPLOY_ROOT/backups'
 mkdir -p '$host_payload_cache_root'
-if ! mkdir '$remote_lock_dir' 2>/dev/null; then
-  echo 'another managed deploy is already running for this host' >&2
-  exit 1
-fi
-rm -rf '$DEPLOY_ROOT/$deploy_id'
 " >/dev/null
+acquire_remote_lock
+trap 'cleanup_remote_host_stage; release_remote_lock' EXIT INT TERM ERR
+run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null
 prune_remote_host_deploy_cache
 
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
@@ -644,8 +683,8 @@ settings = payload.get('settings')
 if not isinstance(settings, dict):
     settings = {}
 
-settings.pop('remoteAccessDeviceId', None)
-settings.pop('runInVirtualMachine', None)
+settings['remoteAccessDeviceId'] = device_id
+settings['runInVirtualMachine'] = True
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['managedStartHidden'] = True
@@ -1065,9 +1104,15 @@ def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
 def tart_python(vm_name, argv, script_bytes, *, timeout=None):
+    encoded_script = base64.b64encode(script_bytes).decode('ascii')
+    runner = (
+        'import base64, sys; '
+        'encoded = sys.argv[1]; '
+        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
+    )
     return run(
-        [tart, 'exec', vm_name, 'python3', '-', *argv],
-        input_bytes=script_bytes,
+        [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
         timeout=timeout,
     )
 
@@ -1851,8 +1896,8 @@ settings = payload.get('settings')
 if not isinstance(settings, dict):
     settings = {}
 
-settings.pop('remoteAccessDeviceId', None)
-settings.pop('runInVirtualMachine', None)
+settings['remoteAccessDeviceId'] = device_id
+settings['runInVirtualMachine'] = True
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['managedStartHidden'] = True
@@ -2257,9 +2302,15 @@ def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
 def tart_python(vm_name, argv, script_bytes, *, timeout=None):
+    encoded_script = base64.b64encode(script_bytes).decode('ascii')
+    runner = (
+        'import base64, sys; '
+        'encoded = sys.argv[1]; '
+        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
+    )
     return run(
-        [tart, 'exec', vm_name, 'python3', '-', *argv],
-        input_bytes=script_bytes,
+        [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
         timeout=timeout,
     )
 

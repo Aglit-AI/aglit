@@ -32,7 +32,7 @@ const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 const CODEX_REFRESH_TIMEOUT_MS = 30_000;
 const TRUSTED_WORKER_PUBLIC_KEY =
-  'MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAoxN5PpTscWfpUx66keaErsa6xNa2Vv8LgOUTOGZ9eegzGQPLLEoyiPf3PmA805jalvZlUIOgkOAHE+CfvpdXfh1HlmkNpF/5KMAMLj7XAAITLm2IfrR5rTjcDz1Wzc6DASjKTRuVOcjuKQLcrVBUnCb4VCf1k6gP2VabcK1Mh9qkKx+Yx1JH+eeYJ0V2DwfNVIiXSHCW8yZjf8EfAtpmSfdA+r15H+Fzt+3hzLqHI+qlZvdFurvsqIQaYlVGIiWfDlQF2UhkLnkCJUWkz17/geiaCuwWeVC4qNYee2m+n1nrtpMeZ0NM5AHXHhwG2nJXAnJAYbUzLSysNGhyvb0Qj5YPPZnA7AoHO+XXnzQWsY5epuwzqDhnEwwee2M1NrReg1xoTmTfcDyx4STghbwvhfn9R3ZhFrFXYPYPpDZ9HE++RoUd0rCVpfYgNSUxMlrplTyMXRuskLfeE+xbeh2KthLHaiffpOvbvxWhyugTOvjBtYUsoGDOhwYQywyf+f0kYe8aELayqETsK+s3mIAKwFNDGBPOV8oYFJFp8ufY5mF/dwappKHHdmGYgTn4pDy1pE5n5A2oAFIEPSVWEts6ktyf6IZRfg7ejpP8CC2nQFX1AVuOFNIOU/8Ak1HpDOvtEIwhs2CBkQ6VHC/1b3JE+2ovgaiIB+9Dp40noi19cS8CAwEAAQ==';
+  'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 let codexTokenRefreshPromise: Promise<boolean> | null = null;
 
 const normalizePublicKeyMaterial = (input: string): string =>
@@ -183,8 +183,7 @@ const codexCliModelArgument = (model: string | null): string[] => {
   if (!model || model === 'codex') {
     return [];
   }
-  const normalizedModel = model === 'gpt-5.5' ? 'gpt-5.4' : model;
-  return ['--model', normalizedModel];
+  return ['--model', model];
 };
 
 const codexEventErrorMessage = (event: Record<string, unknown>): string | null => {
@@ -695,7 +694,9 @@ const handleCodexResponsesRequest = async (
     '-c',
     'tools.view_image=false',
     '-c',
-    'model_reasoning_effort=medium',
+    'model_reasoning_effort=high',
+    '-c',
+    'service_tier=fast',
     ...codexCliModelArgument(model),
     prompt,
   ];

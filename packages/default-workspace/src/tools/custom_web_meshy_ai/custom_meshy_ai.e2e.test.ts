@@ -50,7 +50,7 @@ function getDefaultUserDataPath(): string {
 
 function setToolApprovalModeNoneForE2E(): { restore: () => void } {
   const userData = getDefaultUserDataPath();
-  const settingsPath = path.join(userData, 'systemSettings.json');
+  const settingsPath = path.join(userData, 'system-settings.json');
   const prev = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, 'utf8') : null;
 
   let db: any = {};

@@ -49,7 +49,7 @@ Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock {
         root = $root
         appRootExists = Test-Path -LiteralPath $appRoot
         appDataExists = Test-Path -LiteralPath $appData
-        systemSettings = Get-TextTail -Path (Join-Path $appData 'systemSettings.json') -Lines 80
+        systemSettings = Get-TextTail -Path (Join-Path $appData 'system-settings.json') -Lines 80
         privateKeyExists = Test-Path -LiteralPath (Join-Path $appData 'app-rsa-key.pem')
         mainLogTail = Get-TextTail -Path $mainLog -Lines 80
         apiLogTail = Get-TextTail -Path $apiLog -Lines 80

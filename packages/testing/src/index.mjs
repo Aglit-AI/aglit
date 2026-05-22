@@ -1,9 +1,4 @@
-let runtime;
-try {
-  runtime = await import('./index.ts');
-} catch {
-  runtime = await import('../dist/index.js');
-}
+export * from './index.ts';
+import * as runtime from './index.ts';
 
-export const TestHarness = runtime.TestHarness;
 export default runtime;

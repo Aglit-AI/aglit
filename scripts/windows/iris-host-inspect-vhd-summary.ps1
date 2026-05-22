@@ -36,7 +36,7 @@ try {
 
   $startupCmdPath = Join-Path $startupDir 'Start Aglit AI Prod.cmd'
   $startupPs1Path = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
-  $systemSettingsPath = Join-Path $userDataDir 'systemSettings.json'
+  $systemSettingsPath = Join-Path $userDataDir 'system-settings.json'
 
   [ordered]@{
     vmName = $vmName

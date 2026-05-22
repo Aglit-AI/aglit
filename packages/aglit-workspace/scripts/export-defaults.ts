@@ -174,6 +174,10 @@ async function run(): Promise<void> {
     path.resolve(__dirname, '../assets'),
     path.join(outputRoot, 'assets')
   );
+  await copyDirectoryIfExists(
+    path.resolve(__dirname, '../runtime-scripts'),
+    path.join(outputRoot, 'scripts')
+  );
 
   console.log(
     JSON.stringify(

@@ -48,7 +48,7 @@ Invoke-Command -VMName $vmName -Credential $cred -ScriptBlock {
   )
   $userDataStates = @(
     foreach ($path in $userDataCandidates) {
-      $settingsPath = Join-Path $path 'systemSettings.json'
+      $settingsPath = Join-Path $path 'system-settings.json'
       [ordered]@{
         path = $path
         exists = Test-Path -LiteralPath $path

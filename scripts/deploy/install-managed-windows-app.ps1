@@ -704,7 +704,7 @@ try {
   if (-not (Test-Path -LiteralPath $runtimeUserDataRoot)) {
     New-Item -ItemType Directory -Path $runtimeUserDataRoot -Force | Out-Null
   }
-  $systemSettingsPath = Join-Path $runtimeUserDataRoot 'systemSettings.json'
+  $systemSettingsPath = Join-Path $runtimeUserDataRoot 'system-settings.json'
   $guestStepStartedAt = Get-Date
   if (-not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64)) {
     $privateKeyPath = Join-Path $runtimeUserDataRoot 'app-rsa-key.pem'

@@ -11,14 +11,14 @@ $scriptBlock = {
   )
 
   $candidatePaths = @(
-    'C:\Users\User\AppData\Roaming\Aglit AI\systemSettings.json',
-    'C:\Users\aglit.WINDEV2407EVAL\AppData\Roaming\Aglit AI\systemSettings.json',
-    'C:\Users\aglit\AppData\Roaming\Aglit AI\systemSettings.json'
+    'C:\Users\User\AppData\Roaming\Aglit AI\system-settings.json',
+    'C:\Users\aglit.WINDEV2407EVAL\AppData\Roaming\Aglit AI\system-settings.json',
+    'C:\Users\aglit\AppData\Roaming\Aglit AI\system-settings.json'
   )
 
   $settingsPath = $candidatePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
   if (-not $settingsPath) {
-    throw 'Unable to find systemSettings.json under expected Aglit AI user-data paths.'
+    throw 'Unable to find system-settings.json under expected Aglit AI user-data paths.'
   }
 
   $raw = Get-Content -LiteralPath $settingsPath -Raw

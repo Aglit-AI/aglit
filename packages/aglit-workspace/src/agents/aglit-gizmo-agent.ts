@@ -51,7 +51,7 @@ export const AGLIT_GIZMO_AGENT: AgentConfig = {
     avatarModel: 'avatar-sample-c-longhair',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
-    ttsVoice: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+    ttsVoice: '630ed21c-2c5c-41cf-9d82-10a7fd668370',
     sttProvider: 'cartesia',
     sttModel: 'ink-whisper',
   },

@@ -1,30 +1,22 @@
-import type { AgentConfig, ToolId } from '@aglit-ai/types';
+import { ROOT_AGENT_ID } from '@aglit-ai/default-workspace';
+import type { AgentConfig } from '@aglit-ai/types';
 import {
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
-const AGLE_TOOL_IDS: ToolId[] = [
-  'p1_chat',
-  'p1_custom',
-  'p1_terminal',
-  'p1_file',
-  'p1_browser',
-  'p1_task',
-];
-
 export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
-  baseAgentId: 'root-agent',
+  baseAgentId: ROOT_AGENT_ID,
   name: 'Agle',
-  version: 5, // Bump to trigger packaged agent resync
+  version: 7, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
     'Use this agent for high-confidence engineering execution in the Aglit AI codebase at ~/Projects/aglit-ai.',
   categories: ['Aglit', 'Engineering', 'Development'],
-  toolIds: AGLE_TOOL_IDS,
+  toolIds: [],
   startDirectory: '~/Projects/aglit-ai',
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,

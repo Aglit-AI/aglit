@@ -49,6 +49,14 @@ function run(): void {
     'Lucas engineering agent should inherit from the root agent.'
   );
   assert(
+    agleAgent.baseAgentId === 'root-agent',
+    'Agle principal engineering agent should inherit from the root agent.'
+  );
+  assert(
+    Array.isArray(agleAgent.toolIds) && agleAgent.toolIds.length === 0,
+    'Agle must not define its own tool IDs; it should inherit the root-agent tool set.'
+  );
+  assert(
     manifest.primaryAssistantAgentId === 'aglit-agle-agent',
     'Manifest should define aglit-agle-agent as the primary assistant.'
   );

@@ -54,8 +54,8 @@ try {
     startupStdout = & $readIfExists (Join-Path $runtimeProfileRoot 'aglit-startup-stdout.log')
     startupStderrPath = Join-Path $runtimeProfileRoot 'aglit-startup-stderr.log'
     startupStderr = & $readIfExists (Join-Path $runtimeProfileRoot 'aglit-startup-stderr.log')
-    systemSettingsPath = Join-Path $userDataDir 'systemSettings.json'
-    systemSettings = & $readIfExists (Join-Path $userDataDir 'systemSettings.json')
+    systemSettingsPath = Join-Path $userDataDir 'system-settings.json'
+    systemSettings = & $readIfExists (Join-Path $userDataDir 'system-settings.json')
   } | ConvertTo-Json -Depth 8
 } finally {
   if ($mounted) {

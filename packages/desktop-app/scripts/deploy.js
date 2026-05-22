@@ -3899,7 +3899,6 @@ function copyManagedLinuxSourceToPlatformBuild(sourceApp) {
 
 function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources = null }) {
   syncManagedWorkspaceResources(resourcesDir);
-  syncManagedActionToolsResources(resourcesDir);
 
   const sourceDirs =
     buildSources || {
@@ -3947,6 +3946,9 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
     run(command, { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
     return;
   }
+
+  syncManagedActionToolsResources(resourcesDir);
+
   if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
     const plainDesktopElectronAppDist = path.join(plainAppDir, 'dist-electron', 'desktop-app');
     const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
@@ -4812,7 +4814,6 @@ function prepareManagedLinuxFastPayload() {
   copyManagedLinuxUnpackedRootNodeModules(unpackedDir);
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
-  syncManagedActionToolsResources(resourcesDir);
   assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
     sourceDir: stageDir,

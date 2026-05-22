@@ -86,8 +86,12 @@ const allowlist = {
 
 const main = async () => {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const { privateKey: staleModelPrivateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const workerPrivateKey = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
   const workerPublicKey = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const staleModelWorkerPrivateKey = staleModelPrivateKey
+    .export({ format: 'der', type: 'pkcs8' })
+    .toString('base64');
   const upstreamPort = await listen(upstream);
   const modelProxy = createModelProxyServer({
     host: '127.0.0.1',
@@ -113,6 +117,7 @@ const main = async () => {
       {
         MODEL_COMPANY_ALLOWLIST: allowlist,
         MODEL_WORKER_BASE_URL: `http://127.0.0.1:${modelProxyPort}`,
+        AGLIT_MODEL_PROXY_WORKER_IDENTITY_PRIVATE_KEY: staleModelWorkerPrivateKey,
         AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: workerPrivateKey,
       } as any
     );

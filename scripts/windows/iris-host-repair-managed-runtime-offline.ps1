@@ -36,7 +36,7 @@ try {
   $startupCmdPath = Join-Path $startupDir 'Start Aglit AI Prod.cmd'
   $startupPs1Path = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
   $appDataRoot = Join-Path $runtimeProfileRoot 'AppData\Roaming\Aglit AI'
-  $systemSettingsPath = Join-Path $appDataRoot 'systemSettings.json'
+  $systemSettingsPath = Join-Path $appDataRoot 'system-settings.json'
   $startupMarkerPath = Join-Path $runtimeProfileRoot 'startup-marker.txt'
   $startupStdoutPath = Join-Path $runtimeProfileRoot 'aglit-startup-stdout.log'
   $startupStderrPath = Join-Path $runtimeProfileRoot 'aglit-startup-stderr.log'
@@ -74,7 +74,7 @@ try {
 @echo off
 >> "%USERPROFILE%\startup-marker.txt" echo ===== boot %DATE% %TIME% =====
 if not exist "%APPDATA%\Aglit AI" mkdir "%APPDATA%\Aglit AI"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Join-Path `$env:APPDATA 'Aglit AI\systemSettings.json'; `$j = @{}; if (Test-Path -LiteralPath `$p) { try { `$raw = Get-Content -LiteralPath `$p -Raw; if (-not [string]::IsNullOrWhiteSpace(`$raw)) { `$j = `$raw | ConvertFrom-Json -Depth 50 } } catch {} }; if (-not `$j.settings) { `$j | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{}) }; `$j.settings.enableAnywhereAccess = `$true; `$j.settings.isDemoComputer = `$true; `$j.settings.demoModeEnabled = `$true; `$j.settings.remoteAccessDeviceId = '__MANAGED_DEVICE_ID__'; `$j.settings.remoteAccessDeviceName = '__MANAGED_DEVICE_NAME__'; `$j.settings.updatedAt = [DateTime]::UtcNow.ToString('o'); `$j | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath `$p -Encoding UTF8"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Join-Path `$env:APPDATA 'Aglit AI\system-settings.json'; `$j = @{}; if (Test-Path -LiteralPath `$p) { try { `$raw = Get-Content -LiteralPath `$p -Raw; if (-not [string]::IsNullOrWhiteSpace(`$raw)) { `$j = `$raw | ConvertFrom-Json -Depth 50 } } catch {} }; if (-not `$j.settings) { `$j | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{}) }; `$j.settings.enableAnywhereAccess = `$true; `$j.settings.isDemoComputer = `$true; `$j.settings.demoModeEnabled = `$true; `$j.settings.remoteAccessDeviceId = '__MANAGED_DEVICE_ID__'; `$j.settings.remoteAccessDeviceName = '__MANAGED_DEVICE_NAME__'; `$j.settings.updatedAt = [DateTime]::UtcNow.ToString('o'); `$j | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath `$p -Encoding UTF8"
 if exist "%USERPROFILE%\aglit-startup-stdout.log" del /f /q "%USERPROFILE%\aglit-startup-stdout.log"
 if exist "%USERPROFILE%\aglit-startup-stderr.log" del /f /q "%USERPROFILE%\aglit-startup-stderr.log"
 set NODE_ENV=production
