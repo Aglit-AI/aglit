@@ -159,6 +159,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 
 guest_targets = json.loads(
@@ -228,9 +229,11 @@ def ensure_vm_display(vm_name):
         return
     info = tart_get(vm_name)
     if str(info.get('Display') or '').strip().lower() == vm_display.lower():
+        run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
         return
     stop_vm_if_running(vm_name)
     run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
 
 def ensure_vm_cpu_count(vm_name):
     if not vm_cpu_count:
@@ -256,6 +259,26 @@ def ensure_vm_disk_size(vm_name):
 def tart_shell(vm_name, script, *, timeout=None):
     return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout)
 
+def open_tart_host_ui():
+    if sys.platform != 'darwin':
+        return
+    run(['open', '-ga', 'Tart'], timeout=20, check=False)
+
+def start_tart_vm(vm_name, *, use_vnc=False):
+    if not use_vnc:
+        open_tart_host_ui()
+    args = [tart, 'run']
+    if use_vnc:
+        args.append('--vnc')
+    args.append(vm_name)
+    subprocess.Popen(
+        args,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
@@ -265,13 +288,7 @@ def ensure_vm_running(vm_name):
         except Exception:
             run([tart, 'stop', vm_name], timeout=90)
             wait_until_vm_stopped(vm_name)
-    subprocess.Popen(
-        [tart, 'run', vm_name],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    start_tart_vm(vm_name)
     deadline = time.time() + 180
     while time.time() < deadline:
         try:
@@ -283,6 +300,80 @@ def ensure_vm_running(vm_name):
             pass
         time.sleep(2)
     raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to boot.')
+
+def assert_guest_display_capture_ready(vm_name):
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+framebuffers="$(ioreg -r -c IOFramebuffer 2>/dev/null | grep -c IOFramebuffer || true)"
+display_connects="$(ioreg -r -c IODisplayConnect 2>/dev/null | grep -c IODisplayConnect || true)"
+displays="$(system_profiler SPDisplaysDataType -detailLevel mini 2>/dev/null | grep -E "Display Type|Resolution|Chipset Model" || true)"
+paravirt_display="$(ioreg -l 2>/dev/null | grep -c AppleParavirtDisplay || true)"
+window_server="$(pgrep -x WindowServer 2>/dev/null | wc -l | tr -d ' ')"
+capture_path="/tmp/aglit-managed-display-preflight.png"
+capture_error_path="/tmp/aglit-managed-display-preflight.err"
+rm -f "$capture_path" "$capture_error_path"
+if /usr/sbin/screencapture -x "$capture_path" >"$capture_error_path" 2>&1 && [ -s "$capture_path" ]; then
+  exit 0
+fi
+capture_error="$(cat "$capture_error_path" 2>/dev/null || true)"
+if [ "${paravirt_display:-0}" -gt 0 ] && [ "${window_server:-0}" -gt 0 ]; then
+  printf 'Managed Mac guest display preflight warning: screencapture did not produce a non-empty file, but WindowServer and AppleParavirtDisplay are present (IOFramebuffer=%s IODisplayConnect=%s error=%s displays=%s)\n' "$framebuffers" "$display_connects" "$capture_error" "$displays" >&2
+  exit 0
+fi
+printf 'Managed Mac guest has no captureable display surface (IOFramebuffer=%s IODisplayConnect=%s AppleParavirtDisplay=%s WindowServer=%s screencapture=0 error=%s displays=%s)\n' "$framebuffers" "$display_connects" "$paravirt_display" "$window_server" "$capture_error" "$displays" >&2
+exit 64
+''',
+        timeout=25,
+        check=False,
+    )
+    if result.returncode == 0:
+        return
+    stderr_text = result.stderr.decode(errors='replace').strip()
+    stdout_text = result.stdout.decode(errors='replace').strip()
+    detail = stderr_text or stdout_text or f'exit code {result.returncode}'
+    raise RuntimeError(detail)
+
+def wait_for_guest_agent(vm_name, timeout_s=180):
+    deadline = time.time() + timeout_s
+    last_error = 'guest agent not ready'
+    while time.time() < deadline:
+        try:
+            info = tart_get(vm_name)
+            if info.get('Running') is True:
+                tart_shell(vm_name, 'true', timeout=10)
+                return
+        except Exception as exc:
+            last_error = str(exc)
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart guest agent in "{vm_name}" to boot: {last_error}')
+
+def recover_guest_display_capture(vm_name, reason):
+    print(f'  capture preflight failed for {vm_name}; restarting Tart display surface: {reason}')
+    run([tart, 'stop', vm_name], timeout=90, check=False)
+    wait_until_vm_stopped(vm_name)
+    if vm_display:
+        run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
+    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+    start_tart_vm(vm_name)
+    wait_for_guest_agent(vm_name)
+    try:
+        assert_guest_display_capture_ready(vm_name)
+        return
+    except Exception as exc:
+        print(f'  built-in Tart display did not recover capture for {vm_name}; retrying with Tart VNC: {exc}')
+    run([tart, 'stop', vm_name], timeout=90, check=False)
+    wait_until_vm_stopped(vm_name)
+    start_tart_vm(vm_name, use_vnc=True)
+    wait_for_guest_agent(vm_name)
+    assert_guest_display_capture_ready(vm_name)
+
+def ensure_guest_display_capture_ready(vm_name):
+    try:
+        assert_guest_display_capture_ready(vm_name)
+    except Exception as exc:
+        recover_guest_display_capture(vm_name, str(exc))
 
 def sync_vm_guest_time(vm_name):
     host_epoch = int(time.time())
@@ -351,6 +442,7 @@ for target in guest_targets:
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
     sync_vm_guest_time(vm_name)
+    ensure_guest_display_capture_ready(vm_name)
     bootstrap_guest_policy(vm_name)
     print(f'Bootstrapped {device_name} [{vm_name}].')
 

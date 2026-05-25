@@ -3954,6 +3954,140 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     }
   }, 20_000);
 
+  it('keeps all scoped workspace devices selectable when authenticating a requested device', async () => {
+    const app = createApp();
+    const env = createEnv();
+    const macDevice = {
+      deviceId: 'device-mac',
+      deviceName: 'Demo Mac',
+      tunnelUrl: 'https://mac-owner-tunnel.example.com',
+      enabled: true,
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      companyId: 'aglit.ai',
+      ownerUserId: 'google_owner_mac',
+      ownerEmail: 'infra@aglit.ai',
+      lastUpdated: '2026-05-23T08:00:00.000Z',
+    };
+    const linuxDevice = {
+      deviceId: 'device-linux',
+      deviceName: 'Demo Linux',
+      tunnelUrl: 'https://linux-owner-tunnel.example.com',
+      enabled: true,
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      companyId: 'aglit.ai',
+      ownerUserId: 'google_owner_linux',
+      ownerEmail: 'infra@aglit.ai',
+      lastUpdated: '2026-05-23T08:01:00.000Z',
+    };
+
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-mac',
+      JSON.stringify(macDevice)
+    );
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-linux',
+      JSON.stringify(linuxDevice)
+    );
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:index:scope:company:aglit.ai:devices',
+      JSON.stringify({ devices: [macDevice, linuxDevice] })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_mac',
+      JSON.stringify({
+        userId: 'google_owner_mac',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-mac',
+            deviceName: 'Demo Mac',
+            tunnelUrl: 'https://mac-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-05-23T08:00:00.000Z',
+          },
+        ],
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_linux',
+      JSON.stringify({
+        userId: 'google_owner_linux',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-linux',
+            deviceName: 'Demo Linux',
+            tunnelUrl: 'https://linux-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-05-23T08:01:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (
+        request.url.startsWith('https://mac-owner-tunnel.example.com/remote-access/api/auth') ||
+        request.url.startsWith('http://device-mac-api.localhost:8788/remote-access/api/auth')
+      ) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            authMode: 'email',
+            authenticatedEmail: 'allen@aglit.ai',
+            sessionId: 'remote-session-device-selector',
+          }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }
+        );
+      }
+
+      if (request.url.startsWith('https://linux-owner-tunnel.example.com/')) {
+        throw new Error(`Requested Mac auth should not proxy through Linux: ${request.url}`);
+      }
+
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-mac',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email: 'allen@aglit.ai' }),
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(200);
+      const payload = (await response.json()) as {
+        deviceId?: string;
+        selectedDeviceId?: string | null;
+        availableDevices?: Array<{ deviceId: string; deviceName: string }>;
+      };
+      expect(payload).toEqual(
+        expect.objectContaining({
+          deviceId: 'device-mac',
+          selectedDeviceId: 'device-mac',
+        })
+      );
+      expect(payload.availableDevices).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ deviceId: 'device-mac', deviceName: 'Demo Mac' }),
+          expect.objectContaining({ deviceId: 'device-linux', deviceName: 'Demo Linux' }),
+        ])
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 15_000);
+
   it('routes workspace email code requests through the canonical public auth endpoint', async () => {
     const app = createApp();
     const env = createEnv();

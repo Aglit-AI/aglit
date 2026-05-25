@@ -9,6 +9,7 @@ param(
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
+  [string]$ManagedDeviceAccountsBase64 = '',
   [switch]$UnpackedRuntimeOnly,
   [int]$LaunchWaitSeconds = 45,
   [int]$GuestHealthWaitSeconds = 60
@@ -78,22 +79,43 @@ function Invoke-GuestCommandWithRetry {
     [System.Management.Automation.PSCredential]$Credential,
     [scriptblock]$ScriptBlock,
     [object[]]$ArgumentList = @(),
-    [int]$MaxAttempts = 5
+    [int]$MaxAttempts = 5,
+    [switch]$UseSession
   )
 
   $lastError = $null
   for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
     try {
-      $invokeArgs = @{
-        VMName = $VmName
-        Credential = $Credential
-        ScriptBlock = $ScriptBlock
-        ErrorAction = 'Stop'
+      if ($UseSession) {
+        $session = $null
+        try {
+          $session = New-PSSession -VMName $VmName -Credential $Credential -ErrorAction Stop
+          $sessionInvokeArgs = @{
+            Session = $session
+            ScriptBlock = $ScriptBlock
+            ErrorAction = 'Stop'
+          }
+          if ($ArgumentList.Count -gt 0) {
+            $sessionInvokeArgs.ArgumentList = $ArgumentList
+          }
+          return Invoke-Command @sessionInvokeArgs
+        } finally {
+          if ($null -ne $session) {
+            Remove-PSSession -Session $session -ErrorAction SilentlyContinue
+          }
+        }
+      } else {
+        $invokeArgs = @{
+          VMName = $VmName
+          Credential = $Credential
+          ScriptBlock = $ScriptBlock
+          ErrorAction = 'Stop'
+        }
+        if ($ArgumentList.Count -gt 0) {
+          $invokeArgs.ArgumentList = $ArgumentList
+        }
+        return Invoke-Command @invokeArgs
       }
-      if ($ArgumentList.Count -gt 0) {
-        $invokeArgs.ArgumentList = $ArgumentList
-      }
-      return Invoke-Command @invokeArgs
     } catch {
       $lastError = $_
       if ($attempt -ge $MaxAttempts) {
@@ -599,6 +621,7 @@ $guestInstallPayloadJson = [ordered]@{
   managedDeviceId = $ManagedDeviceId
   managedDeviceName = $ManagedDeviceName
   managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
+  managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
   hostUtcIso = $hostUtcIsoForLaunch
   launchWaitSeconds = $LaunchWaitSeconds
   guestHealthWaitSeconds = $GuestHealthWaitSeconds
@@ -623,7 +646,7 @@ $stepStartedAt = Get-Date
 $installInvokeError = $null
 $installInvokeOutput = $null
 try {
-  $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  $guestInstallScriptBlock = {
   param($payloadPath)
 
   $payloadJson = Get-Content -LiteralPath $payloadPath -Raw -Encoding UTF8
@@ -646,14 +669,15 @@ try {
   } catch {}
   if ($guestHealthWaitSeconds -lt 5) {
     $guestHealthWaitSeconds = 5
-  } elseif ($guestHealthWaitSeconds -gt 180) {
-    $guestHealthWaitSeconds = 180
+  } elseif ($guestHealthWaitSeconds -gt 300) {
+    $guestHealthWaitSeconds = 300
   }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
+  $managedDeviceAccountsBase64 = [string]$payload.managedDeviceAccountsBase64
   $hostUtcIso = [string]$payload.hostUtcIso
   $resultPath = [string]$payload.resultPath
   $guestInstallStartedAt = Get-Date
@@ -674,6 +698,7 @@ try {
     }) | Out-Null
   }
 
+  try {
   $guestStepStartedAt = Get-Date
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
@@ -711,13 +736,22 @@ try {
     $privateKeyBytes = [System.Convert]::FromBase64String($managedDevicePrivateKeyBase64)
     [System.IO.File]::WriteAllBytes($privateKeyPath, $privateKeyBytes)
   }
+  if (-not [string]::IsNullOrWhiteSpace($managedDeviceAccountsBase64) -and -not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+    $managedAccountsDir = Join-Path $runtimeUserDataRoot (Join-Path 'managed-accounts' $managedDeviceId)
+    if (-not (Test-Path -LiteralPath $managedAccountsDir)) {
+      New-Item -ItemType Directory -Path $managedAccountsDir -Force | Out-Null
+    }
+    $managedAccountsPath = Join-Path $managedAccountsDir 'accounts.json'
+    $managedAccountsBytes = [System.Convert]::FromBase64String($managedDeviceAccountsBase64)
+    [System.IO.File]::WriteAllBytes($managedAccountsPath, $managedAccountsBytes)
+  }
   if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
     $existingSystemSettings = $null
     if (Test-Path -LiteralPath $systemSettingsPath) {
       try {
         $existingRaw = Get-Content -LiteralPath $systemSettingsPath -Raw -ErrorAction Stop
         if (-not [string]::IsNullOrWhiteSpace($existingRaw)) {
-          $existingSystemSettings = $existingRaw | ConvertFrom-Json -Depth 50
+          $existingSystemSettings = $existingRaw | ConvertFrom-Json
         }
       } catch {}
     }
@@ -735,6 +769,7 @@ try {
     $settingsObject | Add-Member -NotePropertyName enableAnywhereAccess -NotePropertyValue $true -Force
     $settingsObject | Add-Member -NotePropertyName isDemoComputer -NotePropertyValue $true -Force
     $settingsObject | Add-Member -NotePropertyName demoModeEnabled -NotePropertyValue $true -Force
+    $settingsObject | Add-Member -NotePropertyName toolApprovalMode -NotePropertyValue 'intelligent' -Force
     if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
       $settingsObject | Add-Member -NotePropertyName remoteAccessDeviceId -NotePropertyValue $managedDeviceId -Force
     }
@@ -1253,6 +1288,8 @@ try {
     }
 
     $requiredChecks = @(
+      '@hurdlegroup\robotjs\package.json',
+      '@hurdlegroup\robotjs\build\Release\robotjs.node',
       'better-sqlite3\package.json',
       'better-sqlite3\build\Release\better_sqlite3.node',
       'cloudflared\bin\cloudflared.exe',
@@ -1836,6 +1873,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
         enableAnywhereAccess = $true
         isDemoComputer = $true
         demoModeEnabled = $true
+        toolApprovalMode = 'intelligent'
       }
       if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
         $managedSettingsBody.remoteAccessDeviceId = $managedDeviceId
@@ -1937,51 +1975,122 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     'managed-health-not-ready'
   }
 
-  $installResultJson = [ordered]@{
-    appExe = $exePath
-    appAsar = $destPath
-    appAsarSize = (Get-Item -LiteralPath $destPath).Length
-    runtimeUserName = $runtimeUserName
-    runtimeProfileRoot = $runtimeProfileRoot
-    startupScriptPath = $startupScriptPath
-    startupRunnerPath = $startupRunnerPath
-    startupLogPath = $startupLogPath
-    startupScheduledTask = $scheduledTaskName
-    startupStdoutPath = $startupStdoutPath
-    startupStderrPath = $startupStderrPath
-    copyMethod = $payload.copyMethod
-    health = $health
-    healthReady = [bool]$health
-    healthFailureContext = $healthFailureContext
-    managedRemoteAccessUpdate = $managedRemoteAccessUpdate
-    remoteUserAccessStatus = $remoteUserAccessStatus
-    timings = @($guestTimings)
-    launch = [ordered]@{
-      method = 'scheduled-task'
-      pid = $(if ($launchProcess) { $launchProcess.Id } else { $null })
-      sessionId = $launchSessionId
-      explorerSessionIds = $explorerSessionIds
-      hasExited = $false
-      exitCode = $null
-    }
-    processes = @(
+  $appAsarSize = $null
+  try {
+    $appAsarSize = (Get-Item -LiteralPath $destPath -ErrorAction Stop).Length
+  } catch {}
+
+  $processes = @()
+  $processDiagnosticsError = $null
+  try {
+    $processes = @(
       Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $_.ProcessName -like 'Aglit*' -or $_.ProcessName -like 'cloudflared*' } |
         Select-Object ProcessName, Id, Path
     )
-    appPrivacy = [ordered]@{
-      policyKey = $privacyPolicyKey
-      letAppsAccessCamera = (Get-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessCamera').LetAppsAccessCamera
-      letAppsAccessMicrophone = (Get-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessMicrophone').LetAppsAccessMicrophone
-      webcamConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam' -Name 'Value').Value
-      webcamDesktopConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged' -Name 'Value').Value
-      microphoneConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone' -Name 'Value').Value
-      microphoneDesktopConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged' -Name 'Value').Value
+  } catch {
+    $processDiagnosticsError = $_.Exception.Message
+  }
+
+  $appPrivacy = [ordered]@{
+    policyKey = $privacyPolicyKey
+  }
+  $appPrivacyDiagnosticsError = $null
+  try {
+    $appPrivacy['letAppsAccessCamera'] = (Get-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessCamera' -ErrorAction Stop).LetAppsAccessCamera
+    $appPrivacy['letAppsAccessMicrophone'] = (Get-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessMicrophone' -ErrorAction Stop).LetAppsAccessMicrophone
+    $appPrivacy['webcamConsent'] = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam' -Name 'Value' -ErrorAction Stop).Value
+    $appPrivacy['webcamDesktopConsent'] = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged' -Name 'Value' -ErrorAction Stop).Value
+    $appPrivacy['microphoneConsent'] = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone' -Name 'Value' -ErrorAction Stop).Value
+    $appPrivacy['microphoneDesktopConsent'] = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged' -Name 'Value' -ErrorAction Stop).Value
+  } catch {
+    $appPrivacyDiagnosticsError = $_.Exception.Message
+  }
+
+  $diagnosticsError = $null
+  if ($processDiagnosticsError -or $appPrivacyDiagnosticsError) {
+    $diagnosticsError = [ordered]@{
+      processes = $processDiagnosticsError
+      appPrivacy = $appPrivacyDiagnosticsError
     }
+  }
+  $installStatus = 'health_not_ready'
+  if ([bool]$health) {
+    $installStatus = 'ok'
+  }
+  $launchPid = $null
+  if ($launchProcess) {
+    $launchPid = $launchProcess.Id
+  }
+
+  $installResultJson = [ordered]@{
+    status = $installStatus
+    healthReady = [bool]$health
+    appExe = $exePath
+    appAsar = $destPath
+    appAsarSize = $appAsarSize
+    runtimeUserName = $runtimeUserName
+    runtimeProfileRoot = $runtimeProfileRoot
+    copyMethod = [string]$payload.copyMethod
+    health = $health
+    startupScheduledTask = $scheduledTaskName
+    startupLogPath = $startupLogPath
+    startupStdoutPath = $startupStdoutPath
+    startupStderrPath = $startupStderrPath
+    launchPid = $launchPid
+    launchSessionId = $launchSessionId
+    diagnosticsProcessesError = $processDiagnosticsError
+    diagnosticsAppPrivacyError = $appPrivacyDiagnosticsError
   } | ConvertTo-Json -Depth 6 -Compress
   Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
   'managed-install-result-written'
-  } -ArgumentList @($guestInstallPayloadTemp) -MaxAttempts 1
+  } catch {
+    $failureErrorMessage = 'unknown error'
+    $failureErrorType = 'unknown'
+    $failureScriptStackTrace = ''
+    $failureLastCompletedStep = ''
+    try {
+      $failureErrorMessage = [string]$_.Exception.Message
+      $failureErrorType = [string]$_.Exception.GetType().FullName
+      $failureScriptStackTrace = [string]$_.ScriptStackTrace
+      if ($guestTimings.Count -gt 0) {
+        $failureLastCompletedStep = [string]$guestTimings[$guestTimings.Count - 1].name
+      }
+    } catch {}
+    $failureResultJson = [ordered]@{
+      status = 'failed'
+      healthReady = $false
+      error = $failureErrorMessage
+      errorType = $failureErrorType
+      scriptStackTrace = $failureScriptStackTrace
+      lastCompletedStep = $failureLastCompletedStep
+      appExe = $exePath
+      appAsar = $destPath
+    } | ConvertTo-Json -Depth 6 -Compress
+    try {
+      Set-Content -LiteralPath $resultPath -Value $failureResultJson -Encoding UTF8
+      'managed-install-result-written'
+    } catch {}
+    throw
+  }
+  }
+
+  $guestInstallScriptTemp = "$guestInstallPayloadTemp.installer.ps1"
+  $hostGuestInstallScriptPath = Join-Path $env:TEMP ("aglit-managed-guest-install-{0}.ps1" -f ([Guid]::NewGuid().ToString('N')))
+  try {
+    Set-Content -LiteralPath $hostGuestInstallScriptPath -Value $guestInstallScriptBlock.ToString() -Encoding UTF8
+    Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostGuestInstallScriptPath -GuestTempPath $guestInstallScriptTemp | Out-Null
+    $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+      param($scriptPath, $payloadPath)
+
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath $payloadPath
+      if ($LASTEXITCODE -ne 0) {
+        throw "Managed Windows guest installer exited with code $LASTEXITCODE"
+      }
+    } -ArgumentList @($guestInstallScriptTemp, $guestInstallPayloadTemp) -MaxAttempts 1
+  } finally {
+    Remove-Item -LiteralPath $hostGuestInstallScriptPath -Force -ErrorAction SilentlyContinue
+  }
 } catch {
   $installInvokeError = $_
   Write-Warning "Managed Windows guest install command returned a remoting error; attempting to read guest result file. $($_.Exception.Message)"
@@ -2004,87 +2113,28 @@ try {
     throw
   }
 
-  Write-Warning "Unable to read managed Windows guest result file after remoting error; checking health directly. $($_.Exception.Message)"
+  Write-Warning "Unable to read managed Windows guest result file after remoting error. $($_.Exception.Message)"
 }
 
 if ([string]::IsNullOrWhiteSpace([string]$result) -and $null -ne $installInvokeError) {
-  $fallbackHealthRaw = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
-    try {
-      (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 5).Content
-    } catch {
-      ''
-    }
-  } -MaxAttempts 2
-
-  if ([string]::IsNullOrWhiteSpace([string]$fallbackHealthRaw)) {
-    throw $installInvokeError
-  }
-
-  $fallbackHealth = $null
-  try {
-    $fallbackHealth = [string]$fallbackHealthRaw | ConvertFrom-Json -Depth 10
-  } catch {
-    $fallbackHealth = [ordered]@{ status = 'ok'; raw = [string]$fallbackHealthRaw }
-  }
-
-  $result = [ordered]@{
-    appExe = $guestAppExe
-    appAsar = $guestDest
-    appAsarSize = $(if (Test-Path -LiteralPath $HostSource -PathType Leaf) { (Get-Item -LiteralPath $HostSource).Length } else { $null })
-    runtimeUserName = $guestRuntimeUserName
-    runtimeProfileRoot = $guestRuntimeProfileRoot
-    startupScriptPath = ''
-    startupRunnerPath = ''
-    startupLogPath = ''
-    startupScheduledTask = 'AglitAI-Managed-Startup'
-    startupStdoutPath = ''
-    startupStderrPath = ''
-    copyMethod = $copyMethod
-    health = $fallbackHealth
-    recoveredFromRemotingError = $true
-    remotingError = $installInvokeError.Exception.Message
-    timings = @()
-    launch = [ordered]@{
-      method = 'scheduled-task'
-      pid = $null
-      sessionId = $null
-      hasExited = $false
-      exitCode = $null
-    }
-    processes = @()
-    appPrivacy = [ordered]@{}
-  } | ConvertTo-Json -Depth 6 -Compress
+  throw $installInvokeError
 }
 
 $parsedResult = $null
-$resultText = [string]$result
+$resultText = ((@($result) | ForEach-Object { [string]$_ }) -join '').Trim().Trim([char]0xFEFF)
 try {
-  $parsedResult = $resultText | ConvertFrom-Json -Depth 20
+  $parsedResult = $resultText | ConvertFrom-Json
 } catch {
   $jsonStart = $resultText.IndexOf('{')
   $jsonEnd = $resultText.LastIndexOf('}')
   if ($jsonStart -ge 0 -and $jsonEnd -gt $jsonStart) {
     try {
-      $parsedResult = $resultText.Substring($jsonStart, $jsonEnd - $jsonStart + 1) | ConvertFrom-Json -Depth 20
+      $parsedResult = $resultText.Substring($jsonStart, $jsonEnd - $jsonStart + 1) | ConvertFrom-Json
     } catch {
-      if ($resultText -match '"recoveredFromRemotingError"\s*:\s*true' -and $resultText -match '"status"\s*:\s*"ok"') {
-        $parsedResult = [pscustomobject]@{
-          appExe = $guestAppExe
-          timings = @()
-        }
-      } else {
-        throw "Managed Windows guest install returned non-JSON output: $resultText"
-      }
-    }
-  } else {
-    if ($resultText -match '"recoveredFromRemotingError"\s*:\s*true' -and $resultText -match '"status"\s*:\s*"ok"') {
-      $parsedResult = [pscustomobject]@{
-        appExe = $guestAppExe
-        timings = @()
-      }
-    } else {
       throw "Managed Windows guest install returned non-JSON output: $resultText"
     }
+  } else {
+    throw "Managed Windows guest install returned non-JSON output: $resultText"
   }
 }
 

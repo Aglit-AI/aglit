@@ -9,6 +9,7 @@ param(
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
+  [string]$ManagedDeviceAccountsBase64 = '',
   [string]$StdoutPath = '',
   [string]$StderrPath = '',
   [string]$ExitCodePath = '',
@@ -31,6 +32,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $ManagedDeviceId = [string]$config.managedDeviceId
   $ManagedDeviceName = [string]$config.managedDeviceName
   $ManagedDevicePrivateKeyBase64 = [string]$config.managedDevicePrivateKeyBase64
+  $ManagedDeviceAccountsBase64 = [string]$config.managedDeviceAccountsBase64
   $StdoutPath = [string]$config.stdoutPath
   $StderrPath = [string]$config.stderrPath
   $ExitCodePath = [string]$config.exitCodePath
@@ -100,6 +102,28 @@ function Format-PowerShellArgument {
   return '"' + ($Value -replace '"', '\"') + '"'
 }
 
+function Test-ManagedInstallResultSucceeded {
+  param(
+    [object]$Result
+  )
+
+  if ($null -eq $Result) {
+    return $false
+  }
+
+  $status = [string]$Result.status
+  $appExe = [string]$Result.appExe
+  $healthReadyValue = $Result.healthReady
+  $healthReady = $false
+  if ($healthReadyValue -is [bool]) {
+    $healthReady = $healthReadyValue
+  } elseif ($null -ne $healthReadyValue -and [string]$healthReadyValue -ieq 'true') {
+    $healthReady = $true
+  }
+
+  return ($status -eq 'ok' -and $healthReady -eq $true -and -not [string]::IsNullOrWhiteSpace($appExe))
+}
+
 $argList = @(
   '-ExecutionPolicy', 'Bypass',
   '-NoProfile',
@@ -120,6 +144,9 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
   $argList += @('-ManagedDevicePrivateKeyBase64', $ManagedDevicePrivateKeyBase64)
+}
+if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceAccountsBase64)) {
+  $argList += @('-ManagedDeviceAccountsBase64', $ManagedDeviceAccountsBase64)
 }
 if ($useUnpackedRuntimeOnly) {
   $argList += '-UnpackedRuntimeOnly'
@@ -159,19 +186,19 @@ try {
     } else {
       ''
     }
-    $hasJsonResult = $false
+    $hasSuccessfulResult = $false
     $jsonStart = $stdoutRaw.IndexOf('{')
     $jsonEnd = $stdoutRaw.LastIndexOf('}')
     if ($jsonStart -ge 0 -and $jsonEnd -gt $jsonStart) {
       try {
         $parsedResult = $stdoutRaw.Substring($jsonStart, $jsonEnd - $jsonStart + 1) | ConvertFrom-Json -ErrorAction Stop
-        $hasJsonResult = -not [string]::IsNullOrWhiteSpace([string]$parsedResult.appExe)
+        $hasSuccessfulResult = Test-ManagedInstallResultSucceeded -Result $parsedResult
       } catch {
-        $hasJsonResult = $false
+        $hasSuccessfulResult = $false
       }
     }
-    if (-not $hasJsonResult) {
-      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but did not emit a valid install result JSON'
+    if (-not $hasSuccessfulResult) {
+      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but did not emit explicit successful install result JSON with status=ok and healthReady=true'
       $exitCode = 1
     } elseif ($stderrRaw -match '(?im)(^|\\b)(NativeCommandError|Error opening archive|Failed to extract managed runtime archive|Guest file copy verification failed)') {
       Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but stderr contains a fatal install error'

@@ -30,11 +30,13 @@ WATCHDOG_INTERVAL_SECONDS="${AGLIT_LINUX_WATCHDOG_INTERVAL_SECONDS:-60}"
 WATCHDOG_RUN_ONCE="${AGLIT_LINUX_WATCHDOG_RUN_ONCE:-0}"
 GUEST_SSH_TIMEOUT_SECONDS="${AGLIT_LINUX_GUEST_SSH_TIMEOUT_SECONDS:-15}"
 PUBLIC_ALIAS_FAILURES_BEFORE_REPAIR="${AGLIT_LINUX_PUBLIC_ALIAS_FAILURES_BEFORE_REPAIR:-3}"
+LOCAL_APP_FAILURES_BEFORE_REPAIR="${AGLIT_LINUX_LOCAL_APP_FAILURES_BEFORE_REPAIR:-3}"
 PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS:-900}"
 TUNNEL_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_TUNNEL_REPAIR_COOLDOWN_SECONDS:-300}"
 APP_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_APP_REPAIR_COOLDOWN_SECONDS:-300}"
 
 PUBLIC_ALIAS_FAILURE_COUNT=0
+LOCAL_APP_FAILURE_COUNT=0
 LAST_PUBLIC_ALIAS_REPAIR_EPOCH=0
 LAST_TUNNEL_REPAIR_EPOCH=0
 LAST_APP_REPAIR_EPOCH=0
@@ -204,7 +206,7 @@ public_alias_healthy() {
 trigger_anywhere_access() {
   [[ -n "${AGLIT_LINUX_DEVICE_ID}" ]] || return 0
   log "triggering Anywhere Access tunnel startup"
-  guest_ssh "curl -fsS -X PUT http://127.0.0.1:49117/system/user-settings -H 'content-type: application/json' --data '{\"enableAnywhereAccess\":true,\"isDemoComputer\":true,\"demoModeEnabled\":true,\"remoteAccessDeviceId\":\"${AGLIT_LINUX_DEVICE_ID}\",\"remoteAccessDeviceName\":\"${AGLIT_LINUX_DEVICE_NAME}\"}' >/dev/null" >/dev/null 2>&1 || true
+  guest_ssh "curl -fsS -X PUT http://127.0.0.1:49117/system/user-settings -H 'content-type: application/json' --data '{\"enableAnywhereAccess\":true,\"isDemoComputer\":true,\"demoModeEnabled\":true,\"toolApprovalMode\":\"intelligent\",\"remoteAccessDeviceId\":\"${AGLIT_LINUX_DEVICE_ID}\",\"remoteAccessDeviceName\":\"${AGLIT_LINUX_DEVICE_NAME}\"}' >/dev/null" >/dev/null 2>&1 || true
 }
 
 install_or_restart_app() {
@@ -293,8 +295,16 @@ run_check() {
 
   ensure_guest_keep_awake
 
-  if ! local_app_healthy; then
-    maybe_repair_app "local app health check failed" || true
+  if local_app_healthy; then
+    LOCAL_APP_FAILURE_COUNT=0
+  else
+    LOCAL_APP_FAILURE_COUNT=$((LOCAL_APP_FAILURE_COUNT + 1))
+    if (( LOCAL_APP_FAILURE_COUNT < LOCAL_APP_FAILURES_BEFORE_REPAIR )); then
+      log "local app health check failed (${LOCAL_APP_FAILURE_COUNT}/${LOCAL_APP_FAILURES_BEFORE_REPAIR}); leaving guest/app running"
+      return 1
+    fi
+    maybe_repair_app "local app health check failed after ${LOCAL_APP_FAILURE_COUNT} checks" || true
+    LOCAL_APP_FAILURE_COUNT=0
   fi
 
   if ! tunnel_healthy; then

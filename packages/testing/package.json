@@ -8,7 +8,7 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.mjs",
-      "require": "./dist/index.js"
+      "require": "./src/index.ts"
     }
   },
   "scripts": {

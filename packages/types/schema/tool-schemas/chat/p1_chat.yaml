@@ -13,6 +13,17 @@ $defs:
           - string
           - "null"
         description: Chat model.
+      reasoningEffort:
+        type:
+          - string
+          - "null"
+        enum:
+          - low
+          - medium
+          - high
+          - xhigh
+          - null
+        description: Provider-agnostic reasoning effort.
       visionProvider:
         type:
           - string

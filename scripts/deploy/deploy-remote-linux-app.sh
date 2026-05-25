@@ -196,6 +196,7 @@ const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(data.managedDevicePrivateKeyBase64 || "");
 '
 )"
+MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAGED_DEVICE_ID/accounts.json"
 
 if [[ -z "$SSH_HOST" || -z "$MANAGED_DEVICE_ID" ]]; then
   echo "Managed Linux registry resolution did not return sshHost and managedDeviceId." >&2
@@ -308,6 +309,26 @@ ssh -i \"\$guest_key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o User
 " 2>/dev/null || true
 }
 
+public_remote_access_health_ready() {
+  local health_url="https://${MANAGED_DEVICE_ID}-api.aglit.ai/remote-access/api/health"
+  curl -fsS --max-time 12 "$health_url" >/dev/null 2>&1
+}
+
+guest_cloudflared_ready() {
+  local project_q ssh_port_q guest_key_q
+  project_q="$(shell_quote "$HOST_PROJECT_DIR")"
+  ssh_port_q="$(shell_quote "$SSH_PORT")"
+  guest_key_q="$(shell_quote "$HOST_GUEST_SSH_KEY_PATH")"
+  run_host_shell "
+set -e
+cd $project_q
+guest_port=$ssh_port_q
+guest_key=$guest_key_q
+ssh -i \"\$guest_key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p \"\$guest_port\" aglit@127.0.0.1 \
+  'pgrep -x cloudflared >/dev/null'
+" >/dev/null 2>&1
+}
+
 wait_for_remote_access_enabled() {
   local attempt=1
   local status_raw=""
@@ -316,7 +337,7 @@ wait_for_remote_access_enabled() {
   while (( attempt <= ACCESS_READY_ATTEMPTS )); do
     status_raw="$(capture_guest_remote_user_access_status)"
     is_ready="$(printf '%s' "$status_raw" | extract_remote_access_ready)"
-    if [[ "$is_ready" == "1" ]]; then
+    if [[ "$is_ready" == "1" ]] && guest_cloudflared_ready && public_remote_access_health_ready; then
       return 0
     fi
     sleep "$ACCESS_READY_SLEEP_SECONDS"
@@ -476,6 +497,23 @@ tail -80 artifacts/run-vm.log >&2 || true
 exit 1
 "
 
+if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
+  echo "Copying managed account credentials into the guest runtime profile..."
+  managed_account_b64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
+  managed_account_b64_q="$(shell_quote "$managed_account_b64")"
+  managed_account_guest_dir_q="$(shell_quote "/home/aglit/.config/Aglit AI/managed-accounts/$MANAGED_DEVICE_ID")"
+  managed_account_guest_file_q="$(shell_quote "/home/aglit/.config/Aglit AI/managed-accounts/$MANAGED_DEVICE_ID/accounts.json")"
+  run_host_shell "
+set -e
+tmp=\"\$(mktemp)\"
+printf '%s' $managed_account_b64_q | base64 -d > \"\$tmp\"
+ssh -i $host_guest_key_path_q -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 \"mkdir -p $managed_account_guest_dir_q\"
+scp -i $host_guest_key_path_q -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -P '$SSH_PORT' \"\$tmp\" aglit@127.0.0.1:$managed_account_guest_file_q
+ssh -i $host_guest_key_path_q -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 \"chmod 600 $managed_account_guest_file_q\"
+rm -f \"\$tmp\"
+"
+fi
+
 echo "Installing and launching managed Linux app inside guest..."
 managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
 managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
@@ -503,9 +541,9 @@ env \
   scripts/vm/linux/install-managed-app.sh
 "
 
-echo "Waiting for managed Linux Anywhere Access to become ready with an active tunnel URL..."
+echo "Waiting for managed Linux Anywhere Access to become ready and publicly reachable..."
 if ! wait_for_remote_access_enabled; then
-  echo "Managed Linux guest did not report ready Anywhere Access with an active tunnel URL for ${MANAGED_DEVICE_ID}" >&2
+  echo "Managed Linux guest did not expose publicly reachable Anywhere Access for ${MANAGED_DEVICE_ID}" >&2
   exit 1
 fi
 

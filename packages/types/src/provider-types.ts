@@ -18,6 +18,20 @@ export interface ProviderModelInfo {
  */
 export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
 export const DEFAULT_AGLIT_MODEL = 'gpt-5.5';
+export const PROVIDER_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
+export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
+
+export function normalizeProviderReasoningEffort(
+  value?: string | null
+): ProviderReasoningEffort | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  return PROVIDER_REASONING_EFFORTS.includes(normalized as ProviderReasoningEffort)
+    ? (normalized as ProviderReasoningEffort)
+    : null;
+}
 
 export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom'>;
 
@@ -362,12 +376,21 @@ export interface TTSModelInfo {
   isDefault?: boolean;
 }
 
+/** Cartesia voice-agent presets recommended for stable conversational assistants. */
+export const CARTESIA_VOICE_AGENT_VOICE_IDS = {
+  feminine: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
+  masculine: '228fca29-3a0a-435c-8728-5cb483251068',
+} as const;
+
 export const TTS_MODELS: Record<Exclude<TTSProvider, 'custom'>, TTSModelInfo[]> = {
   cartesia: [
     {
       id: 'sonic-3.5',
       name: 'Cartesia Sonic 3.5',
-      voices: ['630ed21c-2c5c-41cf-9d82-10a7fd668370'],
+      voices: [
+        CARTESIA_VOICE_AGENT_VOICE_IDS.feminine,
+        CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
+      ],
       isDefault: true,
     },
   ],
@@ -524,7 +547,7 @@ export const ROOT_AGENT_AVATAR_ID = 'aglit';
 /** Default avatar ID for new agents */
 export const DEFAULT_NEW_AGENT_AVATAR_ID = 'avatar-sample-a';
 /** Default TTS voice ID for new agents */
-export const DEFAULT_NEW_AGENT_VOICE_ID = 'af_bella';
+export const DEFAULT_NEW_AGENT_VOICE_ID = CARTESIA_VOICE_AGENT_VOICE_IDS.feminine;
 
 export const AVATAR_MODELS: AvatarModelInfo[] = [
   {

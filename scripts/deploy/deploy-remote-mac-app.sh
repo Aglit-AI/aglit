@@ -57,6 +57,7 @@ GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
+CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1920x1200px}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -207,10 +208,29 @@ process.stdout.write(raw.replace(/[^A-Za-z0-9._-]+/g, "-"));
 '
 )"
 GUEST_TARGETS_B64="$(
-  printf '%s' "$resolved_host_json" | node -e '
+  printf '%s' "$resolved_host_json" | ROOT_DIR="$ROOT_DIR" node -e '
 const fs = require("fs");
+const path = require("path");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
-process.stdout.write(Buffer.from(JSON.stringify(data.guestTargets || []), "utf8").toString("base64"));
+const repoRoot = process.env.ROOT_DIR || process.cwd();
+const targets = data.guestTargets || [];
+for (const target of targets) {
+  const deviceId = typeof target.deviceId === "string" ? target.deviceId.trim() : "";
+  if (!deviceId) continue;
+  const accountPath = path.join(
+    repoRoot,
+    "packages",
+    "managed-devices",
+    "secrets",
+    "accounts",
+    deviceId,
+    "accounts.json"
+  );
+  if (fs.existsSync(accountPath)) {
+    target.accountCredentialsBase64 = fs.readFileSync(accountPath).toString("base64");
+  }
+}
+process.stdout.write(Buffer.from(JSON.stringify(targets), "utf8").toString("base64"));
 '
 )"
 GUEST_TARGET_LABELS="$(
@@ -516,7 +536,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q python3 -' \
+  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_CAPTURE_DISPLAY=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -527,7 +547,8 @@ remote_env_cmd="$(
     "$SIGN_STAGED_APP" \
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
-    "$DELTA_UNPACKED_RUNTIME_ONLY"
+    "$DELTA_UNPACKED_RUNTIME_ONLY" \
+    "$CAPTURE_DISPLAY"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
@@ -542,6 +563,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_SIGN_IDENTITY="$SIGN_IDENTITY" \
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
+    HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
     python3 - <<'PY'
 import base64
 import json
@@ -565,6 +587,7 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
+capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -688,6 +711,7 @@ settings['runInVirtualMachine'] = True
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['managedStartHidden'] = True
+settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
 if not isinstance(provider_settings, dict):
     provider_settings = {}
@@ -803,6 +827,30 @@ key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
 with open(key_path, 'w', encoding='utf-8') as handle:
     handle.write(private_key_pem)
 os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+'''.encode('utf-8')
+
+managed_account_seed_script = r'''
+import base64
+import os
+import stat
+import sys
+
+app_support_name = sys.argv[1]
+device_id = sys.argv[2]
+accounts_b64 = sys.argv[3]
+
+if not accounts_b64:
+    raise SystemExit(0)
+
+accounts_bytes = base64.b64decode(accounts_b64.encode('utf-8'))
+accounts_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name, 'managed-accounts', device_id)
+)
+os.makedirs(accounts_dir, exist_ok=True)
+accounts_path = os.path.join(accounts_dir, 'accounts.json')
+with open(accounts_path, 'wb') as handle:
+    handle.write(accounts_bytes)
+os.chmod(accounts_path, stat.S_IRUSR | stat.S_IWUSR)
 '''.encode('utf-8')
 
 managed_launch_agent_seed_script = r'''
@@ -1055,6 +1103,26 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
+def open_tart_host_ui():
+    if sys.platform != 'darwin':
+        return
+    run(['open', '-ga', 'Tart'], timeout=20, check=False)
+
+def start_tart_vm(vm_name, *, use_vnc=False):
+    if not use_vnc:
+        open_tart_host_ui()
+    args = [tart, 'run']
+    if use_vnc:
+        args.append('--vnc')
+    args.append(vm_name)
+    subprocess.Popen(
+        args,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
@@ -1064,12 +1132,7 @@ def ensure_vm_running(vm_name):
         except Exception:
             run([tart, 'stop', vm_name], timeout=60)
             wait_until_vm_stopped(vm_name)
-    subprocess.Popen(
-        [tart, 'run', vm_name],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    start_tart_vm(vm_name)
     deadline = time.time() + 60
     while time.time() < deadline:
         info = tart_get(vm_name)
@@ -1091,6 +1154,80 @@ def ensure_vm_running(vm_name):
     raise RuntimeError(
         f'Timed out waiting for Tart guest agent in "{vm_name}" to become ready: {last_error}'
     )
+
+def assert_guest_display_capture_ready(vm_name):
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+framebuffers="$(ioreg -r -c IOFramebuffer 2>/dev/null | grep -c IOFramebuffer || true)"
+display_connects="$(ioreg -r -c IODisplayConnect 2>/dev/null | grep -c IODisplayConnect || true)"
+displays="$(system_profiler SPDisplaysDataType -detailLevel mini 2>/dev/null | grep -E "Display Type|Resolution|Chipset Model" || true)"
+paravirt_display="$(ioreg -l 2>/dev/null | grep -c AppleParavirtDisplay || true)"
+window_server="$(pgrep -x WindowServer 2>/dev/null | wc -l | tr -d ' ')"
+capture_path="/tmp/aglit-managed-display-preflight.png"
+capture_error_path="/tmp/aglit-managed-display-preflight.err"
+rm -f "$capture_path" "$capture_error_path"
+if /usr/sbin/screencapture -x "$capture_path" >"$capture_error_path" 2>&1 && [ -s "$capture_path" ]; then
+  exit 0
+fi
+capture_error="$(cat "$capture_error_path" 2>/dev/null || true)"
+if [ "${paravirt_display:-0}" -gt 0 ] && [ "${window_server:-0}" -gt 0 ]; then
+  printf 'Managed Mac guest display preflight warning: screencapture did not produce a non-empty file, but WindowServer and AppleParavirtDisplay are present (IOFramebuffer=%s IODisplayConnect=%s error=%s displays=%s)\n' "$framebuffers" "$display_connects" "$capture_error" "$displays" >&2
+  exit 0
+fi
+printf 'Managed Mac guest has no captureable display surface (IOFramebuffer=%s IODisplayConnect=%s AppleParavirtDisplay=%s WindowServer=%s screencapture=0 error=%s displays=%s)\n' "$framebuffers" "$display_connects" "$paravirt_display" "$window_server" "$capture_error" "$displays" >&2
+exit 64
+''',
+        timeout=25,
+        check=False,
+    )
+    if result.returncode == 0:
+        return
+    stderr_text = result.stderr.decode(errors='replace').strip()
+    stdout_text = result.stdout.decode(errors='replace').strip()
+    detail = stderr_text or stdout_text or f'exit code {result.returncode}'
+    raise RuntimeError(detail)
+
+def wait_for_guest_agent(vm_name, timeout_s=180):
+    deadline = time.time() + timeout_s
+    last_error = 'guest agent not ready'
+    while time.time() < deadline:
+        try:
+            info = tart_get(vm_name)
+            if info.get('Running') is True:
+                tart_shell(vm_name, 'true', timeout=10)
+                sync_vm_guest_time(vm_name)
+                return
+        except Exception as exc:
+            last_error = str(exc)
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart guest agent in "{vm_name}" to boot: {last_error}')
+
+def recover_guest_display_capture(vm_name, reason):
+    print(f'  capture preflight failed for {vm_name}; restarting Tart display surface: {reason}')
+    run([tart, 'stop', vm_name], timeout=90, check=False)
+    wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
+    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+    start_tart_vm(vm_name)
+    wait_for_guest_agent(vm_name)
+    try:
+        assert_guest_display_capture_ready(vm_name)
+        return
+    except Exception as exc:
+        print(f'  built-in Tart display did not recover capture for {vm_name}; retrying with Tart VNC: {exc}')
+    run([tart, 'stop', vm_name], timeout=90, check=False)
+    wait_until_vm_stopped(vm_name)
+    start_tart_vm(vm_name, use_vnc=True)
+    wait_for_guest_agent(vm_name)
+    assert_guest_display_capture_ready(vm_name)
+
+def ensure_guest_display_capture_ready(vm_name):
+    try:
+        assert_guest_display_capture_ready(vm_name)
+    except Exception as exc:
+        recover_guest_display_capture(vm_name, str(exc))
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     return run(
@@ -1228,10 +1365,21 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 pkill -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
 pkill -f 'Aglit AI' >/dev/null 2>&1 || true
 pkill -f 'chrome-native-host' >/dev/null 2>&1 || true
 pkill -f 'screen-capture-helper' >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! pgrep -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 &&
+     ! pgrep -f 'chrome-native-host' >/dev/null 2>&1 &&
+     ! pgrep -f 'screen-capture-helper' >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -1381,6 +1529,19 @@ def seed_guest_device_identity(vm_name, guest):
         timeout=15,
     )
 
+def seed_guest_managed_accounts(vm_name, guest):
+    accounts_b64 = guest.get('accountCredentialsBase64') or ''
+    if not accounts_b64:
+        return
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    device_id = guest.get('deviceId') or ''
+    tart_python(
+        vm_name,
+        [app_support_name, device_id, accounts_b64],
+        managed_account_seed_script,
+        timeout=15,
+    )
+
 def remove_guest_duplicate_apps(vm_name, target_app):
     home_duplicate = os.path.expanduser('~/Applications/Aglit AI.app')
     if os.path.normpath(home_duplicate) == os.path.normpath(target_app):
@@ -1415,10 +1576,27 @@ def assert_guest_managed_launch_agent(vm_name):
 set -e
 uid="$(id -u)"
 label="ai.aglit.desktop.managed"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+managed_app_path="/Applications/Aglit AI.app"
+launch_agent_ready() {
+  launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
+    pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
+}
+deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if launch_agent_ready; then
+    exit 0
+  fi
+  if [ -f "$plist" ]; then
+    launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl load -w "$plist" >/dev/null 2>&1 || true
+    launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+  fi
+  sleep 2
+done
 launchctl print "gui/$uid/$label" >/dev/null
-pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null
+pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
-        timeout=20,
+        timeout=75,
     )
 
 def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
@@ -1482,18 +1660,55 @@ seed_managed_tcc_db() {{
   [ -w "$tcc_db" ] || return 0
   sqlite_bin="$(command -v sqlite3 || true)"
   [ -n "$sqlite_bin" ] || return 0
+  tcc_now="$(date +%s)"
+  has_last_reminded="$("$sqlite_bin" "$tcc_db" "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
+  csreq_hex_for_client() {{
+    client_path="$1"
+    [ -e "$client_path" ] || return 0
+    designated_req="$(codesign -dr - "$client_path" 2>&1 | awk -F ' => ' '/designated/ {{ print $2; exit }}')"
+    [ -n "$designated_req" ] || return 0
+    csreq_path="/tmp/aglit-managed-tcc-csreq-$$.bin"
+    rm -f "$csreq_path"
+    /usr/bin/csreq -r="$designated_req" -b "$csreq_path" >/dev/null 2>&1 || return 0
+    if command -v xxd >/dev/null 2>&1; then
+      xxd -p "$csreq_path" | tr -d '\n'
+    else
+      od -An -tx1 -v "$csreq_path" | tr -d ' \n'
+    fi
+    rm -f "$csreq_path"
+  }}
+  insert_tcc_allow() {{
+    service="$1"
+    client="$2"
+    client_type="$3"
+    csreq_hex="${{4:-}}"
+    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+    if [ -n "$csreq_hex" ]; then
+      if [ "$has_last_reminded" = "1" ]; then
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+      else
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
+      fi
+    else
+      if [ "$has_last_reminded" = "1" ]; then
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+      else
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
+      fi
+    fi
+  }}
   app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
   renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
   gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
   screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
   for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
     for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$client',0,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+      insert_tcc_allow "$service" "$client" 0
     done
     for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
       [ -e "$client" ] || continue
-      escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+      csreq_hex="$(csreq_hex_for_client "$client")"
+      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
     done
   done
   for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
@@ -1513,7 +1728,7 @@ launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
-for attempt in 1 2 3 4 5; do
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
   if launch_agent_ready; then
     exit 0
   fi
@@ -1534,7 +1749,7 @@ done
 launchctl print "gui/$uid/$label" >/dev/null
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
-        timeout=20,
+        timeout=40,
     )
     assert_guest_managed_launch_agent(vm_name)
 
@@ -1603,6 +1818,7 @@ fi
 if delta_js_only:
     for guest in guest_targets:
         ensure_vm_running(guest['vmName'])
+        ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             print('canonical app is missing before payload build; preparing full bundle fallback')
             delta_js_only = False
@@ -1629,9 +1845,11 @@ try:
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
+        ensure_guest_display_capture_ready(vm_name)
         try:
             seed_remote_access_device(vm_name, device_id, device_name)
             seed_guest_device_identity(vm_name, guest)
+            seed_guest_managed_accounts(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
@@ -1762,6 +1980,7 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
+capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -1901,6 +2120,7 @@ settings['runInVirtualMachine'] = True
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['managedStartHidden'] = True
+settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
 if not isinstance(provider_settings, dict):
     provider_settings = {}
@@ -2016,6 +2236,30 @@ key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
 with open(key_path, 'w', encoding='utf-8') as handle:
     handle.write(private_key_pem)
 os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+'''.encode('utf-8')
+
+managed_account_seed_script = r'''
+import base64
+import os
+import stat
+import sys
+
+app_support_name = sys.argv[1]
+device_id = sys.argv[2]
+accounts_b64 = sys.argv[3]
+
+if not accounts_b64:
+    raise SystemExit(0)
+
+accounts_bytes = base64.b64decode(accounts_b64.encode('utf-8'))
+accounts_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name, 'managed-accounts', device_id)
+)
+os.makedirs(accounts_dir, exist_ok=True)
+accounts_path = os.path.join(accounts_dir, 'accounts.json')
+with open(accounts_path, 'wb') as handle:
+    handle.write(accounts_bytes)
+os.chmod(accounts_path, stat.S_IRUSR | stat.S_IWUSR)
 '''.encode('utf-8')
 
 managed_launch_agent_seed_script = r'''
@@ -2253,6 +2497,26 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
+def open_tart_host_ui():
+    if sys.platform != 'darwin':
+        return
+    run(['open', '-ga', 'Tart'], timeout=20, check=False)
+
+def start_tart_vm(vm_name, *, use_vnc=False):
+    if not use_vnc:
+        open_tart_host_ui()
+    args = [tart, 'run']
+    if use_vnc:
+        args.append('--vnc')
+    args.append(vm_name)
+    subprocess.Popen(
+        args,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
@@ -2262,12 +2526,7 @@ def ensure_vm_running(vm_name):
         except Exception:
             run([tart, 'stop', vm_name], timeout=60)
             wait_until_vm_stopped(vm_name)
-    subprocess.Popen(
-        [tart, 'run', vm_name],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    start_tart_vm(vm_name)
     deadline = time.time() + 60
     while time.time() < deadline:
         info = tart_get(vm_name)
@@ -2289,6 +2548,80 @@ def ensure_vm_running(vm_name):
     raise RuntimeError(
         f'Timed out waiting for Tart guest agent in "{vm_name}" to become ready: {last_error}'
     )
+
+def assert_guest_display_capture_ready(vm_name):
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+framebuffers="$(ioreg -r -c IOFramebuffer 2>/dev/null | grep -c IOFramebuffer || true)"
+display_connects="$(ioreg -r -c IODisplayConnect 2>/dev/null | grep -c IODisplayConnect || true)"
+displays="$(system_profiler SPDisplaysDataType -detailLevel mini 2>/dev/null | grep -E "Display Type|Resolution|Chipset Model" || true)"
+paravirt_display="$(ioreg -l 2>/dev/null | grep -c AppleParavirtDisplay || true)"
+window_server="$(pgrep -x WindowServer 2>/dev/null | wc -l | tr -d ' ')"
+capture_path="/tmp/aglit-managed-display-preflight.png"
+capture_error_path="/tmp/aglit-managed-display-preflight.err"
+rm -f "$capture_path" "$capture_error_path"
+if /usr/sbin/screencapture -x "$capture_path" >"$capture_error_path" 2>&1 && [ -s "$capture_path" ]; then
+  exit 0
+fi
+capture_error="$(cat "$capture_error_path" 2>/dev/null || true)"
+if [ "${paravirt_display:-0}" -gt 0 ] && [ "${window_server:-0}" -gt 0 ]; then
+  printf 'Managed Mac guest display preflight warning: screencapture did not produce a non-empty file, but WindowServer and AppleParavirtDisplay are present (IOFramebuffer=%s IODisplayConnect=%s error=%s displays=%s)\n' "$framebuffers" "$display_connects" "$capture_error" "$displays" >&2
+  exit 0
+fi
+printf 'Managed Mac guest has no captureable display surface (IOFramebuffer=%s IODisplayConnect=%s AppleParavirtDisplay=%s WindowServer=%s screencapture=0 error=%s displays=%s)\n' "$framebuffers" "$display_connects" "$paravirt_display" "$window_server" "$capture_error" "$displays" >&2
+exit 64
+''',
+        timeout=25,
+        check=False,
+    )
+    if result.returncode == 0:
+        return
+    stderr_text = result.stderr.decode(errors='replace').strip()
+    stdout_text = result.stdout.decode(errors='replace').strip()
+    detail = stderr_text or stdout_text or f'exit code {result.returncode}'
+    raise RuntimeError(detail)
+
+def wait_for_guest_agent(vm_name, timeout_s=180):
+    deadline = time.time() + timeout_s
+    last_error = 'guest agent not ready'
+    while time.time() < deadline:
+        try:
+            info = tart_get(vm_name)
+            if info.get('Running') is True:
+                tart_shell(vm_name, 'true', timeout=10)
+                sync_vm_guest_time(vm_name)
+                return
+        except Exception as exc:
+            last_error = str(exc)
+        time.sleep(2)
+    raise RuntimeError(f'Timed out waiting for Tart guest agent in "{vm_name}" to boot: {last_error}')
+
+def recover_guest_display_capture(vm_name, reason):
+    print(f'  capture preflight failed for {vm_name}; restarting Tart display surface: {reason}')
+    run([tart, 'stop', vm_name], timeout=90, check=False)
+    wait_until_vm_stopped(vm_name)
+    run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
+    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+    start_tart_vm(vm_name)
+    wait_for_guest_agent(vm_name)
+    try:
+        assert_guest_display_capture_ready(vm_name)
+        return
+    except Exception as exc:
+        print(f'  built-in Tart display did not recover capture for {vm_name}; retrying with Tart VNC: {exc}')
+    run([tart, 'stop', vm_name], timeout=90, check=False)
+    wait_until_vm_stopped(vm_name)
+    start_tart_vm(vm_name, use_vnc=True)
+    wait_for_guest_agent(vm_name)
+    assert_guest_display_capture_ready(vm_name)
+
+def ensure_guest_display_capture_ready(vm_name):
+    try:
+        assert_guest_display_capture_ready(vm_name)
+    except Exception as exc:
+        recover_guest_display_capture(vm_name, str(exc))
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     return run(
@@ -2426,10 +2759,21 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 pkill -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
 pkill -f 'Aglit AI' >/dev/null 2>&1 || true
 pkill -f 'chrome-native-host' >/dev/null 2>&1 || true
 pkill -f 'screen-capture-helper' >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! pgrep -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 &&
+     ! pgrep -f 'chrome-native-host' >/dev/null 2>&1 &&
+     ! pgrep -f 'screen-capture-helper' >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -2566,6 +2910,19 @@ def seed_guest_device_identity(vm_name, guest):
         timeout=15,
     )
 
+def seed_guest_managed_accounts(vm_name, guest):
+    accounts_b64 = guest.get('accountCredentialsBase64') or ''
+    if not accounts_b64:
+        return
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    device_id = guest.get('deviceId') or ''
+    tart_python(
+        vm_name,
+        [app_support_name, device_id, accounts_b64],
+        managed_account_seed_script,
+        timeout=15,
+    )
+
 def remove_guest_duplicate_apps(vm_name, target_app):
     home_duplicate = os.path.expanduser('~/Applications/Aglit AI.app')
     if os.path.normpath(home_duplicate) == os.path.normpath(target_app):
@@ -2600,10 +2957,27 @@ def assert_guest_managed_launch_agent(vm_name):
 set -e
 uid="$(id -u)"
 label="ai.aglit.desktop.managed"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+managed_app_path="/Applications/Aglit AI.app"
+launch_agent_ready() {
+  launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
+    pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
+}
+deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if launch_agent_ready; then
+    exit 0
+  fi
+  if [ -f "$plist" ]; then
+    launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl load -w "$plist" >/dev/null 2>&1 || true
+    launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+  fi
+  sleep 2
+done
 launchctl print "gui/$uid/$label" >/dev/null
-pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null
+pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
-        timeout=20,
+        timeout=75,
     )
 
 def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
@@ -2667,18 +3041,55 @@ seed_managed_tcc_db() {{
   [ -w "$tcc_db" ] || return 0
   sqlite_bin="$(command -v sqlite3 || true)"
   [ -n "$sqlite_bin" ] || return 0
+  tcc_now="$(date +%s)"
+  has_last_reminded="$("$sqlite_bin" "$tcc_db" "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
+  csreq_hex_for_client() {{
+    client_path="$1"
+    [ -e "$client_path" ] || return 0
+    designated_req="$(codesign -dr - "$client_path" 2>&1 | awk -F ' => ' '/designated/ {{ print $2; exit }}')"
+    [ -n "$designated_req" ] || return 0
+    csreq_path="/tmp/aglit-managed-tcc-csreq-$$.bin"
+    rm -f "$csreq_path"
+    /usr/bin/csreq -r="$designated_req" -b "$csreq_path" >/dev/null 2>&1 || return 0
+    if command -v xxd >/dev/null 2>&1; then
+      xxd -p "$csreq_path" | tr -d '\n'
+    else
+      od -An -tx1 -v "$csreq_path" | tr -d ' \n'
+    fi
+    rm -f "$csreq_path"
+  }}
+  insert_tcc_allow() {{
+    service="$1"
+    client="$2"
+    client_type="$3"
+    csreq_hex="${{4:-}}"
+    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+    if [ -n "$csreq_hex" ]; then
+      if [ "$has_last_reminded" = "1" ]; then
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+      else
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
+      fi
+    else
+      if [ "$has_last_reminded" = "1" ]; then
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+      else
+        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
+      fi
+    fi
+  }}
   app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
   renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
   gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
   screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
   for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
     for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$client',0,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+      insert_tcc_allow "$service" "$client" 0
     done
     for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
       [ -e "$client" ] || continue
-      escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-      "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,flags,last_modified) values ('$service','$escaped_client',1,2,4,1,0,cast(strftime('%s','now') as integer));" || true
+      csreq_hex="$(csreq_hex_for_client "$client")"
+      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
     done
   done
   for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
@@ -2698,7 +3109,7 @@ launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
-for attempt in 1 2 3 4 5; do
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
   if launch_agent_ready; then
     exit 0
   fi
@@ -2719,7 +3130,7 @@ done
 launchctl print "gui/$uid/$label" >/dev/null
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
-        timeout=20,
+        timeout=40,
     )
     assert_guest_managed_launch_agent(vm_name)
 
@@ -2788,6 +3199,7 @@ fi
 if delta_js_only:
     for guest in guest_targets:
         ensure_vm_running(guest['vmName'])
+        ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             print('canonical app is missing before payload build; preparing full bundle fallback')
             delta_js_only = False
@@ -2814,9 +3226,11 @@ try:
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
+        ensure_guest_display_capture_ready(vm_name)
         try:
             seed_remote_access_device(vm_name, device_id, device_name)
             seed_guest_device_identity(vm_name, guest)
+            seed_guest_managed_accounts(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)

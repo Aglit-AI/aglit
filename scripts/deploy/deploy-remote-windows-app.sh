@@ -41,7 +41,7 @@ GUEST_USER="${AGLIT_MANAGED_WINDOWS_GUEST_USER:-aglit}"
 GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-REDACTED_GUEST_PASSWORD}"
 UNPACKED_RUNTIME_ONLY=0
 INSTALL_TIMEOUT_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS:-900}"
-GUEST_HEALTH_WAIT_SECONDS="${AGLIT_MANAGED_WINDOWS_GUEST_HEALTH_WAIT_SECONDS:-60}"
+GUEST_HEALTH_WAIT_SECONDS="${AGLIT_MANAGED_WINDOWS_GUEST_HEALTH_WAIT_SECONDS:-180}"
 POLL_INTERVAL_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_POLL_SECONDS:-2}"
 SSH_RETRY_COUNT="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_COUNT:-5}"
 SSH_RETRY_DELAY_SECONDS="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_DELAY_SECONDS:-2}"
@@ -75,7 +75,7 @@ if ! [[ "$INSTALL_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]]; then
   INSTALL_TIMEOUT_SECONDS=180
 fi
 if ! [[ "$GUEST_HEALTH_WAIT_SECONDS" =~ ^[0-9]+$ ]] || (( GUEST_HEALTH_WAIT_SECONDS < 5 )); then
-  GUEST_HEALTH_WAIT_SECONDS=60
+  GUEST_HEALTH_WAIT_SECONDS=180
 fi
 if ! [[ "$POLL_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( POLL_INTERVAL_SECONDS < 1 )); then
   POLL_INTERVAL_SECONDS=2
@@ -390,6 +390,11 @@ MANAGED_DEVICE_NAME="$(
 MANAGED_DEVICE_PRIVATE_KEY_BASE64="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDevicePrivateKeyBase64 || "");'
 )"
+MANAGED_DEVICE_ACCOUNTS_BASE64=""
+MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAGED_DEVICE_ID/accounts.json"
+if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
+  MANAGED_DEVICE_ACCOUNTS_BASE64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
+fi
 
 if [[ -z "$HOST_STAGING_PATH" ]]; then
   source_app_leaf="$(basename "$SOURCE_APP")"
@@ -527,6 +532,7 @@ const [
   managedDeviceId,
   managedDeviceName,
   managedDevicePrivateKeyBase64,
+  managedDeviceAccountsBase64,
   stdoutPath,
   stderrPath,
   exitCodePath,
@@ -544,6 +550,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   managedDeviceId,
   managedDeviceName,
   managedDevicePrivateKeyBase64,
+  managedDeviceAccountsBase64,
   stdoutPath,
   stderrPath,
   exitCodePath,
@@ -551,7 +558,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
@@ -654,6 +661,10 @@ if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
       echo "Managed Windows install runner failed and the guest did not become ready." >&2
     fi
+    exit 1
+  fi
+  if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
+    echo "Managed Windows install runner failed; guest readiness is diagnostic only and does not prove this deploy installed successfully." >&2
     exit 1
   fi
   log_timing "verify-managed-guest-anywhere-access" "$tunnel_started_at"

@@ -41,6 +41,7 @@ const isProdMode = args.includes('--prod') || args.includes('--remote');
 
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
+warnIfEmailDeliveryUnavailable();
 
 // Worker configurations - use production wrangler.toml files but with local/remote mode
 // Each worker needs a unique port AND inspector port to avoid conflicts
@@ -179,6 +180,38 @@ const LOCAL_OVERRIDES = {
   DEV_SUBDOMAIN_PROXY_PORT: String(LOCAL_SUBDOMAIN_PROXY_PORT),
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
+
+function hasGmailServiceAccountDeliveryConfig() {
+  const hasJson = Boolean(process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON);
+  const hasSplitCredentials = Boolean(
+    process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL &&
+      process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY
+  );
+  return (
+    Boolean(process.env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL) &&
+    (hasJson || hasSplitCredentials)
+  );
+}
+
+function warnIfEmailDeliveryUnavailable() {
+  if (isProdMode) {
+    return;
+  }
+  if (hasGmailServiceAccountDeliveryConfig()) {
+    return;
+  }
+
+  console.warn(
+    [
+      `${YELLOW}⚠️  Local email-code delivery is not configured for Gmail service-account sending.${RESET}`,
+      '   Required: GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL plus either',
+      '   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON or both',
+      '   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL and GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY.',
+      '   Without these, POST /auth/email/request-code will return email_login_delivery_unavailable.',
+      '   Use `pnpm --filter @aglit-ai/public-api run dev:prod` when you need local code with remote service-account secrets.',
+    ].join('\n')
+  );
+}
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
 const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost';

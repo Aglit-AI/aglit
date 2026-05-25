@@ -2350,12 +2350,18 @@ const attachDeviceInfoToAuthPayload = (
   if (payload.deviceId === undefined) {
     payload.deviceId = device.deviceId;
   }
+  if (payload.selectedDeviceId === undefined) {
+    payload.selectedDeviceId = device.deviceId;
+  }
   if (payload._challengeDeviceId === undefined) {
     payload._challengeDeviceId = device.deviceId;
   }
   const publicDeviceName = typeof device.deviceName === 'string' ? device.deviceName.trim() : '';
   if (publicDeviceName && payload.deviceName === undefined) {
     payload.deviceName = publicDeviceName;
+  }
+  if (publicDeviceName && payload.selectedDeviceName === undefined) {
+    payload.selectedDeviceName = publicDeviceName;
   }
 
   const challenge = payload.challenge;
@@ -6872,16 +6878,12 @@ const serveRemoteAccessPageEntry = async (
           resolveDeterministicDeviceOverrides(requestedDeviceId)
         )
       : null;
-    let availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedDevice
-      ? [deterministicRequestedDevice]
-      : [];
+    let availableWorkspaceDevices: DeviceRegistration[] = [];
     try {
-      if (!deterministicRequestedDevice) {
-        availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
-          getRemoteEnv(c),
-          workspaceId
-        );
-      }
+      availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
+        getRemoteEnv(c),
+        workspaceId
+      );
     } catch (error) {
       console.warn('[RemoteChatProxy] Failed to list published workspace devices for page entry', {
         workspaceId,
@@ -6889,6 +6891,9 @@ const serveRemoteAccessPageEntry = async (
         error: error instanceof Error ? error.message : String(error),
       });
       availableWorkspaceDevices = [];
+    }
+    if (availableWorkspaceDevices.length === 0 && deterministicRequestedDevice) {
+      availableWorkspaceDevices = [deterministicRequestedDevice];
     }
     const orderedWorkspaceDevices = orderDevicesByHealthAndRecency(availableWorkspaceDevices);
     const requestedDevice =
@@ -8267,10 +8272,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             resolveDeterministicDeviceOverrides(requestedDeviceId)
           )
         : null;
-    const availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedAuthDevice
-      ? [deterministicRequestedAuthDevice]
-      : hasScopedAccessContext
-        ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
+    const availableWorkspaceDevices: DeviceRegistration[] = hasScopedAccessContext
+      ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
+      : deterministicRequestedAuthDevice
+        ? [deterministicRequestedAuthDevice]
         : [];
     let parsedAuthBody: Record<string, unknown> | null = null;
     let challengeDeviceId: string | null = null;

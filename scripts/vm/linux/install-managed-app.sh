@@ -118,6 +118,7 @@ patterns = [
     re.compile(r"/tmp/\.mount_Aglit\."),
     re.compile(r"app\.asar.*desktop"),
     re.compile(r"cloudflared tunnel .*--url http://localhost:49118"),
+    re.compile(r"cloudflared tunnel .*--token"),
 ]
 self_pid = os.getpid()
 parent_pid = os.getppid()
@@ -215,6 +216,7 @@ patterns = [
     re.compile(r"/tmp/\.mount_Aglit\."),
     re.compile(r"app\.asar.*desktop"),
     re.compile(r"cloudflared tunnel .*--url http://localhost:49118"),
+    re.compile(r"cloudflared tunnel .*--token"),
 ]
 self_pid = os.getpid()
 parent_pid = os.getppid()
@@ -360,9 +362,98 @@ if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ||
     x11-xserver-utils \
     xvfb \
     chromium-browser \
+    snapd \
     xdg-utils \
     curl
 fi
+
+is_playwright_browser_path() {
+  local candidate="${1:-}"
+  local resolved=""
+  if [[ -n "${candidate}" ]]; then
+    resolved="$(readlink -f "${candidate}" 2>/dev/null || printf '%s' "${candidate}")"
+  fi
+  [[ "${candidate}" == *"/.cache/ms-playwright/"* || "${candidate}" == *"/ms-playwright/"* ||
+     "${resolved}" == *"/.cache/ms-playwright/"* || "${resolved}" == *"/ms-playwright/"* ]]
+}
+
+is_usable_chromium_bin() {
+  local candidate="${1:-}"
+  if [[ -z "${candidate}" || ! -x "${candidate}" ]]; then
+    return 1
+  fi
+  if is_playwright_browser_path "${candidate}"; then
+    return 1
+  fi
+
+  local version_output=""
+  version_output="$(timeout 8s "${candidate}" --version 2>&1 || true)"
+  if [[ "${version_output}" != *"Google Chrome"* && "${version_output}" != *"Chromium"* ]]; then
+    return 1
+  fi
+  if [[ "${version_output}" == *"requires the chromium snap"* ||
+        "${version_output}" == *"cannot communicate with server"* ]]; then
+    return 1
+  fi
+  return 0
+}
+
+find_usable_chromium_bin() {
+  local candidate=""
+  local resolved=""
+  for candidate in google-chrome google-chrome-stable /snap/bin/chromium /var/lib/snapd/snap/bin/chromium chromium chromium-browser; do
+    if [[ "${candidate}" == /* ]]; then
+      resolved="${candidate}"
+    elif command -v "${candidate}" >/dev/null 2>&1; then
+      resolved="$(command -v "${candidate}")"
+    else
+      continue
+    fi
+    if is_usable_chromium_bin "${resolved}"; then
+      printf '%s\n' "${resolved}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_linux_browser_runtime() {
+  if [[ "${ENSURE_CHROMIUM_EXTENSION}" != "1" ]]; then
+    return 0
+  fi
+  if find_usable_chromium_bin >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if ! command -v snap >/dev/null 2>&1; then
+    sudo apt-get update
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y snapd
+  fi
+  sudo systemctl enable --now snapd.socket >/dev/null 2>&1 || true
+  sudo systemctl start snapd.service >/dev/null 2>&1 || true
+  if ! timeout 300s sudo snap install chromium >/tmp/aglit-chromium-snap-install.log 2>&1; then
+    cat /tmp/aglit-chromium-snap-install.log >&2 || true
+  fi
+
+  for _ in $(seq 1 60); do
+    sudo systemctl start snapd.socket snapd.service >/dev/null 2>&1 || true
+    if find_usable_chromium_bin >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 5
+  done
+
+  if find_usable_chromium_bin >/dev/null 2>&1; then
+    return 0
+  fi
+
+  echo "No usable real Chrome/Chromium executable found for Linux managed browser bootstrap." >&2
+  echo "Rejected Playwright-managed Chromium and Ubuntu chromium-browser snap placeholders." >&2
+  [[ "${REQUIRE_CHROMIUM_EXTENSION}" == "1" ]] && return 1
+  return 0
+}
+
+ensure_linux_browser_runtime
 
 repair_linux_node_runtime() {
   if [[ -z "${RUNTIME_NODE_PATH}" ]]; then
@@ -577,6 +668,7 @@ settings["isDemoComputer"] = True
 settings["demoModeEnabled"] = True
 settings["runInVirtualMachine"] = True
 settings["managedStartHidden"] = True
+settings["toolApprovalMode"] = "intelligent"
 settings["remoteAccessDeviceId"] = device_id
 settings["remoteAccessDeviceName"] = device_name
 os.makedirs(os.path.dirname(settings_path), exist_ok=True)
@@ -620,6 +712,7 @@ patterns = [
     re.compile(r"/tmp/\.mount_Aglit\."),
     re.compile(r"app\.asar.*desktop"),
     re.compile(r"cloudflared tunnel .*--url http://localhost:49118"),
+    re.compile(r"cloudflared tunnel .*--token"),
 ]
 self_pid = os.getpid()
 parent_pid = os.getppid()
@@ -910,14 +1003,9 @@ ensure_chromium_extension() {
   fi
 
   local chrome_bin=""
-  for candidate in chromium-browser chromium google-chrome google-chrome-stable; do
-    if command -v "${candidate}" >/dev/null 2>&1; then
-      chrome_bin="$(command -v "${candidate}")"
-      break
-    fi
-  done
+  chrome_bin="$(find_usable_chromium_bin || true)"
   if [[ -z "${chrome_bin}" ]]; then
-    echo "Chromium/Chrome executable not found for Linux managed extension bootstrap." >&2
+    echo "Usable Chromium/Chrome executable not found for Linux managed extension bootstrap." >&2
     [[ "${REQUIRE_CHROMIUM_EXTENSION}" == "1" ]] && return 1
     return 0
   fi

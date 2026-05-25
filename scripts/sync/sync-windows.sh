@@ -32,7 +32,7 @@ done
 WINDOWS_HOST="${WINDOWS_HOST:-aglits-virtual-machine.local}"
 WINDOWS_USER="${WINDOWS_USER:-allen}"
 WINDOWS_DEST="${WINDOWS_DEST:-Projects/aglit-ai}"
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEBOUNCE_SECS="${DEBOUNCE_SECS:-0.5}"
 
 # rsync destination — works with OpenSSH on Windows (ships with Windows 10+)
@@ -91,6 +91,7 @@ RSYNC_EXCLUDES=(
 
   # Caches and temp files
   --exclude='.DS_Store'
+  --exclude='.deploy-state/'
   --exclude='*.tsbuildinfo'
   --exclude='.cache/'
   --exclude='__pycache__/'
@@ -118,6 +119,8 @@ RSYNC_EXCLUDES=(
   --exclude='packages/public-api/.wrangler/'
 
   # Test artifacts
+  --exclude='docs/remote-access/screenshots/'
+  --exclude='docs/remote-access/*.html'
   --exclude='test-artifacts/'
   --exclude='test-results/'
   --exclude='playwright-report/'

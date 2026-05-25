@@ -23,8 +23,10 @@ export {
   getAglitRouteTargets,
   getProviderLogoFile,
   normalizeProviderInput,
+  normalizeProviderReasoningEffort,
   providerDisplayLabel,
   normalizeSessionProvider,
+  PROVIDER_REASONING_EFFORTS,
   // TTS types and helpers
   TTS_MODELS,
   getTTSModels,
@@ -44,10 +46,12 @@ export {
   // Avatar constants
   ROOT_AGENT_AVATAR_ID,
   DEFAULT_NEW_AGENT_AVATAR_ID,
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_NEW_AGENT_VOICE_ID,
 } from './provider-types';
 export type {
   AglitRouteTarget,
+  ProviderReasoningEffort,
   ProviderModelInfo,
   TTSProvider,
   TTSModelInfo,
