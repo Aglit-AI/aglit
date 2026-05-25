@@ -15,23 +15,18 @@ import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import {
   executeGoogleWorkspaceApiAction,
   type GoogleWorkspaceMethodCatalog,
-  type GoogleWorkspaceActionResult,
 } from '../../../shared/google-workspace-api';
+import { recoverGoogleWorkspaceOauth } from '../../../shared/google-workspace-oauth-recovery';
 import { GOOGLE_WORKSPACE_API_SPEC } from './google-workspace-api.generated';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'google_sheets';
 const SHEETS_HOME_URL = 'https://docs.google.com/spreadsheets/u/0/';
 const METHOD_CATALOG = GOOGLE_WORKSPACE_API_SPEC as unknown as GoogleWorkspaceMethodCatalog;
-const OAUTH_RECOVERY_REASONS = new Set(['google_oauth_required', 'google_scope_missing']);
 const INLINE_READ_ACTIONS = new Set([
   'sheets.spreadsheets.values.get',
   'sheets.spreadsheets.values.batchGet',
 ]);
-const DEFAULT_OAUTH_RECOVERY_WAIT_MS = 120_000;
-const DEFAULT_OAUTH_RECOVERY_POLL_MS = 3_000;
-const MAX_OAUTH_RECOVERY_WAIT_MS = 600_000;
-const MAX_OAUTH_RECOVERY_POLL_MS = 15_000;
 
 const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -59,173 +54,6 @@ const extractInlineReadPayload = (apiData: unknown): Record<string, unknown> => 
   return {
     ...extracted,
     api: payload,
-  };
-};
-
-const readBoundedMs = (
-  input: Record<string, unknown>,
-  keys: string[],
-  fallbackMs: number,
-  maxMs: number
-): number => {
-  for (const key of keys) {
-    const raw = input[key];
-    const parsed =
-      typeof raw === 'number' && Number.isFinite(raw)
-        ? raw
-        : typeof raw === 'string' && raw.trim().length > 0
-          ? Number(raw)
-          : NaN;
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.min(maxMs, Math.max(500, Math.trunc(parsed)));
-    }
-  }
-  return fallbackMs;
-};
-
-const isOauthRecoveryNeeded = (result: GoogleWorkspaceActionResult): boolean => {
-  const reason = toNonEmptyString(result.reason);
-  return result.needsUserAction === true && Boolean(reason && OAUTH_RECOVERY_REASONS.has(reason));
-};
-
-const resolveOauthUrl = (result: GoogleWorkspaceActionResult): string | undefined => {
-  const data = toDataRecord(result.data);
-  return toNonEmptyString(data?.oauthUrl);
-};
-
-type OauthRecoveryResult = {
-  apiResult: GoogleWorkspaceActionResult;
-  attempted: boolean;
-  recovered: boolean;
-  oauthUrl?: string;
-  oauthTabId?: string | number;
-  oauthViewStarted?: boolean;
-  retries: number;
-};
-
-const attemptOauthRecovery = async (params: {
-  context: GeneratedActionContext;
-  runtime: {
-    runTool: typeof runTool;
-    sleep: typeof sleep;
-    unwrapToolResult: typeof unwrapToolResult;
-  };
-  target: { tabId?: string | number; appId?: string };
-  navOverrides: { browserType?: string; displayNumber?: number };
-  reasonPrefix: string;
-  appId: string;
-  initialResult: GoogleWorkspaceActionResult;
-}): Promise<OauthRecoveryResult> => {
-  if (!isOauthRecoveryNeeded(params.initialResult)) {
-    return {
-      apiResult: params.initialResult,
-      attempted: false,
-      recovered: false,
-      retries: 0,
-    };
-  }
-
-  const oauthUrl = resolveOauthUrl(params.initialResult);
-  if (!oauthUrl) {
-    return {
-      apiResult: params.initialResult,
-      attempted: false,
-      recovered: false,
-      retries: 0,
-    };
-  }
-
-  let oauthTabId: string | number | undefined = params.target.tabId;
-  const navigateResult = await browserCall(
-    params.runtime,
-    'navigate',
-    {
-      ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
-      ...(params.navOverrides.browserType ? { browserType: params.navOverrides.browserType } : {}),
-      ...(params.navOverrides.displayNumber !== undefined
-        ? { displayNumber: params.navOverrides.displayNumber }
-        : {}),
-      url: oauthUrl,
-      openInBackground: false,
-      background: false,
-      active: true,
-      ...(params.target.tabId === undefined ? { openInNewTab: true } : {}),
-    },
-    `${params.reasonPrefix}: open oauth consent`,
-    45_000
-  ).catch(() => null);
-  if (isObjectRecord(navigateResult)) {
-    const navigatedTabId = toTabId(navigateResult.tabId);
-    if (navigatedTabId !== undefined) {
-      oauthTabId = navigatedTabId;
-    }
-  }
-
-  let oauthViewStarted = false;
-  if (oauthTabId !== undefined) {
-    const viewResult = await browserCall(
-      params.runtime,
-      'view',
-      { tabId: oauthTabId },
-      `${params.reasonPrefix}: view oauth tab`,
-      45_000
-    ).catch(() => null);
-    oauthViewStarted = Boolean(viewResult);
-  }
-
-  const maxWaitMs = readBoundedMs(
-    params.context.input,
-    ['oauthWaitMs', 'oauthRetryTimeoutMs', 'oauthTimeoutMs'],
-    DEFAULT_OAUTH_RECOVERY_WAIT_MS,
-    MAX_OAUTH_RECOVERY_WAIT_MS
-  );
-  const pollMs = readBoundedMs(
-    params.context.input,
-    ['oauthPollMs', 'oauthRetryPollMs'],
-    DEFAULT_OAUTH_RECOVERY_POLL_MS,
-    MAX_OAUTH_RECOVERY_POLL_MS
-  );
-
-  const deadline = Date.now() + maxWaitMs;
-  let latest = params.initialResult;
-  let retries = 0;
-
-  while (Date.now() < deadline) {
-    retries += 1;
-    await maybeSleep(params.runtime, pollMs);
-
-    const retried = await executeGoogleWorkspaceApiAction({
-      context: params.context,
-      appId: params.appId,
-      methodCatalog: METHOD_CATALOG,
-    });
-    latest = retried;
-
-    if (retried.success) {
-      return {
-        apiResult: retried,
-        attempted: true,
-        recovered: true,
-        oauthUrl,
-        oauthTabId,
-        oauthViewStarted,
-        retries,
-      };
-    }
-
-    if (!isOauthRecoveryNeeded(retried)) {
-      break;
-    }
-  }
-
-  return {
-    apiResult: latest,
-    attempted: true,
-    recovered: false,
-    oauthUrl,
-    oauthTabId,
-    oauthViewStarted,
-    retries,
   };
 };
 
@@ -403,14 +231,19 @@ export const runToolAction = async (
     appId: APP_ID,
     methodCatalog: METHOD_CATALOG,
   });
-  const oauthRecovery = await attemptOauthRecovery({
-    context,
+  const oauthRecovery = await recoverGoogleWorkspaceOauth({
+    input: context.input,
     runtime,
     target,
     navOverrides,
     reasonPrefix,
-    appId: APP_ID,
     initialResult: initialApiResult,
+    retryApiAction: () =>
+      executeGoogleWorkspaceApiAction({
+        context,
+        appId: APP_ID,
+        methodCatalog: METHOD_CATALOG,
+      }),
   });
   const apiResult = oauthRecovery.apiResult;
 
@@ -429,28 +262,32 @@ export const runToolAction = async (
             oauthViewStarted: oauthRecovery.oauthViewStarted === true,
             ...(oauthNeedsManualLogin
               ? {
+                  agentRecoverableOauth: true,
                   oauthManualCompletionHint:
-                    'Use p1_system action="request_clarification" and ask the user to finish Google OAuth in the opened browser tab, then confirm when done.',
+                    'Do not wait or ask the user. Use the opened browser tab and p1_passwords to complete the expected Google login, then retry this tool. If Google shows an unverified-app warning, click Advanced and continue to Aglit AI. If Google shows "You are signing back in to Aglit AI", click Continue. If Google shows permission checkboxes, select the requested permissions, scroll to the bottom, and click Continue.',
                 }
               : {}),
           }
         : {}),
     };
+    const failureMessage = oauthNeedsManualLogin
+      ? 'Google OAuth login is required and recoverable by the agent. Do not wait or ask the user; use the opened browser tab and p1_passwords to complete the expected Google login, handle Google consent/interstitial Continue screens, then retry this Google Sheets tool.'
+      : apiResult.error || `Google Sheets API action failed: ${context.action}`;
     return buildFailureResult(
       context,
       APP_ID,
       target,
-      apiResult.error || `Google Sheets API action failed: ${context.action}`,
+      failureMessage,
       {
-        reason: apiResult.reason,
-        needsUserAction: oauthNeedsManualLogin || apiResult.needsUserAction,
+        reason: oauthNeedsManualLogin ? 'google_oauth_recoverable_by_agent' : apiResult.reason,
+        needsUserAction: oauthNeedsManualLogin ? false : apiResult.needsUserAction,
         ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
         ...(hasRecordEntries(failureData) ? { data: failureData } : {}),
         ...(oauthRecovery.oauthUrl ? { url: oauthRecovery.oauthUrl } : {}),
         ...(oauthNeedsManualLogin
           ? {
               debugHint:
-                'Opened Google OAuth in browser and ran p1_browser view on that tab for live context. Use p1_system request_clarification so the user can complete sign-in, then retry.',
+                'Opened Google OAuth in browser and ran p1_browser view on that tab for live context. Do not call wait_for_message. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
             }
           : {}),
       }

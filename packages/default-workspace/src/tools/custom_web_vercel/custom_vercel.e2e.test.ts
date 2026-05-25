@@ -2,7 +2,7 @@
  * E2E tests for custom_web_vercel (via p1_custom).
  *
  * Run with:
- *   npx tsx packages/default-workspace/src/tools/custom_web_vercel/custom_web_vercel.e2e.test.ts
+ *   npx tsx packages/default-workspace/src/tools/custom_web_vercel/custom_vercel.e2e.test.ts
  */
 
 import { TestHarness } from '@aglit-ai/testing';
@@ -11,7 +11,8 @@ const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 120_000;
 const VERIFY_URL = process.env.VERCEL_E2E_VERIFY_URL?.trim();
 const VERIFY_TEXT = process.env.VERCEL_E2E_VERIFY_TEXT?.trim();
-const RUN_LOGIN_ASSIST = process.env.VERCEL_E2E_RUN_LOGIN_ASSIST === '1';
+const DEPLOY_PROJECT_PATH = process.env.VERCEL_E2E_PROJECT_PATH?.trim();
+const RUN_DEPLOY = process.env.VERCEL_E2E_RUN_DEPLOY === '1' && DEPLOY_PROJECT_PATH;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -165,21 +166,28 @@ async function main() {
     }
   }
 
-  if (RUN_LOGIN_ASSIST) {
+  if (RUN_DEPLOY) {
     try {
-      const result = await invokeTool({ action: 'google_login_assist', waitMs: 0 });
+      const result = await invokeTool({
+        action: 'deploy',
+        projectPath: DEPLOY_PROJECT_PATH,
+        ...(VERIFY_TEXT ? { expectedText: VERIFY_TEXT } : {}),
+      });
       const ok =
+        typeof result?.deployUrl === 'string' &&
+        result.deployUrl.includes('.vercel.app') &&
         typeof result?.tabId === 'string' &&
         result.tabId.length > 0 &&
-        result?.needsUserAction === true;
-      results.push({ name: 'google_login_assist', passed: ok });
-      console.log(ok ? '✅ google_login_assist' : '❌ google_login_assist');
+        result?.verified === true &&
+        (result?.success === undefined || result?.success === true);
+      results.push({ name: 'deploy', passed: ok });
+      console.log(ok ? `✅ deploy (${result?.deployUrl})` : '❌ deploy');
       if (!ok) {
-        console.log('❌ google_login_assist result:', result);
+        console.log('❌ deploy result:', result);
       }
     } catch (error) {
-      console.error('❌ google_login_assist threw:', error);
-      results.push({ name: 'google_login_assist', passed: false });
+      console.error('❌ deploy threw:', error);
+      results.push({ name: 'deploy', passed: false });
     }
   }
 

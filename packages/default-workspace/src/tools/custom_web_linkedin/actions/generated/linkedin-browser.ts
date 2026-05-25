@@ -277,28 +277,6 @@ export const runLinkedinBrowserAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
   const action = context.action as LinkedinAction;
-  if (action === 'google_login_assist') {
-    const oauthAssist = await openLinkedinOauthAssistTab(context);
-    return {
-      success: true,
-      action,
-      url: oauthAssist.url ?? oauthAssist.oauthStartUrl,
-      title: oauthAssist.title,
-      tabId: oauthAssist.tabId,
-      appId: 'linkedin',
-      needsUserAction: true,
-      reason: 'oauth_required',
-      ready: false,
-      data: {
-        oauth_start_url: oauthAssist.oauthStartUrl,
-        oauth_source: oauthAssist.oauthSource,
-        ...(oauthAssist.setupHint ? { oauth_setup_hint: oauthAssist.setupHint } : {}),
-        ...(oauthAssist.setupReason ? { oauth_setup_reason: oauthAssist.setupReason } : {}),
-        ...(oauthAssist.requiredEnv ? { oauth_required_env: oauthAssist.requiredEnv } : {}),
-      },
-    };
-  }
-
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
   const waitMs =
     waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));

@@ -1,0 +1,167 @@
+import { DEFAULT_BROWSER_PROFILE_IDS } from '@aglit-ai/types';
+import { recoverGoogleWorkspaceOauth } from './google-workspace-oauth-recovery';
+
+describe('recoverGoogleWorkspaceOauth', () => {
+  const oauthUrl =
+    'https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A49117%2Foauth%2Fgoogle%2Fcallback';
+
+  const createRuntime = () => {
+    const calls: Array<{ toolName: string; args: Record<string, unknown>; reason: string }> = [];
+    const runtime = {
+      runTool: jest.fn(async (request: any) => {
+        calls.push({
+          toolName: request.toolName,
+          args: request.args,
+          reason: request.reason,
+        });
+        if (request.toolName === 'p1_passwords') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  success: true,
+                  username: 'allen@aglit.ai',
+                  password: 'secret-password',
+                  source: 'test',
+                }),
+              },
+            ],
+          };
+        }
+        if (request.toolName === 'p1_browser' && request.args.action === 'navigate') {
+          return { tabId: 'chrome-oauth-tab' };
+        }
+        if (request.toolName === 'p1_browser' && request.args.action === 'view') {
+          return { ok: true };
+        }
+        if (request.toolName === 'p1_browser' && request.args.action === 'execute_javascript') {
+          return {
+            returnValue: {
+              host: 'accounts.google.com',
+              url: oauthUrl,
+              authSuccessDetected: true,
+              hasChooserOptions: false,
+              hasEmailInput: false,
+              hasPasswordInput: false,
+              challengeDetected: false,
+              bodyText: 'You are signed in',
+            },
+          };
+        }
+        return {};
+      }),
+      unwrapToolResult: (response: unknown) => response,
+      sleep: jest.fn(async () => undefined),
+    };
+    return { runtime, calls };
+  };
+
+  it('opens Google OAuth recovery in Chrome and uses configured credentials before retrying', async () => {
+    const { runtime, calls } = createRuntime();
+    const retryApiAction = jest.fn(async () => ({
+      success: true,
+      appId: 'google_sheets',
+      action: 'create_spreadsheet',
+      data: { response: { spreadsheetId: 'sheet-1' } },
+    }));
+
+    const result = await recoverGoogleWorkspaceOauth({
+      input: {},
+      runtime,
+      target: {},
+      navOverrides: {},
+      reasonPrefix: 'custom_web_google_sheets:create_spreadsheet',
+      initialResult: {
+        success: false,
+        appId: 'google_sheets',
+        action: 'create_spreadsheet',
+        needsUserAction: true,
+        reason: 'google_oauth_required',
+        data: { oauthUrl },
+      },
+      retryApiAction,
+    });
+
+    const navigateCall = calls.find(
+      call => call.toolName === 'p1_browser' && call.args.action === 'navigate'
+    );
+    expect(navigateCall?.args).toEqual(
+      expect.objectContaining({
+        browserType: 'chrome',
+        browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
+        openInNewTab: true,
+        active: true,
+        url: oauthUrl,
+      })
+    );
+    expect(calls.some(call => call.toolName === 'p1_passwords')).toBe(true);
+    expect(result.recovered).toBe(true);
+    expect(result.login?.passwordToolUsed).toBe(true);
+    expect(retryApiAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects an explicit OAuth browser override', async () => {
+    const { runtime, calls } = createRuntime();
+
+    await recoverGoogleWorkspaceOauth({
+      input: {},
+      runtime,
+      target: {},
+      navOverrides: { browserType: 'safari' },
+      reasonPrefix: 'custom_web_google_docs:create_document',
+      initialResult: {
+        success: false,
+        appId: 'google_docs',
+        action: 'create_document',
+        needsUserAction: true,
+        reason: 'google_oauth_required',
+        data: { oauthUrl },
+      },
+      retryApiAction: jest.fn(async () => ({
+        success: true,
+        appId: 'google_docs',
+        action: 'create_document',
+        data: { response: { documentId: 'doc-1' } },
+      })),
+    });
+
+    const navigateCall = calls.find(
+      call => call.toolName === 'p1_browser' && call.args.action === 'navigate'
+    );
+    expect(navigateCall?.args.browserType).toBe('safari');
+    expect(navigateCall?.args.browserProfileId).toBe(DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL);
+  });
+
+  it('clamps unsupported OAuth browser overrides back to real Chrome', async () => {
+    const { runtime, calls } = createRuntime();
+
+    await recoverGoogleWorkspaceOauth({
+      input: {},
+      runtime,
+      target: {},
+      navOverrides: { browserType: 'playwright' },
+      reasonPrefix: 'custom_web_google_sheets:create_spreadsheet',
+      initialResult: {
+        success: false,
+        appId: 'google_sheets',
+        action: 'create_spreadsheet',
+        needsUserAction: true,
+        reason: 'google_oauth_required',
+        data: { oauthUrl },
+      },
+      retryApiAction: jest.fn(async () => ({
+        success: true,
+        appId: 'google_sheets',
+        action: 'create_spreadsheet',
+        data: { response: { spreadsheetId: 'sheet-1' } },
+      })),
+    });
+
+    const navigateCall = calls.find(
+      call => call.toolName === 'p1_browser' && call.args.action === 'navigate'
+    );
+    expect(navigateCall?.args.browserType).toBe('chrome');
+    expect(navigateCall?.args.browserProfileId).toBe(DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL);
+  });
+});

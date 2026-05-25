@@ -1,7 +1,6 @@
 import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
-  'google_login_assist',
   'new_project',
   'view_projects',
   'view_project',

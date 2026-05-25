@@ -178,11 +178,6 @@ export const runToolAction = async (
     return await navigate(accountChooserUrl(BASE_URL));
   }
 
-  if (context.action === 'google_login_assist') {
-    const continueUrl = readString(context.input, ['continueUrl']) || BASE_URL;
-    return await navigate(accountChooserUrl(continueUrl), { continueUrl });
-  }
-
   if (context.action === 'click_continue_with_google') {
     if (target.tabId === undefined) {
       return buildFailureResult(

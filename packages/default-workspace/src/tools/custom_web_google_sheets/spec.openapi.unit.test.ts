@@ -25,6 +25,8 @@ describe('custom_web_google_sheets spec', () => {
     expect(spec).toContain('"update_values": "sheets.spreadsheets.values.update"');
     expect(spec).toContain('"insert_image": "custom_web_google_sheets.insert_image"');
     expect(spec).toContain('"share_sheet": "custom_web_google_sheets.share_sheet"');
+    expect(spec).toContain('"x_aglit_ai_approval_policy": "reversible"');
+    expect(spec).toContain('"x_aglit_ai_approval_policy": "sensitive"');
     expect(spec).not.toContain('"spreadsheets.values.update"');
   });
 

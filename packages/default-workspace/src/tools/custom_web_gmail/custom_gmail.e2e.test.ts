@@ -114,21 +114,20 @@ async function main() {
 
   try {
     const loginAssist = await invokeTool({
-      action: 'google_login_assist',
-      waitMs: 0,
+      action: waitMs: 0,
     });
     const ok =
       typeof loginAssist?.tabId === 'string' &&
       (typeof loginAssist?.url !== 'string' || loginAssist.url.includes('google')) &&
       (loginAssist?.success === undefined || loginAssist?.success === true);
-    results.push({ name: 'google_login_assist', passed: ok });
-    console.log(ok ? '✅ google_login_assist' : '❌ google_login_assist');
+    results.push({ name: passed: ok });
+    console.log(ok ? '✅ ' : '❌ ');
     if (!ok) {
-      console.log('❌ google_login_assist result:', loginAssist);
+      console.log('❌  result:', loginAssist);
     }
   } catch (error) {
-    console.error('❌ google_login_assist threw:', error);
-    results.push({ name: 'google_login_assist', passed: false });
+    console.error('❌  threw:', error);
+    results.push({ name: passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

@@ -5,11 +5,9 @@ type YoutubeAction =
   | 'search'
   | 'play'
   | 'get_transcription'
-  | 'google_login_assist'
   | 'list_watch_history';
 
 const YOUTUBE_BASE_URL = 'https://www.youtube.com';
-const GOOGLE_ACCOUNT_CHOOSER = 'https://accounts.google.com/AccountChooser';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -72,10 +70,6 @@ const resolveTargetUrl = (
   const query = toNonEmptyString(input.query);
   const videoUrl = toNonEmptyString(input.videoUrl);
   const videoId = toNonEmptyString(input.videoId);
-  const continueUrl = normalizeAbsoluteHttpsUrl(
-    toNonEmptyString(input.continueUrl),
-    YOUTUBE_BASE_URL
-  );
 
   if (action === 'search') {
     const safeQuery = query || 'youtube';
@@ -113,11 +107,7 @@ const resolveTargetUrl = (
       extras: { videoId: resolvedVideoId },
     };
   }
-
-  return {
-    url: `${GOOGLE_ACCOUNT_CHOOSER}?continue=${encodeURIComponent(continueUrl)}`,
-    extras: { continueUrl },
-  };
+  return { url: YOUTUBE_BASE_URL, extras: {} };
 };
 
 const navigateToTab = async (
@@ -302,11 +292,6 @@ export const runToolAction = async (
     appId: 'youtube',
     ...(Object.keys(data).length > 0 ? { data } : {}),
   };
-
-  if (action === 'google_login_assist') {
-    output.needsUserAction = true;
-    output.reason = 'complete_google_login';
-  }
 
   return output;
 };

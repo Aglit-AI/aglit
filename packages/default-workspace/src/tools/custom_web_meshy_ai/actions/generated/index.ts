@@ -2,7 +2,6 @@ import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'login',
-  'google_login_assist',
   'open_asset',
   'create_3d_from_text',
   'create_3d_from_image',

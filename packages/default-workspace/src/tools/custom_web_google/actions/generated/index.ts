@@ -10,7 +10,6 @@ export const GENERATED_ACTION_IDS = [
   'view_gmail',
   'view_calendar',
   'switch_account',
-  'google_login_assist',
   'click_continue_with_google',
 ] as const;
 

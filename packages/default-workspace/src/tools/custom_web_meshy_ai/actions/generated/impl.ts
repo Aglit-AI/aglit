@@ -3,7 +3,6 @@ import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 type MeshyAction =
   | 'login'
-  | 'google_login_assist'
   | 'open_asset'
   | 'create_3d_from_text'
   | 'create_3d_from_image'
@@ -14,8 +13,6 @@ type MeshyAction =
   | 'rig_humanoid';
 
 const MESHY_BASE_URL = 'https://app.meshy.ai';
-const GOOGLE_ACCOUNT_CHOOSER_URL =
-  'https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fapp.meshy.ai%2F';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -110,9 +107,6 @@ const resolveActionTarget = (
   const taskId = toNonEmptyString(input.taskId);
   const assetUrl = normalizeAssetUrl(toNonEmptyString(input.assetUrl), taskId);
 
-  if (action === 'google_login_assist') {
-    return { url: GOOGLE_ACCOUNT_CHOOSER_URL, assetUrl, taskId };
-  }
   if (action === 'login') {
     return { url: `${MESHY_BASE_URL}/login`, assetUrl, taskId };
   }
@@ -431,12 +425,8 @@ export const runToolAction = async (
     appId: 'meshy_ai',
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
-    needsUserAction:
-      loginState.loginRequired && (action === 'login' || action === 'google_login_assist'),
-    reason:
-      loginState.loginRequired && (action === 'login' || action === 'google_login_assist')
-        ? 'complete_google_login'
-        : undefined,
+    needsUserAction: loginState.loginRequired && action === 'login',
+    reason: loginState.loginRequired && action === 'login' ? 'complete_login' : undefined,
     loginRequired: loginState.loginRequired,
     data: {
       loginOk: loginState.loginOk,
@@ -444,7 +434,7 @@ export const runToolAction = async (
     },
   };
 
-  if (action === 'login' || action === 'google_login_assist') {
+  if (action === 'login') {
     return output;
   }
 

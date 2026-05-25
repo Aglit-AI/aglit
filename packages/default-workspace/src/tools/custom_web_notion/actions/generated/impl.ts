@@ -1,10 +1,9 @@
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
-type NotionAction = 'open' | 'search' | 'open_page' | 'new_page' | 'google_login_assist';
+type NotionAction = 'open' | 'search' | 'open_page' | 'new_page';
 
 const NOTION_BASE_URL = 'https://www.notion.so';
-const GOOGLE_ACCOUNT_CHOOSER = 'https://accounts.google.com/AccountChooser';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -64,10 +63,6 @@ const resolveNotionUrl = (action: NotionAction, input: Record<string, unknown>) 
   const query = toNonEmptyString(input.query);
   const pageId = toNonEmptyString(input.pageId);
   const pagePath = toNonEmptyString(input.pagePath);
-  const continueUrl = normalizeAbsoluteHttpsUrl(
-    toNonEmptyString(input.continueUrl),
-    `${NOTION_BASE_URL}/`
-  );
 
   if (action === 'open') {
     return { url: `${NOTION_BASE_URL}/`, extras: {} };
@@ -114,14 +109,7 @@ const resolveNotionUrl = (action: NotionAction, input: Record<string, unknown>) 
       reason: 'complete_new_page_content',
     };
   }
-
-  const chooserUrl = `${GOOGLE_ACCOUNT_CHOOSER}?continue=${encodeURIComponent(continueUrl)}`;
-  return {
-    url: chooserUrl,
-    extras: { continueUrl },
-    needsUserAction: true,
-    reason: 'complete_google_login',
-  };
+  return { url: `${NOTION_BASE_URL}/`, extras: {} };
 };
 
 const navigateToTab = async (
@@ -461,10 +449,7 @@ export const runToolAction = async (
     data = { page: await extractPageDetails(nav.tabId) };
   } else if (action === 'new_page') {
     data = { editorOpened: true };
-  } else if (action === 'google_login_assist') {
-    data = { continueUrl: resolved.extras.continueUrl };
   }
-
   return {
     success: true,
     action,

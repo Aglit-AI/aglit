@@ -1,5 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 import {
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
@@ -51,7 +52,7 @@ export const AGLIT_GIZMO_AGENT: AgentConfig = {
     avatarModel: 'avatar-sample-c-longhair',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
-    ttsVoice: '630ed21c-2c5c-41cf-9d82-10a7fd668370',
+    ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
     sttProvider: 'cartesia',
     sttModel: 'ink-whisper',
   },

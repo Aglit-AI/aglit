@@ -53,6 +53,10 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionPresentation?.update_values?.actionLabel).toBe('Update Values');
     expect(actionPresentation?.insert_image?.actionLabel).toBe('Insert Image');
     expect(actionPresentation?.share_sheet?.actionLabel).toBe('Share Sheet');
+    expect(actionPresentation?.create_sheet?.x_aglit_ai_approval_policy).toBe('reversible');
+    expect(actionPresentation?.update_values?.x_aglit_ai_approval_policy).toBe('reversible');
+    expect(actionPresentation?.clear_values?.x_aglit_ai_approval_policy).toBe('sensitive');
+    expect(actionPresentation?.share_sheet?.x_aglit_ai_approval_policy).toBe('sensitive');
     expect(actionPresentation?.search_sheet_metadata?.actionLabel).toBe('Search Sheet Metadata');
     expect(
       spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[

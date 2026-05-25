@@ -1139,11 +1139,5 @@ export const runToolAction = async (
     return await navigate(accountChooserUrl(buildMailboxUrl(accountIndex, 'inbox')));
   }
 
-  if (context.action === 'google_login_assist') {
-    const continueUrl =
-      readString(context.input, ['continueUrl']) || buildMailboxUrl(accountIndex, 'inbox');
-    return await navigate(accountChooserUrl(continueUrl), { continueUrl });
-  }
-
   return buildFailureResult(context, APP_ID, target, `Unsupported action "${context.action}".`);
 };

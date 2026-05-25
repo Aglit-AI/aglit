@@ -8,8 +8,7 @@ export type LinkedinAction =
   | 'make_post'
   | 'delete_post'
   | 'view_messages'
-  | 'send_message'
-  | 'google_login_assist';
+  | 'send_message';
 
 export type OAuthAssistResult = {
   tabId?: string;

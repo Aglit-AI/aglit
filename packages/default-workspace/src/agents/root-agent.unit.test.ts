@@ -46,3 +46,20 @@ test('Root agent prompt includes proactive environment recovery guidance', () =>
   assert.match(ROOT_AGENT.systemPrompt, /Be proactive about environment recovery/i);
   assert.match(ROOT_AGENT.systemPrompt, /Never approve your own pending tool executions/i);
 });
+
+test('Root agent prompt scores reversible Google workspace edits below approval threshold', () => {
+  assert.match(
+    ROOT_AGENT.systemPrompt,
+    /Score reversible Google Docs\/Sheets\/Slides document creation and content edits as moderate risk/i
+  );
+  assert.match(ROOT_AGENT.systemPrompt, /Creating a new spreadsheet/i);
+  assert.match(ROOT_AGENT.systemPrompt, /entering known credentials into an expected login form/i);
+  assert.match(
+    ROOT_AGENT.systemPrompt,
+    /Inputting known credentials, verification codes, account names/i
+  );
+  assert.match(ROOT_AGENT.systemPrompt, /use `p1_passwords` to retrieve configured credentials/i);
+  assert.match(ROOT_AGENT.systemPrompt, /never include it in messages, tool reasons/i);
+  assert.match(ROOT_AGENT.systemPrompt, /sharing externally/i);
+  assert.match(ROOT_AGENT.systemPrompt, /buying products\/checkout/i);
+});

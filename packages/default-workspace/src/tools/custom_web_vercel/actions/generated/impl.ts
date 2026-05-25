@@ -1,8 +1,12 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 type VercelAction =
-  | 'google_login_assist'
   | 'new_project'
   | 'view_projects'
   | 'view_project'
@@ -14,7 +18,18 @@ type VercelAction =
 
 const VERCEL_BASE_URL = 'https://vercel.com';
 const VERCEL_DASHBOARD_URL = `${VERCEL_BASE_URL}/dashboard`;
-const GOOGLE_ACCOUNT_CHOOSER = 'https://accounts.google.com/AccountChooser';
+const DEFAULT_DEPLOY_TIMEOUT_MS = 10 * 60_000;
+const ANSI_ESCAPE_REGEX =
+  /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+const DEPLOYMENT_URL_REGEX = /https:\/\/[^\s)\]'"<>]+/gi;
+
+type CommandResult = {
+  success: boolean;
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  command: string;
+};
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -38,6 +53,12 @@ const toBoolean = (value: unknown): boolean | undefined => {
   return undefined;
 };
 
+const toTimeoutMs = (value: unknown, fallback: number): number => {
+  const parsed = toFiniteNumber(value);
+  if (parsed === undefined) return fallback;
+  return Math.max(30_000, Math.min(20 * 60_000, Math.floor(parsed)));
+};
+
 const toTabId = (value: unknown): string | number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   const text = toNonEmptyString(value);
@@ -47,6 +68,149 @@ const toTabId = (value: unknown): string | number | undefined => {
 
 const parsePayload = (result: any): any =>
   result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
+
+const stripAnsi = (value: string): string => value.replace(ANSI_ESCAPE_REGEX, '');
+
+const truncateText = (value: string, maxLength = 8_000): string => {
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, 1_000)}\n...[truncated]...\n${value.slice(-maxLength + 1_020)}`;
+};
+
+const redactSensitiveText = (value: string): string => {
+  const token = toNonEmptyString(process.env.VERCEL_TOKEN);
+  return token ? value.split(token).join('[REDACTED_VERCEL_TOKEN]') : value;
+};
+
+export const parseVercelDeploymentUrl = (stdout: string, stderr = ''): string | undefined => {
+  const combined = stripAnsi(`${stdout}\n${stderr}`);
+  const urls = Array.from(combined.matchAll(DEPLOYMENT_URL_REGEX))
+    .map(match => match[0].replace(/[.,;:]+$/g, ''))
+    .filter(value => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    });
+
+  const deploymentUrls = urls.filter(value => {
+    try {
+      const host = new URL(value).hostname.toLowerCase();
+      return host === 'vercel.app' || host.endsWith('.vercel.app');
+    } catch {
+      return false;
+    }
+  });
+
+  return deploymentUrls[deploymentUrls.length - 1] || undefined;
+};
+
+const resolveProjectPath = (value: unknown): string | undefined => {
+  const raw = toNonEmptyString(value);
+  if (!raw) return undefined;
+  return path.resolve(raw);
+};
+
+const resolveVercelExecutable = (): string => {
+  const explicit = toNonEmptyString(process.env.AGLIT_VERCEL_CLI);
+  if (explicit) return explicit;
+
+  const currentFile = fileURLToPath(import.meta.url);
+  const bundledShim = path.resolve(path.dirname(currentFile), '../../../bin/vercel');
+  if (process.platform !== 'win32' && fs.existsSync(bundledShim)) {
+    return bundledShim;
+  }
+
+  return 'vercel';
+};
+
+const buildVercelDeployArgs = (
+  input: Record<string, unknown>,
+  projectPath: string
+): string[] => {
+  const args = ['deploy', projectPath, '--yes'];
+  if (toBoolean(input.prod) === true) {
+    args.push('--prod');
+  }
+  const team = normalizeSlug(toNonEmptyString(input.team));
+  if (team) {
+    args.push('--scope', team);
+  }
+  return args;
+};
+
+const runCommand = async (
+  executable: string,
+  args: string[],
+  options: { cwd: string; timeoutMs: number }
+): Promise<CommandResult> => {
+  const command = [executable, ...args].join(' ');
+
+  return await new Promise(resolve => {
+    const child = spawn(executable, args, {
+      cwd: options.cwd,
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let finished = false;
+    let timeout: NodeJS.Timeout | null = null;
+
+    const finalize = (result: CommandResult) => {
+      if (finished) return;
+      finished = true;
+      if (timeout) clearTimeout(timeout);
+      resolve({
+        ...result,
+        stdout: redactSensitiveText(result.stdout.trim()),
+        stderr: redactSensitiveText(result.stderr.trim()),
+      });
+    };
+
+    child.stdout?.on('data', chunk => {
+      stdout += chunk.toString();
+    });
+
+    child.stderr?.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+
+    child.on('error', error => {
+      finalize({
+        success: false,
+        stdout,
+        stderr: `${stderr}${stderr ? '\n' : ''}${error.message}`,
+        exitCode: -1,
+        command,
+      });
+    });
+
+    child.on('close', code => {
+      const exitCode = typeof code === 'number' ? code : -1;
+      finalize({
+        success: exitCode === 0,
+        stdout,
+        stderr,
+        exitCode,
+        command,
+      });
+    });
+
+    timeout = setTimeout(() => {
+      child.kill('SIGTERM');
+      finalize({
+        success: false,
+        stdout,
+        stderr: `${stderr.trim()}${stderr.trim() ? '\n' : ''}Command timed out after ${options.timeoutMs}ms`,
+        exitCode: -1,
+        command,
+      });
+    }, options.timeoutMs);
+  });
+};
 
 const browserCall = async (
   action: string,
@@ -105,22 +269,8 @@ const resolveVercelUrl = (action: VercelAction, input: Record<string, unknown>) 
   const projectName = normalizeSlug(toNonEmptyString(input.projectName));
   const projectPath = toNonEmptyString(input.projectPath);
   const prod = toBoolean(input.prod) === true;
-  const continueUrl = normalizeAbsoluteHttpsUrl(
-    toNonEmptyString(input.continueUrl),
-    VERCEL_DASHBOARD_URL
-  );
   const url = normalizeAbsoluteHttpsUrl(toNonEmptyString(input.url), VERCEL_DASHBOARD_URL);
   const expectedText = toNonEmptyString(input.expectedText);
-
-  if (action === 'google_login_assist') {
-    const chooserUrl = `${GOOGLE_ACCOUNT_CHOOSER}?continue=${encodeURIComponent(continueUrl)}`;
-    return {
-      url: chooserUrl,
-      extras: { continueUrl },
-      needsUserAction: true,
-      reason: 'complete_google_login',
-    };
-  }
 
   if (action === 'new_project') {
     const params = new URLSearchParams();
@@ -414,6 +564,96 @@ const verifyDeploymentPage = async (
   };
 };
 
+const runCliDeployAction = async (
+  context: GeneratedActionContext,
+  projectPath: string,
+  waitMs: number
+): Promise<GeneratedActionResult> => {
+  if (!fs.existsSync(projectPath) || !fs.statSync(projectPath).isDirectory()) {
+    return {
+      success: false,
+      action: 'deploy',
+      projectPath,
+      error: `projectPath must be an existing directory: ${projectPath}`,
+      response: 'Vercel deploy requires projectPath to point to an existing local directory.',
+    };
+  }
+
+  const executable = resolveVercelExecutable();
+  const args = buildVercelDeployArgs(context.input, projectPath);
+  const deployResult = await runCommand(executable, args, {
+    cwd: projectPath,
+    timeoutMs: toTimeoutMs(context.input.deployTimeoutMs, DEFAULT_DEPLOY_TIMEOUT_MS),
+  });
+  const deployOutput = truncateText(
+    [deployResult.stdout, deployResult.stderr].filter(Boolean).join('\n')
+  );
+  const deployUrl = parseVercelDeploymentUrl(deployResult.stdout, deployResult.stderr);
+
+  if (!deployResult.success || !deployUrl) {
+    const fallback = resolveVercelUrl('deploy', context.input);
+    const nav = await navigateToTab(context, fallback.url).catch(() => undefined);
+    return {
+      success: false,
+      action: 'deploy',
+      ...fallback.extras,
+      projectPath,
+      appId: 'vercel',
+      exitCode: deployResult.exitCode,
+      deployOutput,
+      needsUserAction: true,
+      reason: !deployResult.success ? 'vercel_cli_deploy_failed' : 'deployment_url_not_found',
+      browserFallbackHint:
+        'Continue in the returned Vercel browser tab or authenticate the Vercel CLI, then retry action="deploy" with the same projectPath.',
+      error:
+        deployResult.stderr ||
+        deployResult.stdout ||
+        'Vercel CLI completed without a deployment URL.',
+      ...(nav?.tabId ? { tabId: nav.tabId } : {}),
+      ...(nav?.url ? { url: nav.url } : { url: fallback.url }),
+      ...(nav?.title ? { title: nav.title } : {}),
+      ...(nav?.capturePath ? { capturePath: nav.capturePath } : {}),
+      ...(nav?.screenshotPath ? { screenshotPath: nav.screenshotPath } : {}),
+      data: {
+        command: deployResult.command,
+        deployMechanism: 'vercel_cli',
+      },
+    };
+  }
+
+  const nav = await navigateToTab(context, deployUrl);
+  if (waitMs > 0) {
+    await sleep(waitMs);
+  }
+
+  const pageInfo = await readPageInfo(nav.tabId);
+  const expectedText = toNonEmptyString(context.input.expectedText);
+  const verification = expectedText
+    ? await verifyDeploymentPage(nav.tabId, expectedText)
+    : { verified: true };
+
+  return {
+    success: true,
+    action: 'deploy',
+    ...resolveVercelUrl('deploy', context.input).extras,
+    projectPath,
+    url: pageInfo.url ?? nav.url ?? deployUrl,
+    title: pageInfo.title ?? nav.title,
+    tabId: nav.tabId,
+    appId: 'vercel',
+    deployUrl,
+    exitCode: deployResult.exitCode,
+    deployOutput,
+    ...(nav.capturePath ? { capturePath: nav.capturePath } : {}),
+    ...(nav.screenshotPath ? { screenshotPath: nav.screenshotPath } : {}),
+    data: {
+      command: deployResult.command,
+      deployMechanism: 'vercel_cli',
+    },
+    ...verification,
+  };
+};
+
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
@@ -421,6 +661,13 @@ export const runToolAction = async (
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
   const waitMs =
     waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+
+  if (action === 'deploy') {
+    const projectPath = resolveProjectPath(context.input.projectPath);
+    if (projectPath) {
+      return await runCliDeployAction(context, projectPath, waitMs);
+    }
+  }
 
   const resolved = resolveVercelUrl(action, context.input);
   const nav = await navigateToTab(context, resolved.url);

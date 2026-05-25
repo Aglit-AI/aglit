@@ -174,14 +174,13 @@ function run(): void {
       assert(/already installed/i.test(message), 'Setup task should avoid reinstalling existing software.');
     }
     if (taskTemplate.id === 'aglit-account-login-on-demand') {
-      assert(/managed-device private keys/i.test(message), 'Login task should mention managed-device keys.');
       assert(
-        /packages\/managed-devices\/secrets/i.test(message),
-        'Login task should mention the managed-devices package secret root.'
+        /Use p1_passwords to retrieve configured credentials/i.test(message),
+        'Login task should use p1_passwords as the credential boundary.'
       );
       assert(
-        /aglit-managed-device-accounts-<deviceId>/i.test(message),
-        'Login task should mention the account Secret Manager name.'
+        /Do not search the repository or package secret tree directly/i.test(message),
+        'Login task should avoid direct package secret access.'
       );
       assert(/demo@example\.com/i.test(message), 'Login task should mention allen@aglit.ai.');
       assert(/Google/i.test(message), 'Login task should mention Google.');
@@ -197,8 +196,25 @@ function run(): void {
       assert(/Vercel/i.test(message), 'Integrations task should mention Vercel.');
       assert(/Google Doc/i.test(message), 'Integrations task should mention Google Docs.');
       assert(/Gmail/i.test(message), 'Integrations task should mention Gmail.');
+      assert(/Primary assistant email/i.test(message), 'Integrations task should mention primary assistant email.');
+      assert(/Merdy/i.test(message), 'Integrations task should mention Merdy assistant email coverage.');
+      assert(/Handy/i.test(message), 'Integrations task should mention Handy assistant email coverage.');
+      assert(/Scally/i.test(message), 'Integrations task should mention Scally assistant email coverage.');
+      assert(/Cappy/i.test(message), 'Integrations task should mention Cappy assistant email coverage.');
+      assert(/Opy/i.test(message), 'Integrations task should mention Opy assistant email coverage.');
+      assert(/Xari/i.test(message), 'Integrations task should mention Xari assistant email coverage.');
+      assert(/response email arrives/i.test(message), 'Integrations task should require assistant email responses.');
+      assert(/CUA\/browser Gmail/i.test(message), 'Integrations task should allow visible Gmail CUA fallback.');
+      assert(/allen@aglit\.ai/i.test(message), 'Integrations task should name the visible Gmail sender fallback.');
+      assert(/sent-state proof/i.test(message), 'Integrations task should require visible sent-state proof for Gmail CUA fallback.');
       assert(/Google Sheet/i.test(message), 'Integrations task should mention Google Sheets.');
       assert(/attachment|image/i.test(message), 'Integrations task should require rich attachments/images.');
+      assert(/inline screenshot/i.test(message), 'Integrations task should require inline screenshots.');
+      assert(/opened Google Doc/i.test(message), 'Integrations task should require opened Google Doc screenshot proof.');
+      assert(/sent email/i.test(message), 'Integrations task should require sent Gmail screenshot proof.');
+      assert(/primary assistant email response/i.test(message), 'Integrations task should require assistant email screenshot proof.');
+      assert(/approval card/i.test(message), 'Integrations task should require approval-card proof.');
+      assert(/opened spreadsheet/i.test(message), 'Integrations task should require opened spreadsheet screenshot proof.');
       assert(
         /aglit-canary-\{\{workflow.runId\}\}/i.test(message),
         'Integrations task should define the canary marker.'

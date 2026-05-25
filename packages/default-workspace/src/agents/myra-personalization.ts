@@ -5,6 +5,7 @@ import type {
   ManagedTerminalProfileDefinition,
 } from '@aglit-ai/types';
 import {
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
@@ -123,7 +124,7 @@ Social publish follow-up requirements:
   - custom_web_facebook action="create_post"
   - custom_web_threads action="create_post"
   - custom_web_reddit action="open_subreddit" or action="search" for subreddit targeting
-  - custom_web_youtube action="google_login_assist" and channel workflow guidance for manual publish
+  - custom_web_youtube action="" and channel workflow guidance for manual publish
 - Do not claim GraphQL posting support. Use official API-backed tool paths when available, then browser fallback.
 
 Task handoff:
@@ -132,7 +133,14 @@ Task handoff:
 
 Keep the final response short and concrete with proof counts and publish follow-up suggestions.
 `,
-  providerSettings: {},
+  providerSettings: {
+    avatarModel: 'avatar-sample-a',
+    ttsProvider: 'cartesia',
+    ttsModel: 'sonic-3.5',
+    ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.feminine,
+    sttProvider: 'cartesia',
+    sttModel: 'ink-whisper',
+  },
   fillerPhrases: MYRA_FILLER_PHRASES,
   queuedMessagePhrases: MYRA_QUEUED_MESSAGE_PHRASES,
   examplePhrases: [
@@ -232,12 +240,12 @@ Keep the final response short and concrete with proof counts and publish follow-
     custom_web_tiktok: {
       customDescription:
         'Use TikTok for social follow-up publishing of generated Myra assets. Prefer create_post after explicit user approval.',
-      allowedActions: ['open', 'check_login', 'google_login_assist', 'list_posts', 'create_post'],
+      allowedActions: ['open', 'check_login', 'list_posts', 'create_post'],
     },
     custom_web_linkedin: {
       customDescription:
         'Use LinkedIn for professional social follow-up publishing of generated Myra visuals/music announcements.',
-      allowedActions: ['open', 'search', 'view_feed', 'make_post', 'google_login_assist'],
+      allowedActions: ['open', 'search', 'view_feed', 'make_post'],
     },
     custom_web_facebook: {
       customDescription:
@@ -257,7 +265,7 @@ Keep the final response short and concrete with proof counts and publish follow-
     custom_web_youtube: {
       customDescription:
         'Use YouTube for channel/history context and publish follow-up planning for generated visual/music content.',
-      allowedActions: ['search', 'google_login_assist', 'list_watch_history'],
+      allowedActions: ['search', 'list_watch_history'],
     },
     custom_spotify: {
       customDescription:

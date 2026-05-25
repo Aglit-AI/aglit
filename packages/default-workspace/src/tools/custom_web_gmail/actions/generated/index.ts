@@ -15,7 +15,6 @@ export const GENERATED_ACTION_IDS = [
   'read_thread',
   'draft_reply',
   'switch_account',
-  'google_login_assist',
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS = Object.fromEntries(

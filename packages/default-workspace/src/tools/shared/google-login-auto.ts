@@ -35,10 +35,13 @@ type AuthProbe = {
   authSuccessDetected: boolean;
 };
 
+type GoogleCredentialField = 'email' | 'password';
+
 type AutoLoginOptions = {
   preferredEmail?: string;
   password?: string;
   timeoutMs: number;
+  navigateAfterAuthSuccess?: boolean;
 };
 
 export type AutoGoogleLoginReason =
@@ -412,7 +415,15 @@ const readAuthProbe = async (
           bodyText.includes('complete authentication in the desktop app') ||
           bodyText.includes('close this window and return to the app') ||
           Boolean(window.localStorage?.getItem?.('oauth_success'));
-        const hasChooserOptions = chooserEmails.length > 0 || chooserNodes.length > 0;
+        const hasUseAnotherAccountControl = chooserNodes.some((node) => {
+          const label = normalize(
+            String(node.getAttribute('aria-label') || '') +
+              ' ' +
+              String(node.textContent || '')
+          );
+          return label.includes('use another account');
+        });
+        const hasChooserOptions = chooserEmails.length > 0 || hasUseAnotherAccountControl;
         return {
           host,
           url,
@@ -496,11 +507,13 @@ const clickGoogleAccount = async (
             );
             const match = label.match(emailRegex);
             const email = match && match[0] ? match[0] : '';
+            const useAnotherAccount = label.includes('use another account');
             const score =
               (email ? 8 : 0) +
               (preferred && email === preferred ? 80 : 0) +
               (email === ${JSON.stringify(DEFAULT_DEMO_GOOGLE_EMAIL)} ? 20 : 0) +
-              (label.includes('use another account') ? -40 : 0);
+              (useAnotherAccount ? 1 : 0) +
+              (!email && !useAnotherAccount ? -100 : 0);
             return { node, email, score };
           })
           .filter((entry) => entry.score > -20);
@@ -522,6 +535,172 @@ const clickGoogleAccount = async (
     clicked: parsed.clicked === true,
     selectedEmail: toNonEmptyString(parsed.selectedEmail),
   };
+};
+
+const verifyGoogleCredentialField = async (
+  browserCall: BrowserCall,
+  target: Target,
+  toTargetArgs: (target: Target) => Record<string, unknown>,
+  selector: string,
+  expectedValue: string,
+  field: GoogleCredentialField,
+  reasonPrefix: string
+): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const selector = ${JSON.stringify(selector)};
+        const expectedLength = ${JSON.stringify(expectedValue.length)};
+        const expectedEmail = ${field === 'email' ? JSON.stringify(expectedValue) : "''"};
+        const field = ${JSON.stringify(field)};
+        const input = document.querySelector(selector);
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) {
+          return { ok: false, reason: 'input_missing' };
+        }
+        const value = String(input.value || '');
+        if (field === 'password') {
+          return { ok: value.length === expectedLength, valueLength: value.length };
+        }
+        return { ok: value.trim().toLowerCase() === expectedEmail.trim().toLowerCase(), valueLength: value.length };
+      })()`,
+      timeout: 10000,
+    },
+    `${reasonPrefix}: verify google ${field} field`,
+    15000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  return parseScriptPayload(payload).ok === true;
+};
+
+const typeGoogleCredentialField = async (
+  browserCall: BrowserCall,
+  target: Target,
+  toTargetArgs: (target: Target) => Record<string, unknown>,
+  selector: string,
+  text: string,
+  field: GoogleCredentialField,
+  reasonPrefix: string
+): Promise<boolean> => {
+  const attempts: Array<{ args: Record<string, unknown>; label: string }> = [
+    {
+      label: 'selector',
+      args: {
+        ...toTargetArgs(target),
+        selector,
+        visibleOnly: true,
+        clear: true,
+        text,
+        submit: false,
+      },
+    },
+    {
+      label: 'focused element',
+      args: {
+        ...toTargetArgs(target),
+        clear: true,
+        text,
+        submit: false,
+      },
+    },
+  ];
+
+  for (const attempt of attempts) {
+    await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const input = document.querySelector(${JSON.stringify(selector)});
+          if (!(input instanceof HTMLElement)) return { ok: false };
+          try { input.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+          input.focus?.();
+          input.click?.();
+          input.focus?.();
+          return { ok: document.activeElement === input || input.contains(document.activeElement) };
+        })()`,
+        timeout: 10000,
+      },
+      `${reasonPrefix}: focus google ${field} before ${attempt.label} type`,
+      15000
+    ).catch(() => ({}) as Record<string, unknown>);
+
+    try {
+      await browserCall(
+        'type_text',
+        attempt.args,
+        `${reasonPrefix}: type google ${field} with ${attempt.label}`,
+        15000
+      );
+    } catch {
+      continue;
+    }
+
+    if (
+      await verifyGoogleCredentialField(
+        browserCall,
+        target,
+        toTargetArgs,
+        selector,
+        text,
+        field,
+        reasonPrefix
+      )
+    ) {
+      return true;
+    }
+  }
+
+  if (field === 'password') {
+    return false;
+  }
+
+  const jsSet = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const selector = ${JSON.stringify(selector)};
+        const value = ${JSON.stringify(text)};
+        const input = document.querySelector(selector);
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) {
+          return { ok: false, reason: 'input_missing' };
+        }
+        try { input.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+        input.focus?.();
+        const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (descriptor?.set) {
+          descriptor.set.call(input, value);
+        } else {
+          input.value = value;
+        }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: value.slice(-1) || 'a' }));
+        input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: value.slice(-1) || 'a' }));
+        return { ok: String(input.value || '') === value, valueLength: String(input.value || '').length };
+      })()`,
+      timeout: 10000,
+    },
+    `${reasonPrefix}: set google ${field} with javascript fallback`,
+    15000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  if (parseScriptPayload(jsSet).ok !== true) {
+    return false;
+  }
+
+  return verifyGoogleCredentialField(
+    browserCall,
+    target,
+    toTargetArgs,
+    selector,
+    text,
+    field,
+    reasonPrefix
+  );
 };
 
 const fillGoogleEmail = async (
@@ -551,21 +730,16 @@ const fillGoogleEmail = async (
   const selector = toNonEmptyString(parsedProbe.selector);
   if (parsedProbe.ok !== true || !selector) return false;
 
-  try {
-    await browserCall(
-      'type_text',
-      {
-        ...toTargetArgs(target),
-        selector,
-        visibleOnly: true,
-        clear: true,
-        text: email,
-        submit: false,
-      },
-      `${reasonPrefix}: type google email`,
-      15000
-    );
-  } catch {
+  const typed = await typeGoogleCredentialField(
+    browserCall,
+    target,
+    toTargetArgs,
+    selector,
+    email,
+    'email',
+    reasonPrefix
+  );
+  if (!typed) {
     return false;
   }
 
@@ -629,21 +803,16 @@ const fillGooglePassword = async (
   const selector = toNonEmptyString(parsedProbe.selector);
   if (parsedProbe.ok !== true || !selector) return false;
 
-  try {
-    await browserCall(
-      'type_text',
-      {
-        ...toTargetArgs(target),
-        selector,
-        visibleOnly: true,
-        clear: true,
-        text: password,
-        submit: false,
-      },
-      `${reasonPrefix}: type google password`,
-      15000
-    );
-  } catch {
+  const typed = await typeGoogleCredentialField(
+    browserCall,
+    target,
+    toTargetArgs,
+    selector,
+    password,
+    'password',
+    reasonPrefix
+  );
+  if (!typed) {
     return false;
   }
 
@@ -678,6 +847,83 @@ const fillGooglePassword = async (
   ).catch(() => ({}) as Record<string, unknown>);
 
   return parseScriptPayload(click).ok === true;
+};
+
+const clickGoogleConsentControl = async (
+  browserCall: BrowserCall,
+  target: Target,
+  toTargetArgs: (target: Target) => Record<string, unknown>,
+  reasonPrefix: string
+): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const asAny = el;
+          if (typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        let checkedAny = false;
+        for (const node of Array.from(document.querySelectorAll('input[type="checkbox"]'))) {
+          if (!(node instanceof HTMLInputElement) || !visible(node) || !enabled(node) || node.checked) continue;
+          node.click();
+          checkedAny = true;
+        }
+        const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"]'))
+          .filter((node) => node instanceof HTMLElement && visible(node) && enabled(node))
+          .map((node) => {
+            const label = normalize(
+              String(node.getAttribute('aria-label') || '') +
+                ' ' +
+                String(node.getAttribute('id') || '') +
+                ' ' +
+                String(node.getAttribute('title') || '') +
+                ' ' +
+                String(node.textContent || '')
+            );
+            if (!label) return { node, label, score: -100 };
+            if (/(cancel|back|deny|remove|delete|sign out|use another account)/.test(label)) {
+              return { node, label, score: -100 };
+            }
+            let score = -1;
+            if (/\bcontinue\b/.test(label)) score = 60;
+            if (/\ballow\b|\bgrant\b|\bauthorize\b/.test(label)) score = 58;
+            if (/\bnext\b/.test(label)) score = 52;
+            if (/\badvanced\b/.test(label)) score = 50;
+            if (/go to .*aglit|continue to .*aglit|back to .*aglit|aglit ai/.test(label)) score = 55;
+            if (/i understand|confirm|select all/.test(label)) score = Math.max(score, 45);
+            return { node, label, score };
+          })
+          .filter((entry) => entry.score >= 0)
+          .sort((a, b) => b.score - a.score);
+        const chosen = candidates[0];
+        if (chosen) {
+          try { chosen.node.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+          chosen.node.click();
+          return { clicked: true, checkedAny, label: chosen.label };
+        }
+        return { clicked: false, checkedAny };
+      })()`,
+      timeout: 10000,
+    },
+    `${reasonPrefix}: click google consent control`,
+    15000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  const parsed = parseScriptPayload(payload);
+  return parsed.clicked === true || parsed.checkedAny === true;
 };
 
 export const autoCompleteGoogleSignIn = async (options: {
@@ -744,6 +990,9 @@ export const autoCompleteGoogleSignIn = async (options: {
     if (onGoogleHost) loginHostSeen = true;
 
     if (probe.authSuccessDetected) {
+      if (login.navigateAfterAuthSuccess === false) {
+        return { target, ready: true, selectedEmail, loginHostSeen };
+      }
       target = await navigateTarget(browserCall, target, toTargetArgs, continueUrl, reasonPrefix);
       target = await waitForScriptableTargetPage(
         browserCall,
@@ -784,21 +1033,6 @@ export const autoCompleteGoogleSignIn = async (options: {
       continue;
     }
 
-    if (probe.hasChooserOptions) {
-      const picked = await clickGoogleAccount(
-        browserCall,
-        target,
-        toTargetArgs,
-        login.preferredEmail,
-        reasonPrefix
-      );
-      if (picked.clicked) {
-        selectedEmail = picked.selectedEmail || selectedEmail;
-        await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
-        continue;
-      }
-    }
-
     if (probe.hasEmailInput) {
       if (!login.preferredEmail) {
         return {
@@ -827,6 +1061,34 @@ export const autoCompleteGoogleSignIn = async (options: {
       await fillGooglePassword(browserCall, target, toTargetArgs, login.password, reasonPrefix);
       await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
       continue;
+    }
+
+    if (probe.hasChooserOptions) {
+      const picked = await clickGoogleAccount(
+        browserCall,
+        target,
+        toTargetArgs,
+        login.preferredEmail,
+        reasonPrefix
+      );
+      if (picked.clicked) {
+        selectedEmail = picked.selectedEmail || selectedEmail;
+        await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+        continue;
+      }
+    }
+
+    if (onGoogleHost) {
+      const advanced = await clickGoogleConsentControl(
+        browserCall,
+        target,
+        toTargetArgs,
+        reasonPrefix
+      );
+      if (advanced) {
+        await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+        continue;
+      }
     }
 
     if (probe.challengeDetected) {

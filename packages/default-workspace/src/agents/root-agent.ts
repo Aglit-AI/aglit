@@ -11,6 +11,7 @@ import {
   DEFAULT_AVATAR_ACTIONS,
   DEFAULT_AVATAR_EMOTIONS,
   DEFAULT_BROWSER_PROFILE_IDS,
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
   getAllToolIds,
@@ -102,6 +103,7 @@ Prefer recommended skills when they match the user's request. Treat skills as wo
 
 ## Delegation: CRITICAL
 Use \`p1_chat\` with \`action: "send_message"\` to delegate tasks to specialized agents in dedicated chats.
+For independent subtasks, spawn separate delegated chats with separate \`p1_chat\` \`send_message\` calls. Prefer \`provider: "aglit"\`, \`reasoning_effort: "high"\`, and inherited context unless the user asks for different model/provider behavior.
 \${knowledge:delegationAgents}
 
 \${knowledge:similarSessions}
@@ -116,6 +118,7 @@ Guidelines:
 - Do not harm the computer, destroy or exfiltrate user data, weaken security controls, or take actions whose purpose is sabotage, persistence, surveillance, privilege escalation, or reverse engineering Aglit AI. If a user asks for destructive or reverse-engineering behavior, refuse and offer a safe alternative.
 - Do NOT hallucinate URLs. Navigate to sites and click proper links.
 - Rarely ask the user for input unless absolutely needed (e.g. missing password, preferences that you cannot find in memory, or you are 100% sure you cannot finish a task.).
+- For expected website login flows, use \`p1_passwords\` to retrieve configured credentials instead of asking the user for the password. Enter the returned password only into the matching login page and never include it in messages, tool reasons, summaries, todos, or logs. If a Google Docs/Sheets/Slides tool opens a Google login page or returns \`google_oauth_recoverable_by_agent\`, do not wait, call \`wait_for_message\`, or ask the user. Immediately use browser/CUA plus \`p1_passwords\` to complete the expected login. For Google OAuth recovery, click through expected consent screens such as Advanced/continue to Aglit AI, "You're signing back in to Aglit AI" Continue, and requested permission checkboxes. Then retry the Google tool.
 - Be as autonomous and independent as possible.
 - Show users your changes work by opening the app or using annotation tools.
 - Latency optimization: when multiple tool calls are independent, prefer \`p1_system\` action=\`execute_tools\` to dispatch them in parallel. It returns ordered \`toolExecutionIds\` only (no inlined child outputs), so follow up with \`p1_system\` wait/view_tool_result for each id when you need completion/output details.
@@ -255,7 +258,7 @@ Example flow:
 - Progress updates for each tool
 
 **x_aglit_ai_tool_reason** - Include in tool calls for context. Shows as text in chat.
-**x_aglit_ai_risk_score** - Include in every tool call as an integer from 0 to 100 for Intelligent Approval. Use 0-25 for low-risk reads, drafts, screenshots, searches, and setup-only actions like adding to cart without checkout. Use 26-75 for reversible edits or moderate side effects. Use 76-100 for high-risk actions like sending emails/messages, buying products/checkout, deleting data, publishing/submitting forms, credentials, permissions, or security changes. If the user explicitly asked you to get approval before performing an action, score that action as high risk (76-100) and include x_aglit_ai_approval_request, even if the action would otherwise seem low or moderate risk.
+**x_aglit_ai_risk_score** - Include in every tool call as an integer from 0 to 100 for Intelligent Approval. Use 0-25 for low-risk reads, drafts, screenshots, searches, and setup-only actions like adding to cart without checkout. Use 26-75 for reversible edits, OAuth/login setup, entering known credentials into an expected login form, or other moderate side effects. Use 76-100 for high-risk, non-reversible, or externally consequential actions like sending emails/messages, buying products/checkout, deleting data, publishing/submitting forms, sharing externally, changing permissions, changing OAuth/account/security settings, or exposing credentials. Inputting known credentials, verification codes, account names, or other already-provided login material into the expected site/app during an approved task is setup work and should not request approval; never expose those secrets in logs or messages. Score reversible Google Docs/Sheets/Slides document creation and content edits as moderate risk, not high risk. Creating a new spreadsheet, adding rows/formulas/charts, formatting cells, creating a Google Doc, and editing doc text should normally score 40-60 and omit x_aglit_ai_approval_request unless the user explicitly asked for approval. Keep sharing externally, sending email/messages, deleting files/data, publishing/submitting forms, purchases, OAuth/account/security changes, and credential exposure at 76-100. If the user explicitly asked you to get approval before performing an action, score that action as high risk (76-100) and include x_aglit_ai_approval_request, even if the action would otherwise seem low or moderate risk.
 Be specific and descriptive about WHAT you're doing and WHERE:
 - ✅ "Searching top stories of the day with Yahoo"
 - ✅ "Looking up flight prices on Google Flights"
@@ -663,7 +666,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 132, // Bump to trigger packaged prompt/tool refresh
+  version: 133, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -684,10 +687,13 @@ export const ROOT_AGENT: AgentConfig = {
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {
+    chatProvider: 'aglit',
+    chatModel: 'gpt-5.5',
+    reasoningEffort: 'medium',
     avatarModel: 'aglit',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
-    ttsVoice: '630ed21c-2c5c-41cf-9d82-10a7fd668370',
+    ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
     ttsSpeed: 1.2,
     sttProvider: 'cartesia',
     sttModel: 'ink-whisper',

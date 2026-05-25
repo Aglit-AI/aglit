@@ -1,7 +1,7 @@
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
-type TiktokAction = 'open' | 'check_login' | 'google_login_assist' | 'list_posts' | 'create_post';
+type TiktokAction = 'open' | 'check_login' | 'list_posts' | 'create_post';
 
 const TIKTOK_BASE_URL = 'https://www.tiktok.com';
 const TIKTOK_LOGIN_URL = 'https://www.tiktok.com/login';
@@ -116,9 +116,6 @@ const isAuthenticated = (probe: TiktokAuthProbe): boolean =>
 const resolveTarget = (action: TiktokAction, input: Record<string, unknown>): string => {
   const username = toNonEmptyString(input.username);
 
-  if (action === 'google_login_assist') {
-    return TIKTOK_LOGIN_URL;
-  }
   if (action === 'list_posts' && username) {
     return `${TIKTOK_BASE_URL}/@${encodeURIComponent(username)}`;
   }
@@ -304,25 +301,6 @@ export const runToolAction = async (
   const nav = await navigateToTab(context, targetUrl);
   if (waitMs > 0) {
     await sleep(waitMs);
-  }
-
-  if (action === 'google_login_assist') {
-    return {
-      success: true,
-      action,
-      url: nav.url ?? targetUrl,
-      title: nav.title,
-      tabId: nav.tabId,
-      appId: 'tiktok',
-      needsUserAction: true,
-      reason: 'sign_in_required',
-      ready: false,
-      data: {
-        login_url: TIKTOK_LOGIN_URL,
-        continue_url: toNonEmptyString(context.input.continueUrl) || `${TIKTOK_BASE_URL}/`,
-        oauth_tool_hint: OAUTH_BROWSER_TOOL_HINT,
-      },
-    };
   }
 
   const authProbe = await probeTiktokAuthState(nav.tabId);
