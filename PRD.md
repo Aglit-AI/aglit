@@ -16,11 +16,13 @@ Keep web, mobile, and desktop remote-access flows production-parity in local dev
 - Before auth, static HTML and public bootstraps must not expose device/workspace identifiers, agent IDs, runtime access globals, device lists, or debug bootstrap globals.
 - Before auth, the only allowed vanity metadata is company logo/icon URL, brand colors, and allowed email hint/patterns.
 - After auth, the runtime API hook resolves agent/workspace/device context. Chat pages should not infer provider or domain metadata in the frontend.
+- Sev 0: the authenticated device selector must show every eligible Demo managed device for the signed-in user and selected workspace, including Demo Mac, Demo Windows, and Demo Linux when those devices are registered and online. A scoped URL opened on one Demo device must not narrow the selector to only that device.
 - Browser/web chat views keep the normal chat shell and sidebar for new chats, existing chats, task progress, tool approvals, and stream side panels.
 - Mobile embedded desktop and terminal routes are full-screen surfaces with no sidebar. Native mobile must supply auth/session material through the mobile bridge before streams open.
 - Cookie-backed mobile public auth must include a real `Cookie: aglit_session_id=...` header plus CSRF when calling public APIs from React Native. `x-aglit-public-chat-session` alone is not enough for every public API route.
 - Desktop and app stream controls must be fixed and predictable on small screens. The action bar must be fixed on the right side of the stream and stack actions vertically downward. Do not ship a floating or draggable action dock unless the product explicitly asks for it.
 - WebRTC live streams are the default for browser, app, desktop, and terminal surfaces. Frame fallback is only for dead sessions or explicit audit/history viewing.
+- Managed browser/OAuth flows must use a real installed Chrome/Chromium browser profile. Playwright-managed Chromium, bundled test browsers, and Linux snap placeholder launchers are not acceptable for managed-device setup, OAuth, or browser tool execution.
 
 ## Targets
 
@@ -38,8 +40,9 @@ Production is the required target for both web and mobile canary runs. Use local
 
 1. Open the stable scoped workspace route for the current Demo device and `Aglit` workspace, resolved from the managed-device registry or product UI at run time.
 2. Sign in with the normal web login flow when needed.
-3. Select the `Aglit` workspace from the web workspace UI. Do not launch tasks from a hand-built URL, raw tunnel hostname, or internal quick-tunnel address.
-4. Verify the page shows the expected device, workspace name, agents, and task list before starting the canary.
+3. Open the device selector from the scoped route and verify Demo Mac, Demo Windows, and Demo Linux are listed when those devices are eligible for the signed-in account and workspace. If any expected Demo OS is missing while another Demo OS is visible, stop and record a Sev 0 failure before continuing.
+4. Select the `Aglit` workspace from the web workspace UI. Do not launch tasks from a hand-built URL, raw tunnel hostname, or internal quick-tunnel address.
+5. Verify the page shows the expected device, workspace name, agents, and task list before starting the canary.
 
 ### Mobile
 
@@ -57,19 +60,22 @@ Use this matrix as the expected behavior checklist and as the template for the f
 | --- | --- | --- | --- |
 | Auth gate | Email verification dialog appears when unauthenticated; initial HTML and runtime globals do not leak device/workspace IDs. | Full-screen bridge/auth waiting state until native auth material arrives; no leaked IDs or empty authenticated state. | Screenshot of auth gate plus network status for `/remote-access/api/auth` and `/remote-access/api/chats/auth`. |
 | Workspace selection | Stable scoped route loads the selected device and `Aglit` workspace with agents and task list. | Cold app launch restores account, devices, workspace, recents, agents, and tasks. | Screenshot of workspace shell with device/workspace labels. |
+| Device selector (Sev 0) | Device selector lists all eligible Demo managed devices for the signed-in user and workspace: Demo Mac, Demo Windows, and Demo Linux when registered and online. The current scoped device may be selected, but the selector must not hide the other Demo devices. | Device picker lists the same eligible Demo managed devices after cold auth restore; selecting each device preserves workspace context and does not reset auth/session state. | Screenshot of the open selector/picker plus redacted `/api/users/me/devices`, company-role, and workspace/device-filter network status. |
 | Task launch | Tasks launch from the Aglit workspace UI and create a real chat/task session. | Same task launch works from mobile without remount loops or stale session fallback. | Chat session ID, task ID, and screenshot after task progress starts. |
 | Chat response/streaming | User turn, assistant progress, and assistant result appear in the same session; no repeated remount, loading loop, duplicate message, or flicker. | Same behavior in the mobile chat shell; route does not rehydrate to new-chat unexpectedly. | Screenshot or recording plus timeline evidence showing real user/assistant turns. |
 | Desktop/app stream | WebRTC is active; a `video` element has `srcObject`, non-zero `videoWidth`/`videoHeight`, and advancing `currentTime`; stream clicks affect the remote desktop/app without disconnecting; the action bar is fixed on the right and stacks downward vertically. | Full-screen, landscape desktop/app stream with no sidebar, no cropped live video, touch-safe controls fixed on the right, and no 401 after auth bridge. | Screenshot plus decoded video dimensions, ICE state, click/input proof, and action-bar placement proof. |
+| Remote stream input controls | Clicking inside the WebRTC stream moves focus or activates a visible target on the remote desktop; typing sends text into the focused remote app; click-drag selects or moves content/window state without disconnecting WebRTC or falling back to stale frames. Test against a visible target such as a text editor, browser address bar, or draggable window and verify the remote state changed. | Tapping inside the stream focuses/activates the target; mobile keyboard typing reaches the remote app; tap-drag/long-press-drag changes the remote selection/window/scroll state without cropping video, losing controls, or disconnecting. | Before/after screenshots or recording frames showing the target, click/tap result, typed text, drag start/end state, decoded video continuity, and captured network/console errors. |
 | Browser tool | Browser automation runs through the remote session and leaves user-visible proof in the same browser context. | Mobile can view task progress and proof without forcing a separate unaudited session. | Screenshot, tab/window ID, and tool result metadata. |
 | Terminal stream | Terminal opens, accepts `pwd` or `date`, shows output, keeps focus, and remains interactive. | Full-screen terminal opens, keyboard input works, output appears, and controls do not overlap after resize or rotation. | Screenshot plus command and output. |
 | Tool approvals | Risky tools show approval cards with backend metadata (`displayName`, `actionLabel`, `appIcon`, `toolReason`) and approve/deny completes. | Same metadata and actions render in mobile layout with no clipped buttons. | Screenshot of approval card plus approve/deny result. |
-| Computer setup | Verifies or installs Aglit AI, Codex, and Claude Chrome extensions and desktop apps; does not reinstall present apps without reason. | Mobile can monitor setup progress and final evidence. | Installed-state screenshots or structured app/extension inventory. |
-| Account login | Uses managed-device account credentials restored from Secret Manager into `packages/managed-devices/secrets`; starts with `allen@aglit.ai`; verifies Google, GitHub, and Vercel login state without exposing secrets. | Mobile can monitor login progress and proof without exposing credentials. | Redacted login-state proof for Google, GitHub, and Vercel. |
-| GitHub integration | Creates or submits a low-risk PR with a unique canary marker. | Mobile can open/view the resulting PR link. | PR URL and screenshot. |
-| Vercel integration | Starts or deploys a tiny canary app and verifies the page loads. | Mobile can open/view the deployed app proof. | Deployment URL and screenshot. |
-| Google Docs | Creates a document with headings, bullets, table content, bold/italic formatting, and an embedded or attached image. | Mobile can open/view the created document proof. | Doc URL and screenshot. |
-| Gmail | Sends a message from `allen@aglit.ai` to `allen@aglit.ai` with formatted content and an attachment or image. | Mobile can open/view sent-message proof. | Gmail message ID or screenshot with attachment evidence. |
-| Google Sheets | Creates a sheet with multiple sections or tabs, formulas, formatting, and a chart or summary table. | Mobile can open/view the created sheet proof. | Sheet URL and screenshot. |
+| Computer setup | Verifies or installs a real Chrome/Chromium browser runtime, then verifies or installs Aglit AI, Codex, and Claude Chrome extensions and desktop apps; does not reinstall present apps without reason. The resolved browser executable/profile used for OAuth and browser tools must not be Playwright-managed Chromium, a bundled test browser, or a Linux snap placeholder launcher. | Mobile can monitor setup progress and final evidence. | Installed-state screenshots or structured app/extension inventory, browser executable path, resolved realpath when available, version output, profile path, and extension connection status. |
+| Account login | Uses `p1_passwords` as the only task-facing credential boundary; starts with `allen@aglit.ai`; verifies Google, GitHub, and Vercel login state without exposing secrets. | Mobile can monitor login progress and proof without exposing credentials. | Redacted login-state proof for Google, GitHub, and Vercel. |
+| GitHub PR | Creates or submits a low-risk PR with a unique canary marker, verifies the PR page loads, and records the PR state. | Mobile can open/view the resulting PR link and PR state proof. | PR URL, PR number/state, unique marker, and screenshot. |
+| Vercel verification | Starts or deploys a tiny canary app, waits for deployment readiness, verifies the public page loads, and records the inspected URL. | Mobile can open/view the deployed app proof. | Deployment URL, inspected page URL/status, and screenshot. |
+| Google Docs | Creates a document with headings, bullets, table content, bold/italic formatting, and an embedded or attached image. | Mobile can open/view the created document proof. | Doc URL, document ID, and an inline screenshot of the opened Google Doc showing the canary marker and rich content. |
+| Gmail sending | Sends a message from `allen@aglit.ai` to `allen@aglit.ai` with formatted content and an attachment or image, then verifies it appears in Sent Mail or via the returned message metadata. | Mobile can open/view sent-message proof. | Gmail message ID or thread ID, sent-state proof, and an inline screenshot of the sent email showing the canary marker and attachment/image evidence. |
+| Primary assistant email | Sends email canary prompts to primary assistant mailbox aliases for Meridian/Merdy, Handshake/Handy, Scale AI/Scally, Capital One/Cappy, OpenAI/Opy, and xAI/Xari; verifies each assistant creates a real task/chat response, email reply delivery works, inline images render in the email response, and risky requested work pauses for tool approval instead of auto-running. If Gmail API token refresh is unavailable, use visible CUA/browser Gmail from `allen@aglit.ai` to send and inspect the canary thread. | Mobile can open/view the resulting assistant email thread, task/chat response, image proof, and pending/handled approval state. | Sent email IDs or visible sent-state proof, assistant reply message IDs or thread IDs, task/chat session IDs, inline screenshots of the email response with rendered image content, CUA/browser Gmail screenshots when used, and approval-card screenshots for approval-required prompts. |
+| Google Sheets | Creates a sheet with multiple sections or tabs, formulas, formatting, and a chart or summary table. | Mobile can open/view the created sheet proof. | Sheet URL, spreadsheet ID, formula/chart evidence, and an inline screenshot of the opened spreadsheet showing the canary marker and formula/chart or summary evidence. |
 | Recent chats | Authenticated recent chats render after cold load and route refresh for the signed-in user. Owner email filtering is case-insensitive and does not hide valid chats when public auth is restored. | Mobile recents render after cold app launch/session restore. | Screenshot of populated recents plus redacted auth/filter debug state if empty. |
 | Assets/HMR | Local `app.localhost:8788` serves public worker routes and correct MIME types for `/remote-access/assets/*`, `/devices/assets/*`, JS, CSS, and fonts. | Mobile static shell assets load from remote asset routes without HTML-as-JS failures. | Network status or verification JSON. |
 
@@ -85,13 +91,16 @@ Run these tasks in order from the Aglit workspace task list on web, then repeat 
    - Must verify WebRTC stream health: a live video element has `srcObject`, non-zero decoded dimensions, and advancing time or frames.
 
 2. `Computer Setup` (`aglit-computer-setup-on-demand`)
+   - Verifies or installs a real Chrome/Chromium browser runtime before checking extensions.
+   - Must record the browser executable path, resolved realpath when available, browser version output, and browser profile path used for OAuth and browser tools.
+   - Must fail or block if the resolved browser path is Playwright-managed Chromium, a bundled test browser, or a Linux snap placeholder launcher such as an uninstalled `chromium-browser` wrapper.
    - Verifies or installs the Aglit AI, Codex, and Claude Chrome extensions.
    - Verifies or installs the Aglit AI, Codex App, and Claude App desktop apps.
-   - Must use computer/browser evidence to show installed state.
+   - Must use computer/browser evidence to show installed state and extension connection status for Aglit AI, Codex, and Claude.
    - Must not reinstall already-present apps or extensions without a clear reason.
 
 3. `Account Login` (`aglit-account-login-on-demand`)
-   - Uses managed-device account credentials restored into the gitignored managed-devices package secret tree.
+   - Uses `p1_passwords` for configured managed-device account credentials.
    - Starts with `allen@aglit.ai`.
    - Must verify Google, GitHub, and Vercel login state.
    - Must complete Google Workspace OAuth consent for Gmail, Docs, Sheets, Drive, and related canary scopes when missing.
@@ -99,28 +108,27 @@ Run these tasks in order from the Aglit workspace task list on web, then repeat 
 
 4. `Integrations Sanity` (`aglit-integrations-sanity-on-demand`)
    - Verifies task launch and core integrations after setup and login have passed.
-   - Must create or submit a low-risk GitHub PR with a unique canary marker.
-   - Must start or deploy a tiny Vercel canary app and verify its page loads.
-   - Must create a Google Doc with headings, bullets, table content, bold/italic formatting, and an embedded or attached image.
-   - Must send a Gmail message from `allen@aglit.ai` to `allen@aglit.ai` with formatted content and an attachment or image.
-   - Must create a Google Sheet with multiple sections or tabs, formulas, formatting, and a chart or summary table.
+   - Must create or submit a low-risk GitHub PR with a unique canary marker, then verify the PR URL loads and the PR state is visible.
+   - Must start or deploy a tiny Vercel canary app, wait for readiness, and verify the public deployment page loads.
+   - Must create a Google Doc with headings, bullets, table content, bold/italic formatting, and an embedded or attached image, then include an inline screenshot of the opened document showing the canary marker and rich content.
+   - Must send a Gmail message from `allen@aglit.ai` to `allen@aglit.ai` with formatted content and an attachment or image, then verify the sent message or returned message metadata and include an inline screenshot of the sent email showing the canary marker and attachment/image evidence.
+   - Must email the primary assistant mailbox aliases for Meridian/Merdy, Handshake/Handy, Scale AI/Scally, Capital One/Cappy, OpenAI/Opy, and xAI/Xari. Each email must include the unique canary marker, request a response with an inline image or image attachment in the reply, and include one approval-required request. Prefer the Gmail API when authenticated; if Gmail API token refresh is unavailable, use visible CUA/browser Gmail from `allen@aglit.ai` to send the canary email and inspect the reply thread. The run must verify assistant response delivery, rendered image proof in the reply, task/chat session evidence, and a tool approval card or approval-required state for the risky request.
+   - Must create a Google Sheet with multiple sections or tabs, formulas, formatting, and a chart or summary table, then include an inline screenshot of the opened spreadsheet showing the canary marker and formula/chart or summary evidence.
    - Must return links or stable artifact identifiers for every created artifact.
 
 ## Managed Account Credentials And Google OAuth
 
-Managed account credentials are part of managed-device setup, not ad hoc test input. The credential source must be the same trust boundary as the managed-device private key:
+Managed account credentials are part of managed-device setup, not ad hoc test input. The task-facing credential boundary is `p1_passwords`; agents and tasks must not read package secret files directly.
 
-- Primary source: Google Secret Manager in the same GCP project used by `scripts/deploy/managed-device-identity-secrets.mjs`.
-- Private key secret and account credential secret are resolved from the current managed Demo device selected for the run.
-- Local restored private key and account files live under `packages/managed-devices/secrets/` using the current managed Demo device identity resolved at run time.
-- `packages/managed-devices/secrets/` is gitignored. Use `pnpm --filter @aglit-ai/managed-devices run secrets:restore:canary` to restore local copies from Secret Manager.
+- `p1_passwords` is responsible for resolving the configured secret source for the current managed Demo device and requested website/account.
+- The underlying implementation may use managed runtime account files, environment-provided credentials, or Secret Manager-restored material, but task prompts must not instruct agents to inspect `packages/managed-devices/secrets/`.
 - The initial required account is `allen@aglit.ai`.
-- The account credential payload may include provider entries for `google`, `github`, and `vercel`, but task output must only show redacted presence/status. Never print raw passwords, cookies, refresh tokens, access tokens, managed private keys, or full secret payloads.
-- If the account credential is missing, stale, MFA-blocked, CAPTCHA-blocked, or requires a new external approval, the task must stop and report the blocker with the expected secret/local path.
+- The configured credential payload may include provider entries for `google`, `github`, and `vercel`, but task output must only show redacted presence/status. Never print raw passwords, cookies, refresh tokens, access tokens, managed private keys, or full secret payloads.
+- If `p1_passwords` returns `credential_not_configured`, or if the credential is stale, MFA-blocked, CAPTCHA-blocked, or requires a new external approval, the task must stop and report the blocker.
 
 Google browser login is not enough for the integration canary. The `Account Login` task must also ensure the local desktop OAuth session has the scopes required by Gmail, Docs, Sheets, and Drive-backed proof:
 
-1. Resolve the current managed Demo device, then read the account credential for `allen@aglit.ai` from the managed account secret or restored package-local account file.
+1. Resolve the current managed Demo device, then call `p1_passwords` for `google` / `allen@aglit.ai`.
 2. Sign in to Google visibly in the managed browser profile as `allen@aglit.ai`.
 3. Generate a Google OAuth consent URL from the desktop runtime, preferably through SDK IPC. Use `GET /oauth/google/auth-url` for the default full workspace scope set, or pass explicit `scopes` if debugging a narrower mailbox flow.
 4. Open the returned `authUrl` in the same managed browser profile, select `allen@aglit.ai`, and approve consent for the requested scopes.
@@ -223,17 +231,17 @@ The summary table must include network errors explicitly. Do not hide HTTP failu
 
 Use one row per iOS device or simulator tested. The iOS section must cover cold app launch, native auth restore, scoped workspace bootstrap, chat, desktop/app stream, terminal, task launch, and provider/integration proof when applicable.
 
-| Device | iOS Version | Auth | Tasks | Tool Approvals | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| iPhone/iPad `<device-or-simulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, and redacted 401/auth details. |
+| Device | iOS Version | Auth | Tasks | Tool Approvals | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub PR | Vercel Verify | Google Docs | Gmail Send | Assistant Email | Google Sheets | Network Errors | Result | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| iPhone/iPad `<device-or-simulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, integration artifact links, and redacted 401/auth details. |
 
 ### Android Summary
 
 Use one row per Android device or emulator tested. The Android section must cover cold app launch, native auth restore, scoped workspace bootstrap, chat, desktop/app stream, terminal, task launch, and provider/integration proof when applicable.
 
-| Device | Android Version | Auth | Tasks | Tool Approvals | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub | Google | Vercel | Network Errors | Result | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Android `<device-or-emulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, and redacted 401/auth details. |
+| Device | Android Version | Auth | Tasks | Tool Approvals | Desktop | Browser | WebRTC | Terminal | Accounts Logged In | GitHub PR | Vercel Verify | Google Docs | Gmail Send | Assistant Email | Google Sheets | Network Errors | Result | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Android `<device-or-emulator>` | `<version>` | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Not captured | Not verified | Add recording/screenshot paths, bridge auth state, integration artifact links, and redacted 401/auth details. |
 
 Then include feature evidence tables with the expected behavior, actual behavior, inline screenshots, network/console errors, and result for each core feature checked. Group evidence under `Web Summary By OS`, `iOS`, and `Android` headings. Screenshot proof must be inline in the rendered report, not path-only. In markdown reports, use image syntax such as `![Demo Mac terminal](./docs/remote-access/screenshots/<file>.png)` in the `Inline Proof` column. In HTML reports, render the image directly with an `<img>` tag or equivalent, and include the path as a caption or link below the image.
 
@@ -244,7 +252,16 @@ Use feature-level rows for each managed-device OS in the web section. If more th
 | Platform | OS / Version | Device | Feature | Expected | Actual | Inline Proof | Network / Console Errors | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Web | macOS | Demo Mac | Desktop/app stream | WebRTC video has `srcObject`, non-zero decoded dimensions, advancing time, click/input works without disconnecting, and the action bar is fixed on the right in a vertical stack. | `<observed behavior>` | `![screenshot](./docs/remote-access/screenshots/<file>.png)` plus verification JSON link when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Remote stream input controls | WebRTC click focuses/activates a visible remote desktop target, typing appears in the focused remote app, and click-drag changes remote selection/window/scroll state while video remains live. | `<observed behavior>` | Before/after input screenshots or recording plus `![screenshot](./docs/remote-access/screenshots/<file>.png)` and verification JSON when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Device selector (Sev 0) | Device selector lists Demo Mac, Demo Windows, and Demo Linux when those devices are eligible for the signed-in user and workspace; scoped route selection does not hide sibling Demo devices. | `<observed behavior>` | `![screenshot](./docs/remote-access/screenshots/<file>.png)` plus redacted API response evidence when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
 | Web | macOS | Demo Mac | Recent chats | Authenticated recent chats appear after cold load and refresh for the signed-in user; owner email filtering must be case-insensitive and must not hide valid chats when public auth is restored. | `<observed behavior>` | `![screenshot](./docs/remote-access/screenshots/<file>.png)` plus verification JSON link when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Computer setup / managed browser | Computer Setup verifies a real Chrome/Chromium runtime and reports executable path, resolved realpath, version, profile path, and extension connection status for Aglit AI, Codex, and Claude. Playwright-managed Chromium, bundled test browsers, and Linux snap placeholder launchers fail this row. | `<observed behavior>` | Browser/runtime inventory plus `![screenshot](./docs/remote-access/screenshots/<file>.png)` when available | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | GitHub PR | Integrations Sanity creates or submits a low-risk PR with a unique canary marker and verifies the PR page/state. | `<observed behavior>` | PR URL plus `![screenshot](./docs/remote-access/screenshots/<file>.png)` | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Vercel verification | Integrations Sanity deploys or verifies a tiny canary app and confirms the public deployment page loads. | `<observed behavior>` | Deployment URL plus `![screenshot](./docs/remote-access/screenshots/<file>.png)` | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Google Docs | Integrations Sanity creates a document with headings, bullets, table content, bold/italic formatting, and image evidence. | `<observed behavior>` | Doc URL plus inline screenshot of the opened Google Doc: `![screenshot](./docs/remote-access/screenshots/<file>.png)` | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Gmail sending | Integrations Sanity sends formatted Gmail from `allen@aglit.ai` to `allen@aglit.ai` with attachment or image evidence and verifies sent-message metadata/state. | `<observed behavior>` | Message/thread ID plus inline screenshot of the sent email: `![screenshot](./docs/remote-access/screenshots/<file>.png)` | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Primary assistant email | Integrations Sanity emails Meridian/Merdy, Handshake/Handy, Scale AI/Scally, Capital One/Cappy, OpenAI/Opy, and xAI/Xari primary assistant aliases and verifies assistant response, rendered email image proof, task/chat session evidence, and approval-required state for risky requests. If API auth is unavailable, it uses visible CUA/browser Gmail from `allen@aglit.ai`. | `<observed behavior>` | Reply/thread IDs, task/chat session IDs, inline screenshot of rendered email response image, CUA/browser Gmail sent/reply screenshots when used, and inline approval-card screenshot: `![screenshot](./docs/remote-access/screenshots/<file>.png)` | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
+| Web | macOS | Demo Mac | Google Sheets | Integrations Sanity creates a spreadsheet with tabs/sections, formulas, formatting, and chart or summary-table evidence. | `<observed behavior>` | Sheet URL plus inline screenshot of the opened spreadsheet: `![screenshot](./docs/remote-access/screenshots/<file>.png)` | `None observed`, `Not captured`, or concrete redacted error/status list | Pass/Fail/Blocked/Not verified |
 
 For every report, create an HTML artifact under `docs/remote-access/` named `canary-report-<timestamp-or-scope>.html` or a similarly specific filename. The HTML report must contain the same web-by-OS, iOS, Android, and feature evidence tables as the markdown result, with screenshots shown inline beside the relevant rows. It must include a compact network error section or column showing the request URL/path, status code, platform, timestamp, and redacted error body for every captured failure.
 
@@ -258,11 +275,17 @@ After generating the HTML report, open it for review:
 
 Each managed device passes only when:
 
+- Sev 0 device selector coverage passes: web and mobile selectors show every eligible Demo managed device for the signed-in account and selected workspace. Missing Demo Windows or Demo Linux while Demo Mac is visible is a release-blocking failure unless the device registry proves the missing device is intentionally offline/ineligible.
 - All four canary tasks launch from the Aglit workspace on web and mobile and complete or fail with clear structured output.
+- Computer Setup proves the managed browser runtime is real Chrome/Chromium and not Playwright-managed Chromium, a bundled test browser, or a Linux snap placeholder launcher; the report includes executable path, resolved realpath when available, version output, profile path, and extension connection status for Aglit AI, Codex, and Claude.
 - Chat sends and receives real user and assistant turns in the same session.
 - Desktop/app streams are live WebRTC, accept input on web and mobile, stay connected after stream clicks/taps, and show the fixed right-side vertical action bar.
+- Remote stream input controls pass only when click/tap, typing, and drag gestures change the remote desktop state on web and mobile; local UI-only focus changes do not count.
 - Terminal opens, runs a command, and stays interactive on web and mobile.
 - GitHub, Vercel, Google Docs, Gmail, and Google Sheets checks create real proof artifacts during `Integrations Sanity`.
+- Google Docs, Gmail sending, and Google Sheets checks include inline screenshots of the opened Google Doc, sent email, and opened spreadsheet respectively; URL-only or ID-only proof is not sufficient for these rows.
+- Primary assistant email checks cover Meridian/Merdy, Handshake/Handy, Scale AI/Scally, Capital One/Cappy, OpenAI/Opy, and xAI/Xari, and each covered assistant has response-delivery evidence, rendered image proof, task/chat session evidence, and approval-required proof for risky requests. If Gmail API token refresh is unavailable, visible CUA/browser Gmail from `allen@aglit.ai` is an acceptable send/inspect path when screenshots prove sent state and response state.
+- The final summary and feature evidence include separate `GitHub PR`, `Vercel Verify`, `Google Docs`, `Gmail Send`, `Assistant Email`, and `Google Sheets` statuses. Do not collapse these into a single generic Google, email, or integrations row.
 - Tool approval behavior is scoped to risky actions.
 - No secret, token, OAuth credential, managed private key, or raw password is exposed.
 - The final result includes the resolved Demo device label, workspace, surface, task IDs, artifact links, screenshots, and pass/fail status.
@@ -274,6 +297,7 @@ For any failure, save:
 - Scoped URL, surface, resolved Demo device label, workspace, task ID, chat session ID, and timestamp. Redact volatile device/workspace identifiers when the report is meant to serve as a durable PRD artifact.
 - Screenshot or recording of the failing screen.
 - Browser console errors and network status for public auth, remote auth, chat send, task launch, WebRTC offer/answer, terminal, session assets, and tool approval routes.
+- Device selector failures must include the open selector screenshot plus redacted network evidence for `/api/users/me/devices`, company role/device membership, workspace access, and any frontend selector filter/debug state that explains why an eligible Demo device was hidden.
 - For mobile 401s: redacted evidence of cookie, CSRF, remote session token, signing key, encryption key, and bridge bootstrap state.
 - Managed guest logs for desktop app startup, remote access registration, WebRTC host, terminal, and screen capture helper.
 - For stream failures: viewer offer creation, host answer submission, ICE state, decoded video dimensions, frame advancement, and input routing.

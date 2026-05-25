@@ -3,3 +3,6 @@
 
 # Documentation examples with placeholder credentials
 GOCSPX-your-client-secret
+
+# Intentional internal test-login bypass for company-scoped remote access dialogs.
+packages/desktop-app/src/components/CompanyEmailLoginDialog\.tsx:.*allen@aglit\.ai
