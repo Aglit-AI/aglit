@@ -1,4 +1,4 @@
-import { runtimeAPI, getRuntimeAPI } from '../../api/runtime-api';
+import { runtimeAPI, getRuntimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
@@ -6,13 +6,10 @@ import { getPublicChatAuthSessionId, isRemoteAccessPagePath } from '../../config
 import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
 import { createConversationPipeline } from '../useConversationPipeline';
-import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
-import { isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
 import {
   decryptBody as decryptSymmetricBody,
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../../utils/symmetricCrypto';
-import { signUrl, urlNeedsSigning } from '@aglit-ai/crypto';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
@@ -468,7 +465,8 @@ class SessionEventsManager {
     if (
       normalizedType === 'tool_start' ||
       normalizedType === 'tool_complete' ||
-      normalizedType === 'tool_error'
+      normalizedType === 'tool_error' ||
+      normalizedType === 'session_finalized'
     ) {
       this.notifyListenersImmediate(sessionId);
     } else {
@@ -753,9 +751,9 @@ class SessionEventsManager {
           getRemoteRuntime().enabled &&
           !isUserRemoteRuntime(getRemoteRuntime());
 
-        if (urlNeedsSigning(url)) {
+        if (runtimeAPI.securityUrlNeedsSigning(url)) {
           try {
-            url = await signUrl(url);
+            url = await runtimeAPI.signSecurityUrl(url);
           } catch (signError) {
             sessionEventsDebugWarn(
               '⚠️ [SessionEventsManager] Failed to sign events SSE URL:',
@@ -796,7 +794,7 @@ class SessionEventsManager {
         const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
         const remoteSessionAesKeyBase64 =
           isEncryptedStream && !publicAuthSessionId
-            ? await tryGetDerivedAesKeyBase64()
+            ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
             : null;
 
         // Successfully connected - reset retry state
@@ -851,9 +849,9 @@ class SessionEventsManager {
                 if (isSymmetricEncryptedPayload(event)) {
                   event = await decryptSymmetricBody(publicAuthSessionId, event);
                 }
-              } else if (isEncryptedStream && isEncryptedEnvelope(event)) {
-                event = await decryptPayloadWithAesKeyBase64(
-                  event as EncryptedPayloadEnvelope,
+              } else if (isEncryptedStream && runtimeAPI.isSecurityEncryptedEnvelope(event)) {
+                event = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                  event as RuntimeEncryptedPayloadEnvelope,
                   remoteSessionAesKeyBase64
                 );
               }
@@ -1361,7 +1359,8 @@ class SessionEventsManager {
     if (
       normalizedType === 'tool_start' ||
       normalizedType === 'tool_complete' ||
-      normalizedType === 'tool_error'
+      normalizedType === 'tool_error' ||
+      normalizedType === 'session_finalized'
     ) {
       this.notifyListenersImmediate(sessionId);
       // If throttled notification is pending, flush it so UI state catches up

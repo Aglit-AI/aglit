@@ -163,6 +163,7 @@ import { AnywhereAccessTool } from './tools/anywhere-access-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 import { OfficeTool } from './tools/office-tool';
 import { PhotosTool } from './tools/photos-tool';
+import { PasswordsTool } from './tools/passwords-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { TodoTool } from './tools/todo-tool';
@@ -380,6 +381,7 @@ export class SystemToolsProvider {
   private cameraTool: CameraTool;
   private officeTool: OfficeTool;
   private photosTool: PhotosTool;
+  private passwordsTool: PasswordsTool;
   private profileTool: ProfileTool;
   private deviceTool: DeviceTool;
   private anywhereAccessTool: AnywhereAccessTool;
@@ -473,6 +475,7 @@ export class SystemToolsProvider {
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
     this.officeTool = new OfficeTool();
     this.photosTool = new PhotosTool();
+    this.passwordsTool = new PasswordsTool();
     this.profileTool = new ProfileTool();
     this.deviceTool = new DeviceTool();
     this.anywhereAccessTool = new AnywhereAccessTool();
@@ -538,6 +541,7 @@ export class SystemToolsProvider {
       this.videoTool,
       this.officeTool,
       this.photosTool,
+      this.passwordsTool,
       this.deviceTool,
     ].map(tool => this.toProviderTool(tool));
 
@@ -856,6 +860,9 @@ export class SystemToolsProvider {
 
       case 'p1_profile':
         return this.profileTool.execute(args, context);
+
+      case 'p1_passwords':
+        return this.passwordsTool.execute(args, context);
 
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // ENTITY MEMORY TOOLS

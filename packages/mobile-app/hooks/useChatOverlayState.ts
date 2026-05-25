@@ -4,7 +4,7 @@ import { BackHandler, Platform } from 'react-native';
 import type { ScrollView as ScrollViewType } from 'react-native';
 
 import type { MobileAnalyticsParams } from '../analytics';
-import { arrayBufferToBase64 } from '@aglit-ai/public-api-client';
+import { arrayBufferToBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   ANDROID_GA_MEASUREMENT_ID,
   IOS_GA_MEASUREMENT_ID,

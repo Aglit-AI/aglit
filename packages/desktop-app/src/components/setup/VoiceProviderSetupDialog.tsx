@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AVATAR_MODELS,
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
   type AvatarModelInfo,
   type EndpointCapability,
   type RegisteredEndpoint,
@@ -55,7 +56,7 @@ interface VoiceProviderSetupDialogProps {
 type ProviderMode = 'builtin' | 'custom';
 
 const DEFAULT_CARTESIA_TTS_MODEL = 'sonic-3.5';
-const DEFAULT_CARTESIA_TTS_VOICE = '630ed21c-2c5c-41cf-9d82-10a7fd668370';
+const DEFAULT_CARTESIA_TTS_VOICE = CARTESIA_VOICE_AGENT_VOICE_IDS.masculine;
 const DEFAULT_CARTESIA_STT_MODEL = 'ink-whisper';
 
 // Generate a unique ID for new endpoints

@@ -3,9 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteUserChat, } from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
-import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
-import { isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
-import { getSigningHeaders } from '@aglit-ai/crypto';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '@/api/runtime-api';
 import {
   appendTerminalChunk,
   capTerminalContentForVariant,
@@ -74,6 +72,7 @@ export function useStandaloneTerminalStream({
   const abortControllerRef = useRef<AbortController | null>(null);
   const textDecoderRef = useRef<TextDecoder | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputSendQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const decodeChunk = useCallback((value: unknown, encoding?: string | null): string | null => {
     if (typeof value !== 'string' || value.length === 0) {
@@ -169,7 +168,7 @@ export function useStandaloneTerminalStream({
         }
         if (shouldSign) {
           try {
-            const signingHeaders = await getSigningHeaders({});
+            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
             if (signingHeaders) {
               headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
               headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -180,7 +179,7 @@ export function useStandaloneTerminalStream({
           headers['X-Aglit-Encrypted'] = '1';
         }
         const remoteSessionAesKeyBase64 = shouldSign
-          ? await tryGetDerivedAesKeyBase64()
+          ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
           : null;
 
         const response = await fetch(url, {
@@ -222,13 +221,13 @@ export function useStandaloneTerminalStream({
           try {
             let message: any = JSON.parse(raw);
             if (encryptedStream) {
-              if (!isEncryptedEnvelope(message)) {
+              if (!runtimeAPI.isSecurityEncryptedEnvelope(message)) {
                 console.warn('[useStandaloneTerminalStream] Expected encrypted payload');
                 return;
               }
               try {
-                message = await decryptPayloadWithAesKeyBase64(
-                  message as EncryptedPayloadEnvelope,
+                message = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                  message as RuntimeEncryptedPayloadEnvelope,
                   remoteSessionAesKeyBase64
                 );
               } catch (decryptError) {
@@ -245,10 +244,10 @@ export function useStandaloneTerminalStream({
                 }
                 return;
               }
-            } else if (isEncryptedEnvelope(message)) {
+            } else if (runtimeAPI.isSecurityEncryptedEnvelope(message)) {
               try {
-                message = await decryptPayloadWithAesKeyBase64(
-                  message as EncryptedPayloadEnvelope,
+                message = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                  message as RuntimeEncryptedPayloadEnvelope,
                   remoteSessionAesKeyBase64
                 );
               } catch (decryptError) {
@@ -334,11 +333,15 @@ export function useStandaloneTerminalStream({
         return;
       }
 
-      void typedApi
-        .post('/system/setup/terminal/{windowId}/input', { data }, { params: { windowId } })
+      const previousQueue = inputSendQueueRef.current.catch(() => undefined);
+      const nextQueue = previousQueue
+        .then(async () => {
+          await typedApi.post('/system/setup/terminal/{windowId}/input', { data }, { params: { windowId } });
+        })
         .catch((error: unknown) => {
           console.error('[useStandaloneTerminalStream] Failed to send input:', error);
         });
+      inputSendQueueRef.current = nextQueue.then(() => undefined, () => undefined);
     },
     [windowId]
   );

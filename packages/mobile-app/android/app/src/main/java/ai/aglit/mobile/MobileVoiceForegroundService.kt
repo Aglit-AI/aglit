@@ -17,6 +17,7 @@ class MobileVoiceForegroundService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      MobileVoiceSessionModule.stopActiveSessionFromNotification()
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
       return START_NOT_STICKY

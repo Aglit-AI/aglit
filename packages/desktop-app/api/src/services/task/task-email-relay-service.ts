@@ -38,7 +38,10 @@ const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
-const GMAIL_POLL_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.modify'];
+const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+];
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const APP_BASE_URL = 'https://app.aglit.ai';
@@ -103,7 +106,7 @@ export interface EmailInboundMessage {
   subject: string;
   text: string;
   snippet?: string;
-  attachments: Array<{
+  attachments?: Array<{
     filename: string;
     mimeType?: string;
     attachmentId?: string;
@@ -213,6 +216,10 @@ type EmailAccessPolicyResult =
 
 type GmailSendRequestBody = {
   raw: string;
+  threadId?: string;
+};
+type GmailSendResponseBody = {
+  id?: string;
   threadId?: string;
 };
 type AuditRefreshTokenPayload = {
@@ -691,7 +698,7 @@ function buildMobileWorkspaceLinkUrl(workspaceUrl: string | null | undefined): s
 function replaceLocalMarkdownImages(markdown: string): string {
   return markdown.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, rawSrc: string) => {
     const src = rawSrc.trim();
-    if (/^https?:\/\//i.test(src)) {
+    if (/^(https?:\/\/|cid:)/i.test(src)) {
       return `![${alt}](${src})`;
     }
     const label = alt?.trim() ? alt.trim() : 'Image';
@@ -808,7 +815,7 @@ function renderInlineMarkdown(value: string): string {
   html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, src: string) => {
     const trimmedSrc = src.trim();
     const safeAlt = escapeHtml(alt?.trim() || 'Image');
-    if (/^https?:\/\//i.test(trimmedSrc)) {
+    if (/^(https?:\/\/|cid:)/i.test(trimmedSrc)) {
       return `<img src="${escapeHtml(trimmedSrc)}" alt="${safeAlt}" />`;
     }
     return `<a href="${escapeHtml(trimmedSrc)}">${safeAlt}</a>`;
@@ -1209,6 +1216,30 @@ function quoteMimeParameter(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+function isInlineEmailImageMimeType(mimeType: string): boolean {
+  return /^image\/(?:png|jpe?g|gif|webp)$/i.test(mimeType);
+}
+
+function buildInlineEmailAssets(attachments: EmailRelayAttachment[]): InlineEmailAsset[] {
+  return attachments
+    .map((attachment, index): InlineEmailAsset | null => {
+      if (!attachment.localPath || !fs.existsSync(attachment.localPath)) {
+        return null;
+      }
+      const mimeType = guessMimeType(attachment.name, attachment.mimeType);
+      if (!isInlineEmailImageMimeType(mimeType)) {
+        return null;
+      }
+      return {
+        cid: `aglit-inline-${index}-${Math.random().toString(36).slice(2, 10)}@aglit.ai`,
+        filename: attachment.name,
+        mimeType,
+        contentBase64: wrapBase64(fs.readFileSync(attachment.localPath).toString('base64')),
+      };
+    })
+    .filter((asset): asset is InlineEmailAsset => Boolean(asset));
+}
+
 function normalizeEmailRelayAttachments(
   attachments: EmailPostOptions['attachments']
 ): EmailRelayAttachment[] {
@@ -1241,7 +1272,32 @@ function normalizeEmailRelayAttachments(
   return normalized;
 }
 
-function appendOutboundEmailSections(markdown: string, options?: EmailPostOptions): string {
+function appendInlineEmailAssetSection(markdown: string, inlineAssets: InlineEmailAsset[]): string {
+  if (inlineAssets.length === 0) {
+    return markdown;
+  }
+  const existing = new Set(Array.from(markdown.matchAll(/cid:([^)\s"'>]+)/gi), match => match[1]));
+  const missingAssets = inlineAssets.filter(asset => !existing.has(asset.cid));
+  if (missingAssets.length === 0) {
+    return markdown;
+  }
+  return [
+    markdown.trim(),
+    [
+      '## Images',
+      ...missingAssets.map(asset => `![${asset.filename}](cid:${asset.cid})`),
+    ].join('\n'),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
+}
+
+function appendOutboundEmailSections(
+  markdown: string,
+  options?: EmailPostOptions,
+  inlineAssets: InlineEmailAsset[] = []
+): string {
   const trimmedMarkdown = markdown.trim();
   const normalizedAttachments = normalizeEmailRelayAttachments(options?.attachments);
   const linkAttachments = normalizedAttachments.filter(
@@ -1258,7 +1314,7 @@ function appendOutboundEmailSections(markdown: string, options?: EmailPostOption
     );
   }
 
-  return sections.filter(Boolean).join('\n\n').trim();
+  return appendInlineEmailAssetSection(sections.filter(Boolean).join('\n\n').trim(), inlineAssets);
 }
 
 function appendOutboundEmailTextSections(
@@ -1472,6 +1528,18 @@ function formatReplySubject(subject: string, preserveOriginalSubject: boolean): 
   return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
 }
 
+function buildAddressHeader(displayName: string | null | undefined, email: string): string {
+  const sanitizedEmail = sanitizeMimeHeaderValue(email);
+  if (!toNonEmptyString(displayName)) {
+    return sanitizedEmail;
+  }
+  const normalizedDisplayName = normalizeEmailAgentLabel(displayName);
+  if (!normalizedDisplayName) {
+    return sanitizedEmail;
+  }
+  return `${quoteMimeDisplayName(normalizedDisplayName)} <${sanitizedEmail}>`;
+}
+
 function normalizeSubjectForReplyMatch(subject: unknown): string {
   const trimmed = toNonEmptyString(subject);
   if (!trimmed) {
@@ -1561,7 +1629,7 @@ export class TaskEmailRelayService {
 
     const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
       this.storageManager,
-      GMAIL_POLL_REQUIRED_SCOPES
+      GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES
     );
     if (!tokenResult.ok) {
       throw new Error(tokenResult.message);
@@ -1782,7 +1850,8 @@ export class TaskEmailRelayService {
   }
 
   public resolveSessionForInbound(
-    inbound: Pick<EmailInboundMessage, 'threadId' | 'subject' | 'internetMessageId' | 'references'>
+    inbound: Pick<EmailInboundMessage, 'threadId'> &
+      Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
   ): string | null {
     const direct = this.threadToSession.get(inbound.threadId);
     let directHasPendingApproval = false;
@@ -1851,7 +1920,7 @@ export class TaskEmailRelayService {
       replyMailboxEmail: toNonEmptyString(inbound.toEmails[0]) ?? undefined,
       subject: inbound.subject,
       internetMessageId: inbound.internetMessageId,
-      references: inbound.references,
+      references: inbound.references ?? [],
     });
   }
 
@@ -2147,9 +2216,10 @@ export class TaskEmailRelayService {
   ): string {
     const trimmedBody = inbound.text.trim();
     const effectiveShareRecipient = resolveEmailShareRecipient(inbound) ?? inbound.fromEmail;
+    const attachments = inbound.attachments ?? [];
     const attachmentLines =
-      inbound.attachments.length > 0
-        ? inbound.attachments.map(attachment => {
+      attachments.length > 0
+        ? attachments.map(attachment => {
             const detailParts = [
               attachment.mimeType,
               attachment.attachmentId ? `attachment id ${attachment.attachmentId}` : null,
@@ -2259,6 +2329,7 @@ export class TaskEmailRelayService {
     options?: EmailPostOptions
   ): Promise<EmailPostResult> {
     const startedAt = Date.now();
+    const connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
     const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
       this.storageManager,
       GMAIL_SEND_REQUIRED_SCOPES
@@ -2269,32 +2340,37 @@ export class TaskEmailRelayService {
     const accessToken = tokenResult.accessToken;
 
     const normalizedMarkdown = stripOutboundSubjectLine(markdown);
-    const finalMarkdown = appendOutboundEmailSections(normalizedMarkdown, options);
     const normalizedAttachments = normalizeEmailRelayAttachments(options?.attachments);
     const fileAttachments = normalizedAttachments.filter(
       attachment => typeof attachment.localPath === 'string'
     );
-    const senderEmail = await this.getActiveGoogleSenderEmail();
-    const senderDisplayName = normalizeEmailAgentLabel(options?.agentName);
+    const inlineImageAssets = buildInlineEmailAssets(fileAttachments);
+    const attachmentFileAttachments = fileAttachments.filter(attachment => {
+      const mimeType = guessMimeType(attachment.name, attachment.mimeType);
+      return !isInlineEmailImageMimeType(mimeType);
+    });
+    const finalMarkdown = appendOutboundEmailSections(
+      normalizedMarkdown,
+      options,
+      inlineImageAssets
+    );
     const replyToEmail = toNonEmptyString(target.replyMailboxEmail);
-    const fromHeader =
-      senderEmail && senderDisplayName
-        ? `${quoteMimeDisplayName(senderDisplayName)} <${sanitizeMimeHeaderValue(senderEmail)}>`
-        : senderEmail
-          ? sanitizeMimeHeaderValue(senderEmail)
-          : null;
-    const replyToHeader =
-      replyToEmail && senderDisplayName
-        ? `${quoteMimeDisplayName(senderDisplayName)} <${sanitizeMimeHeaderValue(replyToEmail)}>`
-        : replyToEmail
-          ? sanitizeMimeHeaderValue(replyToEmail)
-          : null;
+    const aliasDisplayName = resolveEmailAgentLabelFromAddress(replyToEmail);
+    const optionAgentName = normalizeEmailAgentLabel(options?.agentName);
+    const senderDisplayName =
+      aliasDisplayName ?? (optionAgentName !== 'Assistant' ? optionAgentName : null);
+    const fromEmail = replyToEmail ? connectedMailboxEmail ?? replyToEmail : null;
+    const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
+    const replyToHeader = replyToEmail ? buildAddressHeader(senderDisplayName, replyToEmail) : null;
     const text = markdownToEmailText(
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );
     const html = markdownToEmailHtml(finalMarkdown, target, options);
     const boundary = `aglit-boundary-${Math.random().toString(36).slice(2, 10)}`;
     const alternativeBoundary = `aglit-alt-${Math.random().toString(36).slice(2, 10)}`;
+    const relatedBoundary = `aglit-related-${Math.random().toString(36).slice(2, 10)}`;
+    const hasInlineImages = inlineImageAssets.length > 0;
+    const hasFileAttachments = attachmentFileAttachments.length > 0;
     const references = Array.from(
       new Set([
         ...(target.references ?? []),
@@ -2308,20 +2384,17 @@ export class TaskEmailRelayService {
       ...(fromHeader ? [`From: ${fromHeader}`] : []),
       ...(replyToHeader ? [`Reply-To: ${replyToHeader}`] : []),
       `To: ${target.toEmail}`,
-      `Subject: ${formatReplySubject(
-        target.subject,
-        Boolean(gmailThreadId || target.internetMessageId || target.references.length > 0)
-      )}`,
+      `Subject: ${formatReplySubject(target.subject, false)}`,
       'MIME-Version: 1.0',
-      `Content-Type: ${fileAttachments.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
+      `Content-Type: ${hasFileAttachments ? 'multipart/mixed' : hasInlineImages ? 'multipart/related' : 'multipart/alternative'}; boundary="${boundary}"`,
       ...(target.internetMessageId ? [`In-Reply-To: ${target.internetMessageId}`] : []),
       ...(references.length > 0 ? [`References: ${references.join(' ')}`] : []),
       '',
     ];
 
-    if (fileAttachments.length > 0) {
+    const pushAlternativePart = (parentBoundary: string) => {
       mimeLines.push(
-        `--${boundary}`,
+        `--${parentBoundary}`,
         `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
         '',
         `--${alternativeBoundary}`,
@@ -2339,8 +2412,39 @@ export class TaskEmailRelayService {
         `--${alternativeBoundary}--`,
         ''
       );
+    };
 
-      for (const attachment of fileAttachments) {
+    const pushInlineImageParts = (parentBoundary: string) => {
+      for (const asset of inlineImageAssets) {
+        const encodedName = quoteMimeParameter(asset.filename);
+        mimeLines.push(
+          `--${parentBoundary}`,
+          `Content-Type: ${asset.mimeType}; name=${encodedName}`,
+          'Content-Transfer-Encoding: base64',
+          `Content-ID: <${asset.cid}>`,
+          `Content-Disposition: inline; filename=${encodedName}`,
+          '',
+          asset.contentBase64,
+          ''
+        );
+      }
+    };
+
+    if (hasFileAttachments) {
+      if (hasInlineImages) {
+        mimeLines.push(
+          `--${boundary}`,
+          `Content-Type: multipart/related; boundary="${relatedBoundary}"`,
+          ''
+        );
+        pushAlternativePart(relatedBoundary);
+        pushInlineImageParts(relatedBoundary);
+        mimeLines.push(`--${relatedBoundary}--`, '');
+      } else {
+        pushAlternativePart(boundary);
+      }
+
+      for (const attachment of attachmentFileAttachments) {
         const filePath = attachment.localPath!;
         if (!fs.existsSync(filePath)) {
           continue;
@@ -2358,6 +2462,9 @@ export class TaskEmailRelayService {
           ''
         );
       }
+    } else if (hasInlineImages) {
+      pushAlternativePart(boundary);
+      pushInlineImageParts(boundary);
     } else {
       mimeLines.push(
         `--${boundary}`,
@@ -2392,6 +2499,22 @@ export class TaskEmailRelayService {
       ...(gmailThreadId ? { threadId: gmailThreadId } : {}),
     };
 
+    this.appendDebugLog('postMessagePrepared', {
+      threadId: target.threadId,
+      gmailThreadId: gmailThreadId ?? null,
+      toEmail: target.toEmail,
+      fromEmail: fromEmail ?? null,
+      replyToEmail: replyToEmail ?? null,
+      senderDisplayName,
+      subject: target.subject,
+      outboundSubject: formatReplySubject(target.subject, false),
+      hasInternetMessageId: Boolean(target.internetMessageId),
+      referencesCount: references.length,
+      usedConnectedMailboxFrom: Boolean(
+        connectedMailboxEmail && replyToEmail && connectedMailboxEmail !== replyToEmail
+      ),
+    });
+
     let response: Response;
     try {
       response = await sendRequest(requestBody);
@@ -2420,37 +2543,36 @@ export class TaskEmailRelayService {
       };
     }
 
+    let sendPayload: GmailSendResponseBody | null = null;
+    try {
+      sendPayload = (await response.json()) as GmailSendResponseBody;
+    } catch {
+      sendPayload = null;
+    }
+    const sentThreadId = toNonEmptyString(sendPayload?.threadId);
+    const sentMessageId = toNonEmptyString(sendPayload?.id);
+    this.appendDebugLog('postMessageSent', {
+      threadId: target.threadId,
+      gmailThreadId: gmailThreadId ?? null,
+      sentThreadId: sentThreadId ?? null,
+      sentMessageId: sentMessageId ?? null,
+      toEmail: target.toEmail,
+      fromEmail: fromEmail ?? null,
+      replyToEmail: replyToEmail ?? null,
+      senderDisplayName,
+      durationMs: Date.now() - startedAt,
+      threadMatch: !gmailThreadId || !sentThreadId || sentThreadId === gmailThreadId,
+    });
+    if (gmailThreadId && sentThreadId && sentThreadId !== gmailThreadId) {
+      console.warn(
+        `⚠️ [TaskEmailRelay] Gmail send returned a different threadId requested=${gmailThreadId} sent=${sentThreadId} to=${target.toEmail}`
+      );
+    }
+
     console.log(
-      `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}`
+      `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} sentThreadId=${sentThreadId ?? 'unknown'} to=${target.toEmail} durationMs=${Date.now() - startedAt}`
     );
     return { sent: true };
-  }
-
-  private async getActiveGoogleSenderEmail(): Promise<string | null> {
-    try {
-      const unifiedStorage = await this.storageManager.get<UnifiedOAuthStorage>(
-        OAuthStorageHelper.STORAGE_KEY,
-        'sessions'
-      );
-      if (!unifiedStorage?.userSessions) {
-        return null;
-      }
-
-      const session = Object.values(unifiedStorage.userSessions)
-        .filter(
-          candidate =>
-            candidate.session.isActive &&
-            normalizePublicApiRefreshProvider(candidate.user.provider) === 'google'
-        )
-        .sort(
-          (a, b) =>
-            new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
-        )[0];
-
-      return normalizeEmailAddress(session?.user?.email) ?? null;
-    } catch {
-      return null;
-    }
   }
 
   public async createAuditLink(
@@ -2945,7 +3067,7 @@ export class TaskEmailRelayService {
   }
 
   private resolvePersistedSessionForInboundFallback(
-    inbound: Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>
+    inbound: Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
   ): string | null {
     const userDataPath =
       this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'

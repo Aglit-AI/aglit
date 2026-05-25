@@ -54,6 +54,7 @@ import {
   isHiddenAgentId,
   isHiddenSessionId,
   Provider,
+  ProviderReasoningEffort,
   SessionMessageAttachment,
   SessionPausedAction,
   resolveProviderModelSelection,
@@ -2616,6 +2617,7 @@ export interface InvokeSessionOptions {
   sessionId: string;
   query: string;
   model?: string | null;
+  reasoningEffort?: ProviderReasoningEffort | null;
   /** Provider override (e.g., 'gemini', 'claude'). If not set, uses agent's default. */
   provider?: string;
   /** When true, request text-only output with all tools disabled for this invocation. */
@@ -2654,6 +2656,7 @@ export async function invokeSessionHidden(
     sessionId,
     query,
     model = null,
+    reasoningEffort = null,
     provider,
     disableTools = true,
     suppressUserMessageLog = true,
@@ -2674,6 +2677,7 @@ export async function invokeSessionHidden(
           query,
           sessionId,
           model,
+          reasoningEffort,
           provider,
           disableTools,
           suppressUserMessageLog,
@@ -2862,6 +2866,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     sessionId,
     query,
     model = null,
+    reasoningEffort = null,
     provider,
     suppressUserMessageLog = false,
     recordUserMessage = true,
@@ -2883,6 +2888,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
         typeof requestScopedPublicApiToken === 'string' &&
         requestScopedPublicApiToken.trim().length > 0,
       model,
+      reasoningEffort,
       isSubInvocation,
       isRecoverySession,
     });
@@ -2908,6 +2914,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           sessionId,
           streamId,
           model,
+          reasoningEffort,
           provider,
           suppressUserMessageLog,
           recordUserMessage,

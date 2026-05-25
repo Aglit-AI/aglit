@@ -20,7 +20,11 @@ import {
   GOOGLE_NATIVE_STATE_MARKER,
   X_OAUTH_REQUEST_TTL_MS,
 } from '../config/mobileRuntimeConfig';
-import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '@aglit-ai/public-api-client';
+import {
+  decryptPayload,
+  deriveAESKey,
+  isEncryptedEnvelope,
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { parseDeepLink, type DeepLinkTarget } from '../links/mobileDeepLinks';
 import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
@@ -109,6 +113,11 @@ type UseMobileDeepLinkNotificationsProps = {
     fallbackDeviceId: string | null
   ) => MobileResolvedAgentTarget;
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
+  applyRemoteSessionForDevice: (
+    deviceId: string | null,
+    options?: { reloadWebView?: boolean }
+  ) => void;
+  selectDeepLinkWorkspaceId: (workspaceId: string | null | undefined) => void;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
   buildSignedRequest: (
@@ -123,8 +132,43 @@ type UseMobileDeepLinkNotificationsProps = {
   inferSigningAlgorithm: (publicKeyBase64?: string | null) => string | undefined;
   openRemoteSurfaceInChatWebView: (
     surface: 'computer' | 'terminal',
-    requestedDeviceId?: string | null
+    requestedDeviceId?: string | null,
+    options?: { workspaceId?: string | null }
   ) => Promise<void>;
+};
+
+const MOBILE_OPEN_PATH = '/mobile/open';
+const MOBILE_OPEN_NATIVE_TARGET_PARAMS = ['deviceId', 'workspaceId', 'mode', 'followup'];
+
+const normalizeMobileOpenDeepLinkUrl = (url: string): string => {
+  if (url.startsWith('aglit-ai://')) {
+    return url;
+  }
+
+  try {
+    const parsed = new URL(url);
+    if (parsed.pathname !== MOBILE_OPEN_PATH) {
+      return url;
+    }
+    const nativeTarget = parsed.searchParams.get('target');
+    if (!nativeTarget?.startsWith('aglit-ai://')) {
+      return url;
+    }
+
+    const targetUrl = new URL(nativeTarget);
+    for (const paramName of MOBILE_OPEN_NATIVE_TARGET_PARAMS) {
+      if (targetUrl.searchParams.has(paramName)) {
+        continue;
+      }
+      const forwardedValue = parsed.searchParams.get(paramName);
+      if (forwardedValue) {
+        targetUrl.searchParams.set(paramName, forwardedValue);
+      }
+    }
+    return targetUrl.toString();
+  } catch {
+    return url;
+  }
 };
 
 const getNotificationResponseAgeMs = (
@@ -161,6 +205,8 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     encryptionKeysStorageKey,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    selectDeepLinkWorkspaceId,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     buildSignedRequest,
@@ -175,9 +221,6 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   const setSelectedMainSection = useMobileMainSectionStore(state => state.setSelectedMainSection);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
   const setSelectedDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
-  const setSelectedWorkspaceId = useMobileRemoteSelectionStore(
-    state => state.setSelectedWorkspaceId
-  );
   const remoteAccessRootUrl = String(remoteAccessApiUrl || '').replace(
     /\/remote-access\/api\/?$/,
     ''
@@ -221,9 +264,10 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         });
         if (target.deviceId) {
           setSelectedDeviceId(target.deviceId);
+          applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
         }
         if (target.workspaceId) {
-          setSelectedWorkspaceId(target.workspaceId);
+          selectDeepLinkWorkspaceId(target.workspaceId);
         }
         setSelectedMainSection('dashboard');
         return;
@@ -235,9 +279,10 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         }
         if (target.deviceId) {
           setSelectedDeviceId(target.deviceId);
+          applyRemoteSessionForDevice(resolvedDeviceId, { reloadWebView: false });
         }
         if (target.workspaceId) {
-          setSelectedWorkspaceId(target.workspaceId);
+          selectDeepLinkWorkspaceId(target.workspaceId);
         }
         logAppEvent('deep_link_opened', { target_type: 'session' });
         queueActiveChat({
@@ -247,6 +292,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           mode: target.mode ?? undefined,
           deviceId: resolvedDeviceId,
           workspaceId: target.workspaceId ?? undefined,
+          openLoadingImmediately: true,
         });
         return;
       }
@@ -277,15 +323,16 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     },
     [
       activeRemoteDeviceIdRef,
+      applyRemoteSessionForDevice,
       defaultTextChatMode,
       logAppEvent,
       queueActiveChat,
       resolveAgentTitle,
       rootAgentId,
+      selectDeepLinkWorkspaceId,
       setShowAccountDrawer,
       setSelectedDeviceId,
       setSelectedMainSection,
-      setSelectedWorkspaceId,
       setShowNavDrawer,
       openRemoteSurfaceInChatWebView,
     ]
@@ -381,13 +428,14 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       if (!normalizedUrl) {
         return;
       }
+      const normalizedDeepLinkUrl = normalizeMobileOpenDeepLinkUrl(normalizedUrl);
       const recent = recentDeepLinkRef.current;
       const now = Date.now();
-      if (recent && recent.url === normalizedUrl && now - recent.handledAt < 1500) {
+      if (recent && recent.url === normalizedDeepLinkUrl && now - recent.handledAt < 1500) {
         return;
       }
       recentDeepLinkRef.current = {
-        url: normalizedUrl,
+        url: normalizedDeepLinkUrl,
         handledAt: now,
       };
       initialUrlResolvedRef.current = true;
@@ -627,7 +675,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         return;
       }
 
-      const target = parseDeepLink(normalizedUrl);
+      const target = parseDeepLink(normalizedDeepLinkUrl);
       if (!target) {
         console.log('[DeepLink] Could not parse URL:', url);
         logAppEvent('deep_link_failed', { reason: 'parse_failed' });

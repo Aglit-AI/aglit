@@ -4,11 +4,8 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import {
   getApiUrl, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, getPublicChatAuthSessionId, getPublicRuntimeApiKey, getPublicChatSessionOwnerToken, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteChatPagePath, isRemoteUserChat, } from '../../../config/api';
-import { runtimeAPI } from '../../../api/runtime-api';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
-import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
-import { encryptPayload, isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
-import { getSigningHeaders } from '@aglit-ai/crypto';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 
@@ -48,6 +45,13 @@ const getNow = (): number => {
   }
   return Date.now();
 };
+
+const summarizeTerminalInputForDebug = (data: string): Record<string, unknown> => ({
+  inputLength: data.length,
+  printableLength: Array.from(data).filter(char => char >= ' ' && char !== '\u007f').length,
+  hasReturn: data.includes('\r') || data.includes('\n'),
+  hasControl: Array.from(data).some(char => char < ' ' || char === '\u007f'),
+});
 
 const updateRemoteTerminalDebug = (patch: Record<string, unknown>): void => {
   if (typeof window === 'undefined') {
@@ -262,6 +266,8 @@ export function useTerminalStream({
   const streamConnectStartedAtRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputSendQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const inputSendSequenceRef = useRef(0);
   const isRemoteTerminalSurface = metadataRecord?.surface === 'remote-device-terminal';
 
   // Connect to terminal SSE stream
@@ -376,8 +382,8 @@ export function useTerminalStream({
           let requestBody: unknown = {};
           if (shouldSign) {
             try {
-              requestBody = await encryptPayload({});
-              const signingHeaders = await getSigningHeaders(requestBody);
+              requestBody = await runtimeAPI.encryptSecurityPayload({});
+              const signingHeaders = await runtimeAPI.getSecuritySigningHeaders(requestBody);
               if (signingHeaders) {
                 headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
                 headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -400,7 +406,7 @@ export function useTerminalStream({
           headers['Content-Type'] = 'application/json';
 
           const remoteSessionAesKeyBase64 = shouldSign
-            ? await tryGetDerivedAesKeyBase64()
+            ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
             : null;
 
           const response = await fetch(url, {
@@ -442,13 +448,13 @@ export function useTerminalStream({
             try {
               let parsed: any = JSON.parse(raw);
               if (encryptedStream) {
-                if (!isEncryptedEnvelope(parsed)) {
+                if (!runtimeAPI.isSecurityEncryptedEnvelope(parsed)) {
                   console.warn('[useTerminalStream] Expected encrypted SSE payload');
                   return;
                 }
                 try {
-                  parsed = await decryptPayloadWithAesKeyBase64(
-                    parsed as EncryptedPayloadEnvelope,
+                  parsed = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                    parsed as RuntimeEncryptedPayloadEnvelope,
                     remoteSessionAesKeyBase64
                   );
                 } catch (decryptError) {
@@ -466,10 +472,10 @@ export function useTerminalStream({
                   controller.abort();
                   return;
                 }
-              } else if (isEncryptedEnvelope(parsed)) {
+              } else if (runtimeAPI.isSecurityEncryptedEnvelope(parsed)) {
                 try {
-                  parsed = await decryptPayloadWithAesKeyBase64(
-                    parsed as EncryptedPayloadEnvelope,
+                  parsed = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                    parsed as RuntimeEncryptedPayloadEnvelope,
                     remoteSessionAesKeyBase64
                   );
                 } catch (decryptError) {
@@ -664,10 +670,12 @@ export function useTerminalStream({
 
   const sendInput = useCallback(
     (data: string) => {
+      const sequence = inputSendSequenceRef.current + 1;
+      inputSendSequenceRef.current = sequence;
       const attempt = {
         hasData: Boolean(data),
-        inputLength: data.length,
-        inputCharCodes: Array.from(data).map(char => char.charCodeAt(0)),
+        ...summarizeTerminalInputForDebug(data),
+        sequence,
         terminalSessionId: resolvedTerminalSessionId,
         sessionId: sessionId?.trim() || null,
         at: Date.now(),
@@ -689,13 +697,21 @@ export function useTerminalStream({
         return;
       }
 
-      void runtimeAPI
-        .requestEndpoint(RuntimeApiEndpoint.SEND_TERMINAL_INPUT_PUBLIC, {
-          input: {
-            windowId: resolvedTerminalSessionId,
-            input: data,
-            ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
-          },
+      const previousQueue = inputSendQueueRef.current.catch(() => undefined);
+      const nextQueue = previousQueue
+        .then(async () => {
+          if (isRemoteTerminalSurface) {
+            updateRemoteTerminalDebug({
+              lastInputDispatching: attempt,
+            });
+          }
+          await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SEND_TERMINAL_INPUT_PUBLIC, {
+            input: {
+              windowId: resolvedTerminalSessionId,
+              input: data,
+              ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
+            },
+          });
         })
         .then(() => {
           if (isRemoteTerminalSurface) {
@@ -715,6 +731,7 @@ export function useTerminalStream({
           }
           console.warn('[TerminalStream] Failed to send terminal input:', error);
         });
+      inputSendQueueRef.current = nextQueue.then(() => undefined, () => undefined);
     },
     [isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId, resolvedAgentId]
   );

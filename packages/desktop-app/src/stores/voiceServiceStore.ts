@@ -17,13 +17,11 @@
 
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
+import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, getRemoteUserToken, } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
-import { signUrl } from '@aglit-ai/crypto';
-import { encryptBinary } from '@aglit-ai/crypto';
-import { decryptBinary } from '@aglit-ai/crypto';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
 // Re-export types for consumers
@@ -200,7 +198,7 @@ interface PendingTextMessage {
   enqueuedAt: number;
 }
 
-const DEFAULT_TTS_VOICE = 'am_adam:0.6+af_nicole:0.4';
+const DEFAULT_TTS_VOICE = CARTESIA_VOICE_AGENT_VOICE_IDS.masculine;
 const DEFAULT_TTS_SPEED = 1.2;
 
 const canonicalizeWakeWords = (wakeWords: string[]): string[] => {
@@ -751,7 +749,9 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
   }
 
   const unsignedUrl = baseUrl.toString();
-  const signedUrl = runtimeAPI.isUserRemoteContext() ? await signUrl(unsignedUrl) : unsignedUrl;
+  const signedUrl = runtimeAPI.isUserRemoteContext()
+    ? await runtimeAPI.signSecurityUrl(unsignedUrl)
+    : unsignedUrl;
   return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
 }
 
@@ -1036,7 +1036,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               let audioData = buffer;
               if (currentState._e2eEnabled) {
                 try {
-                  audioData = await decryptBinary(buffer);
+                  audioData = await runtimeAPI.decryptSecurityBinary(buffer);
                 } catch (err) {
                   console.warn(
                     `⚠️ [VoiceService] TTS audio decrypt failed (${buffer.byteLength} bytes, first byte: 0x${new Uint8Array(buffer)[0]?.toString(16) ?? '??'}):`,
@@ -1725,7 +1725,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
           // Send audio
           if (currentState._e2eEnabled) {
-            encryptBinary(pcmData.buffer)
+            runtimeAPI
+              .encryptSecurityBinary(pcmData.buffer)
               .then(encrypted => {
                 if (currentWs.readyState === WebSocket.OPEN) {
                   currentWs.send(encrypted);

@@ -24,7 +24,10 @@ import { formatShellInvocation } from '../services/core/terminal/terminal-shell-
 
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
+import {
+  ChromeExtensionService,
+  isUsableLinuxChromeExecutable,
+} from '../services/core/browser/chrome-extension-service';
 import {
   SafariExtensionBridgeService,
   type SafariBridgeCommandType,
@@ -102,6 +105,8 @@ const NATIVE_HOST_NAMES = {
 const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
+  '/snap/bin/chromium',
+  '/var/lib/snapd/snap/bin/chromium',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
 ] as const;
@@ -187,7 +192,11 @@ const getChromeExtensionPathCandidates = (): string[] => {
 
 const resolveChromeExecutablePath = (): string | null => {
   if (process.platform === 'linux') {
-    return LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate => fs.existsSync(candidate)) ?? null;
+    return (
+      LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate =>
+        isUsableLinuxChromeExecutable(candidate)
+      ) ?? null
+    );
   }
 
   if (process.platform !== 'win32') {
@@ -2278,6 +2287,7 @@ export function createSystemRouter(
         const finalRemoteAccessSetting =
           await remoteAccessService.getUserRemoteAccessSetting(userId);
         const systemSettings = await systemSettingsService.getSettings();
+        const effectiveToolApprovalMode = await systemSettingsService.getToolApprovalMode();
 
         res.json({
           success: true,
@@ -2287,7 +2297,7 @@ export function createSystemRouter(
             developerModeEnabled: systemSettings.developerModeEnabled === true,
             isDemoComputer: systemSettings.isDemoComputer === true,
             demoModeEnabled: systemSettings.demoModeEnabled === true,
-            toolApprovalMode: systemSettings.toolApprovalMode ?? 'intelligent',
+            toolApprovalMode: effectiveToolApprovalMode,
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? true,
             proactiveUILearningEnabled: systemSettings.proactiveUILearningEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
@@ -3067,13 +3077,14 @@ export function createSystemRouter(
       await systemSettingsService.updateSettings(updates);
 
       const settings = await systemSettingsService.getSettings();
+      const effectiveToolApprovalMode = await systemSettingsService.getToolApprovalMode();
       const nextProvider =
         normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
 
       res.json({
         success: true,
         settings: {
-          toolApprovalMode: settings.toolApprovalMode ?? 'intelligent',
+          toolApprovalMode: effectiveToolApprovalMode,
           proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? true,
           proactiveUILearningEnabled: settings.proactiveUILearningEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
@@ -4789,10 +4800,16 @@ export function createSystemRouter(
     if (!result.success) {
       return res.json({ success: false, error: 'Extension bundle not found' });
     }
+    const chromeExtensionService = container.resolve(ChromeExtensionService);
+    const connected = await chromeExtensionService.ensureExtensionConnected().catch(error => {
+      console.warn('⚠️ [SystemRouter] Failed to connect Chrome extension during ensure:', error);
+      return false;
+    });
     return res.json({
       success: true,
       updated: result.updated,
       extensionPath: result.path,
+      connected,
     });
   };
 

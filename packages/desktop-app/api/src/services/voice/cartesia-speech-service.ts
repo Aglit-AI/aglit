@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import Cartesia, { toFile } from '@cartesia/cartesia-js';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -14,7 +15,7 @@ import { normalizeSpeechTextForTts } from './speech-text-normalizer';
 export const CARTESIA_API_VERSION = '2026-03-01';
 export const CARTESIA_STT_MODEL = 'ink-whisper';
 export const CARTESIA_TTS_MODEL = 'sonic-3.5';
-export const CARTESIA_DEFAULT_VOICE_ID = '630ed21c-2c5c-41cf-9d82-10a7fd668370';
+export const CARTESIA_DEFAULT_VOICE_ID = CARTESIA_VOICE_AGENT_VOICE_IDS.masculine;
 export const CARTESIA_DEFAULT_SAMPLE_RATE = 44100;
 
 const UUID_VOICE_ID_PATTERN =

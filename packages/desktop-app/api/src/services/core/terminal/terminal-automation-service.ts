@@ -78,15 +78,40 @@ let cachedNodePty: NodePtyModule | null = null;
 
 const loadNodePty = (): NodePtyModule => {
   if (!cachedNodePty) {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      cachedNodePty = require('node-pty');
-    } catch (error) {
-      console.warn(
-        '⚠️ [TerminalService] node-pty module not available – interactive terminal features disabled.',
-        error
+    const candidates = [
+      'node-pty',
+      process.resourcesPath
+        ? path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty')
+        : null,
+      process.resourcesPath
+        ? path.join(
+            process.resourcesPath,
+            'app.asar.unpacked',
+            'node_modules',
+            'node-pty',
+            'lib',
+            'index.js'
+          )
+        : null,
+    ].filter((candidate): candidate is string => Boolean(candidate));
+    const errors: string[] = [];
+
+    for (const candidate of candidates) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        cachedNodePty = require(candidate);
+        break;
+      } catch (error) {
+        errors.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    if (!cachedNodePty) {
+      console.error(
+        '❌ [TerminalService] node-pty module not available; interactive terminal startup cannot continue.',
+        { errors }
       );
-      throw new Error('node-pty module not available');
+      throw new Error(`node-pty module not available: ${errors.join(' | ')}`);
     }
   }
   return cachedNodePty!;
@@ -1315,7 +1340,10 @@ export class TerminalService {
       if (session.executionMode === 'unrestricted') {
         try {
           const ensurePtyStartMs = Date.now();
-          this.ensurePty(session, options);
+          const pty = this.ensurePty(session, options);
+          if (!pty) {
+            throw new Error('PTY initialization returned no live PTY');
+          }
           console.log('⏱️ [TerminalService] ensurePty complete', {
             sessionId,
             windowId,
@@ -1324,10 +1352,15 @@ export class TerminalService {
             shell: session.shell,
           });
         } catch (ptyError) {
-          console.warn(
-            `⚠️ [TerminalService] Failed to initialize PTY for session ${sessionId}:`,
-            ptyError instanceof Error ? ptyError.message : ptyError
-          );
+          this.sessions.delete(windowId);
+          this.unregisterTerminalForSession(session);
+          console.error(`❌ [TerminalService] Failed to initialize PTY for session ${sessionId}:`, {
+            windowId,
+            shell: session.shell,
+            workingDirectory: session.workingDirectory,
+            error: ptyError instanceof Error ? ptyError.message : String(ptyError),
+          });
+          throw ptyError;
         }
       }
 
@@ -2829,6 +2862,10 @@ This README is generated once per session and provides guidance for analyzing te
       throw new Error(`Session ${windowId} not found`);
     }
 
+    if (!session.isActive || !session.pty) {
+      this.ensureInteractivePty(windowId);
+    }
+
     if (!session.isActive) {
       throw new Error(`Session ${windowId} is not active`);
     }
@@ -3146,6 +3183,9 @@ This README is generated once per session and provides guidance for analyzing te
     const session = this.getSession(windowId);
     if (!session) {
       throw new Error(`Session ${windowId} not found`);
+    }
+    if (!session.isActive || !session.pty) {
+      this.ensureInteractivePty(windowId);
     }
     if (!session.isActive) {
       throw new Error(`Session ${windowId} is not active`);
@@ -3590,6 +3630,13 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
         signal != null
           ? `Process terminated by signal ${signal}`
           : `Process exited with code ${exitCode ?? 0}`;
+      console.warn(`⚠️ [TerminalService] PTY exited for ${session.windowId}`, {
+        sessionId: session.sessionId,
+        exitCode: exitCode ?? null,
+        signal: signal ?? null,
+        workingDirectory: session.workingDirectory,
+        executionMode: session.executionMode,
+      });
 
       // Don't broadcast the exit message to subscribers - keeps the terminal output clean
       // The exit status is still logged internally for diagnostics
@@ -3605,6 +3652,37 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     });
 
     return pty;
+  }
+
+  ensureInteractivePty(windowId: string): boolean {
+    const session = this.getSession(windowId);
+    if (!session) {
+      return false;
+    }
+
+    if (session.isActive && session.pty) {
+      return true;
+    }
+    if (!session.isActive && session.pty) {
+      session.isActive = true;
+      session.lastActivity = new Date();
+      return true;
+    }
+
+    if (session.executionMode !== 'unrestricted' && session.executionMode !== 'container') {
+      return false;
+    }
+
+    try {
+      const pty = this.ensurePty(session);
+      return Boolean(pty && session.isActive);
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to restore interactive PTY for ${session.windowId}:`,
+        error
+      );
+      return false;
+    }
   }
 
   private emitVirtualTerminalChunk(session: TerminalSession, chunk: string) {

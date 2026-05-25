@@ -41,6 +41,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
   'p1_office', // slides/spreadsheets/plot
+  'p1_passwords', // managed login credentials for expected sign-in pages
   'p1_photos', // native Photos library actions
   'p1_profile', // profile management (browser/terminal/desktop)
   'p1_remote', // remote access management

@@ -69,6 +69,7 @@ import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './routers/remote-acces
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
+import { getDesktopBuildInfo } from './build-info';
 import {
   PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
   PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
@@ -2096,6 +2097,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       status: 'ok',
       server: 'remote-access',
       timestamp: new Date().toISOString(),
+      buildInfo: getDesktopBuildInfo(),
       resources: getRemoteAccessResourceHealth(),
     });
   };

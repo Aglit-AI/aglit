@@ -160,6 +160,16 @@ describe('remote-access-workspace-task-fast-path', () => {
 
     expect(handled).toBe(true);
     expect(mockTaskSchedulerService.runTaskNow).toHaveBeenCalledTimes(1);
+    expect(mockTaskSchedulerService.runTaskNow).toHaveBeenCalledWith(
+      'xai-sample-benchmark-on-demand',
+      expect.objectContaining({
+        runtime: expect.objectContaining({
+          taskExecution: expect.objectContaining({
+            autoApproveTools: false,
+          }),
+        }),
+      })
+    );
     expect(response.status).toHaveBeenCalledWith(200);
     expect(response.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -175,6 +185,45 @@ describe('remote-access-workspace-task-fast-path', () => {
               runId: 'run-1',
               sessionId: 'task-session-1',
             }),
+          }),
+        }),
+      })
+    );
+  });
+
+  it('preserves explicit task autopilot requests', async () => {
+    const payload = {
+      jsonrpc: '2.0',
+      id: 'tool:test-autopilot',
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'run',
+          taskId: 'xai-sample-benchmark-on-demand',
+          workspaceId: '46fb942c6f30c888a746928b04a33b7a',
+          autoApproveTools: true,
+        },
+      },
+    };
+
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as any;
+
+    const handled = await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
+      payload as any,
+      '46fb942c6f30c888a746928b04a33b7a',
+      response
+    );
+
+    expect(handled).toBe(true);
+    expect(mockTaskSchedulerService.runTaskNow).toHaveBeenCalledWith(
+      'xai-sample-benchmark-on-demand',
+      expect.objectContaining({
+        runtime: expect.objectContaining({
+          taskExecution: expect.objectContaining({
+            autoApproveTools: true,
           }),
         }),
       })

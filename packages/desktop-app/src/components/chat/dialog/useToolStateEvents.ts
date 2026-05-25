@@ -322,6 +322,10 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
         } else if (isRespondToUser) {
+          const suppressRespondToUserFinalFallback =
+            hiddenFromConversation &&
+            (currentSession?.sessionContext as { hiddenUntilUserMessage?: boolean } | undefined)
+              ?.hiddenUntilUserMessage === true;
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateLocalSessionContext(trackedSessionId, {
             awaitingUserMessage: true,
@@ -340,18 +344,25 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           setStreamingOutput('');
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
-          if (normalizedEventType === 'tool_complete' && !hiddenFromConversation) {
+          if (normalizedEventType === 'tool_complete' && !suppressRespondToUserFinalFallback) {
             const toolFinalMessage =
               toolArgs &&
               typeof toolArgs === 'object' &&
               typeof (toolArgs as { finalMessage?: unknown }).finalMessage === 'string'
                 ? (toolArgs as { finalMessage: string }).finalMessage.trim()
                 : '';
+            const toolAttachments =
+              toolArgs &&
+              typeof toolArgs === 'object' &&
+              Array.isArray((toolArgs as { attachments?: unknown }).attachments)
+                ? ((toolArgs as { attachments: unknown[] }).attachments as any)
+                : undefined;
             if (toolFinalMessage) {
               appendFinalAssistantMessage(
                 trackedSessionId,
                 toolFinalMessage,
-                toolData.timestamp ?? Date.now()
+                event.timestamp ?? toolData.timestamp ?? Date.now(),
+                toolAttachments
               );
             }
 

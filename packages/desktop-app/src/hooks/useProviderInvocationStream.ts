@@ -1,9 +1,7 @@
-import { runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
 import {
   getPublicChatAuthSessionId, isRemoteUserChat, isRemoteAccessPagePath, } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
-import { encryptPayload, isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
 import {
   decryptBody as decryptSymmetricBody,
   encryptBody as encryptSymmetricBody,
@@ -165,7 +163,7 @@ export async function streamProviderInvocation(
     // Encrypt request body for remote sessions (required by server middleware)
     if (isRemoteSessionContext) {
       try {
-        requestBody = await encryptPayload(requestBody);
+        requestBody = await runtimeAPI.encryptSecurityPayload(requestBody);
         if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
           requestBody.agentId = agentId;
         }
@@ -201,7 +199,7 @@ export async function streamProviderInvocation(
     });
     headers['Accept'] = 'text/event-stream';
     const remoteSessionAesKeyBase64 = isRemoteSessionContext
-      ? await tryGetDerivedAesKeyBase64()
+      ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
       : null;
 
     const response = await fetch(url, {
@@ -244,10 +242,10 @@ export async function streamProviderInvocation(
 
         try {
           let event = JSON.parse(payload);
-          if (isEncryptedStream && isUserRemote && isEncryptedEnvelope(event)) {
+          if (isEncryptedStream && isUserRemote && runtimeAPI.isSecurityEncryptedEnvelope(event)) {
             try {
-              event = await decryptPayloadWithAesKeyBase64(
-                event as EncryptedPayloadEnvelope,
+              event = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                event as RuntimeEncryptedPayloadEnvelope,
                 remoteSessionAesKeyBase64
               );
             } catch (decryptError) {
@@ -286,10 +284,10 @@ export async function streamProviderInvocation(
       if (payload) {
         try {
           let event = JSON.parse(payload);
-          if (isEncryptedStream && isUserRemote && isEncryptedEnvelope(event)) {
+          if (isEncryptedStream && isUserRemote && runtimeAPI.isSecurityEncryptedEnvelope(event)) {
             try {
-              event = await decryptPayloadWithAesKeyBase64(
-                event as EncryptedPayloadEnvelope,
+              event = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                event as RuntimeEncryptedPayloadEnvelope,
                 remoteSessionAesKeyBase64
               );
             } catch (decryptError) {

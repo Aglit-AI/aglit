@@ -29,6 +29,7 @@ export * from './request-signing';
 export {
   clearDerivedKeyCache,
   clearEncryptionKey,
+  configureRemoteSessionEncryptionRuntimeContext,
   decryptBinary,
   decryptPayload,
   decryptPayloadWithAesKeyBase64,
@@ -47,4 +48,5 @@ export {
   tryGetDerivedAesKeyBase64,
   waitForRemoteSessionCredentialUpdate,
   type EncryptedPayloadEnvelope,
+  type RemoteSessionEncryptionRuntimeContext,
 } from './browser-remote-session-encryption';

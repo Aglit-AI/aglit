@@ -1012,7 +1012,9 @@ export type {
   PublicApiSecurityAuthenticationBody,
   PublicApiSecurityAuthenticationResult,
   PublicApiSecurityEncryptionKeyPair,
+  PublicApiSecurityRuntimeContext,
   PublicApiSecuritySigningKeyPair,
+  EncryptedPayloadEnvelope,
 } from './browser-remote-session-manager';
 export {
   REMOTE_SESSION_AUTH_REQUIRED_EVENT,

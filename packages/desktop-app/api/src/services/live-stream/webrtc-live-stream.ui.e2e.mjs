@@ -41,10 +41,19 @@ function findDesktopAppRoot() {
 const DESKTOP_APP_ROOT = findDesktopAppRoot();
 const APP_RUNTIME_ROOT = DESKTOP_APP_ROOT;
 const WEB_PORT = 5174;
-const API_PORT = 49117;
+const API_PORT_CANDIDATES = [
+  process.env.SERVER_PORT,
+  process.env.PORT,
+  process.env.AGLIT_E2E_API_PORT,
+  '49217',
+  '49117',
+]
+  .map(value => Number.parseInt(String(value ?? '').trim(), 10))
+  .filter((value, index, values) => Number.isFinite(value) && values.indexOf(value) === index);
 const BRIDGE_PORT_CANDIDATES = [49221, 49121];
 
 const startedChildren = [];
+let requestedHarnessUrl = null;
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -111,6 +120,30 @@ async function waitForHttp(url, timeoutMs, label) {
   fail(`Timed out waiting for ${label} at ${url}`);
 }
 
+async function resolveApiBaseUrl() {
+  for (const port of API_PORT_CANDIDATES) {
+    const baseUrl = `http://127.0.0.1:${port}`;
+    if (await isHttpReady(`${baseUrl}/health`)) {
+      return baseUrl;
+    }
+  }
+  return null;
+}
+
+async function waitForApiBaseUrl(timeoutMs) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    const apiBaseUrl = await resolveApiBaseUrl();
+    if (apiBaseUrl) {
+      return apiBaseUrl;
+    }
+    await sleep(500);
+  }
+  fail(
+    `Timed out waiting for desktop API on ports ${API_PORT_CANDIDATES.join(', ')}`
+  );
+}
+
 async function ensureDevWeb() {
   if (await isHttpReady(`http://127.0.0.1:${WEB_PORT}`)) {
     return false;
@@ -123,8 +156,9 @@ async function ensureDevWeb() {
 async function ensureDesktopApp() {
   const bridgeBaseUrl = await resolveBridgeBaseUrl();
   const bridgeUp = Boolean(bridgeBaseUrl);
-  const apiUp = await isHttpReady(`http://127.0.0.1:${API_PORT}/health`);
-  if (bridgeUp && apiUp) {
+  const existingApiBaseUrl = await resolveApiBaseUrl();
+  if (bridgeUp && existingApiBaseUrl) {
+    globalThis.__apiBaseUrl = existingApiBaseUrl;
     return bridgeBaseUrl;
   }
   startBackgroundProcess('pnpm', ['run', 'start'], {
@@ -134,7 +168,7 @@ async function ensureDesktopApp() {
       AGLIT_RUNTIME_ROOT: APP_RUNTIME_ROOT,
     },
   });
-  await waitForHttp(`http://127.0.0.1:${API_PORT}/health`, 60000, 'desktop API');
+  globalThis.__apiBaseUrl = await waitForApiBaseUrl(60000);
   const startedAt = Date.now();
   while (Date.now() - startedAt < 60000) {
     const nextBridgeBaseUrl = await resolveBridgeBaseUrl();
@@ -183,6 +217,7 @@ async function bridgeExecuteJs(bridgeBaseUrl, code, windowId = null) {
 
 async function waitForHarnessReady() {
   const startedAt = Date.now();
+  requestedHarnessUrl = `http://127.0.0.1:${WEB_PORT}/e2e/webrtc-live-stream?run=${Date.now()}`;
   while (Date.now() - startedAt < 30000) {
     let windows;
     try {
@@ -202,7 +237,7 @@ async function waitForHarnessReady() {
           await bridgeExecuteJs(
             globalThis.__bridgeBaseUrl,
             `
-              const nextUrl = new URL('/e2e/webrtc-live-stream', window.location.origin).toString();
+              const nextUrl = ${JSON.stringify(requestedHarnessUrl)};
               window.setTimeout(() => window.location.assign(nextUrl), 0);
               return nextUrl;
             `,
@@ -222,6 +257,25 @@ async function waitForHarnessReady() {
     }
 
     globalThis.__bridgeWindowId = harnessWindow.id;
+
+    if (requestedHarnessUrl && harnessWindow.url !== requestedHarnessUrl) {
+      try {
+        await bridgeExecuteJs(
+          globalThis.__bridgeBaseUrl,
+          `
+            const nextUrl = ${JSON.stringify(requestedHarnessUrl)};
+            window.setTimeout(() => window.location.replace(nextUrl), 0);
+            return nextUrl;
+          `,
+          globalThis.__bridgeWindowId
+        );
+      } catch {
+        // The target window may already be navigating; retry on the next poll.
+      }
+      await sleep(500);
+      continue;
+    }
+
     let ready = false;
     try {
       ready = await bridgeExecuteJs(
@@ -254,7 +308,76 @@ function countInputMessages(snapshot) {
   ).length;
 }
 
+async function assertVideoAdvances() {
+  console.log('Running video frame advancement assertion...');
+  const videoStats = await bridgeExecuteJs(globalThis.__bridgeBaseUrl, `
+    const findAttachedVideo = () => {
+      const videos = Array.from(document.querySelectorAll('video'));
+      return videos.find(video => Boolean(video.srcObject)) ?? videos[0] ?? null;
+    };
+
+    const waitForAttachedVideo = async () => {
+      const startedAt = Date.now();
+      while (Date.now() - startedAt < 5000) {
+        const candidate = findAttachedVideo();
+        if (candidate?.srcObject) {
+          return candidate;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      return findAttachedVideo();
+    };
+
+    const video = await waitForAttachedVideo();
+    if (!video) {
+      throw new Error('WebRTC video element missing');
+    }
+
+    const sample = () => {
+      const quality = typeof video.getVideoPlaybackQuality === 'function'
+        ? video.getVideoPlaybackQuality()
+        : null;
+      return {
+        readyState: video.readyState,
+        paused: video.paused,
+        currentTime: video.currentTime,
+        videoWidth: video.videoWidth,
+        videoHeight: video.videoHeight,
+        hasSrcObject: Boolean(video.srcObject),
+        decodedFrames: quality?.totalVideoFrames ?? null,
+        droppedFrames: quality?.droppedVideoFrames ?? null,
+      };
+    };
+
+    const before = sample();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const after = sample();
+    return { before, after };
+  `, globalThis.__bridgeWindowId);
+
+  if (!videoStats.before.hasSrcObject || !videoStats.after.hasSrcObject) {
+    fail(`Expected video srcObject: ${JSON.stringify(videoStats)}`);
+  }
+  if (videoStats.after.videoWidth <= 0 || videoStats.after.videoHeight <= 0) {
+    fail(`Expected non-zero video dimensions: ${JSON.stringify(videoStats)}`);
+  }
+  if (videoStats.after.currentTime <= videoStats.before.currentTime) {
+    fail(`Expected video currentTime to advance: ${JSON.stringify(videoStats)}`);
+  }
+  if (
+    videoStats.before.decodedFrames != null &&
+    videoStats.after.decodedFrames != null &&
+    videoStats.after.decodedFrames <= videoStats.before.decodedFrames
+  ) {
+    fail(`Expected decoded video frames to advance: ${JSON.stringify(videoStats)}`);
+  }
+
+  return videoStats;
+}
+
 async function runUiAssertions() {
+  const videoStats = await assertVideoAdvances();
+
   console.log('Running pre-hover keyboard assertion...');
   await bridgeExecuteJs(globalThis.__bridgeBaseUrl, `
     window.__AGLIT_WEBRTC_E2E__?.reset();
@@ -307,6 +430,7 @@ async function runUiAssertions() {
 
     dispatchPointer('pointerenter', { buttons: 0 });
     dispatchPointer('pointermove');
+    await new Promise(resolve => setTimeout(resolve, 150));
     dispatchPointer('pointerdown');
     dispatchPointer('pointerup', { buttons: 0 });
     surface.dispatchEvent(new MouseEvent('click', {
@@ -393,6 +517,7 @@ async function runUiAssertions() {
   }
 
   return {
+    videoStats,
     rect: interactionSnapshot.rect,
     reliableTypes,
     volatileTypes,
@@ -419,9 +544,13 @@ async function main() {
   await ensureDevWeb();
   globalThis.__bridgeBaseUrl = await ensureDesktopApp();
   console.log(`Using bridge ${globalThis.__bridgeBaseUrl}`);
+  console.log(`Using desktop API ${globalThis.__apiBaseUrl}`);
   await waitForHarnessReady();
   const result = await runUiAssertions();
 
+  console.log(
+    `Video currentTime: ${result.videoStats.before.currentTime.toFixed(3)} -> ${result.videoStats.after.currentTime.toFixed(3)}`
+  );
   console.log(`Surface center: (${Math.round(result.rect.x)}, ${Math.round(result.rect.y)})`);
   console.log(`Reliable messages: ${result.reliableTypes.join(', ')}`);
   console.log(`Volatile messages: ${result.volatileTypes.join(', ')}`);

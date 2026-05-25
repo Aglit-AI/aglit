@@ -18,6 +18,31 @@ const AES_GCM_NONCE_LENGTH = 12;
 const DEVICE_KEY = 'device'; // Single fixed key for the one device entry
 const INDEXED_DB_OPEN_TIMEOUT_MS = 5000;
 
+export type RemoteSessionEncryptionRuntimeContext = {
+  getStorageKey?: () => string | null | undefined;
+};
+
+let runtimeContext: RemoteSessionEncryptionRuntimeContext = {};
+
+export function configureRemoteSessionEncryptionRuntimeContext(
+  context: RemoteSessionEncryptionRuntimeContext
+): void {
+  runtimeContext = {
+    ...runtimeContext,
+    ...context,
+  };
+  clearDerivedKeyCache();
+}
+
+const normalizeStorageKeyPart = (value: string): string =>
+  value.trim().replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
+
+const getStorageKey = (): string => {
+  const configured = runtimeContext.getStorageKey?.();
+  const normalized = typeof configured === 'string' ? normalizeStorageKeyPart(configured) : '';
+  return normalized.length > 0 ? normalized : DEVICE_KEY;
+};
+
 interface StoredEncryptionEntry {
   key: string; // Always 'device'
   userEmail: string;
@@ -31,8 +56,26 @@ interface StoredEncryptionEntry {
 let cachedDb: IDBDatabase | null = null;
 let cachedDeviceKey: CryptoKey | null = null; // Cache the derived AES key
 let cachedRawDeviceKey: Uint8Array | null = null;
+let cachedStorageKey: string | null = null;
 let credentialUpdatePromise: Promise<void> | null = null;
 let mobileBridgeCacheInvalidationInstalled = false;
+
+/**
+ * Clear the cached derived AES key without deleting the stored keypair.
+ * This forces the key to be re-derived on next encryption/decryption.
+ * Useful when the server's public key may have changed.
+ */
+export function clearDerivedKeyCache(): void {
+  cachedDeviceKey = null;
+  cachedRawDeviceKey = null;
+  cachedStorageKey = null;
+}
+
+const clearDerivedKeyCacheIfStorageKeyChanged = (storageKey: string): void => {
+  if (cachedStorageKey !== null && cachedStorageKey !== storageKey) {
+    clearDerivedKeyCache();
+  }
+};
 
 function installMobileBridgeCacheInvalidation(): void {
   if (
@@ -139,14 +182,14 @@ export async function storeEncryptionKeyPair(
   publicKeyBase64: string,
   options: { serverPublicKeyBase64?: string | null } = {}
 ): Promise<void> {
-  cachedDeviceKey = null; // Clear cache when storing new key
-  cachedRawDeviceKey = null;
+  const storageKey = getStorageKey();
+  clearDerivedKeyCache(); // Clear cache when storing new key
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     const entry: StoredEncryptionEntry = {
-      key: DEVICE_KEY,
+      key: storageKey,
       userEmail,
       privateKey,
       publicKeyBase64,
@@ -172,8 +215,7 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
     if (injected.serverPublicKeyBase64 === serverPublicKeyBase64) {
       return;
     }
-    cachedDeviceKey = null; // Clear cache when server key changes
-    cachedRawDeviceKey = null;
+    clearDerivedKeyCache(); // Clear cache when server key changes
     // Mobile embeds inject raw ECDH material instead of IndexedDB CryptoKeys.
     // When the server rotates its public key during auth bootstrap, update the
     // injected material and discard any derived AES key so requests re-derive
@@ -200,14 +242,14 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
     return;
   }
 
-  cachedDeviceKey = null; // Clear cache when server key changes
-  cachedRawDeviceKey = null;
+  const storageKey = getStorageKey();
+  clearDerivedKeyCache(); // Clear cache when server key changes
 
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    const getRequest = store.get(DEVICE_KEY);
+    const getRequest = store.get(storageKey);
 
     getRequest.onerror = () =>
       reject(getRequest.error ?? new Error('Failed to load encryption key'));
@@ -259,11 +301,12 @@ function ensureArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
 }
 
 async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
+  const storageKey = getStorageKey();
   const db = await openDatabase();
   const entry = await new Promise<StoredEncryptionEntry | undefined>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readonly');
     const store = tx.objectStore(STORE_NAME);
-    const request = store.get(DEVICE_KEY);
+    const request = store.get(storageKey);
     request.onerror = () => reject(request.error ?? new Error('Failed to read encryption key'));
     request.onsuccess = () => resolve(request.result);
   });
@@ -298,6 +341,8 @@ function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
  */
 async function getDerivedAesKey(): Promise<CryptoKey> {
   installMobileBridgeCacheInvalidation();
+  const storageKey = getStorageKey();
+  clearDerivedKeyCacheIfStorageKeyChanged(storageKey);
   if (cachedDeviceKey) {
     return cachedDeviceKey;
   }
@@ -325,6 +370,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
         );
         cachedDeviceKey = aesKey;
         cachedRawDeviceKey = hashedSecret;
+        cachedStorageKey = storageKey;
         console.log('[requestEncryption] Derived AES key from injected mobile ECDH material');
         return aesKey;
       }
@@ -340,6 +386,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
         );
         cachedDeviceKey = aesKey;
         cachedRawDeviceKey = rawKey;
+        cachedStorageKey = storageKey;
         console.warn('[requestEncryption] Using legacy injected AES key from mobile app');
         return aesKey;
       }
@@ -402,6 +449,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
 
   cachedDeviceKey = aesKey;
   cachedRawDeviceKey = rawAesKey;
+  cachedStorageKey = storageKey;
   return aesKey;
 }
 
@@ -564,16 +612,6 @@ export async function getEncryptionKeyInfo(): Promise<{
   };
 }
 
-/**
- * Clear the cached derived AES key without deleting the stored keypair.
- * This forces the key to be re-derived on next encryption/decryption.
- * Useful when the server's public key may have changed.
- */
-export function clearDerivedKeyCache(): void {
-  cachedDeviceKey = null;
-  cachedRawDeviceKey = null;
-}
-
 export async function waitForRemoteSessionCredentialUpdate(): Promise<void> {
   const current = credentialUpdatePromise;
   if (!current) {
@@ -612,13 +650,13 @@ export async function runRemoteSessionCredentialUpdate<T>(
  * Clear the device encryption key.
  */
 export async function clearEncryptionKey(): Promise<void> {
-  cachedDeviceKey = null;
-  cachedRawDeviceKey = null;
+  const storageKey = getStorageKey();
+  clearDerivedKeyCache();
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    const request = store.delete(DEVICE_KEY);
+    const request = store.delete(storageKey);
     request.onerror = () => reject(request.error ?? new Error('Failed to delete encryption key'));
     request.onsuccess = () => resolve();
   });

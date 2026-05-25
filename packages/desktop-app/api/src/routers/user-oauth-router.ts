@@ -749,10 +749,7 @@ export class UserOAuthRouter {
 
   private withGoogleIdentityScopesForOAuth(scopes: string[]): string[] {
     const normalized = normalizeScopeList(scopes, GOOGLE_WORKSPACE_SCOPES);
-    const includesGmailScope = normalized.some(scope =>
-      GOOGLE_MONITORED_MAILBOX_SCOPES.includes(scope)
-    );
-    if (includesGmailScope && !hasAllScopes(normalized, GOOGLE_LOGIN_SCOPES)) {
+    if (!hasAllScopes(normalized, GOOGLE_LOGIN_SCOPES)) {
       return normalizeScopeList([...GOOGLE_LOGIN_SCOPES, ...normalized], GOOGLE_WORKSPACE_SCOPES);
     }
 

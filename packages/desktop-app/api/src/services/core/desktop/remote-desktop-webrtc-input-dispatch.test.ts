@@ -25,15 +25,34 @@ jest.mock('tsyringe', () => {
   };
 });
 
+jest.mock('./macos-webrtc-input-worker', () => ({
+  dispatchMacWebRtcInput: jest.fn(async () => undefined),
+}));
+
 const { container } = require('tsyringe');
 const { BrowserService } = require('../browser/browser-automation-service');
 const { DesktopService } = require('../desktop-automation-service');
-const { dispatchWebRtcInput } =
+const { dispatchMacWebRtcInput } = require('./macos-webrtc-input-worker');
+const { dispatchWebRtcInput, tryDispatchDirectDesktopWebRtcInput } =
   require('./remote-desktop-webrtc-input-dispatch') as typeof import('./remote-desktop-webrtc-input-dispatch');
+
+const originalPlatform = process.platform;
+
+const setProcessPlatform = (platform: NodeJS.Platform): void => {
+  Object.defineProperty(process, 'platform', {
+    value: platform,
+    configurable: true,
+  });
+};
 
 describe('remote-desktop-webrtc-input-dispatch', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    setProcessPlatform(originalPlatform);
+  });
+
+  afterAll(() => {
+    setProcessPlatform(originalPlatform);
   });
 
   it('focuses the requested browser tab for WebRTC focus input', async () => {
@@ -103,6 +122,165 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     });
 
     expect(desktopService.focusWindow).toHaveBeenCalledWith('com.apple.Notes', 123, 'Notes');
+  });
+
+  it('routes macOS desktop WebRTC clicks through standard desktop automation', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+      click: jest.fn(async () => undefined),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+    expect(desktopService.click).toHaveBeenCalledWith(110, 70, 'left');
+  });
+
+  it('routes macOS desktop WebRTC drags through standard desktop automation', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+      drag: jest.fn(async () => undefined),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'drag',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      fromX: 10,
+      fromY: 20,
+      toX: 40,
+      toY: 60,
+      coordinateSystem: 'display',
+    });
+
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+    expect(desktopService.drag).toHaveBeenCalledWith(110, 70, 140, 110);
+  });
+
+  it('routes macOS desktop WebRTC typing through standard desktop automation', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+      type: jest.fn(async () => undefined),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      text: 'hello',
+    });
+
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+    expect(desktopService.type).toHaveBeenCalledWith('hello');
+  });
+
+  it('keeps macOS desktop WebRTC pointer moves on the direct worker path', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
+      type: 'move',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      coordinateSystem: 'display',
+    });
+
+    expect(handled).toBe(true);
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'move', x: 110, y: 70 },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('buffers and flushes persisted user actions to the session user-actions file', async () => {

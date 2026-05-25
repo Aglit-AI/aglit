@@ -26,6 +26,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.File
+import java.lang.ref.WeakReference
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -57,6 +58,22 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     private const val AUDIO_LEVEL_EVENT_INTERVAL_MS = 100L
     private const val MAX_RECONNECT_ATTEMPTS = 4
     private const val TAG = "MobileVoiceSession"
+    @Volatile private var activeModuleRef: WeakReference<MobileVoiceSessionModule>? = null
+
+    fun stopActiveSessionFromNotification() {
+      activeModuleRef?.get()?.stopFromForegroundNotification()
+    }
+  }
+
+  init {
+    activeModuleRef = WeakReference(this)
+  }
+
+  override fun invalidate() {
+    if (activeModuleRef?.get() === this) {
+      activeModuleRef = null
+    }
+    super.invalidate()
   }
 
   override fun getName(): String = "MobileVoiceSessionModule"
@@ -101,9 +118,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       transportStoppedExplicitly = true
       stopVoiceTransportInternal()
       activeSession = null
-      reactContext.startService(Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
-        action = MobileVoiceForegroundService.ACTION_STOP
-      })
+      stopForegroundSession()
       promise.resolve(true)
     } catch (error: Exception) {
       promise.reject("VOICE_SESSION_ERROR", "Failed to stop voice session", error)
@@ -219,6 +234,8 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   fun stopVoiceTransport(promise: Promise) {
     transportStoppedExplicitly = true
     stopVoiceTransportInternal()
+    activeSession = null
+    stopForegroundSession()
     promise.resolve(true)
   }
 
@@ -242,6 +259,22 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     } else {
       reactContext.startService(intent)
     }
+  }
+
+  private fun stopForegroundSession() {
+    reactContext.startService(Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
+      action = MobileVoiceForegroundService.ACTION_STOP
+    })
+  }
+
+  private fun stopFromForegroundNotification() {
+    transportStoppedExplicitly = true
+    stopVoiceTransportInternal()
+    activeSession = null
+    emitEvent(Arguments.createMap().apply {
+      putString("type", "voice_session_stopped")
+      putString("reason", "notification_action")
+    })
   }
 
   @SuppressLint("MissingPermission")

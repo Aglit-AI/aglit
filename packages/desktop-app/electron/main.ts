@@ -15,6 +15,7 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
+import { getDesktopBuildInfo } from '../api/src/build-info';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import {
   dispatchWebRtcInput,
@@ -1770,6 +1771,46 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     : null;
 };
 
+const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> =>
+  await Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error(message)), timeoutMs).unref?.();
+    }),
+  ]);
+
+const isWebRtcFrameCaptureTimeout = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return /Timed out capturing .* frame for WebRTC/i.test(message);
+};
+
+const recoverMacWebRtcFrameCaptureTimeout = async (
+  windowRecordingService: WindowRecordingService,
+  error: unknown,
+  details: Record<string, unknown>
+): Promise<void> => {
+  if (process.platform !== 'darwin' || !isWebRtcFrameCaptureTimeout(error)) {
+    return;
+  }
+
+  console.warn(
+    '[RemoteDesktopWebRtc] Restarting ScreenCaptureKit helper after WebRTC capture timeout',
+    {
+      ...details,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  );
+
+  try {
+    await windowRecordingService.restartScreenCaptureHelper();
+  } catch (restartError) {
+    console.warn('[RemoteDesktopWebRtc] Failed to restart ScreenCaptureKit helper', {
+      ...details,
+      error: restartError instanceof Error ? restartError.message : String(restartError),
+    });
+  }
+};
+
 const parseBoolEnv = (value: string | undefined, defaultValue = false): boolean => {
   if (typeof value !== 'string') {
     return defaultValue;
@@ -2494,7 +2535,10 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
-  parseBoolEnv(process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN, process.platform !== 'linux');
+  parseBoolEnv(
+    process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN,
+    process.platform !== 'linux'
+  );
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   process.platform === 'linux' &&
@@ -2522,9 +2566,7 @@ if (
   if (process.platform === 'win32') {
     app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   }
-  console.log(
-    '[Performance] Disabled Chromium renderer backgrounding for hidden/remote runtime'
-  );
+  console.log('[Performance] Disabled Chromium renderer backgrounding for hidden/remote runtime');
 }
 
 // Reset remote config cache to pick up newly loaded env vars
@@ -5064,13 +5106,28 @@ const registerAppLevelIpcHandlers = () => {
             typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
               ? payload.displayId
               : 1;
-          buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
-            format: 'jpeg',
-            quality: 90,
-            width,
-            height,
-            sessionId,
-          });
+          try {
+            buffer = await withTimeout(
+              windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
+                format: 'jpeg',
+                quality: 90,
+                width,
+                height,
+                sessionId,
+              }),
+              12000,
+              'Timed out capturing desktop frame for WebRTC'
+            );
+          } catch (error) {
+            await recoverMacWebRtcFrameCaptureTimeout(windowRecordingService, error, {
+              sessionId,
+              streamType,
+              displayId,
+              width,
+              height,
+            });
+            throw error;
+          }
         } else {
           const windowId =
             typeof payload?.windowId === 'string' && payload.windowId.trim().length > 0
@@ -5079,21 +5136,36 @@ const registerAppLevelIpcHandlers = () => {
           if (!windowId) {
             return { success: false, error: 'windowId is required for app/browser capture' };
           }
-          buffer = await windowRecordingService.captureWindowScreenshotBuffer(
-            {
-              id: windowId,
-              title: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
-              appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
-              appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
-            },
-            {
-              format: 'jpeg',
-              quality: 90,
+          try {
+            buffer = await withTimeout(
+              windowRecordingService.captureWindowScreenshotBuffer(
+                {
+                  id: windowId,
+                  title: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
+                  appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
+                  appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
+                },
+                {
+                  format: 'jpeg',
+                  quality: 90,
+                  width,
+                  height,
+                  sessionId,
+                }
+              ),
+              12000,
+              'Timed out capturing window frame for WebRTC'
+            );
+          } catch (error) {
+            await recoverMacWebRtcFrameCaptureTimeout(windowRecordingService, error, {
+              sessionId,
+              streamType,
+              windowId,
               width,
               height,
-              sessionId,
-            }
-          );
+            });
+            throw error;
+          }
         }
 
         const response = {
@@ -6669,6 +6741,7 @@ async function initializeServices() {
         res.json({
           status: 'ok',
           timestamp: new Date().toISOString(),
+          buildInfo: getDesktopBuildInfo(),
           mcpServer: 'running',
           services: ['mcp', 'agents', 'models', 'chat'],
         });
@@ -8310,10 +8383,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
   const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
-  const disableBackgroundThrottling = parseBoolEnv(
-    process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING,
-    false
-  ) || shouldKeepManagedRendererHotWhenHidden();
+  const disableBackgroundThrottling =
+    parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
+    shouldKeepManagedRendererHotWhenHidden();
   const startHidden = isAppShellHiddenForStartup();
   if (
     process.platform === 'darwin' &&
@@ -9393,7 +9465,6 @@ if (shouldStartElectronApp) {
       }
 
       await processPendingDeepLinks();
-
     } catch (error) {
       console.error('❌ Failed to initialize application:', error);
       if (!isMCPOnly) {

@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import CryptoKit
 import Foundation
@@ -23,6 +24,9 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
     private var reconnectAttemptCount = 0
     private var reconnectScheduled = false
     private var hasListeners = false
+    private var voiceActivity: Any?
+    private var voiceActivitySessionId: String?
+    private var voiceActivityStartedAt: Date?
     private let maxPendingAudioFrames = 3
     private let maxReconnectAttempts = 4
     private let audioLevelEventInterval: TimeInterval = 0.1
@@ -80,6 +84,15 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             do {
                 try self.activateAudioSession()
                 self.currentSession = self.sessionDictionary(options, agentId: agentId, sessionId: sessionId)
+                self.startOrUpdateVoiceLiveActivity(
+                    options: options,
+                    agentId: agentId,
+                    sessionId: sessionId,
+                    status: "Starting",
+                    detail: "Preparing voice session",
+                    isMicrophoneActive: false,
+                    isSpeaking: false
+                )
                 resolver(["active": true, "platform": "ios", "sessionId": sessionId])
             } catch {
                 rejecter("AUDIO_SESSION_ERROR", "Failed to activate voice audio session", error)
@@ -96,6 +109,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             self.transportStoppedExplicitly = true
             self.stopTransportInternal()
             do {
+                self.endVoiceLiveActivity(status: "Ended", detail: "Voice session ended")
                 self.currentSession = nil
                 try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
                 resolver(true)
@@ -142,6 +156,15 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                     "sessionId": sessionId ?? NSNull(),
                     "title": self.nullableString(options, key: "title")
                 ]
+                self.startOrUpdateVoiceLiveActivity(
+                    options: options,
+                    agentId: agentId ?? "unknown",
+                    sessionId: self.resolveVoiceActivitySessionId(sessionId),
+                    status: "Connecting",
+                    detail: "Connecting voice session",
+                    isMicrophoneActive: false,
+                    isSpeaking: false
+                )
                 self.aesKey = self.resolveAesKey(options)
 
                 let session = URLSession(configuration: .default)
@@ -179,6 +202,12 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                         do {
                             try self.startAudioCapture()
                             self.logNative("voice capture started sessionId=\(sessionId ?? "unknown")")
+                            self.updateVoiceLiveActivity(
+                                status: "Listening",
+                                detail: "Aglit is listening",
+                                isMicrophoneActive: true,
+                                isSpeaking: false
+                            )
                             resolver(["active": true, "platform": "ios", "sessionId": sessionId ?? ""])
                         } catch {
                             self.stopTransportInternal()
@@ -201,6 +230,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
         DispatchQueue.main.async {
             self.transportStoppedExplicitly = true
             self.stopTransportInternal()
+            self.endVoiceLiveActivity(status: "Ended", detail: "Voice session ended")
             resolver(true)
         }
     }
@@ -379,6 +409,14 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 case .data(let data):
                     let audioData = self.decryptIfNeeded(data) ?? data
                     self.logNative("tts audio received bytes=\(audioData.count) appState=\(UIApplication.shared.applicationState.rawValue)")
+                    DispatchQueue.main.async {
+                        self.updateVoiceLiveActivity(
+                            status: "Speaking",
+                            detail: "Aglit is responding",
+                            isMicrophoneActive: true,
+                            isSpeaking: true
+                        )
+                    }
                     self.playAudio(audioData)
                     DispatchQueue.main.async {
                         self.emitTransportEvent([
@@ -413,6 +451,14 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         audioPlayers.removeAll { $0 === player }
+        if audioPlayers.isEmpty {
+            updateVoiceLiveActivity(
+                status: "Listening",
+                detail: "Aglit is listening",
+                isMicrophoneActive: audioEngine?.isRunning == true,
+                isSpeaking: false
+            )
+        }
     }
 
     private func handleTransportFailure(_ stage: String, error: Error) {
@@ -435,6 +481,12 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             self.reconnectScheduled = true
             let attempt = self.reconnectAttemptCount
             let delay = min(3.0, 0.75 * Double(attempt))
+            self.updateVoiceLiveActivity(
+                status: "Reconnecting",
+                detail: "Restoring voice connection",
+                isMicrophoneActive: false,
+                isSpeaking: false
+            )
             self.logNative("voice transport reconnect scheduled stage=\(stage) attempt=\(attempt) delay=\(String(format: "%.2f", delay))")
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 self.reconnectScheduled = false
@@ -466,6 +518,15 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 "sessionId": sessionId ?? NSNull(),
                 "title": nullableString(options, key: "title")
             ]
+            startOrUpdateVoiceLiveActivity(
+                options: options,
+                agentId: agentId ?? "unknown",
+                sessionId: resolveVoiceActivitySessionId(sessionId),
+                status: "Reconnecting",
+                detail: "Restoring voice connection",
+                isMicrophoneActive: false,
+                isSpeaking: false
+            )
             aesKey = resolveAesKey(options)
 
             let session = URLSession(configuration: .default)
@@ -500,6 +561,12 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                     do {
                         try self.startAudioCapture()
                         self.logNative("voice capture restarted sessionId=\(sessionId ?? "unknown")")
+                        self.updateVoiceLiveActivity(
+                            status: "Listening",
+                            detail: "Aglit is listening",
+                            isMicrophoneActive: true,
+                            isSpeaking: false
+                        )
                     } catch {
                         self.handleTransportFailure("capture reconnect", error: error)
                     }
@@ -530,6 +597,128 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             reconnectAttemptCount = 0
         }
         logNative("voice transport stopped")
+    }
+
+    private func startOrUpdateVoiceLiveActivity(
+        options: NSDictionary,
+        agentId: String,
+        sessionId: String,
+        status: String,
+        detail: String,
+        isMicrophoneActive: Bool,
+        isSpeaking: Bool
+    ) {
+        guard #available(iOS 16.1, *) else {
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            logNative("voice live activity unavailable: activities disabled")
+            return
+        }
+
+        let resolvedTitle = liveActivityTitle(options)
+        let startedAt = voiceActivityStartedAt ?? Date()
+        let state = VoiceLiveActivityAttributes.ContentState(
+            status: status,
+            detail: detail,
+            isMicrophoneActive: isMicrophoneActive,
+            isSpeaking: isSpeaking,
+            startedAt: startedAt
+        )
+
+        if let existing = voiceActivity as? Activity<VoiceLiveActivityAttributes> {
+            if voiceActivitySessionId == sessionId {
+                Task {
+                    await existing.update(using: state)
+                }
+                return
+            }
+            endVoiceLiveActivity(status: "Ended", detail: "Voice session ended")
+        }
+
+        let attributes = VoiceLiveActivityAttributes(
+            title: resolvedTitle,
+            sessionId: sessionId,
+            agentId: agentId
+        )
+        do {
+            let activity = try Activity<VoiceLiveActivityAttributes>.request(
+                attributes: attributes,
+                contentState: state,
+                pushType: nil
+            )
+            voiceActivity = activity
+            voiceActivitySessionId = sessionId
+            voiceActivityStartedAt = startedAt
+            logNative("voice live activity started id=\(activity.id) sessionId=\(sessionId)")
+        } catch {
+            logNative("voice live activity start failed error=\(error.localizedDescription)")
+        }
+    }
+
+    private func updateVoiceLiveActivity(
+        status: String,
+        detail: String,
+        isMicrophoneActive: Bool,
+        isSpeaking: Bool
+    ) {
+        guard #available(iOS 16.1, *),
+              let activity = voiceActivity as? Activity<VoiceLiveActivityAttributes> else {
+            return
+        }
+        let state = VoiceLiveActivityAttributes.ContentState(
+            status: status,
+            detail: detail,
+            isMicrophoneActive: isMicrophoneActive,
+            isSpeaking: isSpeaking,
+            startedAt: voiceActivityStartedAt ?? Date()
+        )
+        Task {
+            await activity.update(using: state)
+        }
+    }
+
+    private func endVoiceLiveActivity(status: String, detail: String) {
+        guard #available(iOS 16.1, *),
+              let activity = voiceActivity as? Activity<VoiceLiveActivityAttributes> else {
+            voiceActivity = nil
+            voiceActivitySessionId = nil
+            voiceActivityStartedAt = nil
+            return
+        }
+        let state = VoiceLiveActivityAttributes.ContentState(
+            status: status,
+            detail: detail,
+            isMicrophoneActive: false,
+            isSpeaking: false,
+            startedAt: voiceActivityStartedAt ?? Date()
+        )
+        voiceActivity = nil
+        voiceActivitySessionId = nil
+        voiceActivityStartedAt = nil
+        Task {
+            await activity.end(using: state, dismissalPolicy: .immediate)
+        }
+    }
+
+    private func liveActivityTitle(_ options: NSDictionary) -> String {
+        if let title = options["title"] as? String {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return "Aglit Voice"
+    }
+
+    private func resolveVoiceActivitySessionId(_ sessionId: String?) -> String {
+        if let sessionId, !sessionId.isEmpty {
+            return sessionId
+        }
+        if let activeSessionId = currentSession?["sessionId"] as? String, !activeSessionId.isEmpty {
+            return activeSessionId
+        }
+        return "mobile-voice-session"
     }
 
     @objc private func handleAppDidEnterBackground() {

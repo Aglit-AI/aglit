@@ -304,7 +304,12 @@ import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import { AVATAR_MODELS, getAvatarModel, DEFAULT_NEW_AGENT_VOICE_ID } from '@aglit-ai/types';
+import {
+  AVATAR_MODELS,
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
+  getAvatarModel,
+  DEFAULT_NEW_AGENT_VOICE_ID,
+} from '@aglit-ai/types';
 import { voiceWebSocketService } from '../../../../voice/voice-websocket-service';
 
 /** Get the sessions directory path for an agent */
@@ -1344,7 +1349,7 @@ export class AvatarTool extends BaseTool {
               const fileTtsTimeoutMs = getAvatarFileTtsTimeoutMs();
               const splitOutcome = (await Promise.race([
                 generateSpeechWithSentenceSplitting(processedText, outputPath, {
-                  voice: ttsVoice || 'am_adam:0.5+af_nicole:0.5',
+                  voice: ttsVoice || CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
                   speed: ttsSpeed || 1.2,
                   lang: ttsLang || 'en-us',
                 }).then(result => ({ kind: 'resolved' as const, result })),

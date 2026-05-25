@@ -326,6 +326,56 @@ describe('initializeAgentSession', () => {
     expect(result.body.model).toBe('gpt-5.5');
   });
 
+  it('refreshes stale tool snapshots before reusing a remote desktop backing session', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-remote-desktop-tools',
+        version: 8,
+        toolIds: ['custom_web_google_sheets', 'p1_passwords'],
+        enableAutopilotByDefault: true,
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    await writeSessionConfig(root, 'agent-remote-desktop-tools', 'stale-desktop-session', {
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
+      workspaceId: 'workspace-tools',
+      context: 'remote-desktop',
+      remotelyInitiated: true,
+      createdAt: '2026-05-12T10:00:00.000Z',
+      updatedAt: '2026-05-12T10:00:00.000Z',
+      toolIds: [],
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-remote-desktop-tools',
+        workspaceId: 'workspace-tools',
+        context: 'remote-desktop',
+        remotelyInitiated: true,
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.sessionId).toBe('stale-desktop-session');
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-remote-desktop-tools',
+      'stale-desktop-session'
+    );
+    expect(sessionConfig.toolIds).toEqual(
+      expect.arrayContaining([
+        'custom_web_google_sheets',
+        'p1_passwords',
+        ...ALWAYS_ENABLED_TOOL_IDS,
+      ])
+    );
+    expect(sessionConfig.autoApproveTools).toBe(true);
+  });
+
   it('creates a new session when remote desktop init has no reusable backing session', async () => {
     const reserveWarmSession = jest.fn().mockResolvedValue(null);
     const deps = createDeps({

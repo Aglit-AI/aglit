@@ -58,6 +58,7 @@ const nodeEnv = process.env.NODE_ENV || '';
 const serialOverride = process.env.AGLIT_SERIAL_PREBUILD;
 const serialByDefaultInProd = nodeEnv === 'production' && serialOverride !== '0';
 const serial = serialOverride === '1' || serialByDefaultInProd;
+const buildHomeAssistantHelper = process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1';
 
 log(
   `Mode: ${serial ? 'serial' : 'parallel'} (NODE_ENV=${JSON.stringify(nodeEnv)}, AGLIT_SERIAL_PREBUILD=${JSON.stringify(
@@ -82,7 +83,11 @@ if (serial) {
   run('pnpm run build:camera-capture-helper');
   run('pnpm run build:windows-audio-capture-helper');
   run('pnpm run build:windows-window-enumeration-helper');
-  run('pnpm run build:home-assistant-helper');
+  if (buildHomeAssistantHelper) {
+    run('pnpm run build:home-assistant-helper');
+  } else {
+    log('Skipping home-assistant-helper build (disabled by default)');
+  }
   run('pnpm run build:sdk-xpc-client');
   run('pnpm run build:sdk-xpc-broker');
   run('pnpm run patch:gradient-string');
@@ -96,7 +101,7 @@ if (serial) {
       '"pnpm run build:camera-capture-helper" ' +
       '"pnpm run build:windows-audio-capture-helper" ' +
       '"pnpm run build:windows-window-enumeration-helper" ' +
-      '"pnpm run build:home-assistant-helper" ' +
+      (buildHomeAssistantHelper ? '"pnpm run build:home-assistant-helper" ' : '') +
       '"pnpm run build:sdk-xpc-client" ' +
       '"pnpm run build:sdk-xpc-broker" ' +
       '"pnpm run patch:gradient-string"',

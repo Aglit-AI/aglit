@@ -1,16 +1,18 @@
 import {
   PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
+} from '@aglit-ai/public-api-client';
+import {
   appendQueryParamIfMissing,
   buildRemoteSessionHeaders,
+  deriveECDHPublicKeyBase64,
   deriveRemoteSessionAesKeyFromEcdh,
   encryptRemoteSessionPayload,
   prepareEncryptedRemoteSessionRequest,
   prepareSignedRemoteSessionRequest,
-} from '@aglit-ai/public-api-client';
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback } from 'react';
-import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client';
 
 export function useMobileRemoteAuthTransport(props: any) {
   const {

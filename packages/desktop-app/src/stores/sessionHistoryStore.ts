@@ -2,11 +2,7 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import {
-  getRemoteUserAuthHeaders,
-  isRemoteAccessAuthReady,
-  setPublicChatSessionOwnerToken,
-} from '../config/api';
+import { isRemoteAccessAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { isRemoteDeviceRoutePath } from '../config/remote-route-paths';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
@@ -81,12 +77,7 @@ const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | und
 const resolveRemoteAuthUserEmailFilter = (
   options?: LoadRecentConversationsOptions
 ): string | undefined => {
-  const explicitFilter = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
-  if (explicitFilter) {
-    return explicitFilter;
-  }
-
-  return normalizeRemoteAuthUserEmailFilter(getRemoteUserAuthHeaders()['X-Aglit-User-Email']);
+  return normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
 };
 
 const hasUsableRemoteWorkspaceAuth = (): boolean => {
@@ -331,7 +322,7 @@ const buildRecentConversationRequestKey = (
     agentId: agentId ?? null,
     showHiddenChats,
     workspaceId: workspaceId ?? null,
-    remoteAuthUserEmail: isRemote ? resolveRemoteAuthUserEmailFilter(options) ?? null : null,
+    remoteAuthUserEmail: isRemote ? (resolveRemoteAuthUserEmailFilter(options) ?? null) : null,
   });
 };
 

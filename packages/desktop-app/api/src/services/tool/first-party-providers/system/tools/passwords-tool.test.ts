@@ -1,0 +1,157 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { afterEach, describe, expect, it } from '@jest/globals';
+
+import { PasswordsTool } from './passwords-tool';
+
+const ORIGINAL_ENV = { ...process.env };
+
+describe('PasswordsTool', () => {
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it('returns managed-device credentials for google aliases', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-'));
+    const deviceId = 'test-device';
+    const accountsDir = path.join(root, deviceId);
+    fs.mkdirSync(accountsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(accountsDir, 'accounts.json'),
+      JSON.stringify({
+        version: 1,
+        deviceId,
+        accounts: {
+          'allen@aglit.ai': {
+            email: 'allen@aglit.ai',
+            providers: {
+              google: {
+                email: 'allen@aglit.ai',
+                password: 'managed-password',
+              },
+            },
+          },
+        },
+      })
+    );
+
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = deviceId;
+    process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = root;
+
+    const result = await new PasswordsTool().execute({
+      website: 'accounts.google.com',
+      username: 'allen@aglit.ai',
+    });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any).result).toMatchObject({
+      success: true,
+      website: 'google',
+      username: 'allen@aglit.ai',
+      password: 'managed-password',
+    });
+  });
+
+  it('falls back to environment credentials', async () => {
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'missing-device';
+    process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = path.join(os.tmpdir(), 'missing-root');
+    process.env.AGLIT_E2E_GOOGLE_EMAIL = 'allen@aglit.ai';
+    process.env.AGLIT_E2E_GOOGLE_PASSWORD = 'env-password';
+
+    const result = await new PasswordsTool().execute({
+      website: 'gmail',
+      username: 'allen@aglit.ai',
+    });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any).result).toMatchObject({
+      success: true,
+      website: 'google',
+      username: 'allen@aglit.ai',
+      password: 'env-password',
+      source: 'environment',
+    });
+  });
+
+  it('returns credentials from an explicit managed accounts file', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-file-'));
+    const accountsPath = path.join(root, 'accounts.json');
+    fs.writeFileSync(
+      accountsPath,
+      JSON.stringify({
+        version: 1,
+        accounts: {
+          'allen@aglit.ai': {
+            email: 'allen@aglit.ai',
+            providers: {
+              google: {
+                email: 'allen@aglit.ai',
+                password: 'file-password',
+              },
+            },
+          },
+        },
+      })
+    );
+
+    process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE = accountsPath;
+
+    const result = await new PasswordsTool().execute({
+      website: 'docs.google.com',
+      username: 'allen@aglit.ai',
+    });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any).result).toMatchObject({
+      success: true,
+      website: 'google',
+      username: 'allen@aglit.ai',
+      password: 'file-password',
+    });
+  });
+
+  it('discovers the single runtime managed account file when device id env is missing', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-runtime-'));
+    const deviceId = 'runtime-device';
+    const accountsDir = path.join(root, 'managed-accounts', deviceId);
+    fs.mkdirSync(accountsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(accountsDir, 'accounts.json'),
+      JSON.stringify({
+        version: 1,
+        deviceId,
+        accounts: {
+          'allen@aglit.ai': {
+            email: 'allen@aglit.ai',
+            providers: {
+              google: {
+                email: 'allen@aglit.ai',
+                password: 'runtime-password',
+              },
+            },
+          },
+        },
+      })
+    );
+
+    delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+    delete process.env.AGLIT_MANAGED_DEVICE_ID;
+    process.env.AGLIT_USER_DATA_PATH = root;
+
+    const result = await new PasswordsTool().execute({
+      website: 'sheets.google.com',
+      username: 'allen@aglit.ai',
+    });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any).result).toMatchObject({
+      success: true,
+      website: 'google',
+      username: 'allen@aglit.ai',
+      password: 'runtime-password',
+      source: `managed-device-account:${deviceId}`,
+    });
+  });
+});

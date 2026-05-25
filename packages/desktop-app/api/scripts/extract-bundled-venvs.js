@@ -22,6 +22,14 @@ const { spawn, spawnSync } = require('child_process');
 const MAX_REDIRECTS = 5;
 const EXTRACT_VISION_VENV_ON_STARTUP = process.env.AGLIT_EXTRACT_VISION_VENV_ON_STARTUP === '1';
 const DEFAULT_RUNTIME_ASSET_TAG = 'models';
+const DISABLED_STARTUP_VENV_NAMES = new Set(['whisper', 'kokoro-tts', 'home-assistant']);
+const DISABLED_STARTUP_VENV_ARCHIVES = new Set([
+  'whisper.tar.gz',
+  'stt.tar.gz',
+  'kokoro-tts.tar.gz',
+  'tts.tar.gz',
+  'home-assistant.tar.gz',
+]);
 let cachedAppPackageMetadata = null;
 
 /**
@@ -338,12 +346,9 @@ function resolveRuntimeAssetBaseUrl() {
         continue;
       }
       try {
-        const hasAnyArchive = [
-          'stt.tar.gz',
-          'tts.tar.gz',
-          'home-assistant.tar.gz',
-          'vision.tar.gz',
-        ].some(name => fs.existsSync(path.join(candidate, name)));
+        const hasAnyArchive = ['vision.tar.gz'].some(name =>
+          fs.existsSync(path.join(candidate, name))
+        );
         if (!hasAnyArchive) {
           continue;
         }
@@ -1216,6 +1221,19 @@ async function main() {
   const extractionPromises = [];
 
   for (const bundle of bundles) {
+    const bundleName = typeof bundle?.name === 'string' ? bundle.name : '';
+    const archiveName = typeof bundle?.archive === 'string' ? bundle.archive : '';
+    const assetName = typeof bundle?.asset === 'string' ? bundle.asset : archiveName;
+    if (
+      DISABLED_STARTUP_VENV_NAMES.has(bundleName) ||
+      DISABLED_STARTUP_VENV_ARCHIVES.has(archiveName) ||
+      DISABLED_STARTUP_VENV_ARCHIVES.has(assetName)
+    ) {
+      log(`Skipping disabled startup venv bundle: ${bundleName || archiveName || assetName}`);
+      extractionPromises.push(Promise.resolve({ extracted: false, skipped: true, failed: false }));
+      continue;
+    }
+
     if (bundle?.name === 'vision' && !EXTRACT_VISION_VENV_ON_STARTUP) {
       log('Skipping optional vision venv extraction on startup');
       extractionPromises.push(Promise.resolve({ extracted: false, skipped: true, failed: false }));

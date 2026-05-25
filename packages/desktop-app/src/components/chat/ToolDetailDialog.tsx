@@ -786,6 +786,7 @@ function ToolDetailDialogComponent({
                   <button
                     type="button"
                     className={`${approvalButtonBase} ${secondaryFooterButtonClass}`}
+                    data-testid="tool-approval-reject-button"
                     onClick={handleRejectClick}
                     disabled={isApproving || isRejecting}
                   >
@@ -794,6 +795,7 @@ function ToolDetailDialogComponent({
                   <button
                     type="button"
                     className={`${approvalButtonBase} ${primaryFooterButtonClass}`}
+                    data-testid="tool-approval-approve-button"
                     onClick={handleApproveClick}
                     disabled={isApproving || isRejecting}
                   >

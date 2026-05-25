@@ -26,6 +26,10 @@ describe('codex-config', () => {
     });
   });
 
+  it('supports extra-high reasoning', () => {
+    expect(normalizeCodexReasoningEffort('xhigh')).toBe('xhigh');
+  });
+
   it('falls back on invalid inputs', () => {
     expect(normalizeCodexReasoningEffort('turbo')).toBe('high');
     expect(normalizeCodexServiceTier('turbo')).toBe('fast');

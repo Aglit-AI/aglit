@@ -44,8 +44,9 @@ export function resolveDesktopDistDir(htmlCandidates: string[] = ['index.html'])
   }
 
   if (isPackagedRuntime) {
-    addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar', 'dist') : null);
+    // Managed fast rollouts patch unpacked dist without rewriting app.asar.
     addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar.unpacked', 'dist') : null);
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar', 'dist') : null);
     addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);
     addCandidate(appInstallPath ? path.join(appInstallPath, 'dist') : null);
   }

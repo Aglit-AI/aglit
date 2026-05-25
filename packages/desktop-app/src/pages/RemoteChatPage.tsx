@@ -2,28 +2,68 @@ import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import {
-  type CSSProperties, FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState, } from 'react';
+  type CSSProperties,
+  FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
-  Provider, REMOTE_ACCESS_ERRORS, SessionConversation, normalizeChatModeParam, } from '@aglit-ai/types';
+  Provider,
+  REMOTE_ACCESS_ERRORS,
+  SessionConversation,
+  normalizeChatModeParam,
+} from '@aglit-ai/types';
 import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import { getRuntimeAPI } from '../api/runtime-api';
+import { runtimeAPI } from '../api/runtime-api';
 import {
-  CompanyEmailLoginDialog, type CompanyEmailLoginSuccessPayload, } from '../components/CompanyEmailLoginDialog';
+  CompanyEmailLoginDialog,
+  type CompanyEmailLoginSuccessPayload,
+} from '../components/CompanyEmailLoginDialog';
 import {
-  type AglitWorkspace, isDefaultWorkspace, normalizePrimaryAssistantAgentId, } from '../components/aglit/aglitWorkspaceModel';
+  type AglitWorkspace,
+  isDefaultWorkspace,
+  normalizePrimaryAssistantAgentId,
+} from '../components/aglit/aglitWorkspaceModel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog/types';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
-  REMOTE_API_PREFIX, clearPublicChatAuthSessionId, clearPublicRuntimeApiKey, clearRemoteSessionToken, getDesktopLocalApiBaseUrl, getPublicChatAuthSessionId, getPublicChatSessionOwnerToken, getPublicRuntimeApiKey, getRemoteDeviceId, getRemoteSessionClientId, getRemoteSessionId, getRemoteSessionToken, getRemoteUserAuthHeaders, getResolvedPublicAuthContext, isRemoteAccessAuthReady, isRemoteAccessPagePath, isRemoteChatPagePath, setPublicRuntimeApiKey, setRemoteSessionId, } from '../config/api';
+  REMOTE_API_PREFIX,
+  clearPublicChatAuthSessionId,
+  clearPublicRuntimeApiKey,
+  clearRemoteSessionToken,
+  getDesktopLocalApiBaseUrl,
+  getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
+  getPublicRuntimeApiKey,
+  getRemoteDeviceId,
+  getRemoteSessionClientId,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+  getResolvedPublicAuthContext,
+  isRemoteAccessAuthReady,
+  isRemoteAccessPagePath,
+  isRemoteChatPagePath,
+  setPublicRuntimeApiKey,
+  setRemoteSessionId,
+} from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import {
-  getRemoteRuntime, hasRemoteWorkspaceContext, isUserRemoteRuntime, } from '../config/remote-runtime';
+  getRemoteRuntime,
+  hasRemoteWorkspaceContext,
+  isUserRemoteRuntime,
+} from '../config/remote-runtime';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -37,10 +77,8 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
-import { runtimeAPI } from '../api/runtime-api';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
-import { getSigningHeaders, importAndStoreKeyPair } from '@aglit-ai/crypto';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 
@@ -1676,7 +1714,13 @@ export function RemoteChatPage() {
     }
 
     // Import and store the keys in IndexedDB for signing operations
-    void importAndStoreKeyPair('remote-user', privateKeyBase64, publicKeyBase64, restoredAlgorithm)
+    void runtimeAPI
+      .importAndStoreSecuritySigningKeyPair(
+        'remote-user',
+        privateKeyBase64,
+        publicKeyBase64,
+        restoredAlgorithm
+      )
       .then(() => {
         console.log('[RemoteChat] Successfully restored device signing keys');
         restoredSigningKeysRef.current = { publicKeyBase64, algorithm: restoredAlgorithm };
@@ -2662,7 +2706,7 @@ export function RemoteChatPage() {
 
         if (!isPublicChat) {
           try {
-            const signingHeaders = await getSigningHeaders({});
+            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
             if (signingHeaders) {
               headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
               headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -3264,7 +3308,9 @@ export function RemoteChatPage() {
         ) {
           encryptionRepairAttemptedRef.current = true;
           try {
-            await runtimeAPI.setSecurityServerEncryptionPublicKey(String(payload.serverEncryptionPublicKey));
+            await runtimeAPI.setSecurityServerEncryptionPublicKey(
+              String(payload.serverEncryptionPublicKey)
+            );
             await runSessionValidation({ silent: true, bypassInFlightGuard: true });
             return;
           } catch (repairError) {
@@ -3728,7 +3774,7 @@ export function RemoteChatPage() {
       if (reason === 'e2e_decrypt_failed' || reason === 'client_key_mismatch') {
         clearRemoteSessionToken();
         setRemoteSessionId(null);
-        void runtimeAPI.clearSecurityEncryptionKey().catch(err => {
+        void runtimeAPI.clearSecurityEncryptionKey().catch((err: unknown) => {
           console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
         });
         encryptionRepairAttemptedRef.current = false;
@@ -3749,7 +3795,7 @@ export function RemoteChatPage() {
           console.warn('[RemoteChatPage] Session repair failed, clearing keys');
           clearRemoteSessionToken();
           setRemoteSessionId(null);
-          void runtimeAPI.clearSecurityEncryptionKey().catch(err => {
+          void runtimeAPI.clearSecurityEncryptionKey().catch((err: unknown) => {
             console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
           });
           setRequiresTwoFactor(true);
@@ -5560,7 +5606,7 @@ export function RemoteChatPage() {
         }
         onSuccess={handleLoginSuccess}
       />
-      {showSessionLoading || isProcessingRemoteNewChatLaunch ? (
+      {showSessionLoading ? (
         shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (

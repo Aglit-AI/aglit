@@ -51,6 +51,12 @@ namespace NativeAutomation {
     public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
 
     [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
@@ -465,8 +471,17 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     }
   }
 
+  private async tryGetRobot(): Promise<any | null> {
+    try {
+      return await this.getRobot();
+    } catch (error) {
+      console.warn('⚠️ [WindowsAutomation] Falling back to PowerShell input automation:', error);
+      return null;
+    }
+  }
+
   async click(x: number, y: number, clickType: ClickType, holdMs: number = 0): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
 
     const roundedX = Math.round(x);
     const roundedY = Math.round(y);
@@ -482,6 +497,24 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       clickCount,
       holdDuration,
     });
+
+    if (!robot) {
+      await this.runPowerShellUser32Script(String.raw`
+$x = [Int32]${roundedX}
+$y = [Int32]${roundedY}
+$buttonDown = [uint32]${clickButton === 'right' ? 0x0008 : 0x0002}
+$buttonUp = [uint32]${clickButton === 'right' ? 0x0010 : 0x0004}
+[NativeAutomation.User32]::SetCursorPos($x, $y) | Out-Null
+Start-Sleep -Milliseconds 20
+for ($i = 0; $i -lt ${clickCount}; $i++) {
+  [NativeAutomation.User32]::mouse_event($buttonDown, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds ${holdDuration}
+  [NativeAutomation.User32]::mouse_event($buttonUp, 0, 0, 0, [UIntPtr]::Zero)
+  if ($i -lt ${clickCount - 1}) { Start-Sleep -Milliseconds 70 }
+}
+`);
+      return;
+    }
 
     // Move mouse to position first.
     robot.moveMouse(roundedX, roundedY);
@@ -512,9 +545,17 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     direction: 'down' | 'up',
     modifiers?: KeyModifierState
   ): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
     const normalizedKey = this.normalizeRobotKey(key);
     const normalizedModifiers = this.normalizeRobotModifiers(modifiers);
+    if (!robot) {
+      if (direction === 'up') {
+        return;
+      }
+      const sendKeys = this.toPowerShellSendKeys(normalizedKey, normalizedModifiers);
+      await this.runPowerShellSendKeys(sendKeys);
+      return;
+    }
     if (normalizedModifiers.length > 0) {
       robot.keyToggle(normalizedKey, direction, normalizedModifiers);
       return;
@@ -523,7 +564,20 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   }
 
   async type(text: string, delay: number = 0): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+
+    if (!robot) {
+      const sendKeys = this.escapeForPowerShellSendKeys(text);
+      if (delay > 0) {
+        for (const char of text) {
+          await this.runPowerShellSendKeys(this.escapeForPowerShellSendKeys(char));
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+        return;
+      }
+      await this.runPowerShellSendKeys(sendKeys);
+      return;
+    }
 
     if (delay > 0) {
       // Type character by character with delay
@@ -538,17 +592,32 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   }
 
   async moveCursor(x: number, y: number): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      await this.runPowerShellUser32Script(String.raw`
+[NativeAutomation.User32]::SetCursorPos([Int32]${Math.round(x)}, [Int32]${Math.round(y)}) | Out-Null
+`);
+      return;
+    }
     robot.moveMouse(x, y);
   }
 
   async scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
 
     // RobotJS scrollMouse takes (x, y) where positive y is down
     const vertical = direction === 'up' || direction === 'down';
     const sign = direction === 'up' || direction === 'left' ? -1 : 1;
     const scrollAmount = Math.abs(amount) * sign;
+
+    if (!robot) {
+      const wheelFlag = vertical ? 0x0800 : 0x01000;
+      const wheelDelta = -scrollAmount * 120;
+      await this.runPowerShellUser32Script(String.raw`
+[NativeAutomation.User32]::mouse_event([uint32]${wheelFlag}, 0, 0, [Int32]${wheelDelta}, [UIntPtr]::Zero)
+`);
+      return;
+    }
 
     if (vertical) {
       robot.scrollMouse(0, scrollAmount);
@@ -562,7 +631,24 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   }
 
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+
+    if (!robot) {
+      await this.runPowerShellUser32Script(String.raw`
+$fromX = [Int32]${Math.round(fromX)}
+$fromY = [Int32]${Math.round(fromY)}
+$toX = [Int32]${Math.round(toX)}
+$toY = [Int32]${Math.round(toY)}
+[NativeAutomation.User32]::SetCursorPos($fromX, $fromY) | Out-Null
+Start-Sleep -Milliseconds 20
+[NativeAutomation.User32]::mouse_event([uint32]0x0002, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 50
+[NativeAutomation.User32]::SetCursorPos($toX, $toY) | Out-Null
+Start-Sleep -Milliseconds 50
+[NativeAutomation.User32]::mouse_event([uint32]0x0004, 0, 0, 0, [UIntPtr]::Zero)
+`);
+      return;
+    }
 
     // Move to start position
     robot.moveMouse(fromX, fromY);
@@ -1664,6 +1750,52 @@ $result | ConvertTo-Json -Compress
 
   private escapeForPowerShellLiteral(value: string): string {
     return value.replace(/'/g, "''");
+  }
+
+  private escapeForPowerShellSendKeys(value: string): string {
+    return value
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/[+^%~()[\]{}]/g, match => `{${match}}`)
+      .replace(/\n/g, '{ENTER}');
+  }
+
+  private toPowerShellSendKeys(key: string, modifiers: string[]): string {
+    const keyMap: Record<string, string> = {
+      enter: '{ENTER}',
+      return: '{ENTER}',
+      escape: '{ESC}',
+      esc: '{ESC}',
+      backspace: '{BACKSPACE}',
+      delete: '{DELETE}',
+      tab: '{TAB}',
+      space: ' ',
+      up: '{UP}',
+      down: '{DOWN}',
+      left: '{LEFT}',
+      right: '{RIGHT}',
+      home: '{HOME}',
+      end: '{END}',
+      pageup: '{PGUP}',
+      pagedown: '{PGDN}',
+    };
+    const base = keyMap[key] || this.escapeForPowerShellSendKeys(key);
+    const prefix = modifiers
+      .map(modifier => {
+        if (modifier === 'shift') return '+';
+        if (modifier === 'control') return '^';
+        if (modifier === 'alt') return '%';
+        return '';
+      })
+      .join('');
+    return `${prefix}${base}`;
+  }
+
+  private runPowerShellSendKeys(sendKeys: string): Promise<boolean> {
+    return this.runPowerShell(String.raw`
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.SendKeys]::SendWait('${this.escapeForPowerShellLiteral(sendKeys)}')
+`, 5000);
   }
 
   private async execPowerShell(script: string, timeoutMs: number = POWERSHELL_TIMEOUT_MS) {

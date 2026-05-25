@@ -5,7 +5,7 @@
  * Provides methods to execute JavaScript via the extension with fallback to AppleScript.
  */
 
-import { exec, spawn } from 'child_process';
+import { exec, execFileSync, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -38,12 +38,14 @@ const LEGACY_NATIVE_HOST_PORT_RANGE = { start: 49300, end: 49310 } as const;
 const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
+  '/snap/bin/chromium',
+  '/var/lib/snapd/snap/bin/chromium',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
 ] as const;
 const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
 
-const isUsableExecutable = (candidatePath: string): boolean => {
+const isExecutableFile = (candidatePath: string): boolean => {
   try {
     const stats = fs.statSync(candidatePath);
     return stats.isFile() && (stats.mode & 0o111) !== 0;
@@ -51,6 +53,46 @@ const isUsableExecutable = (candidatePath: string): boolean => {
     return false;
   }
 };
+
+const isPlaywrightManagedBrowserPath = (candidatePath: string): boolean => {
+  const normalized = candidatePath.replace(/\\/g, '/').toLowerCase();
+  return normalized.includes('/.cache/ms-playwright/') || normalized.includes('/ms-playwright/');
+};
+
+export const isUsableLinuxChromeExecutable = (candidatePath: string): boolean => {
+  try {
+    if (!isExecutableFile(candidatePath)) {
+      return false;
+    }
+
+    const resolvedPath = fs.realpathSync.native(candidatePath);
+    if (
+      isPlaywrightManagedBrowserPath(candidatePath) ||
+      isPlaywrightManagedBrowserPath(resolvedPath)
+    ) {
+      return false;
+    }
+
+    const versionOutput = execFileSync(candidatePath, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim();
+    if (!/(google chrome|chromium)/i.test(versionOutput)) {
+      return false;
+    }
+    if (/requires the chromium snap|cannot communicate with server/i.test(versionOutput)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const resolveLinuxChromeExecutablePath = (): string | null =>
+  LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate => isUsableLinuxChromeExecutable(candidate)) ??
+  null;
 
 type NativeHostPortRange = { start: number; end: number };
 type NativeHostPortRangeKey = keyof typeof NATIVE_HOST_PORT_RANGE;
@@ -330,6 +372,52 @@ export class ChromeExtensionService {
     return ChromeExtensionService.BOOTSTRAP_WINDOW_URL;
   }
 
+  private resolveBundledExtensionPathForBootstrap(): string | null {
+    try {
+      const extensionPath = this.getExtensionInstallPath();
+      const manifestPath = path.join(extensionPath, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        return null;
+      }
+
+      if (process.platform === 'linux' && this.isChromiumSnapInstalled()) {
+        const snapExtensionPath = path.join(
+          LINUX_CHROMIUM_SNAP_COMMON_ROOT,
+          'aglit-chrome-extension'
+        );
+        fs.rmSync(snapExtensionPath, { recursive: true, force: true });
+        fs.cpSync(extensionPath, snapExtensionPath, { recursive: true });
+        return fs.existsSync(path.join(snapExtensionPath, 'manifest.json'))
+          ? snapExtensionPath
+          : extensionPath;
+      }
+
+      return extensionPath;
+    } catch {
+      return null;
+    }
+  }
+
+  private buildLinuxExtensionLoadArgs(): string[] {
+    const extensionPath = this.resolveBundledExtensionPathForBootstrap();
+    if (!extensionPath) {
+      return [];
+    }
+    return [`--load-extension=${extensionPath}`];
+  }
+
+  private buildLinuxChromeBootstrapArgs(
+    preferredProfile: string | null,
+    bootstrapUrl: string
+  ): string[] {
+    return [
+      ...(preferredProfile ? [`--profile-directory=${preferredProfile}`] : []),
+      ...this.buildLinuxExtensionLoadArgs(),
+      '--new-window',
+      bootstrapUrl,
+    ];
+  }
+
   private async bootstrapChromeWindowForExtension(
     reason: string,
     preferredUrl?: string
@@ -396,20 +484,23 @@ export class ChromeExtensionService {
         return true;
       }
 
-      const linuxCandidates = [
-        '/usr/bin/google-chrome',
-        '/usr/bin/google-chrome-stable',
-        '/usr/bin/chromium',
-        '/usr/bin/chromium-browser',
-      ];
-      const executable =
-        linuxCandidates.find(candidate => fs.existsSync(candidate)) || linuxCandidates[0];
-      const proc = spawn(executable, [...profileArgs, '--new-window', bootstrapUrl], {
-        detached: true,
-        stdio: 'ignore',
-      });
+      const executable = resolveLinuxChromeExecutablePath();
+      if (!executable) {
+        console.warn(
+          `⚠️ [ChromeExtensionService] No usable Linux Chrome/Chromium executable for extension recovery (${reason})`
+        );
+        return false;
+      }
+      const proc = spawn(
+        executable,
+        this.buildLinuxChromeBootstrapArgs(preferredProfile, bootstrapUrl),
+        {
+          detached: true,
+          stdio: 'ignore',
+        }
+      );
       proc.unref();
-      await this.sleep(700);
+      await this.sleep(2500);
       return true;
     } catch (error) {
       console.warn(
@@ -732,6 +823,71 @@ export class ChromeExtensionService {
       return true;
     }
     return await this.isExtensionAvailable();
+  }
+
+  private async ensureOpenTabAvailable(
+    options?: ExtensionAvailabilityOptions & { allowWindowBootstrap?: boolean },
+    url?: string
+  ): Promise<boolean> {
+    let available = await this.ensureAvailable(options);
+    if (options?.skipAvailabilityCheck) {
+      const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
+      available = connectedPort !== null;
+    }
+    if (!available && options?.allowWindowBootstrap !== false) {
+      const bootstrapped = await this.bootstrapChromeWindowForExtension(
+        'open-tab-unavailable',
+        url
+      );
+      if (bootstrapped) {
+        this.refreshAvailability();
+        available = await this.isExtensionAvailable();
+        if (!available) {
+          await this.ensureNativeHostInstalled('open-tab-post-bootstrap-extension-refresh');
+          this.refreshAvailability();
+          available = await this.isExtensionAvailable();
+        }
+      }
+    }
+    return available;
+  }
+
+  async ensureExtensionConnected(preferredUrl?: string): Promise<boolean> {
+    this.refreshAvailability();
+    await this.ensureNativeHostInstalled('explicit-extension-ensure');
+    if (await this.isExtensionAvailable()) {
+      return true;
+    }
+
+    const bootstrapped = await this.bootstrapChromeWindowForExtension(
+      'explicit-extension-ensure',
+      preferredUrl
+    );
+    if (!bootstrapped) {
+      return false;
+    }
+
+    this.refreshAvailability();
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      if (await this.isExtensionAvailable()) {
+        return true;
+      }
+      this.refreshAvailability();
+      await this.sleep(500);
+    }
+
+    await this.ensureNativeHostInstalled('explicit-extension-post-bootstrap-refresh');
+    this.refreshAvailability();
+    const refreshDeadline = Date.now() + 5000;
+    while (Date.now() < refreshDeadline) {
+      if (await this.isExtensionAvailable()) {
+        return true;
+      }
+      this.refreshAvailability();
+      await this.sleep(500);
+    }
+    return false;
   }
 
   private normalizeControllerMetadataValue(
@@ -2298,10 +2454,21 @@ export class ChromeExtensionService {
       } else if (platform === 'linux') {
         const configRoot = path.join(os.homedir(), '.config');
         const roots = this.getChromeProfileRoots();
-        const uniqueRoots =
-          roots.length > 0
-            ? roots
-            : [path.join(configRoot, 'google-chrome'), path.join(configRoot, 'chromium')];
+        const snapRoots = this.isChromiumSnapInstalled()
+          ? [
+              path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, 'chromium'),
+              path.join(LINUX_CHROMIUM_SNAP_COMMON_ROOT, '.config', 'chromium'),
+              path.join(os.homedir(), 'snap', 'chromium', 'current', '.config', 'chromium'),
+            ]
+          : [];
+        const uniqueRoots = Array.from(
+          new Set([
+            ...(roots.length > 0
+              ? roots
+              : [path.join(configRoot, 'google-chrome'), path.join(configRoot, 'chromium')]),
+            ...snapRoots,
+          ])
+        );
         for (const hostName of hostNames) {
           manifestPathMap.set(
             hostName,
@@ -2465,17 +2632,7 @@ export class ChromeExtensionService {
           ExtensionControllerMetadataOptions)
       | undefined
   ): Promise<{ success: boolean; tabId?: number; error?: string }> {
-    let available = await this.ensureAvailable(options);
-    if (!available && options?.allowWindowBootstrap !== false) {
-      const bootstrapped = await this.bootstrapChromeWindowForExtension(
-        'open-tab-unavailable',
-        url
-      );
-      if (bootstrapped) {
-        this.refreshAvailability();
-        available = await this.isExtensionAvailable();
-      }
-    }
+    const available = await this.ensureOpenTabAvailable(options, url);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
@@ -3325,7 +3482,7 @@ export class ChromeExtensionService {
       const sourceNodeDir = path.dirname(nodePath);
       const targetNodeDir = path.join(hostDir, 'node-runtime');
       const targetNodePath = path.join(targetNodeDir, path.basename(nodePath));
-      if (!isUsableExecutable(targetNodePath)) {
+      if (!isExecutableFile(targetNodePath)) {
         fs.rmSync(targetNodeDir, { recursive: true, force: true });
         fs.cpSync(sourceNodeDir, targetNodeDir, { recursive: true });
       }
@@ -3548,7 +3705,7 @@ export class ChromeExtensionService {
       ].filter(Boolean) as string[];
       return paths.some(p => fs.existsSync(p));
     }
-    return LINUX_CHROME_EXECUTABLE_CANDIDATES.some(candidate => fs.existsSync(candidate));
+    return Boolean(resolveLinuxChromeExecutablePath());
   }
 
   /**

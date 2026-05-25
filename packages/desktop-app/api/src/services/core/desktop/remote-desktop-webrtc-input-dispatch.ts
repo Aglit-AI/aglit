@@ -762,6 +762,19 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
     return false;
   }
 
+  // Keep the direct macOS worker limited to high-frequency, non-critical input.
+  // Click, drag, type, and key events must go through the standard desktop
+  // automation path so failures are observable and the caller can rely on the
+  // existing Accessibility/TCC recovery behavior.
+  if (
+    message.type === 'click' ||
+    message.type === 'drag' ||
+    message.type === 'type' ||
+    message.type === 'key'
+  ) {
+    return false;
+  }
+
   if (message.type === 'move') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     console.log('[remote-desktop-webrtc-input] direct desktop move', {
@@ -776,90 +789,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
     return true;
   }
 
-  if (message.type === 'click') {
-    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    console.log('[remote-desktop-webrtc-input] direct desktop click', {
-      sessionId,
-      target: message.target,
-      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
-      resolvedPoint: point,
-    });
-    await dispatchMacWebRtcInput(
-      {
-        type: 'click',
-        x: point.x,
-        y: point.y,
-        clickType: message.clickType ?? 'left',
-      },
-      undefined,
-      { waitForResponse: false }
-    );
-    return true;
-  }
-
-  if (message.type === 'drag') {
-    const startPoint = await toScreenPoint(
-      message.target,
-      { x: message.fromX, y: message.fromY },
-      message.coordinateSystem
-    );
-    const endPoint = await toScreenPoint(
-      message.target,
-      { x: message.toX, y: message.toY },
-      message.coordinateSystem
-    );
-    console.log('[remote-desktop-webrtc-input] direct desktop drag', {
-      sessionId,
-      target: message.target,
-      input: {
-        fromX: message.fromX,
-        fromY: message.fromY,
-        toX: message.toX,
-        toY: message.toY,
-      },
-      resolvedStartPoint: startPoint,
-      resolvedEndPoint: endPoint,
-    });
-    await dispatchMacWebRtcInput(
-      {
-        type: 'drag',
-        fromX: startPoint.x,
-        fromY: startPoint.y,
-        toX: endPoint.x,
-        toY: endPoint.y,
-      },
-      undefined,
-      { waitForResponse: false }
-    );
-    return true;
-  }
-
   if (message.type === 'scroll') {
     await dispatchMacWebRtcInput(
       {
         type: 'scroll',
         deltaX: message.deltaX ?? 0,
         deltaY: message.deltaY ?? 0,
-      },
-      undefined,
-      { waitForResponse: false }
-    );
-    return true;
-  }
-
-  if (message.type === 'type') {
-    await dispatchMacWebRtcInput({ type: 'type', text: message.text }, undefined, {
-      waitForResponse: false,
-    });
-    return true;
-  }
-
-  if (message.type === 'key') {
-    await dispatchMacWebRtcInput(
-      {
-        type: 'key',
-        key: message.key,
-        modifiers: message.modifiers,
       },
       undefined,
       { waitForResponse: false }

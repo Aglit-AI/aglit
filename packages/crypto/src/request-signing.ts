@@ -21,11 +21,13 @@
  */
 
 export type RequestSigningRuntimeContext = {
+  getStorageKey?: () => string | null | undefined;
   getRemoteSessionClientId?: () => string | null | undefined;
   isRemoteUserChat?: () => boolean;
 };
 
 let runtimeContext: RequestSigningRuntimeContext = {};
+let cachedSigningStorageKey: string | null = null;
 
 export function configureRequestSigningRuntimeContext(
   context: RequestSigningRuntimeContext
@@ -34,6 +36,8 @@ export function configureRequestSigningRuntimeContext(
     ...runtimeContext,
     ...context,
   };
+  cachedDeviceKey = null;
+  cachedSigningStorageKey = null;
 }
 
 const getConfiguredRemoteSessionClientId = (): string | null => {
@@ -42,6 +46,15 @@ const getConfiguredRemoteSessionClientId = (): string | null => {
 };
 
 const isConfiguredRemoteUserChat = (): boolean => runtimeContext.isRemoteUserChat?.() === true;
+
+const normalizeStorageKeyPart = (value: string): string =>
+  value.trim().replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
+
+const getSigningStorageKey = (): string => {
+  const configured = runtimeContext.getStorageKey?.();
+  const normalized = typeof configured === 'string' ? normalizeStorageKeyPart(configured) : '';
+  return normalized.length > 0 ? `device-signing-key:${normalized}` : DEVICE_KEY_ID;
+};
 
 type SigningKeyAlgorithm = 'Ed25519' | 'RSA-SHA256';
 
@@ -429,13 +442,15 @@ export async function storeKeyPair(
 ): Promise<void> {
   // IMPORTANT: Cache the key in memory FIRST, before attempting IndexedDB storage.
   // This ensures signing works even if IndexedDB fails (common on mobile WebViews).
+  const storageKey = getSigningStorageKey();
   cachedDeviceKey = privateKey;
+  cachedSigningStorageKey = storageKey;
   const resolvedAlgorithm = algorithm ?? resolveSigningAlgorithm(privateKey);
 
   try {
     const db = await openDatabase();
     const entry: StoredKeyEntry = {
-      id: DEVICE_KEY_ID,
+      id: storageKey,
       userEmail,
       privateKey,
       publicKeyBase64,
@@ -476,8 +491,9 @@ export async function generateAndStoreKeyPair(userEmail: string): Promise<string
  * Uses in-memory cache to avoid repeated IndexedDB lookups.
  */
 async function getPrivateKey(): Promise<CryptoKey | null> {
+  const storageKey = getSigningStorageKey();
   // Check cache first - this is the primary source for in-session signing
-  if (cachedDeviceKey) {
+  if (cachedDeviceKey && cachedSigningStorageKey === storageKey) {
     return cachedDeviceKey;
   }
 
@@ -488,7 +504,7 @@ async function getPrivateKey(): Promise<CryptoKey | null> {
     const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
       const transaction = db.transaction([STORE_NAME], 'readonly');
       const store = transaction.objectStore(STORE_NAME);
-      const request = store.get(DEVICE_KEY_ID);
+      const request = store.get(storageKey);
 
       request.onerror = () => reject(new Error('Failed to retrieve signing key'));
       request.onsuccess = () => resolve(request.result);
@@ -497,6 +513,7 @@ async function getPrivateKey(): Promise<CryptoKey | null> {
     const privateKey = entry?.privateKey ?? null;
     // Cache the result
     cachedDeviceKey = privateKey;
+    cachedSigningStorageKey = privateKey ? storageKey : null;
 
     return privateKey;
   } catch (dbError) {
@@ -648,18 +665,22 @@ export async function getSigningHeaders(
  */
 export async function deleteSigningKey(): Promise<void> {
   const db = await openDatabase();
+  const storageKey = getSigningStorageKey();
 
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.delete(DEVICE_KEY_ID);
+    const request = store.delete(storageKey);
 
     request.onerror = () => reject(new Error('Failed to delete signing key'));
     request.onsuccess = () => resolve();
   });
 
   // Clear from cache
-  cachedDeviceKey = null;
+  if (cachedSigningStorageKey === storageKey) {
+    cachedDeviceKey = null;
+    cachedSigningStorageKey = null;
+  }
 }
 
 /**
@@ -684,7 +705,7 @@ export async function getSigningKeyInfo(): Promise<{
     const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
       const transaction = db.transaction([STORE_NAME], 'readonly');
       const store = transaction.objectStore(STORE_NAME);
-      const request = store.get(DEVICE_KEY_ID);
+      const request = store.get(getSigningStorageKey());
 
       request.onerror = () => reject(new Error('Failed to retrieve signing key'));
       request.onsuccess = () => resolve(request.result);

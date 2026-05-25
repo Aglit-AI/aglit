@@ -1,4 +1,4 @@
-export type CodexReasoningEffort = 'low' | 'medium' | 'high';
+export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 export type CodexServiceTier = 'fast' | 'flex';
 
 export type CodexDefaultSettings = {
@@ -8,7 +8,7 @@ export type CodexDefaultSettings = {
 
 export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
   const value = (raw ?? '').trim().toLowerCase();
-  if (value === 'low' || value === 'medium' || value === 'high') {
+  if (value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh') {
     return value;
   }
   return 'high';

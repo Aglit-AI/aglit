@@ -21,6 +21,10 @@
 		F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */; };
 		F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */; };
 		F11A0A022E2A00010044C1D9 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F11A0A012E2A00010044C1D9 /* GoogleService-Info.plist */; };
+		LIVE001000000000000001 /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */; };
+		LIVE001000000000000002 /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */; };
+		LIVE001000000000000003 /* VoiceLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = LIVE002000000000000002 /* VoiceLiveActivityWidget.swift */; };
+		LIVE001000000000000004 /* VoiceLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = LIVE003000000000000001 /* VoiceLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		NOTIF001000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTIF002000000000000001 /* NotificationService.swift */; };
 		NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = NOTIF003000000000000001 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -33,6 +37,13 @@
 			remoteGlobalIDString = NOTIF005000000000000001;
 			remoteInfo = NotificationService;
 		};
+		LIVE004000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = LIVE005000000000000001;
+			remoteInfo = VoiceLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -43,6 +54,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */,
+				LIVE001000000000000004 /* VoiceLiveActivity.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -70,6 +82,10 @@
 		F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileVoiceSessionModule.swift; path = AglitAI/MobileVoiceSessionModule.swift; sourceTree = "<group>"; };
 		F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileVoiceSessionModule.m; path = AglitAI/MobileVoiceSessionModule.m; sourceTree = "<group>"; };
 		F11A0A012E2A00010044C1D9 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "AglitAI/GoogleService-Info.plist"; sourceTree = "<group>"; };
+		LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = AglitAI/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		LIVE002000000000000002 /* VoiceLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceLiveActivityWidget.swift; sourceTree = "<group>"; };
+		LIVE002000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		LIVE003000000000000001 /* VoiceLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VoiceLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		NOTIF002000000000000001 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		NOTIF002000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		NOTIF002000000000000003 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
@@ -92,6 +108,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		LIVE00B000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -105,6 +128,7 @@
 				F11748542D0B56780044C1D9 /* OrientationLockModule.swift */,
 				F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */,
 				F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */,
+				LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */,
 				F11748442D0722820044C1D9 /* AglitAI-Bridging-Header.h */,
 				BB2F792B24A3F905000567C9 /* Supporting */,
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
@@ -137,6 +161,7 @@
 			children = (
 				13B07FAE1A68108700A75B9A /* AglitAI */,
 				NOTIF007000000000000001 /* NotificationService */,
+				LIVE007000000000000001 /* VoiceLiveActivity */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
@@ -153,6 +178,7 @@
 			children = (
 				13B07F961A680F5B00A75B9A /* AglitAI.app */,
 				NOTIF003000000000000001 /* NotificationService.appex */,
+				LIVE003000000000000001 /* VoiceLiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -202,6 +228,15 @@
 			path = NotificationService;
 			sourceTree = "<group>";
 		};
+		LIVE007000000000000001 /* VoiceLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				LIVE002000000000000002 /* VoiceLiveActivityWidget.swift */,
+				LIVE002000000000000003 /* Info.plist */,
+			);
+			path = VoiceLiveActivity;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -224,6 +259,7 @@
 			);
 			dependencies = (
 				NOTIF008000000000000001 /* PBXTargetDependency */,
+				LIVE008000000000000001 /* PBXTargetDependency */,
 			);
 			name = AglitAI;
 			productName = AglitAI;
@@ -247,6 +283,23 @@
 			productReference = NOTIF003000000000000001 /* NotificationService.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		LIVE005000000000000001 /* VoiceLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = LIVE009000000000000001 /* Build configuration list for PBXNativeTarget "VoiceLiveActivity" */;
+			buildPhases = (
+				LIVE00A000000000000001 /* Sources */,
+				LIVE00B000000000000001 /* Frameworks */,
+				LIVE00C000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoiceLiveActivity;
+			productName = VoiceLiveActivity;
+			productReference = LIVE003000000000000001 /* VoiceLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -261,6 +314,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					NOTIF005000000000000001 = {
+						DevelopmentTeam = 8DVJD3J343;
+						ProvisioningStyle = Automatic;
+					};
+					LIVE005000000000000001 = {
 						DevelopmentTeam = 8DVJD3J343;
 						ProvisioningStyle = Automatic;
 					};
@@ -281,6 +338,7 @@
 			targets = (
 				13B07F861A680F5B00A75B9A /* AglitAI */,
 				NOTIF005000000000000001 /* NotificationService */,
+				LIVE005000000000000001 /* VoiceLiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -299,6 +357,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		NOTIF00C000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		LIVE00C000000000000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -484,7 +549,17 @@
 				F11748552D0B56780044C1D9 /* OrientationLockModule.swift in Sources */,
 				F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */,
 				F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */,
+				LIVE001000000000000001 /* VoiceLiveActivityAttributes.swift in Sources */,
 				6CD5520EB71BF759A1060B25 /* ExpoModulesProvider.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		LIVE00A000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				LIVE001000000000000002 /* VoiceLiveActivityAttributes.swift in Sources */,
+				LIVE001000000000000003 /* VoiceLiveActivityWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -503,6 +578,11 @@
 			isa = PBXTargetDependency;
 			target = NOTIF005000000000000001 /* NotificationService */;
 			targetProxy = NOTIF004000000000000001 /* PBXContainerItemProxy */;
+		};
+		LIVE008000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = LIVE005000000000000001 /* VoiceLiveActivity */;
+			targetProxy = LIVE004000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -781,6 +861,89 @@
 			};
 			name = Release;
 		};
+		LIVE00D000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 210;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 8DVJD3J343;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VoiceLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Aglit Voice";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.148;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		LIVE00D000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 210;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 8DVJD3J343;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VoiceLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Aglit Voice";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.148;
+				MTL_FAST_MATH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -807,6 +970,15 @@
 			buildConfigurations = (
 				NOTIF00D000000000000001 /* Debug */,
 				NOTIF00D000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		LIVE009000000000000001 /* Build configuration list for PBXNativeTarget "VoiceLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				LIVE00D000000000000001 /* Debug */,
+				LIVE00D000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

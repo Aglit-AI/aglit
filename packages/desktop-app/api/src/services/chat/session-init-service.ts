@@ -221,10 +221,40 @@ type ReusableRemoteDesktopSession = {
   model: string | null;
 };
 
+const buildToolIdsSnapshot = (agentConfig: Record<string, any> | null | undefined): string[] =>
+  Array.from(
+    new Set([
+      ...(Array.isArray(agentConfig?.toolIds)
+        ? agentConfig.toolIds.filter(
+            (id: unknown) => typeof id === 'string' && id.trim().length > 0
+          )
+        : []),
+      ...ALWAYS_ENABLED_TOOL_IDS,
+    ])
+  );
+
+const areToolSnapshotsEqual = (left: unknown, right: string[]): boolean => {
+  if (!Array.isArray(left)) {
+    return right.length === 0;
+  }
+  const normalizedLeft = left.filter(
+    (id: unknown): id is string => typeof id === 'string' && id.trim().length > 0
+  );
+  if (normalizedLeft.length !== right.length) {
+    return false;
+  }
+  const leftSet = new Set(normalizedLeft);
+  return right.every(id => leftSet.has(id));
+};
+
 const findReusableRemoteDesktopSession = async (
   storageManager: FileStorageManager,
   agentId: string,
-  workspaceId: string
+  workspaceId: string,
+  options?: {
+    expectedToolIds?: string[];
+    autoApproveTools?: boolean;
+  }
 ): Promise<ReusableRemoteDesktopSession | null> => {
   const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
     ensureParent: false,
@@ -240,7 +270,13 @@ const findReusableRemoteDesktopSession = async (
     throw error;
   }
 
-  let newestMatch: (ReusableRemoteDesktopSession & { sortTimestamp: number }) | null = null;
+  let newestMatch:
+    | (ReusableRemoteDesktopSession & {
+        sortTimestamp: number;
+        configPath: string;
+        sessionConfig: Record<string, any>;
+      })
+    | null = null;
 
   for (const entry of sessionEntries) {
     if (!entry.isDirectory()) {
@@ -296,12 +332,47 @@ const findReusableRemoteDesktopSession = async (
         provider,
         model,
         sortTimestamp,
+        configPath,
+        sessionConfig,
       };
     }
   }
 
   if (!newestMatch) {
     return null;
+  }
+
+  const expectedToolIds = options?.expectedToolIds ?? [];
+  const refreshedConfig = { ...newestMatch.sessionConfig };
+  let changed = false;
+
+  if (
+    expectedToolIds.length > 0 &&
+    !areToolSnapshotsEqual(refreshedConfig.toolIds, expectedToolIds)
+  ) {
+    refreshedConfig.toolIds = expectedToolIds;
+    changed = true;
+  }
+
+  if (
+    typeof options?.autoApproveTools === 'boolean' &&
+    refreshedConfig.autoApproveTools !== options.autoApproveTools
+  ) {
+    refreshedConfig.autoApproveTools = options.autoApproveTools;
+    changed = true;
+  }
+
+  if (changed) {
+    refreshedConfig.updatedAt = new Date().toISOString();
+    try {
+      await writeSessionConfigFile(newestMatch.configPath, refreshedConfig);
+    } catch (error) {
+      console.warn('[SessionInit] Failed to refresh reusable remote desktop session config:', {
+        agentId,
+        sessionId: newestMatch.sessionId,
+        error,
+      });
+    }
   }
 
   return {
@@ -414,6 +485,14 @@ export async function initializeAgentSession(
     }
     normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
 
+    const toolIdsSnapshot = buildToolIdsSnapshot(resolvedAgentConfig);
+    const resolvedAutoApproveTools =
+      typeof autoApproveTools === 'boolean'
+        ? autoApproveTools
+        : resolvedAgentConfig?.enableAutopilotByDefault === true
+          ? true
+          : undefined;
+
     let warmRecord: any = null;
     if (!normalizedAglitReferenceId) {
       try {
@@ -438,7 +517,11 @@ export async function initializeAgentSession(
       const reusableRemoteDesktopSession = await findReusableRemoteDesktopSession(
         storageManager,
         agentId,
-        normalizedAglitReferenceId
+        normalizedAglitReferenceId,
+        {
+          expectedToolIds: toolIdsSnapshot,
+          autoApproveTools: resolvedAutoApproveTools,
+        }
       );
       if (reusableRemoteDesktopSession) {
         perfLog(
@@ -490,23 +573,6 @@ export async function initializeAgentSession(
       resolvedAgentConfig,
       deps.terminalProfileService
     );
-
-    const toolIdsSnapshot = Array.isArray(resolvedAgentConfig?.toolIds)
-      ? Array.from(
-          new Set([
-            ...resolvedAgentConfig.toolIds.filter(
-              (id: unknown) => typeof id === 'string' && id.trim().length > 0
-            ),
-            ...ALWAYS_ENABLED_TOOL_IDS,
-          ])
-        )
-      : [...ALWAYS_ENABLED_TOOL_IDS];
-    const resolvedAutoApproveTools =
-      typeof autoApproveTools === 'boolean'
-        ? autoApproveTools
-        : resolvedAgentConfig?.enableAutopilotByDefault === true
-          ? true
-          : undefined;
 
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();

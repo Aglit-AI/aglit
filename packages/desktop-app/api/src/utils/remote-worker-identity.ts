@@ -6,8 +6,8 @@ const WORKER_IDENTITY_PUBLIC_KEY_FALLBACK =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 const WORKER_IDENTITY_VERSION = 'v1';
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
-const WORKER_IDENTITY_MAX_AGE_MS = 60 * 1000;
-const WORKER_IDENTITY_MAX_FUTURE_SKEW_MS = 15 * 1000;
+const WORKER_IDENTITY_MAX_AGE_MS = 5 * 60 * 1000;
+const WORKER_IDENTITY_MAX_FUTURE_SKEW_MS = 2 * 60 * 1000;
 const WORKER_IDENTITY_NONCE_TTL_MS =
   WORKER_IDENTITY_MAX_AGE_MS + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS;
 
@@ -161,6 +161,45 @@ function buildWorkerEmailIdentityPayload(input: {
   ].join('\n');
 }
 
+function getWorkerIdentityTimeSkew(issuedAt: number, now = Date.now()) {
+  return {
+    now,
+    issuedAt,
+    ageMs: now - issuedAt,
+    futureSkewMs: issuedAt - now,
+    maxAgeMs: WORKER_IDENTITY_MAX_AGE_MS,
+    maxFutureSkewMs: WORKER_IDENTITY_MAX_FUTURE_SKEW_MS,
+  };
+}
+
+function isWorkerIdentityExpired(issuedAt: number, now = Date.now()): boolean {
+  return (
+    issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS ||
+    issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS
+  );
+}
+
+function logWorkerIdentityExpired(input: {
+  kind: 'request' | 'email';
+  req: Request;
+  issuedAt: number;
+  now: number;
+}): void {
+  const path = input.req.originalUrl || input.req.url || input.req.path || '/';
+  const skew = getWorkerIdentityTimeSkew(input.issuedAt, input.now);
+  console.warn('[RemoteWorkerIdentity] Signature timestamp outside accepted window', {
+    kind: input.kind,
+    method: input.req.method?.toUpperCase?.() ?? input.req.method,
+    path,
+    issuedAt: new Date(input.issuedAt).toISOString(),
+    now: new Date(input.now).toISOString(),
+    ageMs: skew.ageMs,
+    futureSkewMs: skew.futureSkewMs,
+    maxAgeMs: skew.maxAgeMs,
+    maxFutureSkewMs: skew.maxFutureSkewMs,
+  });
+}
+
 function cleanupSeenNonces(now: number): void {
   for (const [nonce, expiresAt] of seenNonces.entries()) {
     if (expiresAt <= now) {
@@ -244,10 +283,8 @@ export function verifyRemoteWorkerIdentity(
   }
 
   const now = Date.now();
-  if (
-    issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS ||
-    issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS
-  ) {
+  if (isWorkerIdentityExpired(issuedAt, now)) {
+    logWorkerIdentityExpired({ kind: 'request', req, issuedAt, now });
     return {
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_EXPIRED',
@@ -399,10 +436,8 @@ export function verifyRemoteWorkerEmailIdentity(
   }
 
   const now = Date.now();
-  if (
-    issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS ||
-    issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS
-  ) {
+  if (isWorkerIdentityExpired(issuedAt, now)) {
+    logWorkerIdentityExpired({ kind: 'email', req, issuedAt, now });
     return {
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_EXPIRED',

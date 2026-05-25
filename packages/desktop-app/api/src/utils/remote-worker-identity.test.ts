@@ -67,6 +67,7 @@ describe('verifyRemoteWorkerIdentity', () => {
     requestPath?: string;
     method?: string;
     nonce?: string;
+    timestamp?: string;
   }) => {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', {
       modulusLength: 2048,
@@ -80,7 +81,7 @@ describe('verifyRemoteWorkerIdentity', () => {
     const requestPath = input.requestPath ?? path;
     const authMode = input.authMode ?? 'oauth';
     const body = input.body ?? { hello: 'world' };
-    const timestamp = String(Date.now());
+    const timestamp = input.timestamp ?? String(Date.now());
     const nonce = input.nonce ?? `nonce-${Math.random().toString(16).slice(2)}`;
     const signedEmail = input.signedEmail ?? input.email;
     const bodyHash = sha256Base64Url(JSON.stringify(body));
@@ -124,6 +125,7 @@ describe('verifyRemoteWorkerIdentity', () => {
     input: {
       email: string;
       nonce?: string;
+      timestamp?: string;
     }
   ): Request => {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', {
@@ -133,7 +135,7 @@ describe('verifyRemoteWorkerIdentity', () => {
       .export({ type: 'spki', format: 'der' })
       .toString('base64');
 
-    const timestamp = String(Date.now());
+    const timestamp = input.timestamp ?? String(Date.now());
     const nonce = input.nonce ?? `email-nonce-${Math.random().toString(16).slice(2)}`;
     const payload = buildEmailPayload({
       email: input.email,
@@ -156,7 +158,7 @@ describe('verifyRemoteWorkerIdentity', () => {
         'x-aglit-worker-email-nonce': nonce,
         'x-aglit-worker-email-signature': signature,
       },
-    } as Request;
+    } as unknown as Request;
   };
 
   it('accepts a valid signed email claim', () => {
@@ -495,6 +497,92 @@ describe('verifyRemoteWorkerIdentity', () => {
         userId: null,
         authMode: 'email',
       },
+    });
+  });
+
+  it('accepts signed worker email identity when managed VM and worker clocks differ by 90 seconds', () => {
+    const baseReq = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+    const req = attachSignedEmailIdentity(baseReq, {
+      email: 'allen@aglit.ai',
+      nonce: 'email-managed-clock-skew-90s',
+      timestamp: String(Date.now() - 90_000),
+    });
+
+    const result = verifyRemoteWorkerEmailIdentity(req, 'allen@aglit.ai');
+
+    expect(result).toEqual({
+      ok: true,
+      claims: {
+        email: 'allen@aglit.ai',
+        userId: null,
+        authMode: 'email',
+      },
+    });
+  });
+
+  it('rejects signed worker email identity beyond the accepted past clock window', () => {
+    const baseReq = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+    const req = attachSignedEmailIdentity(baseReq, {
+      email: 'allen@aglit.ai',
+      nonce: 'email-managed-clock-skew-too-old',
+      timestamp: String(Date.now() - 310_000),
+    });
+
+    const result = verifyRemoteWorkerEmailIdentity(req, 'allen@aglit.ai');
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_EXPIRED',
+      message: 'Worker email identity signature expired',
+    });
+  });
+
+  it('accepts signed worker email identity with modest future clock skew', () => {
+    const baseReq = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+    const req = attachSignedEmailIdentity(baseReq, {
+      email: 'allen@aglit.ai',
+      nonce: 'email-managed-clock-skew-future',
+      timestamp: String(Date.now() + 90_000),
+    });
+
+    const result = verifyRemoteWorkerEmailIdentity(req, 'allen@aglit.ai');
+
+    expect(result).toEqual({
+      ok: true,
+      claims: {
+        email: 'allen@aglit.ai',
+        userId: null,
+        authMode: 'email',
+      },
+    });
+  });
+
+  it('rejects signed worker email identity beyond the accepted future clock window', () => {
+    const baseReq = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+    const req = attachSignedEmailIdentity(baseReq, {
+      email: 'allen@aglit.ai',
+      nonce: 'email-managed-clock-skew-too-far-future',
+      timestamp: String(Date.now() + 130_000),
+    });
+
+    const result = verifyRemoteWorkerEmailIdentity(req, 'allen@aglit.ai');
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_EXPIRED',
+      message: 'Worker email identity signature expired',
     });
   });
 

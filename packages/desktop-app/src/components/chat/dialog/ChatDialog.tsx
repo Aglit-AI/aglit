@@ -1026,8 +1026,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [liveStreamMap]);
   const isRemoteScopedViewer = isRemoteScopedLocation();
 
+  const pendingConversationSessionKey =
+    typeof agentId === 'string' && agentId.trim().length > 0
+      ? `pending-session-${agentId.trim()}`
+      : null;
   const conversationSessionKey =
-    sessionId ?? currentSession?.id ?? initialSession?.id ?? forkSessionId ?? null;
+    sessionId ??
+    currentSession?.id ??
+    initialSession?.id ??
+    forkSessionId ??
+    pendingConversationSessionKey;
   const conversationFromStore = useSessionConversationStore(state =>
     conversationSessionKey ? (state.conversations[conversationSessionKey] ?? null) : null
   );
@@ -2724,6 +2732,62 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   const [localSendPending, setLocalSendPending] = useState(false);
+  const localOptimisticTextMessageTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
+    {}
+  );
+  const [localOptimisticTextMessages, setLocalOptimisticTextMessages] = useState<
+    Array<{ sessionId: string; message: SessionMessage }>
+  >([]);
+  const addLocalOptimisticTextMessage = useCallback((sessionId: string, text: string) => {
+    const trimmed = text.trim();
+    if (!sessionId || !trimmed) {
+      return;
+    }
+    const clientMessageId = `local-optimistic-${sessionId}-${Date.now().toString(36)}`;
+    const message: SessionMessage = {
+      id: clientMessageId,
+      clientMessageId,
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date(),
+      status: 'sent',
+      metadata: {
+        source: 'local_optimistic_text_send',
+      },
+    };
+    setLocalOptimisticTextMessages(prev => {
+      if (
+        prev.some(
+          entry =>
+            entry.sessionId === sessionId &&
+            entry.message.role === 'user' &&
+            entry.message.content.trim() === trimmed
+        )
+      ) {
+        return prev;
+      }
+      return [...prev, { sessionId, message }];
+    });
+    const existingTimer = localOptimisticTextMessageTimersRef.current[clientMessageId];
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+    localOptimisticTextMessageTimersRef.current[clientMessageId] = setTimeout(() => {
+      delete localOptimisticTextMessageTimersRef.current[clientMessageId];
+      setLocalOptimisticTextMessages(prev =>
+        prev.filter(entry => entry.message.clientMessageId !== clientMessageId)
+      );
+    }, 120_000);
+  }, []);
+  useEffect(
+    () => () => {
+      Object.values(localOptimisticTextMessageTimersRef.current).forEach(timer => {
+        clearTimeout(timer);
+      });
+      localOptimisticTextMessageTimersRef.current = {};
+    },
+    []
+  );
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
@@ -4024,14 +4088,61 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ));
     ({ session: bestSession } = chooseBetterSession(initialSession, bestSession, bestScore));
 
-    return (
+    const sessionWithFallback =
       bestSession ??
       createPlaceholderSession({
         agentId,
         agentName: resolvedAgentName,
-      })
+      });
+    const now = Date.now();
+    const existingMessages = sessionWithFallback.messages ?? [];
+    const hasVisibleUserMessage = existingMessages.some(
+      message => message.role === 'user' && message.hidden !== true
     );
-  }, [agentId, conversationFromStore, currentSession, initialSession, resolvedAgentName]);
+    const matchingOptimisticMessages = localOptimisticTextMessages.filter(entry => {
+      if (entry.sessionId === sessionWithFallback.id) {
+        return true;
+      }
+      if (hasVisibleUserMessage) {
+        return false;
+      }
+      const timestamp = new Date(entry.message.timestamp).getTime();
+      return Number.isFinite(timestamp) && now - timestamp < 30_000;
+    });
+    if (matchingOptimisticMessages.length === 0) {
+      return sessionWithFallback;
+    }
+    const messagesToAppend = matchingOptimisticMessages
+      .map(entry => entry.message)
+      .filter(message => {
+        const normalizedContent = message.content.trim();
+        return !existingMessages.some(existing => {
+          if (existing.clientMessageId && existing.clientMessageId === message.clientMessageId) {
+            return true;
+          }
+          return (
+            existing.role === message.role &&
+            typeof existing.content === 'string' &&
+            existing.content.trim() === normalizedContent
+          );
+        });
+      });
+    if (messagesToAppend.length === 0) {
+      return sessionWithFallback;
+    }
+    return {
+      ...sessionWithFallback,
+      messages: [...existingMessages, ...messagesToAppend],
+      lastActivity: new Date(),
+    };
+  }, [
+    agentId,
+    conversationFromStore,
+    currentSession,
+    initialSession,
+    localOptimisticTextMessages,
+    resolvedAgentName,
+  ]);
   const hasAssistantMessageInTimeline = useMemo(
     () => hasAnyAssistantMessage(sessionForTimeline.messages),
     [sessionForTimeline.messages]
@@ -5237,8 +5348,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       trimmedMessage &&
       attachmentPayloads.length === 0
     ) {
-      const optimisticSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
+      const optimisticSessionId =
+        sessionIdForStreams ?? currentSession?.id ?? sessionId ?? sessionForTimeline.id ?? null;
       if (optimisticSessionId) {
+        addLocalOptimisticTextMessage(optimisticSessionId, trimmedMessage);
         appendQueuedMessageLocally(trimmedMessage, optimisticSessionId);
       }
     }
@@ -5288,6 +5401,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendTextMessage,
     voiceServerLoopEnabled,
     currentSession?.id,
+    sessionForTimeline.id,
     sessionId,
     sessionIdForStreams,
     agentId,
@@ -5302,6 +5416,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isVoiceMode,
     shouldShowTransientVoiceUserMessage,
     stopTTSPlayback,
+    addLocalOptimisticTextMessage,
     appendQueuedMessageLocally,
     effectivePendingApproval,
     visiblePendingApproval,

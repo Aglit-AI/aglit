@@ -8,6 +8,9 @@ import {
 const BEARER_PREFIX = 'Bearer ';
 const REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 const REMOTE_AUTH_SESSION_QUERY_PARAM = 'session';
+const REMOTE_PUBLIC_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
+const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
+const LEGACY_CSRF_COOKIE_NAME = '_csrf';
 const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
 const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
 const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
@@ -760,6 +763,24 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   const email = resolveRemoteUserEmail();
   if (email && (isUserRemoteSurface || isWorkspaceOrPublicRemoteSurface || Boolean(token))) {
     headers['X-Aglit-User-Email'] = email;
+  }
+
+  return headers;
+};
+
+export const getRemotePublicApiAuthHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = {
+    ...getRemoteUserAuthHeaders(),
+  };
+
+  const publicSessionId = getPublicChatAuthSessionId();
+  if (publicSessionId) {
+    headers[REMOTE_PUBLIC_AUTH_SESSION_HEADER] = publicSessionId;
+  }
+
+  const csrfToken = readCookieValue(HOST_CSRF_COOKIE_NAME) ?? readCookieValue(LEGACY_CSRF_COOKIE_NAME);
+  if (csrfToken) {
+    headers['X-AGLIT-CSRF'] = csrfToken;
   }
 
   return headers;

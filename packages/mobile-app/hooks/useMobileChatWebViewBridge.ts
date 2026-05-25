@@ -8,7 +8,7 @@ import {
   arrayBufferToBase64,
   decideRemoteSessionRepair,
   isRemoteSessionSetupRequiredReason,
-} from '@aglit-ai/public-api-client';
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';

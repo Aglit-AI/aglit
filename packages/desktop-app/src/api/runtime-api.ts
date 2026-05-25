@@ -56,7 +56,20 @@
  */
 
 import {
-  Chat, RuntimeApiEndpoint, buildRuntimeApiPath, createRuntimeApiClient, type GetAgentOutput, type ListAgentsOutput, type ProviderStreamPublicInput, type RuntimeApiEndpointType, type RuntimeApiInput, type RuntimeApiOutput, type RuntimeApiQueryParams, type ToolExecutionRequest, RUNTIME_API_ROUTE_DEFS, } from '@aglit-ai/types';
+  Chat,
+  RuntimeApiEndpoint,
+  buildRuntimeApiPath,
+  createRuntimeApiClient,
+  type GetAgentOutput,
+  type ListAgentsOutput,
+  type ProviderStreamPublicInput,
+  type RuntimeApiEndpointType,
+  type RuntimeApiInput,
+  type RuntimeApiOutput,
+  type RuntimeApiQueryParams,
+  type ToolExecutionRequest,
+  RUNTIME_API_ROUTE_DEFS,
+} from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { HomePersonalization } from '@aglit-ai/types';
 import type { ApiAgent } from '../types/api';
@@ -95,7 +108,12 @@ function withScopedRemoteWorkspaceContext(path: string): string {
 }
 
 const REMOTE_AGENT_SCOPED_SYSTEM_PATHS = new Set([
-  '/agents', '/chats/active', '/system/cli-auth-status', '/system/settings', '/system/user-settings', ]);
+  '/agents',
+  '/chats/active',
+  '/system/cli-auth-status',
+  '/system/settings',
+  '/system/user-settings',
+]);
 
 function withScopedRemoteAgentContext(path: string): string {
   if (typeof window === 'undefined') {
@@ -148,7 +166,8 @@ function dispatchRemoteSessionAuthRequired(source: string, reason: string): void
   }
   window.dispatchEvent(
     new CustomEvent('remoteSessionAuthRequired', {
-      detail: { source, reason }, })
+      detail: { source, reason },
+    })
   );
 }
 
@@ -210,21 +229,36 @@ const normalizeRuntimeAgentId = (value: string | null | undefined): string | nul
 };
 
 import {
-  getApiBaseUrl, getApiUrl, clearPublicChatAuthSessionId, clearRemoteSessionId, clearRemoteSessionToken, getPublicChatSessionOwnerToken, getRemoteDeviceId, getRemoteSessionClientId, getRemoteSessionToken, REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation, getRemoteUserAuthHeaders, setDesktopDirectUrl, setPublicChatAuthSessionId, setPublicChatSessionOwnerToken, setRemoteSessionId, setRemoteSessionToken, setRemoteUserEmail, } from '../config/api';
+  getApiBaseUrl,
+  getApiUrl,
+  clearPublicChatAuthSessionId,
+  clearRemoteSessionId,
+  clearRemoteSessionToken,
+  getPublicChatSessionOwnerToken,
+  getRemoteDeviceId,
+  getRemoteSessionClientId,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  REMOTE_API_PREFIX,
+  getRemoteWorkspaceIdFromLocation,
+  getRemoteUserAuthHeaders,
+  setDesktopDirectUrl,
+  setPublicChatAuthSessionId,
+  setPublicChatSessionOwnerToken,
+  setRemoteSessionId,
+  setRemoteSessionToken,
+  setRemoteUserEmail,
+} from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import {
-  configureRequestSigningRuntimeContext, deleteSigningKey, generateKeyPair, getSigningHeaders, hasSigningKey, storeKeyPair, } from '@aglit-ai/crypto';
-import {
-  decryptBody as decryptSymmetricBody, isEncryptedPayload as isSymmetricEncryptedPayload, } from '../utils/symmetricCrypto';
-import { clearEncryptionKey } from '@aglit-ai/crypto';
-import { encryptPayload, getDerivedAesKeyBase64, getEncryptionKeyInfo, getStoredServerPublicKey, isE2EEncryptionReady, isEncryptedEnvelope, clearDerivedKeyCache, decryptPayloadWithAesKeyBase64, setServerEncryptionPublicKey, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
+  decryptBody as decryptSymmetricBody,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+} from '../utils/symmetricCrypto';
 
-configureRequestSigningRuntimeContext({
-  getRemoteSessionClientId,
-  isRemoteUserChat: () => getRemoteRuntime().enabled === true,
-});
+type EncryptedPayloadEnvelope = publicApiClient.EncryptedPayloadEnvelope;
+export type RuntimeEncryptedPayloadEnvelope = EncryptedPayloadEnvelope;
 
 const runtimePublicApiClient = publicApiClient.createPublicApiClient({
   baseUrl:
@@ -241,21 +275,6 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
     clearRemoteSessionToken,
     clearRemoteSessionId,
     clearPublicChatAuthSessionId,
-    generateSigningKeyPair: (extractable, preferredAlgorithm) =>
-      generateKeyPair(
-        extractable,
-        preferredAlgorithm === 'Ed25519' || preferredAlgorithm === 'RSA-SHA256'
-          ? preferredAlgorithm
-          : undefined
-      ),
-    hasSigningKey,
-    storeSigningKeyPair: (userEmail, privateKey, publicKeyBase64, algorithm) =>
-      storeKeyPair(
-        userEmail,
-        privateKey,
-        publicKeyBase64,
-        algorithm === 'Ed25519' || algorithm === 'RSA-SHA256' ? algorithm : undefined
-      ),
     onGeneratedSigningKeyPair: (keyPair, context) => {
       if (typeof window === 'undefined' || !keyPair.privateKeyBase64 || !context.sessionId) {
         return;
@@ -287,6 +306,59 @@ const requireRuntimePublicApiSecurity = () => {
   }
   return runtimePublicApiSecurity;
 };
+
+runtimePublicApiSecurity?.configureRuntimeSecurity({
+  getEncryptionStorageKey: () => {
+    const deviceId = getRemoteDeviceId()?.trim();
+    if (deviceId) {
+      return `remote-device:${deviceId}`;
+    }
+    const workspaceId = getRemoteWorkspaceIdFromLocation()?.trim();
+    if (workspaceId) {
+      return `remote-workspace:${workspaceId}`;
+    }
+    return `remote-client:${getRemoteSessionClientId()}`;
+  },
+  getRemoteSessionClientId,
+  isRemoteUserChat: () => getRemoteRuntime().enabled === true,
+});
+
+const remoteSecurity = () => requireRuntimePublicApiSecurity();
+const clearDerivedKeyCache = (): void => remoteSecurity().clearDerivedKeyCache();
+const decryptPayloadWithAesKeyBase64 = (
+  envelope: EncryptedPayloadEnvelope,
+  aesKeyBase64?: string | null
+) => remoteSecurity().decryptPayloadWithAesKeyBase64(envelope, aesKeyBase64);
+const decryptPayload = (envelope: EncryptedPayloadEnvelope) =>
+  remoteSecurity().decryptPayload(envelope);
+const decryptBinary = (encryptedData: ArrayBuffer) => remoteSecurity().decryptBinary(encryptedData);
+const encryptBinary = (data: ArrayBuffer) => remoteSecurity().encryptBinary(data);
+const encryptPayload = (payload: unknown) => remoteSecurity().encryptPayload(payload);
+const getDerivedAesKeyBase64 = () => remoteSecurity().getDerivedAesKeyBase64();
+const getEncryptionKeyInfo = () => remoteSecurity().getEncryptionKeyInfo();
+const getSigningHeaders = (payload: unknown) => remoteSecurity().getSigningHeaders(payload);
+const getStoredServerPublicKey = () => remoteSecurity().getStoredServerPublicKey();
+const hasSigningKey = () => remoteSecurity().hasSigningKey();
+const isE2EEncryptionReady = () => remoteSecurity().isE2EEncryptionReady();
+const isEncryptedEnvelope = (payload: unknown) => remoteSecurity().isEncryptedEnvelope(payload);
+const setServerEncryptionPublicKey = (serverPublicKeyBase64: string) =>
+  remoteSecurity().setServerEncryptionPublicKey(serverPublicKeyBase64);
+const tryGetDerivedAesKeyBase64 = () => remoteSecurity().tryGetDerivedAesKeyBase64();
+const clearEncryptionKey = () => remoteSecurity().clearEncryptionKey();
+const importAndStoreSigningKeyPair = (
+  userEmail: string,
+  privateKeyBase64: string,
+  publicKeyBase64: string,
+  algorithm?: 'Ed25519' | 'RSA-SHA256'
+) =>
+  remoteSecurity().importAndStoreSigningKeyPair(
+    userEmail,
+    privateKeyBase64,
+    publicKeyBase64,
+    algorithm
+  );
+const signUrl = (url: string) => remoteSecurity().signUrl(url);
+const urlNeedsSigning = (url: string) => remoteSecurity().urlNeedsSigning(url);
 
 // ============================================================================
 // Types
@@ -459,6 +531,11 @@ type RuntimeRequestOptions = {
   signal?: AbortSignal;
 };
 
+type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
+  remoteSessionTokenOverride?: string | null;
+  waitForCredentials?: boolean;
+};
+
 // ============================================================================
 // Context Detection
 // ============================================================================
@@ -611,29 +688,17 @@ const parseResponsePayload = async (
   publicAuthSessionId: string | null,
   remoteSessionAesKeyBase64?: string | null
 ): Promise<any> => {
-  const serverEncryptionPublicKey = response.headers.get('x-aglit-server-encryption-key');
-  const applyServerEncryptionPublicKey = async () => {
-    if (!serverEncryptionPublicKey || serverEncryptionPublicKey.trim().length === 0) {
-      return;
-    }
-    await setServerEncryptionPublicKey(serverEncryptionPublicKey.trim()).catch((error: unknown) => {
-      console.warn('[RuntimeAPI] Failed to apply server encryption key from response:', error);
-    });
-  };
   const decryptRemoteEnvelope = async (envelope: EncryptedPayloadEnvelope): Promise<any> => {
     try {
       return await decryptPayloadWithAesKeyBase64(envelope, remoteSessionAesKeyBase64);
     } catch (decryptError) {
-      if (serverEncryptionPublicKey && serverEncryptionPublicKey.trim().length > 0) {
-        await applyServerEncryptionPublicKey();
-        try {
-          return await decryptPayloadWithAesKeyBase64(envelope, null);
-        } catch (retryError) {
-          console.warn(
-            '[RuntimeAPI] Failed to decrypt response after applying response encryption key:',
-            retryError
-          );
-        }
+      try {
+        return await decryptPayloadWithAesKeyBase64(envelope, null);
+      } catch (retryError) {
+        console.warn('[RuntimeAPI] Failed to decrypt response with current encryption key:', {
+          originalError: decryptError,
+          retryError,
+        });
       }
       throw decryptError;
     }
@@ -648,12 +713,10 @@ const parseResponsePayload = async (
     trimmedText.startsWith('[');
 
   if (!shouldParseJson) {
-    await applyServerEncryptionPublicKey();
     return rawText;
   }
 
   if (!rawText || trimmedText.length === 0) {
-    await applyServerEncryptionPublicKey();
     return null;
   }
 
@@ -665,20 +728,17 @@ const parseResponsePayload = async (
       console.error('[RuntimeAPI] Failed to parse JSON response:', error, rawText);
       throw new Error('Invalid JSON response received from server');
     }
-    await applyServerEncryptionPublicKey();
     return rawText;
   }
 
   if (isEncryptedEnvelope(parsed)) {
     try {
       const decrypted = await decryptRemoteEnvelope(parsed as EncryptedPayloadEnvelope);
-      await applyServerEncryptionPublicKey();
       return decrypted;
     } catch (decryptError) {
       if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
         try {
           const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
-          await applyServerEncryptionPublicKey();
           return decrypted;
         } catch (symmetricDecryptError) {
           console.warn(
@@ -697,7 +757,6 @@ const parseResponsePayload = async (
   if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
     try {
       const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
-      await applyServerEncryptionPublicKey();
       return decrypted;
     } catch (decryptError) {
       console.warn('[RuntimeAPI] Failed to decrypt public chat response:', decryptError);
@@ -707,7 +766,6 @@ const parseResponsePayload = async (
     }
   }
 
-  await applyServerEncryptionPublicKey();
   return parsed;
 };
 
@@ -845,10 +903,14 @@ const extractAgentIdFromRequestBody = (body: unknown): string | null => {
   const record = body as Record<string, unknown>;
   return (
     normalizeRuntimeAgentId(record.agentId as string | null | undefined) ??
-    normalizeRuntimeAgentId((record.context as { agentId?: string | null | undefined } | undefined)?.agentId) ??
     normalizeRuntimeAgentId(
-      ((record.params as { context?: { agentId?: string | null | undefined } } | undefined)
-        ?.context as { agentId?: string | null | undefined } | undefined)?.agentId
+      (record.context as { agentId?: string | null | undefined } | undefined)?.agentId
+    ) ??
+    normalizeRuntimeAgentId(
+      (
+        (record.params as { context?: { agentId?: string | null | undefined } } | undefined)
+          ?.context as { agentId?: string | null | undefined } | undefined
+      )?.agentId
     )
   );
 };
@@ -884,20 +946,43 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
 };
 
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
+let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
+let remoteSessionFreshBindingKey: string | null = null;
 
-const clearRemoteSessionCredentialState = async (): Promise<void> => {
-  clearRemoteSessionToken();
-  clearRemoteSessionId();
-  clearPublicChatAuthSessionId();
-  clearDerivedKeyCache();
-  await Promise.all([
-    deleteSigningKey().catch((error: unknown) => {
-      console.warn('[RuntimeAPI] Failed to clear stale signing key during repair:', error);
-    }),
-    clearEncryptionKey().catch((error: unknown) => {
-      console.warn('[RuntimeAPI] Failed to clear stale encryption key during repair:', error);
-    }),
+const fingerprintStringForLog = async (value: unknown): Promise<string | null> => {
+  const normalized = typeof value === 'string' ? value.trim() : '';
+  if (!normalized || typeof crypto === 'undefined' || !crypto.subtle) {
+    return null;
+  }
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+    return Array.from(new Uint8Array(digest))
+      .slice(0, 6)
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
+};
+
+const collectRemoteCryptoLogContext = async (): Promise<Record<string, unknown>> => {
+  const [keyInfo, serverPublicKey, aesKeyBase64] = await Promise.all([
+    getEncryptionKeyInfo().catch(() => null),
+    getStoredServerPublicKey().catch(() => null),
+    tryGetDerivedAesKeyBase64().catch(() => null),
   ]);
+  return {
+    remoteSessionId: getRemoteSessionId() ?? null,
+    hasRemoteSessionToken: Boolean(getRemoteSessionToken()),
+    clientInstanceId: getRemoteSessionClientId(),
+    deviceId: getRemoteDeviceId(),
+    workspaceId: getScopedAglitReferenceId(),
+    hasEncryptionKeyInfo: Boolean(keyInfo),
+    hasServerKey: keyInfo?.hasServerKey === true,
+    clientEncryptionKeyFingerprint: await fingerprintStringForLog(keyInfo?.publicKeyBase64),
+    serverEncryptionKeyFingerprint: await fingerprintStringForLog(serverPublicKey),
+    derivedAesKeyFingerprint: await fingerprintStringForLog(aesKeyBase64),
+  };
 };
 
 const readRemoteAuthPayload = async (response: Response): Promise<Record<string, any> | null> => {
@@ -943,9 +1028,10 @@ const repairRemoteSessionAuth = async (
       path: sourcePath,
       hasWorkspaceId: Boolean(workspaceId),
       hasDeviceId: Boolean(deviceId),
+      before: await collectRemoteCryptoLogContext(),
     });
 
-    await clearRemoteSessionCredentialState();
+    clearDerivedKeyCache();
 
     let authPath = `${getResolvedRemoteApiPrefix()}/auth`;
     if (workspaceId) {
@@ -996,6 +1082,14 @@ const repairRemoteSessionAuth = async (
     });
 
     clearDerivedKeyCache();
+    console.warn('[RuntimeAPI] Remote session auth repair committed', {
+      reason,
+      path: sourcePath,
+      repaired: Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken),
+      bootstrapSessionId: result?.bootstrap?.sessionId ?? null,
+      hasBootstrapToken: Boolean(result?.bootstrap?.sessionToken),
+      afterCommit: await collectRemoteCryptoLogContext(),
+    });
     return Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
   })().finally(() => {
     remoteSessionRepairInflight = null;
@@ -1004,18 +1098,99 @@ const repairRemoteSessionAuth = async (
   return remoteSessionRepairInflight;
 };
 
+const waitForStableRemoteSessionCredentials = async (
+  context: ChatContext,
+  path: string,
+  phase: string
+): Promise<void> => {
+  if (context !== 'remote') {
+    return;
+  }
+
+  const activeRepair = remoteSessionRepairInflight;
+  if (activeRepair) {
+    console.warn('[RuntimeAPI] Waiting for remote session repair before request', {
+      phase,
+      path,
+      before: await collectRemoteCryptoLogContext(),
+    });
+    await activeRepair.catch(error => {
+      console.warn('[RuntimeAPI] Remote session repair wait failed before request:', {
+        phase,
+        path,
+        error,
+      });
+    });
+  }
+
+  await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
+};
+
+const getRemoteSessionFreshBindingKey = (): string | null => {
+  if (typeof window === 'undefined' || !hasRemoteAccessContext() || isMobileRemoteEmbedContext()) {
+    return null;
+  }
+  const deviceId = getRemoteDeviceId();
+  const workspaceId = getScopedAglitReferenceId();
+  const clientInstanceId = getRemoteSessionClientId();
+  if (!deviceId || !workspaceId || !clientInstanceId) {
+    return null;
+  }
+  return `${deviceId}:${workspaceId}:${clientInstanceId}`;
+};
+
+const ensureFreshRemoteSessionBindingForEncryptedRequest = async (
+  context: ChatContext,
+  path: string
+): Promise<void> => {
+  if (context !== 'remote') {
+    return;
+  }
+
+  const bindingKey = getRemoteSessionFreshBindingKey();
+  if (!bindingKey || remoteSessionFreshBindingKey === bindingKey) {
+    return;
+  }
+
+  if (!remoteSessionFreshBindingInflight) {
+    remoteSessionFreshBindingInflight = repairRemoteSessionAuth(
+      context,
+      'startup_fresh_binding',
+      path
+    )
+      .then(repaired => {
+        if (repaired) {
+          remoteSessionFreshBindingKey = bindingKey;
+        }
+        return repaired;
+      })
+      .catch(error => {
+        console.warn('[RuntimeAPI] Fresh remote session binding failed before encrypted request:', {
+          path,
+          error,
+        });
+        return false;
+      })
+      .finally(() => {
+        remoteSessionFreshBindingInflight = null;
+      });
+  }
+
+  await remoteSessionFreshBindingInflight;
+};
+
 const buildHeaders = async (
   context: ChatContext,
   _path: string,
   _method: string, // Reserved for method-specific header logic
   body?: any,
-  options?: RuntimeRequestOptions
+  options?: RuntimeBuildHeadersOptions
 ): Promise<Record<string, string>> => {
   let headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
   const isRemoteSessionContext = context === 'remote';
-  if (isRemoteSessionContext) {
+  if (isRemoteSessionContext && options?.waitForCredentials !== false) {
     await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
   }
 
@@ -1053,7 +1228,9 @@ const buildHeaders = async (
 
   headers = buildRemoteSessionHeaders({
     headers,
-    remoteSessionToken: isRemoteSessionContext ? getRemoteSessionToken() : null,
+    remoteSessionToken: isRemoteSessionContext
+      ? (options?.remoteSessionTokenOverride ?? getRemoteSessionToken())
+      : null,
     signingHeaders,
     payload: body,
   });
@@ -1078,6 +1255,7 @@ const makeRequest = async <T>(
     publicAuthRecoveryAttempted?: boolean;
     publicOwnerRecoveryAttempted?: boolean;
     remoteDecryptRecoveryAttempted?: boolean;
+    remoteCredentialDriftRecoveryAttempted?: boolean;
   }
 ): Promise<T> => {
   // In desktop context, use IPC if available
@@ -1101,23 +1279,63 @@ const makeRequest = async <T>(
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
   const remoteDecryptRecoveryAttempted = retryState?.remoteDecryptRecoveryAttempted === true;
+  const remoteCredentialDriftRecoveryAttempted =
+    retryState?.remoteCredentialDriftRecoveryAttempted === true;
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
   const requestAgentId = extractAgentIdFromRequestBody(body);
   const shouldEncryptRemote = isRemoteSessionContext && !isPublicAuthPath(path);
+  const isMutatingRequest = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 
   let payload: any = body;
   if (payload === null || payload === undefined) {
-    payload = undefined;
+    payload = shouldEncryptRemote && isMutatingRequest ? {} : undefined;
   }
 
   const originalPayload = payload;
 
+  if (shouldEncryptRemote) {
+    await ensureFreshRemoteSessionBindingForEncryptedRequest(context, path);
+    await waitForStableRemoteSessionCredentials(context, path, 'before-encrypt');
+  }
+
+  let remoteSessionTokenForEncryptedPayload: string | null = null;
+  let remoteSessionAesKeyForEncryptedPayload: string | null = null;
   if (shouldEncryptRemote && payload !== undefined) {
     try {
-      payload = await encryptPayload(payload);
+      let encryptionAttempt = 0;
+      while (true) {
+        encryptionAttempt += 1;
+        await waitForStableRemoteSessionCredentials(
+          context,
+          path,
+          `encrypt-attempt-${encryptionAttempt}`
+        );
+        const tokenBeforeEncrypt = getRemoteSessionToken();
+        const encryptedPayload = await encryptPayload(originalPayload);
+        const tokenAfterEncrypt = getRemoteSessionToken();
+        if (
+          encryptionAttempt < 3 &&
+          (remoteSessionRepairInflight || tokenBeforeEncrypt !== tokenAfterEncrypt)
+        ) {
+          console.warn('[RuntimeAPI] Remote session changed during request encryption; retrying', {
+            method,
+            path,
+            encryptionAttempt,
+            hadTokenBefore: Boolean(tokenBeforeEncrypt),
+            hadTokenAfter: Boolean(tokenAfterEncrypt),
+            tokenChanged: tokenBeforeEncrypt !== tokenAfterEncrypt,
+            repairInflight: Boolean(remoteSessionRepairInflight),
+          });
+          continue;
+        }
+        payload = encryptedPayload;
+        remoteSessionTokenForEncryptedPayload = tokenAfterEncrypt;
+        remoteSessionAesKeyForEncryptedPayload = await tryGetDerivedAesKeyBase64();
+        break;
+      }
       if (requestAgentId && payload && typeof payload === 'object' && !Array.isArray(payload)) {
         (payload as { agentId?: string }).agentId = requestAgentId;
       }
@@ -1129,13 +1347,18 @@ const makeRequest = async <T>(
         hasAgentIdMetadata: Boolean(requestAgentId),
         context,
         requestSessionId,
+        tokenSnapshotPresent: Boolean(remoteSessionTokenForEncryptedPayload),
+        crypto: await collectRemoteCryptoLogContext(),
       });
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
       if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
-            console.warn('[RuntimeAPI] Remote session repair after encryption failure failed:', error);
+            console.warn(
+              '[RuntimeAPI] Remote session repair after encryption failure failed:',
+              error
+            );
             return false;
           }
         );
@@ -1144,6 +1367,7 @@ const makeRequest = async <T>(
             publicAuthRecoveryAttempted,
             publicOwnerRecoveryAttempted,
             remoteDecryptRecoveryAttempted: true,
+            remoteCredentialDriftRecoveryAttempted,
           });
         }
       }
@@ -1157,7 +1381,43 @@ const makeRequest = async <T>(
     }
   }
 
-  const headers = await buildHeaders(context, path, method, payload, options);
+  const headers = await buildHeaders(context, path, method, payload, {
+    ...options,
+    ...(remoteSessionTokenForEncryptedPayload
+      ? { remoteSessionTokenOverride: remoteSessionTokenForEncryptedPayload }
+      : {}),
+    waitForCredentials: shouldEncryptRemote && payload !== undefined ? false : undefined,
+  });
+  if (shouldEncryptRemote && payload !== undefined) {
+    await waitForStableRemoteSessionCredentials(context, path, 'before-fetch');
+    const tokenBeforeFetch = getRemoteSessionToken();
+    const aesKeyBeforeFetch = await tryGetDerivedAesKeyBase64();
+    const credentialsDrifted =
+      (remoteSessionTokenForEncryptedPayload &&
+        tokenBeforeFetch &&
+        remoteSessionTokenForEncryptedPayload !== tokenBeforeFetch) ||
+      (remoteSessionAesKeyForEncryptedPayload &&
+        aesKeyBeforeFetch &&
+        remoteSessionAesKeyForEncryptedPayload !== aesKeyBeforeFetch);
+    if (credentialsDrifted && !remoteCredentialDriftRecoveryAttempted) {
+      console.warn('[RuntimeAPI] Remote session credentials changed before fetch; re-encrypting', {
+        method,
+        path,
+        tokenChanged:
+          Boolean(remoteSessionTokenForEncryptedPayload && tokenBeforeFetch) &&
+          remoteSessionTokenForEncryptedPayload !== tokenBeforeFetch,
+        aesKeyChanged:
+          Boolean(remoteSessionAesKeyForEncryptedPayload && aesKeyBeforeFetch) &&
+          remoteSessionAesKeyForEncryptedPayload !== aesKeyBeforeFetch,
+      });
+      return makeRequest<T>(context, method, path, body, options, {
+        publicAuthRecoveryAttempted,
+        publicOwnerRecoveryAttempted,
+        remoteDecryptRecoveryAttempted,
+        remoteCredentialDriftRecoveryAttempted: true,
+      });
+    }
+  }
   if (isRemoteSessionContext) {
     console.log('[RuntimeAPI] remote request headers', {
       method,
@@ -1179,7 +1439,7 @@ const makeRequest = async <T>(
   const requestPublicAuthSessionId = null;
   const url = buildUrlForContext(context, path);
   const remoteSessionAesKeyBase64 = isRemoteSessionContext
-    ? await tryGetDerivedAesKeyBase64()
+    ? (remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64()))
     : null;
 
   let response: Response;
@@ -1218,7 +1478,6 @@ const makeRequest = async <T>(
     void publicAuthRecoveryAttempted;
     if (
       isRemoteSessionContext &&
-      response.status === 401 &&
       parseErrorCode === 'encrypted_response_decrypt_failed' &&
       typeof window !== 'undefined'
     ) {
@@ -1239,6 +1498,7 @@ const makeRequest = async <T>(
             publicAuthRecoveryAttempted,
             publicOwnerRecoveryAttempted,
             remoteDecryptRecoveryAttempted: true,
+            remoteCredentialDriftRecoveryAttempted,
           });
         }
       }
@@ -1279,6 +1539,8 @@ const makeRequest = async <T>(
         return makeRequest<T>(context, method, path, body, options, {
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted: true,
+          remoteDecryptRecoveryAttempted,
+          remoteCredentialDriftRecoveryAttempted,
         });
       }
     }
@@ -1313,16 +1575,19 @@ const makeRequest = async <T>(
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted,
           remoteDecryptRecoveryAttempted: true,
+          remoteCredentialDriftRecoveryAttempted,
         });
       }
     }
     if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted) {
-      const repaired = await repairRemoteSessionAuth(context, reason ?? 'e2e_decrypt_failed', path).catch(
-        error => {
-          console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
-          return false;
-        }
-      );
+      const repaired = await repairRemoteSessionAuth(
+        context,
+        reason ?? 'e2e_decrypt_failed',
+        path
+      ).catch(error => {
+        console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
+        return false;
+      });
       if (repaired) {
         console.warn('[RuntimeAPI] Retrying remote request after decrypt failure repair', {
           method,
@@ -1333,6 +1598,7 @@ const makeRequest = async <T>(
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted,
           remoteDecryptRecoveryAttempted: true,
+          remoteCredentialDriftRecoveryAttempted,
         });
       }
     }
@@ -1397,6 +1663,15 @@ const makeRawRequest = async (
 ): Promise<Response> => {
   let payload: any = body === null || body === undefined ? undefined : body;
   const isRemoteSessionContext = context === 'remote';
+  const isMutatingRequest = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  if (
+    payload === undefined &&
+    isRemoteSessionContext &&
+    !isPublicAuthPath(path) &&
+    isMutatingRequest
+  ) {
+    payload = {};
+  }
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
@@ -1472,6 +1747,18 @@ export class RuntimeAPI {
       this.context === 'remote' ? 'remote' : undefined
     );
     return this.context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
+  }
+
+  private withRemoteApprovalScope(path: string): string {
+    const scopedPath = withScopedRemoteWorkspaceContext(path);
+    if (this.context !== 'remote') {
+      return scopedPath;
+    }
+    const targetAgentId =
+      normalizeRuntimeAgentId(this.agentId) ??
+      normalizeRuntimeAgentId(useRemoteScopeStore.getState().activeContext?.resolvedAgentId) ??
+      getExplicitAgentIdFromLocation();
+    return targetAgentId ? appendQueryParamIfMissing(scopedPath, 'agentId', targetAgentId) : scopedPath;
   }
 
   // ---------------------------------------------------------------------------
@@ -1577,11 +1864,7 @@ export class RuntimeAPI {
     const path = (() => {
       if (isScopedRemoteAccessRoute) {
         const scopedBasePath = withScopedRemoteWorkspaceContext(basePath);
-        if (!normalizedAglitReferenceId) {
-          return scopedBasePath;
-        }
-        const separator = scopedBasePath.includes('?') ? '&' : '?';
-        return `${scopedBasePath}${separator}workspaceId=${encodeURIComponent(normalizedAglitReferenceId)}`;
+        return appendWorkspaceIdIfProvided(scopedBasePath, normalizedAglitReferenceId);
       }
 
       if (!this.isSharedRemoteContext()) {
@@ -1591,11 +1874,7 @@ export class RuntimeAPI {
         return basePath;
       }
       const scopedBasePath = withScopedRemoteWorkspaceContext(basePath);
-      if (!normalizedAglitReferenceId) {
-        return scopedBasePath;
-      }
-      const separator = scopedBasePath.includes('?') ? '&' : '?';
-      return `${scopedBasePath}${separator}workspaceId=${encodeURIComponent(normalizedAglitReferenceId)}`;
+      return appendWorkspaceIdIfProvided(scopedBasePath, normalizedAglitReferenceId);
     })();
     if (normalizedAglitReferenceId) body.workspaceId = normalizedAglitReferenceId;
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
@@ -2651,7 +2930,7 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const path = withScopedRemoteWorkspaceContext(
+    const path = this.withRemoteApprovalScope(
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       })
@@ -2680,7 +2959,7 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const path = withScopedRemoteWorkspaceContext(
+    const path = this.withRemoteApprovalScope(
       this.getRoutePath(RuntimeApiEndpoint.REJECT_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       })
@@ -2708,7 +2987,7 @@ export class RuntimeAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = withScopedRemoteWorkspaceContext(
+    const path = this.withRemoteApprovalScope(
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC)
     );
     return makeRequest<{ success: boolean }>(
@@ -3022,7 +3301,7 @@ export const runtimeAPI = {
   },
 
   hasSecuritySigningKey(): Promise<boolean> {
-    return requireRuntimePublicApiSecurity().hasSigningKey();
+    return hasSigningKey();
   },
 
   hasSecurityEncryptionKey(): Promise<boolean> {
@@ -3035,6 +3314,60 @@ export const runtimeAPI = {
 
   clearSecurityEncryptionKey(): ReturnType<typeof clearEncryptionKey> {
     return clearEncryptionKey();
+  },
+
+  encryptSecurityPayload(payload: unknown): ReturnType<typeof encryptPayload> {
+    return encryptPayload(payload);
+  },
+
+  decryptSecurityPayloadWithAesKeyBase64(
+    envelope: RuntimeEncryptedPayloadEnvelope,
+    aesKeyBase64?: string | null
+  ): ReturnType<typeof decryptPayloadWithAesKeyBase64> {
+    return decryptPayloadWithAesKeyBase64(envelope, aesKeyBase64);
+  },
+
+  decryptSecurityPayload(
+    envelope: RuntimeEncryptedPayloadEnvelope
+  ): ReturnType<typeof decryptPayload> {
+    return decryptPayload(envelope);
+  },
+
+  decryptSecurityBinary(encryptedData: ArrayBuffer): ReturnType<typeof decryptBinary> {
+    return decryptBinary(encryptedData);
+  },
+
+  encryptSecurityBinary(data: ArrayBuffer): ReturnType<typeof encryptBinary> {
+    return encryptBinary(data);
+  },
+
+  isSecurityEncryptedEnvelope(payload: unknown): ReturnType<typeof isEncryptedEnvelope> {
+    return isEncryptedEnvelope(payload);
+  },
+
+  tryGetSecurityDerivedAesKeyBase64(): ReturnType<typeof tryGetDerivedAesKeyBase64> {
+    return tryGetDerivedAesKeyBase64();
+  },
+
+  getSecuritySigningHeaders(payload: unknown): ReturnType<typeof getSigningHeaders> {
+    return getSigningHeaders(payload);
+  },
+
+  importAndStoreSecuritySigningKeyPair(
+    userEmail: string,
+    privateKeyBase64: string,
+    publicKeyBase64: string,
+    algorithm?: 'Ed25519' | 'RSA-SHA256'
+  ): ReturnType<typeof importAndStoreSigningKeyPair> {
+    return importAndStoreSigningKeyPair(userEmail, privateKeyBase64, publicKeyBase64, algorithm);
+  },
+
+  signSecurityUrl(url: string): ReturnType<typeof signUrl> {
+    return signUrl(url);
+  },
+
+  securityUrlNeedsSigning(url: string): ReturnType<typeof urlNeedsSigning> {
+    return urlNeedsSigning(url);
   },
 
   setSecurityServerEncryptionPublicKey(

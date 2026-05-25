@@ -704,6 +704,38 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('should pass p1_chat reasoning effort overrides into delegated invocations', async () => {
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+      const generateSessionIdSpy = jest
+        .spyOn(chatTool as any, 'generateSessionId')
+        .mockReturnValue('reasoning-session');
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Delegate with more thinking',
+          agent_id: 'test-agent',
+          reasoning_effort: 'high',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'reasoning-session',
+          reasoningEffort: 'high',
+        })
+      );
+
+      scheduleSpy.mockRestore();
+      generateSessionIdSpy.mockRestore();
+    });
+
     it('should reject explicit missing session_id instead of creating a new chat', async () => {
       const result: CallToolResult = await chatTool.execute(
         {
@@ -864,6 +896,60 @@ describe('ChatTool', () => {
       );
       expect(result.isError).toBe(false);
 
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('should not replace resolved agent tools with stale session-config toolIds on follow-up', async () => {
+      const { loadConversationHistory } = await import('./chat-history-service');
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      loadHistoryMock.mockReturnValue([]);
+      mockAgentService.getAgent.mockResolvedValue({
+        ...mockAgentConfig,
+        toolIds: ['custom_web_google_sheets', 'p1_passwords'],
+      });
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('stale-followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('stale-followup-session')
+      );
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Follow up with current inherited tools',
+          session_id: 'stale-followup-session',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'stale-followup-session',
+          agentConfig: expect.objectContaining({
+            toolIds: expect.arrayContaining(['custom_web_google_sheets', 'p1_passwords']),
+          }),
+        })
+      );
+
+      scheduleSpy.mockRestore();
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });

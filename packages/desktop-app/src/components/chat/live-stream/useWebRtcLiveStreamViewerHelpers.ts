@@ -25,6 +25,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   streamType: VisualStreamType;
   webRtcConnectTimeoutRef: React.MutableRefObject<number | null>;
   webRtcClientActive: boolean;
+  webRtcConnected: boolean;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
@@ -39,6 +40,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcStartingRef: React.MutableRefObject<boolean>;
   webRtcStateKey: string | null;
   webRtcUnavailableMessage: string | null;
+  webRtcVideoRef: React.RefObject<HTMLVideoElement | null>;
   workspaceId?: string | null;
   windowId?: string | null;
   windowName?: string | null;

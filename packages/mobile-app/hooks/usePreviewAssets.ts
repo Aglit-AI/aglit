@@ -5,7 +5,11 @@ import {
   REMOTE_SURFACE_HOST_URL,
   buildRemoteDeviceApiOrigin,
 } from '../config/mobileRuntimeConfig';
-import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '@aglit-ai/public-api-client';
+import {
+  arrayBufferToBase64,
+  decryptPayload,
+  isEncryptedEnvelope,
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   isProtectedSessionAssetUrl,
   resolveRemoteProtectedAssetUrl,

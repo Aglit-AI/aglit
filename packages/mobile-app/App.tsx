@@ -116,7 +116,7 @@ import {
   isEncryptedEnvelope,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
-} from '@aglit-ai/public-api-client';
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   DEFAULT_FETCH_RETRY_ATTEMPTS,
   DEFAULT_FETCH_RETRY_DELAY_MS,
@@ -1342,6 +1342,22 @@ function AppContent(): React.JSX.Element {
       DEFAULT_REMOTE_WORKSPACE_ID
     );
   }
+
+  const selectDeepLinkWorkspaceId = useCallback(
+    (workspaceId: string | null | undefined) => {
+      const normalizedWorkspaceId =
+        typeof workspaceId === 'string' && workspaceId.trim().length > 0
+          ? workspaceId.trim()
+          : null;
+      if (!normalizedWorkspaceId) {
+        return;
+      }
+      hasUserSelectedWorkspaceRef.current = true;
+      selectedWorkspaceIdRef.current = normalizedWorkspaceId;
+      setSelectedWorkspaceId(normalizedWorkspaceId);
+    },
+    [setSelectedWorkspaceId]
+  );
 
   const resumePendingChatTargetAfterAuth = useCallback((): boolean => {
     const pendingTarget = pendingChatTargetRef.current;
@@ -2674,6 +2690,8 @@ function AppContent(): React.JSX.Element {
     encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    selectDeepLinkWorkspaceId,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
     buildSignedRequest,

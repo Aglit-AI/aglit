@@ -19,6 +19,16 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'If the user explicitly asked you to get approval before performing an action, score that action as high risk (76-100)'
     );
+    expect(prompt).toContain(
+      'Score reversible Google Docs/Sheets/Slides document creation and content edits as moderate risk (26-75), not high risk'
+    );
+    expect(prompt).toContain('entering known credentials into an expected login form');
+    expect(prompt).toContain(
+      'Inputting known credentials, verification codes, account names, or other already-provided login material'
+    );
+    expect(prompt).toContain('creating a new spreadsheet');
+    expect(prompt).toContain('sharing a file externally');
+    expect(prompt).toContain('making purchases');
   });
 
   it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {
@@ -94,6 +104,20 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path'
     );
+  });
+
+  it('hints configured credential lookup when the agent has p1_passwords access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'login-agent',
+      name: 'Login Agent',
+      systemPrompt: '',
+      toolIds: ['p1_passwords'],
+    } as any);
+
+    expect(prompt).toContain(
+      'use p1_passwords to retrieve configured credentials instead of asking the user for the password'
+    );
+    expect(prompt).toContain('Enter the returned password only into the matching login page');
   });
 
   it('omits p1_file guidance when the agent lacks p1_file access', () => {

@@ -36,7 +36,6 @@ import { BrowserService } from './services/core/browser/browser-automation-servi
 import { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 import { WindowRecordingService } from './services/core/window';
 import { TerminalService } from './services/core/terminal/terminal-automation-service';
-import { HomeAssistantService } from './services/core/home-assistant-service';
 import { ContainerBackendManager } from './services/core/container-service';
 import { WarmSessionManager } from './services/core/warm-session-manager';
 import { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';
@@ -283,12 +282,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
   // Stamp install date on first ever launch
   await systemSettingsService.ensureInstalledAt();
-
-  // Initialize Home Assistant
-  const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
-  container.registerInstance('HomeAssistantService', homeAssistantService);
-  container.registerInstance(HomeAssistantService, homeAssistantService);
-  console.log('[Bootstrap] Home Assistant startup is lazy (launches on first smart-home use)');
 
   // Initialize browser provider
   const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
@@ -539,8 +532,8 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
   });
 
-  // Initialize STT corrections with defaults (skip in dev for faster startup)
-  if (!options.skipWarmup) {
+  // STT/TTS are disabled by default while voice is not in active use.
+  if (!options.skipWarmup && process.env.AGLIT_ENABLE_VOICE_STARTUP === '1') {
     try {
       const { sttCorrectionsService } = await import('./services/voice/stt-corrections-service');
       await sttCorrectionsService.initializeDefaults();

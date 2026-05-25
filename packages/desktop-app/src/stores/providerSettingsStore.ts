@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getDefaultAvatarScene } from '@aglit-ai/types';
+import { CARTESIA_VOICE_AGENT_VOICE_IDS, getDefaultAvatarScene } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider, RegisteredEndpoint } from '@aglit-ai/types';
 import type { ToolApprovalMode } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
@@ -195,7 +195,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // TTS settings - defaults
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
-    ttsVoice: '630ed21c-2c5c-41cf-9d82-10a7fd668370',
+    ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
     ttsSpeed: 1.0,
     ttsEndpointId: null,
     voicePersonality: 'casual',
@@ -269,7 +269,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           ttsProvider: (settings as any).ttsProvider ?? 'cartesia',
           ttsModel: (settings as any).ttsModel ?? 'sonic-3.5',
           ttsVoice:
-            (settings as any).ttsVoice ?? '630ed21c-2c5c-41cf-9d82-10a7fd668370',
+            (settings as any).ttsVoice ?? CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
           ttsSpeed: (settings as any).ttsSpeed ?? 1.0,
           ttsEndpointId: (settings as any).ttsEndpointId ?? null,
           voicePersonality: (settings as any).voicePersonality ?? 'casual',

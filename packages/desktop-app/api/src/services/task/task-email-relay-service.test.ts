@@ -7,9 +7,34 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
-(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
-(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+(globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+  ReadableStream;
+(globalThis as unknown as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
+
+jest.mock('../../routers/user-oauth-router', () => ({
+  UserOAuthRouter: {
+    getGoogleAccessTokenForScopes: jest.fn(),
+  },
+}));
+
+jest.mock('../remote/remote-access-service', () => {
+  class RemoteAccessService {}
+  return {
+    PUBLIC_CHAT_SESSION_TTL_MS: 30 * 60 * 1000,
+    RemoteAccessService,
+    getDeviceId: jest.fn(() => 'test-device-id'),
+  };
+});
+
+jest.mock('../agent/agent-management-service', () => ({
+  AgentManagementService: class AgentManagementService {},
+}));
+
+jest.mock('../workspace/workspace-service', () => ({
+  getManagedResourcesSnapshot: jest.fn(),
+}));
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import * as WorkspaceService from '../workspace/workspace-service';
@@ -241,7 +266,9 @@ describe('TaskEmailRelayService', () => {
     expect(typeof body.raw).toBe('string');
     expect(body.raw.length).toBeGreaterThan(20);
     const rawMime = decodeBase64Url(body.raw);
-    expect(rawMime).toContain('Subject: Need approval');
+    expect(rawMime).toContain('From: ops@example.com');
+    expect(rawMime).toContain('Reply-To: ops@example.com');
+    expect(rawMime).toContain('Subject: Re: Need approval');
     expect(rawMime).toContain('In-Reply-To: <message-1@example.com>');
     expect(rawMime).toContain('References: <parent@example.com> <message-1@example.com>');
     expect(rawMime).toContain(
@@ -279,7 +306,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).not.toContain('Agle replied below.');
     expect(rawMime).not.toContain('Agle responded:');
     expect(rawMime).toContain('Assistant responded:');
-    expect(rawMime).toContain('Reply-To: "Assistant" <ops@example.com>');
+    expect(rawMime).toContain('Reply-To: ops@example.com');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime).toContain('class="email-card-inner"');
     expect(
@@ -341,7 +368,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('alt="Myra"');
   });
 
-  it('adds a sender display name when the active Gmail mailbox email is known', async () => {
+  it('uses the connected Gmail mailbox as From and the inbound assistant mailbox as Reply-To', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn(async () => ({
         userSessions: {
@@ -398,10 +425,12 @@ describe('TaskEmailRelayService', () => {
     ];
     const body = JSON.parse(String(init?.body ?? '{}'));
     const rawMime = decodeBase64Url(body.raw);
-    expect(rawMime).toContain('From: "Assistant" <allen@aglit.ai>');
+    expect(rawMime).toContain('From: allen@aglit.ai');
+    expect(rawMime).toContain('Reply-To: ops@example.com');
+    expect(rawMime).not.toContain('From: "Assistant" <allen@aglit.ai>');
   });
 
-  it('adds a reply-to header when the inbound mailbox alias is known', async () => {
+  it('uses the named inbound assistant alias as the visible sender label and Reply-To', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn(async () => ({
         userSessions: {
@@ -460,9 +489,63 @@ describe('TaskEmailRelayService', () => {
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('From: "Lucas" <allen@aglit.ai>');
     expect(rawMime).toContain('Reply-To: "Lucas" <lucas@aglit.ai>');
+    expect(rawMime).not.toContain('From: "Demo Aglit" <allen@aglit.ai>');
     expect(rawMime).toContain(
       'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
     );
+  });
+
+  it('omits synthetic From and Reply-To headers when no reply mailbox is available', async () => {
+    const service = new TaskEmailRelayService({
+      get: jest.fn(async () => ({
+        userSessions: {
+          'google-session-1': {
+            user: {
+              email: 'allen@aglit.ai',
+              provider: 'google',
+            },
+            session: {
+              isActive: true,
+              lastActivity: '2026-04-20T23:00:00.000Z',
+            },
+            tokens: {},
+          },
+        },
+      })),
+    } as any);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
+      ok: true,
+      accessToken: 'ya29.test',
+      scopes: ['https://www.googleapis.com/auth/gmail.send'],
+    });
+
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ id: 'sent-fallback-from-1' }),
+    })) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+
+    const result = await service.postMessage(
+      {
+        threadId: 'thread-fallback-from-1',
+        toEmail: 'alex@example.com',
+        subject: 'Fallback sender test',
+        references: [],
+      },
+      'Done.',
+      { agentName: 'Agle' }
+    );
+
+    expect(result.sent).toBe(true);
+    const [, init] = (fetchMock as unknown as jest.Mock).mock.calls[0] as [
+      string,
+      RequestInit | undefined,
+    ];
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const rawMime = decodeBase64Url(body.raw);
+    expect(rawMime).not.toContain('From:');
+    expect(rawMime).not.toContain('"Assistant" <allen@aglit.ai>');
+    expect(rawMime).not.toContain('Reply-To:');
   });
 
   it('strips a leading subject line from the outbound email body', async () => {
@@ -774,14 +857,17 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Subject: Re: Update from Aglit AI: Remote email relay test');
   });
 
-  it('lists inbound Gmail messages with a token that satisfies the poll scope', async () => {
+  it('lists inbound Gmail messages with a token that satisfies monitored mailbox scopes', async () => {
     const service = new TaskEmailRelayService({} as any);
     const scopedTokenSpy = jest
       .spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes')
       .mockResolvedValue({
         ok: true,
         accessToken: 'ya29.poll',
-        scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+        scopes: [
+          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send',
+        ],
       });
 
     const fetchMock = jest
@@ -825,6 +911,7 @@ describe('TaskEmailRelayService', () => {
 
     expect(scopedTokenSpy).toHaveBeenCalledWith(expect.anything(), [
       'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
     ]);
     expect(inbound).toEqual([
       expect.objectContaining({
@@ -838,12 +925,47 @@ describe('TaskEmailRelayService', () => {
     ]);
   });
 
+  it('fails Gmail polling before API reads when the monitored mailbox lacks reply scope', async () => {
+    const service = new TaskEmailRelayService({} as any);
+    const scopedTokenSpy = jest
+      .spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes')
+      .mockResolvedValue({
+        ok: false,
+        reason: 'google_scope_missing',
+        message:
+          'Google token is missing required scopes: https://www.googleapis.com/auth/gmail.modify, https://www.googleapis.com/auth/gmail.send',
+        tokenScopes: ['https://www.googleapis.com/auth/gmail.modify'],
+      });
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    await expect(
+      service.listInboundMessages(
+        {
+          type: 'email',
+          provider: 'gmail',
+        },
+        []
+      )
+    ).rejects.toThrow(
+      'Google token is missing required scopes: https://www.googleapis.com/auth/gmail.modify, https://www.googleapis.com/auth/gmail.send'
+    );
+
+    expect(scopedTokenSpy).toHaveBeenCalledWith(expect.anything(), [
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
+    ]);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('lists Gmail attachment metadata alongside the message body', async () => {
     const service = new TaskEmailRelayService({} as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
       accessToken: 'ya29.poll',
-      scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+      scopes: [
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ],
     });
 
     const fetchMock = jest
@@ -944,7 +1066,10 @@ describe('TaskEmailRelayService', () => {
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
       accessToken: 'ya29.poll',
-      scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+      scopes: [
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ],
     });
 
     const fetchMock = jest
@@ -1022,8 +1147,12 @@ describe('TaskEmailRelayService', () => {
     scopedTokenSpy.mockResolvedValue({
       ok: true,
       accessToken: 'ya29.cached',
-      scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+      scopes: [
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ],
     });
+    scopedTokenSpy.mockClear();
 
     const messageResponse = {
       id: 'msg-list-cache-1',
@@ -1084,7 +1213,9 @@ describe('TaskEmailRelayService', () => {
     expect(secondInbound).toHaveLength(1);
     expect(scopedTokenSpy).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    const firstFetchOptions = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    const firstFetchOptions = (fetchMock as unknown as jest.Mock).mock.calls[0]?.[1] as
+      | RequestInit
+      | undefined;
     expect(firstFetchOptions?.signal).toBeInstanceOf(AbortSignal);
   });
 
@@ -1108,7 +1239,10 @@ describe('TaskEmailRelayService', () => {
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
       accessToken: 'ya29.cached',
-      scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+      scopes: [
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ],
     });
     let now = Date.parse('2026-04-24T12:00:00.000Z');
     jest.spyOn(Date, 'now').mockImplementation(() => now);
@@ -1551,6 +1685,66 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('alt="Assistant"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('Audit'));
+  });
+
+  it('renders image attachments inline with cid references in outbound email', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'task-email-relay-inline-image-'));
+    const imagePath = path.join(tempDir, 'proof.png');
+    fs.writeFileSync(
+      imagePath,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+        'base64'
+      )
+    );
+
+    const service = new TaskEmailRelayService({ userDataPath: tempDir } as any);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
+      ok: true,
+      accessToken: 'ya29.test',
+      scopes: ['https://www.googleapis.com/auth/gmail.send'],
+    });
+
+    service.bindInboundToSession(
+      {
+        eventType: 'gmail.message_received',
+        messageId: 'msg-inline-image-1',
+        threadId: 'thread-inline-image-1',
+        subject: 'Inline image test',
+        text: 'Please send proof.',
+        fromEmail: 'alex@example.com',
+        receivedAt: '2026-04-18T12:00:00.000Z',
+        toEmails: ['ops@example.com'],
+        ccEmails: [],
+        references: [],
+        internetMessageId: '<message-inline-image-1@example.com>',
+      },
+      'session-inline-image-1'
+    );
+
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ id: 'sent-inline-image-1' }),
+    })) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+
+    const result = await service.postSessionMessage('session-inline-image-1', 'Proof is ready.', {
+      attachments: [{ name: 'proof.png', localPath: imagePath, mimeType: 'image/png' }],
+    });
+
+    expect(result.sent).toBe(true);
+    const [, init] = (fetchMock as unknown as jest.Mock).mock.calls[0] as [
+      string,
+      RequestInit | undefined,
+    ];
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const rawMime = decodeBase64Url(body.raw);
+    expect(rawMime).toContain('Content-Type: multipart/related;');
+    expect(rawMime).toContain('Content-ID: <aglit-inline-');
+    expect(rawMime).toContain('Content-Disposition: inline; filename="proof.png"');
+    expect(rawMime).toContain('src="cid:aglit-inline-');
+    expect(rawMime).toContain('<h2>Images</h2>');
+    expect(rawMime).not.toContain('Content-Disposition: attachment; filename="proof.png"');
   });
 
   it('creates one-time email login links for audit access', async () => {

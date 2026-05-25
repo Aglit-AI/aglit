@@ -259,8 +259,8 @@ export class OpenTerminalTool {
 
       // Final check after wait loop
       if (!terminalService.hasLiveSession(session.windowId)) {
-        console.warn(
-          `⚠️ [OpenTerminalTool] Terminal ${session.windowId} may not be fully active yet`
+        throw new Error(
+          `Terminal ${session.windowId} was created but no live PTY was attached.`
         );
       }
 

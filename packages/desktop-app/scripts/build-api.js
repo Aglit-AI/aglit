@@ -171,3 +171,14 @@ if (buildApiDirectToDistElectron) {
     process.exit(1);
   }
 }
+
+try {
+  execSync('node scripts/write-build-info.js', {
+    cwd: packageDir,
+    stdio: 'inherit',
+    env: commandEnv,
+  });
+} catch (error) {
+  console.error('[build-api] ❌ Failed to write desktop build info');
+  process.exit(1);
+}

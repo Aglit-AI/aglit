@@ -488,7 +488,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             agentId,
             ...(resolveResultTabId(typeResult) === undefined ? { windowId: resolvedWindowId } : {}),
             tabId: resolveResultTabId(typeResult),
-            text,
+            textLength: text.length,
             typingMethod,
             ...(recoveredByAutoFocus ? { recoveredByAutoFocus: true } : {}),
             ...(recoveredBySelectorRefocus ? { recoveredBySelectorRefocus: true } : {}),
@@ -518,7 +518,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           agentId,
           ...(resolveResultTabId(typeResult) === undefined ? { windowId: resolvedWindowId } : {}),
           tabId: resolveResultTabId(typeResult),
-          text,
+          textLength: text.length,
           ...(focusedBySelector
             ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
             : {}),
@@ -544,7 +544,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           agentId,
           ...(actionTabId === undefined ? { windowId: resolvedWindowId } : {}),
           tabId: actionTabId,
-          text,
+          textLength: text.length,
           ...(focusedBySelector
             ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
             : {}),
@@ -571,7 +571,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         agentId,
         ...(actionTabId === undefined ? { windowId: resolvedWindowId } : {}),
         tabId: actionTabId,
-        text,
+        textLength: text.length,
         typingMethod,
         ...(focusedBySelector
           ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }

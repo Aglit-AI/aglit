@@ -87,7 +87,7 @@ function main() {
   // electron-rebuild currently descends into a nested @xenova/transformers copy of sharp,
   // which fails local dev boot on macOS even though the top-level sharp package can be
   // fixed and validated by the post-step install:sharp flow.
-  const whichModules = 'better-sqlite3,node-pty';
+  const whichModules = 'better-sqlite3,node-pty,@hurdlegroup/robotjs';
 
   console.log(`[rebuild-native] Electron version: ${electronVersion}`);
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);

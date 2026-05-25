@@ -3,9 +3,6 @@ import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, } from '../config/api';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
-import { decryptBinary } from '@aglit-ai/crypto';
-import { encryptBinary } from '@aglit-ai/crypto';
-import { signUrl } from '@aglit-ai/crypto';
 
 /**
  * Detect if running in mobile WebView where AudioWorklet blob URLs may be blocked.
@@ -648,7 +645,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         const processAudio = async (buffer: ArrayBuffer) => {
           if (e2eEnabledRef.current) {
             try {
-              const decrypted = await decryptBinary(buffer);
+              const decrypted = await runtimeAPI.decryptSecurityBinary(buffer);
               onTTSAudio?.(decrypted);
             } catch (err) {
               console.error('❌ [AudioRecorder] Failed to decrypt TTS audio:', err);
@@ -880,7 +877,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
 
     const unsignedUrl = baseUrl.toString();
-    const signedUrl = runtimeAPI.isUserRemoteContext() ? await signUrl(unsignedUrl) : unsignedUrl;
+    const signedUrl = runtimeAPI.isUserRemoteContext()
+      ? await runtimeAPI.signSecurityUrl(unsignedUrl)
+      : unsignedUrl;
     return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
   }, [agentId]);
 
@@ -1197,7 +1196,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         const currentWs = wsRef.current;
         if (currentWs?.readyState === WebSocket.OPEN) {
           if (e2eEnabledRef.current) {
-            encryptBinary(pcmData.buffer)
+            runtimeAPI
+              .encryptSecurityBinary(pcmData.buffer)
               .then(encrypted => {
                 if (currentWs.readyState === WebSocket.OPEN) {
                   currentWs.send(encrypted);
@@ -1435,7 +1435,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             if (currentWs?.readyState === WebSocket.OPEN) {
               // Encrypt audio if E2E is enabled
               if (e2eEnabledRef.current) {
-                encryptBinary(pcmData.buffer)
+                runtimeAPI
+                  .encryptSecurityBinary(pcmData.buffer)
                   .then(encrypted => {
                     if (currentWs.readyState === WebSocket.OPEN) {
                       currentWs.send(encrypted);

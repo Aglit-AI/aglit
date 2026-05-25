@@ -68,4 +68,40 @@ describe('matchDesktopCaptureScreenSource', () => {
       })
     );
   });
+
+  it('falls back to macOS screen source order when source display ids are unavailable', () => {
+    const match = matchDesktopCaptureScreenSource({
+      platform: 'darwin',
+      requestedDisplayId: '1',
+      displays: [{ id: 69733248, primary: true }],
+      sources: [{ id: 'screen:0:0', name: 'Entire Screen' }],
+    });
+
+    expect(match).toEqual(
+      expect.objectContaining({
+        id: 'screen:0:0',
+      })
+    );
+  });
+
+  it('matches nested macOS source display identity objects', () => {
+    const match = matchDesktopCaptureScreenSource({
+      platform: 'darwin',
+      requestedDisplayId: '69733248',
+      displays: [{ id: { id: 69733248 } as any, primary: true }],
+      sources: [
+        {
+          id: { id: 'screen:69733248:0' } as any,
+          display_id: { id: 69733248 } as any,
+          name: 'Built-in Retina Display',
+        },
+      ],
+    });
+
+    expect(match).toEqual(
+      expect.objectContaining({
+        name: 'Built-in Retina Display',
+      })
+    );
+  });
 });

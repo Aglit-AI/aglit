@@ -9,7 +9,7 @@ import {
   getRemoteSessionErrorReason,
   isRemoteSessionSetupRequiredError,
   shouldClearRemoteSessionDeviceKeys,
-} from '@aglit-ai/public-api-client';
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {

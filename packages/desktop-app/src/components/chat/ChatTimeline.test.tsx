@@ -6,6 +6,11 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import { ChatTimeline } from './ChatTimeline';
 
+Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+  configurable: true,
+  value: () => undefined,
+});
+
 jest.mock('@/components/shared/SecureMedia', () => ({
   SESSION_ASSET_SCHEME: 'aglit-ai',
   buildSessionAssetUrl: (value: string) => value,
@@ -22,9 +27,18 @@ jest.mock('../../analytics', () => ({
   __esModule: true,
   default: {
     track: () => undefined,
+    trackEvent: () => undefined,
     identify: () => undefined,
     reset: () => undefined,
   },
+}));
+
+jest.mock('../../hooks/useAuth', () => ({
+  useAuth: () => ({ user: null, isAuthenticated: false }),
+}));
+
+jest.mock('../../i18n', () => ({
+  useTypedTranslation: () => ({ t: (key: string) => key }),
 }));
 
 jest.mock('../MarkdownRenderer', () => ({
@@ -43,6 +57,13 @@ jest.mock('./AssistantReasoningTimeline', () => ({
 
 jest.mock('./ToolDetailDialog', () => ({
   ToolDetailDialog: () => <div>ToolDetailDialog</div>,
+}));
+
+jest.mock('./shared/ToolExecutionPill', () => ({
+  ToolExecutionPill: ({ tool }: { tool?: { toolName?: string; toolId?: string } }) => (
+    <span>{tool?.toolName ?? tool?.toolId ?? 'tool'}</span>
+  ),
+  isToolExecutionHiddenFromPill: () => false,
 }));
 
 // Mock the stores used by useTextChatTimelineController
@@ -76,6 +97,7 @@ jest.mock('../../stores/sessionStreamingStore', () => ({
 jest.mock('../../stores/voiceSessionStore', () => ({
   useVoiceSessionStore: (selector?: (state: any) => any) =>
     createSelectorMock({
+      sessions: {},
       getSessionState: () => ({
         pendingApproval: null,
         isApproving: false,
@@ -428,6 +450,56 @@ describe('ChatTimeline', () => {
 
     expect(host.textContent).toContain('Hi! How can I help?');
     expect(host.textContent).not.toContain('Set a concise chat title');
+
+    await cleanup();
+  });
+
+  it('does not append stale pending tool text after a final assistant response', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Create a sheet',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Completed the sheet and attached proof.',
+          timestamp: new Date('2026-02-25T16:52:30.000Z'),
+          messageType: 'message',
+          metadata: { fromRespondToUserTool: true },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'stale-tool',
+          toolName: 'custom_web_google_sheets',
+          toolId: 'custom_web_google_sheets',
+          arguments: {
+            action: 'create_spreadsheet',
+            x_aglit_ai_tool_reason: 'Waiting for the Sheets creation call to finish',
+          },
+          timestamp: new Date('2026-02-25T16:52:31.000Z'),
+          metadata: { isExecuting: true },
+          toolExecutionContext: { status: 'executing' },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Completed the sheet and attached proof.');
+    expect(host.textContent).not.toContain('Waiting for the Sheets creation call to finish');
 
     await cleanup();
   });

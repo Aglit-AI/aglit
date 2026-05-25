@@ -62,6 +62,8 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'ws',
 ];
 const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
+  path.join('@hurdlegroup', 'robotjs', 'package.json'),
+  path.join('@hurdlegroup', 'robotjs', 'build', 'Release', 'robotjs.node'),
   path.join('better-sqlite3', 'package.json'),
   path.join('better-sqlite3', 'build', 'Release', 'better_sqlite3.node'),
   path.join('cloudflared', 'bin', 'cloudflared.exe'),
@@ -74,16 +76,10 @@ const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
 const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES = [
   path.join('@aglit-ai', 'sdk', 'package.json'),
   path.join('@aglit-ai', 'types', 'package.json'),
+  path.join('@hurdlegroup', 'robotjs', 'package.json'),
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', 'codex-win32-x64', 'package.json'),
-  path.join(
-    '@openai',
-    'codex-win32-x64',
-    'vendor',
-    'x86_64-pc-windows-msvc',
-    'codex',
-    'codex.exe'
-  ),
+  path.join('@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'codex', 'codex.exe'),
   path.join('debug', 'package.json'),
   path.join('long', 'package.json'),
   path.join('playwright', 'package.json'),
@@ -97,6 +93,7 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
     MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE,
     '@aglit-ai/types',
     '@aglit-ai/sdk',
+    '@hurdlegroup/robotjs',
     'debug',
     'long',
     'playwright',
@@ -105,9 +102,11 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
 ];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
 const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;
+const MANAGED_LINUX_NODE_PTY_NATIVE_PACKAGE = `@lydell/node-pty-linux-${MANAGED_LINUX_TARGET_ARCH}`;
 const MANAGED_LINUX_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_LINUX_CODEX_NATIVE_PACKAGE,
+  MANAGED_LINUX_NODE_PTY_NATIVE_PACKAGE,
   // The Linux managed fast path runs API modules directly from app.asar.unpacked.
   // Keep pure JS dependencies used by dynamically-loaded first-party providers available there.
   'node-forge',
@@ -115,6 +114,8 @@ const MANAGED_LINUX_UNPACKED_ROOT_ENTRY_PACKAGES = [
 const MANAGED_LINUX_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'package.json'),
+  path.join('@lydell', `node-pty-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'package.json'),
+  path.join('@lydell', `node-pty-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'pty.node'),
   path.join('node-forge', 'package.json'),
   path.join(
     '@openai',
@@ -247,6 +248,7 @@ const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
 const MANAGED_NX_WORKSPACE_BUILD_PROJECTS = [
   '@aglit-ai/public-api-client',
   '@aglit-ai/template-workspace',
+  '@aglit-ai/default-workspace',
   '@aglit-ai/aglit-workspace',
   '@aglit-ai/anthropic-aglit-workspace',
   '@aglit-ai/enterprise-workspace',
@@ -261,10 +263,16 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     project: '@aglit-ai/template-workspace',
     trackedPrefixes: ['packages/template-workspace/'],
     dependents: [
+      '@aglit-ai/default-workspace',
       '@aglit-ai/aglit-workspace',
       '@aglit-ai/anthropic-aglit-workspace',
       '@aglit-ai/enterprise-workspace',
     ],
+  },
+  {
+    project: '@aglit-ai/default-workspace',
+    trackedPrefixes: ['packages/default-workspace/'],
+    dependents: [],
   },
   {
     project: '@aglit-ai/aglit-workspace',
@@ -281,6 +289,13 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     trackedPrefixes: ['packages/enterprise-workspace/'],
     dependents: [],
   },
+];
+const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
+  'packages/public-api/company-assets/',
+  'packages/public-api/remote-access-dist/',
+  'packages/public-api/scripts/copy-chat-dist.cjs',
+  'packages/public-api/src/worker/remote-access-api-worker.ts',
+  'packages/public-api/wrangler.toml',
 ];
 const MANAGED_DESKTOP_TARGET_RULES = {
   'typecheck-ui': [
@@ -314,7 +329,9 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   ],
   'build-api': [
     'packages/desktop-app/api/',
+    'packages/desktop-app/shared/',
     'packages/desktop-app/api/tsconfig.json',
+    'packages/desktop-app/scripts/write-build-info.js',
     'packages/default-workspace/',
     'packages/enterprise-workspace/',
     'packages/public-api-client/',
@@ -324,9 +341,11 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'build-electron': [
     'packages/desktop-app/api/',
     'packages/desktop-app/electron/',
+    'packages/desktop-app/shared/',
     'packages/desktop-app/tsconfig.electron.json',
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/build-electron-main.js',
+    'packages/desktop-app/scripts/write-build-info.js',
     'packages/default-workspace/',
     'packages/enterprise-workspace/',
     'packages/public-api-client/',
@@ -351,11 +370,13 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/api/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
+  'packages/desktop-app/shared/',
   'packages/desktop-app/electron-bootstrap.js',
   'packages/desktop-app/index.html',
   'packages/desktop-app/vite.config.',
   'packages/desktop-app/scripts/build-api.js',
   'packages/desktop-app/scripts/build-electron-main.js',
+  'packages/desktop-app/scripts/write-build-info.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
@@ -375,10 +396,12 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
+  'packages/desktop-app/shared/',
   'packages/desktop-app/index.html',
   'packages/desktop-app/vite.config.',
   'packages/desktop-app/scripts/build-api.js',
   'packages/desktop-app/scripts/build-electron-main.js',
+  'packages/desktop-app/scripts/write-build-info.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
@@ -2011,8 +2034,19 @@ function collectRuntimeAssetMappings() {
         const archiveName = typeof bundle?.archive === 'string' ? bundle.archive : '';
         const assetName = typeof bundle?.asset === 'string' ? bundle.asset : archiveName;
         if (
-          ['stt.tar.gz', 'tts.tar.gz', 'vision.tar.gz', 'whisper.tar.gz'].includes(assetName) ||
-          ['whisper.tar.gz', 'kokoro-tts.tar.gz', 'vision.tar.gz'].includes(archiveName)
+          [
+            'stt.tar.gz',
+            'tts.tar.gz',
+            'home-assistant.tar.gz',
+            'vision.tar.gz',
+            'whisper.tar.gz',
+          ].includes(assetName) ||
+          [
+            'whisper.tar.gz',
+            'kokoro-tts.tar.gz',
+            'home-assistant.tar.gz',
+            'vision.tar.gz',
+          ].includes(archiveName)
         ) {
           continue;
         }
@@ -2842,7 +2876,11 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
 
   run('pnpm run build:screen-capture-helper', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
-  run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
+  if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
+    run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
+  } else {
+    log('Skipping home-assistant-helper build (disabled by default)');
+  }
   run('pnpm run build:sdk-xpc-client', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run build:sdk-xpc-broker', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run patch:gradient-string', { env, cwd: DESKTOP_APP_DIR });
@@ -3457,6 +3495,8 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping prepare-runtime for managed fast path; no relevant tracked changes.');
   }
+
+  run('node scripts/write-build-info.js', { env, cwd: DESKTOP_APP_DIR });
 }
 
 function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
@@ -3509,6 +3549,46 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
   return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule =>
     changedFiles.some(filePath => rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix)))
   );
+}
+
+function shouldDeployPublicApiRemoteAccessBundleForManagedRollout(changedFiles) {
+  if (!Array.isArray(changedFiles)) {
+    return true;
+  }
+  if (changedFiles.length === 0) {
+    return false;
+  }
+
+  if (
+    shouldRunManagedDesktopTarget('build-ui', changedFiles) ||
+    shouldRunManagedWorkspacePackageBuilds(changedFiles)
+  ) {
+    return true;
+  }
+
+  return changedFiles.some(filePath =>
+    PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES.some(prefix => filePath.startsWith(prefix))
+  );
+}
+
+function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
+  if (isDryRun) {
+    log(
+      'Would deploy public API remote-access bundle so stable /devices/... aliases serve the rebuilt desktop UI.'
+    );
+    return;
+  }
+
+  log(
+    'Deploying public API remote-access bundle so stable /devices/... aliases serve the rebuilt desktop UI...'
+  );
+  run('pnpm --filter @aglit-ai/public-api run deploy:production', {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      AGLIT_SKIP_DESKTOP_CHAT_BUILD: '1',
+    },
+  });
 }
 
 function getNewestMtimeMs(filePath) {
@@ -3670,14 +3750,7 @@ function syncManagedActionToolsResources(resourcesDir) {
       target: path.join(actionToolsResourcesDir, 'tools'),
     },
     {
-      source: path.join(
-        REPO_ROOT,
-        'packages',
-        'default-workspace',
-        'dist',
-        'tools',
-        'app-tools'
-      ),
+      source: path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'app-tools'),
       target: path.join(actionToolsResourcesDir, 'app-tools'),
     },
     {
@@ -3900,15 +3973,16 @@ function copyManagedLinuxSourceToPlatformBuild(sourceApp) {
 function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources = null }) {
   syncManagedWorkspaceResources(resourcesDir);
 
-  const sourceDirs =
-    buildSources || {
-      desktopElectronAppDist: path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app'),
-      desktopElectronDist: path.join(DESKTOP_APP_DIR, 'dist-electron'),
-      desktopUiDist: path.join(DESKTOP_APP_DIR, 'dist'),
-    };
+  const sourceDirs = buildSources || {
+    desktopElectronAppDist: path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app'),
+    desktopElectronDist: path.join(DESKTOP_APP_DIR, 'dist-electron'),
+    desktopUiDist: path.join(DESKTOP_APP_DIR, 'dist'),
+  };
   const { desktopElectronAppDist, desktopElectronDist, desktopUiDist } = sourceDirs;
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
+    syncManagedActionToolsResources(resourcesDir);
+
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
       const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
       const plainDistDir = path.join(plainAppDir, 'dist');
@@ -4209,7 +4283,23 @@ function resolveOptionalDependencySpecFromInstalledPackages(packageName, fromDir
 }
 
 function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
-  const npmTarget = spec.startsWith('npm:') ? spec.slice('npm:'.length) : spec;
+  const npmTarget = (() => {
+    if (spec.startsWith('npm:')) {
+      return spec.slice('npm:'.length);
+    }
+    if (
+      spec.startsWith('file:') ||
+      spec.startsWith('link:') ||
+      spec.startsWith('workspace:') ||
+      spec.startsWith('git+') ||
+      spec.includes('://') ||
+      spec === packageName ||
+      spec.startsWith(`${packageName}@`)
+    ) {
+      return spec;
+    }
+    return `${packageName}@${spec}`;
+  })();
   if (!npmTarget) {
     throw new Error(`Cannot materialize ${packageName}: empty npm spec`);
   }
@@ -4236,9 +4326,7 @@ function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
     throw new Error(`npm pack did not report a tarball for ${packageName} (${npmTarget})`);
   }
 
-  const tarballPath = path.isAbsolute(tarballName)
-    ? tarballName
-    : path.join(tempRoot, tarballName);
+  const tarballPath = path.isAbsolute(tarballName) ? tarballName : path.join(tempRoot, tarballName);
   if (!fs.existsSync(tarballPath)) {
     throw new Error(`Downloaded runtime package tarball not found: ${tarballPath}`);
   }
@@ -4499,9 +4587,11 @@ function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   const missingRoot = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
     return !fs.existsSync(path.join(unpackedRootDir, relativePath));
   });
-  const missingNodeModules = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES.filter(relativePath => {
-    return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
-  });
+  const missingNodeModules = MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES.filter(
+    relativePath => {
+      return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
+    }
+  );
   const missing = [
     ...missingRoot,
     ...missingNodeModules.map(relativePath => path.join('node_modules', relativePath)),
@@ -4606,12 +4696,7 @@ function writeManagedWindowsPayloadManifest({
 
 function installManagedWindowsBootstrapOverride(distElectronDir) {
   const bootstrapSourcePath = path.join(DESKTOP_APP_DIR, 'electron-bootstrap.js');
-  const overridePath = path.join(
-    distElectronDir,
-    'desktop-app',
-    'electron',
-    'main.real.js'
-  );
+  const overridePath = path.join(distElectronDir, 'desktop-app', 'electron', 'main.real.js');
   if (!fs.existsSync(bootstrapSourcePath)) {
     throw new Error(`Managed Windows bootstrap override source is missing: ${bootstrapSourcePath}`);
   }
@@ -4625,7 +4710,9 @@ function pruneManagedWindowsRuntimeFromFastPayload(distElectronDir) {
     return;
   }
   fs.rmSync(runtimeDir, { recursive: true, force: true });
-  log('Omitted bundled Windows runtime directory from fast payload; VM preserves existing native runtime.');
+  log(
+    'Omitted bundled Windows runtime directory from fast payload; VM preserves existing native runtime.'
+  );
 }
 
 async function prepareManagedWindowsFastPayload({
@@ -4674,6 +4761,7 @@ async function prepareManagedWindowsFastPayload({
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
     syncManagedWorkspaceResources(stageDir);
+    syncManagedActionToolsResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
@@ -4814,6 +4902,7 @@ function prepareManagedLinuxFastPayload() {
   copyManagedLinuxUnpackedRootNodeModules(unpackedDir);
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
+  syncManagedActionToolsResources(resourcesDir);
   assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
     sourceDir: stageDir,
@@ -5064,7 +5153,9 @@ function runManagedEmailGroupSanityCheck({
     return;
   }
   if (!fs.existsSync(MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH)) {
-    warn(`Skipping managed email group sanity check; script not found: ${MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH}`);
+    warn(
+      `Skipping managed email group sanity check; script not found: ${MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH}`
+    );
     return;
   }
 
@@ -5384,7 +5475,25 @@ function managedHealthUrl(deviceId) {
   return `https://${deviceId}-api.aglit.ai/remote-access/api/health`;
 }
 
-function fetchManagedHealth(deviceId, timeoutMs = 12_000) {
+function readLocalDesktopBuildInfo() {
+  const buildInfoPath = path.join(
+    DESKTOP_APP_DIR,
+    'dist-electron',
+    'desktop-app',
+    'build-info.json'
+  );
+  if (!fs.existsSync(buildInfoPath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerprint = null) {
   const url = managedHealthUrl(deviceId);
   return new Promise(resolve => {
     const request = https.get(
@@ -5410,10 +5519,17 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000) {
           try {
             parsed = body ? JSON.parse(body) : null;
           } catch {}
+          const actualBuildFingerprint =
+            parsed && typeof parsed === 'object' ? parsed?.buildInfo?.fingerprint || null : null;
+          const buildMatches =
+            !expectedBuildFingerprint || actualBuildFingerprint === expectedBuildFingerprint;
           resolve({
-            ok: response.statusCode === 200 && parsed?.status === 'ok',
+            ok: response.statusCode === 200 && parsed?.status === 'ok' && buildMatches,
             statusCode: response.statusCode,
             body: parsed || body.slice(0, 300),
+            expectedBuildFingerprint,
+            actualBuildFingerprint,
+            buildMatches,
             url,
           });
         });
@@ -5469,16 +5585,21 @@ async function watchManagedDeviceHealth({
   const waitMs = Number.isFinite(intervalMs) && intervalMs >= 1000 ? intervalMs : 15_000;
   const healthy = new Set();
   const lastResults = new Map();
+  const expectedBuildInfo = readLocalDesktopBuildInfo();
+  const expectedBuildFingerprint = normalizeOptionalString(expectedBuildInfo?.fingerprint);
+  if (expectedBuildFingerprint) {
+    log(`Expecting managed health build fingerprint ${expectedBuildFingerprint.slice(0, 12)}...`);
+  } else {
+    warn('No local desktop build-info.json found; managed health watch will only check readiness.');
+  }
 
-  log(
-    `Watching ${targets.length} ${label} health endpoint(s) for ${totalAttempts} attempt(s)...`
-  );
+  log(`Watching ${targets.length} ${label} health endpoint(s) for ${totalAttempts} attempt(s)...`);
   for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
     const pending = targets.filter(target => !healthy.has(target.deviceId));
     const results = await Promise.all(
       pending.map(async target => ({
         target,
-        result: await fetchManagedHealth(target.deviceId),
+        result: await fetchManagedHealth(target.deviceId, 12_000, expectedBuildFingerprint),
       }))
     );
     for (const { target, result } of results) {
@@ -5489,9 +5610,13 @@ async function watchManagedDeviceHealth({
           `Health OK: ${target.deviceName} [${target.platform}] ${target.deviceId} (${result.url})`
         );
       } else {
+        const buildNote =
+          expectedBuildFingerprint && result.actualBuildFingerprint !== expectedBuildFingerprint
+            ? ` build=${result.actualBuildFingerprint ? result.actualBuildFingerprint.slice(0, 12) : 'missing'} expected=${expectedBuildFingerprint.slice(0, 12)}`
+            : '';
         warn(
           `Health pending: ${target.deviceName} [${target.platform}] ${target.deviceId} ` +
-            `status=${result.statusCode || 'error'} ${result.error || ''}`
+            `status=${result.statusCode || 'error'}${buildNote} ${result.error || ''}`
         );
       }
     }
@@ -5508,7 +5633,10 @@ async function watchManagedDeviceHealth({
     .map(target => {
       const result = lastResults.get(target.deviceId) || {};
       return `- ${target.deviceName} [${target.platform}] ${target.deviceId}: ${result.statusCode || 'error'} ${
-        result.error || JSON.stringify(result.body || '').slice(0, 200)
+        result.error ||
+        (result.expectedBuildFingerprint && !result.buildMatches
+          ? `build fingerprint mismatch actual=${result.actualBuildFingerprint || 'missing'} expected=${result.expectedBuildFingerprint}`
+          : JSON.stringify(result.body || '').slice(0, 200))
       }`;
     })
     .join('\n');
@@ -5614,9 +5742,7 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
   }
 
   const concurrency = parseManagedRolloutConcurrency(hosts.length);
-  log(
-    `Deploying ${hosts.length} managed host(s) with host-level concurrency=${concurrency}`
-  );
+  log(`Deploying ${hosts.length} managed host(s) with host-level concurrency=${concurrency}`);
   let cursor = 0;
   const workers = Array.from({ length: concurrency }, async () => {
     while (cursor < hosts.length) {
@@ -6492,6 +6618,8 @@ Version Types:
 		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  --managed-unpacked-runtime-only
 		                  - Fast managed rollout: reuse a bootstrap-capable baseline bundle and ship unpacked dist-electron only
+		  --skip-public-api-remote-access-deploy
+		                  - Managed rollout only: do not deploy the public API remote-access bundle for stable /devices/... aliases
 		  --skip-managed-email-group-check
 		                  - Skip Google Group sanity checks for primary-assistant email triggers
 		  --watch-canary-health
@@ -6556,6 +6684,9 @@ async function main() {
   const managedOs = managedOsIndex >= 0 ? normalizeOptionalString(args[managedOsIndex + 1]) : null;
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
+  const skipPublicApiRemoteAccessDeploy =
+    args.includes('--skip-public-api-remote-access-deploy') ||
+    (process.env.AGLIT_SKIP_PUBLIC_API_REMOTE_ACCESS_DEPLOY || '').trim() === '1';
   const skipManagedEmailGroupCheck = args.includes('--skip-managed-email-group-check');
   const watchCanaryHealth =
     args.includes('--watch-canary-health') || managedTags.includes('canary');
@@ -6832,6 +6963,12 @@ async function main() {
           log('Would package or reuse the managed macOS app bundle (--mac --dir)');
         }
         log(`Would deploy the managed bundle to ${rolloutHosts.length} managed host(s)`);
+        if (
+          !skipPublicApiRemoteAccessDeploy &&
+          shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
+        ) {
+          deployPublicApiRemoteAccessBundle({ isDryRun: true });
+        }
         log('Would sync managed device registry to KV');
         log('Would sync model proxy allowlist to KV');
         success('Dry run completed - no changes made');
@@ -6931,7 +7068,9 @@ async function main() {
         !skipChecks || managedRegistryChanged || generatedWorkspacesChanged;
       if (shouldSyncManagedRegistry) {
         if (skipChecks && managedRegistryChanged) {
-          log('Running managed device registry KV sync because managed-device-registry.json changed.');
+          log(
+            'Running managed device registry KV sync because managed-device-registry.json changed.'
+          );
         }
         syncManagedDeviceRegistryToKv({ isDryRun: false });
       } else {
@@ -6944,6 +7083,20 @@ async function main() {
         syncModelCompanyAllowlistToKv({ isDryRun: false });
       } else {
         log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
+      }
+      if (
+        !skipPublicApiRemoteAccessDeploy &&
+        shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
+      ) {
+        deployPublicApiRemoteAccessBundle({ isDryRun: false });
+      } else if (skipPublicApiRemoteAccessDeploy) {
+        log(
+          'Skipping public API remote-access bundle deploy (--skip-public-api-remote-access-deploy).'
+        );
+      } else {
+        log(
+          'Skipping public API remote-access bundle deploy; frontend bundle inputs did not change.'
+        );
       }
       if (watchCanaryHealth) {
         await watchManagedDeviceHealth({

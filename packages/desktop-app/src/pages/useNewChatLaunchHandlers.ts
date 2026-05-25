@@ -1,4 +1,4 @@
-import type { SessionTodoItem } from '@aglit-ai/types';
+import type { SessionMessage, SessionTodoItem } from '@aglit-ai/types';
 
 import React from 'react';
 
@@ -9,6 +9,7 @@ import {
   resolveLatestChatSessionId,
 } from '../utils/chatLaunchResult';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
 
 type ChatDialogMode = 'text' | 'voice';
 
@@ -48,6 +49,64 @@ type UseNewChatLaunchHandlersResult = {
   setChatDialogAutoLaunch: React.Dispatch<React.SetStateAction<boolean>>;
   setShowChatDialog: React.Dispatch<React.SetStateAction<boolean>>;
   showChatDialog: boolean;
+};
+
+const appendRemoteScopedLaunchMessage = (sessionId: string, message: string): string | null => {
+  const trimmed = message.trim();
+  if (!sessionId || !trimmed) {
+    return null;
+  }
+
+  const store = useSessionConversationStore.getState();
+  const existingConversation = store.getConversation(sessionId);
+  const hasMatchingMessage = (existingConversation?.messages ?? []).some(
+    candidate =>
+      candidate?.role === 'user' &&
+      typeof candidate.content === 'string' &&
+      candidate.content.trim() === trimmed
+  );
+  if (hasMatchingMessage) {
+    return null;
+  }
+
+  const clientMessageId = `remote-scoped-launch-${sessionId}-${Date.now().toString(36)}`;
+  const optimisticMessage: SessionMessage = {
+    id: clientMessageId,
+    clientMessageId,
+    role: 'user',
+    content: trimmed,
+    timestamp: new Date(),
+    status: 'queued',
+    metadata: {
+      source: 'remote_scoped_launch',
+    },
+  };
+  store.appendMessage(sessionId, optimisticMessage);
+  return clientMessageId;
+};
+
+const markRemoteScopedLaunchMessageSent = (sessionId: string, clientMessageId: string | null) => {
+  if (!sessionId || !clientMessageId) {
+    return;
+  }
+  useSessionConversationStore.getState().markMessageAsSent(sessionId, clientMessageId);
+};
+
+const removeRemoteScopedLaunchMessage = (sessionId: string, clientMessageId: string | null) => {
+  if (!sessionId || !clientMessageId) {
+    return;
+  }
+  const store = useSessionConversationStore.getState();
+  const existingConversation = store.getConversation(sessionId);
+  if (!existingConversation?.messages) {
+    return;
+  }
+  store.updateConversation(sessionId, {
+    ...existingConversation,
+    messages: existingConversation.messages.filter(
+      message => message.clientMessageId !== clientMessageId
+    ),
+  });
 };
 
 export const useNewChatLaunchHandlers = ({
@@ -158,6 +217,8 @@ export const useNewChatLaunchHandlers = ({
 
       if (!canUseWindowedOverlay && forcedReferenceId) {
         setLaunchingText(true);
+        let optimisticLaunchSessionId: string | null = null;
+        let optimisticLaunchMessageId: string | null = null;
         try {
           const initResult = await runtimeAPI.initSession({
             agentId,
@@ -170,6 +231,11 @@ export const useNewChatLaunchHandlers = ({
           if (!resolvedSessionId) {
             throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
           }
+          optimisticLaunchSessionId = resolvedSessionId;
+          optimisticLaunchMessageId = appendRemoteScopedLaunchMessage(
+            resolvedSessionId,
+            trimmedPhrase
+          );
           const sendResult = await runtimeAPI.sendMessage(
             trimmedPhrase,
             agentId,
@@ -179,6 +245,7 @@ export const useNewChatLaunchHandlers = ({
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }
+          markRemoteScopedLaunchMessageSent(resolvedSessionId, optimisticLaunchMessageId);
           resetDraftState();
           navigateToRemoteScopedChatSession(resolvedSessionId, {
             mode: 'text',
@@ -187,6 +254,7 @@ export const useNewChatLaunchHandlers = ({
           refreshRecentConversations();
           void ensureDraftSession();
         } catch (error) {
+          removeRemoteScopedLaunchMessage(optimisticLaunchSessionId ?? '', optimisticLaunchMessageId);
           console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
           showError('Failed to start a new chat session.');
         } finally {
@@ -240,6 +308,8 @@ export const useNewChatLaunchHandlers = ({
 
     if (!canUseWindowedOverlay && forcedReferenceId) {
       setLaunchingText(true);
+      let optimisticLaunchSessionId: string | null = null;
+      let optimisticLaunchMessageId: string | null = null;
       try {
         const trimmedDraft = draft.trim();
         const response = await runtimeAPI.initSession({
@@ -254,6 +324,11 @@ export const useNewChatLaunchHandlers = ({
           throw new Error(getChatLaunchError(response, 'Failed to initialize chat'));
         }
         if (trimmedDraft.length > 0) {
+          optimisticLaunchSessionId = resolvedSessionId;
+          optimisticLaunchMessageId = appendRemoteScopedLaunchMessage(
+            resolvedSessionId,
+            trimmedDraft
+          );
           const sendResult = await runtimeAPI.sendMessage(
             trimmedDraft,
             agentId,
@@ -263,6 +338,7 @@ export const useNewChatLaunchHandlers = ({
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }
+          markRemoteScopedLaunchMessageSent(resolvedSessionId, optimisticLaunchMessageId);
         }
         resetDraftState();
         navigateToRemoteScopedChatSession(resolvedSessionId, {
@@ -272,6 +348,7 @@ export const useNewChatLaunchHandlers = ({
         refreshRecentConversations();
         void ensureDraftSession();
       } catch (error) {
+        removeRemoteScopedLaunchMessage(optimisticLaunchSessionId ?? '', optimisticLaunchMessageId);
         console.error('[NewChatPage] Failed to launch scoped remote chat:', error);
         showError('Failed to start a new chat session.');
       } finally {

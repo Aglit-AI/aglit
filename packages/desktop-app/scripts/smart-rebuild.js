@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { execSync } = require('child_process');
 
 const CACHE_FILE = path.join(__dirname, '..', 'node_modules', '.rebuild-cache.json');
-const NATIVE_MODULES = ['better-sqlite3', 'node-pty', 'sharp'];
+const NATIVE_MODULES = ['better-sqlite3', 'node-pty', 'sharp', '@hurdlegroup/robotjs'];
 
 function getModuleVersion(moduleName) {
   try {

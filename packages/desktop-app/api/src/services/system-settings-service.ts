@@ -292,6 +292,9 @@ export class SystemSettingsService {
     const setting = await this.getSetting<'all' | 'read_only' | 'intelligent' | 'none'>(
       'toolApprovalMode'
     );
+    if (process.env.AGLIT_MANAGED_DEVICE === '1' && setting === 'all') {
+      return 'intelligent';
+    }
     if (setting === 'all') {
       return setting;
     }

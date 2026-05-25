@@ -24,13 +24,22 @@ import {
   shouldTerminateWebRtcSessionOnStop,
 } from './webRtcLiveStreamViewerStopPolicy';
 import {
+  getWebRtcVideoProgressSample,
+  hasWebRtcVideoProgressAdvanced,
+  type WebRtcVideoProgressSample,
+} from './webRtcMediaProgress';
+import {
+  createWebRtcPeerConnectionConfiguration,
   getWebRtcErrorMessage,
+  getWebRtcIceServerUrls,
   formatWebRtcDebugPayload,
+  hasWebRtcTurnIceServer,
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   isUsablePeerConnection,
+  isWebRtcTurnIceServerUrl,
   isWorkspaceRemoteChat,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
@@ -50,6 +59,9 @@ const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
 const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 10_000;
+const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 7_000;
+const WEBRTC_MEDIA_PROGRESS_POLL_MS = 1_500;
+const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 3;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
@@ -117,15 +129,6 @@ const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
   }
 };
 
-const getIceServerUrls = (server: RTCIceServer): string[] => {
-  if (typeof server.urls === 'string') {
-    return [server.urls];
-  }
-  return Array.isArray(server.urls) ? server.urls.filter((url): url is string => typeof url === 'string') : [];
-};
-
-const isTurnIceServerUrl = (url: string): boolean => /^turns?:/i.test(url);
-
 const cloneIceServerWithUrl = (server: RTCIceServer, url: string): RTCIceServer => ({
   urls: url,
   ...(server.username ? { username: server.username } : {}),
@@ -143,7 +146,7 @@ const selectPreferredIceServerUrl = (
   predicate: (url: string) => boolean
 ): { server: RTCIceServer; url: string } | null => {
   for (const server of iceServers) {
-    const url = getIceServerUrls(server).find(predicate);
+    const url = getWebRtcIceServerUrls(server).find(predicate);
     if (url) {
       return { server, url };
     }
@@ -159,26 +162,26 @@ const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer
   const preferredUdpTurn =
     selectPreferredIceServerUrl(
       iceServers,
-      url => isTurnIceServerUrl(url) && /transport=udp/i.test(url) && /:3478\b/i.test(url)
+      url => isWebRtcTurnIceServerUrl(url) && /transport=udp/i.test(url) && /:3478\b/i.test(url)
     ) ??
     selectPreferredIceServerUrl(
       iceServers,
-      url => isTurnIceServerUrl(url) && /transport=udp/i.test(url)
+      url => isWebRtcTurnIceServerUrl(url) && /transport=udp/i.test(url)
     ) ??
-    selectPreferredIceServerUrl(iceServers, url => isTurnIceServerUrl(url) && !/transport=tcp/i.test(url));
+    selectPreferredIceServerUrl(iceServers, url => isWebRtcTurnIceServerUrl(url) && !/transport=tcp/i.test(url));
 
   const preferredTcpTurn =
     selectPreferredIceServerUrl(
       iceServers,
-      url => isTurnIceServerUrl(url) && /transport=tcp/i.test(url) && /:5349\b/i.test(url)
+      url => isWebRtcTurnIceServerUrl(url) && /transport=tcp/i.test(url) && /:5349\b/i.test(url)
     ) ??
     selectPreferredIceServerUrl(
       iceServers,
-      url => isTurnIceServerUrl(url) && /transport=tcp/i.test(url) && /:443\b/i.test(url)
+      url => isWebRtcTurnIceServerUrl(url) && /transport=tcp/i.test(url) && /:443\b/i.test(url)
     ) ??
     selectPreferredIceServerUrl(
       iceServers,
-      url => isTurnIceServerUrl(url) && /transport=tcp/i.test(url)
+      url => isWebRtcTurnIceServerUrl(url) && /transport=tcp/i.test(url)
     );
 
   const compactedTurnServers = [preferredUdpTurn, preferredTcpTurn]
@@ -193,16 +196,13 @@ const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer
   }
 
   const firstStunServer = iceServers.find(server =>
-    getIceServerUrls(server).some(url => /^stuns?:/i.test(url))
+    getWebRtcIceServerUrls(server).some(url => /^stuns?:/i.test(url))
   );
   return [
     ...(firstStunServer ? [{ ...firstStunServer }] : []),
     ...compactedTurnServers,
   ];
 };
-
-const hasTurnIceServer = (iceServers: RTCIceServer[]): boolean =>
-  iceServers.some(server => getIceServerUrls(server).some(isTurnIceServerUrl));
 
 const withWebRtcTimeout = async <T>(
   request: (signal: AbortSignal) => Promise<T>,
@@ -249,6 +249,7 @@ export const useWebRtcLiveStreamViewer = ({
   streamType,
   webRtcConnectTimeoutRef,
   webRtcClientActive,
+  webRtcConnected,
   webRtcConnectedRef,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
@@ -263,6 +264,7 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcStartingRef,
   webRtcStateKey,
   webRtcUnavailableMessage,
+  webRtcVideoRef,
   workspaceId,
   windowId,
   windowName,
@@ -430,9 +432,11 @@ export const useWebRtcLiveStreamViewer = ({
     (options?: { terminateRemoteSession?: boolean; reason?: string }) => {
       const nextSessionId = webRtcSessionIdRef.current;
       const stopReason = options?.reason ?? 'unspecified';
+      const preserveRemoteDesktopSession = isScopedRemoteChat() && streamType === 'desktop';
       const shouldTerminateRemoteSession = shouldTerminateWebRtcSessionOnStop(
         stopReason,
-        options?.terminateRemoteSession
+        options?.terminateRemoteSession,
+        { preserveRemoteDesktopSession }
       );
       if (nextSessionId || webRtcPeerRef.current || webRtcStartingRef.current) {
         console.log('[WebRTCLiveStreamWindow] Stopping WebRTC viewer', {
@@ -441,11 +445,13 @@ export const useWebRtcLiveStreamViewer = ({
           webrtcSessionId: nextSessionId,
           stopReason,
           terminateRemoteSession: shouldTerminateRemoteSession,
+          preserveRemoteDesktopSession,
         });
         recordViewerDebugStep('stop-viewer', {
           webrtcSessionId: nextSessionId,
           stopReason,
           terminateRemoteSession: shouldTerminateRemoteSession,
+          preserveRemoteDesktopSession,
         });
       }
       webRtcInstanceTokenRef.current += 1;
@@ -532,6 +538,7 @@ export const useWebRtcLiveStreamViewer = ({
       sessionId,
       agentId,
       recordViewerDebugStep,
+      streamType,
       workspaceId,
     ]
   );
@@ -808,7 +815,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
         compactedMobileIceServers:
-          isMobileWebRtcClient() && hasTurnIceServer(rawIceServers)
+          isMobileWebRtcClient() && hasWebRtcTurnIceServer(rawIceServers)
             ? summarizeWebRtcIceServers(rawIceServers).length !==
               summarizeWebRtcIceServers(iceServers).length
             : false,
@@ -855,7 +862,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
       });
-      const peer = new RTCPeerConnection({ iceServers });
+      const peer = new RTCPeerConnection(createWebRtcPeerConnectionConfiguration(iceServers));
       webRtcPeerRef.current = peer;
       const reliableInputChannel = peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
         ordered: true,
@@ -1859,6 +1866,153 @@ export const useWebRtcLiveStreamViewer = ({
       stopWebRtcViewerRef.current?.({ reason: 'viewer-unmount' });
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !webRtcConnected ||
+      !webRtcClientActive ||
+      !shouldUseDedicatedWebRtc ||
+      fallbackToFrames ||
+      !webRtcRemoteCryptoReady
+    ) {
+      return;
+    }
+
+    let progressTimer: number | null = null;
+    let progressInterval: number | null = null;
+    let baselineSample: WebRtcVideoProgressSample | null = null;
+    let lastProgressSample: WebRtcVideoProgressSample | null = null;
+    let stalledSampleCount = 0;
+    let recovered = false;
+
+    const clearProgressTimers = () => {
+      if (progressTimer != null) {
+        window.clearTimeout(progressTimer);
+        progressTimer = null;
+      }
+      if (progressInterval != null) {
+        window.clearInterval(progressInterval);
+        progressInterval = null;
+      }
+    };
+
+    const recoverFromStalledMedia = (sample: WebRtcVideoProgressSample) => {
+      if (recovered) {
+        return;
+      }
+      recovered = true;
+      clearProgressTimers();
+      const error = new Error('WebRTC media timed out waiting for decoded frame progress');
+      recordViewerDebugStep('media-progress-stalled', {
+        currentTime: sample.currentTime,
+        decodedFrames: sample.decodedFrames,
+        readyState: sample.readyState,
+        videoWidth: sample.videoWidth,
+        videoHeight: sample.videoHeight,
+      });
+      if (scheduleWebRtcRestart(error, 'poll')) {
+        return;
+      }
+      stopWebRtcViewer({ reason: 'media-progress-stalled' });
+      void startFrameFallbackForCurrentStream();
+    };
+
+    const checkMediaProgress = () => {
+      if (
+        recovered ||
+        !webRtcConnectedRef.current ||
+        !isUsablePeerConnection(webRtcPeerRef.current)
+      ) {
+        return;
+      }
+
+      const sample = getWebRtcVideoProgressSample(webRtcVideoRef.current);
+      if (!sample) {
+        stalledSampleCount = 0;
+        return;
+      }
+
+      const isMeasurable =
+        sample.hasAttachedStream && sample.videoWidth > 0 && sample.videoHeight > 0;
+      if (!isMeasurable) {
+        if (sample.hasAttachedStream) {
+          stalledSampleCount += 1;
+          recordViewerDebugStep('media-progress-unmeasurable', {
+            stalledSampleCount,
+            currentTime: sample.currentTime,
+            decodedFrames: sample.decodedFrames,
+            readyState: sample.readyState,
+            videoWidth: sample.videoWidth,
+            videoHeight: sample.videoHeight,
+          });
+          if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
+            recoverFromStalledMedia(sample);
+          }
+          return;
+        }
+        stalledSampleCount = 0;
+        return;
+      }
+
+      if (!baselineSample || !lastProgressSample) {
+        baselineSample = sample;
+        lastProgressSample = sample;
+        recordViewerDebugStep('media-progress-baseline', {
+          currentTime: sample.currentTime,
+          decodedFrames: sample.decodedFrames,
+          readyState: sample.readyState,
+          videoWidth: sample.videoWidth,
+          videoHeight: sample.videoHeight,
+        });
+        return;
+      }
+
+      if (
+        hasWebRtcVideoProgressAdvanced(lastProgressSample, sample) ||
+        hasWebRtcVideoProgressAdvanced(baselineSample, sample)
+      ) {
+        baselineSample = sample;
+        lastProgressSample = sample;
+        stalledSampleCount = 0;
+        return;
+      }
+
+      stalledSampleCount += 1;
+      recordViewerDebugStep('media-progress-flat', {
+        stalledSampleCount,
+        currentTime: sample.currentTime,
+        decodedFrames: sample.decodedFrames,
+        readyState: sample.readyState,
+        videoWidth: sample.videoWidth,
+        videoHeight: sample.videoHeight,
+      });
+
+      if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
+        recoverFromStalledMedia(sample);
+      }
+    };
+
+    progressTimer = window.setTimeout(() => {
+      checkMediaProgress();
+      progressInterval = window.setInterval(checkMediaProgress, WEBRTC_MEDIA_PROGRESS_POLL_MS);
+    }, WEBRTC_MEDIA_PROGRESS_GRACE_MS);
+
+    return clearProgressTimers;
+  }, [
+    fallbackToFrames,
+    recordViewerDebugStep,
+    scheduleWebRtcRestart,
+    shouldUseDedicatedWebRtc,
+    startFrameFallbackForCurrentStream,
+    stopWebRtcViewer,
+    webRtcClientActive,
+    webRtcConnected,
+    webRtcConnectedRef,
+    webRtcPeerRef,
+    webRtcRemoteCryptoReady,
+    webRtcVideoRef,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

@@ -204,6 +204,9 @@ export class RemoteSessionService {
 
     const nowIso = this.now();
     const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
+    const incomingEncryptionKeyFingerprint = this.fingerprintValueForLog(
+      context.encryptionPublicKey
+    );
 
     let validatedSigningKey: string | null = null;
     let validatedKeyAlgorithm: SigningKeyAlgorithm | null = null;
@@ -252,6 +255,13 @@ export class RemoteSessionService {
           userEmail: normalizedEmail,
           sessionId: session.sessionId,
           signingKeyMatches: sameSigningIdentity,
+          clientEncryptionKeyFingerprint: this.fingerprintValueForLog(
+            session.encryptionPublicKey
+          ),
+          incomingEncryptionKeyFingerprint,
+          serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
+            session.encryptionServerPublicKey
+          ),
         });
         return {
           success: true,
@@ -262,6 +272,15 @@ export class RemoteSessionService {
           serverEncryptionPublicKey: session.encryptionServerPublicKey,
         };
       }
+      console.warn('[RemoteSessionService] Revoking prior active session for changed auth keys', {
+        userEmail: normalizedEmail,
+        sessionId: session.sessionId,
+        sameDeviceFingerprint,
+        sameSigningIdentity,
+        sameEncryptionIdentity,
+        previousEncryptionKeyFingerprint: this.fingerprintValueForLog(session.encryptionPublicKey),
+        incomingEncryptionKeyFingerprint,
+      });
       session.status = 'revoked';
       session.revokedAt = nowIso;
       this.clearNoncesForSession(session.sessionId);
@@ -310,6 +329,15 @@ export class RemoteSessionService {
     this.markDirty();
     await this.persistState();
     this.emitSummaryUpdate();
+    console.log('[RemoteSessionService] Created remote session with encryption bootstrap', {
+      userEmail: normalizedEmail,
+      sessionId,
+      clientEncryptionKeyFingerprint: incomingEncryptionKeyFingerprint,
+      serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
+        session.encryptionServerPublicKey
+      ),
+      signingKeyRegistered: Boolean(validatedSigningKey),
+    });
 
     return {
       success: true,
@@ -674,6 +702,42 @@ export class RemoteSessionService {
     }
 
     return { session: this.toClientSession(matched) };
+  }
+
+  async findActiveSessionsForDevice(context: DeviceSessionContext): Promise<RemoteClientSession[]> {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+
+    const normalizedEmail = this.normalizeEmail(context.userEmail);
+    const fingerprint = this.computeDeviceFingerprint(
+      normalizedEmail,
+      context.userAgent,
+      context.clientInstanceId
+    );
+    const nowMs = Date.now();
+
+    return Array.from(this.sessions.values())
+      .filter(session => {
+        if (session.userEmail !== normalizedEmail) {
+          return false;
+        }
+        if (session.deviceFingerprint !== fingerprint) {
+          return false;
+        }
+        if (session.status !== 'active') {
+          return false;
+        }
+        if (session.expiresAt && Date.parse(session.expiresAt) <= nowMs) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const aTimestamp = Date.parse(a.lastAccessedAt ?? a.createdAt ?? '') || 0;
+        const bTimestamp = Date.parse(b.lastAccessedAt ?? b.createdAt ?? '') || 0;
+        return bTimestamp - aTimestamp;
+      })
+      .map(session => this.toClientSession(session));
   }
 
   /**
@@ -1361,6 +1425,14 @@ export class RemoteSessionService {
     const now = Date.now();
     const cached = this.encryptionKeyCache.get(sessionId);
     if (cached && cached.expiresAt > now) {
+      console.log('[RemoteSessionService] Using cached encryption key for session', {
+        sessionId,
+        keyFingerprint: this.fingerprintBufferForLog(cached.key),
+        clientEncryptionKeyFingerprint: this.fingerprintValueForLog(session.encryptionPublicKey),
+        serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
+          session.encryptionServerPublicKey
+        ),
+      });
       return {
         key: cached.key,
         algorithm: session.encryptionKeyAlgorithm ?? 'ECDH-P256',
@@ -1370,12 +1442,14 @@ export class RemoteSessionService {
     const derivedKey = this.deriveEncryptionKey(session);
 
     // Log key fingerprint for debugging E2E encryption mismatches
-    const keyFingerprint = createHash('sha256').update(derivedKey).digest('hex').slice(0, 8);
-    const clientKeyPrefix = session.encryptionPublicKey?.slice(0, 20) ?? 'none';
-    const serverKeyPrefix = session.encryptionServerPublicKey?.slice(0, 20) ?? 'none';
-    console.log(
-      `🔐 [E2E] Derived encryption key for session ${sessionId.slice(0, 8)}, fingerprint: ${keyFingerprint}, clientKeyPrefix: ${clientKeyPrefix}, serverPubKeyPrefix: ${serverKeyPrefix}`
-    );
+    console.log('[RemoteSessionService] Derived encryption key for session', {
+      sessionId,
+      keyFingerprint: this.fingerprintBufferForLog(derivedKey),
+      clientEncryptionKeyFingerprint: this.fingerprintValueForLog(session.encryptionPublicKey),
+      serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
+        session.encryptionServerPublicKey
+      ),
+    });
 
     this.encryptionKeyCache.set(sessionId, {
       key: derivedKey,
@@ -2021,6 +2095,18 @@ export class RemoteSessionService {
 
   private hash(value: string): string {
     return createHash('sha256').update(value).digest('hex');
+  }
+
+  private fingerprintValueForLog(value?: string | null): string | null {
+    const normalized = typeof value === 'string' ? value.trim() : '';
+    if (!normalized) {
+      return null;
+    }
+    return createHash('sha256').update(normalized).digest('hex').slice(0, 12);
+  }
+
+  private fingerprintBufferForLog(value: Buffer): string {
+    return createHash('sha256').update(value).digest('hex').slice(0, 12);
   }
 
   private now(): string {

@@ -322,7 +322,7 @@ export interface VoiceWebSocketConfig {
   serverLoop?: boolean;
   /** Wake words to listen for (includes ASR variations like "Aglit", "Aglet"). */
   wakeWords?: string[];
-  /** TTS voice from agent settings (e.g., "af_nicole:0.6+am_adam:0.4") */
+  /** TTS voice from agent settings. */
   ttsVoice?: string;
   /** TTS speed from agent settings */
   ttsSpeed?: number;
@@ -880,7 +880,7 @@ class VoiceWebSocketService {
       this.handleConnection(ws, req);
     });
 
-    if (!this.warmupsStarted) {
+    if (!this.warmupsStarted && process.env.AGLIT_ENABLE_VOICE_STARTUP === '1') {
       this.warmupsStarted = true;
 
       // Prewarm cloud speech path in the background when credentials are available.

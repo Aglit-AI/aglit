@@ -1,12 +1,37 @@
 import {
+  clearDerivedKeyCache,
+  clearEncryptionKey,
+  decryptBinary,
+  decryptPayload,
+  configureRemoteSessionEncryptionRuntimeContext,
+  decryptPayloadWithAesKeyBase64,
+  encryptBinary,
+  encryptPayload,
   generateEncryptionKeyPair,
+  getDerivedAesKeyBase64,
+  getEncryptionKeyInfo,
+  getStoredServerPublicKey,
   hasEncryptionKey,
+  isE2EEncryptionReady,
+  isEncryptedEnvelope,
   runRemoteSessionCredentialUpdate,
   setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
+  tryGetDerivedAesKeyBase64,
   waitForRemoteSessionCredentialUpdate,
   type EncryptedPayloadEnvelope,
 } from './browser-remote-session-client';
+import {
+  configureRequestSigningRuntimeContext,
+  deleteSigningKey,
+  generateKeyPair,
+  getSigningHeaders,
+  hasSigningKey,
+  importAndStoreKeyPair,
+  signUrl,
+  storeKeyPair,
+  urlNeedsSigning,
+} from '@aglit-ai/crypto/request-signing';
 
 export type PublicApiSecurityBootstrapPayload = {
   authenticated?: unknown;
@@ -58,13 +83,13 @@ export type PublicApiSecurityBindings = {
   clearRemoteSessionToken: () => void;
   clearRemoteSessionId: () => void;
   clearPublicChatAuthSessionId: () => void;
-  storeSigningKeyPair: (
+  storeSigningKeyPair?: (
     userEmail: string,
     privateKey: CryptoKey,
     publicKeyBase64: string,
     algorithm?: string | null
   ) => Promise<void>;
-  generateSigningKeyPair: (
+  generateSigningKeyPair?: (
     extractable?: boolean,
     preferredAlgorithm?: string
   ) => Promise<PublicApiSecuritySigningKeyPair>;
@@ -75,7 +100,7 @@ export type PublicApiSecurityBindings = {
       payload: PublicApiSecurityBootstrapPayload;
     }
   ) => void | Promise<void>;
-  hasSigningKey: () => Promise<boolean>;
+  hasSigningKey?: () => Promise<boolean>;
   applyRemoteResolvedContextPayload?: (payload: PublicApiSecurityBootstrapPayload) => void;
   applyWorkspaceAccessPayload?: (payload: unknown) => void;
 };
@@ -86,13 +111,12 @@ export type ApplyPublicApiSecurityBootstrapOptions = {
   persistServerEncryptionKey?: boolean;
 };
 
-export type CommitPublicApiSecurityBootstrapOptions =
-  ApplyPublicApiSecurityBootstrapOptions & {
-    signingKeyPair?: PublicApiSecuritySigningKeyPair | null;
-    encryptionKeyPair: PublicApiSecurityEncryptionKeyPair;
-    authenticatedEmail?: string | null;
-    clearExistingSession?: boolean;
-  };
+export type CommitPublicApiSecurityBootstrapOptions = ApplyPublicApiSecurityBootstrapOptions & {
+  signingKeyPair?: PublicApiSecuritySigningKeyPair | null;
+  encryptionKeyPair: PublicApiSecurityEncryptionKeyPair;
+  authenticatedEmail?: string | null;
+  clearExistingSession?: boolean;
+};
 
 export type PublicApiSecurityAuthenticationBody = {
   clientInstanceId: string;
@@ -119,6 +143,12 @@ export type PublicApiSecurityAuthenticateAndCommitOptions =
 export type PublicApiSecurityAuthenticationResult = {
   payload: PublicApiSecurityBootstrapPayload;
   bootstrap: PublicApiSecurityBootstrapResult;
+};
+
+export type PublicApiSecurityRuntimeContext = {
+  getEncryptionStorageKey: () => string;
+  getRemoteSessionClientId?: () => string | null | undefined;
+  isRemoteUserChat?: () => boolean;
 };
 
 const readTrimmedString = (value: unknown): string | null =>
@@ -154,6 +184,46 @@ export function readPublicApiSecurityBootstrapPayload(
 }
 
 export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindings) {
+  let authenticateAndCommitInflight: Promise<PublicApiSecurityAuthenticationResult | null> | null =
+    null;
+  let authenticateAndCommitInflightClientInstanceId: string | null = null;
+
+  const generateSigningKeyPair =
+    bindings.generateSigningKeyPair ??
+    ((extractable?: boolean, preferredAlgorithm?: string) =>
+      generateKeyPair(
+        extractable,
+        preferredAlgorithm === 'Ed25519' || preferredAlgorithm === 'RSA-SHA256'
+          ? preferredAlgorithm
+          : undefined
+      ));
+  const storeSigningKeyPair =
+    bindings.storeSigningKeyPair ??
+    ((
+      userEmail: string,
+      privateKey: CryptoKey,
+      publicKeyBase64: string,
+      algorithm?: string | null
+    ) =>
+      storeKeyPair(
+        userEmail,
+        privateKey,
+        publicKeyBase64,
+        algorithm === 'Ed25519' || algorithm === 'RSA-SHA256' ? algorithm : undefined
+      ));
+  const hasStoredSigningKey = bindings.hasSigningKey ?? hasSigningKey;
+
+  const configureRuntimeSecurity = (context: PublicApiSecurityRuntimeContext): void => {
+    configureRemoteSessionEncryptionRuntimeContext({
+      getStorageKey: context.getEncryptionStorageKey,
+    });
+    configureRequestSigningRuntimeContext({
+      getStorageKey: context.getEncryptionStorageKey,
+      getRemoteSessionClientId: context.getRemoteSessionClientId,
+      isRemoteUserChat: context.isRemoteUserChat,
+    });
+  };
+
   const applyBootstrapPayload = async (
     payload: PublicApiSecurityBootstrapPayload | null | undefined,
     options: ApplyPublicApiSecurityBootstrapOptions
@@ -184,7 +254,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       }
     }
 
-    if (bootstrap.serverEncryptionPublicKey && options.persistServerEncryptionKey !== false) {
+    if (bootstrap.serverEncryptionPublicKey && options.persistServerEncryptionKey === true) {
       try {
         await setServerEncryptionPublicKey(bootstrap.serverEncryptionPublicKey);
       } catch (error) {
@@ -220,10 +290,6 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         throw new Error('Remote session bootstrap is missing authenticated key material.');
       }
 
-      if (options.clearExistingSession !== false) {
-        clearSessionState();
-      }
-
       const storeOperations: Array<Promise<void>> = [
         storeEncryptionKeyPair(
           authenticatedEmail,
@@ -236,7 +302,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       ];
       if (options.signingKeyPair) {
         storeOperations.push(
-          bindings.storeSigningKeyPair(
+          storeSigningKeyPair(
             authenticatedEmail,
             options.signingKeyPair.privateKey,
             options.signingKeyPair.publicKeyBase64,
@@ -245,6 +311,10 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         );
       }
       await Promise.all(storeOperations);
+
+      if (options.clearExistingSession !== false) {
+        clearSessionState();
+      }
 
       return applyBootstrapPayload(payload, {
         logPrefix: options.logPrefix,
@@ -256,52 +326,93 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
   const authenticateAndCommitBootstrap = async (
     options: PublicApiSecurityAuthenticateAndCommitOptions
   ): Promise<PublicApiSecurityAuthenticationResult | null> => {
-    const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
-    const signingKeyPair = externalSigningPublicKey
-      ? null
-      : await bindings.generateSigningKeyPair(
-          options.signingKeyExtractable,
-          options.signingKeyPreferredAlgorithm
-        );
-    const encryptionKeyPair = await generateEncryptionKeyPair();
-    const payload = await options.request({
-      clientInstanceId: options.clientInstanceId,
-      signingPublicKey: externalSigningPublicKey ?? signingKeyPair?.publicKeyBase64 ?? '',
-      signingKeyAlgorithm: externalSigningPublicKey
-        ? readTrimmedString(options.externalSigningKeyAlgorithm)
-        : signingKeyPair?.algorithm,
-      encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
-      encryptionKeyAlgorithm: 'ECDH-P256',
-    });
-    if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
-      return null;
+    const clientInstanceId = options.clientInstanceId.trim();
+    if (
+      authenticateAndCommitInflight &&
+      authenticateAndCommitInflightClientInstanceId === clientInstanceId
+    ) {
+      return authenticateAndCommitInflight;
     }
 
-    const bootstrap = await commitAuthenticatedBootstrap(payload, {
-      logPrefix: options.logPrefix,
-      persistChatAuthSession: options.persistChatAuthSession,
-      persistServerEncryptionKey: options.persistServerEncryptionKey,
-      authenticatedEmail: options.authenticatedEmail,
-      clearExistingSession: options.clearExistingSession,
-      signingKeyPair,
-      encryptionKeyPair,
-    });
-    if (signingKeyPair) {
-      await bindings.onGeneratedSigningKeyPair?.(signingKeyPair, {
-        sessionId: bootstrap.sessionId,
-        payload,
+    authenticateAndCommitInflightClientInstanceId = clientInstanceId;
+    authenticateAndCommitInflight = (async () => {
+      await waitForRemoteSessionCredentialUpdate();
+      const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
+      const signingKeyPair = externalSigningPublicKey
+        ? null
+        : await generateSigningKeyPair(
+            options.signingKeyExtractable,
+            options.signingKeyPreferredAlgorithm
+          );
+      const encryptionKeyPair = await generateEncryptionKeyPair();
+      const payload = await options.request({
+        clientInstanceId,
+        signingPublicKey: externalSigningPublicKey ?? signingKeyPair?.publicKeyBase64 ?? '',
+        signingKeyAlgorithm: externalSigningPublicKey
+          ? readTrimmedString(options.externalSigningKeyAlgorithm)
+          : signingKeyPair?.algorithm,
+        encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
+        encryptionKeyAlgorithm: 'ECDH-P256',
       });
-    }
-    return { payload, bootstrap };
+      if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
+        return null;
+      }
+
+      const bootstrap = await commitAuthenticatedBootstrap(payload, {
+        logPrefix: options.logPrefix,
+        persistChatAuthSession: options.persistChatAuthSession,
+        persistServerEncryptionKey: options.persistServerEncryptionKey,
+        authenticatedEmail: options.authenticatedEmail,
+        clearExistingSession: options.clearExistingSession,
+        signingKeyPair,
+        encryptionKeyPair,
+      });
+      if (signingKeyPair) {
+        await bindings.onGeneratedSigningKeyPair?.(signingKeyPair, {
+          sessionId: bootstrap.sessionId,
+          payload,
+        });
+      }
+      return { payload, bootstrap };
+    })().finally(() => {
+      authenticateAndCommitInflight = null;
+      authenticateAndCommitInflightClientInstanceId = null;
+    });
+
+    return authenticateAndCommitInflight;
   };
 
   return {
     applyBootstrapPayload,
     authenticateAndCommitBootstrap,
+    clearCredentialState: async (): Promise<void> => {
+      clearSessionState();
+      clearDerivedKeyCache();
+      await Promise.all([deleteSigningKey(), clearEncryptionKey()]);
+    },
     clearSessionState,
     commitAuthenticatedBootstrap,
+    configureRuntimeSecurity,
+    clearDerivedKeyCache,
+    clearEncryptionKey,
+    decryptBinary,
+    decryptPayload,
+    decryptPayloadWithAesKeyBase64,
+    encryptBinary,
+    encryptPayload,
+    getDerivedAesKeyBase64,
+    getEncryptionKeyInfo,
+    getSigningHeaders,
+    getStoredServerPublicKey,
     hasEncryptionKey,
-    hasSigningKey: bindings.hasSigningKey,
+    hasSigningKey: hasStoredSigningKey,
+    importAndStoreSigningKeyPair: importAndStoreKeyPair,
+    isE2EEncryptionReady,
+    isEncryptedEnvelope,
+    setServerEncryptionPublicKey,
+    signUrl,
+    tryGetDerivedAesKeyBase64,
+    urlNeedsSigning,
     waitForCredentialUpdate: waitForRemoteSessionCredentialUpdate,
   };
 }

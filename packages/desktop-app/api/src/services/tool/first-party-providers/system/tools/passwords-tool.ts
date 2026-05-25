@@ -1,0 +1,294 @@
+import * as fs from 'fs';
+import * as crypto from 'crypto';
+import * as os from 'os';
+import * as path from 'path';
+
+import type { CallToolResult } from '@aglit-ai/types';
+
+import { PathManager } from '../../../../../utils/path-manager';
+import { BaseTool } from '../../base-tool';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+
+const DEFAULT_DEMO_EMAIL = 'allen@aglit.ai';
+
+type CredentialRecord = {
+  email?: unknown;
+  username?: unknown;
+  login?: unknown;
+  password?: unknown;
+  providers?: Record<string, unknown>;
+};
+
+const toNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizeWebsite = (value: unknown): string | null => {
+  const raw = toNonEmptyString(value);
+  if (!raw) {
+    return null;
+  }
+  const lower = raw.toLowerCase();
+  if (
+    lower === 'google' ||
+    lower === 'gmail' ||
+    lower === 'docs' ||
+    lower === 'sheets' ||
+    lower === 'drive' ||
+    lower.includes('accounts.google.') ||
+    lower.includes('gmail.') ||
+    lower.includes('docs.google.') ||
+    lower.includes('sheets.google.') ||
+    lower.includes('drive.google.')
+  ) {
+    return 'google';
+  }
+  if (lower === 'github' || lower.includes('github.')) {
+    return 'github';
+  }
+  if (lower === 'vercel' || lower.includes('vercel.')) {
+    return 'vercel';
+  }
+  return lower.replace(/^https?:\/\//, '').split('/')[0] || lower;
+};
+
+const credentialUsername = (record: CredentialRecord): string | null =>
+  toNonEmptyString(record.email) ??
+  toNonEmptyString(record.username) ??
+  toNonEmptyString(record.login);
+
+const findSingleAccountsFile = (root: string): string | null => {
+  try {
+    const entries = fs.readdirSync(root, { withFileTypes: true });
+    const accountsFiles = entries
+      .filter(entry => entry.isDirectory())
+      .map(entry => path.join(root, entry.name, 'accounts.json'))
+      .filter(candidate => fs.existsSync(candidate));
+    return accountsFiles.length === 1 ? accountsFiles[0] : null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveDeviceId = (): string =>
+  toNonEmptyString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ??
+  toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ID) ??
+  crypto
+    .createHash('sha256')
+    .update([os.hostname(), os.platform(), os.arch()].join(':'))
+    .digest('hex')
+    .slice(0, 16);
+
+const resolveAccountsPath = (deviceId: string): string | null => {
+  const explicitAccountFile = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE);
+  if (explicitAccountFile) {
+    return path.resolve(explicitAccountFile);
+  }
+
+  const accountRoot = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT);
+  if (accountRoot) {
+    return path.join(path.resolve(accountRoot), deviceId, 'accounts.json');
+  }
+
+  const secretRoot = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT);
+  if (secretRoot) {
+    return path.join(path.resolve(secretRoot), 'accounts', deviceId, 'accounts.json');
+  }
+
+  const appDataRoot =
+    toNonEmptyString(process.env.AGLIT_USER_DATA_PATH) ??
+    (process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
+      : process.platform === 'win32'
+        ? path.join(
+            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+            'Aglit AI'
+          )
+        : path.join(os.homedir(), '.config', 'Aglit AI'));
+  const runtimeAccountsPath = path.join(appDataRoot, 'managed-accounts', deviceId, 'accounts.json');
+  if (fs.existsSync(runtimeAccountsPath)) {
+    return runtimeAccountsPath;
+  }
+  const singleRuntimeAccountsPath = findSingleAccountsFile(path.join(appDataRoot, 'managed-accounts'));
+  if (singleRuntimeAccountsPath) {
+    return singleRuntimeAccountsPath;
+  }
+
+  return null;
+};
+
+const readManagedCredential = (
+  website: string,
+  requestedUsername: string
+): { username: string; password: string; source: string } | null => {
+  const deviceId = resolveDeviceId();
+  const accountsPath = resolveAccountsPath(deviceId);
+  if (!accountsPath || !fs.existsSync(accountsPath)) {
+    return null;
+  }
+
+  const payload = JSON.parse(fs.readFileSync(accountsPath, 'utf8')) as {
+    deviceId?: unknown;
+    accounts?: unknown;
+    providerAccounts?: unknown;
+  };
+  const normalizedRequestedUsername = requestedUsername.toLowerCase();
+  const records: CredentialRecord[] = [];
+
+  const pushRecord = (key: string | null, value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return;
+    }
+    const record = value as CredentialRecord;
+    if (key && key.includes('@') && !credentialUsername(record)) {
+      records.push({ ...record, email: key });
+      return;
+    }
+    records.push(record);
+  };
+
+  const collect = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        pushRecord(null, entry);
+      }
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+        pushRecord(key, entry);
+      }
+    }
+  };
+
+  collect(payload.accounts);
+  collect(payload.providerAccounts);
+
+  for (const record of records) {
+    const topLevelUsername = credentialUsername(record);
+    const providerRecordRaw = record.providers?.[website];
+    const providerRecord =
+      providerRecordRaw &&
+      typeof providerRecordRaw === 'object' &&
+      !Array.isArray(providerRecordRaw)
+        ? (providerRecordRaw as CredentialRecord)
+        : null;
+    const username = credentialUsername(providerRecord ?? {}) ?? topLevelUsername;
+    if (!username || username.toLowerCase() !== normalizedRequestedUsername) {
+      continue;
+    }
+    const password =
+      toNonEmptyString(providerRecord?.password) ?? toNonEmptyString(record.password);
+    if (!password) {
+      continue;
+    }
+    return {
+      username,
+      password,
+      source: `managed-device-account:${toNonEmptyString(payload.deviceId) ?? deviceId}`,
+    };
+  }
+
+  return null;
+};
+
+const readEnvCredential = (
+  website: string,
+  requestedUsername: string
+): { username: string; password: string; source: string } | null => {
+  const prefix = website.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+  const username =
+    toNonEmptyString(process.env[`AGLIT_E2E_${prefix}_EMAIL`]) ??
+    toNonEmptyString(process.env[`${prefix}_EMAIL`]) ??
+    toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ??
+    toNonEmptyString(process.env.GOOGLE_EMAIL) ??
+    requestedUsername;
+  const password =
+    toNonEmptyString(process.env[`AGLIT_E2E_${prefix}_PASSWORD`]) ??
+    toNonEmptyString(process.env[`${prefix}_PASSWORD`]) ??
+    (website === 'google'
+      ? (toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_PASSWORD) ??
+        toNonEmptyString(process.env.GOOGLE_PASSWORD))
+      : null);
+
+  if (!password || username.toLowerCase() !== requestedUsername.toLowerCase()) {
+    return null;
+  }
+
+  return {
+    username,
+    password,
+    source: 'environment',
+  };
+};
+
+export class PasswordsTool extends BaseTool {
+  get id(): string {
+    return 'p1_passwords';
+  }
+
+  get isReadOnly(): boolean {
+    return true;
+  }
+
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const website = normalizeWebsite(args.website);
+    if (!website) {
+      return {
+        content: [{ type: 'text', text: 'Missing website.' }],
+        isError: true,
+        _meta: {
+          toolName: this.name,
+          result: { success: false, website: '', username: '', reason: 'missing_website' },
+        },
+      };
+    }
+
+    const username =
+      toNonEmptyString(args.username) ??
+      toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ??
+      toNonEmptyString(process.env.GOOGLE_EMAIL) ??
+      DEFAULT_DEMO_EMAIL;
+    const credential =
+      readManagedCredential(website, username) ?? readEnvCredential(website, username);
+
+    if (!credential) {
+      const result = {
+        success: false,
+        website,
+        username,
+        reason: 'credential_not_configured',
+      };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+        isError: false,
+        _meta: { toolName: this.name, result },
+      };
+    }
+
+    const result = {
+      success: true,
+      website,
+      username: credential.username,
+      password: credential.password,
+      source: credential.source,
+    };
+
+    return {
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+      isError: false,
+      _meta: {
+        toolName: this.name,
+        sensitive: true,
+        result,
+      },
+    };
+  }
+}

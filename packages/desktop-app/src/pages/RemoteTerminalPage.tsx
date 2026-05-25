@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 
+import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
@@ -470,10 +472,14 @@ export function RemoteTerminalPage() {
             args: {
               action: 'open',
               workingDirectory: '~',
+              terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
             },
             agentId: ensured.agentId,
             sessionId: ensured.sessionId,
             workspaceId: effectiveWorkspaceId || undefined,
+            profiles: {
+              terminal: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+            },
             x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
             userInitiated: true,
           }),

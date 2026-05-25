@@ -4,6 +4,7 @@ import {
 } from '@aglit-ai/types';
 
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from './remote-runtime';
+import { isRemoteBrowserRoutePath } from './remote-route-paths';
 
 export type AppExecutionContext =
   | 'desktop-local'
@@ -28,6 +29,10 @@ export const resolveAppExecutionContext = (): AppExecutionContext => {
     return hasRemoteWorkspaceContext(runtime)
       ? 'browser-remote-workspace'
       : 'browser-remote-public';
+  }
+
+  if (isRemoteBrowserRoutePath(window.location.pathname || '')) {
+    return 'browser-remote-workspace';
   }
 
   if (isBrowserHostedAppHostname(window.location.hostname)) {

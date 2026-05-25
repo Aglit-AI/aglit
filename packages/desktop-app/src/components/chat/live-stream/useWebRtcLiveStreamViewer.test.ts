@@ -47,4 +47,20 @@ describe('shouldTerminateWebRtcSessionOnStop', () => {
     expect(shouldTerminateWebRtcSessionOnStop('unspecified', true)).toBe(true);
     expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', false)).toBe(false);
   });
+
+  it('preserves scoped remote desktop sessions across viewer lifecycle stops', () => {
+    Object.defineProperty(global, 'window', {
+      configurable: true,
+      value: { __AGLIT_MOBILE_CLIENT__: false },
+    });
+
+    const options = { preserveRemoteDesktopSession: true };
+
+    expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', undefined, options)).toBe(false);
+    expect(shouldTerminateWebRtcSessionOnStop('viewer-inactive', undefined, options)).toBe(false);
+    expect(shouldTerminateWebRtcSessionOnStop('viewer-target-changed', undefined, options)).toBe(
+      false
+    );
+    expect(shouldTerminateWebRtcSessionOnStop('poll-failure', undefined, options)).toBe(true);
+  });
 });

@@ -76,6 +76,27 @@ export const summarizeWebRtcIceServers = (iceServers: RTCIceServer[]) =>
     hasCredential: server.credential != null,
   }));
 
+export const getWebRtcIceServerUrls = (server: RTCIceServer): string[] => {
+  if (typeof server.urls === 'string') {
+    return [server.urls];
+  }
+  return Array.isArray(server.urls)
+    ? server.urls.filter((url): url is string => typeof url === 'string')
+    : [];
+};
+
+export const isWebRtcTurnIceServerUrl = (url: string): boolean => /^turns?:/i.test(url);
+
+export const hasWebRtcTurnIceServer = (iceServers: RTCIceServer[]): boolean =>
+  iceServers.some(server => getWebRtcIceServerUrls(server).some(isWebRtcTurnIceServerUrl));
+
+export const createWebRtcPeerConnectionConfiguration = (
+  iceServers: RTCIceServer[]
+): RTCConfiguration => ({
+  iceServers,
+  ...(hasWebRtcTurnIceServer(iceServers) ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}),
+});
+
 export const summarizeWebRtcIceCandidate = (
   candidate: RTCIceCandidate | RTCIceCandidateInit | null | undefined
 ) => {

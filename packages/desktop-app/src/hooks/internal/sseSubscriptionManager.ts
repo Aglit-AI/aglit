@@ -1,12 +1,9 @@
 /* eslint-disable max-lines */
 import { ActiveSessionSnapshot, createToolPresentation, SessionPausedAction, } from '@aglit-ai/types';
 
-import { runtimeAPI } from '../../api/runtime-api';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
 import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
-import { decryptPayloadWithAesKeyBase64 } from '@aglit-ai/crypto';
-import { isEncryptedEnvelope, tryGetDerivedAesKeyBase64, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
-import { signUrl, urlNeedsSigning } from '@aglit-ai/crypto';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { agentKeys } from '../useAgents';
@@ -772,9 +769,9 @@ class SSESubscriptionManager {
         // Use RuntimeAPI for consistent URL generation across all contexts.
         let url = runtimeAPI.getActiveSessionsStreamUrl();
 
-        if (urlNeedsSigning(url)) {
+        if (runtimeAPI.securityUrlNeedsSigning(url)) {
           try {
-            url = await signUrl(url);
+            url = await runtimeAPI.signSecurityUrl(url);
           } catch (signError) {
             debugWarn('⚠️ [SSEManager] Failed to sign active sessions SSE URL:', signError);
           }
@@ -818,7 +815,7 @@ class SSESubscriptionManager {
         }
         const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
         const remoteSessionAesKeyBase64 = isEncryptedStream
-          ? await tryGetDerivedAesKeyBase64()
+          ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
           : null;
 
         debugLog('✅ [SSEManager] Connected via HTTP SSE');
@@ -856,10 +853,10 @@ class SSESubscriptionManager {
 
             try {
               let event = JSON.parse(payload);
-              if (isEncryptedStream && isEncryptedEnvelope(event)) {
+              if (isEncryptedStream && runtimeAPI.isSecurityEncryptedEnvelope(event)) {
                 try {
-                  event = await decryptPayloadWithAesKeyBase64(
-                    event as EncryptedPayloadEnvelope,
+                  event = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                    event as RuntimeEncryptedPayloadEnvelope,
                     remoteSessionAesKeyBase64
                   );
                 } catch (decryptError) {

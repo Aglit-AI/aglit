@@ -2,12 +2,9 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 import {
-  getApiUrl, getRemoteAuthSessionId, getRemoteOwnerSessionContext, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, REMOTE_API_PREFIX, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessPagePath, } from '../config/api';
+  getApiUrl, getRemoteAuthSessionId, getRemoteOwnerSessionContext, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, REMOTE_API_PREFIX, getRemoteSessionClientId, getRemoteSessionToken, getRemotePublicApiAuthHeaders, getRemoteUserAuthHeaders, isRemoteAccessPagePath, } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
-import { getSigningHeaders } from '@aglit-ai/crypto';
-import { decryptPayload } from '@aglit-ai/crypto';
-import { encryptPayload, isEncryptedEnvelope, type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
 import {
   decryptBody as decryptSymmetricBody,
   encryptBody as encryptSymmetricBody,
@@ -24,7 +21,7 @@ import {
   isSessionOwnerTokenError,
   type APIRequest,
 } from './api-client-helpers';
-import { runtimeAPI } from './runtime-api';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from './runtime-api';
 
 const HOST_SESSION_COOKIE_NAME = 'aglit_session_id';
 const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
@@ -59,6 +56,16 @@ const resolvePublicApiBaseUrl = (): string => {
   return '';
 };
 
+const hasRemotePublicApiAuthHeaders = (headers: Record<string, string>): boolean =>
+  Object.keys(headers).some(key => {
+    const normalized = key.toLowerCase();
+    return (
+      normalized === 'authorization' ||
+      normalized === 'x-aglit-authorization' ||
+      normalized === 'x-aglit-public-chat-session'
+    );
+  });
+
 /**
  * API client that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -71,6 +78,7 @@ class ApiClient {
   private publicApiClient = createPublicApiClient({
     baseUrl: resolvePublicApiBaseUrl(),
     credentials: 'include',
+    resolveHeaders: () => getRemotePublicApiAuthHeaders(),
   });
   private hostSessionHydrationPromise: Promise<void> | null = null;
 
@@ -237,10 +245,10 @@ class ApiClient {
       return decryptSymmetricBody(remoteAuthSessionId, payload);
     }
 
-    if (!isEncryptedEnvelope(payload)) {
+    if (!runtimeAPI.isSecurityEncryptedEnvelope(payload)) {
       throw new Error('Encrypted response payload was malformed');
     }
-    return decryptPayload(payload as EncryptedPayloadEnvelope);
+    return runtimeAPI.decryptSecurityPayload(payload as RuntimeEncryptedPayloadEnvelope);
   }
 
   private shouldRetryTunnelBootstrap(
@@ -340,13 +348,18 @@ class ApiClient {
     if (!this.hostSessionHydrationPromise) {
       this.hostSessionHydrationPromise = (async () => {
         try {
+          const remotePublicAuthHeaders = getRemotePublicApiAuthHeaders();
+          if (
+            isRemoteAccessPagePath(window.location.pathname) &&
+            !hasRemotePublicApiAuthHeaders(remotePublicAuthHeaders)
+          ) {
+            return;
+          }
           const response = await this.publicApiClient.request(
             '/users/me',
             {},
             {
-              headers: {
-                ...getRemoteUserAuthHeaders(),
-              },
+              headers: remotePublicAuthHeaders,
             }
           );
           if (!response.ok) {
@@ -662,7 +675,7 @@ class ApiClient {
           if (useSymmetricRemoteCrypto && ownerAuthSessionId) {
             payloadToSend = await encryptSymmetricBody(ownerAuthSessionId, payloadToSend);
           } else {
-            payloadToSend = await encryptPayload(payloadToSend);
+            payloadToSend = await runtimeAPI.encryptSecurityPayload(payloadToSend);
           }
         } catch (encryptionError) {
           console.warn('[API] Failed to encrypt request payload:', encryptionError);
@@ -673,7 +686,7 @@ class ApiClient {
       if (
         payloadToSend &&
         typeof payloadToSend === 'object' &&
-        (payloadToSend as Partial<EncryptedPayloadEnvelope>)._aglitEncrypted === true
+        (payloadToSend as Partial<RuntimeEncryptedPayloadEnvelope>)._aglitEncrypted === true
       ) {
         headers['X-Aglit-Encrypted'] = '1';
       }
@@ -705,7 +718,7 @@ class ApiClient {
           const signingHeaders =
             useSymmetricRemoteCrypto && ownerAuthSessionId
               ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
-              : await getSigningHeaders(signingTarget ?? {});
+              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -776,7 +789,7 @@ class ApiClient {
           if (jsonPayload !== undefined) {
             const isEncryptedPayload =
               isEncryptedResponse ||
-              isEncryptedEnvelope(jsonPayload) ||
+              runtimeAPI.isSecurityEncryptedEnvelope(jsonPayload) ||
               isSymmetricEncryptedPayload(jsonPayload);
             parsedBody = isEncryptedPayload
               ? await this.parseEncryptedResponseBody(jsonPayload, useSymmetricRemoteCrypto)

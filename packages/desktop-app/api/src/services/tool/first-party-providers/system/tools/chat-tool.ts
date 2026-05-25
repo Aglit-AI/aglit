@@ -6,9 +6,11 @@ import {
   AgentConfig,
   CallToolResult,
   normalizeProviderInput,
+  normalizeProviderReasoningEffort,
   P1ChatInput,
   Provider,
   ProviderModelSettings,
+  ProviderReasoningEffort,
 } from '@aglit-ai/types';
 import {
   hasSessionTimelineEntries,
@@ -60,6 +62,9 @@ const normalizeCompletionMode = (value: unknown): ChatCompletionMode | null => {
 
   return null;
 };
+
+const normalizeReasoningEffortInput = (value: unknown): ProviderReasoningEffort | null =>
+  typeof value === 'string' ? normalizeProviderReasoningEffort(value) : null;
 
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
@@ -759,6 +764,30 @@ export class ChatTool extends ChatInvocationTool {
     };
   }
 
+  private resolveReasoningEffort(
+    args: { reasoning_effort?: unknown; reasoningEffort?: unknown },
+    agentConfig?: AgentConfig | null,
+    sessionPath?: string
+  ): ProviderReasoningEffort | null {
+    const explicit =
+      normalizeReasoningEffortInput(args.reasoning_effort) ??
+      normalizeReasoningEffortInput(args.reasoningEffort);
+    if (explicit) {
+      return explicit;
+    }
+
+    if (sessionPath) {
+      const sessionReasoning = normalizeReasoningEffortInput(
+        readSessionConfig(sessionPath)?.providerSettings?.reasoningEffort
+      );
+      if (sessionReasoning) {
+        return sessionReasoning;
+      }
+    }
+
+    return normalizeReasoningEffortInput(agentConfig?.providerSettings?.reasoningEffort);
+  }
+
   /**
    * Create a new chat session
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
@@ -805,6 +834,7 @@ export class ChatTool extends ChatInvocationTool {
       | null
       | undefined) ?? providerForSession) as Provider;
     const visionModelForSession = resolvedAgentProviderSettings.visionModel;
+    const reasoningEffortForSession = this.resolveReasoningEffort(args, agentConfig);
 
     await this.persistSessionContext(
       sessionPath,
@@ -814,7 +844,8 @@ export class ChatTool extends ChatInvocationTool {
       visionProviderForSession,
       visionModelForSession,
       agentConfig.version ?? null,
-      normalizeExplicitToolIds(agentConfig.toolIds)
+      normalizeExplicitToolIds(agentConfig.toolIds),
+      reasoningEffortForSession
     );
 
     if (this.isAutopilotEnabled(args)) {
@@ -870,6 +901,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider: providerForSession,
             model: modelForSession,
+            reasoningEffort: reasoningEffortForSession,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
@@ -937,6 +969,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider: providerForSession,
             model: modelForSession,
+            reasoningEffort: reasoningEffortForSession,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
@@ -991,6 +1024,7 @@ export class ChatTool extends ChatInvocationTool {
       prompt,
       provider: providerForSession,
       model: modelForSession,
+      reasoningEffort: reasoningEffortForSession,
       agentConfig,
       context,
       imageAttachment,
@@ -1047,6 +1081,7 @@ export class ChatTool extends ChatInvocationTool {
     });
     const awaitFinalMessage = completionMode === 'finalized';
     const awaitResponse = completionMode !== 'queued';
+    const reasoningEffort = this.resolveReasoningEffort(args, agentConfig, sessionPath);
     const historyLimit =
       typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
         ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
@@ -1124,6 +1159,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider,
             model: agentConfig.providerSettings?.chatModel ?? null,
+            reasoningEffort,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
@@ -1183,6 +1219,7 @@ export class ChatTool extends ChatInvocationTool {
         agentConfig,
         context,
         imageAttachment,
+        reasoningEffort,
       });
 
       return {
@@ -1226,6 +1263,7 @@ export class ChatTool extends ChatInvocationTool {
           query: prompt,
           provider,
           model: agentConfig.providerSettings?.chatModel ?? null,
+          reasoningEffort,
           requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
@@ -1858,6 +1896,7 @@ export class ChatTool extends ChatInvocationTool {
     // and exclude from conversation lists. Using exact 'hidden' matches the pattern checks
     // in agent-management-service.ts (e.g., sessionPath.endsWith('/hidden'))
     const ephemeralSessionId = 'hidden';
+    const reasoningEffort = this.resolveReasoningEffort(args, agentConfig);
 
     try {
       const result = await invokeSessionHidden({
@@ -1866,6 +1905,7 @@ export class ChatTool extends ChatInvocationTool {
         query: message,
         provider,
         model: agentConfig.providerSettings?.chatModel ?? null,
+        reasoningEffort,
         disableTools: true,
       });
 
@@ -2121,38 +2161,17 @@ export class ChatTool extends ChatInvocationTool {
 
   private resolveInvocationAgentConfig(
     agentConfig: AgentConfig,
-    sessionPath?: string,
+    _sessionPath?: string,
     explicitToolIds?: string[] | null
   ): AgentConfig {
-    const effectiveToolIds = explicitToolIds ?? this.readSessionToolIds(sessionPath);
-    if (!effectiveToolIds) {
+    if (!explicitToolIds) {
       return agentConfig;
     }
 
     return {
       ...agentConfig,
-      toolIds: [...effectiveToolIds] as AgentConfig['toolIds'],
+      toolIds: [...explicitToolIds] as AgentConfig['toolIds'],
     };
-  }
-
-  private readSessionToolIds(sessionPath?: string): string[] | null {
-    if (!sessionPath) {
-      return null;
-    }
-
-    const configPath = path.join(sessionPath, 'session-config.json');
-    if (!fs.existsSync(configPath)) {
-      return null;
-    }
-
-    try {
-      const raw = fs.readFileSync(configPath, 'utf-8');
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      return normalizeExplicitToolIds(parsed.toolIds);
-    } catch (error) {
-      console.warn('[ChatTool] Failed to read session toolIds from session-config.json:', error);
-      return null;
-    }
   }
 
   private resolveWakeWords(agentConfig: AgentConfig, wakeWordOverride?: string): string[] {
@@ -2587,7 +2606,8 @@ export class ChatTool extends ChatInvocationTool {
     visionProvider?: Provider | null,
     visionModel?: string | null,
     agentVersion?: number | null,
-    toolIds?: string[] | null
+    toolIds?: string[] | null,
+    reasoningEffort?: ProviderReasoningEffort | null
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -2602,15 +2622,22 @@ export class ChatTool extends ChatInvocationTool {
       }
     }
 
+    const existingProviderSettings =
+      (existing?.providerSettings as Record<string, unknown> | undefined) ?? {};
+    const nextProviderSettings: Record<string, unknown> = {
+      ...existingProviderSettings,
+      chatProvider: provider,
+      chatModel: model ?? null,
+      visionProvider: visionProvider ?? null,
+      visionModel: visionModel ?? null,
+    };
+    if (reasoningEffort) {
+      nextProviderSettings.reasoningEffort = reasoningEffort;
+    }
+
     const nextConfig: Record<string, unknown> = {
       ...(existing ?? {}),
-      providerSettings: {
-        ...(existing?.providerSettings as Record<string, unknown> | undefined),
-        chatProvider: provider,
-        chatModel: model ?? null,
-        visionProvider: visionProvider ?? null,
-        visionModel: visionModel ?? null,
-      },
+      providerSettings: nextProviderSettings,
       providerSource: 'session',
       visionProviderSource: 'session',
       createdAt: existing?.createdAt ?? timestamp,
@@ -2837,6 +2864,7 @@ export class ChatTool extends ChatInvocationTool {
     prompt: string;
     provider: Provider;
     model?: string | null;
+    reasoningEffort?: ProviderReasoningEffort | null;
     agentConfig?: AgentConfig | null;
     context?: ToolExecutionContext;
     imageAttachment?: { path: string; mimeType: string };
@@ -2849,6 +2877,7 @@ export class ChatTool extends ChatInvocationTool {
           query: params.prompt,
           provider: params.provider,
           model: params.model ?? params.agentConfig?.providerSettings?.chatModel ?? null,
+          reasoningEffort: params.reasoningEffort,
           requestScopedPublicApiToken: params.context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
@@ -3047,6 +3076,7 @@ export class ChatTool extends ChatInvocationTool {
     const cleanedSettings: ProviderModelSettings = {
       chatProvider: normalizedChatProvider ?? undefined,
       chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
+      reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined,
       visionProvider: normalizedVisionProvider ?? undefined,
       visionModel: normalizeModelValue(updates.visionModel) ?? undefined,
     };

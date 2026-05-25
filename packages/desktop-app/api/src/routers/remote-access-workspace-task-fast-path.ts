@@ -344,7 +344,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
       const topLevelSessionId = parseOptionalNonEmptyString(args.sessionId);
       const topLevelProvider = parseOptionalNonEmptyString(args.provider);
       const requestedAutoApproveTools =
-        typeof args.autoApproveTools === 'boolean' ? args.autoApproveTools : true;
+        typeof args.autoApproveTools === 'boolean' ? args.autoApproveTools : false;
 
       const runtimeParameters =
         args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)

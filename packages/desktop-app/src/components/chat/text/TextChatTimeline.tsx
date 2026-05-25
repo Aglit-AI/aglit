@@ -992,7 +992,7 @@ export function buildTimelineItems(
   const shouldAppendToolReasonAfterAssistant =
     toolsAfterLastAssistant.length > 0 && !lastAssistantIsFinal;
   const shouldShowPendingToolThought =
-    pendingToolsAfterLastAssistant.length > 0 && !hidePrewarmAssistant;
+    pendingToolsAfterLastAssistant.length > 0 && !hidePrewarmAssistant && !lastAssistantIsFinal;
   const needsFollowUpAssistant =
     filteredTools.length > 0 &&
     !hidePrewarmAssistant &&
@@ -3080,7 +3080,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const pendingApprovalBannerElement =
     pendingApproval && canOpenApprovalDialog ? (
-      <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+      <div
+        className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}
+        data-testid="tool-approval-banner"
+      >
         <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-white">
@@ -3097,6 +3100,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           <button
             type="button"
             className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
+            data-testid="tool-approval-review-button"
             onClick={handleOpenApprovalDialog}
             style={{ color: '#ffffff' }}
           >
@@ -3310,7 +3314,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
   const streamingTextElement =
-    hasStreamingText && cleanStreamingText ? (
+    streamingPreviewVisible ? (
       <div className="pb-2 last:pb-0">
         <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
           <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-all duration-150">

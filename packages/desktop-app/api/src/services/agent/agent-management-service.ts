@@ -297,10 +297,34 @@ type ToolActionPresentationOverride = {
   appId?: string;
   resolvedToolId?: string;
   desktopAppleBundleId?: string;
+  approvalPolicy?: IntelligentApprovalPolicy;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+type IntelligentApprovalPolicy = 'read_only' | 'reversible' | 'sensitive';
+
+const coerceIntelligentApprovalPolicy = (value: unknown): IntelligentApprovalPolicy | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase().replace(/-/g, '_');
+  if (normalized === 'read_only' || normalized === 'readonly') {
+    return 'read_only';
+  }
+  if (normalized === 'reversible' || normalized === 'safe_reversible') {
+    return 'reversible';
+  }
+  if (
+    normalized === 'sensitive' ||
+    normalized === 'requires_approval' ||
+    normalized === 'approval_required'
+  ) {
+    return 'sensitive';
+  }
+  return null;
+};
 
 const splitToolPreviewPayloadMeta = (
   value: unknown
@@ -357,13 +381,17 @@ const coerceActionPresentationOverride = (
   const appId = normalizeOptionalString(value.appId);
   const resolvedToolId = normalizeOptionalString(value.resolvedToolId);
   const desktopAppleBundleId = normalizeOptionalString(value.desktopAppleBundleId);
+  const approvalPolicy =
+    coerceIntelligentApprovalPolicy(value.approvalPolicy) ??
+    coerceIntelligentApprovalPolicy(value.x_aglit_ai_approval_policy);
   if (
     !displayName &&
     !actionLabel &&
     !appIcon &&
     !appId &&
     !resolvedToolId &&
-    !desktopAppleBundleId
+    !desktopAppleBundleId &&
+    !approvalPolicy
   ) {
     return null;
   }
@@ -374,6 +402,7 @@ const coerceActionPresentationOverride = (
     ...(appId ? { appId } : {}),
     ...(resolvedToolId ? { resolvedToolId } : {}),
     ...(desktopAppleBundleId ? { desktopAppleBundleId } : {}),
+    ...(approvalPolicy ? { approvalPolicy } : {}),
   };
 };
 
@@ -530,7 +559,20 @@ const getActionPresentationFromInputSchema = (
     return null;
   }
 
-  const actionEntry = getCaseInsensitiveRecordValue(presentationMapRaw, action);
+  let actionEntry = getCaseInsensitiveRecordValue(presentationMapRaw, action);
+  if (!actionEntry) {
+    const normalizedAction = action.trim().toLowerCase();
+    for (const entry of Object.values(presentationMapRaw)) {
+      if (!isRecord(entry)) {
+        continue;
+      }
+      const canonicalAction = normalizeOptionalString(entry.canonicalAction)?.toLowerCase();
+      if (canonicalAction && canonicalAction === normalizedAction) {
+        actionEntry = entry;
+        break;
+      }
+    }
+  }
   if (!actionEntry) {
     return null;
   }
@@ -4699,6 +4741,14 @@ try {
       const neverRequiresApproval =
         autoApproveSessionScopedFileRead ||
         this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation);
+      const intelligentPolicyRequiresApproval =
+        toolApprovalMode === 'intelligent'
+          ? this.resolveIntelligentApprovalPolicyRequiresApproval({
+              tool,
+              requestedToolName: toolName || tool.id || tool.name || '',
+              args,
+            })
+          : null;
       const dynamicRequiresApproval =
         toolApprovalMode !== 'intelligent' &&
         !neverRequiresApproval &&
@@ -4706,8 +4756,8 @@ try {
       let requiresApproval =
         toolApprovalMode === 'intelligent'
           ? !neverRequiresApproval &&
-            normalizedToolRiskScore !== null &&
-            normalizedToolRiskScore > 75
+            (intelligentPolicyRequiresApproval ??
+              (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
           : staticRequiresApproval || dynamicRequiresApproval;
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
@@ -7479,6 +7529,16 @@ try {
       delete args.__customToolInvokeReadOnly;
     }
 
+    const customInvokeApprovalPolicy = this.resolveInputSchemaActionApprovalPolicy(
+      resolvedCustomToolReference.inputSchema,
+      payload
+    );
+    if (customInvokeApprovalPolicy) {
+      args.__customToolApprovalPolicy = customInvokeApprovalPolicy;
+    } else {
+      delete args.__customToolApprovalPolicy;
+    }
+
     const requiredFields = getRequiredSchemaFields(resolvedCustomToolReference.inputSchema);
     if (requiredFields.length === 0) {
       return null;
@@ -8238,6 +8298,122 @@ try {
     return args?.__customToolInvokeReadOnly === true;
   }
 
+  private resolveInputSchemaActionApprovalPolicy(
+    inputSchema: unknown,
+    args?: Record<string, any>
+  ): IntelligentApprovalPolicy | null {
+    if (!isRecord(inputSchema) || !args || typeof args !== 'object') {
+      return null;
+    }
+    return getActionPresentationFromInputSchema(inputSchema, args, process.platform)
+      ?.approvalPolicy ?? null;
+  }
+
+  private resolveToolActionApprovalPolicy(
+    tool: ProviderTool,
+    requestedToolName: string,
+    args?: Record<string, any>
+  ): IntelligentApprovalPolicy | null {
+    const wrapperPolicy = coerceIntelligentApprovalPolicy(args?.__customToolApprovalPolicy);
+    if (wrapperPolicy) {
+      return wrapperPolicy;
+    }
+
+    const payload =
+      requestedToolName === 'p1_custom' &&
+      args?.payload &&
+      typeof args.payload === 'object' &&
+      !Array.isArray(args.payload)
+        ? (args.payload as Record<string, any>)
+        : args;
+    return this.resolveInputSchemaActionApprovalPolicy((tool as any)?.inputSchema, payload);
+  }
+
+  private containsSensitiveApprovalMutation(value: unknown): boolean {
+    if (!value || typeof value !== 'object') {
+      return false;
+    }
+
+    if (Array.isArray(value)) {
+      return value.some(entry => this.containsSensitiveApprovalMutation(entry));
+    }
+
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (
+        normalizedKey.includes('delete') ||
+        normalizedKey.includes('clear') ||
+        normalizedKey.includes('share') ||
+        normalizedKey.includes('permission') ||
+        normalizedKey.includes('publish') ||
+        normalizedKey.includes('send') ||
+        normalizedKey.includes('security') ||
+        normalizedKey.includes('credential') ||
+        normalizedKey.includes('secret') ||
+        normalizedKey.includes('protectedrange')
+      ) {
+        return true;
+      }
+      if (this.containsSensitiveApprovalMutation(nested)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private actionNameLooksSensitiveForApproval(args?: Record<string, any>): boolean {
+    if (!args || typeof args !== 'object') {
+      return false;
+    }
+    const payload =
+      args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
+        ? (args.payload as Record<string, unknown>)
+        : null;
+    const candidates = [args.action, args.operation, payload?.action, payload?.operation];
+    return candidates.some(candidate => {
+      if (typeof candidate !== 'string') {
+        return false;
+      }
+      const normalized = candidate.trim().toLowerCase();
+      return (
+        normalized.includes('share') ||
+        normalized.includes('delete') ||
+        normalized.includes('clear') ||
+        normalized.includes('publish') ||
+        normalized.includes('send') ||
+        normalized.includes('permission') ||
+        normalized.includes('security')
+      );
+    });
+  }
+
+  private resolveIntelligentApprovalPolicyRequiresApproval(params: {
+    tool: ProviderTool;
+    requestedToolName: string;
+    args?: Record<string, any>;
+  }): boolean | null {
+    if (this.actionNameLooksSensitiveForApproval(params.args)) {
+      return true;
+    }
+
+    const approvalPolicy = this.resolveToolActionApprovalPolicy(
+      params.tool,
+      params.requestedToolName,
+      params.args
+    );
+    if (approvalPolicy === 'sensitive') {
+      return true;
+    }
+    if (approvalPolicy === 'read_only') {
+      return false;
+    }
+    if (approvalPolicy === 'reversible') {
+      return this.containsSensitiveApprovalMutation(params.args);
+    }
+    return null;
+  }
+
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
@@ -8691,6 +8867,15 @@ try {
     }
 
     if (toolApprovalMode === 'intelligent') {
+      const intelligentPolicyRequiresApproval =
+        this.resolveIntelligentApprovalPolicyRequiresApproval({
+          tool,
+          requestedToolName,
+          args,
+        });
+      if (intelligentPolicyRequiresApproval !== null) {
+        return intelligentPolicyRequiresApproval;
+      }
       const riskScore = this.extractToolRiskScore(args);
       return riskScore !== null && riskScore > 75;
     }

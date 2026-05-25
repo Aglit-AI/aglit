@@ -10,12 +10,14 @@ import type {
   AglitRouteTarget,
   Provider,
   ProviderModelSettings,
+  ProviderReasoningEffort,
   SessionMessageAttachment,
   SessionSecuritySnapshot,
 } from '@aglit-ai/types';
 import {
   ALWAYS_ENABLED_TOOL_IDS,
   ROOT_AGENT_ID,
+  normalizeProviderReasoningEffort,
   providerDisplayLabel,
   resolveProviderModelSelection,
   resolveProviderVisionModelSelection,
@@ -1147,6 +1149,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   interface SystemDefaults {
     model: string | null;
     provider: Provider | null;
+    reasoningEffort: ProviderReasoningEffort | null;
     visionModel: string | null;
     visionProvider: Provider | null;
   }
@@ -1157,6 +1160,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return {
         model: resolveProviderModelSelection('aglit', null) ?? null,
         provider: 'aglit',
+        reasoningEffort: null,
         visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
         visionProvider: 'aglit',
       };
@@ -1175,6 +1179,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             ? providerSettings.chatModel
             : (resolveProviderModelSelection(provider, null) ?? null),
         provider,
+        reasoningEffort: normalizeProviderReasoningEffort(providerSettings?.reasoningEffort),
         visionModel:
           typeof providerSettings?.visionModel === 'string' &&
           providerSettings.visionModel.length > 0
@@ -1190,6 +1195,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return {
         model: resolveProviderModelSelection('aglit', null) ?? null,
         provider: 'aglit',
+        reasoningEffort: null,
         visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
         visionProvider: 'aglit',
       };
@@ -1201,6 +1207,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     (await getSystemDefaults()).model;
   const getSystemDefaultProvider = async (): Promise<Provider | null> =>
     (await getSystemDefaults()).provider;
+  const getSystemDefaultReasoningEffort = async (): Promise<ProviderReasoningEffort | null> =>
+    (await getSystemDefaults()).reasoningEffort;
   const getSystemDefaultVisionModel = async (): Promise<string | null> =>
     (await getSystemDefaults()).visionModel;
   const getSystemDefaultVisionProvider = async (): Promise<Provider | null> =>
@@ -1603,6 +1611,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         autoApproveTools, // Test mode: bypass tool approvals for this session
         provider: requestBodyProvider, // Provider override from request body (e.g., for priming)
         model: requestBodyModel, // Model override from request body
+        reasoningEffort: requestBodyReasoningEffort,
+        reasoning_effort: requestBodyReasoningEffortSnake,
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
         attachments: requestAttachments,
         imageAttachment: requestBodyImageAttachment,
@@ -2503,12 +2513,40 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         !aglitAttemptProducedAssistantOutput &&
         !wasSessionUserCancelled(actualSessionId);
 
+      const resolveModelForReasoningEffort = (
+        invocationProvider: Provider,
+        invocationModel: string | null
+      ): string | null => {
+        if (invocationProvider !== 'claude' || !effectiveReasoningEffort) {
+          return invocationModel;
+        }
+        switch (effectiveReasoningEffort) {
+          case 'low':
+            return 'claude-haiku-4-6';
+          case 'medium':
+            return 'claude-sonnet-4-6';
+          case 'high':
+          case 'xhigh':
+            return 'claude-opus-4-6';
+          default:
+            return invocationModel;
+        }
+      };
+
       const getAdditionalEnvForInvocationAttempt = (
         invocationProvider: Provider
       ): Record<string, string> | undefined => {
         const additionalEnv: Record<string, string> = {};
         if (sessionAutoApproveTools === true) {
           additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
+        }
+        if (effectiveReasoningEffort) {
+          additionalEnv.AGLIT_REASONING_EFFORT = effectiveReasoningEffort;
+          if (invocationProvider === 'codex') {
+            additionalEnv.AGLIT_CODEX_REASONING_EFFORT = effectiveReasoningEffort;
+          } else if (invocationProvider === 'claude') {
+            additionalEnv.AGLIT_CLAUDE_REASONING_EFFORT = effectiveReasoningEffort;
+          }
         }
         const currentRouteCandidate = aglitRoutedAttempt
           ? aglitRouteCandidates[aglitRouteCandidateIndex]
@@ -3009,6 +3047,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigProvider: Provider | undefined;
       let sessionPersistedProvider: Provider | undefined;
       let sessionConfigModel: string | undefined;
+      let sessionConfigReasoningEffort: ProviderReasoningEffort | null = null;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
@@ -3016,7 +3055,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
-            providerSettings?: { chatProvider?: string; chatModel?: string };
+            providerSettings?: {
+              chatProvider?: string;
+              chatModel?: string;
+              reasoningEffort?: string | null;
+            };
             providerSource?: string;
             project?: string;
             workingDirectory?: string;
@@ -3029,6 +3072,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               parsed.providerSettings.chatProvider
             ) as Provider;
             sessionConfigModel = parsed.providerSettings.chatModel || undefined;
+            sessionConfigReasoningEffort = normalizeProviderReasoningEffort(
+              parsed.providerSettings.reasoningEffort
+            );
           }
           if (sessionPersistedProvider && sessionConfigProviderSource === 'session') {
             sessionConfigProvider = sessionPersistedProvider;
@@ -3068,8 +3114,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // 6) System defaults
       const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
       const agentModel = effectiveAgentProviderSettings?.chatModel;
+      const agentReasoningEffort = normalizeProviderReasoningEffort(
+        effectiveAgentProviderSettings?.reasoningEffort
+      );
       const systemDefaultModel = await getSystemDefaultModel();
       const systemDefaultProvider = await getSystemDefaultProvider();
+      const systemDefaultReasoningEffort = await getSystemDefaultReasoningEffort();
+      const normalizedRequestBodyReasoningEffort =
+        normalizeProviderReasoningEffort(requestBodyReasoningEffort) ??
+        normalizeProviderReasoningEffort(requestBodyReasoningEffortSnake);
 
       // Normalize request body provider if provided
       const normalizedRequestBodyProvider = requestBodyProvider
@@ -3244,6 +3297,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
       effectiveModelForAgent = preferredChatModel;
+      const effectiveReasoningEffort =
+        normalizedRequestBodyReasoningEffort ??
+        sessionConfigReasoningEffort ??
+        agentReasoningEffort ??
+        systemDefaultReasoningEffort;
 
       const resolvedChatModel = resolveProviderModelSelection(
         effectiveProviderForAgent,
@@ -3729,6 +3787,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             providerSettings: {
               chatProvider: selectedProviderForSession ?? effectiveProviderForAgent,
               chatModel: selectedModelForSession ?? effectiveModelForAgent,
+              ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               visionProvider: effectiveVisionProvider,
               visionModel: effectiveVisionModel,
               ...(Array.isArray(effectiveAgentProviderSettings?.aglitRouteTargets)
@@ -4225,7 +4284,9 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
           const invocationProvider = effectiveProviderForAgent;
-          const invocationModel = effectiveModelForAgent;
+          const invocationModel = invocationProvider
+            ? resolveModelForReasoningEffort(invocationProvider, effectiveModelForAgent)
+            : effectiveModelForAgent;
           if (!invocationProvider) {
             throw new Error('No provider configured for provider invocation attempt.');
           }

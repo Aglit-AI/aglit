@@ -271,11 +271,7 @@ export function fixVenvConfig(venvName: string): void {
 /**
  * All known Python venvs that may need cross-platform fixing.
  */
-const KNOWN_VENVS = [
-  'vision',
-  'home-assistant',
-  'eventkit',
-];
+const KNOWN_VENVS = ['eventkit'];
 
 /**
  * Fix pyvenv.cfg for all known venvs.

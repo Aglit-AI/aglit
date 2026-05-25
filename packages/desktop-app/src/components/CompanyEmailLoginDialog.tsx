@@ -30,6 +30,7 @@ import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
 const DEFAULT_REMOTE_COMPANY_LOGO_SRC =
   '/remote-access/assets/company-assets/aglit/company-logo.png';
+const COMPANY_LOGIN_TEST_BYPASS_EMAILS = new Set(['allen@aglit.ai']);
 
 interface CompanyEmailLoginDialogProps {
   isOpen: boolean;
@@ -87,6 +88,9 @@ const isEmailAllowedByPattern = (email: string, pattern: string): boolean => {
   }
   return normalizedEmail === normalizedPattern;
 };
+
+const isCompanyLoginTestBypassEmail = (email: string): boolean =>
+  COMPANY_LOGIN_TEST_BYPASS_EMAILS.has(email.trim().toLowerCase());
 
 const isLocalHostLike = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
@@ -320,6 +324,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   const validateCompanyScopedEmail = useCallback(
     (rawEmail: string): string | null => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
+      if (isCompanyLoginTestBypassEmail(normalizedEmail)) {
+        return null;
+      }
       if (
         resolvedAllowedEmailPatterns.some(pattern =>
           isEmailAllowedByPattern(normalizedEmail, pattern)

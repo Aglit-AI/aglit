@@ -18,6 +18,15 @@ const normalizeString = (value: unknown): string | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
   }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    for (const key of ['id', 'displayId', 'display_id', 'sourceId', 'uuid']) {
+      const normalized = normalizeString(record[key]);
+      if (normalized) {
+        return normalized;
+      }
+    }
+  }
   return null;
 };
 
@@ -84,6 +93,13 @@ export const matchDesktopCaptureScreenSource = (params: {
 
   if (orderedDisplays.length === 1 && sources.length === 1 && requestedDisplayId === '1') {
     return sources[0] ?? null;
+  }
+
+  if (platform === 'darwin') {
+    const indexedSource = sources[requestedIndex] ?? null;
+    if (indexedSource) {
+      return indexedSource;
+    }
   }
 
   return null;

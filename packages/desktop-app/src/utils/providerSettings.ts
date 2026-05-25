@@ -222,6 +222,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       }
 
       const toolApprovalMode =
+        response.settings.toolApprovalMode === 'all' ||
         response.settings.toolApprovalMode === 'read_only' ||
         response.settings.toolApprovalMode === 'intelligent' ||
         response.settings.toolApprovalMode === 'none'

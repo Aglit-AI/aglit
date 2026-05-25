@@ -10,7 +10,7 @@ import {
   TWO_FACTOR_REQUEST_TIMEOUT_MS,
   REMOTE_SURFACE_HOST_URL,
 } from '../config/mobileRuntimeConfig';
-import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client';
+import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 

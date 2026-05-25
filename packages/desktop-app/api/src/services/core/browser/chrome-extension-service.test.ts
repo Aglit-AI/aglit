@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ChromeExtensionService } from './chrome-extension-service';
+import { ChromeExtensionService, isUsableLinuxChromeExecutable } from './chrome-extension-service';
 
 interface NativeHostProbeResultShape {
   ok: boolean;
@@ -378,6 +378,102 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     const withIdentity = service.ensureNativeMessageRequestIdentity({ type: 'openTab' });
     expect(typeof withIdentity.clientRequestId).toBe('string');
     expect(withIdentity.clientRequestId.length).toBeGreaterThan(0);
+  });
+
+  it('includes the unpacked extension when building Linux Chrome bootstrap args', () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const extensionPath = path.join(tempRoot, 'Aglit AI', 'chrome-extension');
+    fs.mkdirSync(extensionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(extensionPath, 'manifest.json'),
+      JSON.stringify({ version: '1.0.0' })
+    );
+    jest.spyOn(service, 'getExtensionInstallPath').mockReturnValue(extensionPath);
+
+    const args = service.buildLinuxChromeBootstrapArgs('Default', 'https://accounts.google.com/');
+
+    expect(args).toEqual(
+      expect.arrayContaining([
+        '--profile-directory=Default',
+        `--load-extension=${extensionPath}`,
+        '--new-window',
+        'https://accounts.google.com/',
+      ])
+    );
+  });
+
+  it('rejects Playwright-managed Chromium symlink targets as Linux Chrome candidates', () => {
+    const candidatePath = path.join(tempRoot, 'google-chrome');
+    const playwrightChromePath = path.join(
+      tempRoot,
+      '.cache',
+      'ms-playwright',
+      'chromium-1217',
+      'chrome-linux',
+      'chrome'
+    );
+    fs.mkdirSync(path.dirname(playwrightChromePath), { recursive: true });
+    fs.writeFileSync(playwrightChromePath, '#!/bin/sh\necho Chromium 147.0.7727.0\n');
+    fs.chmodSync(playwrightChromePath, 0o755);
+    fs.symlinkSync(playwrightChromePath, candidatePath);
+
+    expect(isUsableLinuxChromeExecutable(candidatePath)).toBe(false);
+  });
+
+  it('bootstraps Chrome before opening a tab when skip availability hides a disconnected extension', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const bootstrapSpy = jest
+      .spyOn(service, 'bootstrapChromeWindowForExtension')
+      .mockResolvedValue(true);
+    jest.spyOn(service, 'discoverConnectedNativeHostPort').mockResolvedValue(null);
+    const refreshSpy = jest.spyOn(service, 'refreshAvailability');
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockResolvedValue({ ok: true, tabId: 123 });
+
+    const result = await service.openTab('https://accounts.google.com/', {
+      skipAvailabilityCheck: true,
+      active: true,
+    });
+
+    expect(result).toEqual({ success: true, tabId: 123 });
+    expect(bootstrapSpy).toHaveBeenCalledWith(
+      'open-tab-unavailable',
+      'https://accounts.google.com/'
+    );
+    expect(refreshSpy).toHaveBeenCalled();
+    expect(sendNativeMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'openTab',
+        url: 'https://accounts.google.com/',
+        active: true,
+      }),
+      expect.any(Number)
+    );
+  });
+
+  it('explicitly ensures the extension connection by launching Chrome when disconnected', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    jest.spyOn(service, 'ensureNativeHostInstalled').mockResolvedValue(undefined);
+    const availabilitySpy = jest
+      .spyOn(service, 'isExtensionAvailable')
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const bootstrapSpy = jest
+      .spyOn(service, 'bootstrapChromeWindowForExtension')
+      .mockResolvedValue(true);
+    const refreshSpy = jest.spyOn(service, 'refreshAvailability');
+
+    const connected = await service.ensureExtensionConnected('https://accounts.google.com/');
+
+    expect(connected).toBe(true);
+    expect(availabilitySpy).toHaveBeenCalledTimes(2);
+    expect(bootstrapSpy).toHaveBeenCalledWith(
+      'explicit-extension-ensure',
+      'https://accounts.google.com/'
+    );
+    expect(refreshSpy).toHaveBeenCalled();
   });
 
   it('does not fall back to active tab when executeJavaScript receives a stale tabId', async () => {

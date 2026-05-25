@@ -5,7 +5,12 @@ import {
   createPublicApiClient,
   isRemoteSessionSetupRequiredReason,
 } from '@aglit-ai/public-api-client';
-import { buildWorkspacePackageReferencesPath, getLocalPublicApiOrigin, getProductionAppOrigin, } from '@aglit-ai/types';
+import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
+import {
+  buildWorkspacePackageReferencesPath,
+  getLocalPublicApiOrigin,
+  getProductionAppOrigin,
+} from '@aglit-ai/types';
 import { Smartphone } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -15,7 +20,22 @@ import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceS
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import {
-  REMOTE_API_PREFIX, buildRemoteAccessViewPath, clearPublicChatAuthSessionId, clearRemoteSessionId, clearRemoteSessionToken, getApiUrl, getPublicRemoteDeviceId, getRemoteSessionClientId, getRemoteSessionId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessAuthReady, resolveRemoteRuntimeApiBaseUrl, resolveWorkspaceIconUrl, } from '../config/api';
+  REMOTE_API_PREFIX,
+  buildRemoteAccessViewPath,
+  clearPublicChatAuthSessionId,
+  clearRemoteSessionId,
+  clearRemoteSessionToken,
+  getApiUrl,
+  getPublicRemoteDeviceId,
+  getRemoteSessionClientId,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemotePublicApiAuthHeaders,
+  getRemoteUserAuthHeaders,
+  isRemoteAccessAuthReady,
+  resolveRemoteRuntimeApiBaseUrl,
+  resolveWorkspaceIconUrl,
+} from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -24,19 +44,28 @@ import { useRemoteUserDeviceNames } from '../hooks/useRemoteUserDeviceNames';
 import type { View } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import {
-  applyRemoteResolvedContextPayload, useRemoteResolvedContextStore, } from '../stores/remoteResolvedContextStore';
+  applyRemoteResolvedContextPayload,
+  useRemoteResolvedContextStore,
+} from '../stores/remoteResolvedContextStore';
 import {
-  type RemoteRouteView, isCanonicalRemoteDeviceSurface, useRemoteRouteStore, } from '../stores/remoteRouteStore';
+  type RemoteRouteView,
+  isCanonicalRemoteDeviceSurface,
+  useRemoteRouteStore,
+} from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import {
-  detectMobileEmbed, hasMobileBridgeReady, hasMobileRemoteAuthMaterial, } from '../utils/mobileEmbed';
+  detectMobileEmbed,
+  hasMobileBridgeReady,
+  hasMobileRemoteAuthMaterial,
+} from '../utils/mobileEmbed';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
-  buildRemoteAuthenticatedAccountState, fetchRemoteAuthenticatedAccountEmail, } from '../utils/remoteAuthenticatedAccount';
+  buildRemoteAuthenticatedAccountState,
+  fetchRemoteAuthenticatedAccountEmail,
+} from '../utils/remoteAuthenticatedAccount';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
-import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
 
 const clearStaleRemoteWorkspaceSessionState = (): void => {
   clearRemoteSessionToken();
@@ -434,9 +463,7 @@ const getDemoDeviceOrder = (
   return Number.POSITIVE_INFINITY;
 };
 
-const orderDemoDevicesFirst = <
-  T extends Pick<RemoteHeaderDeviceOption, 'deviceName' | 'platform'>,
->(
+const orderDemoDevicesFirst = <T extends Pick<RemoteHeaderDeviceOption, 'deviceName' | 'platform'>>(
   devices: T[]
 ): T[] =>
   devices
@@ -934,6 +961,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       createPublicApiClient({
         baseUrl: resolveCanonicalPublicAppOrigin(),
         credentials: 'include',
+        resolveHeaders: () => getRemotePublicApiAuthHeaders(),
       }),
     []
   );
@@ -1519,10 +1547,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             ? payload.clientEncryptionPublicKey.trim()
             : '';
         if (!isMobileEmbed && serverStoredClientKey && encryptionReady) {
-          const localEncryptionInfo = await runtimeAPI.getSecurityEncryptionKeyInfo().catch((error: unknown) => {
-            console.warn('[RemoteSurface] Failed to read stored encryption key info:', error);
-            return null;
-          });
+          const localEncryptionInfo = await runtimeAPI
+            .getSecurityEncryptionKeyInfo()
+            .catch((error: unknown) => {
+              console.warn('[RemoteSurface] Failed to read stored encryption key info:', error);
+              return null;
+            });
           storedEncryptionMatchesServer =
             localEncryptionInfo?.publicKeyBase64 === serverStoredClientKey &&
             localEncryptionInfo.hasServerKey;
@@ -1620,7 +1650,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           bootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteSurface]',
             persistChatAuthSession: true,
-            persistServerEncryptionKey: encryptionReady,
+            persistServerEncryptionKey: false,
           });
         }
 

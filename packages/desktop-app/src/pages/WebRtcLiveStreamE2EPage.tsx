@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { apiClient } from '../api/api-client';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { RemoteDesktopWebRtcHostProvider } from '../components/chat/RemoteDesktopWebRtcHost';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
 import { p1_browserTools, p1_desktopTools } from '../generated/tool-client';
@@ -200,7 +202,13 @@ class FakeRTCPeerConnection {
       canvas.width = 640;
       canvas.height = 360;
       const context = canvas.getContext('2d');
-      if (context) {
+      let frame = 0;
+      let animationTimer: number | null = null;
+      const drawFrame = () => {
+        if (!context) {
+          return;
+        }
+        frame += 1;
         context.fillStyle = '#020617';
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = '#38bdf8';
@@ -209,10 +217,20 @@ class FakeRTCPeerConnection {
         context.fillStyle = '#e2e8f0';
         context.font = '24px sans-serif';
         context.fillText('Synthetic remote video', 175, 215);
-      }
+        context.fillStyle = '#f97316';
+        context.fillRect(40 + (frame % 120), 270, 48, 48);
+      };
+      drawFrame();
       const stream =
         typeof canvas.captureStream === 'function' ? canvas.captureStream(30) : new MediaStream();
+      animationTimer = window.setInterval(drawFrame, 100);
       const [track] = stream.getVideoTracks();
+      track?.addEventListener('ended', () => {
+        if (animationTimer != null) {
+          window.clearInterval(animationTimer);
+          animationTimer = null;
+        }
+      });
       this.ontrack?.({ track, streams: [stream] } as unknown as RTCTrackEvent);
     });
   }
@@ -268,6 +286,7 @@ export function WebRtcLiveStreamE2EPage() {
   const volatileMessagesRef = useRef<RecordedMessage[]>([]);
   const fallbackCallsRef = useRef<RecordedCall[]>([]);
   const signalingLogRef = useRef<Array<{ method: string; path: string }>>([]);
+  const answeredViewerSessionIdsRef = useRef<Set<string>>(new Set());
 
   const stream = useMemo(() => TEST_STREAM, []);
 
@@ -279,17 +298,45 @@ export function WebRtcLiveStreamE2EPage() {
 
   useEffect(() => {
     const originalApiCall = apiClient.call.bind(apiClient);
+    const runtimeApi = getRuntimeAPI();
+    const originalRuntimeRequestEndpoint = runtimeApi.requestEndpoint.bind(runtimeApi);
     const originalPeer = window.RTCPeerConnection;
     const originalBrowser = p1_browserTools.browser;
     const originalDesktop = p1_desktopTools.desktop;
-    let eventPollCount = 0;
+
+    const recordSignaling = (entry: { method: string; path: string }) => {
+      signalingLogRef.current.push(entry);
+      if (signalingLogRef.current.length > 100) {
+        signalingLogRef.current.splice(0, signalingLogRef.current.length - 100);
+      }
+    };
+
+    const getViewerAnswerEvents = (webrtcSessionId: unknown) => {
+      const sessionId =
+        typeof webrtcSessionId === 'string' && webrtcSessionId.length > 0
+          ? webrtcSessionId
+          : 'fake-webrtc-session';
+      if (answeredViewerSessionIdsRef.current.has(sessionId)) {
+        return { events: [] };
+      }
+      answeredViewerSessionIdsRef.current.add(sessionId);
+      return {
+        events: [
+          {
+            type: 'answer',
+            timestamp: Date.now(),
+            payload: { sdp: 'fake-answer-sdp' },
+          },
+        ],
+      };
+    };
 
     const reset = () => {
       reliableMessagesRef.current.length = 0;
       volatileMessagesRef.current.length = 0;
       fallbackCallsRef.current.length = 0;
       signalingLogRef.current.length = 0;
-      eventPollCount = 0;
+      answeredViewerSessionIdsRef.current.clear();
     };
 
     (window as any).RTCPeerConnection = class extends FakeRTCPeerConnection {
@@ -299,7 +346,7 @@ export function WebRtcLiveStreamE2EPage() {
     };
 
     (apiClient as any).call = async ({ method, path }: { method: string; path: string }) => {
-      signalingLogRef.current.push({ method, path });
+      recordSignaling({ method, path });
       if (method === 'POST' && path.endsWith('/remote-desktop/webrtc/sessions')) {
         return { sessionId: 'fake-webrtc-session' };
       }
@@ -310,24 +357,43 @@ export function WebRtcLiveStreamE2EPage() {
         return { ok: true };
       }
       if (method === 'GET' && path.includes('/events?role=viewer')) {
-        if (eventPollCount === 0) {
-          eventPollCount += 1;
-          return {
-            events: [
-              {
-                type: 'answer',
-                timestamp: Date.now(),
-                payload: { sdp: 'fake-answer-sdp' },
-              },
-            ],
-          };
-        }
-        return { events: [] };
+        const sessionId = path.match(/\/webrtc\/sessions\/([^/?]+)/)?.[1];
+        return getViewerAnswerEvents(sessionId);
       }
       if (method === 'DELETE' && path.includes('/remote-desktop/webrtc/sessions/')) {
         return { ok: true };
       }
       return originalApiCall({ method, path } as any);
+    };
+
+    (runtimeApi as any).requestEndpoint = async (endpoint: string, options?: any) => {
+      recordSignaling({
+        method: String(endpoint),
+        path: JSON.stringify({
+          input: options?.input ?? null,
+          query: options?.query ?? null,
+        }),
+      });
+      if (endpoint === RuntimeApiEndpoint.CREATE_REMOTE_DESKTOP_WEB_RTC_SESSION) {
+        return { sessionId: 'fake-webrtc-session' };
+      }
+      if (
+        endpoint === RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_OFFER ||
+        endpoint === RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE ||
+        endpoint === RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION
+      ) {
+        return { ok: true };
+      }
+      if (endpoint === RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS) {
+        if (options?.input?.role === 'viewer') {
+          return getViewerAnswerEvents(options?.input?.webrtcSessionId);
+        }
+        return { events: [] };
+      }
+      if (endpoint === RuntimeApiEndpoint.LIST_ALL_REMOTE_DESKTOP_WEB_RTC_SESSIONS) {
+        return { sessions: [] };
+      }
+      return originalRuntimeRequestEndpoint(endpoint as any, options);
     };
 
     (p1_browserTools as any).browser = async (args: Record<string, unknown>, reason?: string) => {
@@ -367,6 +433,7 @@ export function WebRtcLiveStreamE2EPage() {
     return () => {
       window.clearTimeout(timer);
       (apiClient as any).call = originalApiCall;
+      (runtimeApi as any).requestEndpoint = originalRuntimeRequestEndpoint;
       (window as any).RTCPeerConnection = originalPeer;
       (p1_browserTools as any).browser = originalBrowser;
       (p1_desktopTools as any).desktop = originalDesktop;

@@ -346,6 +346,14 @@ const USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS',
   60_000
 );
+const USER_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_TIMEOUT_MS = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_TIMEOUT_MS',
+  60_000
+);
+const USER_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_INTERVAL_MS = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_INTERVAL_MS',
+  2_000
+);
 const USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS',
   USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
@@ -1385,7 +1393,10 @@ export class RemoteAccessService extends EventEmitter {
         this.isManagedRemoteAccessRuntime() || !userId
           ? true
           : await this.getUserRemoteAccessSetting(userId);
-      const tunnelUrl = this.userRemoteAccessTunnel?.info?.url ?? null;
+      const tunnelUrl =
+        this.userRemoteAccessTunnel?.info?.status === 'active'
+          ? (this.userRemoteAccessTunnel.info.url ?? null)
+          : null;
       return { enabled, tunnelUrl };
     } catch (error) {
       this.log(
@@ -6570,6 +6581,36 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+  private async waitForUserRemoteAccessTunnelReachability(tunnelUrl: string): Promise<boolean> {
+    const deadline = Date.now() + USER_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_TIMEOUT_MS;
+    let attempt = 1;
+
+    while (true) {
+      const reachable = await this.checkTunnelReachability(
+        tunnelUrl,
+        USER_REMOTE_ACCESS_AGENT_ID
+      );
+      if (reachable) {
+        return true;
+      }
+
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        return false;
+      }
+
+      const delayMs = Math.min(
+        USER_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_INTERVAL_MS,
+        remainingMs
+      );
+      verboseLog(
+        `⏳ [UserRemoteAccess] Waiting for named tunnel reachability (${attempt}); retrying in ${delayMs}ms`
+      );
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+      attempt += 1;
+    }
+  }
+
   private async tryRestoreUserRemoteAccessTunnel(
     userId: string,
     desiredPort: number
@@ -6658,7 +6699,15 @@ export class RemoteAccessService extends EventEmitter {
         );
       }
     } else {
-      // No running process - must verify tunnel is actually reachable (e.g., external tunnel management)
+      if (expectedTunnelUrl) {
+        await this.clearUserTunnelState(userId);
+        verboseLog(
+          `❌ [UserRemoteAccess] Stored managed tunnel ${storedState.tunnelUrl} has no running connector; provisioning new tunnel`
+        );
+        return null;
+      }
+
+      // No running process for a non-managed/external tunnel - verify it is actually reachable.
       verboseLog(
         `🔍 [UserRemoteAccess] No running cloudflared process found, verifying tunnel reachability...`
       );
@@ -6869,8 +6918,8 @@ export class RemoteAccessService extends EventEmitter {
         }
 
         tunnelInfo.url = normalizedTunnelUrl;
-        tunnelInfo.status = 'active';
-        tunnelInfo.lastHeartbeat = new Date().toISOString();
+        tunnelInfo.status = 'starting';
+        tunnelInfo.lastHeartbeat = undefined;
 
         if (this.userRemoteAccessTunnel) {
           this.userRemoteAccessTunnel.info = tunnelInfo;
@@ -6878,6 +6927,44 @@ export class RemoteAccessService extends EventEmitter {
 
         if (tunnelProcess.pid) {
           this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
+        }
+
+        this.userRemoteAccessPendingReachabilityVerification = true;
+        this.clearPendingUserTunnelVerification();
+
+        // Keep stdout/stderr listeners attached so cloudflared diagnostics continue to flow.
+
+        let isReachable = false;
+        try {
+          isReachable =
+            await this.waitForUserRemoteAccessTunnelReachability(normalizedTunnelUrl);
+        } catch (error) {
+          console.warn(
+            `⚠️ [UserRemoteAccess] Could not verify tunnel reachability during startup: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+
+        if (!isReachable) {
+          this.userRemoteAccessPendingReachabilityVerification = true;
+          this.schedulePendingUserTunnelVerification();
+          console.warn(
+            `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} did not become reachable during startup`
+          );
+          if (!startupSettled) {
+            startupSettled = true;
+            void this.cleanupUserRemoteAccessTunnel();
+            reject(new Error('User remote access tunnel did not become reachable during startup'));
+          }
+          return;
+        }
+
+        tunnelInfo.status = 'active';
+        tunnelInfo.lastHeartbeat = new Date().toISOString();
+
+        if (this.userRemoteAccessTunnel) {
+          this.userRemoteAccessTunnel.info = tunnelInfo;
         }
 
         this.userRemoteAccessPendingReachabilityVerification = false;
@@ -6890,32 +6977,6 @@ export class RemoteAccessService extends EventEmitter {
             savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
             lastSeenAt: tunnelInfo.lastHeartbeat,
           });
-        }
-
-        // Keep stdout/stderr listeners attached so cloudflared diagnostics continue to flow.
-
-        // Check if tunnel is immediately reachable, warn if not (Cloudflare edge propagation can take up to 60s)
-        try {
-          const isReachable = await this.checkTunnelReachability(
-            normalizedTunnelUrl,
-            USER_REMOTE_ACCESS_AGENT_ID
-          );
-          if (!isReachable) {
-            this.userRemoteAccessPendingReachabilityVerification = true;
-            this.schedulePendingUserTunnelVerification();
-            console.warn(
-              `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} not yet reachable; scheduling connector verification`
-            );
-          } else {
-            this.userRemoteAccessPendingReachabilityVerification = false;
-            this.clearPendingUserTunnelVerification();
-          }
-        } catch {
-          this.userRemoteAccessPendingReachabilityVerification = true;
-          this.schedulePendingUserTunnelVerification();
-          console.warn(
-            `⚠️ [UserRemoteAccess] Could not verify tunnel reachability; scheduling connector verification`
-          );
         }
 
         if (startupSettled) {

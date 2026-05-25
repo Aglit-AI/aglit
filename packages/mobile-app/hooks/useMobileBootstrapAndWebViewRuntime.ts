@@ -5,7 +5,10 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
-import { arrayBufferToBase64, deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client';
+import {
+  arrayBufferToBase64,
+  deriveECDHPublicKeyBase64,
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 const resolveMountedTargetDeviceId = (
   target: { deviceId?: unknown } | null | undefined,

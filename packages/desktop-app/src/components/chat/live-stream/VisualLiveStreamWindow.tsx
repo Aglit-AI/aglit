@@ -25,12 +25,11 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2 } from 'lucide-react';
 
-import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
-import { signUrl } from '@aglit-ai/crypto';
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -729,7 +728,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       return;
     }
 
-    void signUrl(rawFrameSrc)
+    void runtimeAPI
+      .signSecurityUrl(rawFrameSrc)
       .then(next => {
         if (requestId !== signRequestIdRef.current) {
           return;

@@ -257,8 +257,13 @@ export function createTerminalSessionsRouter(
     }
 
     // Check if this is a live session
-    const session = deps.terminalService.getSession(windowId);
-    const isLive = session?.isActive === true;
+    let session = deps.terminalService.getSession(windowId);
+    let isLive = session ? deps.terminalService.hasLiveSession(windowId) : false;
+    if (session && !isLive) {
+      deps.terminalService.ensureInteractivePty(windowId);
+      session = deps.terminalService.getSession(windowId);
+      isLive = session ? deps.terminalService.hasLiveSession(windowId) : false;
+    }
 
     // Set up SSE headers
     res.setHeader('Content-Type', 'text/event-stream');

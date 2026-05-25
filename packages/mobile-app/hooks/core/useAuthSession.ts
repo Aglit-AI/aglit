@@ -14,13 +14,12 @@ import {
   APPLE_OAUTH_REDIRECT_URI,
   FACEBOOK_APP_ID,
   FACEBOOK_OAUTH_REDIRECT_URI,
-  GOOGLE_LOGIN_ANDROID_CLIENT_ID,
   GOOGLE_LOGIN_IOS_CLIENT_ID,
   GOOGLE_LOGIN_WEB_CLIENT_ID,
   GOOGLE_OAUTH_REDIRECT_URI,
   X_OAUTH_REDIRECT_URI,
 } from '../../config/mobileRuntimeConfig';
-import { deriveAESKey, generateNonce } from '@aglit-ai/public-api-client';
+import { deriveAESKey, generateNonce } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { setMobileTelemetryAccessToken } from '../../datadog';
 import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
@@ -530,7 +529,6 @@ export function useAuthSession(props: any) {
       const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         webClientId: GOOGLE_LOGIN_WEB_CLIENT_ID,
         iosClientId: GOOGLE_LOGIN_IOS_CLIENT_ID,
-        ...(Platform.OS === 'android' ? { androidClientId: GOOGLE_LOGIN_ANDROID_CLIENT_ID } : {}),
         offlineAccess: true,
         scopes: ['openid', 'email', 'profile'],
       };

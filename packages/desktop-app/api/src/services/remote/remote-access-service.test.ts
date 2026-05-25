@@ -738,6 +738,49 @@ describe('User remote access tunnel restoration', () => {
     expect(storedState?.tunnelUrl).toBe(newInfo.url);
   });
 
+  test('does not reuse managed stored tunnel without a running connector process', async () => {
+    const userId = 'test-user';
+    const staleUrl = 'https://managed-device-api.aglit.ai';
+    const savedAt = new Date(Date.now() - 60_000).toISOString();
+    await (remoteAccessService as any).saveUserTunnelState(userId, {
+      tunnelUrl: staleUrl,
+      localPort: 49118,
+      savedAt,
+      lastSeenAt: savedAt,
+    });
+
+    (remoteAccessService as any).tunnelProvider = {
+      getConfiguredTunnelUrl: () => staleUrl,
+      normalizeUrl: (value: string) => value,
+    };
+    (remoteAccessService as any).getRegisteredDeviceInfo = jest.fn<() => Promise<any>>()
+      .mockResolvedValue({
+        deviceId: 'managed-device',
+        deviceName: 'Managed Device',
+      });
+
+    const reachabilitySpy = jest.spyOn(remoteAccessService as any, 'checkTunnelReachability');
+    const newInfo = {
+      targetType: 'user' as const,
+      agentId: undefined,
+      userId,
+      url: 'https://managed-device-api.aglit.ai',
+      localPort: 49118,
+      startedAt: new Date().toISOString(),
+      lastHeartbeat: new Date().toISOString(),
+      status: 'active' as const,
+    };
+    const startupSpy = jest
+      .spyOn(remoteAccessService as any, 'startUserRemoteAccessTunnelProcess')
+      .mockResolvedValue(newInfo);
+
+    const info = await (remoteAccessService as any).ensureUserRemoteAccessTunnelInitialized(userId);
+
+    expect(info).toBe(newInfo);
+    expect(reachabilitySpy).not.toHaveBeenCalled();
+    expect(startupSpy).toHaveBeenCalledWith(userId);
+  });
+
   test('marks restored tunnel for immediate verification when gateway is still initializing', async () => {
     const userId = 'test-user';
     const tunnelUrl = 'https://persisted-api.aglit.ai';
@@ -903,6 +946,55 @@ describe('User remote access tunnel restoration', () => {
       expect.stringContaining('user remote access ensure failed'),
       60_000
     );
+  });
+
+  test('does not expose user tunnel URL before startup reachability succeeds', async () => {
+    const remoteAccessServiceAny = remoteAccessService as any;
+    remoteAccessServiceAny.resolveUserRemoteAccessOwnerId = jest
+      .fn<() => Promise<null>>()
+      .mockResolvedValue(null);
+    remoteAccessServiceAny.userRemoteAccessTunnel = {
+      process: {
+        pid: 1234,
+        kill: () => true,
+        killed: false,
+      },
+      info: {
+        targetType: 'user',
+        agentId: undefined,
+        userId: 'test-user',
+        url: 'https://starting-api.aglit.ai',
+        localPort: 49118,
+        startedAt: new Date().toISOString(),
+        status: 'starting',
+      },
+    };
+
+    const info = await remoteAccessService.getUserRemoteAccessInfo();
+
+    expect(info.enabled).toBe(true);
+    expect(info.tunnelUrl).toBeNull();
+  });
+
+  test('retries user tunnel startup reachability before returning success', async () => {
+    jest.useFakeTimers();
+    const remoteAccessServiceAny = remoteAccessService as any;
+    const reachabilitySpy = jest
+      .spyOn(remoteAccessServiceAny, 'checkTunnelReachability')
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    const waitPromise = remoteAccessServiceAny.waitForUserRemoteAccessTunnelReachability(
+      'https://starting-api.aglit.ai'
+    );
+
+    await Promise.resolve();
+    expect(reachabilitySpy).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(2_000);
+
+    await expect(waitPromise).resolves.toBe(true);
+    expect(reachabilitySpy).toHaveBeenCalledTimes(2);
   });
 
   test('re-arms connector recovery every minute while verification remains pending', async () => {

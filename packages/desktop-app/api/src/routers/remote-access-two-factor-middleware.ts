@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { Request, RequestHandler, Response } from 'express';
 import { container } from 'tsyringe';
 import type {
@@ -25,6 +26,7 @@ const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
+const RESPONSE_ENCRYPTION_KEY = Symbol('aglitResponseEncryptionKey');
 
 type RemoteAccessEncryptedBodyRequest = RemoteAccessRequest & {
   decryptedBody?: unknown;
@@ -89,6 +91,17 @@ const sanitizeHeaderValue = (value: unknown): string | null => {
 const getHeaderValue = (req: RemoteAccessRequest, name: string): string | null =>
   sanitizeHeaderValue(req.headers?.[name]);
 
+const fingerprintBufferForLog = (value: Buffer): string =>
+  createHash('sha256').update(value).digest('hex').slice(0, 12);
+
+const fingerprintValueForLog = (value: unknown): string | null => {
+  const normalized = typeof value === 'string' ? value.trim() : '';
+  if (!normalized) {
+    return null;
+  }
+  return createHash('sha256').update(normalized).digest('hex').slice(0, 12);
+};
+
 const getClientInstanceId = (req: RemoteAccessRequest): string | null => {
   const header = getHeaderValue(req, HEADER_CLIENT_INSTANCE);
   if (header) {
@@ -111,6 +124,7 @@ const wrapResponseEncryption = (
   encryptionKey: Buffer,
   sessionService: RemoteSessionService
 ): void => {
+  (res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_KEY] = encryptionKey;
   if ((res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_FLAG]) {
     return;
   }
@@ -122,7 +136,10 @@ const wrapResponseEncryption = (
       ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
       return originalJson(body);
     }
-    const encrypted = sessionService.encryptPayloadWithKey(encryptionKey, body);
+    const activeEncryptionKey =
+      ((res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_KEY] as Buffer | undefined) ??
+      encryptionKey;
+    const encrypted = sessionService.encryptPayloadWithKey(activeEncryptionKey, body);
     res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
     ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
     return originalJson(encrypted);
@@ -131,12 +148,12 @@ const wrapResponseEncryption = (
   (res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_FLAG] = true;
 };
 
-const decryptRequestBodyIfNeeded = (
+const decryptRequestBodyIfNeeded = async (
   req: RemoteAccessRequest,
   res: Response,
   encryptionKey: Buffer,
   sessionService: RemoteSessionService
-): boolean => {
+): Promise<boolean> => {
   const payload = req.body as EncryptedPayloadEnvelope | undefined;
   if (!sessionService.isEncryptedEnvelope(payload)) {
     return true;
@@ -148,14 +165,74 @@ const decryptRequestBodyIfNeeded = (
     (req as RemoteAccessEncryptedBodyRequest).decryptedBody = decrypted;
     return true;
   } catch (error) {
+    const remoteUserEmail = req.remoteUser?.email;
+    if (remoteUserEmail) {
+      const originalSessionId = req.remoteSession?.sessionId ?? null;
+      const activeSessions = await sessionService.findActiveSessionsForDevice({
+        userEmail: remoteUserEmail,
+        userAgent: req.get('user-agent') ?? undefined,
+        clientInstanceId: getClientInstanceId(req),
+        ipAddress: getClientIpAddress(req as Request),
+      });
+      for (const candidate of activeSessions) {
+        if (candidate.sessionId === req.remoteSession?.sessionId) {
+          continue;
+        }
+        try {
+          const candidateEncryptionContext = await sessionService.getEncryptionContext(
+            candidate.sessionId
+          );
+          const decrypted = sessionService.decryptPayloadWithKey(
+            candidateEncryptionContext.key,
+            payload
+          );
+          req.remoteSession = candidate;
+          req.encryptionKey = candidateEncryptionContext.key;
+          req.encryptionKeyAlgorithm =
+            candidateEncryptionContext.algorithm as EncryptionKeyAlgorithm;
+          (res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_KEY] =
+            candidateEncryptionContext.key;
+          const serverPublicKey = await sessionService.getServerEncryptionPublicKey(
+            candidate.sessionId
+          );
+          if (serverPublicKey) {
+            res.setHeader(HEADER_SERVER_ENCRYPTION_KEY, serverPublicKey);
+            ensureExposedHeaders(res, [HEADER_SERVER_ENCRYPTION_KEY, 'X-Aglit-Encrypted']);
+          }
+          req.body = decrypted;
+          (req as RemoteAccessEncryptedBodyRequest).decryptedBody = decrypted;
+          console.warn('[RemoteAccess] Recovered encrypted request with alternate session key', {
+            path: req.originalUrl ?? req.url,
+            method: req.method,
+            originalSessionId,
+            recoveredSessionId: candidate.sessionId,
+          });
+          return true;
+        } catch {
+          // Try the next active session for this browser/device binding.
+        }
+      }
+    }
+
     console.error('❌ [RemoteAccess] Failed to decrypt request payload:', error);
-    console.warn('[RemoteAccess] Rejecting encrypted request payload during remote session verify', {
+    const logContext = {
       path: req.originalUrl ?? req.url,
       method: req.method,
+      sessionId: req.remoteSession?.sessionId ?? null,
+      encryptionKeyFingerprint: fingerprintBufferForLog(encryptionKey),
+      clientEncryptionKeyFingerprint: fingerprintValueForLog(req.remoteSession?.encryptionPublicKey),
+      serverEncryptionKeyFingerprint: fingerprintValueForLog(
+        req.remoteSession?.encryptionServerPublicKey
+      ),
       hasRemoteSession: typeof req.headers['x-aglit-remote-session'] === 'string',
       hasNonceHeader: typeof req.headers[HEADER_REQUEST_NONCE.toLowerCase()] === 'string',
       hasSignatureHeader: typeof req.headers[HEADER_REQUEST_SIGNATURE.toLowerCase()] === 'string',
-    });
+    };
+    console.warn(
+      `[RemoteAccess] Rejecting encrypted request payload during remote session verify ${JSON.stringify(
+        logContext
+      )}`
+    );
     res.status(401).json({
       authenticated: false,
       requiresTwoFactor: true,
@@ -268,6 +345,24 @@ const validateSessionForRequest = async (
     reason?: RemoteSessionFailureReason;
   } | null = null;
 
+  if (token) {
+    tokenResult = await remoteSessionService.validateSessionToken({
+      userEmail: remoteUserEmail,
+      sessionToken: token,
+      userAgent,
+      ipAddress: clientIp,
+    });
+
+    if (tokenResult.session) {
+      return {
+        session: tokenResult.session,
+        reason: tokenResult.reason,
+        token,
+        source,
+      };
+    }
+  }
+
   const signatureInfo = getSignatureInfo(req);
   if (signatureInfo.signature && signatureInfo.nonce && signatureInfo.source) {
     let signatureResult;
@@ -304,24 +399,6 @@ const validateSessionForRequest = async (
         reason: signatureResult.reason,
         token: null,
         source: 'device',
-      };
-    }
-  }
-
-  if (token) {
-    tokenResult = await remoteSessionService.validateSessionToken({
-      userEmail: remoteUserEmail,
-      sessionToken: token,
-      userAgent,
-      ipAddress: clientIp,
-    });
-
-    if (tokenResult.session) {
-      return {
-        session: tokenResult.session,
-        reason: tokenResult.reason,
-        token,
-        source,
       };
     }
   }
@@ -498,7 +575,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         }
         const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
         if (remoteSessionService.isEncryptedEnvelope(payload)) {
-          const decrypted = decryptRequestBodyIfNeeded(
+          const decrypted = await decryptRequestBodyIfNeeded(
             remoteReq,
             response,
             encryptionContext.key,

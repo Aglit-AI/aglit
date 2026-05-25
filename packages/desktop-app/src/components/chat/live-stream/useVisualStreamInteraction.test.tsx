@@ -50,6 +50,57 @@ const ClickHarness = ({
   );
 };
 
+const DirectInputHarness = ({
+  directInputTransport,
+}: {
+  directInputTransport: {
+    isReady: () => boolean;
+    sendReliable: (payload: Record<string, unknown>) => boolean;
+    sendVolatile: (payload: Record<string, unknown>) => boolean;
+  };
+}) => {
+  const interaction = useVisualStreamInteraction({
+    sessionId: 'session-1',
+    agentId: 'agent-1',
+    streamType: 'desktop',
+    displayId: 2,
+    enabled: true,
+    directInputTransport,
+  });
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          void interaction.click({
+            x: 100,
+            y: 120,
+            clickType: 'left',
+            coordinateSystem: 'display',
+          })
+        }
+      >
+        Direct click
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void interaction.drag({
+            fromX: 100,
+            fromY: 120,
+            toX: 220,
+            toY: 260,
+            coordinateSystem: 'display',
+          })
+        }
+      >
+        Direct drag
+      </button>
+    </>
+  );
+};
+
 describe('useVisualStreamInteraction', () => {
   beforeEach(() => {
     executeToolMock.mockReset();
@@ -128,6 +179,67 @@ describe('useVisualStreamInteraction', () => {
       })
     );
     expect(executeToolMock).not.toHaveBeenCalled();
+  });
+
+  it('sends desktop display-coordinate clicks over the reliable WebRTC channel', async () => {
+    const sendReliable = jest.fn(() => true);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable,
+          sendVolatile: jest.fn(() => true),
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct click'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendReliable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'click',
+        x: 100,
+        y: 120,
+        clickType: 'left',
+        coordinateSystem: 'display',
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          displayId: 2,
+        }),
+      })
+    );
+  });
+
+  it('sends desktop display-coordinate drags over the reliable WebRTC channel', async () => {
+    const sendReliable = jest.fn(() => true);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable,
+          sendVolatile: jest.fn(() => true),
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct drag'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendReliable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'drag',
+        fromX: 100,
+        fromY: 120,
+        toX: 220,
+        toY: 260,
+        coordinateSystem: 'display',
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          displayId: 2,
+        }),
+      })
+    );
   });
 });
 

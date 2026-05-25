@@ -55,6 +55,7 @@ import {
 
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import { startDevLogJanitor } from './services/dev/dev-log-janitor';
+import { getDesktopBuildInfo } from './build-info';
 import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
@@ -569,6 +570,7 @@ export async function createApp(
       status: 'ok',
       timestamp: new Date().toISOString(),
       mode: 'standalone',
+      buildInfo: getDesktopBuildInfo(),
       services: ['agents', 'chat', 'tools'],
     });
   });
@@ -693,7 +695,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
   }
 
-  // Prewarm TTS/STT and provider caches in background (all in parallel)
+  // Prewarm provider caches in background.
   if (!skipWarmup) {
     // Pre-warm tool cache to avoid cold start latency on first request
     services.toolsProviderService.getAllProviderTools().catch((err: any) => {
@@ -701,13 +703,11 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     });
     console.log('[API Server] Tool cache warmup started');
 
-    // Load all warmup modules in parallel, then kick off their async warmup functions
+    // Load warmup modules in parallel, then kick off their async warmup functions.
     Promise.allSettled([
       import('./services/provider/adapters/claude-adapter'),
-      import('./services/voice/cartesia-speech-service'),
-      import('./services/voice/voice-stt-service'),
       import('./services/core/window/window-management-service'),
-    ]).then(([claudeResult, cartesiaResult, sttResult, windowResult]) => {
+    ]).then(([claudeResult, windowResult]) => {
       // Claude adapter cache warmup
       if (claudeResult.status === 'fulfilled') {
         claudeResult.value.initializeClaudeAdapterCache?.().catch((err: any) => {
@@ -715,19 +715,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
         });
       } else {
         console.warn('[API Server] Failed to import Claude adapter:', claudeResult.reason);
-      }
-
-      // Cartesia speech warmup
-      if (cartesiaResult.status === 'fulfilled') {
-        cartesiaResult.value.prewarmCartesiaSpeech?.().catch((err: any) => {
-          console.warn('[API Server] Cartesia warmup failed:', err.message);
-        });
-      } else {
-        console.warn('[API Server] Cartesia warmup import failed:', cartesiaResult.reason);
-      }
-
-      if (sttResult.status === 'rejected') {
-        console.warn('[API Server] Failed to import STT service:', sttResult.reason);
       }
 
       // Window enumeration warmup

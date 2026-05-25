@@ -170,6 +170,27 @@ describe('UserOAuthRouter Google auth defaults', () => {
       ])
     );
   });
+
+  it('adds identity scopes to Google Sheets OAuth requests', () => {
+    const router = new UserOAuthRouter({} as any);
+
+    const scopes = (router as any).withGoogleIdentityScopesForOAuth(
+      (router as any).resolveRequestedGoogleScopes(
+        'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets'
+      )
+    );
+
+    expect(scopes).toEqual(
+      expect.arrayContaining([
+        'openid',
+        'https://www.googleapis.com/auth/userinfo.profile',
+        'https://www.googleapis.com/auth/userinfo.email',
+        'https://www.googleapis.com/auth/drive',
+        'https://www.googleapis.com/auth/drive.file',
+        'https://www.googleapis.com/auth/spreadsheets',
+      ])
+    );
+  });
 });
 
 describe('UserOAuthRouter Google mailbox status', () => {

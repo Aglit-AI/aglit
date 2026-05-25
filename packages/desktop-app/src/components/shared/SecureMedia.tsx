@@ -12,11 +12,9 @@ import { AudioHTMLAttributes, ImgHTMLAttributes, TrackHTMLAttributes, VideoHTMLA
 
 import {
   API_CONFIG, REMOTE_API_PREFIX, ensureRemoteAgentContext, getApiUrl, getPublicChatSessionOwnerToken, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessAuthReady, isRemoteAccessPagePath, isRemoteChatPagePath, isRemoteUserChat, readMetaContent, } from '../../config/api';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
-import { type EncryptedPayloadEnvelope } from '@aglit-ai/crypto';
-import { decryptPayload, isEncryptedEnvelope } from '@aglit-ai/crypto';
-import { getSigningHeaders, signUrl } from '@aglit-ai/crypto';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;
@@ -947,7 +945,7 @@ async function fetchWithSignedHeaders(
         try {
           // Sign with empty body for GET requests.
           // Generate per-attempt headers to avoid nonce replay on retries.
-          const signingHeaders = await getSigningHeaders({});
+          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -1040,8 +1038,8 @@ async function fetchWithSignedHeaders(
     const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
     const contentType = finalResponse.headers.get('content-type') || '';
     if (encryptedHeader) {
-      const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
-      if (!isEncryptedEnvelope(envelope)) {
+      const envelope = (await finalResponse.json()) as RuntimeEncryptedPayloadEnvelope;
+      if (!runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
         throw new Error('Encrypted media payload malformed');
       }
       return await decryptBinaryEnvelope(envelope, lastUrlUsed);
@@ -1050,8 +1048,8 @@ async function fetchWithSignedHeaders(
     if (contentType.includes('application/json')) {
       const jsonText = await finalResponse.text();
       try {
-        const envelope = JSON.parse(jsonText) as EncryptedPayloadEnvelope;
-        if (isEncryptedEnvelope(envelope)) {
+        const envelope = JSON.parse(jsonText) as RuntimeEncryptedPayloadEnvelope;
+        if (runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
           return await decryptBinaryEnvelope(envelope, lastUrlUsed);
         }
       } catch (parseError) {
@@ -1193,7 +1191,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     const headers: Record<string, string> = { ...baseHeaders };
     if (shouldSign) {
       try {
-        const signingHeaders = await getSigningHeaders({});
+        const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
         if (signingHeaders) {
           headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
           headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -1270,15 +1268,15 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
   const contentType = finalResponse.headers.get('content-type') || '';
   if (encryptedHeader) {
-    const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
+    const envelope = (await finalResponse.json()) as RuntimeEncryptedPayloadEnvelope;
     return await decryptTextEnvelope(envelope, lastUrlUsed);
   }
 
   if (contentType.includes('application/json')) {
     try {
       const clone = finalResponse.clone();
-      const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
-      if (isEncryptedEnvelope(envelope)) {
+      const envelope = (await clone.json()) as RuntimeEncryptedPayloadEnvelope;
+      if (runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
         return await decryptTextEnvelope(envelope, lastUrlUsed);
       }
     } catch (parseError) {
@@ -1342,7 +1340,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     const headers: Record<string, string> = { ...baseHeaders };
     if (shouldSign) {
       try {
-        const signingHeaders = await getSigningHeaders({});
+        const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
         if (signingHeaders) {
           headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
           headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -1420,7 +1418,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   const contentType = finalResponse.headers.get('content-type') || '';
 
   if (encryptedHeader) {
-    const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
+    const envelope = (await finalResponse.json()) as RuntimeEncryptedPayloadEnvelope;
     const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
     return dataUrlToArrayBuffer(dataUrl);
   }
@@ -1428,8 +1426,8 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   if (contentType.includes('application/json')) {
     const jsonText = await finalResponse.text();
     try {
-      const envelope = JSON.parse(jsonText) as EncryptedPayloadEnvelope;
-      if (isEncryptedEnvelope(envelope)) {
+      const envelope = JSON.parse(jsonText) as RuntimeEncryptedPayloadEnvelope;
+      if (runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
         const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
         return dataUrlToArrayBuffer(dataUrl);
       }
@@ -1622,12 +1620,12 @@ function inferMimeTypeFromBinary(bytes: Uint8Array): string | undefined {
 }
 
 async function decryptBinaryEnvelope(
-  envelope: EncryptedPayloadEnvelope,
+  envelope: RuntimeEncryptedPayloadEnvelope,
   sourceUrl?: string
 ): Promise<string> {
   let decrypted: any;
   try {
-    decrypted = await decryptPayload(envelope);
+    decrypted = await runtimeAPI.decryptSecurityPayload(envelope);
   } catch (decryptError) {
     console.warn('[SecureMedia] Decryption failed, triggering re-auth:', decryptError);
     if (typeof window !== 'undefined') {
@@ -1668,12 +1666,12 @@ async function decryptBinaryEnvelope(
 }
 
 async function decryptTextEnvelope(
-  envelope: EncryptedPayloadEnvelope,
+  envelope: RuntimeEncryptedPayloadEnvelope,
   sourceUrl?: string
 ): Promise<string> {
   let decrypted: any;
   try {
-    decrypted = await decryptPayload(envelope);
+    decrypted = await runtimeAPI.decryptSecurityPayload(envelope);
   } catch (decryptError) {
     console.warn('[SecureMedia] Decryption failed, triggering re-auth:', decryptError);
     if (typeof window !== 'undefined') {
@@ -1822,7 +1820,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         }
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
         try {
-          const signedUrl = await signUrl(resolvedSrc);
+          const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
           if (
             mountedRef.current &&
             currentUrlRef.current === resolvedSrc &&
@@ -1934,7 +1932,7 @@ export const SecureVideo = memo(function SecureVideo({
       // Prefer direct URL signing for videos so the media element can use byte-range requests.
       // This avoids loading large movies into memory as data URLs on mobile.
       try {
-        const signedUrl = await signUrl(src);
+        const signedUrl = await runtimeAPI.signSecurityUrl(src);
         if (hasUrlSignature(signedUrl)) {
           if (mountedRef.current && currentUrlRef.current === src) {
             setDataSrc(signedUrl);

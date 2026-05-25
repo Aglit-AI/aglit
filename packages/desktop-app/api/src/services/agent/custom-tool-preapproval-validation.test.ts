@@ -1223,6 +1223,222 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('uses custom tool action metadata to avoid intelligent approvals for reversible Google Sheets edits', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+    const googleSheetsInputSchema = {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['create_sheet', 'update_values'],
+          x_aglit_ai_action_presentation: {
+            create_sheet: {
+              actionLabel: 'Create Sheet',
+              x_aglit_ai_approval_policy: 'reversible',
+            },
+            update_values: {
+              actionLabel: 'Update Values',
+              x_aglit_ai_approval_policy: 'reversible',
+            },
+          },
+        },
+      },
+    };
+    const mockToolsProvider = {
+      findTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_google_sheets',
+        name: 'custom_web_google_sheets',
+        providerType: 'local',
+        providerId: 'local',
+        inputSchema: googleSheetsInputSchema,
+        isReadOnly: false,
+      }),
+    };
+
+    for (const payload of [
+      { action: 'create_sheet', body: { properties: { title: 'Approval Policy Test' } } },
+      {
+        action: 'update_values',
+        pathParams: { spreadsheetId: 'sheet-1', range: 'A1:B2' },
+        body: { values: [['Name', 'Score']] },
+      },
+    ]) {
+      const args: Record<string, unknown> = {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_google_sheets',
+        payload,
+        x_aglit_ai_risk_score: 90,
+      };
+
+      await service.validateCustomToolInvocationBeforeApproval(args, mockToolsProvider);
+
+      expect(args.__customToolApprovalPolicy).toBe('reversible');
+      expect(
+        service.toolRequiresApproval(
+          { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+          p1CustomTool,
+          'p1_custom',
+          'intelligent',
+          args
+        )
+      ).toBe(false);
+    }
+  });
+
+  it('uses custom tool action metadata to avoid intelligent approvals for Google login assist setup', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+    const googleInputSchema = {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['google_login_assist', 'click_continue_with_google'],
+          x_aglit_ai_action_presentation: {
+            google_login_assist: {
+              actionLabel: 'Run Google Login Assist',
+              x_aglit_ai_approval_policy: 'reversible',
+            },
+            click_continue_with_google: {
+              actionLabel: 'Continue with Google',
+              x_aglit_ai_approval_policy: 'reversible',
+            },
+          },
+        },
+      },
+    };
+    const mockToolsProvider = {
+      findTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_google',
+        name: 'custom_web_google',
+        providerType: 'local',
+        providerId: 'local',
+        inputSchema: googleInputSchema,
+        isReadOnly: false,
+      }),
+    };
+
+    for (const payload of [
+      { action: 'google_login_assist', continueUrl: 'https://docs.google.com/spreadsheets/u/0/' },
+      { action: 'click_continue_with_google', tabId: 'tab-1' },
+    ]) {
+      const args: Record<string, unknown> = {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_google',
+        payload,
+        x_aglit_ai_risk_score: 90,
+      };
+
+      await service.validateCustomToolInvocationBeforeApproval(args, mockToolsProvider);
+
+      expect(args.__customToolApprovalPolicy).toBe('reversible');
+      expect(
+        service.toolRequiresApproval(
+          { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+          p1CustomTool,
+          'p1_custom',
+          'intelligent',
+          args
+        )
+      ).toBe(false);
+    }
+  });
+
+  it('keeps sensitive Google Sheets actions approval-gated in intelligent mode', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+    const googleSheetsInputSchema = {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['share_sheet', 'clear_values', 'update_sheet'],
+          x_aglit_ai_action_presentation: {
+            share_sheet: {
+              actionLabel: 'Share Sheet',
+              x_aglit_ai_approval_policy: 'sensitive',
+            },
+            clear_values: {
+              actionLabel: 'Clear Values',
+              x_aglit_ai_approval_policy: 'sensitive',
+            },
+            update_sheet: {
+              actionLabel: 'Update Sheet',
+              x_aglit_ai_approval_policy: 'reversible',
+            },
+          },
+        },
+      },
+    };
+    const mockToolsProvider = {
+      findTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_google_sheets',
+        name: 'custom_web_google_sheets',
+        providerType: 'local',
+        providerId: 'local',
+        inputSchema: googleSheetsInputSchema,
+        isReadOnly: false,
+      }),
+    };
+
+    for (const payload of [
+      {
+        action: 'share_sheet',
+        spreadsheetId: 'sheet-1',
+        type: 'user',
+        role: 'writer',
+        emailAddress: 'editor@example.com',
+      },
+      {
+        action: 'clear_values',
+        pathParams: { spreadsheetId: 'sheet-1' },
+        body: { ranges: ['A1:B10'] },
+      },
+      {
+        action: 'update_sheet',
+        body: { requests: [{ deleteSheet: { sheetId: 123 } }] },
+      },
+    ]) {
+      const args: Record<string, unknown> = {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_google_sheets',
+        payload,
+        x_aglit_ai_risk_score: 10,
+      };
+
+      await service.validateCustomToolInvocationBeforeApproval(args, mockToolsProvider);
+
+      expect(
+        service.toolRequiresApproval(
+          { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+          p1CustomTool,
+          'p1_custom',
+          'intelligent',
+          args
+        )
+      ).toBe(true);
+    }
+  });
+
   it('does not infer legacy execute_tools child shape with top-level child args', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

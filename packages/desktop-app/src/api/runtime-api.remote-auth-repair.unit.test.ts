@@ -1,0 +1,383 @@
+import { jest } from '@jest/globals';
+
+let mockRemoteSessionToken: string | null = 'initial-token';
+let mockRemoteSessionId: string | null = 'initial-session';
+let mockAesKeyBase64: string | null = 'aes-initial';
+let mockAuthBootstrapCount = 0;
+
+const mockSecurity = {
+  authenticateAndCommitBootstrap: jest.fn(async (options: any) => {
+    mockAuthBootstrapCount += 1;
+    const suffix = String(mockAuthBootstrapCount);
+    const payload = await options.request({
+      clientInstanceId: 'test-client-id',
+      signingPublicKey: `signing-public-${suffix}`,
+      signingKeyAlgorithm: 'Ed25519',
+      encryptionPublicKey: `encryption-public-${suffix}`,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+    if (!payload?.authenticated) {
+      return null;
+    }
+    mockRemoteSessionToken = payload.sessionToken;
+    mockRemoteSessionId = payload.sessionId;
+    mockAesKeyBase64 = `aes-${payload.sessionToken}`;
+    return {
+      payload,
+      bootstrap: {
+        sessionToken: payload.sessionToken,
+        sessionId: payload.sessionId,
+        sessionOwnerToken: payload.sessionOwnerToken ?? null,
+        authenticatedEmail: payload.authenticatedEmail ?? null,
+        serverEncryptionPublicKey: payload.serverEncryptionPublicKey ?? null,
+      },
+    };
+  }),
+  clearDerivedKeyCache: jest.fn(),
+  clearEncryptionKey: jest.fn(),
+  configureRuntimeSecurity: jest.fn(),
+  decryptBinary: jest.fn(),
+  decryptPayload: jest.fn(),
+  decryptPayloadWithAesKeyBase64: jest.fn(async (envelope: any, aesKeyBase64?: string | null) => {
+    if (envelope.alwaysFailDecrypt || envelope.failDecryptFor === aesKeyBase64) {
+      throw new Error('aes/gcm: invalid ghash tag');
+    }
+    return envelope.decrypted ?? envelope;
+  }),
+  encryptBinary: jest.fn(),
+  encryptPayload: jest.fn(async (payload: unknown) => ({
+    _aglitEncrypted: true,
+    algorithm: 'AES-256-GCM',
+    nonce: `nonce-${mockRemoteSessionToken ?? 'missing'}`,
+    ciphertext: `ciphertext-${mockRemoteSessionToken ?? 'missing'}`,
+    originalPayload: payload,
+  })),
+  getDerivedAesKeyBase64: jest.fn(async () => mockAesKeyBase64),
+  getEncryptionKeyInfo: jest.fn(async () => ({
+    hasServerKey: true,
+    publicKeyBase64: 'client-public-key',
+  })),
+  getSigningHeaders: jest.fn(async () => ({
+    'x-aglit-request-nonce': `request-nonce-${mockRemoteSessionToken ?? 'missing'}`,
+    'x-aglit-request-signature': `signature-${mockRemoteSessionToken ?? 'missing'}`,
+  })),
+  getStoredServerPublicKey: jest.fn(async () => 'server-public-key'),
+  hasSigningKey: jest.fn(async () => true),
+  importAndStoreSigningKeyPair: jest.fn(),
+  isE2EEncryptionReady: jest.fn(async () => true),
+  isEncryptedEnvelope: jest.fn(
+    (payload: any) => payload && typeof payload === 'object' && payload._aglitEncrypted === true
+  ),
+  setServerEncryptionPublicKey: jest.fn(),
+  signUrl: jest.fn(async (url: string) => url),
+  tryGetDerivedAesKeyBase64: jest.fn(async () => mockAesKeyBase64),
+  urlNeedsSigning: jest.fn(() => false),
+  waitForCredentialUpdate: jest.fn(async () => undefined),
+};
+
+jest.mock('@aglit-ai/public-api-client', () => ({
+  buildRemoteSessionHeaders: ({ headers, remoteSessionToken, signingHeaders, payload }: any) => ({
+    ...headers,
+    ...(remoteSessionToken ? { 'X-Aglit-Remote-Session': remoteSessionToken } : {}),
+    ...(payload?._aglitEncrypted ? { 'X-Aglit-Encrypted': '1' } : {}),
+    ...(signingHeaders ?? {}),
+  }),
+  createPublicApiClient: jest.fn(() => ({
+    security: mockSecurity,
+  })),
+  isRemoteSessionSetupRequiredReason: jest.fn((reason: string) =>
+    ['client_key_mismatch', 'e2e_decrypt_failed', 'no_encryption_key'].includes(reason)
+  ),
+}));
+
+jest.mock('../config/api', () => ({
+  clearPublicChatAuthSessionId: jest.fn(),
+  clearRemoteSessionId: jest.fn(() => {
+    mockRemoteSessionId = null;
+  }),
+  clearRemoteSessionToken: jest.fn(() => {
+    mockRemoteSessionToken = null;
+  }),
+  getApiBaseUrl: () => 'https://aglit.test',
+  getApiUrl: (path: string) => `https://aglit.test${path}`,
+  getPublicChatSessionOwnerToken: jest.fn(() => null),
+  getRemoteDeviceId: jest.fn(() => 'device-test'),
+  getRemoteSessionClientId: jest.fn(() => 'test-client-id'),
+  getRemoteSessionId: jest.fn(() => mockRemoteSessionId),
+  getRemoteSessionToken: jest.fn(() => mockRemoteSessionToken),
+  getRemoteUserAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
+  getRemoteWorkspaceIdFromLocation: jest.fn(() => 'workspace-test'),
+  REMOTE_API_PREFIX: '/remote-access/api',
+  setDesktopDirectUrl: jest.fn(),
+  setPublicChatAuthSessionId: jest.fn(),
+  setPublicChatSessionOwnerToken: jest.fn(),
+  setRemoteSessionId: jest.fn((value: string) => {
+    mockRemoteSessionId = value;
+  }),
+  setRemoteSessionToken: jest.fn((value: string) => {
+    mockRemoteSessionToken = value;
+  }),
+  setRemoteUserEmail: jest.fn(),
+}));
+
+jest.mock('../config/remote-runtime', () => ({
+  getRemoteRuntime: jest.fn(() => ({
+    enabled: true,
+    workspaceId: 'workspace-test',
+    apiBasePath: '/remote-access/api',
+    authReady: true,
+  })),
+  hasRemoteWorkspaceContext: jest.fn(() => true),
+}));
+
+jest.mock('../stores/remoteScopeStore', () => ({
+  useRemoteScopeStore: {
+    getState: () => ({
+      activeContext: { workspaceId: 'workspace-test', resolvedAgentId: 'agent-test' },
+      workspaceId: 'workspace-test',
+    }),
+  },
+}));
+
+jest.mock('../stores/remoteResolvedContextStore', () => ({
+  applyRemoteResolvedContextPayload: jest.fn(),
+}));
+
+jest.mock('../stores/workspaceAccessStore', () => ({
+  applyWorkspaceAccessPayload: jest.fn(),
+}));
+
+jest.mock('../utils/mobileEmbed', () => ({
+  detectMobileEmbed: jest.fn(() => false),
+  hasMobileRemoteAuthMaterial: jest.fn(() => false),
+}));
+
+jest.mock('../utils/symmetricCrypto', () => ({
+  decryptBody: jest.fn(),
+  isEncryptedPayload: jest.fn(() => false),
+}));
+
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
+import { RuntimeAPI } from './runtime-api';
+
+const createMockResponse = (status: number, body: unknown) =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : 'Unauthorized',
+    headers: {
+      get: (name: string) =>
+        name.toLowerCase() === 'content-type' ? 'application/json; charset=utf-8' : null,
+    },
+    text: async () => JSON.stringify(body),
+  }) as Response;
+
+describe('RuntimeAPI remote encrypted auth repair', () => {
+  beforeEach(() => {
+    mockRemoteSessionToken = 'initial-token';
+    mockRemoteSessionId = 'initial-session';
+    mockAesKeyBase64 = 'aes-initial';
+    mockAuthBootstrapCount = 0;
+    window.history.replaceState(
+      {},
+      '',
+      '/devices/device-test/workspaces/workspace-test/chats/session-test'
+    );
+  });
+
+  it('encrypts empty mutating typed requests so DELETE cleanup satisfies remote E2E enforcement', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (
+        String(url).includes(
+          '/remote-access/api/chats/session-test/remote-desktop/webrtc/sessions/webrtc-test'
+        )
+      ) {
+        return createMockResponse(200, {
+          success: true,
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await api.requestEndpoint(RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION, {
+      input: {
+        sessionId: 'session-test',
+        webrtcSessionId: 'webrtc-test',
+        agentId: 'agent-test',
+      },
+      query: {
+        agentId: 'agent-test',
+      },
+    });
+
+    const [, init] =
+      (global.fetch as jest.Mock).mock.calls.find(([url]) =>
+        String(url).includes(
+          '/remote-access/api/chats/session-test/remote-desktop/webrtc/sessions/webrtc-test'
+        )
+      ) ?? [];
+    const body = JSON.parse(String(init?.body ?? '{}'));
+
+    expect(init?.method).toBe('DELETE');
+    expect((init?.headers as Record<string, string>)['X-Aglit-Encrypted']).toBe('1');
+    expect(body._aglitEncrypted).toBe(true);
+    expect(body.originalPayload).toEqual({});
+  });
+
+  it('repairs and retries an encrypted client_key_mismatch response for tools/execute', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (String(url).includes('/remote-access/api/tools/execute')) {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        if (
+          init.headers &&
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'token-1'
+        ) {
+          return createMockResponse(401, {
+            _aglitEncrypted: true,
+            algorithm: 'AES-256-GCM',
+            nonce: 'response-nonce-1',
+            ciphertext: 'response-ciphertext-1',
+            decrypted: {
+              authenticated: false,
+              requiresTwoFactor: true,
+              reason: 'client_key_mismatch',
+              message: 'Encrypted payload could not be decrypted with the active session key.',
+            },
+          });
+        }
+        return createMockResponse(200, {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'response-nonce-2',
+          ciphertext: 'response-ciphertext-2',
+          decrypted: {
+            jsonrpc: '2.0',
+            id: 'tool:1',
+            result: { ok: true, encryptedRequestNonce: body.nonce },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        method: 'tools/call',
+        params: {
+          name: 'p1_task',
+          arguments: { action: 'run', taskId: 'task-test' },
+        },
+        context: { agentId: 'agent-test' },
+        _meta: { stream: false },
+      },
+      'agent-test',
+      'workspace-test'
+    );
+
+    const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/tools/execute')
+    );
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-2');
+    expect(JSON.parse(toolCalls[0][1].body).nonce).toBe('nonce-token-1');
+    expect(JSON.parse(toolCalls[1][1].body).nonce).toBe('nonce-token-2');
+    expect(result).toEqual({
+      jsonrpc: '2.0',
+      id: 'tool:1',
+      result: { ok: true, encryptedRequestNonce: 'nonce-token-2' },
+    });
+  });
+
+  it('repairs and retries when an encrypted 200 response cannot be decrypted', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (String(url).includes('/remote-access/api/tools/execute')) {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        if (
+          init.headers &&
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'initial-token'
+        ) {
+          return createMockResponse(200, {
+            _aglitEncrypted: true,
+            algorithm: 'AES-256-GCM',
+            nonce: 'response-nonce-drifted',
+            ciphertext: 'response-ciphertext-drifted',
+            failDecryptFor: 'aes-initial',
+            alwaysFailDecrypt: true,
+          });
+        }
+        return createMockResponse(200, {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'response-nonce-ok',
+          ciphertext: 'response-ciphertext-ok',
+          decrypted: {
+            jsonrpc: '2.0',
+            id: 'tool:1',
+            result: { ok: true, encryptedRequestNonce: body.nonce },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        method: 'tools/call',
+        params: {
+          name: 'p1_task',
+          arguments: { action: 'run', taskId: 'task-test' },
+        },
+        context: { agentId: 'agent-test' },
+        _meta: { stream: false },
+      },
+      'agent-test',
+      'workspace-test'
+    );
+
+    const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/tools/execute')
+    );
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
+    expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(result).toEqual({
+      jsonrpc: '2.0',
+      id: 'tool:1',
+      result: { ok: true, encryptedRequestNonce: 'nonce-token-1' },
+    });
+  });
+});

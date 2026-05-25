@@ -9,6 +9,7 @@ import { buildLoopbackHostWebRtcPath } from './live-stream/remoteDesktopWebRtcHo
 import {
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
+  createWebRtcPeerConnectionConfiguration,
   type WebRtcInputMessage,
   formatWebRtcDebugPayload,
   isWebRtcInputMessage,
@@ -168,7 +169,8 @@ const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 2400;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1920;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 18_000_000;
-const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 2_500;
+const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
+const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_MOVE_COALESCE_DELAY_MS = 16;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 24;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
@@ -205,6 +207,19 @@ const canUseFrameBackedWebRtcCapture = (): boolean =>
   typeof HTMLCanvasElement !== 'undefined' &&
   typeof HTMLCanvasElement.prototype.captureStream === 'function';
 
+const canUseGeneratedWebRtcVideoTrack = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof (window as any).MediaStreamTrackGenerator === 'function' &&
+  typeof (window as any).VideoFrame === 'function';
+
+const logWebRtcHostInfo = (message: string, payload: Record<string, unknown>): void => {
+  console.log(`[RemoteDesktopWebRtcHost] ${message} ${JSON.stringify(payload)}`);
+};
+
+const logWebRtcHostWarn = (message: string, payload: Record<string, unknown>): void => {
+  console.warn(`[RemoteDesktopWebRtcHost] ${message} ${JSON.stringify(payload)}`);
+};
+
 const areWebRtcInputTargetsEqual = (
   left: WebRtcInputMessage['target'],
   right: WebRtcInputMessage['target']
@@ -240,6 +255,85 @@ const isMediaStreamActive = (stream: MediaStream | null | undefined): stream is 
   }
   const videoTracks = stream.getVideoTracks();
   return videoTracks.length > 0 && videoTracks.some(track => track.readyState === 'live');
+};
+
+const waitForNativeCaptureProgress = async (
+  stream: MediaStream,
+  timeoutMs = DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS
+): Promise<{ ok: boolean; frameCount: number; currentTime: number; width: number; height: number }> => {
+  if (typeof document === 'undefined') {
+    return { ok: true, frameCount: 0, currentTime: 0, width: 0, height: 0 };
+  }
+
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.autoplay = true;
+  video.srcObject = stream;
+  video.style.cssText =
+    'position:fixed;left:-2px;top:-2px;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1;';
+  document.body.appendChild(video);
+
+  let frameCount = 0;
+  let stopped = false;
+  let callbackId: number | null = null;
+  const requestVideoFrameCallback = (video as any).requestVideoFrameCallback as
+    | ((callback: () => void) => number)
+    | undefined;
+  const cancelVideoFrameCallback = (video as any).cancelVideoFrameCallback as
+    | ((handle: number) => void)
+    | undefined;
+
+  const markFrame = () => {
+    if (stopped) {
+      return;
+    }
+    frameCount += 1;
+    if (typeof requestVideoFrameCallback === 'function') {
+      callbackId = requestVideoFrameCallback.call(video, markFrame);
+    }
+  };
+
+  try {
+    if (typeof requestVideoFrameCallback === 'function') {
+      callbackId = requestVideoFrameCallback.call(video, markFrame);
+    }
+    await video.play().catch(() => undefined);
+    const startedAt = Date.now();
+    const initialTime = video.currentTime || 0;
+    while (Date.now() - startedAt < timeoutMs) {
+      const hasDimensions = video.videoWidth > 0 && video.videoHeight > 0;
+      const hasAdvanced = frameCount >= 2 || (video.currentTime || 0) > initialTime + 0.05;
+      if (hasDimensions && hasAdvanced) {
+        return {
+          ok: true,
+          frameCount,
+          currentTime: video.currentTime || 0,
+          width: video.videoWidth || 0,
+          height: video.videoHeight || 0,
+        };
+      }
+      await new Promise(resolve => window.setTimeout(resolve, 100));
+    }
+    return {
+      ok: false,
+      frameCount,
+      currentTime: video.currentTime || 0,
+      width: video.videoWidth || 0,
+      height: video.videoHeight || 0,
+    };
+  } finally {
+    stopped = true;
+    if (callbackId != null && typeof cancelVideoFrameCallback === 'function') {
+      try {
+        cancelVideoFrameCallback.call(video, callbackId);
+      } catch {
+        // Ignore cleanup races.
+      }
+    }
+    video.srcObject = null;
+    video.remove();
+  }
 };
 
 const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): string => {
@@ -1323,30 +1417,43 @@ export function RemoteDesktopWebRtcHostProvider({
 
         if (!displayStream && canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
-          const sourceResult =
-            typeof window !== 'undefined' && window.electronAPI?.invoke
-              ? ((await Promise.race([
-                  window.electronAPI.invoke('desktop-capture:get-source-id-for-stream', {
-                    streamId: request.streamId,
-                    streamType: request.streamType,
-                    appId: request.appId,
-                    appName: request.appName,
-                    windowId: request.windowId,
-                    windowTitle: request.windowTitle,
-                    displayId: request.displayId,
-                  }),
-                  new Promise<DesktopCaptureSourceResult>(resolve => {
-                    window.setTimeout(() => {
-                      resolve({
-                        success: false,
-                        error: `Native desktop capture source lookup timed out after ${DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS}ms`,
-                      });
-                    }, DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS);
-                  }),
-                ])) as DesktopCaptureSourceResult)
+          const sourceLookupPayload = {
+            streamId: request.streamId,
+            streamType: request.streamType,
+            appId: request.appId,
+            appName: request.appName,
+            windowId: request.windowId,
+            windowTitle: request.windowTitle,
+            displayId: request.displayId,
+          };
+          const sourceLookup =
+            typeof window !== 'undefined'
+              ? (window.electronAPI?.getDesktopCaptureSourceForStream ??
+                (window.electronAPI?.invoke
+                  ? (((payload: typeof sourceLookupPayload) =>
+                      window.electronAPI!.invoke!(
+                        'desktop-capture:get-source-id-for-stream',
+                        payload
+                      )) as (
+                      payload: typeof sourceLookupPayload
+                    ) => Promise<DesktopCaptureSourceResult>)
+                  : null))
               : null;
+          const sourceResult = sourceLookup
+            ? ((await Promise.race([
+                sourceLookup(sourceLookupPayload),
+                new Promise<DesktopCaptureSourceResult>(resolve => {
+                  window.setTimeout(() => {
+                    resolve({
+                      success: false,
+                      error: `Native desktop capture source lookup timed out after ${DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS}ms`,
+                    });
+                  }, DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS);
+                }),
+              ])) as DesktopCaptureSourceResult)
+            : null;
 
-          console.log('[RemoteDesktopWebRtcHost] Desktop capture source lookup result', {
+          logWebRtcHostInfo('Desktop capture source lookup result', {
             sessionId: currentSessionId,
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
@@ -1360,13 +1467,39 @@ export function RemoteDesktopWebRtcHostProvider({
               displayStream = await navigator.mediaDevices.getUserMedia(
                 buildDesktopCaptureConstraints(sourceResult.sourceId)
               );
-              console.log('[RemoteDesktopWebRtcHost] Native desktop capture ready', {
+              const [nativeTrack] = displayStream.getVideoTracks();
+              const nativeProgress = await waitForNativeCaptureProgress(displayStream);
+              logWebRtcHostInfo('Native desktop capture ready', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
                 streamId: request.streamId,
                 getUserMediaMs: Date.now() - getUserMediaStartedAt,
                 startupMs: Date.now() - hostStartRequestedAt,
+                trackReadyState: nativeTrack?.readyState ?? null,
+                trackMuted: nativeTrack?.muted ?? null,
+                progress: nativeProgress,
+                trackSettings:
+                  typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : null,
               });
+              if (!nativeProgress.ok) {
+                for (const track of displayStream.getTracks()) {
+                  try {
+                    track.stop();
+                  } catch {
+                    // Ignore cleanup races.
+                  }
+                }
+                displayStream = null;
+                logWebRtcHostWarn(
+                  'Native desktop capture produced no frame progress; falling back to frame-backed capture',
+                  {
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    streamId: request.streamId,
+                    progress: nativeProgress,
+                  }
+                );
+              }
             } catch (error) {
               const failurePayload = getRemoteDesktopHostFailurePayload(error);
               if (failurePayload?.permission === 'screen-recording') {
@@ -1374,15 +1507,12 @@ export function RemoteDesktopWebRtcHostProvider({
                 await requestScreenRecordingRecovery();
                 throw new Error(failurePayload.message);
               }
-              console.warn(
-                '[RemoteDesktopWebRtcHost] Native desktop capture failed; falling back to frame-backed capture',
-                {
-                  sessionId: currentSessionId,
-                  webrtcSessionId: request.webrtcSessionId,
-                  streamId: request.streamId,
-                  error,
-                }
-              );
+              logWebRtcHostWarn('Native desktop capture failed; falling back to frame-backed capture', {
+                sessionId: currentSessionId,
+                webrtcSessionId: request.webrtcSessionId,
+                streamId: request.streamId,
+                error: error instanceof Error ? error.message : String(error),
+              });
             }
           }
         }
@@ -1411,7 +1541,6 @@ export function RemoteDesktopWebRtcHostProvider({
           let captureInFlight = false;
           let consecutiveCaptureFailures = 0;
           let terminalCaptureFailureReported = false;
-          let frameSentinelPhase = false;
           const scheduleNextCapture = (delayMs = 0) => {
             if (captureStopped) {
               return;
@@ -1430,13 +1559,41 @@ export function RemoteDesktopWebRtcHostProvider({
               window.clearTimeout(captureTimer);
               captureTimer = null;
             }
+            if (frameWriter) {
+              frameWriter.close().catch(() => {});
+              frameWriter = null;
+            }
             captureCanvas.remove();
           };
           let captureTrack: MediaStreamTrack | null = null;
-          const emitCanvasFrame = () => {
-            frameSentinelPhase = !frameSentinelPhase;
-            captureContext.fillStyle = frameSentinelPhase ? '#000000' : '#000001';
-            captureContext.fillRect(captureCanvas.width - 1, captureCanvas.height - 1, 1, 1);
+          let frameWriter: any = null;
+          let generatedFrameWritePending = false;
+          const emitCanvasFrame = async () => {
+            if (frameWriter && typeof (window as any).VideoFrame === 'function') {
+              if (generatedFrameWritePending) {
+                return;
+              }
+              const VideoFrameCtor = (window as any).VideoFrame;
+              const videoFrame = new VideoFrameCtor(captureCanvas, {
+                timestamp: Math.round(performance.now() * 1000),
+              });
+              generatedFrameWritePending = true;
+              frameWriter
+                .write(videoFrame)
+                .catch((error: unknown) => {
+                  logWebRtcHostWarn('Generated WebRTC frame write failed', {
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    streamId: request.streamId,
+                    error: error instanceof Error ? error.message : String(error),
+                  });
+                })
+                .finally(() => {
+                  generatedFrameWritePending = false;
+                  videoFrame.close?.();
+                });
+              return;
+            }
             const requestFrame = (captureTrack as MediaStreamTrack & { requestFrame?: () => void })
               ?.requestFrame;
             if (typeof requestFrame === 'function') {
@@ -1473,8 +1630,8 @@ export function RemoteDesktopWebRtcHostProvider({
             const startedAt = Date.now();
             let shouldScheduleNextCapture = true;
             try {
-              const frame = window.electronAPI?.invoke
-                ? ((await window.electronAPI.invoke('remote-desktop:webrtc-capture-frame', {
+              const capturePromise = window.electronAPI?.invoke
+                ? (window.electronAPI.invoke('remote-desktop:webrtc-capture-frame', {
                     sessionId: currentSessionId,
                     streamType: request.streamType ?? 'desktop',
                     displayId: request.displayId ?? null,
@@ -1484,8 +1641,16 @@ export function RemoteDesktopWebRtcHostProvider({
                     appName: request.appName,
                     width: captureCanvas.width,
                     height: captureCanvas.height,
-                  })) as LocalWebRtcCapturedFrameResult | null)
-                : await captureFrameOverHttp(currentSessionId, request.streamId);
+                  }) as Promise<LocalWebRtcCapturedFrameResult | null>)
+                : captureFrameOverHttp(currentSessionId, request.streamId);
+              const frame = (await Promise.race([
+                capturePromise,
+                new Promise<LocalWebRtcCapturedFrameResult>((_, reject) => {
+                  window.setTimeout(() => {
+                    reject(new Error('Timed out waiting for WebRTC frame capture'));
+                  }, 15000);
+                }),
+              ])) as LocalWebRtcCapturedFrameResult | null;
               if (!frame?.success || typeof frame.dataBase64 !== 'string') {
                 throw new Error(frame?.error || 'Frame capture failed');
               }
@@ -1500,18 +1665,18 @@ export function RemoteDesktopWebRtcHostProvider({
               if (typeof (imageSource as ImageBitmap).close === 'function') {
                 (imageSource as ImageBitmap).close();
               }
-              emitCanvasFrame();
+              await emitCanvasFrame();
               consecutiveCaptureFailures = 0;
             } catch (error) {
               consecutiveCaptureFailures += 1;
               const failurePayload = getRemoteDesktopHostFailurePayload(error);
-              console.warn('[RemoteDesktopWebRtcHost] Failed to capture frame for WebRTC host', {
+              logWebRtcHostWarn('Failed to capture frame for WebRTC host', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
                 streamId: request.streamId,
                 consecutiveCaptureFailures,
                 hostAnswerSubmitted,
-                error,
+                error: error instanceof Error ? error.message : String(error),
               });
               if (
                 hostAnswerSubmitted &&
@@ -1552,22 +1717,31 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           };
 
-          displayStream = captureCanvas.captureStream(0);
-          captureTrack = displayStream.getVideoTracks()[0] ?? null;
+          if (canUseGeneratedWebRtcVideoTrack()) {
+            const TrackGenerator = (window as any).MediaStreamTrackGenerator;
+            const generator = new TrackGenerator({ kind: 'video' });
+            frameWriter = generator.writable.getWriter();
+            captureTrack = generator as MediaStreamTrack;
+            displayStream = new MediaStream([captureTrack]);
+          } else {
+            displayStream = captureCanvas.captureStream(DESKTOP_WEBRTC_TARGET_FPS);
+            captureTrack = displayStream.getVideoTracks()[0] ?? null;
+          }
           mediaCleanup = stopCapturePump;
           if (!captureTrack) {
             captureCanvas.remove();
             throw new Error('Canvas capture stream did not expose a video track');
           }
-          console.log('[RemoteDesktopWebRtcHost] Frame-backed capture ready', {
+          logWebRtcHostInfo('Frame-backed capture ready', {
             sessionId: currentSessionId,
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
             startupMs: Date.now() - hostStartRequestedAt,
+            generatedTrack: Boolean(frameWriter),
           });
           captureContext.fillStyle = '#000';
           captureContext.fillRect(0, 0, captureCanvas.width, captureCanvas.height);
-          emitCanvasFrame();
+          void emitCanvasFrame();
           scheduleNextCapture(0);
         }
         if (!sharedCapture) {
@@ -1581,9 +1755,7 @@ export function RemoteDesktopWebRtcHostProvider({
           webrtcSessionId: request.webrtcSessionId,
           iceServers: summarizeWebRtcIceServers(iceServers),
         });
-        const peer = new RTCPeerConnection({
-          iceServers,
-        });
+        const peer = new RTCPeerConnection(createWebRtcPeerConnectionConfiguration(iceServers));
         const connection: ActiveWebRtcHostConnection = {
           request: normalizedRequest,
           peer,

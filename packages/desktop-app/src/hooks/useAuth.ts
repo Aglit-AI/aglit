@@ -21,6 +21,7 @@ import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 
 import { useSubscriptionClear } from './useUser';
+import { getRemotePublicApiAuthHeaders } from '../config/api';
 import { normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
 
 interface UseAuthResult {
@@ -81,6 +82,7 @@ const resolvePublicApiBaseUrl = (): string => {
 const browserPublicApiClient = createPublicApiClient({
   baseUrl: resolvePublicApiBaseUrl(),
   credentials: 'include',
+  resolveHeaders: () => getRemotePublicApiAuthHeaders(),
 });
 
 const writeCookie = (name: string, value: string, maxAgeSeconds?: number) => {
@@ -206,9 +208,14 @@ export function useAuth(): UseAuthResult {
     async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
       if (isBrowserHostedAppContext() || isRemoteBrowserContext()) {
         if (request.path === '/oauth/user') {
+          if (isRemoteBrowserContext()) {
+            return { user: null } as T;
+          }
+          const remotePublicAuthHeaders = getRemotePublicApiAuthHeaders();
           const response = (await browserPublicApiClient.invoke(
             '/users/me',
-            {}
+            {},
+            { headers: remotePublicAuthHeaders }
           )) as PublicApiUserResponse;
           return { user: response.user ?? null } as T;
         }

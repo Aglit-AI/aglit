@@ -292,11 +292,42 @@ export class ScreenCaptureKitWorker {
     };
 
     const next = this.captureQueue.then(runCapture, runCapture);
-    this.captureQueue = next.then(
+    const requestedTimeoutMs = request.timeoutMs ?? 5000;
+    const queueTimeoutMs = Math.max(6000, Math.min(15000, requestedTimeoutMs + 5000));
+    const guarded = new Promise<ScreenCaptureKitCaptureResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        console.warn(
+          '[ScreenCaptureKitWorker] Queued capture timed out',
+          JSON.stringify({
+            target: request.target,
+            windowNumber: request.windowNumber,
+            displayId: request.displayId,
+            queueTimeoutMs,
+            pendingRequests: this.pendingRequests.size,
+            helperPid: this.child?.pid ?? null,
+          })
+        );
+        this.captureQueue = Promise.resolve();
+        void this.scheduleRestartAfterTimeout();
+        reject(this.buildTimeoutError('queued capture'));
+      }, queueTimeoutMs);
+      timer.unref?.();
+      next.then(
+        result => {
+          clearTimeout(timer);
+          resolve(result);
+        },
+        error => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+    });
+    this.captureQueue = guarded.then(
       () => undefined,
       () => undefined
     );
-    return next;
+    return guarded;
   }
 
   async release(sessionKey: string): Promise<void> {

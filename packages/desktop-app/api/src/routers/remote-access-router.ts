@@ -936,14 +936,9 @@ const createSurfaceApiRouter = (): Router => {
   router.get('/chats', async (req, res) => {
     const agentId = getFirstQueryValue(req.query.agentId) ?? undefined;
     const includeHidden = getFirstQueryValue(req.query.includeHidden) === 'true';
-    const authenticatedRemoteEmail =
-      typeof (req as RemoteAccessRequest).remoteUser?.email === 'string'
-        ? (req as RemoteAccessRequest).remoteUser!.email.trim().toLowerCase()
-        : '';
     const requestedRemoteAuthUserEmail =
       getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
-    const remoteAuthUserEmail =
-      authenticatedRemoteEmail || requestedRemoteAuthUserEmail || undefined;
+    const remoteAuthUserEmail = requestedRemoteAuthUserEmail || undefined;
     const result = await container.resolve(ChatHistoryService).getRecentConversations({
       ...(agentId ? { agentId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),

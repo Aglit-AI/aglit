@@ -461,6 +461,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   const shouldForceNewSession = options.forceNewSession === true;
   const encryptionPublicKey =
     typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
+  const hasFreshEncryptionBootstrap = encryptionPublicKey.length > 0;
   const logContext = {
     path: req.originalUrl,
     email: maskRemoteAuthEmailForLog(normalizedEmail),
@@ -474,7 +475,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   };
   console.log('[RemoteAccessAuth] remote-session-bootstrap:start', logContext);
 
-  if (!shouldForceNewSession && existingToken) {
+  if (!shouldForceNewSession && existingToken && !hasFreshEncryptionBootstrap) {
     const tokenResult = await remoteSessionService.validateSessionToken({
       userEmail: normalizedEmail,
       sessionToken: existingToken,
@@ -491,8 +492,14 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
       return buildWorkspaceRemoteSessionBootstrapPayload(tokenResult.session, existingToken);
     }
   }
+  if (!shouldForceNewSession && existingToken && hasFreshEncryptionBootstrap) {
+    console.log('[RemoteAccessAuth] remote-session-bootstrap:skip-existing-token-for-key-bootstrap', {
+      ...logContext,
+      reason: 'fresh_encryption_public_key',
+    });
+  }
 
-  if (!shouldForceNewSession) {
+  if (!shouldForceNewSession && !hasFreshEncryptionBootstrap) {
     const deviceResult = await remoteSessionService.findActiveSessionForDevice({
       userEmail: normalizedEmail,
       userAgent,
@@ -514,6 +521,12 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
       });
       return buildWorkspaceRemoteSessionBootstrapPayload(deviceResult.session, rotatedToken);
     }
+  }
+  if (!shouldForceNewSession && hasFreshEncryptionBootstrap) {
+    console.log('[RemoteAccessAuth] remote-session-bootstrap:mint-for-key-bootstrap', {
+      ...logContext,
+      reason: 'fresh_encryption_public_key',
+    });
   }
 
   if (!options.createIfMissing) {

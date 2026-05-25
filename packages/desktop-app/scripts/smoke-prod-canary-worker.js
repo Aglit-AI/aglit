@@ -1939,7 +1939,11 @@ async function runProviderShellLaunchCanary({ local, setupHost, setupPort }) {
   }
 }
 
-async function runChromeExtensionConnectivityCanary({ setupHost, setupPort }) {
+async function runChromeExtensionConnectivityCanary({
+  setupHost,
+  setupPort,
+  requireUserScripts = true,
+}) {
   const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_CHROME_EXTENSION_CONNECTED', 1, {
     min: 0,
     max: 1,
@@ -2006,10 +2010,10 @@ async function runChromeExtensionConnectivityCanary({ setupHost, setupPort }) {
   if (status.connected !== true) {
     blockers.push('connected=false');
   }
-  if (status.userScriptsSupported === false) {
+  if (requireUserScripts && status.userScriptsSupported === false) {
     blockers.push('userScriptsSupported=false');
   }
-  if (status.userScriptsEnabled === false) {
+  if (requireUserScripts && status.userScriptsEnabled === false) {
     blockers.push('userScriptsEnabled=false');
   }
 
@@ -5160,6 +5164,15 @@ async function main() {
   // end-to-end provider OAuth verification.
   // Set AGLIT_SMOKE_SKIP_OAUTH_CANARY=1 to bypass entirely.
   if (oauthCanaryOnly) {
+    if (!securityCanaryOnly) {
+      ok('starting Chrome extension connectivity canary before OAuth-only checks');
+      await runChromeExtensionConnectivityCanary({
+        setupHost: discoveredEndpoint.host,
+        setupPort: discoveredEndpoint.port,
+        requireUserScripts: false,
+      });
+    }
+
     if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
       ok('skipping OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
       ok('PASS');

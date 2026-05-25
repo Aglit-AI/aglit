@@ -45,6 +45,7 @@
         "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
         "NSPhotoLibraryUsageDescription": "Aglit AI uses your phone photos to create photo-based chat suggestions on mobile.",
         "ITSAppUsesNonExemptEncryption": false,
+        "NSSupportsLiveActivities": true,
         "UIBackgroundModes": ["audio", "remote-notification"]
       }
     },
@@ -98,6 +99,10 @@
                 {
                   "targetName": "NotificationService",
                   "bundleIdentifier": "ai.aglit.mobile.NotificationService"
+                },
+                {
+                  "targetName": "VoiceLiveActivity",
+                  "bundleIdentifier": "ai.aglit.mobile.VoiceLiveActivity"
                 }
               ]
             }
