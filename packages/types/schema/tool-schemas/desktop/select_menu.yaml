@@ -7,11 +7,16 @@ $defs:
         const: select_menu
       appId:
         type: string
+        description: Optional when windowId is provided; inferred from the target window when omitted.
+      windowId:
+        oneOf:
+          - type: string
+          - type: number
+        description: Target window id. When provided, appId can be omitted.
       menuPath:
         type: string
     required:
       - action
-      - appId
       - menuPath
     additionalProperties: true
   P1DesktopSelectMenuOutput:

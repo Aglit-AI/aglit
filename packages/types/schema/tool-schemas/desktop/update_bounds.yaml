@@ -15,13 +15,14 @@ $defs:
         type: number
       appId:
         type: string
+        description: Optional when windowId is provided; inferred from the target window when omitted.
       windowId:
         oneOf:
           - type: string
           - type: number
+        description: Target window id. When provided, appId can be omitted.
     required:
       - action
-      - appId
       - windowId
     additionalProperties: true
   P1DesktopUpdateBoundsOutput:
