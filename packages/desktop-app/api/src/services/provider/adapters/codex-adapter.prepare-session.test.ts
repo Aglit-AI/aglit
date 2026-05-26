@@ -9,7 +9,7 @@ jest.mock('./provider-read-tool-mirror', () => ({
 }));
 
 import { PathManager } from '../../../utils/path-manager';
-import { CodexAdapter } from './codex-adapter';
+import { CodexAdapter, redactCodexDiagnostic } from './codex-adapter';
 
 describe('CodexAdapter prepareSession', () => {
   let tempRoot = '';
@@ -535,6 +535,33 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
+  it('uses the short MCP server script path when building Codex config', () => {
+    jest
+      .spyOn(PathManager, 'getShortPath')
+      .mockImplementation(value =>
+        value === 'C:\\Users\\User\\Apps\\Aglit AI Prod\\resources\\mcp-stdio-server.js'
+          ? 'C:\\Users\\User\\Apps\\AGLITA~1\\resources\\MCP-ST~1.JS'
+          : value
+      );
+
+    const adapter = new CodexAdapter();
+    const config = adapter.buildConfig({
+      agentId: 'aglit-lucas-agent',
+      sessionId: 'chat-test-session',
+      commandPath: 'C:\\Users\\User\\Apps\\Aglit AI Prod\\resources\\mcp-stdio-server.js',
+      projectPath: 'C:\\Users\\User\\AppData\\Roaming\\Aglit AI\\session',
+      env: {
+        SERVER_PORT: '49117',
+        AGLIT_USER_DATA_PATH: 'C:\\Users\\User\\AppData\\Roaming\\Aglit AI',
+      },
+    });
+
+    expect(config).toContain(
+      'args = ["C:\\\\Users\\\\User\\\\Apps\\\\AGLITA~1\\\\resources\\\\MCP-ST~1.JS", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"]'
+    );
+    expect(config).not.toContain('Aglit AI Prod\\\\resources\\\\mcp-stdio-server.js');
+  });
+
   it('writes identical host config files without stray MCP server aliases', () => {
     const adapter = new CodexAdapter();
     const sessionPath = path.join(tempRoot, 'session');
@@ -878,6 +905,18 @@ describe('CodexAdapter prepareSession', () => {
         finalMessage: 'Hi.',
         hiddenFromConversation: false,
       })
+    );
+  });
+});
+
+describe('redactCodexDiagnostic', () => {
+  it('redacts password-like fields from streamed provider diagnostics', () => {
+    expect(
+      redactCodexDiagnostic(
+        '{"success":true,"username":"allen@aglit.ai","password":"super-secret","token":"abc123","secret":"hidden"}'
+      )
+    ).toBe(
+      '{"success":true,"username":"allen@aglit.ai","password":"[REDACTED]","token":"[REDACTED]","secret":"[REDACTED]"}'
     );
   });
 });

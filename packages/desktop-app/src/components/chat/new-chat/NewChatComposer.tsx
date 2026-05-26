@@ -58,57 +58,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     setLiveDraftValue(draft);
   }, [draft]);
 
-  React.useEffect(() => {
-    const domDraft = inputRef.current?.textContent ?? '';
-    if (domDraft.trim().length === 0) {
-      return;
-    }
-    if (domDraft === liveDraftValue && domDraft === draft) {
-      return;
-    }
-    if (isDev) {
-      console.warn('[NewChatComposer] recovering stale DOM draft into state', {
-        domDraftLength: domDraft.length,
-        liveDraftStateLength: liveDraftValue.length,
-        propDraftLength: draft.length,
-        domDraftPreview: domDraft.slice(0, 120),
-      });
-    }
-    setLiveDraftValue(domDraft);
-    onDraftChange(domDraft);
-  }, [draft, isDev, liveDraftValue, onDraftChange]);
-
-  React.useEffect(() => {
-    const container = inputRef.current;
-    if (!container || typeof MutationObserver === 'undefined') {
-      return;
-    }
-    const observer = new MutationObserver(() => {
-      const domDraft = container.textContent ?? '';
-      if (domDraft === liveDraftValue && domDraft === draft) {
-        return;
-      }
-      if (isDev) {
-        console.log('[NewChatComposer] mutation sync', {
-          domDraftLength: domDraft.length,
-          liveDraftStateLength: liveDraftValue.length,
-          propDraftLength: draft.length,
-          domDraftPreview: domDraft.slice(0, 120),
-        });
-      }
-      setLiveDraftValue(domDraft);
-      onDraftChange(domDraft);
-    });
-    observer.observe(container, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-    return () => {
-      observer.disconnect();
-    };
-  }, [draft, isDev, liveDraftValue, onDraftChange]);
-
   const handleDraftChange = React.useCallback(
     (value: string) => {
       setLiveDraftValue(value);

@@ -5,6 +5,11 @@ export interface ShellBootstrapFile {
   content: string;
 }
 
+export const AGLIT_TERMINAL_PROMPT_MARKER = '\x1b]133;A\x07';
+const AGLIT_TERMINAL_PROMPT_MARKER_SHELL = '\\033]133;A\\007';
+const AGLIT_TERMINAL_COMMAND_START_MARKER_SHELL = '\\033]133;C\\007';
+const AGLIT_TERMINAL_COMMAND_END_MARKER_SHELL = '\\033]133;D;%s\\007';
+
 const ZSH_AUTOSUGGESTION_CANDIDATES = [
   '$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh',
   '$HOME/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh',
@@ -119,6 +124,14 @@ function buildBashBootstrapRc(): string {
     '# Aglit terminal bootstrap for interactive bash sessions.',
     '[[ -r /etc/bash.bashrc ]] && source /etc/bash.bashrc',
     '[[ -r ~/.bashrc ]] && source ~/.bashrc',
+    `__aglit_prompt_marker() { local __aglit_status=$?; printf '${AGLIT_TERMINAL_COMMAND_END_MARKER_SHELL}${AGLIT_TERMINAL_PROMPT_MARKER_SHELL}' "$__aglit_status"; }`,
+    `__aglit_command_start_marker() { [[ "$BASH_COMMAND" == __aglit_prompt_marker* ]] && return 0; printf '${AGLIT_TERMINAL_COMMAND_START_MARKER_SHELL}'; }`,
+    "trap '__aglit_command_start_marker' DEBUG",
+    'if [[ -n "${PROMPT_COMMAND:-}" ]]; then',
+    '  PROMPT_COMMAND="__aglit_prompt_marker; ${PROMPT_COMMAND}"',
+    'else',
+    '  PROMPT_COMMAND="__aglit_prompt_marker"',
+    'fi',
     "bind 'set show-all-if-ambiguous on' 2>/dev/null || true",
     "bind 'set completion-ignore-case on' 2>/dev/null || true",
     "bind 'set colored-stats on' 2>/dev/null || true",
@@ -153,6 +166,14 @@ function buildZshBootstrapRc(): string {
     'setopt AUTO_MENU COMPLETE_IN_WORD ALWAYS_TO_END',
     "zstyle ':completion:*' menu select",
     "zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'",
+    `_aglit_prompt_marker() { local __aglit_status=$?; printf '${AGLIT_TERMINAL_COMMAND_END_MARKER_SHELL}${AGLIT_TERMINAL_PROMPT_MARKER_SHELL}' "$__aglit_status" }`,
+    `_aglit_command_start_marker() { printf '${AGLIT_TERMINAL_COMMAND_START_MARKER_SHELL}' }`,
+    'if [[ -z "${preexec_functions[(r)_aglit_command_start_marker]}" ]]; then',
+    '  preexec_functions=(_aglit_command_start_marker ${preexec_functions[@]})',
+    'fi',
+    'if [[ -z "${precmd_functions[(r)_aglit_prompt_marker]}" ]]; then',
+    '  precmd_functions=(_aglit_prompt_marker ${precmd_functions[@]})',
+    'fi',
     'typeset -g AGLIT_AUTOSUGGEST_SUFFIX=""',
     'typeset -g AGLIT_AUTOSUGGEST_ACCEPTED=0',
     '_aglit_find_history_suggestion() {',

@@ -1,15 +1,114 @@
-const { ReadableStream } = require('node:stream/web');
-const { MessageChannel, MessagePort } = require('node:worker_threads');
+const { ReadableStream: NodeReadableStream } = require('node:stream/web');
+const {
+  MessageChannel: NodeMessageChannel,
+  MessagePort: NodeMessagePort,
+} = require('node:worker_threads');
 
 if (!(global as any).ReadableStream) {
-  (global as any).ReadableStream = ReadableStream;
+  (global as any).ReadableStream = NodeReadableStream;
 }
 if (!(global as any).MessagePort) {
-  (global as any).MessagePort = MessagePort;
+  (global as any).MessagePort = NodeMessagePort;
 }
 if (!(global as any).MessageChannel) {
-  (global as any).MessageChannel = MessageChannel;
+  (global as any).MessageChannel = NodeMessageChannel;
 }
+
+jest.mock('./stop-recording', () => ({
+  StopRecordingTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./start-recording', () => ({
+  StartRecordingTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./view-application', () => ({
+  DesktopViewTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./set-window-bounds', () => ({
+  DesktopSetBoundsTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./close', () => ({
+  DesktopCloseTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./get-menu-structure', () => ({
+  DesktopMenuStructureTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./select-menu-item', () => ({
+  DesktopSelectMenuItemTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./get-displays', () => ({
+  GetDisplaysTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./get-accessibility-tree', () => ({
+  DesktopAccessibilityTreeTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./click', () => ({
+  DesktopClickTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./key', () => ({
+  DesktopKeyTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./type', () => ({
+  DesktopTypeTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./scroll', () => ({
+  DesktopScrollTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./drag', () => ({
+  DragTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./move-cursor', () => ({
+  MoveCursorTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./get-cursor-position', () => ({
+  GetCursorPositionTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./open-application', () => ({
+  DesktopOpenApplicationTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./focus-window', () => ({
+  DesktopFocusWindowTool: class {
+    execute = jest.fn();
+  },
+}));
+jest.mock('./list-open-applications', () => ({
+  ListOpenApplicationsTool: class {
+    execute = jest.fn();
+  },
+}));
 
 const { DesktopWindowTool } = require('./window');
 
@@ -188,6 +287,50 @@ describe('DesktopWindowTool app selection', () => {
     const [forwardedArgs] = viewExecute.mock.calls[0];
     expect(forwardedArgs.appId).toBe('chrome.exe');
     expect(forwardedArgs.windowId).toBe('5');
+  });
+
+  it('allows click to target a windowId without an explicit appId', async () => {
+    const desktopService = {
+      getWindowById: jest.fn().mockResolvedValue(
+        makeWindow({
+          id: 15,
+          appId: 'com.meridian.desktop',
+          ownerName: 'Meridian',
+          title: 'Meridian Workbook',
+        })
+      ),
+      getWindows: jest.fn().mockResolvedValue([]),
+      listRunningApplications: jest.fn().mockResolvedValue([]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const clickExecute = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'clicked' }],
+      isError: false,
+      _meta: {},
+    });
+    (tool as any).clickTool = { execute: clickExecute };
+
+    expect(() =>
+      tool.validateArgs({ action: 'click', windowId: '15', x: 100, y: 200 })
+    ).not.toThrow();
+
+    await tool.execute({ action: 'click', windowId: '15', x: 100, y: 200 });
+
+    expect(desktopService.getWindowById).toHaveBeenCalledWith(15);
+    const [forwardedArgs] = clickExecute.mock.calls[0];
+    expect(forwardedArgs.appId).toBe('com.meridian.desktop');
+    expect(forwardedArgs.windowId).toBe('15');
+    expect(forwardedArgs.x).toBe(100);
+    expect(forwardedArgs.y).toBe(200);
+  });
+
+  it('keeps rejecting input actions without appId or windowId', () => {
+    const tool = new DesktopWindowTool({} as any);
+
+    expect(() => tool.validateArgs({ action: 'click', x: 100, y: 200 })).toThrow(
+      'appId is required unless windowId identifies the target window'
+    );
   });
 
   it('skips Aglit window during frontmost fallback on Windows-style appId paths', async () => {

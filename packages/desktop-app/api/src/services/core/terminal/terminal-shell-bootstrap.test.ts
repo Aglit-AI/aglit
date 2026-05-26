@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import {
+  AGLIT_TERMINAL_PROMPT_MARKER,
   buildShellBootstrapFiles,
   detectTerminalShellKind,
   getBootstrapShellArgs,
@@ -30,6 +31,11 @@ describe('terminal-shell-bootstrap', () => {
       expect.arrayContaining(['.zshenv', '.zprofile', '.zshrc', '.zlogin'])
     );
     expect(zshrc?.content).toContain('compinit -i');
+    expect(zshrc?.content).toContain('_aglit_prompt_marker');
+    expect(zshrc?.content).toContain('\\033]133;A\\007');
+    expect(zshrc?.content).toContain('\\033]133;C\\007');
+    expect(zshrc?.content).toContain('\\033]133;D;%s\\007');
+    expect(zshrc?.content).toContain('preexec_functions');
     expect(zshrc?.content).toContain('line-pre-redraw');
     expect(zshrc?.content).toContain('_aglit_accept_autosuggest');
     expect(zshrc?.content).toContain('bindkey "^I" _aglit_expand_or_complete');
@@ -44,8 +50,17 @@ describe('terminal-shell-bootstrap', () => {
     expect(files).toHaveLength(1);
     expect(files[0]?.relativePath).toBe('bashrc');
     expect(files[0]?.content).toContain('source ~/.bashrc');
+    expect(files[0]?.content).toContain('__aglit_prompt_marker');
+    expect(files[0]?.content).toContain('\\033]133;A\\007');
+    expect(files[0]?.content).toContain('\\033]133;C\\007');
+    expect(files[0]?.content).toContain('\\033]133;D;%s\\007');
+    expect(files[0]?.content).toContain("trap '__aglit_command_start_marker' DEBUG");
     expect(files[0]?.content).toContain('ble.sh');
     expect(files[0]?.content).toContain('completion-ignore-case');
+  });
+
+  it('exports the raw prompt marker used by the PTY lifecycle parser', () => {
+    expect(AGLIT_TERMINAL_PROMPT_MARKER).toBe('\x1b]133;A\x07');
   });
 
   it('builds fish config that enables autosuggestions', () => {

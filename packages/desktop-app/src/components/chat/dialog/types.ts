@@ -76,6 +76,7 @@ export type ChatDialogProps = {
   agentConfigOverride?: ApiAgent | Agent | null;
   workspaceBrandingScope?: ChatDialogWorkspaceBrandingScope | null;
   hideToolEvents?: boolean;
+  showHiddenMessagesOverride?: boolean;
   useOverlayChrome?: boolean;
   /**
    * Applies chrome styling (border, background, shadow) around the chat container.

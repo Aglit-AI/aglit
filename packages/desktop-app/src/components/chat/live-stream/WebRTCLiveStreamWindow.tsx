@@ -245,7 +245,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   });
   const shouldReconnectScopedRemoteDesktop =
     isScopedRemoteChat() &&
-    streamType === 'desktop' &&
+    (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
     Boolean(sessionId) &&
     Boolean(streamId);
   const shouldAttachDedicatedWebRtc =

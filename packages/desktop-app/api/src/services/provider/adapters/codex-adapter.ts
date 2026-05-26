@@ -33,12 +33,18 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
-function redactCodexDiagnostic(value: string): string {
+export function redactCodexDiagnostic(value: string): string {
   return value
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
     .replace(/(AGLIT_PUBLIC_API_ACCESS_TOKEN=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/(OPENAI_API_KEY=)[^\s]+/gi, '$1[REDACTED]')
-    .replace(/(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED_OPENAI_KEY]');
+    .replace(/(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED_OPENAI_KEY]')
+    .replace(/("password"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
+    .replace(/("token"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
+    .replace(/("secret"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
+    .replace(/(\bpassword\s*[=:]\s*)[^\s,'"}`]+/gi, '$1[REDACTED]')
+    .replace(/(\btoken\s*[=:]\s*)[^\s,'"}`]+/gi, '$1[REDACTED]')
+    .replace(/(\bsecret\s*[=:]\s*)[^\s,'"}`]+/gi, '$1[REDACTED]');
 }
 
 function seedDirectoryFromSources(name: string, sources: string[], targetParent: string): void {
@@ -567,7 +573,8 @@ export class CodexAdapter implements ProviderAdapter {
     const nodeExecutable = PathManager.getNodeExecutablePathShort();
     console.log(`[CodexAdapter] Using node executable for MCP server: ${nodeExecutable}`);
     const escapedNodeExecutable = escapeTomlString(nodeExecutable);
-    const escapedCommandPath = escapeTomlString(params.commandPath);
+    const commandPath = PathManager.getShortPath(params.commandPath);
+    const escapedCommandPath = escapeTomlString(commandPath);
     const summaryComment = params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY
       ? '# Terminal profile summary\n' +
         params.env.AGLIT_TERMINAL_PROFILE_SUMMARY.split('\n')

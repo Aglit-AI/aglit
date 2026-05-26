@@ -3740,6 +3740,60 @@ function syncManagedActionToolsDist() {
   run(`node --experimental-strip-types ${quote(syncScript)}`, { cwd: REPO_ROOT });
 }
 
+function collectJavaScriptFiles(rootDir) {
+  if (!fs.existsSync(rootDir)) {
+    return [];
+  }
+  const files = [];
+  const visit = current => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const entryPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        visit(entryPath);
+        continue;
+      }
+      if (entry.isFile() && /\.(?:mjs|cjs|js)$/.test(entry.name)) {
+        files.push(entryPath);
+      }
+    }
+  };
+  visit(rootDir);
+  return files;
+}
+
+function validateManagedActionToolsResources(actionToolsResourcesDir) {
+  const toolsDir = path.join(actionToolsResourcesDir, 'tools');
+  const forbiddenRuntimeImports = [
+    {
+      packageName: '@aglit-ai/types',
+      reason:
+        'managed action-tools are packaged as a standalone resource tree and do not include @aglit-ai/types at runtime',
+    },
+  ];
+
+  const offenders = [];
+  for (const filePath of collectJavaScriptFiles(toolsDir)) {
+    const source = fs.readFileSync(filePath, 'utf8');
+    for (const { packageName, reason } of forbiddenRuntimeImports) {
+      const escapedName = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const importPattern = new RegExp(
+        String.raw`(?:from\s+['"]${escapedName}(?:/[^'"]*)?['"]|import\(\s*['"]${escapedName}(?:/[^'"]*)?['"]\s*\)|require\(\s*['"]${escapedName}(?:/[^'"]*)?['"]\s*\))`
+      );
+      if (importPattern.test(source)) {
+        offenders.push(`${path.relative(REPO_ROOT, filePath)} imports ${packageName}: ${reason}`);
+      }
+    }
+  }
+
+  if (offenders.length > 0) {
+    throw new Error(
+      `Managed action-tools contain unpackaged runtime imports:\n${offenders
+        .map(offender => `- ${offender}`)
+        .join('\n')}`
+    );
+  }
+}
+
 function syncManagedActionToolsResources(resourcesDir) {
   syncManagedActionToolsDist();
 
@@ -3780,6 +3834,7 @@ function syncManagedActionToolsResources(resourcesDir) {
       errorOnExist: false,
     });
   }
+  validateManagedActionToolsResources(actionToolsResourcesDir);
 }
 
 function prepareManagedPlatformBuildSources(platform) {

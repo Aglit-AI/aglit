@@ -65,6 +65,7 @@ const mockSystemSettingsService = {
 };
 const mockEmailRelayService = {
   getSessionRelayTarget: jest.fn(),
+  transferSessionRelayTarget: jest.fn(),
   createWorkspaceLink: jest.fn(),
   createAuditLink: jest.fn(),
   postSessionMessage: jest.fn(),
@@ -357,6 +358,7 @@ describe('ChatTool', () => {
     mockSessionTodoService.checkCanFinalize.mockResolvedValue({ canFinalize: true });
     mockEmailRelayService.getSessionRelayTarget.mockReset();
     mockEmailRelayService.getSessionRelayTarget.mockReturnValue(null);
+    mockEmailRelayService.transferSessionRelayTarget.mockReset();
     mockEmailRelayService.createWorkspaceLink.mockReset();
     mockEmailRelayService.createWorkspaceLink.mockResolvedValue(null);
     mockEmailRelayService.createAuditLink.mockReset();
@@ -1330,6 +1332,42 @@ describe('ChatTool', () => {
       );
     });
 
+    it('should transfer email relay target from task context to created child chat', async () => {
+      const relayTarget = {
+        threadId: 'thread-task-email',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'handy@aglit.ai',
+        subject: 'Task email',
+        references: [],
+      };
+      mockEmailRelayService.getSessionRelayTarget.mockImplementation((sessionId: unknown) =>
+        sessionId === 'task-email-session' ? relayTarget : null
+      );
+      jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('email-child-session');
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Handle this email task',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'task-email-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(result._meta?.sessionId).toBe('email-child-session');
+      expect(mockEmailRelayService.transferSessionRelayTarget).toHaveBeenCalledWith(
+        'task-email-session',
+        'email-child-session'
+      );
+
+      scheduleSpy.mockRestore();
+    });
+
     it('should not email synthetic await_final_message timeout text', async () => {
       mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
         threadId: 'thread-1',
@@ -1343,6 +1381,47 @@ describe('ChatTool', () => {
         sessionId: 'email-timeout-session',
         agentId: 'test-agent',
         responseText: 'Timed out waiting for final response.',
+      });
+
+      expect(sent).toBe(false);
+      expect(mockEmailRelayService.postSessionMessage).not.toHaveBeenCalled();
+    });
+
+    it('should not email progress-only assistant text as a final fallback', async () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'merdy@aglit.ai',
+        subject: 'Email final smoke',
+        references: [],
+      });
+
+      const sent = await (chatTool as any).maybePostEmailRelayFallback({
+        sessionId: 'email-progress-session',
+        agentId: 'test-agent',
+        responseText:
+          "Sure, I'll draw a checkerboard in Meridian and send back proof when it's done.",
+        finalMessageSource: 'assistant_message',
+      });
+
+      expect(sent).toBe(false);
+      expect(mockEmailRelayService.postSessionMessage).not.toHaveBeenCalled();
+    });
+
+    it('should not email raw HTTP status errors as a final fallback', async () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'merdy@aglit.ai',
+        subject: 'Email final smoke',
+        references: [],
+      });
+
+      const sent = await (chatTool as any).maybePostEmailRelayFallback({
+        sessionId: 'email-status-error-session',
+        agentId: 'test-agent',
+        responseText: 'Request failed with status code 530',
+        finalMessageSource: 'assistant_message',
       });
 
       expect(sent).toBe(false);

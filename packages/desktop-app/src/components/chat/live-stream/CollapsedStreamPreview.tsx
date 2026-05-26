@@ -94,7 +94,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       onClick={onExpand}
       className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200"
     >
-      <div className="pointer-events-none absolute -left-2 -top-2 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/90 text-slate-100 shadow-sm">
+      <div className="pointer-events-none absolute left-1 top-1 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-100 shadow-sm">
         {isDesktopPreviewStream ? (
           <DevicePlatformIcon
             platform={normalizeDesktopPlatform(liveEntry.desktopPlatform)}
@@ -105,8 +105,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             src={appIcon}
             sizeClassName={iconSizeClass}
             fallback={<MonitorSmartphone className={`${iconSizeClass} text-slate-100`} />}
-            className="text-slate-100"
-            forceWhite
+            className="rounded-sm"
           />
         )}
       </div>

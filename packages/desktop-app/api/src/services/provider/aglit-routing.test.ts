@@ -42,12 +42,11 @@ describe('Aglit provider routing', () => {
     expect(candidates.slice(1).map(candidate => candidate.provider)).toEqual([
       'gemini',
       'copilot',
-      'codex',
       'claude',
     ]);
   });
 
-  it('normalizes unsupported managed Codex model aliases for proxy and local candidates', () => {
+  it('does not add a local Codex duplicate when public proxy is available', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       availableProviders: new Set<AglitRouteTarget>(['codex']),
       requestedModel: 'gpt-5.5',
@@ -57,13 +56,8 @@ describe('Aglit provider routing', () => {
     expect(candidates).toEqual([
       {
         provider: 'codex',
-        model: 'gpt-5.4',
+        model: 'gpt-5.5',
         transport: 'public-model-proxy',
-      },
-      {
-        provider: 'codex',
-        model: 'gpt-5.4',
-        transport: 'local',
       },
     ]);
   });

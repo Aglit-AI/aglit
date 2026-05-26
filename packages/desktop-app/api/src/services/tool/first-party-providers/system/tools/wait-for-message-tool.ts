@@ -46,6 +46,44 @@ type RecommendedTool = {
 };
 type FrontmostAppInfo = { label: string; title?: string | null };
 
+const normalizeWaitText = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+const shouldRejectAutonomousWaitActions = (
+  summary: string,
+  details: string,
+  actions: unknown[]
+): boolean => {
+  const actionText = actions
+    .map(action => {
+      if (!action || typeof action !== 'object') {
+        return '';
+      }
+      const candidate = action as Record<string, unknown>;
+      return [
+        candidate.label,
+        candidate.title,
+        candidate.value,
+        candidate.id,
+        candidate.description,
+      ]
+        .map(normalizeWaitText)
+        .filter(Boolean)
+        .join(' ');
+    })
+    .filter(Boolean)
+    .join('\n');
+  const text = [summary, details, actionText].map(normalizeWaitText).filter(Boolean).join('\n');
+
+  return (
+    /\bwait\s+\d+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes)\b/.test(text) ||
+    /\b(waiting for|wait for)\b.*\b(deploy|deployment|redeploy|redeployment|verify|verification|install|build|finish|complete|ready|url)\b/.test(
+      text
+    ) ||
+    /\b(deploy|verify|retry|refresh)\s+(?:deployment|vercel|url|status)\b/.test(text)
+  );
+};
+
 const formatRecommendedCustomToolsSnippet = (tools: RecommendedTool[]): string => {
   if (!Array.isArray(tools) || tools.length === 0) {
     return '';
@@ -544,6 +582,12 @@ export class WaitForMessageTool extends BaseTool {
 
     // Normalize action choices
     const manualActions = this.normalizeManualActions(actions);
+
+    if (shouldRejectAutonomousWaitActions(summary, details, actions)) {
+      return this.createErrorResult(
+        'wait_for_message action choices are for real user decisions, not autonomous polling, waiting, retries, deployment checks, login/OAuth setup, or tool-result verification. Use p1_system wait, p1_system view_tool_result, or the relevant browser/terminal/tool status check and continue without user input.'
+      );
+    }
 
     // Detect cutoff if requested
     const cutoffSignal = detectCutoff

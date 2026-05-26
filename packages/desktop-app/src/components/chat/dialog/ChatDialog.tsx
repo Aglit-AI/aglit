@@ -2807,9 +2807,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession?.id, initialSession?.id, sessionId, agentId]
   );
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
-  const showHiddenMessages = useChatSettingsStore(state =>
+  const storedShowHiddenMessages = useChatSettingsStore(state =>
     settingsSessionId ? (state.sessions[settingsSessionId]?.showHiddenMessages ?? false) : false
   );
+  const showHiddenMessages = props.showHiddenMessagesOverride ?? storedShowHiddenMessages;
   const reasoningDialogSessionKey =
     sessionId ?? currentSession?.id ?? initialSession?.id ?? `pending-session-${agentId}`;
   const voiceReasoningDialogOpen = useVoiceSessionStore(

@@ -66,6 +66,7 @@ try {
   const originalNodeModulePaths = Module._nodeModulePaths;
   const originalResolveFilename = Module._resolveFilename;
   const unpackedNodeModulesCandidates = [
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'node_modules'),
     path.join(
       process.resourcesPath || '',
       'app.asar.unpacked',
@@ -73,9 +74,8 @@ try {
       'runtime',
       'node_modules'
     ),
-    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'node_modules'),
-    path.join(__dirname, '..', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node_modules'),
     path.join(__dirname, '..', 'app.asar.unpacked', 'node_modules'),
+    path.join(__dirname, '..', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node_modules'),
   ];
   const unpackedNodeModules = unpackedNodeModulesCandidates.find(candidate => fs.existsSync(candidate));
   const packagedNodeModulesCandidates = [

@@ -536,6 +536,107 @@ type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
   waitForCredentials?: boolean;
 };
 
+type RuntimeRequestRetryState = {
+  publicAuthRecoveryAttempted?: boolean;
+  publicOwnerRecoveryAttempted?: boolean;
+  remoteDecryptRecoveryAttempted?: boolean;
+  remoteCredentialDriftRecoveryAttempted?: boolean;
+  remoteTunnelRetryAttempt?: number;
+};
+
+const REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS = [1500, 4000, 8000];
+const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
+  502,
+  503,
+  504,
+  520,
+  521,
+  522,
+  523,
+  524,
+  525,
+  526,
+  530,
+]);
+
+const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal): Promise<void> => {
+  if (signal?.aborted) {
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timeoutId = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      window.clearTimeout(timeoutId);
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+};
+
+const getRemoteTunnelFailureText = (value: unknown): string => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (!value || typeof value !== 'object') {
+    return '';
+  }
+  const record = value as Record<string, unknown>;
+  return [
+    record.reason,
+    record.code,
+    record.error,
+    record.message,
+    record.title,
+    record.hint,
+    typeof record.error === 'object' && record.error
+      ? (record.error as Record<string, unknown>).code
+      : null,
+    typeof record.error === 'object' && record.error
+      ? (record.error as Record<string, unknown>).message
+      : null,
+  ]
+    .filter(part => typeof part === 'string')
+    .join(' ')
+    .toLowerCase();
+};
+
+const shouldRetryRemoteToolTunnelFailure = (
+  context: ChatContext,
+  method: string,
+  path: string,
+  response: Response,
+  parsedBody: unknown,
+  retryAttempt: number
+): boolean => {
+  if (context !== 'remote') {
+    return false;
+  }
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return false;
+  }
+  if (!path.includes(`${REMOTE_API_PREFIX}/tools/execute`)) {
+    return false;
+  }
+  if (retryAttempt >= REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS.length) {
+    return false;
+  }
+  if (!REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
+    return false;
+  }
+
+  const failureText = getRemoteTunnelFailureText(parsedBody);
+  return (
+    failureText.includes('tunnel_unreachable') ||
+    failureText.includes('remote tunnel') ||
+    failureText.includes('desktop agent') ||
+    failureText.includes('bad gateway') ||
+    failureText.includes('gateway timeout')
+  );
+};
+
 // ============================================================================
 // Context Detection
 // ============================================================================
@@ -1251,12 +1352,7 @@ const makeRequest = async <T>(
   path: string,
   body?: any,
   options?: RuntimeRequestOptions,
-  retryState?: {
-    publicAuthRecoveryAttempted?: boolean;
-    publicOwnerRecoveryAttempted?: boolean;
-    remoteDecryptRecoveryAttempted?: boolean;
-    remoteCredentialDriftRecoveryAttempted?: boolean;
-  }
+  retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   // In desktop context, use IPC if available
   if (context === 'desktop' && typeof window !== 'undefined') {
@@ -1281,6 +1377,7 @@ const makeRequest = async <T>(
   const remoteDecryptRecoveryAttempted = retryState?.remoteDecryptRecoveryAttempted === true;
   const remoteCredentialDriftRecoveryAttempted =
     retryState?.remoteCredentialDriftRecoveryAttempted === true;
+  const remoteTunnelRetryAttempt = retryState?.remoteTunnelRetryAttempt ?? 0;
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
@@ -1296,14 +1393,16 @@ const makeRequest = async <T>(
 
   const originalPayload = payload;
 
-  if (shouldEncryptRemote) {
+  const willEncryptRemotePayload = shouldEncryptRemote && payload !== undefined;
+
+  if (willEncryptRemotePayload) {
     await ensureFreshRemoteSessionBindingForEncryptedRequest(context, path);
     await waitForStableRemoteSessionCredentials(context, path, 'before-encrypt');
   }
 
   let remoteSessionTokenForEncryptedPayload: string | null = null;
   let remoteSessionAesKeyForEncryptedPayload: string | null = null;
-  if (shouldEncryptRemote && payload !== undefined) {
+  if (willEncryptRemotePayload) {
     try {
       let encryptionAttempt = 0;
       while (true) {
@@ -1386,9 +1485,9 @@ const makeRequest = async <T>(
     ...(remoteSessionTokenForEncryptedPayload
       ? { remoteSessionTokenOverride: remoteSessionTokenForEncryptedPayload }
       : {}),
-    waitForCredentials: shouldEncryptRemote && payload !== undefined ? false : undefined,
+    waitForCredentials: willEncryptRemotePayload ? false : undefined,
   });
-  if (shouldEncryptRemote && payload !== undefined) {
+  if (willEncryptRemotePayload) {
     await waitForStableRemoteSessionCredentials(context, path, 'before-fetch');
     const tokenBeforeFetch = getRemoteSessionToken();
     const aesKeyBeforeFetch = await tryGetDerivedAesKeyBase64();
@@ -1604,6 +1703,35 @@ const makeRequest = async <T>(
     }
     if (isRemoteDecryptFailure && remoteDecryptRecoveryAttempted && typeof window !== 'undefined') {
       dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
+    }
+
+    if (
+      shouldRetryRemoteToolTunnelFailure(
+        context,
+        method,
+        path,
+        response,
+        parsedBody,
+        remoteTunnelRetryAttempt
+      )
+    ) {
+      const delayMs = REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS[remoteTunnelRetryAttempt] ?? 0;
+      console.warn('[RuntimeAPI] Retrying remote tool request after transient tunnel failure', {
+        method,
+        path,
+        status: response.status,
+        reason,
+        retryAttempt: remoteTunnelRetryAttempt + 1,
+        delayMs,
+      });
+      await sleepForRemoteTunnelRetry(delayMs, options?.signal);
+      return makeRequest<T>(context, method, path, body, options, {
+        publicAuthRecoveryAttempted,
+        publicOwnerRecoveryAttempted,
+        remoteDecryptRecoveryAttempted,
+        remoteCredentialDriftRecoveryAttempted,
+        remoteTunnelRetryAttempt: remoteTunnelRetryAttempt + 1,
+      });
     }
 
     // Check if the error message contains an encrypted payload (key mismatch)

@@ -175,6 +175,7 @@ const createMockResponse = (status: number, body: unknown) =>
 
 describe('RuntimeAPI remote encrypted auth repair', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     mockRemoteSessionToken = 'initial-token';
     mockRemoteSessionId = 'initial-session';
     mockAesKeyBase64 = 'aes-initial';
@@ -225,6 +226,29 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect((init?.headers as Record<string, string>)['X-Aglit-Encrypted']).toBe('1');
     expect(body._aglitEncrypted).toBe(true);
     expect(body.originalPayload).toEqual({});
+  });
+
+  it('does not start remote session repair for unencrypted remote reads', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/system/settings')) {
+        return createMockResponse(200, {
+          ok: true,
+          method: init.method,
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.fetchJson('GET', '/system/settings');
+
+    expect(result).toEqual({
+      ok: true,
+      method: 'GET',
+    });
+    expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
+    expect(mockSecurity.encryptPayload).not.toHaveBeenCalled();
   });
 
   it('repairs and retries an encrypted client_key_mismatch response for tools/execute', async () => {
@@ -304,6 +328,64 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       jsonrpc: '2.0',
       id: 'tool:1',
       result: { ok: true, encryptedRequestNonce: 'nonce-token-2' },
+    });
+  });
+
+  it('rebuilds encrypted tool requests with a fresh nonce after transient tunnel failures', async () => {
+    let toolAttempt = 0;
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/tools/execute')) {
+        toolAttempt += 1;
+        const body = JSON.parse(String(init.body ?? '{}'));
+        if (toolAttempt === 1) {
+          return createMockResponse(502, {
+            code: 'tunnel_unreachable',
+            message: 'We couldn’t reach the remote tunnel for this agent.',
+          });
+        }
+        return createMockResponse(200, {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'response-nonce-ok',
+          ciphertext: 'response-ciphertext-ok',
+          decrypted: {
+            jsonrpc: '2.0',
+            id: 'tool:1',
+            result: { ok: true, encryptedRequestNonce: body.nonce },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        method: 'tools/call',
+        params: {
+          name: 'p1_terminal',
+          arguments: { action: 'view' },
+        },
+        context: { agentId: 'agent-test' },
+        _meta: { stream: false },
+      },
+      'agent-test',
+      'workspace-test'
+    );
+
+    const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/tools/execute')
+    );
+    expect(toolCalls).toHaveLength(2);
+    expect(mockSecurity.encryptPayload).toHaveBeenCalledTimes(2);
+    expect(mockSecurity.getSigningHeaders).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({
+      jsonrpc: '2.0',
+      id: 'tool:1',
+      result: { ok: true, encryptedRequestNonce: 'nonce-initial-token' },
     });
   });
 

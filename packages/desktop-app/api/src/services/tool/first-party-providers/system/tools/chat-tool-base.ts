@@ -45,7 +45,9 @@ export interface ProcessedAttachment {
   base64?: string;
 }
 
-const MAX_ATTACHMENT_BYTES = 100 * 1024; // 100 KB guidance for Codex friendliness
+const MAX_TEXT_ATTACHMENT_BYTES = 100 * 1024; // Keep inline text attachments prompt-friendly.
+const MAX_BINARY_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = MAX_TEXT_ATTACHMENT_BYTES;
 const MAX_ATTACHMENTS = 5;
 const CHAT_STREAM_ID_PREFIX = 'chat:';
 const CHAT_STREAM_TITLE_FALLBACK = 'Chat';
@@ -177,20 +179,21 @@ export abstract class ChatInvocationTool extends BaseTool {
         throw new Error(`Attachment is not a file: ${attachment.path}`);
       }
 
-      if (stats.size > MAX_ATTACHMENT_BYTES) {
-        throw new Error(
-          `${path.basename(resolvedPath)} is ${formatFileSize(
-            stats.size
-          )}. Split or summarize files larger than ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`
-        );
-      }
-
-      const buffer = fs.readFileSync(resolvedPath);
       const inferredMime = attachment.mimeType || inferMimeTypeFromPath(resolvedPath);
       const label = attachment.label?.trim() || path.basename(resolvedPath);
       const isBinary = attachment.mimeType
         ? !attachment.mimeType.startsWith('text/')
         : isBinaryFilePath(resolvedPath);
+      const maxBytes = isBinary ? MAX_BINARY_ATTACHMENT_BYTES : MAX_TEXT_ATTACHMENT_BYTES;
+      if (stats.size > maxBytes) {
+        throw new Error(
+          `${path.basename(resolvedPath)} is ${formatFileSize(
+            stats.size
+          )}. Split or summarize files larger than ${formatFileSize(maxBytes)}.`
+        );
+      }
+
+      const buffer = fs.readFileSync(resolvedPath);
 
       const processed: ProcessedAttachment = {
         label,

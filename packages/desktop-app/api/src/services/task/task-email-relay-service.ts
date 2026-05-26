@@ -31,13 +31,14 @@ const GMAIL_API_BASE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const DEFAULT_GMAIL_MAX_RESULTS = 10;
 const GMAIL_API_TIMEOUT_MS = 10_000;
 const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
-const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
+const GMAIL_POLL_RESULT_CACHE_TTL_MS = 2_000;
 const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
 const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
+const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
@@ -83,6 +84,11 @@ type GmailMessageResponse = {
   payload?: GmailMessagePart;
 };
 
+type GmailAttachmentResponse = {
+  data?: string;
+  size?: number;
+};
+
 type MinimalUnifiedGoogleSessionStorage = {
   userSessions?: Record<
     string,
@@ -110,6 +116,7 @@ export interface EmailInboundMessage {
     filename: string;
     mimeType?: string;
     attachmentId?: string;
+    localPath?: string;
   }>;
   fromEmail: string;
   fromName?: string;
@@ -119,6 +126,12 @@ export interface EmailInboundMessage {
   receivedAt: string;
   internetMessageId?: string;
   references: string[];
+}
+
+export interface EmailInboundAttachmentFile {
+  path: string;
+  label: string;
+  mimeType?: string;
 }
 
 export interface EmailSessionRelayTarget {
@@ -168,6 +181,7 @@ export interface EmailPostResult {
   reason?:
     | 'no_target'
     | 'auth_missing'
+    | 'loop_prevention'
     | 'network_error'
     | 'http_error'
     | 'api_error'
@@ -328,6 +342,26 @@ function resolveEmailAgentLabelFromAddress(value: unknown): string | null {
     return null;
   }
   return words.map(word => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`).join(' ');
+}
+
+function getEmailRelayLoopRecipient(
+  deliveryEmail: string | null,
+  replyMailboxEmail: string | null,
+  connectedMailboxEmail: string | null
+): string | null {
+  if (!deliveryEmail) {
+    return null;
+  }
+  if (replyMailboxEmail && deliveryEmail === replyMailboxEmail) {
+    return deliveryEmail;
+  }
+  if (connectedMailboxEmail && deliveryEmail === connectedMailboxEmail) {
+    return deliveryEmail;
+  }
+  if (deliveryEmail === DEFAULT_DEMO_GMAIL_EMAIL) {
+    return deliveryEmail;
+  }
+  return null;
 }
 
 function normalizeEmailAgentLabel(value: unknown): string {
@@ -623,16 +657,28 @@ function readUrlContext(value: string | null | undefined): {
 function buildMobileNativeSessionDeepLink(
   agentId: string,
   sessionId: string,
-  context?: { deviceId?: string | null; workspaceId?: string | null }
+  context?: {
+    deviceId?: string | null;
+    workspaceId?: string | null;
+    audit?: boolean;
+    loginToken?: string | null;
+  }
 ): string {
   const params = new URLSearchParams();
   const deviceId = toNonEmptyString(context?.deviceId);
   const workspaceId = toNonEmptyString(context?.workspaceId);
+  const loginToken = toNonEmptyString(context?.loginToken);
   if (deviceId) {
     params.set('deviceId', deviceId);
   }
   if (workspaceId) {
     params.set('workspaceId', workspaceId);
+  }
+  if (context?.audit === true) {
+    params.set('audit', '1');
+  }
+  if (loginToken) {
+    params.set(LOGIN_LINK_QUERY_PARAM, loginToken);
   }
   const query = params.toString();
   return `aglit-ai://session/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
@@ -671,17 +717,59 @@ function buildMobileAuditLinkUrl(
   const auditAgentId = toNonEmptyString(options?.auditLink?.agentId);
   const auditSessionId = toNonEmptyString(options?.auditLink?.sessionId);
   const auditUrl = toNonEmptyString(options?.auditLink?.url);
+  const loginToken = toNonEmptyString(options?.auditLink?.loginToken);
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
   const context = readUrlContext(workspaceUrl ?? auditUrl);
+  const auditFallbackUrl = (() => {
+    const fallback = auditUrl ?? workspaceUrl;
+    if (!fallback || !loginToken) {
+      return fallback;
+    }
+    try {
+      const url = new URL(fallback);
+      url.searchParams.set('audit', '1');
+      url.searchParams.set(LOGIN_LINK_QUERY_PARAM, loginToken);
+      return url.toString();
+    } catch {
+      return fallback;
+    }
+  })();
 
   if (auditAgentId && auditSessionId) {
     return buildMobileOpenUrl(
-      buildMobileNativeSessionDeepLink(auditAgentId, auditSessionId, context),
-      auditUrl ?? workspaceUrl
+      buildMobileNativeSessionDeepLink(auditAgentId, auditSessionId, {
+        ...context,
+        audit: true,
+        loginToken,
+      }),
+      auditFallbackUrl
     );
   }
 
   return auditUrl;
+}
+
+function buildAuditSessionUrl(
+  baseUrl: string,
+  agentId: string,
+  sessionId: string
+): URL {
+  const url = new URL(baseUrl);
+  const context = readUrlContext(url.toString());
+
+  if (context.deviceId && context.workspaceId) {
+    url.pathname = `/devices/${encodeURIComponent(context.deviceId)}/workspaces/${encodeURIComponent(
+      context.workspaceId
+    )}/chats/${encodeURIComponent(sessionId)}`;
+    url.searchParams.delete('deviceId');
+    url.searchParams.delete('workspaceId');
+    url.searchParams.delete('sessionId');
+    return url;
+  }
+
+  url.pathname = `/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(sessionId)}`;
+  url.searchParams.delete('sessionId');
+  return url;
 }
 
 function buildMobileWorkspaceLinkUrl(workspaceUrl: string | null | undefined): string | null {
@@ -775,15 +863,11 @@ function buildToolApprovalEmailMarkdown(input: ToolApprovalEmailRequest): string
   const previewSummary = summarizeApprovalPreviewPayload(input.previewPayload ?? input.preview);
 
   const lines = [
-    'Aglit needs your approval before it can continue this email task.',
+    'Aglit requests your approval for this action.',
     '',
     `**Action:** ${actionLabel ?? toolLabel}`,
     `**Tool:** ${toolLabel}`,
   ];
-
-  if (typeof input.riskScore === 'number' && Number.isFinite(input.riskScore)) {
-    lines.push(`**Risk score:** ${Math.round(input.riskScore)}/100`);
-  }
 
   if (approvalRequest) {
     lines.push('', approvalRequest);
@@ -795,7 +879,7 @@ function buildToolApprovalEmailMarkdown(input: ToolApprovalEmailRequest): string
 
   lines.push(
     '',
-    'Open the review link below to inspect the same approval preview shown in Aglit, then approve or reject the action.'
+    'Reply `Approve` to approve this action, or open the link below to review it in Aglit.'
   );
 
   return lines.join('\n');
@@ -1412,6 +1496,37 @@ function decodeBase64Url(data: string | undefined): string {
   return Buffer.from(`${normalized}${padding}`, 'base64').toString('utf8');
 }
 
+function decodeBase64UrlBytes(data: string | undefined): Buffer {
+  if (!data) {
+    return Buffer.alloc(0);
+  }
+  const normalized = data.replace(/-/g, '+').replace(/_/g, '/');
+  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(`${normalized}${padding}`, 'base64');
+}
+
+function sanitizeEmailAttachmentFilename(value: string, fallback: string): string {
+  const normalized = value
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized || normalized === '.' || normalized === '..') {
+    return fallback;
+  }
+  return normalized.slice(0, 180);
+}
+
+function uniqueFilePath(directory: string, filename: string): string {
+  const parsed = path.parse(filename);
+  let candidate = path.join(directory, filename);
+  let index = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(directory, `${parsed.name}-${index}${parsed.ext}`);
+    index += 1;
+  }
+  return candidate;
+}
+
 function stripHtmlTags(value: string): string {
   return value
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -1704,6 +1819,7 @@ export class TaskEmailRelayService {
             filename: toNonEmptyString(entry.filename) ?? '',
             mimeType: toNonEmptyString(entry.mimeType) ?? undefined,
             attachmentId: toNonEmptyString(entry.attachmentId) ?? undefined,
+            localPath: toNonEmptyString(entry.localPath) ?? undefined,
           }))
           .filter(entry => entry.filename.length > 0)
       : [];
@@ -1849,6 +1965,70 @@ export class TaskEmailRelayService {
     };
   }
 
+  public async downloadInboundAttachments(
+    inbound: EmailInboundMessage,
+    outputDirectory: string
+  ): Promise<EmailInboundAttachmentFile[]> {
+    const attachments = inbound.attachments ?? [];
+    if (attachments.length === 0) {
+      return [];
+    }
+
+    const outputFiles: EmailInboundAttachmentFile[] = [];
+    const attachmentDirectory = path.join(
+      outputDirectory,
+      'email-attachments',
+      sanitizeEmailAttachmentFilename(inbound.messageId, 'message')
+    );
+    fs.mkdirSync(attachmentDirectory, { recursive: true });
+
+    const accessToken =
+      attachments.some(attachment => attachment.attachmentId && !attachment.localPath)
+        ? await this.getGooglePollAccessToken()
+        : null;
+
+    for (const [index, attachment] of attachments.entries()) {
+      const safeFilename = sanitizeEmailAttachmentFilename(
+        attachment.filename,
+        `attachment-${index + 1}`
+      );
+
+      if (attachment.localPath) {
+        outputFiles.push({
+          path: attachment.localPath,
+          label: safeFilename,
+          ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+        });
+        continue;
+      }
+
+      if (!attachment.attachmentId || !accessToken) {
+        continue;
+      }
+
+      const response = await this.fetchGmailJson<GmailAttachmentResponse>(
+        `/messages/${encodeURIComponent(inbound.messageId)}/attachments/${encodeURIComponent(
+          attachment.attachmentId
+        )}`,
+        accessToken
+      );
+      const bytes = decodeBase64UrlBytes(response.data);
+      if (bytes.length === 0) {
+        continue;
+      }
+
+      const filePath = uniqueFilePath(attachmentDirectory, safeFilename);
+      fs.writeFileSync(filePath, bytes);
+      outputFiles.push({
+        path: filePath,
+        label: safeFilename,
+        ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+      });
+    }
+
+    return outputFiles;
+  }
+
   public resolveSessionForInbound(
     inbound: Pick<EmailInboundMessage, 'threadId'> &
       Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
@@ -1908,16 +2088,26 @@ export class TaskEmailRelayService {
     return selected;
   }
 
-  public bindInboundToSession(inbound: EmailInboundMessage, sessionId: string): void {
+  public bindInboundToSession(
+    inbound: EmailInboundMessage,
+    sessionId: string,
+    replyMailboxEmailOverride?: string | null
+  ): void {
     const trimmedSessionId = toNonEmptyString(sessionId);
     if (!trimmedSessionId) {
       return;
     }
+    const existing = this.sessionTargets.get(trimmedSessionId);
+    const replyMailboxEmail =
+      normalizeEmailAddress(replyMailboxEmailOverride) ??
+      normalizeEmailAddress(existing?.replyMailboxEmail) ??
+      normalizeEmailAddress(inbound.toEmails[0]) ??
+      undefined;
     this.threadToSession.set(inbound.threadId, trimmedSessionId);
     this.setSessionRelayTarget(trimmedSessionId, {
       threadId: inbound.threadId,
       toEmail: inbound.replyToEmail ?? inbound.fromEmail,
-      replyMailboxEmail: toNonEmptyString(inbound.toEmails[0]) ?? undefined,
+      replyMailboxEmail,
       subject: inbound.subject,
       internetMessageId: inbound.internetMessageId,
       references: inbound.references ?? [],
@@ -2311,7 +2501,7 @@ export class TaskEmailRelayService {
 
     const result = await this.postMessage(target, buildToolApprovalEmailMarkdown(request), {
       auditLink,
-      auditLinkLabel: 'Review approval',
+      auditLinkLabel: 'Approve',
       workspaceLink,
       agentName:
         resolveEmailAgentLabelFromAddress(target.replyMailboxEmail ?? target.toEmail) ??
@@ -2330,6 +2520,33 @@ export class TaskEmailRelayService {
   ): Promise<EmailPostResult> {
     const startedAt = Date.now();
     const connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
+    const deliveryEmail = normalizeEmailAddress(target.toEmail);
+    const replyToEmail = normalizeEmailAddress(target.replyMailboxEmail);
+    const loopRecipient = getEmailRelayLoopRecipient(
+      deliveryEmail,
+      replyToEmail,
+      connectedMailboxEmail
+    );
+    if (!deliveryEmail || loopRecipient) {
+      this.appendDebugLog('postMessageBlockedLoopRecipient', {
+        threadId: target.threadId,
+        toEmail: target.toEmail,
+        deliveryEmail,
+        replyMailboxEmail: replyToEmail ?? null,
+        connectedMailboxEmail: connectedMailboxEmail ?? null,
+        loopRecipient,
+      });
+      console.warn(
+        `⚠️ [TaskEmailRelay] Blocked Gmail send to loop-risk recipient threadId=${target.threadId} to=${target.toEmail}`
+      );
+      return {
+        sent: false,
+        reason: 'loop_prevention',
+        error: loopRecipient
+          ? `Refusing to send an email reply to loop-risk recipient ${loopRecipient}`
+          : 'Refusing to send an email reply without a valid recipient',
+      };
+    }
     const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
       this.storageManager,
       GMAIL_SEND_REQUIRED_SCOPES
@@ -2354,14 +2571,12 @@ export class TaskEmailRelayService {
       options,
       inlineImageAssets
     );
-    const replyToEmail = toNonEmptyString(target.replyMailboxEmail);
-    const aliasDisplayName = resolveEmailAgentLabelFromAddress(replyToEmail);
-    const optionAgentName = normalizeEmailAgentLabel(options?.agentName);
-    const senderDisplayName =
-      aliasDisplayName ?? (optionAgentName !== 'Assistant' ? optionAgentName : null);
-    const fromEmail = replyToEmail ? connectedMailboxEmail ?? replyToEmail : null;
+    const senderIdentityEmail =
+      replyToEmail ?? connectedMailboxEmail ?? normalizeEmailAddress(target.toEmail);
+    const senderDisplayName = resolveEmailAgentLabelFromAddress(senderIdentityEmail);
+    const fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
     const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
-    const replyToHeader = replyToEmail ? buildAddressHeader(senderDisplayName, replyToEmail) : null;
+    const replyToHeader = null;
     const text = markdownToEmailText(
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );
@@ -2383,7 +2598,7 @@ export class TaskEmailRelayService {
     const mimeLines = [
       ...(fromHeader ? [`From: ${fromHeader}`] : []),
       ...(replyToHeader ? [`Reply-To: ${replyToHeader}`] : []),
-      `To: ${target.toEmail}`,
+      `To: ${deliveryEmail}`,
       `Subject: ${formatReplySubject(target.subject, false)}`,
       'MIME-Version: 1.0',
       `Content-Type: ${hasFileAttachments ? 'multipart/mixed' : hasInlineImages ? 'multipart/related' : 'multipart/alternative'}; boundary="${boundary}"`,
@@ -2502,7 +2717,7 @@ export class TaskEmailRelayService {
     this.appendDebugLog('postMessagePrepared', {
       threadId: target.threadId,
       gmailThreadId: gmailThreadId ?? null,
-      toEmail: target.toEmail,
+      toEmail: deliveryEmail,
       fromEmail: fromEmail ?? null,
       replyToEmail: replyToEmail ?? null,
       senderDisplayName,
@@ -2556,7 +2771,7 @@ export class TaskEmailRelayService {
       gmailThreadId: gmailThreadId ?? null,
       sentThreadId: sentThreadId ?? null,
       sentMessageId: sentMessageId ?? null,
-      toEmail: target.toEmail,
+      toEmail: deliveryEmail,
       fromEmail: fromEmail ?? null,
       replyToEmail: replyToEmail ?? null,
       senderDisplayName,
@@ -2565,12 +2780,12 @@ export class TaskEmailRelayService {
     });
     if (gmailThreadId && sentThreadId && sentThreadId !== gmailThreadId) {
       console.warn(
-        `⚠️ [TaskEmailRelay] Gmail send returned a different threadId requested=${gmailThreadId} sent=${sentThreadId} to=${target.toEmail}`
+        `⚠️ [TaskEmailRelay] Gmail send returned a different threadId requested=${gmailThreadId} sent=${sentThreadId} to=${deliveryEmail}`
       );
     }
 
     console.log(
-      `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} sentThreadId=${sentThreadId ?? 'unknown'} to=${target.toEmail} durationMs=${Date.now() - startedAt}`
+      `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} sentThreadId=${sentThreadId ?? 'unknown'} to=${deliveryEmail} durationMs=${Date.now() - startedAt}`
     );
     return { sent: true };
   }
@@ -2615,8 +2830,7 @@ export class TaskEmailRelayService {
         { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
       );
 
-    const url = new URL(effectivePublicChatUrl);
-    url.searchParams.set('sessionId', trimmedSessionId);
+    const url = buildAuditSessionUrl(effectivePublicChatUrl, trimmedAgentId, trimmedSessionId);
     url.searchParams.set('audit', '1');
     url.searchParams.set(LOGIN_LINK_QUERY_PARAM, loginToken);
 

@@ -139,6 +139,7 @@ describe('AgentManagementService - rejection reason plumbing', () => {
 
   it('does not queue rejection reason when user explicitly approves', async () => {
     const harness = await createDesktopAppTestHarness();
+    const executeToolSpy = jest.spyOn(harness.toolsProviderService, 'executeTool');
     const pausedToolService = (harness.agentManagementService as any)
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
@@ -160,6 +161,15 @@ describe('AgentManagementService - rejection reason plumbing', () => {
 
     expect(resolution.handled).toBe(true);
     expect(resolution.action).toBe('approve');
+    expect(resolution.intentSource).toBe('regex');
+    expect(executeToolSpy).not.toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agentId: APPROVAL_INTENT_CLASSIFIER_AGENT_ID,
+      }),
+      expect.anything()
+    );
 
     const queuedMessages = container.resolve(PendingUserMessageService).consumeAll(sessionId);
     expect(queuedMessages).toEqual([]);

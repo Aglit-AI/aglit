@@ -2,7 +2,7 @@ import { execSync } from 'child_process';
 
 import { CallToolResult } from '@aglit-ai/types';
 
-import { DesktopService } from '../../../../core/desktop-automation-service';
+import type { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
@@ -218,6 +218,25 @@ const normalizeWindowId = (value: unknown): string | undefined => {
   return undefined;
 };
 
+const APP_ID_INFERABLE_FROM_WINDOW_ACTIONS = new Set<DesktopWindowAction>([
+  'get',
+  'view',
+  'screenshot',
+  'update_bounds',
+  'close',
+  'get_menu',
+  'select_menu',
+  'accessibility',
+  'click',
+  'key',
+  'key_press',
+  'key_down',
+  'key_up',
+  'type',
+  'scroll',
+  'drag',
+]);
+
 const normalizeAppSelectorToken = (value: string): string =>
   value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -369,7 +388,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps, resolve_app. appId is platform-specific: macOS uses bundle ID, while Windows/Linux use process name or executable path. Use resolve_app or list_apps when you need the exact platform app identifier. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps, resolve_app. appId is platform-specific: macOS uses bundle ID, while Windows/Linux use process name or executable path. If a valid windowId is provided for a window-scoped action, appId is inferred from that window. Use resolve_app or list_apps when you need the exact platform app identifier. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
   }
 
   get categories(): string[] {
@@ -419,6 +438,31 @@ export class DesktopWindowTool extends BaseDesktopTool {
       return window.numericId;
     }
     return undefined;
+  }
+
+  private async resolveAppByWindowId(
+    windowId: string
+  ): Promise<{ appId: string; windowId?: number } | null> {
+    const numericWindowId = Number.parseInt(windowId, 10);
+    if (!Number.isFinite(numericWindowId)) {
+      return null;
+    }
+
+    try {
+      const window = await this.desktopService.getWindowById(numericWindowId);
+      const appIdentifier = window?.appId || window?.ownerName;
+      if (!appIdentifier) {
+        return null;
+      }
+
+      return {
+        appId: appIdentifier,
+        windowId: this.resolveWindowNumericId(window) ?? numericWindowId,
+      };
+    } catch (error) {
+      console.warn('⚠️ [DesktopWindow] Failed to resolve appId from windowId:', error);
+      return null;
+    }
   }
 
   private async resolveAppByName(
@@ -726,10 +770,12 @@ export class DesktopWindowTool extends BaseDesktopTool {
     if (!actionsWithoutAppId.includes(action) && !normalizeAppId(args?.appId)) {
       // focus and open also accept appName (and focus accepts windowTitle/windowId)
       const hasAppName = typeof args?.appName === 'string' && args.appName.trim().length > 0;
+      const hasWindowId = normalizeWindowId(args?.windowId) !== undefined;
+      const canInferAppIdFromWindow =
+        hasWindowId && APP_ID_INFERABLE_FROM_WINDOW_ACTIONS.has(action);
       if (action === 'focus') {
         const hasWindowTitle =
           typeof args?.windowTitle === 'string' && args.windowTitle.trim().length > 0;
-        const hasWindowId = normalizeWindowId(args?.windowId) !== undefined;
         if (!hasAppName && !hasWindowTitle && !hasWindowId) {
           throw new Error(
             'Provide at least one selector (appId, appName, windowTitle, or windowId) to focus a window.'
@@ -739,8 +785,10 @@ export class DesktopWindowTool extends BaseDesktopTool {
         if (!hasAppName) {
           throw new Error('appId or appName is required');
         }
+      } else if (canInferAppIdFromWindow) {
+        return;
       } else {
-        throw new Error('appId is required');
+        throw new Error('appId is required unless windowId identifies the target window');
       }
     }
   }
@@ -758,6 +806,24 @@ export class DesktopWindowTool extends BaseDesktopTool {
       action === 'screenshot' ||
       action === 'get_menu' ||
       action === 'accessibility';
+
+    if (
+      !appId &&
+      normalizedWindowId !== undefined &&
+      APP_ID_INFERABLE_FROM_WINDOW_ACTIONS.has(action)
+    ) {
+      const appSelection = await this.resolveAppByWindowId(normalizedWindowId);
+      if (!appSelection?.appId) {
+        return this.createErrorResult(
+          `No application matched windowId "${normalizedWindowId}". Use p1_desktop action="list" to inspect available windowId values.`
+        );
+      }
+      appId = appSelection.appId;
+      args.appId = appId;
+      if (appSelection.windowId !== undefined) {
+        args.windowId = String(appSelection.windowId);
+      }
+    }
 
     if (!appId && appName && appSelectorActions) {
       const appSelection = await this.resolveAppByName(appName, normalizedWindowId);

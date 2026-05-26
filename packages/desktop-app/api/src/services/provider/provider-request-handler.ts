@@ -4291,25 +4291,40 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             throw new Error('No provider configured for provider invocation attempt.');
           }
           const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(invocationProvider);
+          const currentRouteCandidateForAttempt = aglitRoutedAttempt
+            ? aglitRouteCandidates[aglitRouteCandidateIndex]
+            : undefined;
+          const hasAglitModelProxyToken = Boolean(
+            aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
+          );
+          const hasAdditionalModelProxyToken = Boolean(
+            additionalEnvForAttempt?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
+          );
           appendAglitProxyDebugLog('provider_start_invocation', {
             agentId,
             sessionId: actualSessionId,
             invocationProvider,
             invocationModel,
+            aglitRoutedAttempt,
+            routeCandidateIndex: aglitRouteCandidateIndex,
+            currentRouteCandidateProvider: currentRouteCandidateForAttempt?.provider,
+            currentRouteCandidateTransport: currentRouteCandidateForAttempt?.transport ?? null,
             hasModelProxyEnv: Boolean(aglitModelProxyEnv),
-            hasAdditionalModelProxyEnv: Boolean(
-              additionalEnvForAttempt?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
-            ),
+            hasAglitModelProxyToken,
+            hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
           });
           appendSessionProviderDebugLog(sessionPath, 'provider_start_invocation', {
             agentId,
             sessionId: actualSessionId,
             invocationProvider,
             invocationModel,
+            aglitRoutedAttempt,
+            routeCandidateIndex: aglitRouteCandidateIndex,
+            currentRouteCandidateProvider: currentRouteCandidateForAttempt?.provider,
+            currentRouteCandidateTransport: currentRouteCandidateForAttempt?.transport ?? null,
             hasModelProxyEnv: Boolean(aglitModelProxyEnv),
-            hasAdditionalModelProxyEnv: Boolean(
-              additionalEnvForAttempt?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
-            ),
+            hasAglitModelProxyToken,
+            hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
           });
           const invocationWorkingDirectory = sessionConfigWorkingDirectory
             ? sessionConfigWorkingDirectory

@@ -2120,6 +2120,12 @@ export function RemoteChatPage() {
 
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
+  const isAuditMode = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return new URLSearchParams(window.location.search).get('audit')?.trim() === '1';
+  }, [urlRewriteRevision]);
 
   // Keep requiresTwoFactorRef in sync with state so the callback can read
   // the latest value without needing requiresTwoFactor in the dependency array
@@ -4738,7 +4744,7 @@ export function RemoteChatPage() {
             sessionAgentId,
             {
               includeMessages: true,
-              includeToolExecutions: false,
+              includeToolExecutions: isAuditMode,
               includeFullToolData: false,
               messageLimit: 80,
               messageOffset: 0,
@@ -4830,6 +4836,7 @@ export function RemoteChatPage() {
     remoteRouteAgentId,
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
+    isAuditMode,
   ]);
 
   useEffect(() => {
@@ -4861,7 +4868,7 @@ export function RemoteChatPage() {
           sessionAgentId,
           {
             includeMessages: true,
-            includeToolExecutions: false,
+            includeToolExecutions: isAuditMode,
             includeFullToolData: false,
             messageLimit: 120,
             messageOffset: 0,
@@ -4917,15 +4924,15 @@ export function RemoteChatPage() {
               .hydrateStreams(normalizedConversation.id, snapshots, normalizedConversation.agentId);
           }
         }
-        const hasAssistantOrSystemReply = (normalizedConversation.messages ?? []).some(message => {
-          if (message.hidden === true) {
-            return false;
-          }
-          return message.role !== 'user';
-        });
         if (
           isHostedRemoteRoute &&
-          (hasAssistantOrSystemReply ||
+          !isAuditMode &&
+          ((normalizedConversation.messages ?? []).some(message => {
+            if (message.hidden === true) {
+              return false;
+            }
+            return message.role !== 'user';
+          }) ||
             (normalizedConversation.toolExecutions?.length ?? 0) > 0 ||
             normalizedConversation.pausedAction != null)
         ) {
@@ -4965,6 +4972,7 @@ export function RemoteChatPage() {
     sessionIdParam,
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
+    isAuditMode,
   ]);
 
   // Load agent info from API if not injected (fallback).
@@ -5643,7 +5651,8 @@ export function RemoteChatPage() {
             forkSessionId={forkSessionId}
             allowSessionActions={true}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-            hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
+            hideToolEvents={isAuditMode ? false : streamPreferencesOverride?.hideToolUse === true}
+            showHiddenMessagesOverride={isAuditMode ? true : undefined}
             agentConfigOverride={agent}
             useOverlayChrome={false}
             useCardChrome={false}

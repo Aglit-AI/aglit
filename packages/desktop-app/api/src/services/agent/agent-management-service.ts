@@ -10971,6 +10971,94 @@ try {
       arguments: latest.arguments,
       sessionId: fallbackSessionId,
     };
+
+    const normalizedDirectIntent = message.toLowerCase().replace(/[.!?\s]+$/g, '').trim();
+    if (normalizedDirectIntent === 'approve' || normalizedDirectIntent === 'approved') {
+      if (options.skipBiometricApproval !== true) {
+        const biometricSettingsService =
+          this.systemSettingsService ??
+          (() => {
+            try {
+              return container.resolve('SystemSettingsService') as SystemSettingsServiceLike;
+            } catch {
+              return undefined;
+            }
+          })();
+        const approvalLabel =
+          (typeof latest.presentation.displayName === 'string' &&
+          latest.presentation.displayName.trim().length > 0
+            ? latest.presentation.displayName.trim()
+            : fallbackToolName) || 'tool execution';
+        const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
+        const authResult = await requireBiometricToolApproval({
+          cacheKey: approvalSessionKey,
+          reason: `Approve ${approvalLabel}`,
+          systemSettingsService: biometricSettingsService,
+          cacheTtlMs: 0,
+        });
+        if (!authResult.success) {
+          return {
+            handled: true,
+            success: false,
+            action: 'approve',
+            toolExecutionId: latest.id,
+            intentSource: 'regex',
+            error: authResult.error ?? 'Touch ID is required to approve tools.',
+          };
+        }
+      }
+
+      try {
+        const result = await this.approvePendingTool(latest.agentId, latest.id, fallbackToolInfo);
+        return {
+          handled: true,
+          success: !result.isError,
+          action: 'approve',
+          toolExecutionId: latest.id,
+          intentSource: 'regex',
+          result,
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        return {
+          handled: true,
+          success: false,
+          action: 'approve',
+          toolExecutionId: latest.id,
+          intentSource: 'regex',
+          error: errorMessage,
+        };
+      }
+    }
+
+    if (normalizedDirectIntent === 'reject' || normalizedDirectIntent === 'rejected') {
+      const reason = message || 'Rejected by user message';
+      try {
+        await this.rejectPendingTool(latest.agentId, latest.id, reason, {
+          fallbackToolInfo,
+        });
+        return {
+          handled: true,
+          success: true,
+          action: 'reject',
+          toolExecutionId: latest.id,
+          reason,
+          intentSource: 'regex',
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        return {
+          handled: true,
+          success: false,
+          action: 'reject',
+          toolExecutionId: latest.id,
+          reason,
+          intentSource: 'regex',
+          error: errorMessage,
+        };
+      }
+    }
+
     const intentClassification = await this.approvalIntentClassifier.classify({
       sessionId,
       message,

@@ -99,6 +99,10 @@ describe('agent system prompt tool approval guidance', () => {
       'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query".'
     );
     expect(prompt).toContain(
+      'For p1_terminal action="type", treat returned output as a short terminal snapshot, not proof that the command completed.'
+    );
+    expect(prompt).toContain('Do not rely on processStatus/idle alone for sequencing.');
+    expect(prompt).toContain(
       'When writable p1_file actions are available in list_tools, treat stale "read-only environment" assumptions as outdated and proceed with implementation work.'
     );
     expect(prompt).toContain(
@@ -118,6 +122,27 @@ describe('agent system prompt tool approval guidance', () => {
       'use p1_passwords to retrieve configured credentials instead of asking the user for the password'
     );
     expect(prompt).toContain('Enter the returned password only into the matching login page');
+  });
+
+  it('keeps autopilot login and polling flows autonomous', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: 'autopilot-agent',
+        name: 'Autopilot Agent',
+        systemPrompt: '',
+        toolIds: ['p1_passwords', 'p1_system'],
+      } as any,
+      { autoApproveTools: true }
+    );
+
+    expect(prompt).toContain('AUTOPILOT: On. Continue autonomously');
+    expect(prompt).toContain('Do not use p1_system wait_for_message for configured credentials');
+    expect(prompt).toContain('ordinary tool polling');
+    expect(prompt).toContain('"wait N seconds" choices');
+    expect(prompt).toContain('Use wait_for_message only when a real external human decision');
+    expect(prompt).not.toContain(
+      'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords'
+    );
   });
 
   it('omits p1_file guidance when the agent lacks p1_file access', () => {

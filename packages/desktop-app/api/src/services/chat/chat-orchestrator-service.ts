@@ -264,8 +264,8 @@ const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
 
 // Track how many times we've restarted a session to steer it to finalize.
-// One corrective recovery pass is enough; after that we should surface the
-// best available assistant output instead of looping.
+// Multi-step sessions may legitimately need several recovery passes because
+// each pass can complete only the next unresolved todo before the provider exits.
 const sessionRestartAttempts = hmrState.sessionRestartAttempts;
 // Track how many times we've retried a session after an abnormal provider exit.
 // Allow one automatic retry on error before surfacing failure.
@@ -273,8 +273,14 @@ const sessionErrorRetryAttempts = hmrState.sessionErrorRetryAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
 const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
-const MAX_FINALIZE_RESTART_ATTEMPTS = 1;
-const MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS = 1;
+const MAX_FINALIZE_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
+  process.env.AGLIT_MAX_FINALIZE_RESTART_ATTEMPTS,
+  3
+);
+const MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
+  process.env.AGLIT_MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS,
+  5
+);
 const MAX_ERROR_RETRY_ATTEMPTS = 1;
 const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
@@ -326,16 +332,16 @@ type SessionEventSubscriber = (event: Record<string, unknown>) => void;
 const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
 const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 
-const parsePositiveIntOrFallback = (
+function parsePositiveIntOrFallback(
   rawValue: string | undefined,
   fallbackValue: number
-): number => {
+): number {
   const parsed = Number.parseInt(rawValue ?? '', 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return fallbackValue;
   }
   return parsed;
-};
+}
 
 // Finalization guard: if a session goes idle without respond_to_user/request_clarification,
 // terminate the invocation so the finalization restart logic can recover it.
@@ -4176,7 +4182,8 @@ export class ChatOrchestratorService {
               : `CRITICAL: The previous run stopped before the unfinished task work was completed. `) +
             `This is attempt ${attemptNumber} of ${maxAttempts} to resume the task. ` +
             `There are unresolved todos that must be resolved before you finalize. ` +
-            `Resume the real task work now. Your next meaningful action must advance an unresolved todo with actual tools. ` +
+            `Resume the real task work now at the first unresolved todo; do not repeat completed todos or re-verify work already marked done. ` +
+            `Your next meaningful action must advance an unresolved todo with actual tools. ` +
             `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_avatar merely to narrate progress. ` +
             `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
             `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +

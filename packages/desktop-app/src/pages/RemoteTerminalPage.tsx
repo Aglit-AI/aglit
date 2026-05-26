@@ -339,6 +339,20 @@ export function RemoteTerminalPage() {
   }, [isMobileEmbed]);
 
   const ensureRemoteBrowserSession = useCallback(async (): Promise<boolean> => {
+    if (
+      effectiveAuthReady &&
+      !effectiveRequiresTwoFactor &&
+      !effectiveRequiresEmail &&
+      effectiveAuthStatus === 'ready'
+    ) {
+      logRemoteTerminalDebug('ensure-remote-browser-session-already-ready', {
+        canonicalRemoteDeviceSurface,
+        effectiveWorkspaceId,
+        effectiveDeviceId,
+      });
+      return true;
+    }
+
     const result = await refreshAuthGate({
       silent: true,
       forceValidateMobileBootstrap: false,

@@ -1,4 +1,5 @@
 import type { ComputerMetricsSnapshot } from '@aglit-ai/types';
+import { execFileSync } from 'child_process';
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -20,6 +21,52 @@ type ProcessCpuSnapshot = {
 };
 
 const roundToTenth = (value: number): number => Math.round(value * 10) / 10;
+
+export const parseMacVmStatAvailableBytes = (output: string): number | null => {
+  const pageSizeMatch = output.match(/page size of (\d+) bytes/i);
+  const pageSize = pageSizeMatch ? Number(pageSizeMatch[1]) : 16_384;
+  if (!Number.isFinite(pageSize) || pageSize <= 0) {
+    return null;
+  }
+
+  const readPages = (label: string): number => {
+    const pattern = new RegExp(`${label}:\\s+([0-9]+)\\.`, 'i');
+    const match = output.match(pattern);
+    const value = match ? Number(match[1]) : 0;
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  };
+
+  const availablePages =
+    readPages('Pages free') +
+    readPages('Pages inactive') +
+    readPages('Pages speculative') +
+    readPages('Pages purgeable');
+
+  if (availablePages <= 0) {
+    return null;
+  }
+
+  return Math.round(availablePages * pageSize);
+};
+
+const readAvailableMemoryBytes = (): number => {
+  const fallbackFreeMemoryBytes = os.freemem();
+  if (process.platform !== 'darwin') {
+    return fallbackFreeMemoryBytes;
+  }
+
+  try {
+    const output = execFileSync('/usr/bin/vm_stat', { encoding: 'utf8', timeout: 1500 });
+    const availableBytes = parseMacVmStatAvailableBytes(output);
+    if (availableBytes !== null) {
+      return Math.min(os.totalmem(), Math.max(fallbackFreeMemoryBytes, availableBytes));
+    }
+  } catch {
+    // Fall back to Node's freemem when vm_stat is unavailable or slow.
+  }
+
+  return fallbackFreeMemoryBytes;
+};
 
 const sampleSystemCpu = (): CpuSnapshot => {
   const cpus = os.cpus();
@@ -172,8 +219,8 @@ export class ComputerMetricsService {
     this.previousSystemCpuSnapshot = systemCpuSnapshot;
 
     const totalMemoryBytes = os.totalmem();
-    const freeMemoryBytes = os.freemem();
-    const usedMemoryBytes = Math.max(0, totalMemoryBytes - freeMemoryBytes);
+    const availableMemoryBytes = readAvailableMemoryBytes();
+    const usedMemoryBytes = Math.max(0, totalMemoryBytes - availableMemoryBytes);
     const memoryPercent =
       totalMemoryBytes > 0 ? roundToTenth((usedMemoryBytes / totalMemoryBytes) * 100) : null;
 

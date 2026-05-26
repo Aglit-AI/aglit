@@ -187,6 +187,8 @@ export interface TerminalSession {
   streamSubscribers?: Map<string, (data: TerminalStreamChunkPayload) => void>;
   pendingOperations: number; // Number of operations currently in progress
   activeCommandEntryId?: string;
+  activeCommandStarted?: boolean;
+  activeCommandCreatedAt?: number;
   streamParser: TerminalStreamParser;
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
@@ -1303,6 +1305,8 @@ export class TerminalService {
         backlogPersistTimer: null,
         backlogDirty: false,
         activeCommandEntryId: undefined,
+        activeCommandStarted: false,
+        activeCommandCreatedAt: undefined,
         streamParser: new TerminalStreamParser(),
         lastDeliveredEventIndex: 0,
         lastDeliveredCommandIndex: 0,
@@ -1620,6 +1624,8 @@ export class TerminalService {
         await this.recordTerminalEvents(session, flushEvents);
       }
       session.activeCommandEntryId = undefined;
+      session.activeCommandStarted = false;
+      session.activeCommandCreatedAt = undefined;
       session.streamParser.setLastCommand(undefined);
 
       // Save command to session folder
@@ -1677,6 +1683,8 @@ export class TerminalService {
           ]);
 
           session.activeCommandEntryId = undefined;
+          session.activeCommandStarted = false;
+          session.activeCommandCreatedAt = undefined;
           session.streamParser.setLastCommand(undefined);
 
           await this.saveCommandExecution(session, activeEntry);
@@ -1808,6 +1816,8 @@ export class TerminalService {
       backlogPersistTimer: null,
       backlogDirty: false,
       activeCommandEntryId: undefined,
+      activeCommandStarted: false,
+      activeCommandCreatedAt: undefined,
       streamParser: new TerminalStreamParser(),
       lastDeliveredEventIndex: 0,
       lastDeliveredCommandIndex: 0,
@@ -2758,6 +2768,9 @@ This README is generated once per session and provides guidance for analyzing te
       rawPtyBacklog: '',
       streamSubscribers: new Map(),
       pendingOperations: 0,
+      activeCommandEntryId: undefined,
+      activeCommandStarted: false,
+      activeCommandCreatedAt: undefined,
       streamParser: new TerminalStreamParser(),
       privacyMode: 'private', // Don't persist standalone terminal sessions
       terminalSequence: 0,
@@ -2878,6 +2891,10 @@ This README is generated once per session and provides guidance for analyzing te
       const pty = this.ensurePty(session);
       if (pty) {
         const previousLength = session.ptyBacklog.length;
+        const shouldRecordCommand = waitForOutput || input.includes('\n') || input.includes('\r');
+        const entry = shouldRecordCommand
+          ? await this.addToTerminalBuffer(windowId, input, '')
+          : undefined;
 
         // Write the input directly to the PTY
         // The PTY handles buffering and the shell will process it correctly
@@ -2895,17 +2912,19 @@ This README is generated once per session and provides guidance for analyzing te
           output = session.ptyBacklog.slice(previousLength).trimEnd();
         }
 
-        const shouldRecordCommand = waitForOutput || input.includes('\n') || input.includes('\r');
-        if (shouldRecordCommand) {
-          const entry = await this.addToTerminalBuffer(windowId, input, output);
-          if (entry) {
-            await this.processTerminalChunk(session, output, entry.id);
-            const flushEvents = session.streamParser.flush(entry.id);
-            if (flushEvents.length) {
-              await this.recordTerminalEvents(session, flushEvents);
-            }
-            session.activeCommandEntryId = undefined;
-            session.streamParser.setLastCommand(undefined);
+        if (shouldRecordCommand && entry) {
+          try {
+            await this.updateTerminalLog(session, input, output);
+          } catch (error) {
+            console.warn(`⚠️ [TerminalService] Failed to update terminal log:`, error);
+          }
+          if (session.privacyMode !== 'private') {
+            const baseKey = this.getSessionStorageBase(
+              session.agentId,
+              session.sessionId,
+              session.windowId
+            );
+            await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
           }
         }
 
@@ -2982,6 +3001,8 @@ This README is generated once per session and provides guidance for analyzing te
             await this.recordTerminalEvents(session, flushEvents);
           }
           session.activeCommandEntryId = undefined;
+          session.activeCommandStarted = false;
+          session.activeCommandCreatedAt = undefined;
           session.streamParser.setLastCommand(undefined);
         }
 
@@ -3087,6 +3108,8 @@ This README is generated once per session and provides guidance for analyzing te
             await this.recordTerminalEvents(session, flushEvents);
           }
           session.activeCommandEntryId = undefined;
+          session.activeCommandStarted = false;
+          session.activeCommandCreatedAt = undefined;
           session.streamParser.setLastCommand(undefined);
         }
 
@@ -3159,6 +3182,8 @@ This README is generated once per session and provides guidance for analyzing te
               await this.recordTerminalEvents(session, flushEvents);
             }
             session.activeCommandEntryId = undefined;
+            session.activeCommandStarted = false;
+            session.activeCommandCreatedAt = undefined;
             session.streamParser.setLastCommand(undefined);
           }
 
@@ -3228,6 +3253,8 @@ This README is generated once per session and provides guidance for analyzing te
     session.commandHistory.push(entry);
     session.lastActivity = new Date();
     session.activeCommandEntryId = entry.id;
+    session.activeCommandStarted = false;
+    session.activeCommandCreatedAt = Date.now();
 
     await this.recordCommandInputEvent(session, entry, input);
 
@@ -3621,6 +3648,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
       this.broadcastToSubscribers(session, normalized, true, sequence, data);
+      void this.processPtyDataForCommandState(session, normalized, data);
     });
 
     pty.onExit(({ exitCode, signal }) => {
@@ -3880,6 +3908,8 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
           `✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.windowId}`
         );
         session.activeCommandEntryId = undefined;
+        session.activeCommandStarted = false;
+        session.activeCommandCreatedAt = undefined;
         session.streamParser.setLastCommand(undefined);
       }
     } catch (error) {
@@ -4021,6 +4051,50 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     }
   }
 
+  private async processPtyDataForCommandState(
+    session: TerminalSession,
+    normalizedChunk: string,
+    rawChunk: string
+  ): Promise<void> {
+    const activeCommandId = session.activeCommandEntryId;
+
+    if (normalizedChunk) {
+      await this.processTerminalChunk(session, normalizedChunk, activeCommandId);
+    }
+
+    const hasPromptMarker = rawChunk.includes('\x1b]133;A');
+    const hasCommandStartMarker = rawChunk.includes('\x1b]133;C');
+    const hasCommandEndMarker = rawChunk.includes('\x1b]133;D;');
+
+    if (hasCommandStartMarker && activeCommandId) {
+      session.activeCommandStarted = true;
+    }
+
+    if (!hasPromptMarker && !hasCommandEndMarker) {
+      return;
+    }
+
+    const flushEvents = session.streamParser.flush(activeCommandId);
+    if (flushEvents.length) {
+      await this.recordTerminalEvents(session, flushEvents);
+    }
+
+    if (session.activeCommandEntryId && !hasCommandEndMarker) {
+      return;
+    }
+
+    await this.recordTerminalEvents(session, [
+      {
+        id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        timestamp: Date.now(),
+        type: 'prompt',
+        text: '',
+        raw: rawChunk,
+        commandId: activeCommandId,
+      },
+    ]);
+  }
+
   private async processTerminalChunk(
     session: TerminalSession,
     chunk: string,
@@ -4052,13 +4126,29 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
 
       switch (event.type) {
         case 'command_output':
+          if (event.commandId && event.commandId === session.activeCommandEntryId) {
+            session.activeCommandStarted = true;
+          }
           if (event.commandId && event.text.trim().length > 0) {
             await this.appendOutputToCommandEntry(session, event.commandId, event.text, event.raw);
           }
           break;
+        case 'job_status':
+          if (event.commandId && event.commandId === session.activeCommandEntryId) {
+            session.activeCommandStarted = true;
+          }
+          break;
         case 'prompt':
-          session.activeCommandEntryId = undefined;
-          session.streamParser.setLastCommand(undefined);
+          const isExplicitCommandEnd = event.raw?.includes('\x1b]133;D;') === true;
+          if (
+            !session.activeCommandEntryId ||
+            (isExplicitCommandEnd && session.activeCommandStarted)
+          ) {
+            session.activeCommandEntryId = undefined;
+            session.activeCommandStarted = false;
+            session.activeCommandCreatedAt = undefined;
+            session.streamParser.setLastCommand(undefined);
+          }
           break;
         default:
           break;
@@ -5225,6 +5315,8 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
                     ? 'private'
                     : (metadata?.privacyMode ?? 'standard'),
                 activeCommandEntryId: undefined,
+                activeCommandStarted: false,
+                activeCommandCreatedAt: undefined,
                 streamParser: new TerminalStreamParser(),
                 lastDeliveredEventIndex:
                   typeof metadata?.lastDeliveredEventIndex === 'number'

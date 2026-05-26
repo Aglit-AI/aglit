@@ -2,10 +2,14 @@
 
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import path from 'path';
+import type { TaskSchedulerService as TaskSchedulerServiceType } from './task-scheduler-service';
 
-(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
-(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
-(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+((globalThis as unknown) as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+  ReadableStream;
+((globalThis as unknown) as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+((globalThis as unknown) as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
 
 jest.mock('sharp', () => {
   return jest.fn((data?: Buffer) => ({
@@ -15,6 +19,22 @@ jest.mock('sharp', () => {
     })),
   }));
 });
+
+jest.mock('@aglit-ai/default-workspace', () => ({
+  ALL_ROOT_AGENT_EXAMPLE_PHRASES: [],
+  BASE_SYSTEM_PROMPT: '',
+  COMBINED_SYSTEM_PROMPT: '',
+  OSWORLD_BENCHMARK_PROMPTS: [],
+  OSWORLD_STATS: {},
+  ROOT_AGENT: { id: 'root-agent', name: 'Root Agent' },
+  ROOT_AGENT_EXAMPLE_PHRASES: [],
+  ROOT_AGENT_FILLER_PHRASES: [],
+  ROOT_AGENT_ID: 'root-agent',
+  ROOT_AGENT_INTRODUCTION_PHRASES: [],
+  ROOT_AGENT_QUEUED_MESSAGE_PHRASES: [],
+  ROOT_AGENT_SCENARIOS: [],
+  ROOT_AGENT_TOOLS: [],
+}));
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { TaskSchedulerService } =
@@ -28,50 +48,47 @@ const chatHistoryModule =
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { container } = require('tsyringe') as typeof import('tsyringe');
 
-type PrivateTaskSchedulerService = TaskSchedulerService & {
+type PrivateTaskSchedulerService = {
+  triggerWebhookEvent: TaskSchedulerServiceType['triggerWebhookEvent'];
+  runTaskNow: TaskSchedulerServiceType['runTaskNow'];
   toolsProviderService: {
-    executeTool: jest.Mock<
-      Promise<any>,
-      [string, Record<string, unknown>, Record<string, unknown>]
-    >;
+    executeTool: jest.Mock;
   };
   taskService: {
-    listTasks: jest.Mock<Promise<any[]>, []>;
-    getTask: jest.Mock<Promise<any | null>, [string]>;
-    updateTask: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
-    recordTaskRun: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
-    getProcessedEmailMessageIds: jest.Mock<Promise<string[]>, [string]>;
-    getConsumedEmailMessageIds: jest.Mock<Promise<string[]>, [string]>;
-    markEmailMessageProcessed: jest.Mock<Promise<void>, [string, string]>;
-    markEmailMessageConsumed: jest.Mock<Promise<void>, [string, string]>;
+    listTasks: jest.Mock;
+    getTask: jest.Mock;
+    updateTask: jest.Mock;
+    recordTaskRun: jest.Mock;
+    getProcessedEmailMessageIds: jest.Mock;
+    getConsumedEmailMessageIds: jest.Mock;
+    markEmailMessageProcessed: jest.Mock;
+    markEmailMessageConsumed: jest.Mock;
   };
   pendingUserMessageService: {
-    hasWaiter: jest.Mock<boolean, [string]>;
-    queue: jest.Mock<void, [string, string, { source: string }]>;
+    hasWaiter: jest.Mock;
+    queue: jest.Mock;
   };
   slackRelayService: {
-    parseInboundMessage: jest.Mock<any, [any]>;
-    resolveSessionForInbound: jest.Mock<string | null, [any]>;
-    bindInboundToSession: jest.Mock<void, [any, string]>;
-    buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
+    parseInboundMessage: jest.Mock;
+    resolveSessionForInbound: jest.Mock;
+    bindInboundToSession: jest.Mock;
+    buildChatPromptForInbound: jest.Mock;
   };
   emailRelayService: {
-    parseInboundMessage: jest.Mock<any, [any]>;
-    resolveSessionForInbound: jest.Mock<string | null, [any]>;
-    resolvePreferredAgentIdForInbound: jest.Mock<
-      Promise<string | null>,
-      [any, (string | null | undefined)?]
-    >;
-    bindInboundToSession: jest.Mock<void, [any, string]>;
-    transferSessionRelayTarget: jest.Mock<void, [string, string]>;
-    buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
-    listInboundMessages: jest.Mock<Promise<any[]>, [any, string[]]>;
-    toWebhookEvent: jest.Mock<any, [any]>;
-    resolveMailboxIdentity: jest.Mock<string, [any, any?]>;
-    evaluateAccessPolicyForInbound: jest.Mock<Promise<any>, [any, any]>;
-    postDeniedAccessReply: jest.Mock<Promise<any>, [any, (string | null | undefined)?]>;
+    parseInboundMessage: jest.Mock;
+    resolveSessionForInbound: jest.Mock;
+    resolvePreferredAgentIdForInbound: jest.Mock;
+    bindInboundToSession: jest.Mock;
+    transferSessionRelayTarget: jest.Mock;
+    buildChatPromptForInbound: jest.Mock;
+    downloadInboundAttachments: jest.Mock;
+    listInboundMessages: jest.Mock;
+    toWebhookEvent: jest.Mock;
+    resolveMailboxIdentity: jest.Mock;
+    evaluateAccessPolicyForInbound: jest.Mock;
+    postDeniedAccessReply: jest.Mock;
   };
-  appendLog: jest.Mock<void, [unknown, string, string, (Record<string, unknown> | undefined)?]>;
+  appendLog: jest.Mock;
   ensureNotCancelled(taskId: string): void;
 };
 
@@ -111,6 +128,7 @@ const createService = (): PrivateTaskSchedulerService => {
     buildChatPromptForInbound: jest.fn(
       (inbound, prompt) => `email:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
     ),
+    downloadInboundAttachments: jest.fn(async () => []),
     listInboundMessages: jest.fn(async () => []),
     toWebhookEvent: jest.fn(inbound => inbound),
     resolveMailboxIdentity: jest.fn(trigger => trigger.mailbox ?? trigger.to ?? 'default'),
@@ -129,7 +147,7 @@ const createService = (): PrivateTaskSchedulerService => {
   return service;
 };
 
-const createConstructedService = (): TaskSchedulerService =>
+const createConstructedService = (): TaskSchedulerServiceType =>
   new TaskSchedulerService(
     {
       listTasks: jest.fn(async () => []),
@@ -160,6 +178,7 @@ const createConstructedService = (): TaskSchedulerService =>
       bindInboundToSession: jest.fn(),
       transferSessionRelayTarget: jest.fn(),
       buildChatPromptForInbound: jest.fn(),
+      downloadInboundAttachments: jest.fn(async () => []),
       listInboundMessages: jest.fn(async () => []),
       toWebhookEvent: jest.fn(),
       resolveMailboxIdentity: jest.fn(trigger => trigger.mailbox ?? trigger.to ?? 'default'),
@@ -211,7 +230,7 @@ describe('TaskSchedulerService polling interval', () => {
     await Promise.resolve();
     expect(tickSpy).toHaveBeenCalledTimes(1);
 
-    resolveTick?.();
+    (resolveTick as (() => void) | null)?.();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -405,6 +424,114 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
     expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
       'agentId'
+    );
+  });
+
+  it('passes downloaded inbound email attachments into the chat task', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Please summarize the attachment.',
+      threadId: 'thread-attachment-1',
+      messageId: 'message-attachment-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['lucas@aglit.ai'],
+      ccEmails: [],
+      subject: 'Attachment task',
+      attachments: [
+        {
+          filename: 'notes.txt',
+          mimeType: 'text/plain',
+          attachmentId: 'att-notes-1',
+        },
+      ],
+    };
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.emailRelayService.downloadInboundAttachments.mockResolvedValue([
+      {
+        path: '/tmp/aglit-email/notes.txt',
+        label: 'notes.txt',
+        mimeType: 'text/plain',
+      },
+    ]);
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'xai-chat-session',
+          agentId: 'xai-lucas-agent',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-email-attachment',
+      name: 'Email Attachment Task',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-email-attachment-1',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'xai-lucas-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Handle the inbound email request fully.',
+            },
+          },
+        },
+      },
+    } as any;
+    const context = {
+      taskId: 'task-email-attachment',
+      taskName: 'Email Attachment Task',
+      runId: 'run-email-attachment-1',
+      sessionId: 'task-task-email-attachment-run-email-attachment-1',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'webhook',
+      event: {
+        eventType: 'email.received',
+        payload: {},
+        headers: {},
+        receivedAt: new Date().toISOString(),
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, task.sequence.tool, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.emailRelayService.downloadInboundAttachments).toHaveBeenCalledWith(
+      inbound,
+      expect.stringContaining(
+        path.join(
+          'agents',
+          'xai-lucas-agent',
+          'sessions',
+          'task-task-email-attachment-run-email-attachment-1'
+        )
+      )
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        attachments: [
+          {
+            path: '/tmp/aglit-email/notes.txt',
+            label: 'notes.txt',
+            mimeType: 'text/plain',
+          },
+        ],
+      }),
+      expect.any(Object)
     );
   });
 
@@ -1136,7 +1263,62 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(bindOrder).toEqual(['bind', 'record', 'execute']);
     expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
       inbound,
-      expect.stringMatching(/^task-task-email-1-/)
+      expect.stringMatching(/^task-task-email-1-/),
+      undefined
+    );
+  });
+
+  it('passes configured email mailbox when an email webhook starts a task', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Please reply to this email.',
+      threadId: 'thread-webhook-mailbox-1',
+      messageId: 'message-webhook-mailbox-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['merdy@aglit.ai'],
+      ccEmails: [],
+      subject: 'Merdy webhook mailbox smoke',
+    };
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.emailRelayService.resolveMailboxIdentity.mockImplementation(
+      (trigger: any) => trigger.mailbox ?? trigger.to ?? 'default'
+    );
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-webhook-1',
+        status: 'active',
+        trigger: [
+          { type: 'webhook', eventType: 'email.received' },
+          {
+            type: 'email',
+            mailbox: 'merdy@aglit.ai',
+            to: 'merdy@aglit.ai',
+            allowedToEmailPatterns: ['merdy@aglit.ai', 'allen@aglit.ai'],
+          },
+        ],
+      } as any,
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-webhook-1',
+      sessionId: 'task-session-email-webhook-1',
+      completion: Promise.resolve(),
+    });
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: ['task-email-webhook-1'] });
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'task-email-webhook-1' }),
+      expect.objectContaining({
+        emailInbound: inbound,
+        emailReplyMailbox: 'merdy@aglit.ai',
+      })
     );
   });
 
@@ -1373,8 +1555,8 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(executeTaskSpy).toHaveBeenCalledTimes(2);
     expect((service as any).runningTaskCounts.get(task.id)).toBe(2);
 
-    releaseFirst?.();
-    releaseSecond?.();
+    (releaseFirst as (() => void) | null)?.();
+    (releaseSecond as (() => void) | null)?.();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -1429,7 +1611,7 @@ describe('TaskSchedulerService chat task session routing', () => {
       })
     );
 
-    releaseExecution?.();
+    (releaseExecution as (() => void) | null)?.();
     await Promise.resolve();
   });
 

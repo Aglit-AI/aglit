@@ -22,6 +22,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
+import { sanitizeTerminalOutput } from '../terminal-output-service';
 import { extractReasonFromArgs, TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
 /**
@@ -33,10 +34,6 @@ interface ExtendedToolContext extends ToolExecutionContext {
 }
 
 const textProcessor = new PTYTextProcessor();
-const ANSI_ESCAPE_REGEX =
-  /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
-const stripAnsi = (value: string): string => value.replace(ANSI_ESCAPE_REGEX, '');
-
 export class TypeTool {
   // Accept DesktopService for backwards compatibility (unused today).
   constructor(_desktopService?: DesktopService) {}
@@ -193,6 +190,63 @@ export class TypeTool {
       // Check if a command is already running BEFORE sending input
       const commandAlreadyRunning = !!session.activeCommandEntryId;
 
+      if (commandAlreadyRunning && submitCommand && !userInitiated) {
+        const message = `**Terminal Command Blocked**
+
+Session: \`${resolvedSessionId}\`
+Terminal: \`${resolvedTerminalId}\`
+Input: \`${rawText}\`
+Reason: ${reason}
+
+A previous command is still running in this terminal. The input was not sent, because submitting another command now would queue or corrupt terminal input.
+
+Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\` to check progress. Wait for the command to finish, or intentionally stop it with Ctrl+C before sending another command.`;
+
+        const blockedResult: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: message,
+            },
+          ],
+          isError: true,
+          _meta: {
+            sessionId: resolvedSessionId,
+            windowId: resolvedTerminalId,
+            appId: 'terminal',
+            input: rawText,
+            processedInput,
+            waitForOutput: false,
+            inputLength: processedInput.length,
+            interpretEscapeSequences,
+            reason,
+            toolReason: reason,
+            toolId: TERMINAL_SESSION_TOOL_ID,
+            processStatus: 'running',
+            isProcessRunning: true,
+            submitCommand,
+            submitCommandExplicitlyDisabled,
+            commandAlreadyRunning,
+            inputBlockedDueToRunningCommand: true,
+            inputAppendedNotExecuted: false,
+          },
+          metadata: {
+            toolReason: reason,
+            appId: 'terminal',
+            windowId: resolvedTerminalId,
+            processStatus: 'running',
+            toolId: TERMINAL_SESSION_TOOL_ID,
+          },
+        };
+
+        return augmentResultWithTerminalHistory(
+          blockedResult,
+          resolvedSessionId,
+          resolvedTerminalId,
+          session.agentId
+        );
+      }
+
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
       const sendResult = await terminalService.sendInput(
         resolvedTerminalId,
@@ -202,7 +256,7 @@ export class TypeTool {
       );
       const normalizedOutput =
         waitForOutput && typeof sendResult.output === 'string'
-          ? stripAnsi(sendResult.output).trimEnd()
+          ? sanitizeTerminalOutput(sendResult.output, rawText)
           : '';
 
       // Re-fetch session to get updated state after command execution

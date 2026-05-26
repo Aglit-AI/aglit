@@ -912,6 +912,7 @@ export function buildSystemPromptWithAssets(
     ...(hasP1TerminalTool
       ? [
           'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query". Do not invent unsupported terminal actions such as run_command.',
+          'For p1_terminal action="type", treat returned output as a short terminal snapshot, not proof that the command completed. For long-running commands, watchers, dev servers, sleeps, installs, builds, tests, or commands with delayed output, call p1_terminal action="view" and wait for the expected sentinel/prompt/exit output before sending another command to the same terminal. Do not rely on processStatus/idle alone for sequencing.',
           'Do NOT infer a global workspace lock from read-only labels on query-style actions. "Query Executed (Read-Only)" only describes that single command mode.',
         ]
       : []),
@@ -952,7 +953,7 @@ export function buildSystemPromptWithAssets(
     'CUSTOM TOOL ROUTING: For app/site tasks (for example Slack, Notion, Linear), prefer matching direct custom_* tools first. If no matching custom tool exists in list_tools, continue with p1_browser web control for the same target instead of stopping.';
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords, risky actions, or presenting choices.'
+      ? 'AUTOPILOT: On. Continue autonomously for expected setup, login, OAuth, polling, retries, and tool waiting. Do not use p1_system wait_for_message for configured credentials, expected verification codes, ordinary tool polling, "wait N seconds" choices, or recoverable login/OAuth setup; use p1_passwords, browser/desktop control, p1_system wait, and view_tool_result instead. Use wait_for_message only when a real external human decision, MFA, CAPTCHA, unavailable credential, or destructive approval is required.'
       : autoApproveTools === false
         ? 'AUTOPILOT: Off. Use p1_system wait_for_message with action choices for approvals and choices.'
         : null;

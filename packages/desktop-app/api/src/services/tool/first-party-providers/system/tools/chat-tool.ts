@@ -33,6 +33,50 @@ type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
 
+const normalizeEmailRelayFallbackText = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/\u2019/g, "'")
+    .replace(/\s+/g, ' ');
+
+const isLikelyProgressOnlyEmailRelayText = (value: string): boolean => {
+  const normalized = normalizeEmailRelayFallbackText(value);
+  if (!normalized) {
+    return false;
+  }
+
+  const startsLikeProgress =
+    /^(sure|ok|okay|got it|absolutely|sounds good|happy to|on it)[,!. ]+\b/.test(normalized) ||
+    /^(i'll|i will|i'm going to|i am going to|let me|working on)\b/.test(normalized);
+  const promisesFutureWork =
+    /\b(i'll|i will|i'm going to|i am going to|let me|working on)\b/.test(normalized);
+  const promisesFutureProof =
+    /\b(send|share|return|provide|attach)\b.{0,100}\b(proof|screenshot|result|results|output)\b/.test(
+      normalized
+    );
+  const waitsForCompletion =
+    /\b(when|once|after)\b.{0,80}\b(done|finished|complete|completed|ready)\b/.test(normalized);
+
+  return startsLikeProgress && (promisesFutureProof || waitsForCompletion || promisesFutureWork);
+};
+
+const isRawStatusErrorEmailRelayText = (value: string): boolean => {
+  const normalized = normalizeEmailRelayFallbackText(value);
+  if (!normalized) {
+    return false;
+  }
+  return (
+    /\b(status code|http status)\s*:?\s*(4\d\d|5\d\d)\b/.test(normalized) ||
+    /\b(request|response|fetch|load|api|server)\b.{0,80}\b(status|error)\b.{0,40}\b(4\d\d|5\d\d)\b/.test(
+      normalized
+    ) ||
+    /\b(401|400|403|404|429|500|502|503|504|530)\b.{0,80}\b(error|failed|failure|unauthorized|forbidden|bad gateway|unavailable)\b/.test(
+      normalized
+    )
+  );
+};
+
 const normalizeExplicitToolIds = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) {
     return null;
@@ -818,6 +862,7 @@ export class ChatTool extends ChatInvocationTool {
       agentConfig,
       preferredSessionId
     );
+    this.maybeTransferEmailRelayTargetFromContext(context, sessionId);
 
     const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
     const explicitProvider =
@@ -1437,6 +1482,26 @@ export class ChatTool extends ChatInvocationTool {
     return Boolean(emailRelayService?.getSessionRelayTarget(sessionId));
   }
 
+  private maybeTransferEmailRelayTargetFromContext(
+    context: ToolExecutionContext | undefined,
+    targetSessionId: string
+  ): void {
+    const sourceSessionId = this.resolveSessionId(undefined, context);
+    if (!sourceSessionId || sourceSessionId === targetSessionId) {
+      return;
+    }
+
+    const emailRelayService = this.getEmailRelayService();
+    if (!emailRelayService?.getSessionRelayTarget(sourceSessionId)) {
+      return;
+    }
+    if (emailRelayService.getSessionRelayTarget(targetSessionId)) {
+      return;
+    }
+
+    emailRelayService.transferSessionRelayTarget(sourceSessionId, targetSessionId);
+  }
+
   private async maybePostEmailRelayFallback(options: {
     sessionId: string;
     agentId: string;
@@ -1452,11 +1517,24 @@ export class ChatTool extends ChatInvocationTool {
     console.log(
       `[ChatTool] maybePostEmailRelayFallback session=${options.sessionId} finalMessagePresent=${finalMessage.length > 0} finalMessageSource=${finalMessageSource || 'none'} responseTextPresent=${responseText.length > 0}`
     );
+    const isProgressOnlyFallbackText = isLikelyProgressOnlyEmailRelayText(responseText);
+    const isRawStatusErrorFallbackText = isRawStatusErrorEmailRelayText(responseText);
     if (
       !responseText ||
       responseText === AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT ||
+      isProgressOnlyFallbackText ||
+      isRawStatusErrorFallbackText ||
       (finalMessage && finalMessageSource === 'respond_to_user')
     ) {
+      if (responseText && isProgressOnlyFallbackText) {
+        console.log(
+          `[ChatTool] Skipping email relay fallback for progress-only assistant text session=${options.sessionId}`
+        );
+      } else if (responseText && isRawStatusErrorFallbackText) {
+        console.log(
+          `[ChatTool] Skipping email relay fallback for raw status error text session=${options.sessionId}`
+        );
+      }
       return false;
     }
 

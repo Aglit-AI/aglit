@@ -89,6 +89,32 @@ describe('WaitForMessageTool', () => {
     );
   });
 
+  it('rejects action choices that are only autonomous polling or deployment waits', async () => {
+    const todoService = {
+      getSummary: jest.fn().mockResolvedValue({
+        allResolved: true,
+        unresolvedItems: [],
+      }),
+    };
+
+    const tool = new WaitForMessageTool({} as any, todoService as any, {} as any);
+    const result = await tool.execute(
+      {
+        summary: 'Waiting for Vercel public URL verification to complete',
+        actions: [
+          { id: 'verify', label: 'Verify Deployment' },
+          { id: 'wait-60', label: 'Wait 60 secs' },
+        ],
+      },
+      { sessionId: 'session-autonomous-wait', agentId: 'agent-1' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result as any).content?.[0]?.text).toContain(
+      'wait_for_message action choices are for real user decisions'
+    );
+  });
+
   it('allows wait_for_message when unresolved todos explicitly ask for location input', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-for-message-tool-'));
     const sessionDir = path.join(tmp, 'agents', 'agent-1', 'sessions', 'session-4');

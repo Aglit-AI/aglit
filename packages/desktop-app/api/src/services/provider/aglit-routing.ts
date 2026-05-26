@@ -184,6 +184,8 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
       ...proxyCandidate,
       transport: 'public-model-proxy' as const,
     },
-    ...(options.publicModelProxyOnly ? [] : localCandidates),
+    ...(options.publicModelProxyOnly
+      ? []
+      : localCandidates.filter(candidate => candidate.provider !== 'codex')),
   ];
 };

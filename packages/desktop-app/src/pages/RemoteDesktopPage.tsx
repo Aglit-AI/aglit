@@ -336,6 +336,19 @@ export function RemoteDesktopPage() {
   ]);
 
   const ensureRemoteBrowserSession = useCallback(async (): Promise<boolean> => {
+    if (
+      effectiveAuthReady &&
+      !effectiveRequiresTwoFactor &&
+      !effectiveRequiresEmail &&
+      effectiveAuthStatus === 'ready'
+    ) {
+      console.log('[RemoteComputerPage] ensureRemoteBrowserSession already ready', {
+        effectiveWorkspaceId,
+        effectiveDeviceId,
+      });
+      return true;
+    }
+
     const result = await refreshAuthGate({
       silent: true,
       forceValidateMobileBootstrap: false,

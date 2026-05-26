@@ -4,7 +4,7 @@ export const BELL_REGEX = /\u0007/g;
 export const ZERO_WIDTH_REGEX = /\u200B/g;
 
 export const PROMPT_REGEX =
-  /^(?:[\w.@\-~/\[\]{}()<>]+(?: [\w.@\-~/\[\]{}()<>]+)*)?[$#%>➜] ?$/;
+  /^(?:(?:[\w.@\-~/\[\]{}()<>]+(?: [\w.@\-~/\[\]{}()<>]+)*)?\s*[$#%>] ?|➜\s+[\w.@\-~/:[\]{}()<>.]+(?:\s+git:\([^)]+\))?(?:\s+[!*?✗])?)$/;
 
 export const stripBackspaces = (value: string): string => {
   if (!value || value.indexOf('\b') === -1) {
@@ -135,7 +135,9 @@ export const sanitizeTerminalOutput = (rawOutput: string | undefined, command?: 
     return '';
   }
 
-  const normalized = stripBackspaces(rawOutput.replace(/\r/g, '\n'));
+  const commandOutputStart = command ? rawOutput.indexOf('\u0007') : -1;
+  const source = commandOutputStart >= 0 ? rawOutput.slice(commandOutputStart + 1) : rawOutput;
+  const normalized = stripBackspaces(source.replace(/\r/g, '\n'));
   const withoutEscapes = stripControlSequences(normalized);
   const split = withoutEscapes.split('\n');
 

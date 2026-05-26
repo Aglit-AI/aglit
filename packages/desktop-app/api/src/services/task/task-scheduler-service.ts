@@ -27,7 +27,12 @@ import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
-import { TaskEmailRelayService, type EmailInboundMessage } from './task-email-relay-service';
+import {
+  TaskEmailRelayService,
+  matchesInboundEmailTrigger,
+  type EmailInboundAttachmentFile,
+  type EmailInboundMessage,
+} from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { PathManager } from '../../utils/path-manager';
@@ -464,6 +469,21 @@ function getEmailTriggers(
   return triggers.filter(trigger => trigger.type === 'email') as Array<
     Extract<TaskTrigger, { type: 'email' }>
   >;
+}
+
+function getEmailReplyMailboxForInbound(
+  emailRelayService: TaskEmailRelayService,
+  triggers: TaskTrigger[] | null | undefined,
+  inbound: EmailInboundMessage
+): string | null {
+  for (const trigger of getEmailTriggers(triggers)) {
+    if (!matchesInboundEmailTrigger(inbound, trigger)) {
+      continue;
+    }
+    const mailbox = emailRelayService.resolveMailboxIdentity(trigger, inbound);
+    return mailbox === 'default' ? null : mailbox;
+  }
+  return null;
 }
 
 function shouldProcessEmailTaskTriggers(): boolean {
@@ -1213,6 +1233,9 @@ export class TaskSchedulerService {
         triggerEvent: event,
         slackInbound: slackInbound ?? undefined,
         emailInbound: emailInbound ?? undefined,
+        emailReplyMailbox: emailInbound
+          ? getEmailReplyMailboxForInbound(this.emailRelayService, task.trigger, emailInbound)
+          : null,
       });
       void execution.completion.finally(() => {
         this.decrementActiveRun(task.id);
@@ -1240,6 +1263,7 @@ export class TaskSchedulerService {
 
       for (const trigger of getEmailTriggers(task.trigger)) {
         const mailboxIdentity = this.emailRelayService.resolveMailboxIdentity(trigger);
+        const replyMailboxEmail = mailboxIdentity === 'default' ? null : mailboxIdentity;
         const consumedMessageIds =
           mailboxIdentity !== 'default'
             ? await this.taskService.getConsumedEmailMessageIds(mailboxIdentity)
@@ -1340,7 +1364,11 @@ export class TaskSchedulerService {
               this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {
                 source: 'email_trigger',
               });
-              this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
+              this.emailRelayService.bindInboundToSession(
+                inbound,
+                mappedSessionId,
+                replyMailboxEmail
+              );
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
               if (trigger.consumeMessage && mailboxIdentity !== 'default') {
                 await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
@@ -1358,7 +1386,11 @@ export class TaskSchedulerService {
               this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {
                 source: 'email_trigger',
               });
-              this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
+              this.emailRelayService.bindInboundToSession(
+                inbound,
+                mappedSessionId,
+                replyMailboxEmail
+              );
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
               if (trigger.consumeMessage && mailboxIdentity !== 'default') {
                 await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
@@ -1382,6 +1414,7 @@ export class TaskSchedulerService {
             triggerSource: 'webhook',
             triggerEvent: this.emailRelayService.toWebhookEvent(inbound),
             emailInbound: inbound,
+            emailReplyMailbox: replyMailboxEmail,
           });
           await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
           if (trigger.consumeMessage && mailboxIdentity !== 'default') {
@@ -1461,6 +1494,7 @@ export class TaskSchedulerService {
       runtime?: TaskExecutionRuntimeOptions;
       slackInbound?: Parameters<TaskSlackRelayService['bindInboundToSession']>[0];
       emailInbound?: Parameters<TaskEmailRelayService['bindInboundToSession']>[0];
+      emailReplyMailbox?: string | null;
     }
   ): Promise<{ runId: string; sessionId: string; agentId?: string; completion: Promise<void> }> {
     const startedAt = new Date();
@@ -1500,7 +1534,11 @@ export class TaskSchedulerService {
     }
 
     if (options?.emailInbound) {
-      this.emailRelayService.bindInboundToSession(options.emailInbound, taskSessionId);
+      this.emailRelayService.bindInboundToSession(
+        options.emailInbound,
+        taskSessionId,
+        options.emailReplyMailbox
+      );
     }
 
     try {
@@ -1733,6 +1771,9 @@ export class TaskSchedulerService {
     const emailInbound = context.event
       ? this.emailRelayService.parseInboundMessage(context.event)
       : null;
+    const emailReplyMailbox = emailInbound
+      ? getEmailReplyMailboxForInbound(this.emailRelayService, context.trigger, emailInbound)
+      : null;
     const mappedSlackSessionId = slackInbound
       ? this.slackRelayService.resolveSessionForInbound(slackInbound)
       : null;
@@ -1839,6 +1880,32 @@ export class TaskSchedulerService {
       (isChatSendMessage
         ? configuredTaskAgentId
         : (executionContext.agentId ?? configuredTaskAgentId)) ?? null;
+
+    if (isChatSendMessage && emailInbound && chatSessionSeedAgentId && ensuredTaskSessionId) {
+      const targetSessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        chatSessionSeedAgentId,
+        'sessions',
+        ensuredTaskSessionId
+      );
+      const inboundAttachments = await this.emailRelayService.downloadInboundAttachments(
+        emailInbound,
+        targetSessionPath
+      );
+      if (inboundAttachments.length > 0) {
+        const existingAttachments = Array.isArray(toolArgs.attachments)
+          ? (toolArgs.attachments as unknown[])
+          : [];
+        toolArgs.attachments = [...existingAttachments, ...inboundAttachments];
+        this.appendLog(context, 'info', `Attached ${inboundAttachments.length} email file(s).`, {
+          attachments: inboundAttachments.map((attachment: EmailInboundAttachmentFile) => ({
+            label: attachment.label,
+            mimeType: attachment.mimeType,
+          })),
+        });
+      }
+    }
 
     if (
       isChatSendMessage &&
@@ -2104,7 +2171,11 @@ export class TaskSchedulerService {
     if (!resultIsError && isChatSendMessage && emailInbound) {
       const resolvedEmailSessionId = autopilotSessionId ?? ensuredTaskSessionId;
       if (resolvedEmailSessionId) {
-        this.emailRelayService.bindInboundToSession(emailInbound, resolvedEmailSessionId);
+        this.emailRelayService.bindInboundToSession(
+          emailInbound,
+          resolvedEmailSessionId,
+          emailReplyMailbox
+        );
       }
     }
 
