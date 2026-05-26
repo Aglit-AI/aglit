@@ -395,6 +395,15 @@ is_usable_chromium_bin() {
         "${version_output}" == *"cannot communicate with server"* ]]; then
     return 1
   fi
+
+  local launch_output=""
+  launch_output="$(timeout 12s "${candidate}" --headless --no-sandbox --disable-gpu --dump-dom about:blank 2>&1 || true)"
+  if [[ "${launch_output}" == *"cannot communicate with server"* ||
+        "${launch_output}" == *"not connected to the gnome"* ||
+        "${launch_output}" == *"requires the chromium snap"* ||
+        "${launch_output}" == *"snapctl"* ]]; then
+    return 1
+  fi
   return 0
 }
 
@@ -423,6 +432,16 @@ ensure_linux_browser_runtime() {
   fi
   if find_usable_chromium_bin >/dev/null 2>&1; then
     return 0
+  fi
+
+  if [[ "$(uname -m)" == "x86_64" ]]; then
+    chrome_deb="/tmp/google-chrome-stable_current_amd64.deb"
+    if curl -fsSL -o "${chrome_deb}" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; then
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${chrome_deb}" || true
+    fi
+    if find_usable_chromium_bin >/dev/null 2>&1; then
+      return 0
+    fi
   fi
 
   if ! command -v snap >/dev/null 2>&1; then

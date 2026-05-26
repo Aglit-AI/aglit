@@ -11,11 +11,7 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
-import {
-  generateEncryptionKeyPair,
-  hasEncryptionKey,
-  storeEncryptionKeyPair,
-} from '@aglit-ai/public-api-client';
+import { webPublicApiSecurity } from '../lib/publicApiClient';
 import { generateKeyPair, getSigningKeyInfo, storeKeyPair } from '../utils/requestSigning';
 import { Loader2, Monitor, Shield, Wifi, WifiOff, X } from './icons';
 
@@ -287,7 +283,7 @@ export function AnywhereAccessSetupDialog({
         // try to restore localStorage from cookie instead of forcing 2FA
         if (needsReauth && serverSessionId) {
           const signingKeyInfo = await getSigningKeyInfo();
-          const hasEncryption = await hasEncryptionKey();
+          const hasEncryption = await webPublicApiSecurity.hasEncryptionKey();
 
           if (signingKeyInfo && hasEncryption) {
             // Try to read the session token from the cookie
@@ -512,7 +508,7 @@ export function AnywhereAccessSetupDialog({
           ? deviceLabelRef.current.trim()
           : buildDefaultDeviceLabel();
 
-      const encryptionKeys = await generateEncryptionKeyPair();
+      const encryptionKeys = await webPublicApiSecurity.generateEncryptionKeyPair();
 
       let signingKeys: {
         privateKey: CryptoKey;
@@ -596,7 +592,7 @@ export function AnywhereAccessSetupDialog({
         return;
       }
 
-      await storeEncryptionKeyPair(
+      await webPublicApiSecurity.storeEncryptionKeyPair(
         userEmail,
         encryptionKeys.privateKey,
         encryptionKeys.publicKeyBase64,

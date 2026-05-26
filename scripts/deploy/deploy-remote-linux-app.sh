@@ -499,18 +499,18 @@ exit 1
 
 if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
   echo "Copying managed account credentials into the guest runtime profile..."
-  managed_account_b64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
-  managed_account_b64_q="$(shell_quote "$managed_account_b64")"
+  host_managed_account_path="${HOST_PROJECT_DIR%/}/artifacts/managed-account-${MANAGED_DEVICE_ID}.json"
+  host_managed_account_path_q="$(shell_quote "$host_managed_account_path")"
   managed_account_guest_dir_q="$(shell_quote "/home/aglit/.config/Aglit AI/managed-accounts/$MANAGED_DEVICE_ID")"
   managed_account_guest_file_q="$(shell_quote "/home/aglit/.config/Aglit AI/managed-accounts/$MANAGED_DEVICE_ID/accounts.json")"
+  run_host_shell "mkdir -p $host_delta_dir_q"
+  upload_to_host_with_checksum "$MANAGED_ACCOUNT_PATH" "$host_managed_account_path"
   run_host_shell "
 set -e
-tmp=\"\$(mktemp)\"
-printf '%s' $managed_account_b64_q | base64 -d > \"\$tmp\"
-ssh -i $host_guest_key_path_q -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 \"mkdir -p $managed_account_guest_dir_q\"
-scp -i $host_guest_key_path_q -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -P '$SSH_PORT' \"\$tmp\" aglit@127.0.0.1:$managed_account_guest_file_q
-ssh -i $host_guest_key_path_q -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p '$SSH_PORT' aglit@127.0.0.1 \"chmod 600 $managed_account_guest_file_q\"
-rm -f \"\$tmp\"
+ssh -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -p '$SSH_PORT' aglit@127.0.0.1 \"mkdir -p $managed_account_guest_dir_q\"
+scp -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -P '$SSH_PORT' $host_managed_account_path_q aglit@127.0.0.1:$managed_account_guest_file_q
+ssh -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -p '$SSH_PORT' aglit@127.0.0.1 \"chmod 600 $managed_account_guest_file_q\"
+rm -f $host_managed_account_path_q
 "
 fi
 

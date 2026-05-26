@@ -2,6 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 const SAFE_FALLBACK_HOSTS = new Set(['app.aglit.ai', 'aglit.ai']);
+const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
+const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+
+type ClientPlatform = 'ios' | 'android' | 'desktop';
 
 const isSafeNativeTarget = (value: string | null): value is string =>
   typeof value === 'string' && value.startsWith('aglit-ai://');
@@ -21,6 +25,25 @@ const isSafeFallbackUrl = (value: string | null): value is string => {
   }
 };
 
+const detectClientPlatform = (): ClientPlatform => {
+  if (typeof navigator === 'undefined') {
+    return 'desktop';
+  }
+  const platform =
+    typeof navigator.platform === 'string' ? navigator.platform.toLowerCase() : '';
+  const userAgent =
+    typeof navigator.userAgent === 'string' ? navigator.userAgent.toLowerCase() : '';
+  const touchPoints =
+    typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
+  if (/iphone|ipad|ipod/.test(userAgent) || (platform.includes('mac') && touchPoints > 1)) {
+    return 'ios';
+  }
+  if (userAgent.includes('android')) {
+    return 'android';
+  }
+  return 'desktop';
+};
+
 export function MobileOpenPage() {
   const [searchParams] = useSearchParams();
   const [showFallback, setShowFallback] = useState(false);
@@ -28,6 +51,9 @@ export function MobileOpenPage() {
   const fallbackUrl = searchParams.get('fallback');
   const safeNativeTarget = isSafeNativeTarget(nativeTarget) ? nativeTarget : null;
   const safeFallbackUrl = isSafeFallbackUrl(fallbackUrl) ? fallbackUrl : 'https://app.aglit.ai/';
+  const platform = useMemo(() => detectClientPlatform(), []);
+  const isMobilePlatform = platform === 'ios' || platform === 'android';
+  const installUrl = platform === 'android' ? ANDROID_PLAY_STORE_URL : IOS_APP_STORE_URL;
 
   const displayFallbackHost = useMemo(() => {
     try {
@@ -38,6 +64,11 @@ export function MobileOpenPage() {
   }, [safeFallbackUrl]);
 
   useEffect(() => {
+    if (!isMobilePlatform) {
+      window.location.replace(safeFallbackUrl);
+      return;
+    }
+
     if (!safeNativeTarget) {
       setShowFallback(true);
       return;
@@ -48,7 +79,7 @@ export function MobileOpenPage() {
       setShowFallback(true);
     }, 1200);
     return () => window.clearTimeout(timeout);
-  }, [safeNativeTarget]);
+  }, [isMobilePlatform, safeFallbackUrl, safeNativeTarget]);
 
   return (
     <main className="min-h-screen bg-slate-950 text-white">
@@ -60,15 +91,23 @@ export function MobileOpenPage() {
         />
         <h1 className="text-2xl font-semibold tracking-normal">Opening Aglit AI</h1>
         <p className="mt-3 text-sm leading-6 text-slate-300">
-          If the mobile app does not open automatically, continue in the browser.
+          If the mobile app does not open automatically, continue in the browser or install the app.
         </p>
         <div className="mt-8 flex w-full flex-col gap-3">
-          {safeNativeTarget ? (
+          {isMobilePlatform && safeNativeTarget ? (
             <a
               href={safeNativeTarget}
               className="rounded-xl bg-sky-400 px-5 py-3 text-sm font-semibold text-slate-950"
             >
               Open Mobile App
+            </a>
+          ) : null}
+          {isMobilePlatform ? (
+            <a
+              href={installUrl}
+              className="rounded-xl border border-slate-600 px-5 py-3 text-sm font-semibold text-white"
+            >
+              Install Aglit AI
             </a>
           ) : null}
           {showFallback ? (

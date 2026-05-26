@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +30,12 @@ type CommandResult = {
   stderr: string;
   exitCode: number;
   command: string;
+};
+
+type VercelCliCredentials = {
+  token?: string;
+  source?: string;
+  authPath?: string;
 };
 
 const toNonEmptyString = (value: unknown): string | undefined => {
@@ -76,9 +83,144 @@ const truncateText = (value: string, maxLength = 8_000): string => {
   return `${value.slice(0, 1_000)}\n...[truncated]...\n${value.slice(-maxLength + 1_020)}`;
 };
 
-const redactSensitiveText = (value: string): string => {
-  const token = toNonEmptyString(process.env.VERCEL_TOKEN);
-  return token ? value.split(token).join('[REDACTED_VERCEL_TOKEN]') : value;
+const redactSensitiveText = (value: string, extraTokens: string[] = []): string => {
+  let redacted = value;
+  for (const token of [
+    toNonEmptyString(process.env.VERCEL_TOKEN),
+    toNonEmptyString(process.env.AGLIT_VERCEL_TOKEN),
+    ...extraTokens.map(token => toNonEmptyString(token)),
+  ]) {
+    if (token) {
+      redacted = redacted.split(token).join('[REDACTED_VERCEL_TOKEN]');
+    }
+  }
+  return redacted;
+};
+
+const deriveHomeFromUserDataPath = (value: unknown): string | undefined => {
+  const userDataPath = toNonEmptyString(value);
+  if (!userDataPath) return undefined;
+
+  const macMarker = `${path.sep}Library${path.sep}Application Support${path.sep}`;
+  const macIndex = userDataPath.indexOf(macMarker);
+  if (macIndex > 0) {
+    return userDataPath.slice(0, macIndex);
+  }
+
+  const windowsMarker = `${path.sep}AppData${path.sep}Roaming${path.sep}`;
+  const windowsIndex = userDataPath.indexOf(windowsMarker);
+  if (windowsIndex > 0) {
+    return userDataPath.slice(0, windowsIndex);
+  }
+
+  const linuxMarker = `${path.sep}.config${path.sep}`;
+  const linuxIndex = userDataPath.indexOf(linuxMarker);
+  if (linuxIndex > 0) {
+    return userDataPath.slice(0, linuxIndex);
+  }
+
+  return undefined;
+};
+
+const getUserHomeCandidates = (env: NodeJS.ProcessEnv = process.env): string[] => {
+  const candidates: string[] = [];
+  const add = (value: string | undefined) => {
+    if (value && !candidates.includes(value)) candidates.push(value);
+  };
+
+  add(toNonEmptyString(env.AGLIT_CLI_HOME));
+  add(toNonEmptyString(env.HOME));
+  add(toNonEmptyString(env.USERPROFILE));
+  add(deriveHomeFromUserDataPath(env.AGLIT_USER_DATA_PATH));
+  try {
+    add(toNonEmptyString(os.userInfo().homedir));
+  } catch {
+    // Ignore unavailable OS user lookups in sandboxed packaged runtimes.
+  }
+  add(toNonEmptyString(os.homedir()));
+
+  return candidates;
+};
+
+const resolveUserHome = (env: NodeJS.ProcessEnv = process.env): string | undefined => {
+  return getUserHomeCandidates(env)[0];
+};
+
+export const buildVercelCliEnvironment = (
+  env: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv => {
+  const nextEnv: NodeJS.ProcessEnv = { ...env };
+  const home = resolveUserHome(env);
+  if (home) {
+    nextEnv.HOME = home;
+    if (process.platform === 'win32' && !nextEnv.USERPROFILE) {
+      nextEnv.USERPROFILE = home;
+    }
+  }
+  return nextEnv;
+};
+
+const getVercelAuthPathCandidates = (
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform
+): string[] => {
+  const candidates: string[] = [];
+  const add = (value: string | undefined) => {
+    if (value && !candidates.includes(value)) {
+      candidates.push(value);
+    }
+  };
+  const homes = getUserHomeCandidates(env);
+  const primaryHome = homes[0];
+
+  if (platform === 'darwin') {
+    for (const home of homes) {
+      add(path.join(home, 'Library', 'Application Support', 'com.vercel.cli', 'auth.json'));
+    }
+  } else if (platform === 'win32') {
+    const appData = toNonEmptyString(env.APPDATA) ??
+      (primaryHome ? path.join(primaryHome, 'AppData', 'Roaming') : undefined);
+    add(appData ? path.join(appData, 'com.vercel.cli', 'auth.json') : undefined);
+  }
+  add(toNonEmptyString(env.XDG_DATA_HOME)
+    ? path.join(env.XDG_DATA_HOME!, 'com.vercel.cli', 'auth.json')
+    : undefined);
+  for (const home of homes) {
+    add(path.join(home, '.local', 'share', 'com.vercel.cli', 'auth.json'));
+  }
+  add(toNonEmptyString(env.XDG_CONFIG_HOME)
+    ? path.join(env.XDG_CONFIG_HOME!, 'com.vercel.cli', 'auth.json')
+    : undefined);
+  for (const home of homes) {
+    add(path.join(home, '.config', 'com.vercel.cli', 'auth.json'));
+  }
+
+  return candidates;
+};
+
+export const resolveVercelCliCredentials = (
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform
+): VercelCliCredentials => {
+  const envToken = toNonEmptyString(env.VERCEL_TOKEN) ?? toNonEmptyString(env.AGLIT_VERCEL_TOKEN);
+  if (envToken) {
+    return { token: envToken, source: env.VERCEL_TOKEN ? 'VERCEL_TOKEN' : 'AGLIT_VERCEL_TOKEN' };
+  }
+
+  for (const authPath of getVercelAuthPathCandidates(env, platform)) {
+    try {
+      if (!fs.existsSync(authPath)) continue;
+      const payload = JSON.parse(fs.readFileSync(authPath, 'utf8')) as { token?: unknown };
+      const token = toNonEmptyString(payload.token);
+      if (token) {
+        return { token, source: 'vercel_cli_auth_file', authPath };
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return {};
 };
 
 export const parseVercelDeploymentUrl = (stdout: string, stderr = ''): string | undefined => {
@@ -125,17 +267,47 @@ const resolveVercelExecutable = (): string => {
   return 'vercel';
 };
 
-const buildVercelDeployArgs = (
+const normalizeVercelProjectName = (value: string | undefined): string | undefined => {
+  const raw = toNonEmptyString(value);
+  if (!raw) return undefined;
+  const normalized = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 80)
+    .replace(/[._-]+$/g, '');
+  return normalized || undefined;
+};
+
+const resolveDeployProjectName = (
   input: Record<string, unknown>,
   projectPath: string
+): string | undefined =>
+  normalizeVercelProjectName(toNonEmptyString(input.projectName) ?? toNonEmptyString(input.name)) ??
+  normalizeVercelProjectName(path.basename(projectPath));
+
+export const buildVercelDeployArgs = (
+  input: Record<string, unknown>,
+  projectPath: string,
+  token = toNonEmptyString(process.env.VERCEL_TOKEN ?? process.env.AGLIT_VERCEL_TOKEN)
 ): string[] => {
   const args = ['deploy', projectPath, '--yes'];
-  if (toBoolean(input.prod) === true) {
+  const projectName = resolveDeployProjectName(input, projectPath);
+  if (projectName) {
+    args.push('--name', projectName);
+  }
+  const expectedText = toNonEmptyString(input.expectedText);
+  const explicitProd = toBoolean(input.prod);
+  if (explicitProd === true || (explicitProd !== false && expectedText)) {
     args.push('--prod');
   }
   const team = normalizeSlug(toNonEmptyString(input.team));
   if (team) {
     args.push('--scope', team);
+  }
+  if (token) {
+    args.push('--token', token);
   }
   return args;
 };
@@ -143,14 +315,14 @@ const buildVercelDeployArgs = (
 const runCommand = async (
   executable: string,
   args: string[],
-  options: { cwd: string; timeoutMs: number }
+  options: { cwd: string; timeoutMs: number; env?: NodeJS.ProcessEnv; sensitiveTokens?: string[] }
 ): Promise<CommandResult> => {
   const command = [executable, ...args].join(' ');
 
   return await new Promise(resolve => {
     const child = spawn(executable, args, {
       cwd: options.cwd,
-      env: process.env,
+      env: options.env ?? process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -163,11 +335,12 @@ const runCommand = async (
       if (finished) return;
       finished = true;
       if (timeout) clearTimeout(timeout);
-      resolve({
-        ...result,
-        stdout: redactSensitiveText(result.stdout.trim()),
-        stderr: redactSensitiveText(result.stderr.trim()),
-      });
+          resolve({
+            ...result,
+            command: redactSensitiveText(result.command, options.sensitiveTokens),
+            stdout: redactSensitiveText(result.stdout.trim(), options.sensitiveTokens),
+            stderr: redactSensitiveText(result.stderr.trim(), options.sensitiveTokens),
+          });
     };
 
     child.stdout?.on('data', chunk => {
@@ -406,12 +579,18 @@ const navigateToTab = async (
   };
 };
 
-const readPageInfo = async (tabId: string): Promise<{ url?: string; title?: string }> => {
+const readPageInfo = async (
+  tabId: string
+): Promise<{ url?: string; title?: string; body?: string }> => {
   const response = await browserCall(
     'execute_javascript',
     {
       tabId,
-      code: `(() => ({ url: String(location.href || ''), title: String(document.title || '') }))()`,
+      code: `(() => ({
+        url: String(location.href || ''),
+        title: String(document.title || ''),
+        body: String(document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 12000)
+      }))()`,
       timeout: 5_000,
     },
     'custom_web_vercel:read_page_info',
@@ -422,7 +601,31 @@ const readPageInfo = async (tabId: string): Promise<{ url?: string; title?: stri
   return {
     url: toNonEmptyString(payload?.url),
     title: toNonEmptyString(payload?.title),
+    body: toNonEmptyString(payload?.body),
   };
+};
+
+const detectDeploymentRuntimeError = (
+  pageInfo: { title?: string; body?: string },
+  deployOutput: string
+): string | undefined => {
+  const source = `${pageInfo.title ?? ''}\n${pageInfo.body ?? ''}`.toLowerCase();
+  if (/\b(application error|server-side exception|internal server error|runtime error)\b/.test(source)) {
+    return 'deployment_runtime_error';
+  }
+  if (/\b(500|502|503|504)\b/.test(source) && /\b(error|failed|exception)\b/.test(source)) {
+    return 'deployment_runtime_error';
+  }
+  if (/\b(referenceerror|typeerror|syntaxerror|module not found)\b/.test(source)) {
+    return 'deployment_runtime_error';
+  }
+
+  const deploySource = deployOutput.toLowerCase();
+  if (/\berror\b/.test(deploySource) && !/\bready in\b/.test(deploySource)) {
+    return 'deployment_cli_error';
+  }
+
+  return undefined;
 };
 
 const extractProjectList = async (tabId: string): Promise<Array<Record<string, unknown>>> => {
@@ -564,6 +767,50 @@ const verifyDeploymentPage = async (
   };
 };
 
+const verifyPublicDeploymentUrl = async (
+  url: string,
+  expectedText: string | undefined
+): Promise<{
+  publicVerified: boolean;
+  publicHttpStatus?: number;
+  publicVerificationError?: string;
+}> => {
+  if (!expectedText) {
+    return { publicVerified: true };
+  }
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+        'User-Agent': 'Aglit-Vercel-Canary/1.0',
+      },
+    });
+    const body = await response.text();
+    const publicVerified =
+      response.ok && body.toLowerCase().includes(expectedText.toLowerCase());
+
+    return {
+      publicVerified,
+      publicHttpStatus: response.status,
+      ...(publicVerified
+        ? {}
+        : {
+            publicVerificationError: response.ok
+              ? 'Public deployment did not contain the expected text'
+              : `Public deployment returned HTTP ${response.status}`,
+          }),
+    };
+  } catch (error) {
+    return {
+      publicVerified: false,
+      publicVerificationError: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
 const runCliDeployAction = async (
   context: GeneratedActionContext,
   projectPath: string,
@@ -580,10 +827,14 @@ const runCliDeployAction = async (
   }
 
   const executable = resolveVercelExecutable();
-  const args = buildVercelDeployArgs(context.input, projectPath);
+  const cliEnv = buildVercelCliEnvironment();
+  const credentials = resolveVercelCliCredentials(cliEnv);
+  const args = buildVercelDeployArgs(context.input, projectPath, credentials.token);
   const deployResult = await runCommand(executable, args, {
     cwd: projectPath,
     timeoutMs: toTimeoutMs(context.input.deployTimeoutMs, DEFAULT_DEPLOY_TIMEOUT_MS),
+    env: cliEnv,
+    sensitiveTokens: credentials.token ? [credentials.token] : [],
   });
   const deployOutput = truncateText(
     [deployResult.stdout, deployResult.stderr].filter(Boolean).join('\n')
@@ -631,9 +882,16 @@ const runCliDeployAction = async (
   const verification = expectedText
     ? await verifyDeploymentPage(nav.tabId, expectedText)
     : { verified: true };
+  const publicVerification = await verifyPublicDeploymentUrl(deployUrl, expectedText);
+  const verificationFailed = expectedText && verification.verified === false;
+  const publicVerificationFailed = expectedText && publicVerification.publicVerified === false;
+  const runtimeErrorReason = detectDeploymentRuntimeError(pageInfo, deployOutput);
+  const deploymentFailed = Boolean(
+    verificationFailed || publicVerificationFailed || runtimeErrorReason
+  );
 
   return {
-    success: true,
+    success: !deploymentFailed,
     action: 'deploy',
     ...resolveVercelUrl('deploy', context.input).extras,
     projectPath,
@@ -649,7 +907,34 @@ const runCliDeployAction = async (
     data: {
       command: deployResult.command,
       deployMechanism: 'vercel_cli',
+      ...(credentials.source ? { credentialSource: credentials.source } : {}),
+      ...publicVerification,
     },
+    ...(verificationFailed
+      ? {
+          reason: 'deployment_verification_failed',
+          error:
+            'Deployment completed, but the public URL did not contain the expected text. The deployment may be protected by Vercel Authentication or serving stale content.',
+          needsUserAction: true,
+        }
+      : {}),
+    ...(publicVerificationFailed
+      ? {
+          reason: 'deployment_public_verification_failed',
+          error:
+            publicVerification.publicVerificationError ??
+            'Deployment completed, but the unauthenticated public URL did not contain the expected text.',
+          needsUserAction: true,
+        }
+      : {}),
+    ...(runtimeErrorReason
+      ? {
+          reason: runtimeErrorReason,
+          error:
+            'Deployment completed, but the public URL rendered a runtime error page. Inspect the deployment logs, patch the app, redeploy, and verify the public URL again.',
+          needsUserAction: true,
+        }
+      : {}),
     ...verification,
   };
 };
@@ -693,10 +978,23 @@ export const runToolAction = async (
   let verification: { verified: boolean; matchedText?: string } | undefined;
   if (action === 'verify_deployment') {
     verification = await verifyDeploymentPage(nav.tabId, expectedText);
+    if (expectedText) {
+      data.publicVerification = await verifyPublicDeploymentUrl(
+        pageInfo.url ?? nav.url ?? resolved.url,
+        expectedText
+      );
+    }
   }
 
+  const verificationFailed = verification?.verified === false;
+  const publicVerificationFailed =
+    expectedText &&
+    typeof data.publicVerification === 'object' &&
+    data.publicVerification !== null &&
+    (data.publicVerification as { publicVerified?: boolean }).publicVerified === false;
+
   return {
-    success: true,
+    success: !verificationFailed && !publicVerificationFailed,
     action,
     ...resolved.extras,
     url: pageInfo.url ?? nav.url ?? resolved.url,
@@ -708,6 +1006,22 @@ export const runToolAction = async (
     ...(Object.keys(data).length > 0 ? { data } : {}),
     ...(resolved.needsUserAction ? { needsUserAction: true } : {}),
     ...(resolved.reason ? { reason: resolved.reason } : {}),
+    ...(verificationFailed
+      ? {
+          reason: 'deployment_verification_failed',
+          error:
+            'The deployment page did not contain the expected text. It may be protected by Vercel Authentication or serving different content.',
+        }
+      : {}),
+    ...(publicVerificationFailed
+      ? {
+          reason: 'deployment_public_verification_failed',
+          error:
+            (data.publicVerification as { publicVerificationError?: string })
+              .publicVerificationError ??
+            'The deployment page did not expose the expected text to an unauthenticated public request.',
+        }
+      : {}),
     ...(verification ? verification : {}),
   };
 };

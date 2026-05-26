@@ -14,17 +14,25 @@ import {
   isLoopbackHostname,
 } from '@aglit-ai/types';
 import { APP_CHAT_BASE_URL } from '../config';
+import { webPublicApiSecurity } from '../lib/publicApiClient';
 import { getSigningHeaders } from './requestSigning';
 import {
-  decryptPayload,
-  encryptPayload,
-  isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '@aglit-ai/public-api-client';
-
-const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
-const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
-const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
+export {
+  clearPinnedRemoteDeviceId,
+  clearRemoteSession,
+  getPinnedRemoteDeviceId,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  setPinnedRemoteDeviceId,
+  setRemoteSessionId,
+  setRemoteSessionToken,
+} from './remoteSessionStorage';
+import {
+  getPinnedRemoteDeviceId,
+  getRemoteSessionToken,
+} from './remoteSessionStorage';
 export const webRemoteRuntimeClient = createRuntimeApiClient({
   context: 'remote',
   async transport(preparedRequest) {
@@ -40,145 +48,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export const isRemoteSessionSetupRequiredError = (error: unknown): boolean =>
   isRemoteSessionSetupRequiredErrorShared(error);
-
-export const getRemoteSessionId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const cached = (window as any).__AGLIT_REMOTE_SESSION_ID__ as string | undefined;
-  if (typeof cached === 'string' && cached.trim().length > 0) {
-    return cached.trim();
-  }
-  try {
-    const stored = window.localStorage.getItem(REMOTE_SESSION_ID_STORAGE_KEY);
-    if (stored && stored.trim()) {
-      const trimmed = stored.trim();
-      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
-      return trimmed;
-    }
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to read session id:', error);
-  }
-  return null;
-};
-
-export const getRemoteSessionToken = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const cached = (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ as string | undefined;
-  if (typeof cached === 'string' && cached.trim().length > 0) {
-    return cached.trim();
-  }
-  try {
-    const stored = window.localStorage.getItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
-    if (stored && stored.trim()) {
-      const trimmed = stored.trim();
-      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
-      return trimmed;
-    }
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to read session token:', error);
-  }
-  return null;
-};
-
-export const setRemoteSessionId = (value: string): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(REMOTE_SESSION_ID_STORAGE_KEY, trimmed);
-    (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to store session id:', error);
-  }
-};
-
-export const setRemoteSessionToken = (value: string): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(REMOTE_SESSION_TOKEN_STORAGE_KEY, trimmed);
-    (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to store session token:', error);
-  }
-};
-
-export const clearRemoteSession = (): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    window.localStorage.removeItem(REMOTE_SESSION_ID_STORAGE_KEY);
-    window.localStorage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
-    window.localStorage.removeItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY);
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to clear session storage:', error);
-  }
-  (window as any).__AGLIT_REMOTE_SESSION_ID__ = undefined;
-  (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = undefined;
-  (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = undefined;
-};
-
-export const getPinnedRemoteDeviceId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const cached = (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ as string | undefined;
-  if (typeof cached === 'string' && cached.trim().length > 0) {
-    return cached.trim();
-  }
-  try {
-    const stored = window.localStorage.getItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY);
-    if (stored && stored.trim()) {
-      const trimmed = stored.trim();
-      (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = trimmed;
-      return trimmed;
-    }
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to read pinned device id:', error);
-  }
-  return null;
-};
-
-export const setPinnedRemoteDeviceId = (value: string): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY, trimmed);
-    (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = trimmed;
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to store pinned device id:', error);
-  }
-};
-
-export const clearPinnedRemoteDeviceId = (): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    window.localStorage.removeItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY);
-  } catch (error) {
-    console.warn('[RemoteSession] Failed to clear pinned device id:', error);
-  }
-  (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = undefined;
-};
 
 const isRemoteWorkspaceHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
@@ -238,7 +107,7 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   if (payloadToSend !== undefined) {
     payloadToSend = await withRemoteSessionEncryption({
       payload: payloadToSend,
-      encrypt: encryptPayload,
+      encrypt: webPublicApiSecurity.encryptPayload,
       source: 'remote-session-api',
     });
   }
@@ -298,12 +167,12 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
       }
 
       if (isEncryptedResponse) {
-        if (!isEncryptedEnvelope(jsonPayload)) {
+        if (!webPublicApiSecurity.isEncryptedEnvelope(jsonPayload)) {
           throw new Error('Encrypted response payload was malformed');
         }
         parsedBody = await withRemoteSessionDecryption({
           payload: jsonPayload as EncryptedPayloadEnvelope,
-          decrypt: decryptPayload,
+          decrypt: webPublicApiSecurity.decryptPayload,
           source: 'remote-session-api',
         });
       } else {

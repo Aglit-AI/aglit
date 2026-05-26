@@ -1108,7 +1108,7 @@ try {
     }
   }
 
-  function Install-ManagedWorkspaceResourcesPayload {
+  function Install-ManagedSupplementalResourcesPayload {
     param(
       [string]$PayloadRoot
     )
@@ -1127,15 +1127,31 @@ try {
         break
       }
     }
-    if ([string]::IsNullOrWhiteSpace($incomingWorkspaces)) {
-      return
+    if (-not [string]::IsNullOrWhiteSpace($incomingWorkspaces)) {
+      $targetWorkspaces = Join-Path $appResourcesDir 'workspaces'
+      Move-ManagedDirectoryReplacingTarget `
+        -Source $incomingWorkspaces `
+        -Destination $targetWorkspaces `
+        -Description 'workspace resources'
     }
 
-    $targetWorkspaces = Join-Path $appResourcesDir 'workspaces'
-    Move-ManagedDirectoryReplacingTarget `
-      -Source $incomingWorkspaces `
-      -Destination $targetWorkspaces `
-      -Description 'workspace resources'
+    $incomingActionTools = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'action-tools'),
+      (Join-Path $PayloadRoot 'resources\action-tools')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingActionTools = $candidate
+        break
+      }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($incomingActionTools)) {
+      $targetActionTools = Join-Path $appResourcesDir 'action-tools'
+      Move-ManagedDirectoryReplacingTarget `
+        -Source $incomingActionTools `
+        -Destination $targetActionTools `
+        -Description 'action-tools resources'
+    }
   }
 
   function Install-ManagedRootNodeModulesRepairPayload {
@@ -1454,7 +1470,7 @@ try {
         }
         Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
       }
-      Install-ManagedWorkspaceResourcesPayload -PayloadRoot $PayloadRoot
+      Install-ManagedSupplementalResourcesPayload -PayloadRoot $PayloadRoot
     } else {
       $plainResourcesRoot = $PayloadRoot
       if (Test-Path -LiteralPath (Join-Path $PayloadRoot 'resources')) {
@@ -1534,7 +1550,7 @@ try {
         throw "Managed runtime-only payload is missing dist-electron at $tempPath"
       }
       Assert-ManagedWindowsRuntimeBaselineForDelta -IncomingDistElectron $incomingDistElectron
-      Install-ManagedWorkspaceResourcesPayload -PayloadRoot $tempPath
+      Install-ManagedSupplementalResourcesPayload -PayloadRoot $tempPath
 
       if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
         Install-ManagedRuntimeRootPayload -IncomingRuntimeRoot $incomingRuntimeRoot
@@ -1601,7 +1617,7 @@ try {
         throw "Managed runtime archive is missing dist-electron at $extractRoot"
       }
       Assert-ManagedWindowsRuntimeBaselineForDelta -IncomingDistElectron $incomingDistElectron
-      Install-ManagedWorkspaceResourcesPayload -PayloadRoot $extractRoot
+      Install-ManagedSupplementalResourcesPayload -PayloadRoot $extractRoot
 
       if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
         Install-ManagedRuntimeRootPayload -IncomingRuntimeRoot $incomingRuntimeRoot

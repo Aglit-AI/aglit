@@ -1,7 +1,7 @@
-import { DEFAULT_BROWSER_PROFILE_IDS } from '@aglit-ai/types';
 import { recoverGoogleWorkspaceOauth } from './google-workspace-oauth-recovery';
 
 describe('recoverGoogleWorkspaceOauth', () => {
+  const lucasRealBrowserProfileId = 'browser-profile-lucas-real';
   const oauthUrl =
     'https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A49117%2Foauth%2Fgoogle%2Fcallback';
 
@@ -89,7 +89,7 @@ describe('recoverGoogleWorkspaceOauth', () => {
     expect(navigateCall?.args).toEqual(
       expect.objectContaining({
         browserType: 'chrome',
-        browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
+        browserProfileId: lucasRealBrowserProfileId,
         openInNewTab: true,
         active: true,
         url: oauthUrl,
@@ -130,7 +130,7 @@ describe('recoverGoogleWorkspaceOauth', () => {
       call => call.toolName === 'p1_browser' && call.args.action === 'navigate'
     );
     expect(navigateCall?.args.browserType).toBe('safari');
-    expect(navigateCall?.args.browserProfileId).toBe(DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL);
+    expect(navigateCall?.args.browserProfileId).toBe(lucasRealBrowserProfileId);
   });
 
   it('clamps unsupported OAuth browser overrides back to real Chrome', async () => {
@@ -162,6 +162,6 @@ describe('recoverGoogleWorkspaceOauth', () => {
       call => call.toolName === 'p1_browser' && call.args.action === 'navigate'
     );
     expect(navigateCall?.args.browserType).toBe('chrome');
-    expect(navigateCall?.args.browserProfileId).toBe(DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL);
+    expect(navigateCall?.args.browserProfileId).toBe(lucasRealBrowserProfileId);
   });
 });

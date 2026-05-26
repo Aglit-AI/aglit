@@ -1,4 +1,3 @@
-import { DEFAULT_BROWSER_PROFILE_IDS } from '@aglit-ai/types';
 import {
   autoCompleteGoogleSignIn,
   resolveGooglePassword,
@@ -29,6 +28,7 @@ type NavigationOverrides = {
 };
 
 const DEFAULT_GOOGLE_OAUTH_BROWSER_TYPE = 'chrome';
+const LUCAS_REAL_BROWSER_PROFILE_ID = 'browser-profile-lucas-real';
 
 const resolveGoogleOauthBrowserType = (value: unknown): string => {
   const normalized = toNonEmptyString(value)?.toLowerCase();
@@ -243,7 +243,7 @@ export const recoverGoogleWorkspaceOauth = async (params: {
     {
       ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
       browserType: oauthBrowserType,
-      browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
+      browserProfileId: LUCAS_REAL_BROWSER_PROFILE_ID,
       ...(params.navOverrides.displayNumber !== undefined
         ? { displayNumber: params.navOverrides.displayNumber }
         : {}),

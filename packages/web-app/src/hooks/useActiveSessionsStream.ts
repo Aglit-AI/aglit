@@ -7,8 +7,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import { webPublicApiSecurity } from '../lib/publicApiClient';
 import { getSigningHeaders } from '../utils/requestSigning';
-import { decryptPayload, isEncryptedEnvelope } from '@aglit-ai/public-api-client';
 import {
   getPinnedRemoteDeviceId,
   getRemoteSessionId,
@@ -187,9 +187,9 @@ export function useActiveSessionsStream(
 
           try {
             let event = JSON.parse(payload);
-            if (isEncryptedResponse && isEncryptedEnvelope(event)) {
+            if (isEncryptedResponse && webPublicApiSecurity.isEncryptedEnvelope(event)) {
               try {
-                event = await decryptPayload(event);
+                event = await webPublicApiSecurity.decryptPayload(event);
               } catch (decryptError) {
                 console.warn(
                   '[ActiveSessionsStream] Decryption failed, triggering re-auth:',
