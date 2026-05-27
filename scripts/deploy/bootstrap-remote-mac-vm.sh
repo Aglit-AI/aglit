@@ -145,7 +145,7 @@ echo "Disk size: ${VM_DISK_SIZE_GB:-unchanged} GiB"
 echo "Host transport: ssh"
 
 remote_env_cmd="$(
-  printf 'HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q python3 -' \
     "$GUEST_TARGETS_B64" \
     "$VM_DISPLAY" \
     "$VM_CPU_COUNT" \
@@ -427,6 +427,78 @@ uid="$(id -u)"
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
 launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+tmp_policy_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX.py)"
+cat >"$tmp_policy_script" <<'POLICY_PY'
+import json
+import os
+import plistlib
+import subprocess
+
+known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf"]
+
+def discover_ids():
+    roots = [
+        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
+        os.path.expanduser("~/Library/Application Support/Chromium"),
+    ]
+    ids = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            if "Preferences" not in filenames:
+                continue
+            try:
+                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
+                    prefs = json.load(handle)
+            except Exception:
+                continue
+            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
+            if not isinstance(settings, dict):
+                continue
+            for extension_id, record in settings.items():
+                if not isinstance(record, dict):
+                    continue
+                manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
+                path_value = record.get("path")
+                if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
+                    isinstance(path_value, str) and "chrome-extension" in path_value
+                ):
+                    ids.append(extension_id)
+    return ids
+
+extension_ids = sorted({*known_ids, *discover_ids()})
+policy_path = "/Library/Preferences/com.google.Chrome.plist"
+payload = {}
+if os.path.exists(policy_path):
+    try:
+        with open(policy_path, "rb") as handle:
+            loaded = plistlib.load(handle)
+        if isinstance(loaded, dict):
+            payload = loaded
+    except Exception:
+        payload = {}
+settings = payload.get("ExtensionSettings")
+if not isinstance(settings, dict):
+    settings = {}
+for extension_id in extension_ids:
+    record = settings.get(extension_id)
+    if not isinstance(record, dict):
+        record = {}
+    record["file_url_navigation_allowed"] = True
+    settings[extension_id] = record
+payload["ExtensionSettings"] = settings
+tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
+with open(tmp_path, "wb") as handle:
+    plistlib.dump(payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", tmp_path, policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
+print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
+POLICY_PY
+/usr/bin/python3 "$tmp_policy_script"
+rm -f "$tmp_policy_script"
 ''',
         timeout=30,
     )

@@ -26,6 +26,7 @@ INSTALL_RUNTIME_DEPS="${AGLIT_LINUX_INSTALL_RUNTIME_DEPS:-1}"
 WAIT_FOR_HEALTH="${AGLIT_LINUX_WAIT_FOR_HEALTH:-1}"
 ENSURE_CHROMIUM_EXTENSION="${AGLIT_LINUX_ENSURE_CHROMIUM_EXTENSION:-1}"
 REQUIRE_CHROMIUM_EXTENSION="${AGLIT_LINUX_REQUIRE_CHROMIUM_EXTENSION:-0}"
+AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf}"
 SSH_OPTS=(
   -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null
@@ -311,6 +312,7 @@ ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
   "$(remote_assign WAIT_FOR_HEALTH "${WAIT_FOR_HEALTH}")" \
   "$(remote_assign ENSURE_CHROMIUM_EXTENSION "${ENSURE_CHROMIUM_EXTENSION}")" \
   "$(remote_assign REQUIRE_CHROMIUM_EXTENSION "${REQUIRE_CHROMIUM_EXTENSION}")" \
+  "$(remote_assign AGLIT_CHROME_EXTENSION_IDS "${AGLIT_CHROME_EXTENSION_IDS}")" \
   bash <<'EOF'
 set -euo pipefail
 
@@ -339,6 +341,8 @@ fi
 
 if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ||
       ! -x "$(command -v Xvfb || true)" ||
+      ! -x "$(command -v xdotool || true)" ||
+      ! -x "$(command -v wmctrl || true)" ||
       ( ! -e /usr/lib/aarch64-linux-gnu/libz.so && ! -e /usr/lib/x86_64-linux-gnu/libz.so ) ]]; then
   sudo rm -rf /var/lib/apt/lists/*
   sudo mkdir -p /var/lib/apt/lists/partial
@@ -360,6 +364,8 @@ if [[ "${INSTALL_RUNTIME_DEPS}" == "1" ||
     xfdesktop4 \
     xfwm4 \
     x11-xserver-utils \
+    xdotool \
+    wmctrl \
     xvfb \
     chromium-browser \
     snapd \
@@ -1028,6 +1034,69 @@ ensure_chromium_extension() {
     [[ "${REQUIRE_CHROMIUM_EXTENSION}" == "1" ]] && return 1
     return 0
   fi
+
+  sudo env AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS}" python3 - <<'PY'
+import json
+import os
+
+known_ids = [
+    value.strip()
+    for value in os.environ.get("AGLIT_CHROME_EXTENSION_IDS", "").split(",")
+    if value.strip()
+]
+
+def discover_ids():
+    roots = [
+        os.path.expanduser("~/.config/google-chrome"),
+        os.path.expanduser("~/.config/chromium"),
+    ]
+    ids = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            if "Preferences" not in filenames:
+                continue
+            try:
+                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
+                    prefs = json.load(handle)
+            except Exception:
+                continue
+            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
+            if not isinstance(settings, dict):
+                continue
+            for extension_id, record in settings.items():
+                if not isinstance(record, dict):
+                    continue
+                manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
+                path_value = record.get("path")
+                if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
+                    isinstance(path_value, str) and "chrome-extension" in path_value
+                ):
+                    ids.append(extension_id)
+    return ids
+
+extension_ids = sorted({*known_ids, *discover_ids()})
+policy = {
+    "ExtensionSettings": {
+        extension_id: {"file_url_navigation_allowed": True}
+        for extension_id in extension_ids
+    }
+}
+policy_json = json.dumps(policy, indent=2, sort_keys=True) + "\n"
+for directory in (
+    "/etc/opt/chrome/policies/managed",
+    "/etc/chromium/policies/managed",
+    "/etc/chromium-browser/policies/managed",
+    "/var/snap/chromium/common/chromium/policies/managed",
+):
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "aglit-extension-file-url-policy.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(policy_json)
+    os.chmod(path, 0o644)
+print("Installed Chrome/Chromium file URL policy for extension ids: " + ", ".join(extension_ids))
+PY
 
   curl -fsS -X POST http://127.0.0.1:49117/system/chrome-extension-ensure >/dev/null 2>&1 || true
   curl -fsS -X POST http://127.0.0.1:49117/system/chrome-extension-install-native-host >/dev/null 2>&1 || true

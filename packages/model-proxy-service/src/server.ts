@@ -7,6 +7,7 @@ import {
 import { spawn } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
+import { delimiter as pathDelimiter } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 type ServiceConfig = {
@@ -17,12 +18,17 @@ type ServiceConfig = {
   backend?: 'proxy' | 'codex';
   codexCliPath?: string;
   codexHome?: string;
+  codexHomes?: string[];
   codexExtraPath?: string | null;
   codexBackendBaseUrl?: string;
   codexRefreshTokenUrl?: string;
   codexRefreshTimeoutMs?: number;
   allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
+};
+
+type RuntimeState = {
+  activeCodexHomeIndex: number;
 };
 
 const DEFAULT_PORT = 49280;
@@ -33,7 +39,7 @@ const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 const CODEX_REFRESH_TIMEOUT_MS = 30_000;
 const TRUSTED_WORKER_PUBLIC_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
-let codexTokenRefreshPromise: Promise<boolean> | null = null;
+const codexTokenRefreshPromises = new Map<string, Promise<boolean>>();
 
 const normalizePublicKeyMaterial = (input: string): string =>
   input.includes('BEGIN PUBLIC KEY')
@@ -186,6 +192,52 @@ const codexCliModelArgument = (model: string | null): string[] => {
   return ['--model', model];
 };
 
+const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
+  const configured = (config.codexHomes || [])
+    .map(home => home.trim())
+    .filter(Boolean);
+  if (configured.length > 0) {
+    return Array.from(new Set(configured));
+  }
+  const fallback = (config.codexHome || `${process.env.HOME}/.codex`).trim();
+  return fallback ? [fallback] : [];
+};
+
+const normalizeActiveCodexHomeIndex = (state: RuntimeState, homeCount: number): number => {
+  if (homeCount <= 0) {
+    state.activeCodexHomeIndex = 0;
+    return 0;
+  }
+  const normalized = ((state.activeCodexHomeIndex % homeCount) + homeCount) % homeCount;
+  state.activeCodexHomeIndex = normalized;
+  return normalized;
+};
+
+const rotateActiveCodexHome = (
+  config: ServiceConfig,
+  state: RuntimeState,
+  reason: string,
+  details: Record<string, unknown> = {}
+): string | null => {
+  const homes = resolveConfiguredCodexHomes(config);
+  if (homes.length <= 1) {
+    return null;
+  }
+  const previousIndex = normalizeActiveCodexHomeIndex(state, homes.length);
+  const nextIndex = (previousIndex + 1) % homes.length;
+  state.activeCodexHomeIndex = nextIndex;
+  const nextHome = homes[nextIndex] ?? null;
+  console.warn('[ModelProxy] Rotated active Codex home', {
+    reason,
+    previousIndex,
+    nextIndex,
+    previousHome: homes[previousIndex],
+    nextHome,
+    ...details,
+  });
+  return nextHome;
+};
+
 const codexEventErrorMessage = (event: Record<string, unknown>): string | null => {
   let rawMessage: string | null = null;
   if (typeof event.message === 'string') {
@@ -335,11 +387,11 @@ type CodexAuthJson = {
   [key: string]: unknown;
 };
 
-const resolveCodexAuthPath = (config: ServiceConfig): string =>
-  `${config.codexHome || `${process.env.HOME}/.codex`}/auth.json`;
+const resolveCodexAuthPath = (config: ServiceConfig, codexHome?: string): string =>
+  `${codexHome || config.codexHome || `${process.env.HOME}/.codex`}/auth.json`;
 
-const readCodexAuthJson = (config: ServiceConfig): CodexAuthJson | null => {
-  const authPath = resolveCodexAuthPath(config);
+const readCodexAuthJson = (config: ServiceConfig, codexHome?: string): CodexAuthJson | null => {
+  const authPath = resolveCodexAuthPath(config, codexHome);
   try {
     const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as CodexAuthJson;
     return parsed && typeof parsed === 'object' ? parsed : null;
@@ -348,8 +400,8 @@ const readCodexAuthJson = (config: ServiceConfig): CodexAuthJson | null => {
   }
 };
 
-const resolveCodexAccessToken = (config: ServiceConfig): string | null => {
-  const accessToken = readCodexAuthJson(config)?.tokens?.access_token;
+const resolveCodexAccessToken = (config: ServiceConfig, codexHome?: string): string | null => {
+  const accessToken = readCodexAuthJson(config, codexHome)?.tokens?.access_token;
   return typeof accessToken === 'string' && accessToken.trim() ? accessToken.trim() : null;
 };
 
@@ -378,16 +430,16 @@ const codexAccessTokenExpiresSoon = (accessToken: string | null): boolean => {
   return exp * 1000 <= Date.now() + 60_000;
 };
 
-const runCodexRefreshProbe = (config: ServiceConfig): Promise<boolean> =>
+const runCodexRefreshProbe = (config: ServiceConfig, codexHome?: string): Promise<boolean> =>
   new Promise(resolve => {
     const codexCliPath = config.codexCliPath || 'codex';
-    const codexHome = config.codexHome || `${process.env.HOME}/.codex`;
+    const resolvedCodexHome = codexHome || config.codexHome || `${process.env.HOME}/.codex`;
     const env = {
       ...process.env,
       ...(config.codexExtraPath
         ? { PATH: `${config.codexExtraPath}:${process.env.PATH ?? ''}` }
         : {}),
-      CODEX_HOME: codexHome,
+      CODEX_HOME: resolvedCodexHome,
     };
     const child = spawn(
       codexCliPath,
@@ -436,8 +488,11 @@ const runCodexRefreshProbe = (config: ServiceConfig): Promise<boolean> =>
     });
   });
 
-const refreshCodexAuthTokenDirect = async (config: ServiceConfig): Promise<boolean> => {
-  const authJson = readCodexAuthJson(config);
+const refreshCodexAuthTokenDirect = async (
+  config: ServiceConfig,
+  codexHome?: string
+): Promise<boolean> => {
+  const authJson = readCodexAuthJson(config, codexHome);
   const refreshToken =
     typeof authJson?.tokens?.refresh_token === 'string' ? authJson.tokens.refresh_token.trim() : '';
   if (!authJson || !refreshToken) {
@@ -472,9 +527,10 @@ const refreshCodexAuthTokenDirect = async (config: ServiceConfig): Promise<boole
 
   const text = await response.text().catch(() => '');
   if (!response.ok) {
+    const errorSummary = summarizeErrorBody(text);
     console.warn('[ModelProxy] Direct Codex auth token refresh was rejected', {
       status: response.status,
-      body: text.slice(0, 500),
+      ...errorSummary,
     });
     return false;
   }
@@ -508,7 +564,7 @@ const refreshCodexAuthTokenDirect = async (config: ServiceConfig): Promise<boole
     last_refresh: new Date().toISOString(),
   };
   try {
-    writeFileSync(resolveCodexAuthPath(config), JSON.stringify(nextAuthJson, null, 2), 'utf8');
+    writeFileSync(resolveCodexAuthPath(config, codexHome), JSON.stringify(nextAuthJson, null, 2), 'utf8');
     return true;
   } catch (error) {
     console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
@@ -518,18 +574,71 @@ const refreshCodexAuthTokenDirect = async (config: ServiceConfig): Promise<boole
   }
 };
 
-const refreshCodexAuthToken = async (config: ServiceConfig): Promise<boolean> => {
-  if (!codexTokenRefreshPromise) {
-    codexTokenRefreshPromise = (async () => {
-      if (await refreshCodexAuthTokenDirect(config)) {
+const refreshCodexAuthToken = async (
+  config: ServiceConfig,
+  codexHome?: string
+): Promise<boolean> => {
+  const refreshKey = codexHome || config.codexHome || `${process.env.HOME}/.codex`;
+  const existing = codexTokenRefreshPromises.get(refreshKey);
+  if (existing) {
+    return existing;
+  }
+  const refreshPromise = (async () => {
+      if (await refreshCodexAuthTokenDirect(config, codexHome)) {
         return true;
       }
-      return runCodexRefreshProbe(config);
+      return runCodexRefreshProbe(config, codexHome);
     })().finally(() => {
-      codexTokenRefreshPromise = null;
+      codexTokenRefreshPromises.delete(refreshKey);
     });
+  codexTokenRefreshPromises.set(refreshKey, refreshPromise);
+  return refreshPromise;
+};
+
+const parseQuotaFailureSignal = (
+  status: number,
+  responseBody: string
+): { shouldRotate: boolean; reason: string | null } => {
+  if (!responseBody.trim()) {
+    return { shouldRotate: false, reason: null };
   }
-  return codexTokenRefreshPromise;
+  const haystack = responseBody.toLowerCase();
+  const matchedReason =
+    [
+      'insufficient_quota',
+      'quota',
+      'usage limit',
+      'billing',
+      'credit balance',
+      'credits',
+      'monthly usage',
+      'spending limit',
+    ].find(term => haystack.includes(term)) || null;
+  if (!matchedReason) {
+    return { shouldRotate: false, reason: null };
+  }
+  if (status !== 429 && status !== 403 && status !== 400) {
+    return { shouldRotate: false, reason: null };
+  }
+  return { shouldRotate: true, reason: matchedReason };
+};
+
+const summarizeErrorBody = (responseBody: string): { errorCode?: string; errorType?: string } => {
+  if (!responseBody.trim()) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(responseBody) as {
+      error?: { code?: unknown; type?: unknown };
+    };
+    const error = parsed?.error;
+    return {
+      errorCode: typeof error?.code === 'string' ? error.code : undefined,
+      errorType: typeof error?.type === 'string' ? error.type : undefined,
+    };
+  } catch {
+    return {};
+  }
 };
 
 const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceConfig): URL => {
@@ -548,21 +657,9 @@ const handleCodexBackendProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
   body: Buffer,
-  config: ServiceConfig
+  config: ServiceConfig,
+  runtimeState: RuntimeState
 ) => {
-  let accessToken = resolveCodexAccessToken(config);
-  if (codexAccessTokenExpiresSoon(accessToken)) {
-    await refreshCodexAuthToken(config);
-    accessToken = resolveCodexAccessToken(config);
-  }
-  if (!accessToken) {
-    json(res, 502, {
-      error: 'Bad Gateway',
-      message: 'Codex auth token is unavailable for the model proxy.',
-    });
-    return;
-  }
-
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
   const retryableBody = body.length > 0 ? body.toString('utf8') : null;
   const fetchCodexBackend = async (token: string): Promise<globalThis.Response> => {
@@ -578,56 +675,123 @@ const handleCodexBackendProxyRequest = async (
     });
   };
 
-  let upstream: globalThis.Response;
-  try {
-    upstream = await fetchCodexBackend(accessToken);
-  } catch (error) {
-    console.warn('[ModelProxy] Codex backend request failed', {
-      message: error instanceof Error ? error.message : String(error),
-      cause:
-        error instanceof Error && 'cause' in error
-          ? String((error as Error & { cause?: unknown }).cause)
-          : null,
-    });
+  const codexHomes = resolveConfiguredCodexHomes(config);
+  if (codexHomes.length === 0) {
     json(res, 502, {
       error: 'Bad Gateway',
-      message: error instanceof Error ? error.message : 'Codex backend request failed.',
+      message: 'Codex auth token is unavailable for the model proxy.',
     });
     return;
   }
 
-  if (upstream.status === 401) {
-    const authFailureBody = await upstream.text().catch(() => '');
-    console.warn('[ModelProxy] Codex backend rejected access token; refreshing and retrying', {
-      status: upstream.status,
-      body: authFailureBody.slice(0, 500),
-    });
-    if (await refreshCodexAuthToken(config)) {
-      const refreshedAccessToken = resolveCodexAccessToken(config);
-      if (refreshedAccessToken) {
-        try {
-          upstream = await fetchCodexBackend(refreshedAccessToken);
-        } catch (error) {
+  const startIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+  let activeIndex = startIndex;
+  let upstream: globalThis.Response | null = null;
+  let lastQuotaFailureReason: string | null = null;
+
+  for (let attempts = 0; attempts < codexHomes.length; attempts += 1) {
+    const activeHome = codexHomes[activeIndex] || codexHomes[0];
+    let accessToken = resolveCodexAccessToken(config, activeHome);
+    if (codexAccessTokenExpiresSoon(accessToken)) {
+      await refreshCodexAuthToken(config, activeHome);
+      accessToken = resolveCodexAccessToken(config, activeHome);
+    }
+    if (!accessToken) {
+      json(res, 502, {
+        error: 'Bad Gateway',
+        message: `Codex auth token is unavailable for home ${activeHome}.`,
+      });
+      return;
+    }
+
+    try {
+      upstream = await fetchCodexBackend(accessToken);
+    } catch (error) {
+      console.warn('[ModelProxy] Codex backend request failed', {
+        codexHome: activeHome,
+        message: error instanceof Error ? error.message : String(error),
+        cause:
+          error instanceof Error && 'cause' in error
+            ? String((error as Error & { cause?: unknown }).cause)
+            : null,
+      });
+      json(res, 502, {
+        error: 'Bad Gateway',
+        message: error instanceof Error ? error.message : 'Codex backend request failed.',
+      });
+      return;
+    }
+
+    if (upstream.status === 401) {
+      const authFailureBody = await upstream.text().catch(() => '');
+      const errorSummary = summarizeErrorBody(authFailureBody);
+      console.warn('[ModelProxy] Codex backend rejected access token; refreshing and retrying', {
+        codexHome: activeHome,
+        status: upstream.status,
+        ...errorSummary,
+      });
+      if (await refreshCodexAuthToken(config, activeHome)) {
+        const refreshedAccessToken = resolveCodexAccessToken(config, activeHome);
+        if (refreshedAccessToken) {
+          try {
+            upstream = await fetchCodexBackend(refreshedAccessToken);
+          } catch (error) {
+            json(res, 502, {
+              error: 'Bad Gateway',
+              message: error instanceof Error ? error.message : 'Codex backend retry failed.',
+            });
+            return;
+          }
+        } else {
           json(res, 502, {
             error: 'Bad Gateway',
-            message: error instanceof Error ? error.message : 'Codex backend retry failed.',
+            message: `Codex auth refresh did not produce an access token for home ${activeHome}.`,
           });
           return;
         }
       } else {
         json(res, 502, {
           error: 'Bad Gateway',
-          message: 'Codex auth refresh did not produce an access token.',
+          message: `Codex auth refresh failed for home ${activeHome}; sign in again on the model proxy host.`,
         });
         return;
       }
-    } else {
-      json(res, 502, {
-        error: 'Bad Gateway',
-        message: 'Codex auth refresh failed; sign in again on the model proxy host.',
-      });
-      return;
     }
+
+    if (!upstream) {
+      break;
+    }
+    const quotaSignal = parseQuotaFailureSignal(
+      upstream.status,
+      await upstream.clone().text().catch(() => '')
+    );
+    if (!quotaSignal.shouldRotate) {
+      runtimeState.activeCodexHomeIndex = activeIndex;
+      break;
+    }
+
+    lastQuotaFailureReason = quotaSignal.reason;
+    if (attempts >= codexHomes.length - 1) {
+      runtimeState.activeCodexHomeIndex = activeIndex;
+      break;
+    }
+    rotateActiveCodexHome(config, runtimeState, 'quota_exhausted', {
+      codexHome: activeHome,
+      status: upstream.status,
+      quotaReason: quotaSignal.reason,
+    });
+    activeIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+    upstream = null;
+  }
+
+  if (!upstream) {
+    json(res, 429, {
+      error: 'Too Many Requests',
+      message: lastQuotaFailureReason
+        ? `All configured Codex homes appear quota exhausted (${lastQuotaFailureReason}).`
+        : 'No usable Codex home remained after rotation attempts.',
+    });
+    return;
   }
 
   res.statusCode = upstream.status;
@@ -896,7 +1060,8 @@ const handleCodexModelsRequest = (res: ServerResponse) => {
 const handleProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
-  config: ServiceConfig
+  config: ServiceConfig,
+  runtimeState: RuntimeState
 ) => {
   const requestStartedAt = Date.now();
   const dispatchId = singleHeader(req.headers, 'x-aglit-dispatch-id');
@@ -951,7 +1116,7 @@ const handleProxyRequest = async (
       (req.method === 'GET' &&
         (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))))
   ) {
-    await handleCodexBackendProxyRequest(req, res, body, config);
+    await handleCodexBackendProxyRequest(req, res, body, config, runtimeState);
     return;
   }
 
@@ -1008,9 +1173,12 @@ const handleProxyRequest = async (
   }
 };
 
-export const createModelProxyServer = (config: ServiceConfig) =>
-  http.createServer((req, res) => {
-    void handleProxyRequest(req, res, config).catch(error => {
+export const createModelProxyServer = (config: ServiceConfig) => {
+  const runtimeState: RuntimeState = {
+    activeCodexHomeIndex: 0,
+  };
+  return http.createServer((req, res) => {
+    void handleProxyRequest(req, res, config, runtimeState).catch(error => {
       console.error('[ModelProxy] Unhandled request failure:', error);
       if (!res.headersSent) {
         json(res, 500, { error: 'Internal Server Error' });
@@ -1019,6 +1187,7 @@ export const createModelProxyServer = (config: ServiceConfig) =>
       }
     });
   });
+};
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
   const backend = env.MODEL_PROXY_BACKEND === 'codex' ? 'codex' : 'proxy';
@@ -1035,6 +1204,10 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     backend,
     codexCliPath: env.MODEL_PROXY_CODEX_CLI_PATH?.trim() || 'codex',
     codexHome: env.MODEL_PROXY_CODEX_HOME?.trim() || `${process.env.HOME}/.codex`,
+    codexHomes: (env.MODEL_PROXY_CODEX_HOMES || '')
+      .split(pathDelimiter)
+      .map(home => home.trim())
+      .filter(Boolean),
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     codexBackendBaseUrl:
       env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',

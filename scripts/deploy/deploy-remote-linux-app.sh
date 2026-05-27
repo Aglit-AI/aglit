@@ -51,6 +51,7 @@ SKIP_ARTIFACT_UPLOAD=0
 UNPACKED_RUNTIME_ONLY=0
 ACCESS_READY_ATTEMPTS="${AGLIT_MANAGED_LINUX_ACCESS_READY_ATTEMPTS:-12}"
 ACCESS_READY_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_ACCESS_READY_SLEEP_SECONDS:-3}"
+AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -387,8 +388,8 @@ mkdir -p bin artifacts
   printf '%s\n' 'export QEMU_BIN="${QEMU_BIN:-/opt/homebrew/bin/qemu-system-aarch64}"'
   printf '%s\n' 'export SSH_PORT="${SSH_PORT:-$SSH_PORT}"'
   printf '%s\n' 'export VNC_PORT="${VNC_PORT:-}"'
-  printf '%s\n' 'export MEMORY_MB="${MEMORY_MB:-3072}"'
-  printf '%s\n' 'export SMP="${SMP:-1}"'
+  printf '%s\n' 'export MEMORY_MB="${MEMORY_MB:-12288}"'
+  printf '%s\n' 'export SMP="${SMP:-4}"'
   printf '%s\n' 'exec "$HOST_PROJECT_DIR/scripts/vm/linux/run-vm.sh" "\$@"'
 } > bin/run-vm
 chmod +x bin/run-vm
@@ -521,6 +522,7 @@ guest_app_path_q="$(shell_quote "$GUEST_APP_PATH")"
 install_runtime_deps_q="$(shell_quote "$INSTALL_RUNTIME_DEPS")"
 ssh_port_q="$(shell_quote "$SSH_PORT")"
 delta_mode_q="$(shell_quote "$UNPACKED_RUNTIME_ONLY")"
+chrome_extension_ids_q="$(shell_quote "$AGLIT_CHROME_EXTENSION_IDS")"
 run_host_shell "
 set -e
 cd $host_project_q
@@ -536,6 +538,7 @@ env \
   AGLIT_LINUX_INSTALL_RUNTIME_DEPS=$install_runtime_deps_q \
   AGLIT_LINUX_ENSURE_CHROMIUM_EXTENSION=1 \
   AGLIT_LINUX_REQUIRE_CHROMIUM_EXTENSION=1 \
+  AGLIT_CHROME_EXTENSION_IDS=$chrome_extension_ids_q \
   AGLIT_LINUX_WAIT_FOR_HEALTH=1 \
   SSH_PORT=$ssh_port_q \
   scripts/vm/linux/install-managed-app.sh
@@ -564,7 +567,9 @@ path = Path(sys.argv[1])
 text = path.read_text()
 updated = text.replace('export QEMU_ENABLE_GPU=\"0\"', 'export QEMU_ENABLE_GPU=\"1\"')
 updated = updated.replace('export QEMU_HIGHMEM=\"off\"', 'export QEMU_HIGHMEM=\"on\"')
-updated = updated.replace('export SMP=\"2\"', 'export SMP=\"1\"')
+updated = updated.replace('export MEMORY_MB=\"3072\"', 'export MEMORY_MB=\"12288\"')
+updated = updated.replace('export SMP=\"1\"', 'export SMP=\"4\"')
+updated = updated.replace('export SMP=\"2\"', 'export SMP=\"4\"')
 if updated != text:
     path.write_text(updated)
 PY

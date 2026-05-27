@@ -417,6 +417,8 @@ function buildArchive(exportPath, signingConfig) {
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
 
   // Sign during archive to ensure entitlements (including Sign In with Apple) are properly embedded
+  const xcodeAuthArgs = buildXcodeAuthenticationArgs();
+
   run(
     `xcodebuild archive \
       -workspace ${WORKSPACE} \
@@ -426,7 +428,8 @@ function buildArchive(exportPath, signingConfig) {
       -destination "generic/platform=iOS" \
       DEVELOPMENT_TEAM=${signingConfig.teamId} \
       CODE_SIGN_STYLE=Automatic \
-      -allowProvisioningUpdates`,
+      -allowProvisioningUpdates \
+      ${xcodeAuthArgs}`,
     { cwd: IOS_PROJECT_PATH }
   );
 
@@ -443,7 +446,7 @@ function exportArchive(archivePath, exportPath, signingConfig) {
 <plist version="1.0">
 <dict>
     <key>method</key>
-    <string>app-store</string>
+    <string>app-store-connect</string>
     <key>teamID</key>
     <string>${signingConfig.teamId}</string>
     <key>signingStyle</key>
@@ -460,12 +463,15 @@ function exportArchive(archivePath, exportPath, signingConfig) {
   const exportOptionsPlistPath = path.join(exportPath, 'ExportOptions.plist');
   fs.writeFileSync(exportOptionsPlistPath, exportOptionsPlist);
 
+  const xcodeAuthArgs = buildXcodeAuthenticationArgs();
+
   run(
     `xcodebuild -exportArchive \
       -archivePath "${archivePath}" \
       -exportPath "${exportPath}" \
       -exportOptionsPlist "${exportOptionsPlistPath}" \
-      -allowProvisioningUpdates`,
+      -allowProvisioningUpdates \
+      ${xcodeAuthArgs}`,
     { cwd: IOS_PROJECT_PATH }
   );
 
@@ -557,6 +563,54 @@ function readAscPrivateKey(keyPathRaw) {
     throw new Error(`App Store Connect API key not found at ${keyPath}`);
   }
   return fs.readFileSync(keyPath, 'utf8').trim();
+}
+
+function buildXcodeAuthenticationArgs() {
+  const shouldUseAscAuthForXcodebuild =
+    process.env.AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH === '1' ||
+    process.env.AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH === 'true';
+
+  if (!shouldUseAscAuthForXcodebuild) {
+    log('Using locally signed-in Xcode Apple account for archive/export authentication.');
+    return '';
+  }
+
+  const keyId = (
+    process.env.APP_STORE_CONNECT_KEY_ID ||
+    process.env.ASC_KEY_ID ||
+    process.env.APP_STORE_CONNECT_API_KEY_ID
+  )
+    ?.trim()
+    .replace(/^"+|"+$/g, '');
+  const issuerId = (
+    process.env.APP_STORE_CONNECT_ISSUER_ID ||
+    process.env.ASC_ISSUER_ID ||
+    process.env.APP_STORE_CONNECT_API_ISSUER_ID
+  )
+    ?.trim()
+    .replace(/^"+|"+$/g, '');
+  const keyPathRaw = (
+    process.env.APP_STORE_CONNECT_KEY_PATH ||
+    process.env.ASC_KEY_PATH ||
+    process.env.APP_STORE_CONNECT_API_KEY_PATH
+  )
+    ?.trim()
+    .replace(/^"+|"+$/g, '');
+
+  if (!keyId || !issuerId || !keyPathRaw) {
+    return '';
+  }
+
+  const keyPath = path.isAbsolute(keyPathRaw)
+    ? keyPathRaw
+    : path.resolve(__dirname, '..', keyPathRaw);
+
+  if (!fs.existsSync(keyPath)) {
+    log(`App Store Connect key path for xcodebuild auth not found, skipping: ${keyPath}`);
+    return '';
+  }
+
+  return `-authenticationKeyPath "${keyPath}" -authenticationKeyID "${keyId}" -authenticationKeyIssuerID "${issuerId}"`;
 }
 
 function resolveAppStoreConnectApiConfig() {
@@ -1526,21 +1580,29 @@ function commitAndTag(version, build) {
 
   const packageDir = path.join(__dirname, '..');
 
-  // Commit the version bump and build number
-  run(
-    `git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`,
-    { cwd: packageDir }
-  );
-  run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
-    cwd: packageDir,
-  });
+  try {
+    // Commit the version bump and build number
+    run(
+      `git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`,
+      { cwd: packageDir }
+    );
+    run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
+      cwd: packageDir,
+    });
 
-  // Create and push tag
-  run(`git tag mobile-ios-v${version}`, { cwd: packageDir });
-  run('git push origin master', { cwd: packageDir });
-  run(`git push origin mobile-ios-v${version}`, { cwd: packageDir });
+    // Create and push tag
+    run(`git tag mobile-ios-v${version}`, { cwd: packageDir });
+    run('git push origin master', { cwd: packageDir });
+    run(`git push origin mobile-ios-v${version}`, { cwd: packageDir });
 
-  success('Version committed and pushed');
+    success('Version committed and pushed');
+    return true;
+  } catch (err) {
+    log(
+      `Post-deploy git step failed after iOS submission completed: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return false;
+  }
 }
 
 function showHelp() {

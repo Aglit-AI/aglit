@@ -48,6 +48,7 @@ if (!codexVersion) {
 const trustedKey = trustedKeyFile
   ? readFileSync(trustedKeyFile, 'utf8').trim()
   : trustedKeyInline?.trim() || null;
+const codexHomes = process.env.MODEL_PROXY_CODEX_HOMES?.trim() || null;
 const normalizedTrustedKey = trustedKey
   ? trustedKey.includes('BEGIN PUBLIC KEY')
     ? trustedKey
@@ -204,6 +205,12 @@ cat > "$plist" <<PLIST
     <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin</string>
     <key>MODEL_PROXY_CODEX_HOME</key>
     <string>/Users/aglit/.codex</string>
+PLIST
+if [ -n ${JSON.stringify(codexHomes || '')} ]; then
+  printf '    <key>MODEL_PROXY_CODEX_HOMES</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' ${JSON.stringify(codexHomes || '')} >> "$plist"
+fi
+cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>
     <string>127.0.0.1</string>
     <key>MODEL_PROXY_PORT</key>

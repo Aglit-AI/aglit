@@ -197,6 +197,76 @@ function Sync-ManagedWindowsGuestClock {
   } -ArgumentList @($hostUtcIso) -MaxAttempts 3 | Out-Null
 }
 
+function Install-ManagedChromeFileUrlPolicy {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential
+  )
+
+  Invoke-GuestCommandWithRetry -VmName $VmName -Credential $Credential -ScriptBlock {
+    $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf')) {
+      [void]$ids.Add($id)
+    }
+
+    foreach ($root in @(
+      (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'),
+      (Join-Path $env:LOCALAPPDATA 'Chromium\User Data')
+    )) {
+      if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        continue
+      }
+      Get-ChildItem -LiteralPath $root -Recurse -Filter Preferences -File -ErrorAction SilentlyContinue | ForEach-Object {
+        try {
+          $prefs = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+          $settings = $prefs.extensions.settings
+          if ($null -eq $settings) {
+            return
+          }
+          $settings.PSObject.Properties | ForEach-Object {
+            $extensionId = $_.Name
+            $record = $_.Value
+            $manifestName = [string]$record.manifest.name
+            $extensionPath = [string]$record.path
+            if ($manifestName -in @('Aglit AI', 'Aglit AI (Dev)') -or $extensionPath.Contains('chrome-extension')) {
+              [void]$ids.Add($extensionId)
+            }
+          }
+        } catch {
+          return
+        }
+      }
+    }
+
+    $policyPath = 'HKLM:\Software\Policies\Google\Chrome'
+    New-Item -Path $policyPath -Force | Out-Null
+    $settings = @{}
+    try {
+      $existingValue = (Get-ItemProperty -Path $policyPath -Name ExtensionSettings -ErrorAction Stop).ExtensionSettings
+      if (-not [string]::IsNullOrWhiteSpace($existingValue)) {
+        $existing = $existingValue | ConvertFrom-Json -ErrorAction Stop
+        foreach ($property in $existing.PSObject.Properties) {
+          $settings[$property.Name] = $property.Value
+        }
+      }
+    } catch {}
+
+    foreach ($id in $ids) {
+      $record = @{}
+      if ($settings.ContainsKey($id) -and $null -ne $settings[$id]) {
+        foreach ($property in $settings[$id].PSObject.Properties) {
+          $record[$property.Name] = $property.Value
+        }
+      }
+      $record['file_url_navigation_allowed'] = $true
+      $settings[$id] = $record
+    }
+
+    Set-ItemProperty -Path $policyPath -Name ExtensionSettings -Type String -Value ($settings | ConvertTo-Json -Depth 20 -Compress)
+    Write-Output ("Installed Chrome file URL policy for extension ids: {0}" -f (($ids.GetEnumerator() | Sort-Object) -join ', '))
+  } -MaxAttempts 3 | Out-Null
+}
+
 function Get-GuestFileInfo {
   param(
     [string]$VmName,
@@ -443,6 +513,10 @@ Write-ManagedInstallTiming -Name 'resolve-guest-credential' -StartedAt $stepStar
 $stepStartedAt = Get-Date
 Sync-ManagedWindowsGuestClock -VmName $VmName -Credential $cred
 Write-ManagedInstallTiming -Name 'sync-guest-clock' -StartedAt $stepStartedAt
+
+$stepStartedAt = Get-Date
+Install-ManagedChromeFileUrlPolicy -VmName $VmName -Credential $cred
+Write-ManagedInstallTiming -Name 'install-chrome-file-url-policy' -StartedAt $stepStartedAt
 
 $stepStartedAt = Get-Date
 $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {

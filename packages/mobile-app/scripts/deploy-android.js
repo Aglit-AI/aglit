@@ -123,7 +123,7 @@ function quoteShellArg(value) {
 }
 
 function runPlayConsoleReviewAutomation(action, options = {}) {
-  const { expectedRelease } = options;
+  const { artifactPath, expectedRelease, existingVersionCode, releaseName, releaseNotes, track } = options;
   if (!fs.existsSync(PLAY_CONSOLE_REVIEW_SCRIPT)) {
     throw new Error(
       `Play Console review automation helper not found: ${PLAY_CONSOLE_REVIEW_SCRIPT}`
@@ -133,6 +133,21 @@ function runPlayConsoleReviewAutomation(action, options = {}) {
   const args = [quoteShellArg(PLAY_CONSOLE_REVIEW_SCRIPT), '--action', quoteShellArg(action)];
   if (expectedRelease) {
     args.push('--expected-release', quoteShellArg(expectedRelease));
+  }
+  if (existingVersionCode) {
+    args.push('--existing-version-code', quoteShellArg(existingVersionCode));
+  }
+  if (artifactPath) {
+    args.push('--artifact', quoteShellArg(artifactPath));
+  }
+  if (releaseName) {
+    args.push('--release-name', quoteShellArg(releaseName));
+  }
+  if (releaseNotes) {
+    args.push('--release-notes', quoteShellArg(releaseNotes));
+  }
+  if (track) {
+    args.push('--track', quoteShellArg(track));
   }
 
   log(`Running Google Play Console review automation: ${action}`);
@@ -870,25 +885,38 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     throw new Error(`Edit ID missing in response: ${JSON.stringify(edit)}`);
   }
 
+  let versionCode = null;
   log('Uploading AAB to Google Play...');
   const bundleData = fs.readFileSync(resolvedArtifact);
   const uploadBaseUrl = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${packageName}`;
-  const uploadResult = await googlePlayRequest(
-    `${uploadBaseUrl}/edits/${editId}/bundles?uploadType=media`,
-    accessToken,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: bundleData,
+  try {
+    const uploadResult = await googlePlayRequest(
+      `${uploadBaseUrl}/edits/${editId}/bundles?uploadType=media`,
+      accessToken,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bundleData,
+      }
+    );
+    versionCode = uploadResult.versionCode;
+    if (!versionCode) {
+      throw new Error(`Upload response missing versionCode: ${JSON.stringify(uploadResult)}`);
     }
-  );
-
-  const versionCode = uploadResult.versionCode;
-  if (!versionCode) {
-    throw new Error(`Upload response missing versionCode: ${JSON.stringify(uploadResult)}`);
+  } catch (uploadError) {
+    const errorMessage = uploadError instanceof Error ? uploadError.message : String(uploadError);
+    const duplicateVersionMatch = errorMessage.match(/Version code\s+(\d+)\s+has already been used/i);
+    if (!duplicateVersionMatch) {
+      throw uploadError;
+    }
+    versionCode = duplicateVersionMatch[1];
+    log(
+      `AAB version code ${versionCode} is already in Play Console; reusing existing artifact for track assignment.`
+    );
   }
 
   const releaseName = `v${getCurrentVersion()} (${versionCode})`;
+  const releaseNotes = `[en-US] Automated internal testing build ${getCurrentVersion()} (${versionCode})`;
   const releaseTrack = track || process.env.GOOGLE_PLAY_TRACK || 'internal';
 
   log(`Assigning release to ${releaseTrack} track...`);
@@ -924,6 +952,22 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         errorMessage.includes('Changes cannot be sent for review automatically') ||
         errorMessage.includes('changesNotSentForReview to true');
       if (!shouldCommitWithoutReview) {
+        const needsConsoleDraft =
+          shouldAutomateConsoleReview &&
+          artifactPath &&
+          errorMessage.includes('Foreground Service permissions');
+        if (needsConsoleDraft) {
+          log(
+            'Play blocked API commit on a Foreground Service declaration. Preparing a Console draft with browser automation...'
+          );
+          runPlayConsoleReviewAutomation('prepare-track-draft', {
+            artifactPath,
+            existingVersionCode: versionCode,
+            releaseName,
+            releaseNotes,
+            track: releaseTrack,
+          });
+        }
         throw commitError;
       }
       log(
@@ -954,6 +998,22 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         errorMessage.includes('changesNotSentForReview') &&
         errorMessage.includes('must not be set');
       if (!shouldRetryWithoutFlag) {
+        const needsConsoleDraft =
+          shouldAutomateConsoleReview &&
+          artifactPath &&
+          errorMessage.includes('Foreground Service permissions');
+        if (needsConsoleDraft) {
+          log(
+            'Play blocked API commit on a Foreground Service declaration. Preparing a Console draft with browser automation...'
+          );
+          runPlayConsoleReviewAutomation('prepare-track-draft', {
+            artifactPath,
+            existingVersionCode: versionCode,
+            releaseName,
+            releaseNotes,
+            track: releaseTrack,
+          });
+        }
         throw commitError;
       }
       log('Play rejected changesNotSentForReview flag; retrying commit without it...');
@@ -985,17 +1045,25 @@ function commitAndTag(version, versionCode) {
 
   const packageDir = path.join(__dirname, '..');
 
-  run('git add package.json app.json android/app/build.gradle', { cwd: packageDir });
-  run(
-    `git commit -m "chore(mobile): bump Android version to ${version} (code ${versionCode}) [skip ci]"`,
-    { cwd: packageDir }
-  );
+  try {
+    run('git add package.json app.json android/app/build.gradle', { cwd: packageDir });
+    run(
+      `git commit -m "chore(mobile): bump Android version to ${version} (code ${versionCode}) [skip ci]"`,
+      { cwd: packageDir }
+    );
 
-  run(`git tag mobile-android-v${version}`, { cwd: packageDir });
-  run('git push origin master', { cwd: packageDir });
-  run(`git push origin mobile-android-v${version}`, { cwd: packageDir });
+    run(`git tag mobile-android-v${version}`, { cwd: packageDir });
+    run('git push origin master', { cwd: packageDir });
+    run(`git push origin mobile-android-v${version}`, { cwd: packageDir });
 
-  success('Version committed and pushed');
+    success('Version committed and pushed');
+    return true;
+  } catch (err) {
+    log(
+      `Post-deploy git step failed after Android submission completed: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return false;
+  }
 }
 
 function showHelp() {

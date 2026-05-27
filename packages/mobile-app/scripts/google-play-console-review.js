@@ -17,6 +17,12 @@ const DEFAULT_DEVELOPER_ID = '6130251203413683381';
 const DEFAULT_CONSOLE_APP_ID = '4974019664912457771';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const POLL_INTERVAL_MS = 2_000;
+const TRACK_PATHS = {
+  closed: 'tracks/closed-testing',
+  internal: 'tracks/internal-testing',
+  open: 'tracks/open-testing',
+  production: 'tracks/production',
+};
 
 function loadEnvFile(envPath, options = {}) {
   const { override = false } = options;
@@ -67,20 +73,34 @@ function parseArgs() {
   const appId =
     getArgValue(args, 'app-id') || process.env.GOOGLE_PLAY_CONSOLE_APP_ID || DEFAULT_CONSOLE_APP_ID;
   const expectedRelease = getArgValue(args, 'expected-release') || '';
+  const existingVersionCode = getArgValue(args, 'existing-version-code') || '';
+  const artifactPath = getArgValue(args, 'artifact') || '';
+  const releaseName = getArgValue(args, 'release-name') || '';
+  const releaseNotes = getArgValue(args, 'release-notes') || '';
+  const track = (getArgValue(args, 'track') || process.env.GOOGLE_PLAY_TRACK || 'internal').trim();
+  const tabId = getArgValue(args, 'tab-id') || '';
   const timeoutMs =
     Number(getArgValue(args, 'timeout-ms') || process.env.GOOGLE_PLAY_CONSOLE_TIMEOUT_MS) ||
     DEFAULT_TIMEOUT_MS;
+  const windowId = getArgValue(args, 'window-id') || '';
   const json = args.includes('--json');
   const dryRun = args.includes('--dry-run');
   const statusOnly = args.includes('--status-only') || action === 'status';
   return {
     action: statusOnly ? 'status' : action,
     appId,
+    artifactPath,
     developerId,
     dryRun,
     expectedRelease,
+    existingVersionCode,
     json,
+    releaseName,
+    releaseNotes,
+    track,
+    tabId,
     timeoutMs,
+    windowId,
   };
 }
 
@@ -221,6 +241,30 @@ function publishingUrl({ appId, developerId }) {
   )}/app/${encodeURIComponent(appId)}/publishing`;
 }
 
+function trackConsolePath(track) {
+  return TRACK_PATHS[track] || TRACK_PATHS.internal;
+}
+
+function trackDisplayName(track) {
+  switch (track) {
+    case 'production':
+      return 'production';
+    case 'open':
+      return 'open testing';
+    case 'closed':
+      return 'closed testing';
+    case 'internal':
+    default:
+      return 'internal testing';
+  }
+}
+
+function trackCreateUrl({ appId, developerId, track }) {
+  return `https://play.google.com/console/u/0/developers/${encodeURIComponent(
+    developerId
+  )}/app/${encodeURIComponent(appId)}/${trackConsolePath(track)}`;
+}
+
 function pageSnapshotScript() {
   return `(() => {
     const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
@@ -230,12 +274,59 @@ function pageSnapshotScript() {
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
       tag: el.tagName.toLowerCase(),
     })).filter(entry => entry.text);
+    const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).map((el, index) => ({
+      index,
+      accept: el.accept || '',
+      disabled: Boolean(el.disabled),
+      hidden: el.offsetParent === null,
+      multiple: Boolean(el.multiple),
+    }));
+    const fields = Array.from(
+      document.querySelectorAll('input:not([type="file"]), textarea, [contenteditable="true"]')
+    ).map((el, index) => ({
+      index,
+      ariaLabel: normalize(el.getAttribute('aria-label') || ''),
+      name: normalize(el.getAttribute('name') || ''),
+      placeholder: normalize(el.getAttribute('placeholder') || ''),
+      role: normalize(el.getAttribute('role') || ''),
+      tag: el.tagName.toLowerCase(),
+      valueLength:
+        typeof el.value === 'string' ? el.value.length : normalize(el.textContent || '').length,
+    }));
     return {
       url: location.href,
       title: document.title,
+      fileInputs: fileInputs.slice(0, 20),
+      fields: fields.slice(0, 40),
       text: normalize(document.body?.innerText || '').slice(0, 30000),
       controls: controls.slice(0, 120),
     };
+  })()`;
+}
+
+function selectBundleFromLibraryScript(versionCode) {
+  return `(() => {
+    const wanted = ${JSON.stringify(String(versionCode || '').trim())};
+    const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+    const dialog = document.querySelector('[role="dialog"]') || document.body;
+    const rows = Array.from(dialog.querySelectorAll('tr, [role="row"]'));
+    const targetRow = rows.find(row => normalize(row.innerText || '').includes(wanted));
+    if (!targetRow) {
+      return { success: false, error: 'Version code not found in library: ' + wanted };
+    }
+    const checkbox = targetRow.querySelector('input[type="checkbox"]');
+    if (checkbox && !checkbox.checked) {
+      checkbox.click();
+    } else if (!checkbox) {
+      targetRow.click();
+    }
+    const controls = Array.from(dialog.querySelectorAll('button, [role="button"]'));
+    const addButton = controls.find(el => /add to release/i.test(normalize(el.innerText || el.textContent || '')));
+    if (!addButton || addButton.disabled || addButton.getAttribute('aria-disabled') === 'true') {
+      return { success: false, error: 'Add to release button unavailable for version code ' + wanted };
+    }
+    addButton.click();
+    return { success: true, versionCode: wanted };
   })()`;
 }
 
@@ -287,6 +378,10 @@ function isLoginPage(snapshot) {
 
 async function navigateToPublishing(sdk, config) {
   const url = publishingUrl(config);
+  return navigateToUrl(sdk, config, url, 'Open Google Play Console Publishing overview');
+}
+
+async function navigateToUrl(sdk, config, url, reason) {
   const nav = await executeBrowserTool(
     sdk,
     {
@@ -295,7 +390,7 @@ async function navigateToPublishing(sdk, config) {
       active: true,
       background: false,
       openInBackground: false,
-      x_aglit_ai_tool_reason: 'Open Google Play Console Publishing overview',
+      x_aglit_ai_tool_reason: reason,
       x_aglit_ai_risk_score: 15,
     },
     config.timeoutMs
@@ -310,7 +405,131 @@ async function navigateToPublishing(sdk, config) {
   if (target.windowId) config.windowId = target.windowId;
 }
 
+function hasEnabledControl(snapshot, matcher) {
+  return Array.isArray(snapshot?.controls)
+    ? snapshot.controls.some(control => {
+        const text = String(control?.text || '');
+        const matches =
+          typeof matcher === 'string'
+            ? text.toLowerCase().includes(matcher.toLowerCase())
+            : matcher.test(text);
+        return matches && control.disabled !== true;
+      })
+    : false;
+}
+
+function fieldFillScript(label, value) {
+  return `(() => {
+    const labelText = ${JSON.stringify(label)};
+    const nextValue = ${JSON.stringify(value)};
+    const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+    const directField = document.querySelector(
+      \`input[aria-label="\${labelText}"], textarea[aria-label="\${labelText}"], [contenteditable="true"][aria-label="\${labelText}"]\`
+    );
+    if (directField) {
+      if (directField.tagName === 'INPUT' || directField.tagName === 'TEXTAREA') {
+        directField.focus();
+        directField.value = nextValue;
+        directField.dispatchEvent(new Event('input', { bubbles: true }));
+        directField.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        directField.focus();
+        directField.textContent = nextValue;
+        directField.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: 'insertText' }));
+      }
+      return { success: true, strategy: 'aria-label' };
+    }
+    const labels = Array.from(document.querySelectorAll('label, div, span'));
+    const labelNode = labels.find(node => normalize(node.textContent || '') === labelText);
+    if (!labelNode) {
+      return { success: false, error: 'Label not found: ' + labelText };
+    }
+
+    let container = labelNode.closest('div');
+    while (container) {
+      const input = container.querySelector('input, textarea, [contenteditable="true"]');
+      if (input) {
+        if (input.tagName === 'INPUT' || input.tagName === 'TEXTAREA') {
+          input.focus();
+          input.value = nextValue;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+          input.focus();
+          input.textContent = nextValue;
+          input.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: 'insertText' }));
+        }
+        return { success: true };
+      }
+      container = container.parentElement?.closest('div') || null;
+    }
+    return { success: false, error: 'Editable field not found for label: ' + labelText };
+  })()`;
+}
+
+async function fillField(sdk, config, label, value) {
+  const result = await executeBrowserTool(
+    sdk,
+    {
+      action: 'execute_javascript',
+      code: fieldFillScript(label, value),
+      ...(config.tabId ? { tabId: config.tabId } : {}),
+      ...(config.windowId ? { windowId: config.windowId } : {}),
+      x_aglit_ai_tool_reason: `Populate Google Play Console field: ${label}`,
+      x_aglit_ai_risk_score: 65,
+    },
+    config.timeoutMs
+  );
+  if (!result.payload?.success) {
+    throw new Error(result.payload?.error || `Failed to fill field ${label}`);
+  }
+}
+
+async function selectBundleFromLibrary(sdk, config, versionCode) {
+  const result = await executeBrowserTool(
+    sdk,
+    {
+      action: 'execute_javascript',
+      code: selectBundleFromLibraryScript(versionCode),
+      ...(config.tabId ? { tabId: config.tabId } : {}),
+      ...(config.windowId ? { windowId: config.windowId } : {}),
+      x_aglit_ai_tool_reason: `Select Play Console bundle ${versionCode} from library`,
+      x_aglit_ai_risk_score: 70,
+    },
+    config.timeoutMs
+  );
+  if (!result.payload?.success) {
+    throw new Error(result.payload?.error || `Failed to select version code ${versionCode} from library`);
+  }
+}
+
+async function selectFile(sdk, config, filePath, selector = 'input[type="file"]') {
+  const result = await executeBrowserTool(
+    sdk,
+    {
+      action: 'select_file',
+      filePath,
+      selector,
+      ...(config.tabId ? { tabId: config.tabId } : {}),
+      ...(config.windowId ? { windowId: config.windowId } : {}),
+      x_aglit_ai_tool_reason: 'Upload Android app bundle to Google Play Console',
+      x_aglit_ai_risk_score: 70,
+    },
+    Math.max(config.timeoutMs, 180_000)
+  );
+
+  return result;
+}
+
 async function snapshot(sdk, config) {
+  if (!config.tabId && !config.windowId) {
+    await navigateToUrl(
+      sdk,
+      config,
+      trackCreateUrl(config),
+      `Open Google Play Console ${trackDisplayName(config.track)} page for snapshot`
+    );
+  }
   const result = await executeBrowserTool(
     sdk,
     {
@@ -449,19 +668,155 @@ async function sendLatestForReview(sdk, config) {
   return { submitted: true, status: 'changes_in_review', snapshot: finalSnapshot };
 }
 
+async function prepareTrackDraft(sdk, config) {
+  if (!config.artifactPath && !config.existingVersionCode) {
+    throw new Error('--artifact or --existing-version-code is required for prepare-track-draft');
+  }
+  const trackName = trackDisplayName(config.track);
+
+  const isDraftPage = page =>
+    textIncludes(page, `Create ${trackName} release`) ||
+    textIncludes(page, 'Prepare release') ||
+    hasEnabledControl(page, /upload/i) ||
+    String(page?.url || '').includes('/prepare');
+  const isTrackPage = page =>
+    textIncludes(page, trackName) &&
+    hasEnabledControl(page, /Create new release/i) &&
+    !String(page?.url || '').includes('/prepare');
+
+  let current = null;
+  try {
+    current = await snapshot(sdk, config);
+  } catch {
+    current = null;
+  }
+
+  if (!isDraftPage(current) && !isTrackPage(current)) {
+    await navigateToUrl(
+      sdk,
+      config,
+      trackCreateUrl(config),
+      `Open Google Play Console ${trackName} release flow`
+    );
+    current = await snapshot(sdk, config);
+  }
+
+  if (isTrackPage(current)) {
+    await clickLabels(sdk, config, ['Create new release'], {
+      reason: `Open new ${trackName} release draft`,
+      riskScore: 85,
+    });
+  }
+
+  await waitFor(sdk, config, isDraftPage, 'release draft page');
+
+  if (config.existingVersionCode) {
+    await clickLabels(sdk, config, ['Add from library'], {
+      reason: 'Open Play Console bundle library',
+      riskScore: 70,
+    });
+    await waitFor(
+      sdk,
+      config,
+      page => textIncludes(page, 'Add app bundle from library'),
+      'Play Console bundle library dialog'
+    );
+    await selectBundleFromLibrary(sdk, config, config.existingVersionCode);
+  } else {
+    await clickLabels(sdk, config, ['Upload'], {
+      reason: 'Open Play Console app bundle upload control',
+      riskScore: 75,
+    }).catch(() => null);
+
+    await selectFile(sdk, config, config.artifactPath, 'input[type="file"][accept=".aab"]');
+    await clickLabels(sdk, config, ['Save'], {
+      preferDialog: true,
+      reason: 'Confirm Play Console app bundle upload',
+      riskScore: 85,
+    }).catch(() => null);
+  }
+
+  if (config.releaseName) {
+    await fillField(sdk, config, 'Release name', config.releaseName);
+  }
+  if (config.releaseNotes) {
+    await fillField(sdk, config, 'Release notes', config.releaseNotes);
+  }
+
+  const ready = await waitFor(
+    sdk,
+    config,
+    page =>
+      hasEnabledControl(page, /^Next$/i) ||
+      textIncludes(page, 'Foreground Service') ||
+      textIncludes(page, 'App content'),
+    'release draft to finish upload or surface a policy gate'
+  );
+
+  if (textIncludes(ready, 'Foreground Service') || textIncludes(ready, 'foreground service')) {
+    return {
+      status: 'blocked_by_foreground_service_declaration',
+      snapshot: ready,
+    };
+  }
+
+  if (!hasEnabledControl(ready, /^Next$/i)) {
+    return {
+      status: 'draft_ready_but_next_unavailable',
+      snapshot: ready,
+    };
+  }
+
+  await clickLabels(sdk, config, ['Next'], {
+    reason: 'Advance Play Console release draft to preview',
+    riskScore: 85,
+  });
+
+  const preview = await waitFor(
+    sdk,
+    config,
+    page =>
+      textIncludes(page, 'Preview and confirm') ||
+      textIncludes(page, 'Need attention') ||
+      textIncludes(page, 'Foreground Service'),
+    'release preview or policy gate'
+  );
+
+  return {
+    status:
+      textIncludes(preview, 'Foreground Service') || textIncludes(preview, 'Need attention')
+        ? 'preview_blocked_by_policy_gate'
+        : 'preview_ready',
+    snapshot: preview,
+  };
+}
+
 async function main() {
   const config = parseArgs();
-  if (!['remove-current-review', 'send-latest-for-review', 'status'].includes(config.action)) {
+  if (
+    ![
+      'remove-current-review',
+      'send-latest-for-review',
+      'prepare-internal-draft',
+      'prepare-track-draft',
+      'snapshot',
+      'status',
+    ].includes(config.action)
+  ) {
     fail(
-      'Usage: google-play-console-review.js --action <remove-current-review|send-latest-for-review|status> [--expected-release "v1.0.148 (40)"]'
+      'Usage: google-play-console-review.js --action <remove-current-review|send-latest-for-review|prepare-track-draft|snapshot|status> [--track production] [--expected-release "v1.0.148 (40)"] [--artifact /abs/path/app-release.aab]'
     );
   }
 
   if (config.dryRun) {
+    const url =
+      config.action === 'remove-current-review' || config.action === 'send-latest-for-review'
+        ? publishingUrl(config)
+        : trackCreateUrl(config);
     const result = {
       dryRun: true,
       action: config.action,
-      url: publishingUrl(config),
+      url,
       expectedRelease: config.expectedRelease || null,
     };
     console.log(config.json ? JSON.stringify(result, null, 2) : result.url);
@@ -474,6 +829,10 @@ async function main() {
     let result;
     if (config.action === 'remove-current-review') {
       result = await removeCurrentReview(sdk, config);
+    } else if (config.action === 'prepare-internal-draft' || config.action === 'prepare-track-draft') {
+      result = await prepareTrackDraft(sdk, config);
+    } else if (config.action === 'snapshot') {
+      result = { status: 'snapshot', snapshot: await snapshot(sdk, config) };
     } else if (config.action === 'send-latest-for-review') {
       result = await sendLatestForReview(sdk, config);
     } else {

@@ -99,7 +99,10 @@ const proxy = createModelProxyServer({
 });
 const proxyPort = await listen(proxy);
 const codexAuthRoot = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-'));
+const quotaAuthRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-quota-a-'));
+const quotaAuthRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-quota-b-'));
 let codexBackendAttempts = 0;
+const quotaBackendAuthorizations: string[] = [];
 const codexBackend = http.createServer((req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
     codexBackendAttempts += 1;
@@ -129,8 +132,33 @@ const refreshEndpoint = http.createServer((req, res) => {
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'not found' }));
 });
+const quotaBackend = http.createServer((req, res) => {
+  if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
+    quotaBackendAuthorizations.push(String(req.headers.authorization || ''));
+    if (req.headers.authorization === 'Bearer quota-token') {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            message: 'You exceeded your current quota.',
+            code: 'insufficient_quota',
+          },
+        })
+      );
+      return;
+    }
+    if (req.headers.authorization === 'Bearer healthy-token') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end('data: {"type":"response.output_text.delta","delta":"rotated"}\n\ndata: [DONE]\n\n');
+      return;
+    }
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
+});
 const codexBackendPort = await listen(codexBackend);
 const refreshEndpointPort = await listen(refreshEndpoint);
+const quotaBackendPort = await listen(quotaBackend);
 writeFileSync(
   join(codexAuthRoot, 'auth.json'),
   JSON.stringify({
@@ -138,6 +166,28 @@ writeFileSync(
     tokens: {
       access_token: 'expired-token',
       refresh_token: 'refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(quotaAuthRootA, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'quota-token',
+      refresh_token: 'quota-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(quotaAuthRootB, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'healthy-token',
+      refresh_token: 'healthy-refresh-token',
     },
   }),
   'utf8'
@@ -158,6 +208,23 @@ const codexProxy = createModelProxyServer({
   trustedWorkerPublicKey: workerPublicKey,
 });
 const codexProxyPort = await listen(codexProxy);
+const quotaRotationProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: quotaAuthRootA,
+  codexHomes: [quotaAuthRootA, quotaAuthRootB],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${quotaBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const quotaRotationProxyPort = await listen(quotaRotationProxy);
 
 try {
   const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
@@ -201,6 +268,50 @@ try {
     throw new Error('Expected Codex auth.json to be updated with refreshed tokens.');
   }
 
+  const quotaRotationResponse = await fetch(`http://127.0.0.1:${quotaRotationProxyPort}/v1/responses`, {
+    method: 'POST',
+    headers: signedHeaders(privateKey),
+    body,
+  });
+  const quotaRotationText = await readText(quotaRotationResponse);
+  if (!quotaRotationResponse.ok || !quotaRotationText.includes('rotated')) {
+    throw new Error(
+      `Unexpected quota rotation response: ${quotaRotationResponse.status} ${quotaRotationText}`
+    );
+  }
+  if (
+    quotaBackendAuthorizations.length < 2 ||
+    quotaBackendAuthorizations[0] !== 'Bearer quota-token' ||
+    quotaBackendAuthorizations[1] !== 'Bearer healthy-token'
+  ) {
+    throw new Error(
+      `Expected quota rotation to try quota-token then healthy-token, got ${JSON.stringify(
+        quotaBackendAuthorizations
+      )}`
+    );
+  }
+
+  quotaBackendAuthorizations.length = 0;
+  const postRotationResponse = await fetch(
+    `http://127.0.0.1:${quotaRotationProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
+  const postRotationText = await readText(postRotationResponse);
+  if (!postRotationResponse.ok || !postRotationText.includes('rotated')) {
+    throw new Error(
+      `Unexpected post-rotation response: ${postRotationResponse.status} ${postRotationText}`
+    );
+  }
+  if (!quotaBackendAuthorizations.includes('Bearer healthy-token')) {
+    throw new Error(
+      `Expected rotated home to remain active, got ${JSON.stringify(quotaBackendAuthorizations)}`
+    );
+  }
+
   const health = await fetch(`http://127.0.0.1:${proxyPort}/health`);
   const healthJson = (await health.json()) as { trustedWorkerPublicKeyFingerprint?: string };
   const expectedFingerprint = createHash('sha256')
@@ -216,6 +327,10 @@ try {
   await new Promise<void>(resolve => upstream.close(() => resolve()));
   await new Promise<void>(resolve => codexProxy.close(() => resolve()));
   await new Promise<void>(resolve => codexBackend.close(() => resolve()));
+  await new Promise<void>(resolve => quotaRotationProxy.close(() => resolve()));
+  await new Promise<void>(resolve => quotaBackend.close(() => resolve()));
   await new Promise<void>(resolve => refreshEndpoint.close(() => resolve()));
   rmSync(codexAuthRoot, { recursive: true, force: true });
+  rmSync(quotaAuthRootA, { recursive: true, force: true });
+  rmSync(quotaAuthRootB, { recursive: true, force: true });
 }

@@ -41,6 +41,7 @@ const explicitWorkspaceModuleMap = new Map([
     '@aglit-ai/crypto/browser-remote-session-encryption',
     path.resolve(cryptoPackageRoot, 'src/browser-remote-session-encryption.ts'),
   ],
+  ['@aglit-ai/crypto/request-signing', path.resolve(cryptoPackageRoot, 'src/request-signing.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
   [
     '@aglit-ai/types/generated/public-api-types',
@@ -129,6 +130,7 @@ config.resolver.extraNodeModules = {
     cryptoPackageRoot,
     'src/mobile-remote-session-crypto.ts'
   ),
+  '@aglit-ai/crypto/request-signing': path.resolve(cryptoPackageRoot, 'src/request-signing.ts'),
   '@aglit-ai/public-api-client': path.resolve(publicApiClientPackageRoot, 'src/index.ts'),
   '@aglit-ai/public-api-client/mobile-remote-session-client': path.resolve(
     publicApiClientPackageRoot,

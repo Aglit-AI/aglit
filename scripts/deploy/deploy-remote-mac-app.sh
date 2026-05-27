@@ -483,6 +483,15 @@ else
       rm -rf "$source_runtime_root/__aglit_action_tools"
       cp -R "$bundled_action_tools_resources" "$source_runtime_root/__aglit_action_tools"
     fi
+    bundled_chrome_extension_resources="$ROOT_DIR/packages/chrome-extension"
+    if [[ ! -d "$bundled_chrome_extension_resources" ]]; then
+      bundled_chrome_extension_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
+    fi
+    if [[ -d "$bundled_chrome_extension_resources" ]]; then
+      runtime_delta_entries+=(__aglit_chrome_extension)
+      rm -rf "$source_runtime_root/__aglit_chrome_extension"
+      cp -R "$bundled_chrome_extension_resources" "$source_runtime_root/__aglit_chrome_extension"
+    fi
     COPYFILE_DISABLE=1 tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | gzip -1 | \
       ssh "$TAILSCALE_HOST" "
         set -e
@@ -506,10 +515,16 @@ else
           rm -rf \"\$target_resources/action-tools\"
           mv \"\$incoming_dir/__aglit_action_tools\" \"\$target_resources/action-tools\"
         fi
+        if [ -d \"\$incoming_dir/__aglit_chrome_extension\" ]; then
+          rm -rf \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n rm -rf \"\$target_resources/chrome-extension\"
+          mv \"\$incoming_dir/__aglit_chrome_extension\" \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n mv \"\$incoming_dir/__aglit_chrome_extension\" \"\$target_resources/chrome-extension\"
+          chmod -R a+rX \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n chmod -R a+rX \"\$target_resources/chrome-extension\"
+        fi
         rmdir \"\$incoming_dir\" || true
       "
     rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
     rm -rf "$source_runtime_root/__aglit_action_tools"
+    rm -rf "$source_runtime_root/__aglit_chrome_extension"
     while IFS= read -r framework_lib; do
       [[ -n "$framework_lib" ]] || continue
       rsync -a --inplace --itemize-changes \
@@ -536,7 +551,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_CAPTURE_DISPLAY=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_CAPTURE_DISPLAY=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -1031,6 +1046,19 @@ def build_http_payload():
             shutil.rmtree(temp_action_tools_entry)
         shutil.copytree(bundled_action_tools, temp_action_tools_entry)
         runtime_entries.append('__aglit_action_tools')
+    bundled_chrome_extension = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+        'chrome-extension',
+    )
+    temp_chrome_extension_entry = os.path.join(host_runtime_root, '__aglit_chrome_extension')
+    if os.path.isdir(bundled_chrome_extension):
+        if os.path.exists(temp_chrome_extension_entry):
+            shutil.rmtree(temp_chrome_extension_entry)
+        shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
+        runtime_entries.append('__aglit_chrome_extension')
     run(
         [
             'tar',
@@ -1046,6 +1074,8 @@ def build_http_payload():
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
         shutil.rmtree(temp_action_tools_entry)
+    if os.path.isdir(temp_chrome_extension_entry):
+        shutil.rmtree(temp_chrome_extension_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -1268,8 +1298,8 @@ mkdir -p "$guest_stage_dir"
 rm -rf "$guest_stage_app"
 fetched=0
 for host_ip in {host_candidates}; do
-  if curl -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
-    curl -fsL "http://$host_ip:$http_port/$archive_name" | tar -xf - -C "$guest_stage_dir"
+  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
+    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/$archive_name" | tar -xf - -C "$guest_stage_dir"
     fetched=1
     break
   fi
@@ -1338,8 +1368,8 @@ rm -f "$temp_frameworks_tar"
 rm -rf "$temp_unpack_root" "$backup_unpack_dir" "$backup_frameworks_dir" "$temp_frameworks_dir"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   for host_ip in {host_candidates}; do
-    if curl -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
-      curl -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
+    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
+      curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
       fetched=1
       break
     fi
@@ -1353,8 +1383,8 @@ fi
 fetched=0
 mkdir -p "$temp_unpack_root" "$target_unpacked_parent"
 for host_ip in {host_candidates}; do
-  if curl -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
-    curl -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
+  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
+    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
     fetched=1
     break
   fi
@@ -1400,6 +1430,11 @@ if [ -d "$temp_unpack_root/__aglit_action_tools" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$temp_unpack_root/__aglit_action_tools" "$target_resources_dir/action-tools"
 fi
+if [ -d "$temp_unpack_root/__aglit_chrome_extension" ]; then
+  rm -rf "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n rm -rf "$target_resources_dir/chrome-extension"
+  mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension"
+  chmod -R a+rX "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n chmod -R a+rX "$target_resources_dir/chrome-extension"
+fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
   cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
@@ -1411,8 +1446,8 @@ fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
 for host_ip in {host_candidates}; do
-  if curl -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
-    curl -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
+  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
+    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
     fetched=1
     break
   fi
@@ -1501,6 +1536,87 @@ def seed_managed_trusted_apps(vm_name):
         [app_support_name],
         trusted_apps_seed_script,
         timeout=15,
+    )
+
+def install_chrome_file_url_policy(vm_name):
+    tart_shell(
+        vm_name,
+        r'''
+set -e
+tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
+	cat >"$tmp_script" <<-'AGLIT_CHROME_FILE_POLICY_PY'
+import json
+import os
+import plistlib
+import subprocess
+
+known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf"]
+
+def discover_ids():
+    roots = [
+        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
+        os.path.expanduser("~/Library/Application Support/Chromium"),
+    ]
+    ids = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            if "Preferences" not in filenames:
+                continue
+            try:
+                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
+                    prefs = json.load(handle)
+            except Exception:
+                continue
+            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
+            if not isinstance(settings, dict):
+                continue
+            for extension_id, record in settings.items():
+                if not isinstance(record, dict):
+                    continue
+                manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
+                path_value = record.get("path")
+                if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
+                    isinstance(path_value, str) and "chrome-extension" in path_value
+                ):
+                    ids.append(extension_id)
+    return ids
+
+extension_ids = sorted({*known_ids, *discover_ids()})
+policy_path = "/Library/Preferences/com.google.Chrome.plist"
+payload = {}
+if os.path.exists(policy_path):
+    try:
+        with open(policy_path, "rb") as handle:
+            loaded = plistlib.load(handle)
+        if isinstance(loaded, dict):
+            payload = loaded
+    except Exception:
+        payload = {}
+settings = payload.get("ExtensionSettings")
+if not isinstance(settings, dict):
+    settings = {}
+for extension_id in extension_ids:
+    record = settings.get(extension_id)
+    if not isinstance(record, dict):
+        record = {}
+    record["file_url_navigation_allowed"] = True
+    settings[extension_id] = record
+payload["ExtensionSettings"] = settings
+tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
+with open(tmp_path, "wb") as handle:
+    plistlib.dump(payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", tmp_path, policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
+print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
+	AGLIT_CHROME_FILE_POLICY_PY
+/usr/bin/python3 "$tmp_script"
+rm -f "$tmp_script"
+''',
+        timeout=20,
     )
 
 def seed_guest_device_identity(vm_name, guest):
@@ -1653,15 +1769,30 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
-managed_app_path={q(app_path)}
-seed_managed_tcc_db() {{
-  tcc_db="$1"
-  [ -f "$tcc_db" ] || return 0
-  [ -w "$tcc_db" ] || return 0
-  sqlite_bin="$(command -v sqlite3 || true)"
-  [ -n "$sqlite_bin" ] || return 0
-  tcc_now="$(date +%s)"
-  has_last_reminded="$("$sqlite_bin" "$tcc_db" "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
+	managed_app_path={q(app_path)}
+	seed_managed_tcc_db() {{
+	  tcc_db="$1"
+	  [ -f "$tcc_db" ] || return 0
+	  sqlite_bin="$(command -v sqlite3 || true)"
+	  [ -n "$sqlite_bin" ] || return 0
+	  sqlite_sudo=""
+	  if [ ! -w "$tcc_db" ]; then
+	    if command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
+	      sqlite_sudo="sudo -n"
+	    else
+	      echo "Unable to seed managed TCC DB without write access: $tcc_db" >&2
+	      return 0
+	    fi
+	  fi
+	  run_tcc_sql() {{
+	    if [ -n "$sqlite_sudo" ]; then
+	      sudo -n "$sqlite_bin" "$tcc_db" "$1"
+	    else
+	      "$sqlite_bin" "$tcc_db" "$1"
+	    fi
+	  }}
+	  tcc_now="$(date +%s)"
+	  has_last_reminded="$(run_tcc_sql "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
   csreq_hex_for_client() {{
     client_path="$1"
     [ -e "$client_path" ] || return 0
@@ -1682,47 +1813,98 @@ seed_managed_tcc_db() {{
     client="$2"
     client_type="$3"
     csreq_hex="${{4:-}}"
-    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-    if [ -n "$csreq_hex" ]; then
-      if [ "$has_last_reminded" = "1" ]; then
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-      else
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
-      fi
-    else
-      if [ "$has_last_reminded" = "1" ]; then
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-      else
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
-      fi
-    fi
-  }}
-  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
-  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
-  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
-  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
-    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-      insert_tcc_allow "$service" "$client" 0
+	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+	    if [ -n "$csreq_hex" ]; then
+	      if [ "$has_last_reminded" = "1" ]; then
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+	      else
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
+	      fi
+	    else
+	      if [ "$has_last_reminded" = "1" ]; then
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+	      else
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
+	      fi
+	    fi
+	  }}
+	  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
+	  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
+	  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
+	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
+	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+	  tart_guest_agent="$(command -v tart-guest-agent || true)"
+	  tart_guest_agent_resolved=""
+	  if [ -n "$tart_guest_agent" ] && [ -e "$tart_guest_agent" ]; then
+	    tart_guest_agent_resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$tart_guest_agent" 2>/dev/null || true)"
+	  fi
+	  if [ ! -e "$screen_helper" ]; then
+	    screen_helper="$legacy_screen_helper"
+	  fi
+	  screen_helper_csreq_hex=""
+	  if [ -e "$screen_helper" ]; then
+	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
+	  fi
+	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
+	    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+	      insert_tcc_allow "$service" "$client" 0
+	    done
+	    if [ -n "$screen_helper_csreq_hex" ]; then
+	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
+	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
+	    fi
+	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	      [ -e "$client" ] || continue
+	      csreq_hex="$(csreq_hex_for_client "$client")"
+	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
     done
-    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
-      [ -e "$client" ] || continue
-      csreq_hex="$(csreq_hex_for_client "$client")"
-      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
-    done
   done
-  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-  done
-  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
-    [ -e "$client" ] || continue
-    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-  done
-}}
-seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
-seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
-killall tccd >/dev/null 2>&1 || true
+	  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	  done
+	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	    [ -e "$client" ] || continue
+	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	  done
+	}}
+	seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
+	seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
+	killall tccd >/dev/null 2>&1 || sudo -n killall tccd >/dev/null 2>&1 || true
+	verify_screen_capture_helper_trust() {{
+	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  if [ ! -x "$screen_helper" ]; then
+	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
+	    return 1
+	  fi
+	  helper_identifier="$(codesign -dv --verbose=4 "$screen_helper" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
+	  if [ "$helper_identifier" != "ai.aglit.desktop.screen-capture-helper" ]; then
+	    [ -n "$helper_identifier" ] || helper_identifier="missing"
+	    echo "Managed macOS input helper has unexpected code signing identifier: $helper_identifier" >&2
+	    return 1
+	  fi
+	  sqlite_bin="$(command -v sqlite3 || true)"
+	  [ -n "$sqlite_bin" ] || return 0
+	  escaped_helper="$(printf "%s" "$screen_helper" | sed "s/'/''/g")"
+	  for tcc_db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+	    [ -f "$tcc_db" ] || continue
+	    if [ -w "$tcc_db" ]; then
+	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	    elif command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
+	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	    else
+	      echo "Unable to verify managed macOS input helper TCC rows without write/read access: $tcc_db" >&2
+	      return 1
+	    fi
+	    case "$helper_rows" in ''|*[!0-9]*) helper_rows=0 ;; esac
+	    if [ "$helper_rows" -lt 2 ]; then
+	      echo "Managed macOS input helper TCC Accessibility rows are missing in $tcc_db" >&2
+	      return 1
+	    fi
+	  done
+	}}
+	verify_screen_capture_helper_trust
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
@@ -1851,6 +2033,7 @@ try:
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
+            install_chrome_file_url_policy(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if (delta_js_only or delta_unpacked_runtime_only) and not target_exists:
@@ -2425,6 +2608,19 @@ def build_http_payload():
             shutil.rmtree(temp_action_tools_entry)
         shutil.copytree(bundled_action_tools, temp_action_tools_entry)
         runtime_entries.append('__aglit_action_tools')
+    bundled_chrome_extension = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+        'chrome-extension',
+    )
+    temp_chrome_extension_entry = os.path.join(host_runtime_root, '__aglit_chrome_extension')
+    if os.path.isdir(bundled_chrome_extension):
+        if os.path.exists(temp_chrome_extension_entry):
+            shutil.rmtree(temp_chrome_extension_entry)
+        shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
+        runtime_entries.append('__aglit_chrome_extension')
     run(
         [
             'tar',
@@ -2440,6 +2636,8 @@ def build_http_payload():
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
         shutil.rmtree(temp_action_tools_entry)
+    if os.path.isdir(temp_chrome_extension_entry):
+        shutil.rmtree(temp_chrome_extension_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -2662,8 +2860,8 @@ mkdir -p "$guest_stage_dir"
 rm -rf "$guest_stage_app"
 fetched=0
 for host_ip in {host_candidates}; do
-  if curl -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
-    curl -fsL "http://$host_ip:$http_port/$archive_name" | tar -xf - -C "$guest_stage_dir"
+  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
+    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/$archive_name" | tar -xf - -C "$guest_stage_dir"
     fetched=1
     break
   fi
@@ -2732,8 +2930,8 @@ rm -f "$temp_frameworks_tar"
 rm -rf "$temp_unpack_root" "$backup_unpack_dir" "$backup_frameworks_dir" "$temp_frameworks_dir"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   for host_ip in {host_candidates}; do
-    if curl -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
-      curl -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
+    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
+      curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
       fetched=1
       break
     fi
@@ -2747,8 +2945,8 @@ fi
 fetched=0
 mkdir -p "$temp_unpack_root" "$target_unpacked_parent"
 for host_ip in {host_candidates}; do
-  if curl -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
-    curl -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
+  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
+    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
     fetched=1
     break
   fi
@@ -2794,6 +2992,11 @@ if [ -d "$temp_unpack_root/__aglit_action_tools" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$temp_unpack_root/__aglit_action_tools" "$target_resources_dir/action-tools"
 fi
+if [ -d "$temp_unpack_root/__aglit_chrome_extension" ]; then
+  rm -rf "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n rm -rf "$target_resources_dir/chrome-extension"
+  mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension"
+  chmod -R a+rX "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n chmod -R a+rX "$target_resources_dir/chrome-extension"
+fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
   cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
@@ -2805,8 +3008,8 @@ fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
 for host_ip in {host_candidates}; do
-  if curl -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
-    curl -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
+  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
+    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
     fetched=1
     break
   fi
@@ -2895,6 +3098,87 @@ def seed_managed_trusted_apps(vm_name):
         [app_support_name],
         trusted_apps_seed_script,
         timeout=15,
+    )
+
+def install_chrome_file_url_policy(vm_name):
+    tart_shell(
+        vm_name,
+        r'''
+set -e
+tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
+	cat >"$tmp_script" <<-'AGLIT_CHROME_FILE_POLICY_PY'
+import json
+import os
+import plistlib
+import subprocess
+
+known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf"]
+
+def discover_ids():
+    roots = [
+        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
+        os.path.expanduser("~/Library/Application Support/Chromium"),
+    ]
+    ids = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            if "Preferences" not in filenames:
+                continue
+            try:
+                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
+                    prefs = json.load(handle)
+            except Exception:
+                continue
+            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
+            if not isinstance(settings, dict):
+                continue
+            for extension_id, record in settings.items():
+                if not isinstance(record, dict):
+                    continue
+                manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
+                path_value = record.get("path")
+                if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
+                    isinstance(path_value, str) and "chrome-extension" in path_value
+                ):
+                    ids.append(extension_id)
+    return ids
+
+extension_ids = sorted({*known_ids, *discover_ids()})
+policy_path = "/Library/Preferences/com.google.Chrome.plist"
+payload = {}
+if os.path.exists(policy_path):
+    try:
+        with open(policy_path, "rb") as handle:
+            loaded = plistlib.load(handle)
+        if isinstance(loaded, dict):
+            payload = loaded
+    except Exception:
+        payload = {}
+settings = payload.get("ExtensionSettings")
+if not isinstance(settings, dict):
+    settings = {}
+for extension_id in extension_ids:
+    record = settings.get(extension_id)
+    if not isinstance(record, dict):
+        record = {}
+    record["file_url_navigation_allowed"] = True
+    settings[extension_id] = record
+payload["ExtensionSettings"] = settings
+tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
+with open(tmp_path, "wb") as handle:
+    plistlib.dump(payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", tmp_path, policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
+print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
+	AGLIT_CHROME_FILE_POLICY_PY
+/usr/bin/python3 "$tmp_script"
+rm -f "$tmp_script"
+''',
+        timeout=20,
     )
 
 def seed_guest_device_identity(vm_name, guest):
@@ -3035,14 +3319,29 @@ with open(plist_path, 'wb') as handle:
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
 managed_app_path={q(app_path)}
-seed_managed_tcc_db() {{
-  tcc_db="$1"
-  [ -f "$tcc_db" ] || return 0
-  [ -w "$tcc_db" ] || return 0
-  sqlite_bin="$(command -v sqlite3 || true)"
-  [ -n "$sqlite_bin" ] || return 0
-  tcc_now="$(date +%s)"
-  has_last_reminded="$("$sqlite_bin" "$tcc_db" "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
+	seed_managed_tcc_db() {{
+	  tcc_db="$1"
+	  [ -f "$tcc_db" ] || return 0
+	  sqlite_bin="$(command -v sqlite3 || true)"
+	  [ -n "$sqlite_bin" ] || return 0
+	  sqlite_sudo=""
+	  if [ ! -w "$tcc_db" ]; then
+	    if command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
+	      sqlite_sudo="sudo -n"
+	    else
+	      echo "Unable to seed managed TCC DB without write access: $tcc_db" >&2
+	      return 0
+	    fi
+	  fi
+	  run_tcc_sql() {{
+	    if [ -n "$sqlite_sudo" ]; then
+	      sudo -n "$sqlite_bin" "$tcc_db" "$1"
+	    else
+	      "$sqlite_bin" "$tcc_db" "$1"
+	    fi
+	  }}
+	  tcc_now="$(date +%s)"
+	  has_last_reminded="$(run_tcc_sql "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
   csreq_hex_for_client() {{
     client_path="$1"
     [ -e "$client_path" ] || return 0
@@ -3063,47 +3362,98 @@ seed_managed_tcc_db() {{
     client="$2"
     client_type="$3"
     csreq_hex="${{4:-}}"
-    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-    if [ -n "$csreq_hex" ]; then
-      if [ "$has_last_reminded" = "1" ]; then
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-      else
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
-      fi
-    else
-      if [ "$has_last_reminded" = "1" ]; then
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-      else
-        "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
-      fi
-    fi
-  }}
-  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
-  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
-  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
-  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
-    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-      insert_tcc_allow "$service" "$client" 0
+	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+	    if [ -n "$csreq_hex" ]; then
+	      if [ "$has_last_reminded" = "1" ]; then
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+	      else
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
+	      fi
+	    else
+	      if [ "$has_last_reminded" = "1" ]; then
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
+	      else
+	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
+	      fi
+	    fi
+	  }}
+	  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
+	  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
+	  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
+	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
+	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+	  tart_guest_agent="$(command -v tart-guest-agent || true)"
+	  tart_guest_agent_resolved=""
+	  if [ -n "$tart_guest_agent" ] && [ -e "$tart_guest_agent" ]; then
+	    tart_guest_agent_resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$tart_guest_agent" 2>/dev/null || true)"
+	  fi
+	  if [ ! -e "$screen_helper" ]; then
+	    screen_helper="$legacy_screen_helper"
+	  fi
+	  screen_helper_csreq_hex=""
+	  if [ -e "$screen_helper" ]; then
+	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
+	  fi
+	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
+	    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+	      insert_tcc_allow "$service" "$client" 0
+	    done
+	    if [ -n "$screen_helper_csreq_hex" ]; then
+	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
+	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
+	    fi
+	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	      [ -e "$client" ] || continue
+	      csreq_hex="$(csreq_hex_for_client "$client")"
+	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
     done
-    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
-      [ -e "$client" ] || continue
-      csreq_hex="$(csreq_hex_for_client "$client")"
-      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
-    done
   done
-  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-  done
-  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper"; do
-    [ -e "$client" ] || continue
-    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-    "$sqlite_bin" "$tcc_db" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-  done
-}}
-seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
-seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
-killall tccd >/dev/null 2>&1 || true
+	  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
+	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	  done
+	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	    [ -e "$client" ] || continue
+	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	  done
+	}}
+	seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
+	seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
+	killall tccd >/dev/null 2>&1 || sudo -n killall tccd >/dev/null 2>&1 || true
+	verify_screen_capture_helper_trust() {{
+	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  if [ ! -x "$screen_helper" ]; then
+	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
+	    return 1
+	  fi
+	  helper_identifier="$(codesign -dv --verbose=4 "$screen_helper" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
+	  if [ "$helper_identifier" != "ai.aglit.desktop.screen-capture-helper" ]; then
+	    [ -n "$helper_identifier" ] || helper_identifier="missing"
+	    echo "Managed macOS input helper has unexpected code signing identifier: $helper_identifier" >&2
+	    return 1
+	  fi
+	  sqlite_bin="$(command -v sqlite3 || true)"
+	  [ -n "$sqlite_bin" ] || return 0
+	  escaped_helper="$(printf "%s" "$screen_helper" | sed "s/'/''/g")"
+	  for tcc_db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+	    [ -f "$tcc_db" ] || continue
+	    if [ -w "$tcc_db" ]; then
+	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	    elif command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
+	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	    else
+	      echo "Unable to verify managed macOS input helper TCC rows without write/read access: $tcc_db" >&2
+	      return 1
+	    fi
+	    case "$helper_rows" in ''|*[!0-9]*) helper_rows=0 ;; esac
+	    if [ "$helper_rows" -lt 2 ]; then
+	      echo "Managed macOS input helper TCC Accessibility rows are missing in $tcc_db" >&2
+	      return 1
+	    fi
+	  done
+	}}
+	verify_screen_capture_helper_trust
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
@@ -3232,6 +3582,7 @@ try:
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
+            install_chrome_file_url_policy(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if (delta_js_only or delta_unpacked_runtime_only) and not target_exists:
