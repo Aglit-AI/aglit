@@ -25,6 +25,9 @@ const OUTPUT_PATH = path.join(
 );
 
 const WORKSPACE_OVERRIDES = {
+  'miki-aglit-workspace': {
+    includeBootstrapResources: true,
+  },
   'xai-aglit-workspace': {
     companyLogoUrl: '/xai-logo.png',
     allowlistCompanyLogoUrl: 'https://x.ai/favicon.ico',
@@ -380,6 +383,9 @@ const buildWorkspaceEntry = async workspaceDirName => {
     ...(Array.isArray(override.remoteAccessAllowedEmailPatterns) &&
     override.remoteAccessAllowedEmailPatterns.length > 0
       ? { remoteAccessAllowedEmailPatterns: override.remoteAccessAllowedEmailPatterns }
+      : Array.isArray(metadata.remoteAccessAllowedEmailPatterns) &&
+          metadata.remoteAccessAllowedEmailPatterns.length > 0
+        ? { remoteAccessAllowedEmailPatterns: metadata.remoteAccessAllowedEmailPatterns }
       : {}),
     ...(override.isDemoComputer === true ? { isDemoComputer: true } : {}),
     ...(bootstrapResources ? { bootstrapResources } : {}),

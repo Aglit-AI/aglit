@@ -14,6 +14,9 @@ const aglitWorkspace = workspaces.find(entry =>
 const anthropicWorkspace = workspaces.find(entry =>
   Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('anthropic')
 );
+const mikiWorkspace = workspaces.find(entry =>
+  Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('miki')
+);
 
 if (!aglitWorkspace) {
   fail('Missing generated vanity workspace entry for aglit.');
@@ -71,6 +74,40 @@ if (!anthropicTasks.some(entry => entry?.id === 'anthropic-anthropic-lucas-agent
   fail('Anthropic workspace bootstrap tasks must include the Anthy email trigger.');
 }
 
+if (!mikiWorkspace) {
+  fail('Missing generated vanity workspace entry for miki.');
+}
+
+if (mikiWorkspace.companyId !== 'miki.aglit.ai') {
+  fail(`Miki workspace companyId must be miki.aglit.ai, got ${JSON.stringify(mikiWorkspace.companyId)}.`);
+}
+
+const expectedMikiEmailPatterns = [
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+  'allen@aglit.ai',
+];
+const actualMikiEmailPatterns = Array.isArray(mikiWorkspace.remoteAccessAllowedEmailPatterns)
+  ? mikiWorkspace.remoteAccessAllowedEmailPatterns
+  : [];
+if (JSON.stringify(actualMikiEmailPatterns) !== JSON.stringify(expectedMikiEmailPatterns)) {
+  fail(
+    `Miki workspace allowed emails mismatch, got ${JSON.stringify(actualMikiEmailPatterns)}.`
+  );
+}
+
+const mikiTasks = Array.isArray(mikiWorkspace.bootstrapResources?.tasks)
+  ? mikiWorkspace.bootstrapResources.tasks
+  : [];
+if (!mikiTasks.some(entry => entry?.id === 'miki-account-bootstrap-smoke')) {
+  fail('Miki workspace bootstrap tasks must include the account setup smoke task.');
+}
+
 console.log(
-  '[validate-generated-workspaces] PASS: aglit and anthropic workspaces include expected bootstrap resources'
+  '[validate-generated-workspaces] PASS: aglit, anthropic, and miki workspaces include expected bootstrap resources'
 );
