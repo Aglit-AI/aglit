@@ -1,10 +1,12 @@
 import { CartesiaService, type CartesiaProxyEnv } from './third-party-api/cartesia-service';
+import { MeshyService, type MeshyProxyEnv } from './third-party-api/meshy-service';
 import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
 } from './third-party-api/device-signature-auth';
 
 type ThirdPartyAPIWorkerEnv = CartesiaProxyEnv &
+  MeshyProxyEnv &
   ThirdPartyDeviceAuthEnv & {
     ENVIRONMENT?: string;
   };
@@ -20,7 +22,7 @@ const jsonError = (status: number, code: string, message: string): Response =>
 const withCors = (response: Response): Response => {
   const headers = new Headers(response.headers);
   headers.set('access-control-allow-origin', '*');
-  headers.set('access-control-allow-methods', 'POST, OPTIONS');
+  headers.set('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
   headers.set(
     'access-control-allow-headers',
     [
@@ -62,14 +64,16 @@ export default {
           Response.json({
             ok: true,
             worker: '3PAPIWorker',
-            services: ['cartesia'],
+            services: ['cartesia', 'meshy'],
             cartesiaConfigured: Boolean(env.CARTESIA_API_KEY?.trim()),
+            meshyConfigured: Boolean(env.MESHY_API_KEY?.trim()),
           })
         );
       }
 
-      const cartesia = new CartesiaService(env);
-      if (!cartesia.supports(url.pathname)) {
+      const services = [new CartesiaService(env), new MeshyService(env)];
+      const service = services.find(candidate => candidate.supports(url.pathname));
+      if (!service) {
         return withCors(
           jsonError(404, 'third_party_route_not_found', '3P API route is not supported.')
         );
@@ -89,7 +93,7 @@ export default {
         return withCors(jsonError(auth.status, auth.code, auth.message));
       }
 
-      const response = await cartesia.handle(request, body);
+      const response = await service.handle(request, body);
       return withCors(response);
     } catch (error) {
       console.error('[3PAPIWorker] Request failed', {
