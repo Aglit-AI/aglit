@@ -77,6 +77,7 @@ type PrivateTaskSchedulerService = {
   emailRelayService: {
     parseInboundMessage: jest.Mock;
     resolveSessionForInbound: jest.Mock;
+    resolveAgentIdForSession: jest.Mock;
     resolvePreferredAgentIdForInbound: jest.Mock;
     bindInboundToSession: jest.Mock;
     transferSessionRelayTarget: jest.Mock;
@@ -122,6 +123,7 @@ const createService = (): PrivateTaskSchedulerService => {
   service.emailRelayService = {
     parseInboundMessage: jest.fn(() => null),
     resolveSessionForInbound: jest.fn(() => null),
+    resolveAgentIdForSession: jest.fn(() => null),
     resolvePreferredAgentIdForInbound: jest.fn(async (_inbound, fallback) => fallback ?? null),
     bindInboundToSession: jest.fn(),
     transferSessionRelayTarget: jest.fn(),
@@ -141,6 +143,7 @@ const createService = (): PrivateTaskSchedulerService => {
   (service as any).runningTaskCounts = new Map<string, number>();
   (service as any).runningTaskKeyCounts = new Map<string, number>();
   (service as any).cancelRequested = new Set<string>();
+  (service as any).inFlightEmailMessageIds = new Set<string>();
   (service as any).startupAtMs = Date.now();
   service.appendLog = jest.fn();
   service.ensureNotCancelled = jest.fn();
@@ -174,6 +177,7 @@ const createConstructedService = (): TaskSchedulerServiceType =>
     {
       parseInboundMessage: jest.fn(() => null),
       resolveSessionForInbound: jest.fn(() => null),
+      resolveAgentIdForSession: jest.fn(() => null),
       resolvePreferredAgentIdForInbound: jest.fn(async () => null),
       bindInboundToSession: jest.fn(),
       transferSessionRelayTarget: jest.fn(),
@@ -1027,9 +1031,199 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
     expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
       inbound,
-      'session-email-1'
+      'session-email-1',
+      undefined
     );
     expect(service.taskService.listTasks).not.toHaveBeenCalled();
+  });
+
+  it('routes mapped email replies to an idle existing session before task matching', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Can you implement it?',
+      threadId: 'thread-handy-1',
+      messageId: 'message-handy-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Re: Handy task',
+    };
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-handy-1');
+    service.emailRelayService.resolveAgentIdForSession.mockReturnValue('handy-agent');
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: [] });
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        agent_id: 'handy-agent',
+        session_id: 'session-handy-1',
+        message: 'Can you implement it?',
+        resume_inactive_session: true,
+      }),
+      expect.objectContaining({
+        agentId: 'handy-agent',
+        sessionId: 'session-handy-1',
+      })
+    );
+    expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
+      inbound,
+      'session-handy-1',
+      undefined
+    );
+    expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
+    expect(service.taskService.listTasks).not.toHaveBeenCalled();
+  });
+
+  it('routes polled mapped email replies to the matching agent session without launching another task', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Can you implement it?',
+      threadId: 'thread-handy-2',
+      messageId: 'message-handy-2',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Re: Handy task',
+      receivedAt: new Date().toISOString(),
+      internetMessageId: '<message-handy-2@example.com>',
+      references: [],
+    };
+    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-handy-2');
+    service.emailRelayService.resolveAgentIdForSession.mockReturnValue('handy-agent');
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).processEmailTriggers([
+      {
+        id: 'task-handy-email-1',
+        status: 'active',
+        trigger: [
+          {
+            type: 'email',
+            provider: 'gmail',
+            mailbox: 'allen@aglit.ai',
+            consumeMessage: true,
+          },
+        ],
+        sequence: {
+          tool: {
+            config: {
+              agentId: 'handy-agent',
+            },
+          },
+        },
+      },
+    ]);
+
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        agent_id: 'handy-agent',
+        session_id: 'session-handy-2',
+        message: 'Can you implement it?',
+        resume_inactive_session: true,
+      }),
+      expect.objectContaining({
+        agentId: 'handy-agent',
+        sessionId: 'session-handy-2',
+      })
+    );
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      'task-handy-email-1',
+      'message-handy-2'
+    );
+    expect(service.taskService.markEmailMessageConsumed).toHaveBeenCalledWith(
+      'allen@aglit.ai',
+      'message-handy-2'
+    );
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+  });
+
+  it('routes a mapped email reply by existing session even when first seen by another alias task', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Can you implement it?',
+      threadId: 'thread-handy-3',
+      messageId: 'message-handy-3',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Re: Handy task',
+      receivedAt: new Date().toISOString(),
+      internetMessageId: '<message-handy-3@example.com>',
+      references: [],
+    };
+    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-handy-3');
+    service.emailRelayService.resolveAgentIdForSession.mockReturnValue('handy-agent');
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).processEmailTriggers([
+      {
+        id: 'task-merdy-email-1',
+        status: 'active',
+        trigger: [{ type: 'email', provider: 'gmail', mailbox: 'merdy@aglit.ai' }],
+        sequence: {
+          tool: {
+            config: {
+              agentId: 'merdy-agent',
+            },
+          },
+        },
+      },
+      {
+        id: 'task-handy-email-1',
+        status: 'active',
+        trigger: [{ type: 'email', provider: 'gmail', mailbox: 'handy@aglit.ai' }],
+        sequence: {
+          tool: {
+            config: {
+              agentId: 'handy-agent',
+            },
+          },
+        },
+      },
+    ]);
+
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        agent_id: 'handy-agent',
+        session_id: 'session-handy-3',
+        message: 'Can you implement it?',
+        resume_inactive_session: true,
+      }),
+      expect.objectContaining({
+        agentId: 'handy-agent',
+        sessionId: 'session-handy-3',
+      })
+    );
+    expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
+    expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
+      inbound,
+      'session-handy-3',
+      'handy@aglit.ai'
+    );
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      'system:mapped-email-followups',
+      'message-handy-3'
+    );
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      'task-merdy-email-1',
+      'message-handy-3'
+    );
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
   it('routes mapped email replies through approval intent resolution before task matching', async () => {
@@ -1848,6 +2042,142 @@ describe('TaskSchedulerService chat task session routing', () => {
       2,
       expect.anything(),
       ['message-consume-1']
+    );
+  });
+
+  it('starts a new email-triggered run for a new message even when the same agent task is active', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Create another app',
+      threadId: 'thread-email-parallel-1',
+      messageId: 'message-email-parallel-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['handy@aglit.ai', 'allen@aglit.ai'],
+      ccEmails: [],
+      subject: 'Create another app',
+      receivedAt: new Date().toISOString(),
+      references: [],
+    };
+    const task = {
+      id: 'handshake-handshake-lucas-agent-email-trigger',
+      name: 'Handy Email Trigger',
+      status: 'active',
+      trigger: [
+        {
+          type: 'email',
+          mailbox: 'handy@aglit.ai',
+          to: 'handy@aglit.ai',
+          consumeMessage: true,
+        },
+      ],
+      sequence: {
+        tool: {
+          config: {
+            agentId: 'handshake-lucas-agent',
+          },
+        },
+      },
+    };
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    (service as any).runningTaskCounts.set(task.id, 1);
+    (service as any).runningTaskKeyCounts.set(task.id, 1);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-parallel-1',
+      sessionId: 'session-email-parallel-1',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ id: task.id }),
+      expect.objectContaining({
+        triggerSource: 'webhook',
+        emailInbound: inbound,
+        emailReplyMailbox: 'handy@aglit.ai',
+      })
+    );
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      task.id,
+      inbound.messageId
+    );
+    expect(service.taskService.markEmailMessageConsumed).toHaveBeenCalledWith(
+      'handy@aglit.ai',
+      inbound.messageId
+    );
+  });
+
+  it('keeps an active email message in flight until the task run finishes', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Create a dashboard',
+      threadId: 'thread-email-inflight-1',
+      messageId: 'message-email-inflight-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['handy@aglit.ai'],
+      ccEmails: [],
+      subject: 'Create a dashboard',
+      receivedAt: new Date().toISOString(),
+      references: [],
+    };
+    const task = {
+      id: 'handshake-handshake-lucas-agent-email-trigger',
+      name: 'Handy Email Trigger',
+      status: 'active',
+      trigger: [
+        {
+          type: 'email',
+          mailbox: 'handy@aglit.ai',
+          to: 'handy@aglit.ai',
+          consumeMessage: true,
+        },
+      ],
+      sequence: {
+        tool: {
+          config: {
+            agentId: 'handshake-lucas-agent',
+          },
+        },
+      },
+    };
+    let resolveCompletion!: () => void;
+    const completion = new Promise<void>(resolve => {
+      resolveCompletion = resolve;
+    });
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-inflight-1',
+      sessionId: 'session-email-inflight-1',
+      completion,
+    });
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+    expect(service.taskService.markEmailMessageProcessed).not.toHaveBeenCalled();
+    expect(service.emailRelayService.listInboundMessages).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.arrayContaining([inbound.messageId])
+    );
+
+    resolveCompletion();
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      task.id,
+      inbound.messageId
+    );
+    expect(service.taskService.markEmailMessageConsumed).toHaveBeenCalledWith(
+      'handy@aglit.ai',
+      inbound.messageId
     );
   });
 });

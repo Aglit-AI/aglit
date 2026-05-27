@@ -106,6 +106,12 @@ export interface KeyParams {
 export interface UseVisualStreamInteractionResult {
   /** Send a mouse move event */
   move: (params: Omit<ClickParams, 'clickType' | 'reason'>) => Promise<void>;
+  /** Press the primary mouse button at a coordinate */
+  mouseDown: (params: Omit<ClickParams, 'reason'>) => Promise<void>;
+  /** Move the pointer while the primary mouse button is held */
+  mouseDrag: (params: Omit<ClickParams, 'reason'>) => Promise<void>;
+  /** Release the primary mouse button at a coordinate */
+  mouseUp: (params: Omit<ClickParams, 'reason'>) => Promise<void>;
   /** Send a click event */
   click: (params: ClickParams) => Promise<void>;
   /** Send a drag event */
@@ -137,7 +143,7 @@ const warnDirectInputUnavailable = (
 };
 
 const logDirectInputDispatch = (
-  action: 'click' | 'drag' | 'scroll' | 'type' | 'key',
+  action: 'mouseDown' | 'mouseDrag' | 'mouseUp' | 'click' | 'drag' | 'scroll' | 'type' | 'key',
   payload: Record<string, unknown>
 ): void => {
   console.log('[VisualStreamInteraction] WebRTC direct input dispatched', {
@@ -367,6 +373,156 @@ export function useVisualStreamInteraction({
     [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
   );
 
+  const mouseDown = useCallback(
+    async ({
+      x,
+      y,
+      clickType = 'left',
+      coordinateSystem,
+    }: Omit<ClickParams, 'reason'>) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+      const normalizedX = Math.round(x);
+      const normalizedY = Math.round(y);
+      const resolvedCoordinateSystem =
+        coordinateSystem ??
+        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+      if (
+        sendDirectInput('reliable', {
+          type: 'mouseDown',
+          x: normalizedX,
+          y: normalizedY,
+          clickType: clickType === 'right' ? 'right' : 'left',
+          coordinateSystem: resolvedCoordinateSystem,
+        })
+      ) {
+        logDirectInputDispatch('mouseDown', {
+          streamType: effectiveDirectInputStreamType,
+          x: normalizedX,
+          y: normalizedY,
+          clickType,
+          coordinateSystem: resolvedCoordinateSystem,
+        });
+        return;
+      }
+      if (
+        await sendFallbackInput({
+          type: 'mouseDown',
+          x: normalizedX,
+          y: normalizedY,
+          clickType: clickType === 'right' ? 'right' : 'left',
+          coordinateSystem: resolvedCoordinateSystem,
+        })
+      ) {
+        return;
+      }
+      warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
+  );
+
+  const mouseUp = useCallback(
+    async ({
+      x,
+      y,
+      clickType = 'left',
+      coordinateSystem,
+    }: Omit<ClickParams, 'reason'>) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+      const normalizedX = Math.round(x);
+      const normalizedY = Math.round(y);
+      const resolvedCoordinateSystem =
+        coordinateSystem ??
+        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+      if (
+        sendDirectInput('reliable', {
+          type: 'mouseUp',
+          x: normalizedX,
+          y: normalizedY,
+          clickType: clickType === 'right' ? 'right' : 'left',
+          coordinateSystem: resolvedCoordinateSystem,
+        })
+      ) {
+        logDirectInputDispatch('mouseUp', {
+          streamType: effectiveDirectInputStreamType,
+          x: normalizedX,
+          y: normalizedY,
+          clickType,
+          coordinateSystem: resolvedCoordinateSystem,
+        });
+        return;
+      }
+      if (
+        await sendFallbackInput({
+          type: 'mouseUp',
+          x: normalizedX,
+          y: normalizedY,
+          clickType: clickType === 'right' ? 'right' : 'left',
+          coordinateSystem: resolvedCoordinateSystem,
+        })
+      ) {
+        return;
+      }
+      warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
+  );
+
+  const mouseDrag = useCallback(
+    async ({
+      x,
+      y,
+      clickType = 'left',
+      coordinateSystem,
+    }: Omit<ClickParams, 'reason'>) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+      const normalizedX = Math.round(x);
+      const normalizedY = Math.round(y);
+      const resolvedCoordinateSystem =
+        coordinateSystem ??
+        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+      if (
+        sendDirectInput('volatile', {
+          type: 'mouseDrag',
+          x: normalizedX,
+          y: normalizedY,
+          clickType: clickType === 'right' ? 'right' : 'left',
+          coordinateSystem: resolvedCoordinateSystem,
+        })
+      ) {
+        logDirectInputDispatch('mouseDrag', {
+          streamType: effectiveDirectInputStreamType,
+          x: normalizedX,
+          y: normalizedY,
+          clickType,
+          coordinateSystem: resolvedCoordinateSystem,
+        });
+        return;
+      }
+      if (
+        await sendFallbackInput({
+          type: 'mouseDrag',
+          x: normalizedX,
+          y: normalizedY,
+          clickType: clickType === 'right' ? 'right' : 'left',
+          coordinateSystem: resolvedCoordinateSystem,
+        })
+      ) {
+        return;
+      }
+      warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
+  );
+
   const drag = useCallback(
     async ({
       fromX,
@@ -564,6 +720,9 @@ export function useVisualStreamInteraction({
 
   return {
     move,
+    mouseDown,
+    mouseDrag,
+    mouseUp,
     click,
     drag,
     scroll,

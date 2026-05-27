@@ -45,6 +45,10 @@ import {
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
 import {
+  buildDeferredToolExecutionRecoveryHint,
+  findDeferredToolExecutionHints,
+} from '../../deferred-tool-execution-hints';
+import {
   ensureSyntheticNonImageProofImage,
   ensureSyntheticPtyProofImage,
 } from '../terminal/terminal-proof-image-service';
@@ -2610,6 +2614,24 @@ export class SystemToolsProvider {
             unresolvedUserInputTodos.length > 0
               ? 'Hint: unresolved todos require user input. Call p1_system action="request_clarification" with a concise summary/details of what you need from the user.'
               : 'Hint: complete or cancel the remaining todos first. If blocked on user input, call p1_system action="request_clarification" instead of respond_to_user.';
+          let deferredToolHint: string | null = null;
+          try {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              context.agentId,
+              'sessions',
+              context.sessionId
+            );
+            deferredToolHint = buildDeferredToolExecutionRecoveryHint(
+              await findDeferredToolExecutionHints(sessionPath)
+            );
+          } catch (error) {
+            console.warn(
+              '⚠️ [SystemTools] Failed to inspect deferred tool executions before respond_to_user:',
+              error
+            );
+          }
           return {
             content: [
               {
@@ -2618,8 +2640,11 @@ export class SystemToolsProvider {
                   todoCheck.unresolvedMessage ||
                     todoCheck.error ||
                     'Cannot respond: unresolved todos remain.',
+                  deferredToolHint,
                   clarificationHint,
-                ].join('\n\n'),
+                ]
+                  .filter(Boolean)
+                  .join('\n\n'),
               },
             ],
             isError: true,

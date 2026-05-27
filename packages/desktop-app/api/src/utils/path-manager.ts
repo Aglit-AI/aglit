@@ -1391,15 +1391,27 @@ export class PathManager {
       if (!workspaceRoot) {
         throw new Error('Cannot find workspace root for dev screen-capture-helper');
       }
-      const distPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper'
-      );
+	      const distPath = path.join(
+	        workspaceRoot,
+	        'packages',
+	        'desktop-app',
+	        'dist-electron',
+	        'desktop-app',
+	        'bin',
+	        'screen-capture-helper'
+	      );
+	      const distAppPath = path.join(
+	        workspaceRoot,
+	        'packages',
+	        'desktop-app',
+	        'dist-electron',
+	        'desktop-app',
+	        'bin',
+	        'screen-capture-helper.app',
+	        'Contents',
+	        'MacOS',
+	        'screen-capture-helper'
+	      );
       const debugPath = path.join(
         workspaceRoot,
         'packages',
@@ -1410,16 +1422,31 @@ export class PathManager {
         'debug',
         'screen-capture-helper'
       );
-      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
-        return debugPath;
-      }
-      if (fs.existsSync(distPath)) {
-        return distPath;
-      }
+	      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
+	        return debugPath;
+	      }
+	      if (fs.existsSync(distAppPath)) {
+	        return distAppPath;
+	      }
+	      if (fs.existsSync(distPath)) {
+	        return distPath;
+	      }
       return debugPath;
     }
 
-    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
+	    const bundledAppPath = this.getRuntimePath(
+	      'dist-electron',
+	      'desktop-app',
+	      'bin',
+	      'screen-capture-helper.app',
+	      'Contents',
+	      'MacOS',
+	      'screen-capture-helper'
+	    );
+	    if (fs.existsSync(bundledAppPath)) {
+	      return bundledAppPath;
+	    }
+	    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
   }
 
   static getScreenCaptureHelperCandidates(): string[] {
@@ -1444,15 +1471,27 @@ export class PathManager {
       if (!workspaceRoot) {
         return;
       }
-      const distPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper'
-      );
+	      const distPath = path.join(
+	        workspaceRoot,
+	        'packages',
+	        'desktop-app',
+	        'dist-electron',
+	        'desktop-app',
+	        'bin',
+	        'screen-capture-helper'
+	      );
+	      const distAppPath = path.join(
+	        workspaceRoot,
+	        'packages',
+	        'desktop-app',
+	        'dist-electron',
+	        'desktop-app',
+	        'bin',
+	        'screen-capture-helper.app',
+	        'Contents',
+	        'MacOS',
+	        'screen-capture-helper'
+	      );
       const debugPath = path.join(
         workspaceRoot,
         'packages',
@@ -1463,25 +1502,41 @@ export class PathManager {
         'debug',
         'screen-capture-helper'
       );
-      const devElectronPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-dev-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper'
-      );
+	      const devElectronPath = path.join(
+	        workspaceRoot,
+	        'packages',
+	        'desktop-app',
+	        'dist-dev-electron',
+	        'desktop-app',
+	        'bin',
+	        'screen-capture-helper'
+	      );
+	      const devElectronAppPath = path.join(
+	        workspaceRoot,
+	        'packages',
+	        'desktop-app',
+	        'dist-dev-electron',
+	        'desktop-app',
+	        'bin',
+	        'screen-capture-helper.app',
+	        'Contents',
+	        'MacOS',
+	        'screen-capture-helper'
+	      );
 
-      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
-        addCandidate(debugPath);
-        addCandidate(devElectronPath);
-        addCandidate(distPath);
-      } else {
-        addCandidate(devElectronPath);
-        addCandidate(distPath);
-        addCandidate(debugPath);
-      }
+	      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
+	        addCandidate(debugPath);
+	        addCandidate(devElectronAppPath);
+	        addCandidate(devElectronPath);
+	        addCandidate(distAppPath);
+	        addCandidate(distPath);
+	      } else {
+	        addCandidate(devElectronAppPath);
+	        addCandidate(devElectronPath);
+	        addCandidate(distAppPath);
+	        addCandidate(distPath);
+	        addCandidate(debugPath);
+	      }
     };
 
     if (this.isDevMode()) {
@@ -1492,7 +1547,17 @@ export class PathManager {
       return candidates;
     }
 
-    addCandidate(this.getScreenCaptureHelperPath());
+	    const bundledAppPath = this.getRuntimePath(
+	      'dist-electron',
+	      'desktop-app',
+	      'bin',
+	      'screen-capture-helper.app',
+	      'Contents',
+	      'MacOS',
+	      'screen-capture-helper'
+	    );
+	    addCandidate(bundledAppPath);
+	    addCandidate(this.getScreenCaptureHelperPath());
     addWorkspaceCandidates();
     return candidates;
   }

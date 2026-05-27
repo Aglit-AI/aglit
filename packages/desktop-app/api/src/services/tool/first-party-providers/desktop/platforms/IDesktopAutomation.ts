@@ -43,6 +43,15 @@ export interface IDesktopAutomation {
   moveCursor(x: number, y: number): Promise<void>;
 
   /**
+   * Press or release the primary mouse button at specific screen coordinates.
+   * Used by live remote-control streams so drags follow the user's pointer
+   * instead of replaying only after pointer release.
+   */
+  mouseDown?(x: number, y: number, clickType?: ClickType): Promise<void>;
+  mouseDrag?(x: number, y: number, clickType?: ClickType): Promise<void>;
+  mouseUp?(x: number, y: number, clickType?: ClickType): Promise<void>;
+
+  /**
    * Scroll in a direction
    */
   scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void>;

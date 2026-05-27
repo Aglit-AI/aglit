@@ -4853,12 +4853,31 @@ const registerAppLevelIpcHandlers = () => {
         return { success: false, error: 'sessionId and message are required' };
       }
       try {
+        console.log('[remote-desktop:dispatch-webrtc-input] received', {
+          sessionId,
+          agentId: agentId || null,
+          type: payload.message.type,
+          target: payload.message.target,
+        });
         if (await tryDispatchDirectDesktopWebRtcInput(sessionId, payload.message)) {
+          console.log('[remote-desktop:dispatch-webrtc-input] handled by direct preflight path', {
+            sessionId,
+            type: payload.message.type,
+          });
           return { success: true, directDesktop: true };
         }
         await dispatchWebRtcInput(agentId || null, sessionId, payload.message);
+        console.log('[remote-desktop:dispatch-webrtc-input] handled by dispatch path', {
+          sessionId,
+          type: payload.message.type,
+        });
         return { success: true };
       } catch (error) {
+        console.warn('[remote-desktop:dispatch-webrtc-input] failed', {
+          sessionId,
+          type: payload.message.type,
+          error,
+        });
         return {
           success: false,
           error: error instanceof Error ? error.message : String(error),

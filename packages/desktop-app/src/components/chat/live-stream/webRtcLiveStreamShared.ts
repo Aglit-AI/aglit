@@ -524,6 +524,14 @@ export type WebRtcInputClickMessage = WebRtcInputMessageBase & {
   clickType: 'left' | 'right' | 'double';
 };
 
+export type WebRtcInputMouseButtonMessage = WebRtcInputMessageBase & {
+  type: 'mouseDown' | 'mouseDrag' | 'mouseUp';
+  x: number;
+  y: number;
+  coordinateSystem: WebRtcInputCoordinateSystem;
+  clickType: 'left' | 'right';
+};
+
 export type WebRtcInputDragMessage = WebRtcInputMessageBase & {
   type: 'drag';
   fromX: number;
@@ -556,6 +564,7 @@ export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {
 export type WebRtcInputMessage =
   | WebRtcInputFocusMessage
   | WebRtcInputMoveMessage
+  | WebRtcInputMouseButtonMessage
   | WebRtcInputClickMessage
   | WebRtcInputDragMessage
   | WebRtcInputScrollMessage

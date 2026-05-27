@@ -186,6 +186,33 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
   }
 
+  async mouseDown(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    this.ensureMacPlatform();
+    await this.prewarmForDirectInput('mouseDown');
+    await this.runSwift(
+      buildMouseButtonStatements(x, y, clickType, 'down'),
+      MACOS_SWIFT_INPUT_TIMEOUT_MS
+    );
+  }
+
+  async mouseDrag(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    this.ensureMacPlatform();
+    await this.prewarmForDirectInput('mouseDrag');
+    await this.runSwift(
+      buildMouseDragMoveStatements(x, y, clickType),
+      MACOS_SWIFT_INPUT_TIMEOUT_MS
+    );
+  }
+
+  async mouseUp(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    this.ensureMacPlatform();
+    await this.prewarmForDirectInput('mouseUp');
+    await this.runSwift(
+      buildMouseButtonStatements(x, y, clickType, 'up'),
+      MACOS_SWIFT_INPUT_TIMEOUT_MS
+    );
+  }
+
   /**
    * Scroll the active window by a certain amount.
    */
@@ -2168,6 +2195,50 @@ function buildMouseMoveStatements(x: number, y: number): SwiftStatement[] {
     'if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {',
     '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
     '}',
+  ];
+}
+
+function buildMouseButtonStatements(
+  x: number,
+  y: number,
+  clickType: ClickType,
+  action: 'down' | 'up'
+): SwiftStatement[] {
+  const button = clickType === 'right' ? 'CGMouseButton.right' : 'CGMouseButton.left';
+  const eventType =
+    clickType === 'right'
+      ? action === 'down'
+        ? 'CGEventType.rightMouseDown'
+        : 'CGEventType.rightMouseUp'
+      : action === 'down'
+        ? 'CGEventType.leftMouseDown'
+        : 'CGEventType.leftMouseUp';
+  return [
+    `let point = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
+    `if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: ${button}) {`,
+    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    `guard let buttonEvent = CGEvent(mouseEventSource: source, mouseType: ${eventType}, mouseCursorPosition: point, mouseButton: ${button}) else { fatalError("Unable to create mouse button event") }`,
+    'buttonEvent.setIntegerValueField(.mouseEventClickState, value: 1)',
+    'buttonEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+  ];
+}
+
+function buildMouseDragMoveStatements(
+  x: number,
+  y: number,
+  clickType: ClickType
+): SwiftStatement[] {
+  const button = clickType === 'right' ? 'CGMouseButton.right' : 'CGMouseButton.left';
+  const eventType =
+    clickType === 'right' ? 'CGEventType.rightMouseDragged' : 'CGEventType.leftMouseDragged';
+  return [
+    `let point = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
+    `guard let dragEvent = CGEvent(mouseEventSource: source, mouseType: ${eventType}, mouseCursorPosition: point, mouseButton: ${button}) else { fatalError("Unable to create mouse dragged event") }`,
+    'dragEvent.setIntegerValueField(.mouseEventClickState, value: 1)',
+    'dragEvent.post(tap: CGEventTapLocation.cghidEventTap)',
   ];
 }
 

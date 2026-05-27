@@ -124,18 +124,16 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(desktopService.focusWindow).toHaveBeenCalledWith('com.apple.Notes', 123, 'Notes');
   });
 
-  it('routes macOS desktop WebRTC clicks through standard desktop automation', async () => {
+  it('routes macOS desktop WebRTC clicks through the direct worker during dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};
     const desktopService = {
-      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
       getDisplays: jest.fn(async () => [
         {
           id: '1',
           bounds: { x: 100, y: 50, width: 1440, height: 900 },
         },
       ]),
-      click: jest.fn(async () => undefined),
     };
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -160,22 +158,24 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       coordinateSystem: 'display',
     });
 
-    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
-    expect(desktopService.click).toHaveBeenCalledWith(110, 70, 'left');
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'click',
+      x: 110,
+      y: 70,
+      clickType: 'left',
+    });
   });
 
-  it('routes macOS desktop WebRTC drags through standard desktop automation', async () => {
+  it('routes macOS desktop WebRTC drags through the direct worker during dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};
     const desktopService = {
-      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
       getDisplays: jest.fn(async () => [
         {
           id: '1',
           bounds: { x: 100, y: 50, width: 1440, height: 900 },
         },
       ]),
-      drag: jest.fn(async () => undefined),
     };
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -201,23 +201,19 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       coordinateSystem: 'display',
     });
 
-    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
-    expect(desktopService.drag).toHaveBeenCalledWith(110, 70, 140, 110);
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'drag',
+      fromX: 110,
+      fromY: 70,
+      toX: 140,
+      toY: 110,
+    });
   });
 
-  it('routes macOS desktop WebRTC typing through standard desktop automation', async () => {
+  it('routes macOS desktop WebRTC typing through the direct worker during dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};
-    const desktopService = {
-      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
-      getDisplays: jest.fn(async () => [
-        {
-          id: '1',
-          bounds: { x: 100, y: 50, width: 1440, height: 900 },
-        },
-      ]),
-      type: jest.fn(async () => undefined),
-    };
+    const desktopService = {};
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) {
@@ -238,8 +234,29 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'hello',
     });
 
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'type',
+      text: 'hello',
+    });
+  });
+
+  it('does not direct-dispatch critical macOS input from preflight callers', async () => {
+    setProcessPlatform('darwin');
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
+      type: 'click',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+
+    expect(handled).toBe(false);
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
-    expect(desktopService.type).toHaveBeenCalledWith('hello');
   });
 
   it('keeps macOS desktop WebRTC pointer moves on the direct worker path', async () => {

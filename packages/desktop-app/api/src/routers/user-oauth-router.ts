@@ -147,7 +147,7 @@ const verifyGoogleTokenScopes = async (
     const response = await fetch(
       `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
       {
-        signal: AbortSignal.timeout(10_000),
+        signal: createAbortTimeoutSignal(10_000),
       }
     );
 
@@ -176,6 +176,11 @@ const verifyGoogleTokenScopes = async (
 
 const toBase64Url = (value: Buffer): string =>
   value.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+
+const createAbortTimeoutSignal = (timeoutMs: number): AbortSignal | undefined =>
+  typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(timeoutMs)
+    : undefined;
 
 const createPkcePair = (): { verifier: string; challenge: string } => {
   const verifier = toBase64Url(randomBytes(32));
@@ -3311,14 +3316,37 @@ export class UserOAuthRouter {
         };
       }
 
+      const activeGoogleEmails = new Set(
+        Object.values(unifiedStorage.userSessions)
+          .filter(
+            session =>
+              session.session.isActive &&
+              normalizePublicApiRefreshProvider(session.user.provider) === 'google'
+          )
+          .map(session => normalizeGoogleSessionEmail(session.user.email))
+          .filter(Boolean)
+      );
+
       const googleSessions = Object.values(unifiedStorage.userSessions)
-        .filter(
-          session =>
-            session.session.isActive &&
-            normalizePublicApiRefreshProvider(session.user.provider) === 'google'
-        )
+        .filter(session => {
+          if (normalizePublicApiRefreshProvider(session.user.provider) !== 'google') {
+            return false;
+          }
+          if (session.session.isActive) {
+            return true;
+          }
+          const sessionEmail = normalizeGoogleSessionEmail(session.user.email);
+          return (
+            activeGoogleEmails.has(sessionEmail) &&
+            Boolean(session.tokens.refreshToken) &&
+            hasAllScopes(session.tokens.scopes, normalizedRequiredScopes)
+          );
+        })
         .sort((a, b) => {
           const requiredScopeKey = getRequiredGoogleScopeKey(normalizedRequiredScopes);
+          if (a.session.isActive !== b.session.isActive) {
+            return a.session.isActive ? -1 : 1;
+          }
           const leftExact =
             (a.tokens.scopeKey ?? buildGoogleScopeKey(a.tokens.scopes ?? [])) === requiredScopeKey;
           const rightExact =
@@ -3395,11 +3423,12 @@ export class UserOAuthRouter {
         message: `Google token is missing required scopes: ${normalizedRequiredScopes.join(', ')}`,
         tokenScopes: observedTokenScopes,
       };
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
       return {
         ok: false,
         reason: 'google_oauth_required',
-        message: 'Failed to read Google OAuth session storage.',
+        message: `Failed to read Google OAuth session storage${detail}.`,
         tokenScopes: [],
       };
     }
@@ -3450,7 +3479,7 @@ export class UserOAuthRouter {
                 : undefined,
           },
           {
-            signal: AbortSignal.timeout(10000), // 10 second timeout
+            signal: createAbortTimeoutSignal(10000), // 10 second timeout
           }
         );
 
@@ -3535,7 +3564,7 @@ export class UserOAuthRouter {
           UserOAuthRouter.resolveGoogleOAuthClientConfig(scopes).credentialSource,
       },
       {
-        signal: AbortSignal.timeout(10000),
+        signal: createAbortTimeoutSignal(10000),
       }
     );
 

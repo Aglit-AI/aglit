@@ -1950,6 +1950,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const extensionBrowserType = this.getRequestedExtensionBrowserType(options);
     const extensionLabel =
       extensionBrowserType === 'safari' ? 'Safari extension' : 'Chrome extension';
+    const isFileUrl = url.startsWith('file://');
 
     if (requiresRealBrowser && !extensionAllowed) {
       return {
@@ -1959,6 +1960,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         success: false,
         error: `This browser profile is configured for the real browser, but ${extensionLabel} automation is unavailable.`,
       };
+    }
+
+    if (
+      extensionAllowed &&
+      extensionBrowserType === 'chrome' &&
+      isFileUrl &&
+      (await this.shouldUseDesktopAutomation(options))
+    ) {
+      const status = await this.chromeExtensionService.getExtensionStatus();
+      if (status.fileSchemeAccessAllowed !== true) {
+        console.warn(
+          '⚠️ [BrowserAutomationService] Chrome extension file URL access unavailable; using desktop automation directly:',
+          JSON.stringify({
+            extensionVersion: status.extensionVersion ?? null,
+            fileSchemeAccessAllowed: status.fileSchemeAccessAllowed ?? null,
+          })
+        );
+        return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
+      }
     }
 
     if (extensionAllowed) {
@@ -1971,6 +1991,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return extensionResult;
         }
         if (requiresRealBrowser) {
+          if (isFileUrl && (await this.shouldUseDesktopAutomation(options))) {
+            console.warn(
+              '⚠️ [BrowserAutomationService] Real-browser extension file navigation failed; retrying local file via desktop automation:',
+              extensionResult.error || 'unknown error'
+            );
+            return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
+          }
           return {
             sessionId,
             url,
@@ -1986,6 +2013,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         // Treat this as a soft failure and fall back to desktop automation or Playwright.
         const message = error instanceof Error ? error.message : String(error);
         if (requiresRealBrowser) {
+          if (isFileUrl && (await this.shouldUseDesktopAutomation(options))) {
+            console.warn(
+              '⚠️ [BrowserAutomationService] Real-browser extension file navigation threw; retrying local file via desktop automation:',
+              message
+            );
+            return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
+          }
           return {
             sessionId,
             url,

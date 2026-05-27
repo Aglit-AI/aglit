@@ -270,6 +270,22 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
         ? null
         : { type: 'move', target, x, y, ...(coordinateSystem ? { coordinateSystem } : {}) };
     }
+    case 'mouseDown':
+    case 'mouseDrag':
+    case 'mouseUp': {
+      const x = toFiniteNumber(record.x);
+      const y = toFiniteNumber(record.y);
+      return x === null || y === null
+        ? null
+        : {
+            type,
+            target,
+            x,
+            y,
+            clickType: record.clickType === 'right' ? 'right' : 'left',
+            ...(coordinateSystem ? { coordinateSystem } : {}),
+          };
+    }
     case 'click': {
       const x = toFiniteNumber(record.x);
       const y = toFiniteNumber(record.y);

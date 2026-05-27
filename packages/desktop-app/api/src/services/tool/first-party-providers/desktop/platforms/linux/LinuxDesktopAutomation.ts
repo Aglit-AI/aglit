@@ -317,6 +317,34 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     robot.moveMouse(x, y);
   }
 
+  async mouseDown(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    const robot = await this.tryGetRobot();
+    const button = clickType === 'right' ? '3' : '1';
+    if (!robot) {
+      await this.runXdotool(['mousemove', String(Math.round(x)), String(Math.round(y))]);
+      await this.runXdotool(['mousedown', button]);
+      return;
+    }
+    robot.moveMouse(x, y);
+    robot.mouseToggle('down', clickType === 'right' ? 'right' : 'left');
+  }
+
+  async mouseDrag(x: number, y: number): Promise<void> {
+    await this.moveCursor(x, y);
+  }
+
+  async mouseUp(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    const robot = await this.tryGetRobot();
+    const button = clickType === 'right' ? '3' : '1';
+    if (!robot) {
+      await this.runXdotool(['mousemove', String(Math.round(x)), String(Math.round(y))]);
+      await this.runXdotool(['mouseup', button]);
+      return;
+    }
+    robot.moveMouse(x, y);
+    robot.mouseToggle('up', clickType === 'right' ? 'right' : 'left');
+  }
+
   async scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
     const robot = await this.tryGetRobot();
     if (!robot) {

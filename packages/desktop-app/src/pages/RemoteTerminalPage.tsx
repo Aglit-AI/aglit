@@ -468,71 +468,67 @@ export function RemoteTerminalPage() {
         launchStartMs,
         launchKey,
       });
-      try {
-        const repaired = await ensureRemoteBrowserSession();
-        if (!repaired) {
-          throw new Error('Failed to establish remote session.');
-        }
-        const ensured = await ensureSession();
-        logRemoteTerminalDebug('launch-terminal:session-ready', {
-          launchLatencyMs: getNow() - launchStartMs,
-          sessionId: ensured.sessionId,
-          agentId: ensured.agentId,
-        });
-        const openTerminalStartMs = getNow();
-        const result = await withTerminalTimeout(
-          executeTool({
-            toolName: 'p1_terminal',
-            args: {
-              action: 'open',
-              workingDirectory: '~',
-              terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-            },
-            agentId: ensured.agentId,
-            sessionId: ensured.sessionId,
-            workspaceId: effectiveWorkspaceId || undefined,
-            profiles: {
-              terminal: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-            },
-            x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
-            userInitiated: true,
-          }),
-          TERMINAL_OPEN_TIMEOUT_MS,
-          'Opening the terminal timed out. Please retry.',
-          () => {
-            logRemoteTerminalDebug('launch-terminal:tool-timeout', {
-              openTerminalDurationMs: getNow() - openTerminalStartMs,
-              sessionId: ensured.sessionId,
-              agentId: ensured.agentId,
-            });
-          }
-        );
-        logRemoteTerminalDebug('launch-terminal:tool-complete', {
-          openTerminalDurationMs: getNow() - openTerminalStartMs,
-          totalLaunchDurationMs: getNow() - launchStartMs,
-          success: result.success === true,
-        });
-        if (!result.success || !result.data) {
-          throw new Error(result.error || 'Failed to open terminal.');
-        }
-        const data = result.data as { sessionId?: string; windowId?: string };
-        const outputSessionId =
-          typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
-            ? data.sessionId.trim()
-            : ensured.sessionId;
-        const windowId =
-          typeof data.windowId === 'string' && data.windowId.trim().length > 0
-            ? data.windowId.trim()
-            : outputSessionId;
-        return {
-          sessionId: outputSessionId,
-          streamId: windowId,
-          terminalSessionId: windowId,
-          agentId: ensured.agentId,
-        };
-      } catch (error) {
-        throw error;
+      const repaired = await ensureRemoteBrowserSession();
+      if (!repaired) {
+        throw new Error('Failed to establish remote session.');
       }
+      const ensured = await ensureSession();
+      logRemoteTerminalDebug('launch-terminal:session-ready', {
+        launchLatencyMs: getNow() - launchStartMs,
+        sessionId: ensured.sessionId,
+        agentId: ensured.agentId,
+      });
+      const openTerminalStartMs = getNow();
+      const result = await withTerminalTimeout(
+        executeTool({
+          toolName: 'p1_terminal',
+          args: {
+            action: 'open',
+            workingDirectory: '~',
+            terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+          },
+          agentId: ensured.agentId,
+          sessionId: ensured.sessionId,
+          workspaceId: effectiveWorkspaceId || undefined,
+          profiles: {
+            terminal: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+          },
+          x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
+          userInitiated: true,
+        }),
+        TERMINAL_OPEN_TIMEOUT_MS,
+        'Opening the terminal timed out. Please retry.',
+        () => {
+          logRemoteTerminalDebug('launch-terminal:tool-timeout', {
+            openTerminalDurationMs: getNow() - openTerminalStartMs,
+            sessionId: ensured.sessionId,
+            agentId: ensured.agentId,
+          });
+        }
+      );
+      logRemoteTerminalDebug('launch-terminal:tool-complete', {
+        openTerminalDurationMs: getNow() - openTerminalStartMs,
+        totalLaunchDurationMs: getNow() - launchStartMs,
+        success: result.success === true,
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to open terminal.');
+      }
+      const data = result.data as { sessionId?: string; windowId?: string };
+      const outputSessionId =
+        typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
+          ? data.sessionId.trim()
+          : ensured.sessionId;
+      const windowId =
+        typeof data.windowId === 'string' && data.windowId.trim().length > 0
+          ? data.windowId.trim()
+          : outputSessionId;
+      return {
+        sessionId: outputSessionId,
+        streamId: windowId,
+        terminalSessionId: windowId,
+        agentId: ensured.agentId,
+      };
     })();
 
     terminalLaunchPromises.set(launchKey, nextLaunch);

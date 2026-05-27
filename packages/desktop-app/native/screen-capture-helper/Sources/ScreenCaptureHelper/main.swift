@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import CoreImage
 import CoreMedia
@@ -63,6 +64,31 @@ struct ListWindowsCommand: Decodable {
     let requestId: String
     let includeOffScreen: Bool?
     let fresh: Bool?
+}
+
+struct InputModifiers: Decodable {
+    let shift: Bool?
+    let control: Bool?
+    let option: Bool?
+    let command: Bool?
+}
+
+struct InputCommand: Decodable {
+    let type: String
+    let requestId: String
+    let action: String
+    let x: Double?
+    let y: Double?
+    let fromX: Double?
+    let fromY: Double?
+    let toX: Double?
+    let toY: Double?
+    let deltaX: Double?
+    let deltaY: Double?
+    let clickType: String?
+    let text: String?
+    let key: String?
+    let modifiers: InputModifiers?
 }
 
 struct RawCommand: Decodable {
@@ -130,6 +156,374 @@ enum HelperError: Error {
     case missingDisplay(UInt32)
     case captureFailed(String)
     case timeout
+    case inputFailed(String)
+}
+
+private func requiredInputPoint(_ x: Double?, _ y: Double?) throws -> CGPoint {
+    guard let x = x, let y = y else {
+        throw HelperError.inputFailed("Missing point")
+    }
+    return CGPoint(x: x, y: y)
+}
+
+private func inputEventSource() throws -> CGEventSource {
+    guard let source = CGEventSource(stateID: .combinedSessionState) else {
+        throw HelperError.inputFailed("Unable to create event source")
+    }
+    return source
+}
+
+private func moveMouse(_ point: CGPoint, _ source: CGEventSource) throws {
+    CGWarpMouseCursorPosition(point)
+    CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+    guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
+        throw HelperError.inputFailed("Failed to create move event")
+    }
+    event.post(tap: .cghidEventTap)
+}
+
+private func copyAXStringAttribute(_ element: AXUIElement, _ attribute: CFString) -> String? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
+        return nil
+    }
+    return value as? String
+}
+
+private func copyAXElementAttribute(_ element: AXUIElement, _ attribute: CFString) -> AXUIElement? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
+        return nil
+    }
+    guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+        return nil
+    }
+    return (value as! AXUIElement)
+}
+
+private func copyAXElementArrayAttribute(_ element: AXUIElement, _ attribute: CFString) -> [AXUIElement] {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success,
+          let values = value as? [CFTypeRef] else {
+        return []
+    }
+    return values.compactMap { value in
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (value as! AXUIElement)
+    }
+}
+
+private func copyAXFrame(_ element: AXUIElement) -> CGRect? {
+    var positionValue: CFTypeRef?
+    var sizeValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
+          AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
+          let positionAXValue = positionValue,
+          let sizeAXValue = sizeValue else {
+        return nil
+    }
+
+    var position = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(positionAXValue as! AXValue, .cgPoint, &position),
+          AXValueGetValue(sizeAXValue as! AXValue, .cgSize, &size) else {
+        return nil
+    }
+    return CGRect(origin: position, size: size)
+}
+
+private func canAXPress(_ element: AXUIElement) -> Bool {
+    var actions: CFArray?
+    guard AXUIElementCopyActionNames(element, &actions) == .success,
+          let actionNames = actions as? [String] else {
+        return false
+    }
+    return actionNames.contains(kAXPressAction as String)
+}
+
+private func tryPressAXElement(_ element: AXUIElement, point: CGPoint, source: String) -> Bool {
+    let role = copyAXStringAttribute(element, kAXRoleAttribute as CFString)
+    let title = copyAXStringAttribute(element, kAXTitleAttribute as CFString)
+    guard role == (kAXButtonRole as String) || canAXPress(element) else {
+        return false
+    }
+
+    let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+    if result == .success {
+        sckLog("Pressed accessibility element via \(source) at \(Int(point.x)),\(Int(point.y)) role=\(role ?? "unknown") title=\(title ?? "")", force: true)
+        return true
+    }
+    sckLog("Accessibility press failed via \(source) at \(Int(point.x)),\(Int(point.y)) role=\(role ?? "unknown") title=\(title ?? "") error=\(result.rawValue)", force: true)
+    return false
+}
+
+private func pressAXAncestor(from element: AXUIElement, point: CGPoint) -> Bool {
+    var current: AXUIElement? = element
+    var depth = 0
+    while let candidate = current, depth < 8 {
+        if tryPressAXElement(candidate, point: point, source: "ancestor-\(depth)") {
+            return true
+        }
+        current = copyAXElementAttribute(candidate, kAXParentAttribute as CFString)
+        depth += 1
+    }
+    return false
+}
+
+private func pressAXDescendant(containing point: CGPoint, from root: AXUIElement) -> Bool {
+    var queue: [(AXUIElement, Int)] = [(root, 0)]
+    var visited = 0
+    while !queue.isEmpty && visited < 250 {
+        let (element, depth) = queue.removeFirst()
+        visited += 1
+
+        let frame = copyAXFrame(element)
+        let containsPoint = frame.map { $0.insetBy(dx: -2, dy: -2).contains(point) } ?? true
+        if containsPoint, tryPressAXElement(element, point: point, source: "descendant-\(depth)") {
+            return true
+        }
+
+        guard depth < 8 else {
+            continue
+        }
+        for child in copyAXElementArrayAttribute(element, kAXChildrenAttribute as CFString) {
+            if let childFrame = copyAXFrame(child), !childFrame.insetBy(dx: -2, dy: -2).contains(point) {
+                continue
+            }
+            queue.append((child, depth + 1))
+        }
+    }
+    return false
+}
+
+private func pressAccessibilityElement(at point: CGPoint) -> Bool {
+    let trusted = AXIsProcessTrusted()
+    let systemWide = AXUIElementCreateSystemWide()
+    var element: AXUIElement?
+    let error = AXUIElementCopyElementAtPosition(
+        systemWide,
+        Float(point.x),
+        Float(point.y),
+        &element
+    )
+    guard error == .success, let element = element else {
+        sckLog("Accessibility hit test failed at \(Int(point.x)),\(Int(point.y)) trusted=\(trusted) error=\(error.rawValue)", force: true)
+        return false
+    }
+
+    let role = copyAXStringAttribute(element, kAXRoleAttribute as CFString)
+    let title = copyAXStringAttribute(element, kAXTitleAttribute as CFString)
+    sckLog("Accessibility hit test at \(Int(point.x)),\(Int(point.y)) trusted=\(trusted) role=\(role ?? "unknown") title=\(title ?? "")", force: true)
+
+    if tryPressAXElement(element, point: point, source: "hit") {
+        return true
+    }
+    if pressAXDescendant(containing: point, from: element) {
+        return true
+    }
+    if pressAXAncestor(from: element, point: point) {
+        return true
+    }
+    sckLog("No pressable accessibility element found at \(Int(point.x)),\(Int(point.y)) role=\(role ?? "unknown") title=\(title ?? "")", force: true)
+    return false
+}
+
+private func clickMouse(_ point: CGPoint, clickType: String?) throws {
+    let source = try inputEventSource()
+    try moveMouse(point, source)
+    usleep(8_000)
+    if clickType != "right", pressAccessibilityElement(at: point) {
+        return
+    }
+    let rightClick = clickType == "right"
+    let clickCount = clickType == "double" ? 2 : 1
+    let button: CGMouseButton = rightClick ? .right : .left
+    let downType: CGEventType = rightClick ? .rightMouseDown : .leftMouseDown
+    let upType: CGEventType = rightClick ? .rightMouseUp : .leftMouseUp
+    for index in 0..<clickCount {
+        guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: button),
+              let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: button) else {
+            throw HelperError.inputFailed("Failed to create click event")
+        }
+        down.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
+        up.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
+        down.post(tap: .cghidEventTap)
+        usleep(18_000)
+        up.post(tap: .cghidEventTap)
+        if index < clickCount - 1 {
+            usleep(35_000)
+        }
+    }
+}
+
+private func dragMouse(from start: CGPoint, to end: CGPoint) throws {
+    let source = try inputEventSource()
+    try moveMouse(start, source)
+    usleep(20_000)
+    guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left),
+          let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) else {
+        throw HelperError.inputFailed("Failed to create drag event")
+    }
+    down.setIntegerValueField(.mouseEventClickState, value: 1)
+    down.post(tap: .cghidEventTap)
+    usleep(35_000)
+
+    let distance = hypot(end.x - start.x, end.y - start.y)
+    let steps = max(4, min(24, Int(distance / 24.0)))
+    for step in 1...steps {
+        let progress = CGFloat(step) / CGFloat(steps)
+        let point = CGPoint(
+            x: start.x + ((end.x - start.x) * progress),
+            y: start.y + ((end.y - start.y) * progress)
+        )
+        guard let drag = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: point, mouseButton: .left) else {
+            throw HelperError.inputFailed("Failed to create drag event")
+        }
+        drag.setIntegerValueField(.mouseEventClickState, value: 1)
+        drag.post(tap: .cghidEventTap)
+        usleep(12_000)
+    }
+
+    up.setIntegerValueField(.mouseEventClickState, value: 1)
+    up.post(tap: .cghidEventTap)
+}
+
+private func postMouseButton(_ point: CGPoint, clickType: String?, down: Bool) throws {
+    let source = try inputEventSource()
+    try moveMouse(point, source)
+    let rightClick = clickType == "right"
+    let button: CGMouseButton = rightClick ? .right : .left
+    let eventType: CGEventType
+    if rightClick {
+        eventType = down ? .rightMouseDown : .rightMouseUp
+    } else {
+        eventType = down ? .leftMouseDown : .leftMouseUp
+    }
+    guard let event = CGEvent(mouseEventSource: source, mouseType: eventType, mouseCursorPosition: point, mouseButton: button) else {
+        throw HelperError.inputFailed("Failed to create mouse button event")
+    }
+    event.setIntegerValueField(.mouseEventClickState, value: 1)
+    event.post(tap: .cghidEventTap)
+}
+
+private func postMouseDragMove(_ point: CGPoint, clickType: String?) throws {
+    let source = try inputEventSource()
+    let rightClick = clickType == "right"
+    let button: CGMouseButton = rightClick ? .right : .left
+    let eventType: CGEventType = rightClick ? .rightMouseDragged : .leftMouseDragged
+    guard let event = CGEvent(mouseEventSource: source, mouseType: eventType, mouseCursorPosition: point, mouseButton: button) else {
+        throw HelperError.inputFailed("Failed to create mouse dragged event")
+    }
+    event.setIntegerValueField(.mouseEventClickState, value: 1)
+    event.post(tap: .cghidEventTap)
+}
+
+private func typeText(_ text: String) {
+    for scalar in text.unicodeScalars {
+        let characters = Array(String(scalar).utf16)
+        characters.withUnsafeBufferPointer { buffer in
+            guard let baseAddress = buffer.baseAddress else { return }
+            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
+                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
+                down.post(tap: .cghidEventTap)
+            }
+            if let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
+                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
+                up.post(tap: .cghidEventTap)
+            }
+        }
+    }
+}
+
+private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
+    let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let map: [String: CGKeyCode] = [
+        "enter": 36, "return": 36, "tab": 48, "escape": 53, "esc": 53,
+        "backspace": 51, "delete": 117, "forwarddelete": 117,
+        "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+        "up": 126, "arrowup": 126, "down": 125, "arrowdown": 125,
+        "left": 123, "arrowleft": 123, "right": 124, "arrowright": 124,
+        "space": 49, " ": 49
+    ]
+    if let mapped = map[key] {
+        return mapped
+    }
+    if key.count == 1 {
+        return nil
+    }
+    return nil
+}
+
+private func flagsFor(_ modifiers: InputModifiers?) -> CGEventFlags {
+    var raw: UInt64 = 0
+    if modifiers?.shift == true { raw |= CGEventFlags.maskShift.rawValue }
+    if modifiers?.control == true { raw |= CGEventFlags.maskControl.rawValue }
+    if modifiers?.option == true { raw |= CGEventFlags.maskAlternate.rawValue }
+    if modifiers?.command == true { raw |= CGEventFlags.maskCommand.rawValue }
+    return CGEventFlags(rawValue: raw)
+}
+
+private func pressKey(_ key: String, modifiers: InputModifiers?) throws {
+    if key.trimmingCharacters(in: .whitespacesAndNewlines).count == 1,
+       keyCodeFor(key) == nil,
+       modifiers == nil || (modifiers?.shift != true && modifiers?.control != true && modifiers?.option != true && modifiers?.command != true) {
+        typeText(key)
+        return
+    }
+    guard let code = keyCodeFor(key) else {
+        if key.count == 1 {
+            typeText(key)
+            return
+        }
+        throw HelperError.inputFailed("Unsupported key: \(key)")
+    }
+    let flags = flagsFor(modifiers)
+    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+          let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+        throw HelperError.inputFailed("Failed to create key event")
+    }
+    down.flags = flags
+    up.flags = flags
+    down.post(tap: .cghidEventTap)
+    usleep(18_000)
+    up.post(tap: .cghidEventTap)
+}
+
+private func scrollInput(_ command: InputCommand) throws {
+    let source = try inputEventSource()
+    let vertical = Int32(max(-2000, min(2000, -(command.deltaY ?? 0))))
+    let horizontal = Int32(max(-2000, min(2000, -(command.deltaX ?? 0))))
+    guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else {
+        throw HelperError.inputFailed("Failed to create scroll event")
+    }
+    event.post(tap: .cghidEventTap)
+}
+
+private func dispatchInput(_ command: InputCommand) throws {
+    switch command.action {
+    case "move":
+        try moveMouse(requiredInputPoint(command.x, command.y), inputEventSource())
+    case "mouseDown":
+        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: true)
+    case "mouseDrag":
+        try postMouseDragMove(requiredInputPoint(command.x, command.y), clickType: command.clickType)
+    case "mouseUp":
+        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: false)
+    case "click":
+        try clickMouse(requiredInputPoint(command.x, command.y), clickType: command.clickType)
+    case "drag":
+        try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY))
+    case "scroll":
+        try scrollInput(command)
+    case "type":
+        typeText(command.text ?? "")
+    case "key":
+        try pressKey(command.key ?? "", modifiers: command.modifiers)
+    default:
+        throw HelperError.inputFailed("Unsupported input action: \(command.action)")
+    }
 }
 
 @available(macOS 13.0, *)
@@ -647,6 +1041,10 @@ final class ScreenCaptureHelper {
                 let result = try await listWindows(command: listCommand)
                 let response = ListWindowsResult(requestId: requestId, windows: result.windows, appIcons: result.appIcons)
                 try write(response)
+            case "input":
+                let inputCommand = try decoder.decode(InputCommand.self, from: data)
+                try dispatchInput(inputCommand)
+                try writeAck(requestId: requestId)
             default:
                 throw HelperError.invalidCommand("Unsupported command type: \(raw.type)")
             }
@@ -1000,6 +1398,12 @@ final class ScreenCaptureHelper {
 struct ScreenCaptureHelperMain {
     static func main() async {
         if #available(macOS 13.0, *) {
+            if CommandLine.arguments.contains("--check-accessibility") {
+                let trusted = AXIsProcessTrusted()
+                print("{\"accessibilityTrusted\":\(trusted ? "true" : "false")}")
+                exit(trusted ? 0 : 2)
+            }
+
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
             let helper = ScreenCaptureHelper()

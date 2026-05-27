@@ -59,6 +59,31 @@ const TOUCH_CLICK_DEDUPE_MS = 350;
 const TOUCH_CLICK_DEDUPE_DISTANCE_PX = 16;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 80;
 
+const shouldLogInputDebug = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window.location.search.includes('debugInputEvents=1') ||
+    window.localStorage.getItem('aglit.debugInputEvents') === '1');
+
+const logInputDebug = (event: string, details: Record<string, unknown>): void => {
+  if (!shouldLogInputDebug()) {
+    return;
+  }
+  console.log('[WebRtcInputDebug]', event, details);
+};
+
+const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = target.tagName.toLowerCase();
+  return (
+    tagName === 'input' ||
+    tagName === 'textarea' ||
+    tagName === 'select' ||
+    target.isContentEditable
+  );
+};
+
 const resolveRemoteDesktopPlatform = (
   remotePlatform: string | null | undefined
 ): 'mac' | 'windows' | 'linux' => {
@@ -124,6 +149,30 @@ export const useWebRtcLiveStreamInteractions = ({
     y: number;
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
+  const pointerDragStartClientRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const pointerMouseButtonDownRef = useRef(false);
+  const mouseFallbackButtonDownRef = useRef(false);
+  const pointerDragLastTargetRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
+  const pendingClickDragRef = useRef<{
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+    expiresAt: number;
+  } | null>(null);
+  const mouseDragStartRef = useRef<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const mouseDragActiveRef = useRef(false);
   const pointerDragMovedRef = useRef(false);
   const pendingMoveTimeoutRef = useRef<number | null>(null);
   const lastPointerMoveSentAtRef = useRef(0);
@@ -234,6 +283,10 @@ export const useWebRtcLiveStreamInteractions = ({
       });
     },
   });
+  const interactionRef = useRef(interaction);
+  useEffect(() => {
+    interactionRef.current = interaction;
+  }, [interaction]);
   const prefersBrowserViewportCoordinates =
     streamType === 'app' &&
     typeof browserTabId === 'number' &&
@@ -895,6 +948,53 @@ export const useWebRtcLiveStreamInteractions = ({
         suppressNextClickRef.current = false;
         return;
       }
+      const now = Date.now();
+      const pendingDrag =
+        pendingClickDragRef.current && pendingClickDragRef.current.expiresAt >= now
+          ? pendingClickDragRef.current
+          : null;
+      const activeMouseDragStart =
+        mouseDragActiveRef.current && pointerDragStartClientRef.current?.pointerId === -1
+          ? pointerDragStartClientRef.current
+          : null;
+      const clickDrag =
+        pendingDrag ??
+        (activeMouseDragStart
+          ? {
+              startX: activeMouseDragStart.x,
+              startY: activeMouseDragStart.y,
+              endX: event.clientX,
+              endY: event.clientY,
+              expiresAt: now,
+            }
+          : null);
+      if (clickDrag) {
+        pendingClickDragRef.current = null;
+        const clientDelta = Math.hypot(
+          clickDrag.endX - clickDrag.startX,
+          clickDrag.endY - clickDrag.startY
+        );
+        const startCoords = convertToVideoCoordinates(clickDrag.startX, clickDrag.startY);
+        const endCoords = convertToVideoCoordinates(clickDrag.endX, clickDrag.endY);
+        const { target: startTarget } = resolveInteractionPoints(startCoords);
+        const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
+        if (clientDelta > 3 && startTarget && endTarget) {
+          event.preventDefault();
+          void interaction.drag({
+            fromX: startTarget.x,
+            fromY: startTarget.y,
+            toX: endTarget.x,
+            toY: endTarget.y,
+            coordinateSystem,
+          });
+          mouseDragActiveRef.current = false;
+          pointerDragStartRef.current = null;
+          pointerDragStartClientRef.current = null;
+          pointerDragLastTargetRef.current = null;
+          pointerDragMovedRef.current = false;
+          return;
+        }
+      }
       triggerInteractionClick(
         event.clientX,
         event.clientY,
@@ -902,7 +1002,13 @@ export const useWebRtcLiveStreamInteractions = ({
         'User click'
       );
     },
-    [interaction.isReady, isInteractive, triggerInteractionClick]
+    [
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+      triggerInteractionClick,
+    ]
   );
 
   const handlePointerEnter = useCallback(() => {
@@ -912,6 +1018,158 @@ export const useWebRtcLiveStreamInteractions = ({
     interactiveContainerRef.current?.focus();
     updateHoverFocus(true);
   }, [interaction.isReady, isInteractive, updateHoverFocus]);
+
+  const handleMouseDown = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || event.button !== 0) {
+        return;
+      }
+      logInputDebug('mouseDown', {
+        button: event.button,
+        buttons: event.buttons,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ready: interaction.isReady,
+      });
+      mouseDragStartRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+      };
+      pointerDragMovedRef.current = false;
+      mouseFallbackButtonDownRef.current = false;
+      if (!interaction.isReady) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+      mouseFallbackButtonDownRef.current = true;
+      void interaction.mouseDown({
+        x: target.x,
+        y: target.y,
+        clickType: 'left',
+        coordinateSystem,
+      });
+    },
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+  );
+
+  const handleMouseMove = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !mouseDragStartRef.current || event.buttons !== 1) {
+        return;
+      }
+      const deltaX = event.clientX - mouseDragStartRef.current.x;
+      const deltaY = event.clientY - mouseDragStartRef.current.y;
+      if (Math.hypot(deltaX, deltaY) > 3) {
+        pointerDragMovedRef.current = true;
+        logInputDebug('mouseMove.dragThreshold', {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          deltaX,
+          deltaY,
+        });
+      }
+      if (mouseFallbackButtonDownRef.current && interaction.isReady) {
+        const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        if (target) {
+          void interaction.mouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+      }
+    },
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+  );
+
+  const handleMouseUp = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        mouseDragStartRef.current = null;
+        return;
+      }
+      const start = mouseDragStartRef.current;
+      mouseDragStartRef.current = null;
+      const usedMouseFallbackButton = mouseFallbackButtonDownRef.current;
+      mouseFallbackButtonDownRef.current = false;
+      if (!start || event.button !== 0) {
+        logInputDebug('mouseUp.noStart', {
+          hasStart: Boolean(start),
+          button: event.button,
+          ready: interaction.isReady,
+        });
+        return;
+      }
+      const delta = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      if (delta <= 3) {
+        logInputDebug('mouseUp.clickDistance', { delta });
+        return;
+      }
+      const startCoords = convertToVideoCoordinates(start.x, start.y);
+      const endCoords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target: startTarget } = resolveInteractionPoints(startCoords);
+      const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
+      if (!startTarget || !endTarget) {
+        logInputDebug('mouseUp.noTarget', {
+          startCoords,
+          endCoords,
+          hasStartTarget: Boolean(startTarget),
+          hasEndTarget: Boolean(endTarget),
+        });
+        return;
+      }
+      if (usedMouseFallbackButton) {
+        logInputDebug('mouseUp.streamingFallback', {
+          x: endTarget.x,
+          y: endTarget.y,
+          coordinateSystem,
+          moved: delta > 3,
+        });
+        event.preventDefault();
+        event.stopPropagation();
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        pointerDragMovedRef.current = false;
+        void interaction.mouseUp({
+          x: endTarget.x,
+          y: endTarget.y,
+          clickType: 'left',
+          coordinateSystem,
+        });
+        return;
+      }
+      logInputDebug('mouseUp.drag', {
+        fromX: startTarget.x,
+        fromY: startTarget.y,
+        toX: endTarget.x,
+        toY: endTarget.y,
+        coordinateSystem,
+      });
+      event.preventDefault();
+      event.stopPropagation();
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 350);
+      pointerDragMovedRef.current = false;
+      void interaction.drag({
+        fromX: startTarget.x,
+        fromY: startTarget.y,
+        toX: endTarget.x,
+        toY: endTarget.y,
+        coordinateSystem,
+      });
+    },
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+  );
 
   const handlePointerLeave = useCallback(() => {
     if (pointerCaptureRef.current != null) {
@@ -923,7 +1181,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      if (!isInteractive || !interaction.isReady) {
+      if (!isInteractive) {
         return;
       }
       interactiveContainerRef.current?.focus();
@@ -933,7 +1191,21 @@ export const useWebRtcLiveStreamInteractions = ({
         pressed: true,
         pulse: true,
       });
+      logInputDebug('pointerDown', {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        buttons: event.buttons,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ready: interaction.isReady,
+      });
       pointerCaptureRef.current = event.pointerId;
+      pointerDragStartClientRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+      };
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, coordinateSystem } = resolveInteractionPoints(coords);
       pointerDragStartRef.current =
@@ -944,12 +1216,21 @@ export const useWebRtcLiveStreamInteractions = ({
               coordinateSystem,
             }
           : null;
+      pointerDragLastTargetRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
       pointerDragMovedRef.current = false;
+      pointerMouseButtonDownRef.current = false;
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
     [
       convertToVideoCoordinates,
-      interaction.isReady,
+      interaction,
       isInteractive,
       resolveInteractionPoints,
       updateLocalCursorOverlay,
@@ -961,25 +1242,109 @@ export const useWebRtcLiveStreamInteractions = ({
     (event: PointerEvent<HTMLDivElement>) => {
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      if (
+      let dragStart = pointerDragStartRef.current;
+      const clientStart = pointerDragStartClientRef.current;
+      const mouseStart = mouseDragStartRef.current;
+      const clientMoved =
+        clientStart &&
+        (clientStart.pointerId === event.pointerId || event.pointerType === 'mouse')
+          ? Math.hypot(event.clientX - clientStart.x, event.clientY - clientStart.y) > 3
+          : mouseStart && event.pointerType === 'mouse'
+            ? Math.hypot(event.clientX - mouseStart.x, event.clientY - mouseStart.y) > 3
+            : false;
+      if (!dragStart && mouseStart && event.pointerType === 'mouse') {
+        const startCoords = convertToVideoCoordinates(mouseStart.x, mouseStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : null;
+      }
+      logInputDebug('pointerUp.evaluate', {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        clientMoved,
+        movedRef: pointerDragMovedRef.current,
+        hasDragStart: Boolean(dragStart),
+        hasTarget: Boolean(target),
+        hasClientStart: Boolean(clientStart),
+        hasMouseStart: Boolean(mouseStart),
+        ready: interaction.isReady,
+      });
+      const skipPointerActionForMouse = event.pointerType === 'mouse';
+      const usedStreamingMouseButton =
+        !skipPointerActionForMouse &&
+        pointerMouseButtonDownRef.current &&
         isInteractive &&
         interaction.isReady &&
-        pointerDragStartRef.current &&
-        pointerDragMovedRef.current &&
+        Boolean(target) &&
+        event.pointerType !== 'touch';
+      if (usedStreamingMouseButton && target) {
+        logInputDebug('pointerUp.mouseUp', {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        });
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        void interaction.mouseUp({
+          x: target.x,
+          y: target.y,
+          clickType: 'left',
+          coordinateSystem,
+        });
+      }
+      if (!usedStreamingMouseButton && !dragStart && clientStart?.pointerId === event.pointerId) {
+        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : pointerDragLastTargetRef.current;
+      }
+      if (
+        !usedStreamingMouseButton &&
+        !skipPointerActionForMouse &&
+        isInteractive &&
+        interaction.isReady &&
+        dragStart &&
+        (pointerDragMovedRef.current || clientMoved) &&
         target
       ) {
+        logInputDebug('pointerUp.drag', {
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
         suppressNextClickRef.current = true;
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 350);
         void interaction.drag({
-          fromX: pointerDragStartRef.current.x,
-          fromY: pointerDragStartRef.current.y,
+          fromX: dragStart.x,
+          fromY: dragStart.y,
           toX: target.x,
           toY: target.y,
           coordinateSystem,
         });
       } else if (
+        !usedStreamingMouseButton &&
+        !skipPointerActionForMouse &&
         isInteractive &&
         interaction.isReady &&
         target &&
@@ -1002,7 +1367,15 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       }
       pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerMouseButtonDownRef.current = false;
+      pointerDragLastTargetRef.current = null;
       pointerDragMovedRef.current = false;
+      if (!skipPointerActionForMouse) {
+        mouseDragStartRef.current = null;
+        mouseDragActiveRef.current = false;
+        mouseFallbackButtonDownRef.current = false;
+      }
       if (pointerCaptureRef.current === event.pointerId) {
         pointerCaptureRef.current = null;
         event.currentTarget.releasePointerCapture?.(event.pointerId);
@@ -1064,22 +1437,94 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      if (!isInteractive || !interaction.isReady) {
+      if (!isInteractive) {
         return;
       }
       updateHoverFocus(true);
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
       if (!target) {
+        const clientStart = pointerDragStartClientRef.current;
+        if (clientStart?.pointerId === event.pointerId && event.buttons === 1) {
+          const deltaX = event.clientX - clientStart.x;
+          const deltaY = event.clientY - clientStart.y;
+          if (Math.hypot(deltaX, deltaY) > 3) {
+            pointerDragMovedRef.current = true;
+            logInputDebug('pointerMove.noTargetDragThreshold', {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              deltaX,
+              deltaY,
+            });
+          }
+        }
         return;
       }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
       updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true });
+      if (
+        pointerCaptureRef.current == null &&
+        event.buttons === 1 &&
+        event.pointerType !== 'touch'
+      ) {
+        pointerCaptureRef.current = event.pointerId;
+        pointerDragStartClientRef.current ??= {
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      }
+      if (
+        pointerCaptureRef.current != null &&
+        pointerDragStartRef.current == null &&
+        event.buttons === 1 &&
+        event.pointerType !== 'touch'
+      ) {
+        pointerDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+      }
       if (pointerCaptureRef.current != null && pointerDragStartRef.current) {
-        const deltaX = target.x - pointerDragStartRef.current.x;
-        const deltaY = target.y - pointerDragStartRef.current.y;
+        const clientStart = pointerDragStartClientRef.current;
+        const deltaX =
+          clientStart?.pointerId === event.pointerId
+            ? event.clientX - clientStart.x
+            : target.x - pointerDragStartRef.current.x;
+        const deltaY =
+          clientStart?.pointerId === event.pointerId
+            ? event.clientY - clientStart.y
+            : target.y - pointerDragStartRef.current.y;
         if (Math.hypot(deltaX, deltaY) > 3) {
           pointerDragMovedRef.current = true;
+          logInputDebug('pointerMove.dragThreshold', {
+            pointerId: event.pointerId,
+            pointerType: event.pointerType,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            deltaX,
+            deltaY,
+          });
         }
+        if (pointerMouseButtonDownRef.current && interaction.isReady) {
+          void interaction.mouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+        return;
+      }
+      if (!interaction.isReady) {
         return;
       }
       pendingMoveEventRef.current = {
@@ -1113,6 +1558,315 @@ export const useWebRtcLiveStreamInteractions = ({
       updateHoverFocus,
     ]
   );
+
+  useEffect(() => {
+    if (!isInteractive) {
+      return undefined;
+    }
+
+    let container: HTMLDivElement | null = null;
+    let cleanupListeners: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let cancelled = false;
+
+    const getActiveContainer = (): HTMLDivElement | null => interactiveContainerRef.current;
+
+    const beginDragTracking = (event: globalThis.PointerEvent): void => {
+      const activeContainer = getActiveContainer();
+      if (event.button !== 0 || event.pointerType === 'touch') {
+        return;
+      }
+      if (!activeContainer?.contains(event.target as Node | null)) {
+        return;
+      }
+      interactiveContainerRef.current?.focus();
+      updateHoverFocus(true);
+      pointerCaptureRef.current = event.pointerId;
+      pointerDragStartClientRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      pointerDragMovedRef.current = false;
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      pointerDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      pointerDragLastTargetRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      activeContainer.setPointerCapture?.(event.pointerId);
+    };
+
+    const updateDragTracking = (event: globalThis.PointerEvent): void => {
+      if (
+        event.pointerType === 'touch' ||
+        event.buttons !== 1 ||
+        pointerCaptureRef.current !== event.pointerId
+      ) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        const clientStart = pointerDragStartClientRef.current;
+        if (clientStart?.pointerId === event.pointerId && event.buttons === 1) {
+          const deltaX = event.clientX - clientStart.x;
+          const deltaY = event.clientY - clientStart.y;
+          if (Math.hypot(deltaX, deltaY) > 3) {
+            pointerDragMovedRef.current = true;
+          }
+        }
+        return;
+      }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
+      if (!pointerDragStartRef.current) {
+        pointerDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+        return;
+      }
+      const clientStart = pointerDragStartClientRef.current;
+      const deltaX =
+        clientStart?.pointerId === event.pointerId
+          ? event.clientX - clientStart.x
+          : target.x - pointerDragStartRef.current.x;
+      const deltaY =
+        clientStart?.pointerId === event.pointerId
+          ? event.clientY - clientStart.y
+          : target.y - pointerDragStartRef.current.y;
+      if (Math.hypot(deltaX, deltaY) > 3) {
+        pointerDragMovedRef.current = true;
+      }
+    };
+
+    const finishDragTracking = (event: globalThis.PointerEvent): void => {
+      if (event.pointerType === 'touch' || pointerCaptureRef.current !== event.pointerId) {
+        return;
+      }
+      const activeContainer = getActiveContainer();
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      let dragStart = pointerDragStartRef.current;
+      const clientStart = pointerDragStartClientRef.current;
+      if (!dragStart && clientStart?.pointerId === event.pointerId) {
+        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : pointerDragLastTargetRef.current;
+      }
+      if (dragStart && pointerDragMovedRef.current && target) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        void interactionRef.current.drag({
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerCaptureRef.current = null;
+        activeContainer?.releasePointerCapture?.(event.pointerId);
+        return;
+      }
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      pointerCaptureRef.current = null;
+      activeContainer?.releasePointerCapture?.(event.pointerId);
+    };
+
+    const beginMouseDragTracking = (event: globalThis.MouseEvent): void => {
+      const activeContainer = getActiveContainer();
+      if (event.button !== 0 || !activeContainer?.contains(event.target as Node | null)) {
+        return;
+      }
+      mouseDragActiveRef.current = true;
+      pointerDragStartClientRef.current = {
+        pointerId: -1,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      pointerDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : pointerDragStartRef.current;
+      pointerDragLastTargetRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : pointerDragLastTargetRef.current;
+      pointerDragMovedRef.current = false;
+    };
+
+    const updateMouseDragTracking = (event: globalThis.MouseEvent): void => {
+      if (!mouseDragActiveRef.current || event.buttons !== 1) {
+        return;
+      }
+      const clientStart = pointerDragStartClientRef.current;
+      if (clientStart?.pointerId === -1) {
+        const deltaX = event.clientX - clientStart.x;
+        const deltaY = event.clientY - clientStart.y;
+        if (Math.hypot(deltaX, deltaY) > 3) {
+          pointerDragMovedRef.current = true;
+        }
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
+      if (!pointerDragStartRef.current) {
+        pointerDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+      }
+    };
+
+    const finishMouseDragTracking = (event: globalThis.MouseEvent): void => {
+      if (!mouseDragActiveRef.current) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      let dragStart = pointerDragStartRef.current;
+      const clientStart = pointerDragStartClientRef.current;
+      if (pointerDragMovedRef.current && clientStart?.pointerId === -1) {
+        pendingClickDragRef.current = {
+          startX: clientStart.x,
+          startY: clientStart.y,
+          endX: event.clientX,
+          endY: event.clientY,
+          expiresAt: Date.now() + 600,
+        };
+      }
+      if (!dragStart && clientStart?.pointerId === -1) {
+        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : pointerDragLastTargetRef.current;
+      }
+      if (dragStart && pointerDragMovedRef.current && target) {
+        pendingClickDragRef.current = null;
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        void interactionRef.current.drag({
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+      }
+      mouseDragActiveRef.current = false;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      pointerCaptureRef.current = null;
+    };
+
+    const attachListeners = (): void => {
+      // The stream element owns pointer capture. A window-level capture fallback
+      // races React pointer/mouse handlers and can downgrade drags into clicks.
+      return;
+      if (cancelled || cleanupListeners) {
+        return;
+      }
+      container = interactiveContainerRef.current;
+      if (!container) {
+        retryTimer = window.setTimeout(attachListeners, 100);
+        return;
+      }
+      window.addEventListener('pointerdown', beginDragTracking, true);
+      window.addEventListener('pointermove', updateDragTracking, true);
+      window.addEventListener('pointerup', finishDragTracking, true);
+      window.addEventListener('pointercancel', finishDragTracking, true);
+      window.addEventListener('mousedown', beginMouseDragTracking, true);
+      window.addEventListener('mousemove', updateMouseDragTracking, true);
+      window.addEventListener('mouseup', finishMouseDragTracking, true);
+      cleanupListeners = () => {
+        window.removeEventListener('pointerdown', beginDragTracking, true);
+        window.removeEventListener('pointermove', updateDragTracking, true);
+        window.removeEventListener('pointerup', finishDragTracking, true);
+        window.removeEventListener('pointercancel', finishDragTracking, true);
+        window.removeEventListener('mousedown', beginMouseDragTracking, true);
+        window.removeEventListener('mousemove', updateMouseDragTracking, true);
+        window.removeEventListener('mouseup', finishMouseDragTracking, true);
+      };
+    };
+
+    attachListeners();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer);
+      }
+      cleanupListeners?.();
+    };
+  }, [
+    convertToVideoCoordinates,
+    interactiveContainerRef,
+    isInteractive,
+    resolveInteractionPoints,
+    updateHoverFocus,
+  ]);
 
   const handleDoubleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -1556,8 +2310,13 @@ export const useWebRtcLiveStreamInteractions = ({
 
   useEffect(() => {
     return () => {
-      updateHoverFocus(false);
       pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pendingClickDragRef.current = null;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      mouseFallbackButtonDownRef.current = false;
       pointerDragMovedRef.current = false;
       if (pendingMoveTimeoutRef.current != null) {
         window.clearTimeout(pendingMoveTimeoutRef.current);
@@ -1569,7 +2328,10 @@ export const useWebRtcLiveStreamInteractions = ({
       clearPendingTouchTap();
       touchDragStartRef.current = null;
     };
-  }, [clearPendingTouchTap, flushPendingKeyboardType, updateHoverFocus]);
+    // This cleanup must be unmount-only. Running it on ordinary re-renders clears
+    // active drag state between mousemove and mouseup, which turns drags into clicks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const processKeyboardEvent = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
@@ -1579,7 +2341,16 @@ export const useWebRtcLiveStreamInteractions = ({
       if (event.defaultPrevented) {
         return;
       }
-      if (!hoverFocusedRef.current && pointerCaptureRef.current == null) {
+      if (isEditableKeyboardTarget(event.target)) {
+        return;
+      }
+
+      const streamHasDomFocus =
+        typeof document !== 'undefined' &&
+        interactiveContainerRef.current != null &&
+        (document.activeElement === interactiveContainerRef.current ||
+          interactiveContainerRef.current.contains(document.activeElement));
+      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus) {
         return;
       }
 
@@ -1594,6 +2365,22 @@ export const useWebRtcLiveStreamInteractions = ({
         void interaction.key({
           key: mappedSpecialKey,
           reason: 'User key press',
+          modifiers: {
+            shift: event.shiftKey || undefined,
+            control: event.ctrlKey || undefined,
+            option: event.altKey || undefined,
+            command: event.metaKey || undefined,
+          },
+        });
+      } else if (
+        event.key.length === 1 &&
+        (event.metaKey || event.ctrlKey || event.altKey)
+      ) {
+        event.preventDefault();
+        flushPendingKeyboardType();
+        void interaction.key({
+          key: event.key,
+          reason: 'User modified key press',
           modifiers: {
             shift: event.shiftKey || undefined,
             control: event.ctrlKey || undefined,
@@ -1785,6 +2572,9 @@ export const useWebRtcLiveStreamInteractions = ({
     handleDoubleClick,
     handleFixedKey,
     handleKeyDown,
+    handleMouseDown,
+    handleMouseMove,
+    handleMouseUp,
     handlePointerDown,
     handlePointerEnter,
     handlePointerLeave,

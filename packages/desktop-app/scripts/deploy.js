@@ -359,6 +359,10 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/resources/',
     'packages/default-workspace/',
   ],
+  'build-screen-capture-helper': [
+    'packages/desktop-app/native/screen-capture-helper/',
+    'packages/desktop-app/scripts/build-screen-capture-helper.js',
+  ],
   'sync-interfaces': [
     'scripts/sync/',
     'packages/default-workspace/src/tools/',
@@ -378,6 +382,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/build-electron-main.js',
   'packages/desktop-app/scripts/write-build-info.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
+  'packages/desktop-app/scripts/build-screen-capture-helper.js',
+  'packages/desktop-app/native/screen-capture-helper/',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
@@ -2874,7 +2880,17 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
   run('pnpm run install:electron', { env, cwd: DESKTOP_APP_DIR });
   runManagedNxWorkspaceBuilds({ files: changedFiles, env });
 
-  run('pnpm run build:screen-capture-helper', { env, cwd: DESKTOP_APP_DIR });
+  const helperBuildEnv = {
+    ...env,
+    CSC_NAME: process.env.CSC_NAME,
+    APPLE_ID: process.env.APPLE_ID,
+    APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
+    APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+    CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
+  };
+  delete helperBuildEnv.SKIP_CODE_SIGNING;
+  delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
+  run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
   run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
   if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
     run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
@@ -3489,6 +3505,21 @@ function buildManagedFastPathArtifacts({
   log(
     'Skipping smart-rebuild for managed fast path; JS/runtime delta mode reuses the baseline native bundle.'
   );
+
+  log(
+    'Building screen capture helper for managed fast path so native helper bundles survive clean:dist and TCC identities stay current.'
+  );
+  const helperBuildEnv = {
+    ...env,
+    CSC_NAME: process.env.CSC_NAME,
+    APPLE_ID: process.env.APPLE_ID,
+    APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
+    APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+    CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
+  };
+  delete helperBuildEnv.SKIP_CODE_SIGNING;
+  delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
+  run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
   if (shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
     run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });

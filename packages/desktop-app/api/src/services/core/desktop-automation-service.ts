@@ -23,6 +23,7 @@ import {
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
   ClickActionType,
+  ClickType,
   CoordinateValidation,
   DesktopApplicationLaunchOptions,
   DesktopApplicationLaunchResult,
@@ -3694,6 +3695,27 @@ export class DesktopService {
    */
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     return await this.automation.drag(fromX, fromY, toX, toY);
+  }
+
+  async mouseDown(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    if (this.automation.mouseDown) {
+      return await this.automation.mouseDown(x, y, clickType);
+    }
+    return await this.automation.click(x, y, clickType, 60);
+  }
+
+  async mouseDrag(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    if (this.automation.mouseDrag) {
+      return await this.automation.mouseDrag(x, y, clickType);
+    }
+    return await this.automation.moveCursor(x, y);
+  }
+
+  async mouseUp(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    if (this.automation.mouseUp) {
+      return await this.automation.mouseUp(x, y, clickType);
+    }
+    return await this.automation.moveCursor(x, y);
   }
 
   /**

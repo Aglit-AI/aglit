@@ -101,6 +101,7 @@ const TOOL_IDS = {
   avatar: 'p1_avatar' as const satisfies FirstPartyToolId,
 };
 const NATIVE_BROWSER_OPEN_URL_TOOL_ID = 'native_browser_open_url';
+const MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID = 'system:mapped-email-followups';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 type TaskExecutionMetadata = {
   openWindowedChat: boolean;
@@ -871,6 +872,7 @@ export class TaskSchedulerService {
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
   private readonly cancelRequested = new Set<string>();
+  private readonly inFlightEmailMessageIds = new Set<string>();
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
@@ -1154,6 +1156,102 @@ export class TaskSchedulerService {
     }
   }
 
+  private async routeMappedEmailFollowUp(
+    mappedSessionId: string,
+    inbound: EmailInboundMessage,
+    source: 'email_webhook' | 'email_trigger',
+    options?: {
+      task?: Task;
+      replyMailboxEmail?: string | null;
+    }
+  ): Promise<boolean> {
+    const taskAgentId = options?.task ? getConfiguredTaskAgentId(options.task) : undefined;
+    const sessionAgentId = this.emailRelayService.resolveAgentIdForSession(mappedSessionId);
+
+    if (taskAgentId && sessionAgentId && taskAgentId !== sessionAgentId) {
+      console.log(
+        `📨 [TaskScheduler] Skipping mapped email ${inbound.messageId} for task ${options?.task?.id ?? '(unknown)'}; session ${mappedSessionId} belongs to agent ${sessionAgentId}, not ${taskAgentId}`
+      );
+      return false;
+    }
+
+    this.emailRelayService.bindInboundToSession(
+      inbound,
+      mappedSessionId,
+      options?.replyMailboxEmail
+    );
+
+    if (this.pendingUserMessageService.hasWaiter(mappedSessionId)) {
+      this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
+      resumePausedSession(mappedSessionId);
+      return true;
+    }
+
+    const agentId = sessionAgentId ?? taskAgentId;
+    if (!agentId) {
+      this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
+      resumePausedSession(mappedSessionId);
+      console.warn(
+        `⚠️ [TaskScheduler] Routed mapped email ${inbound.messageId} to pending queue for ${mappedSessionId}; session agent could not be resolved`
+      );
+      return true;
+    }
+
+    try {
+      await this.toolsProviderService.executeTool(
+        TOOL_IDS.chat,
+        {
+          action: 'queue_message',
+          agent_id: agentId,
+          session_id: mappedSessionId,
+          message: inbound.text,
+          resume_inactive_session: true,
+        } as Record<string, unknown>,
+        {
+          id: `email_followup:${source}:${mappedSessionId}:${inbound.messageId}`,
+          agentId,
+          sessionId: mappedSessionId,
+        }
+      );
+      console.log(
+        `📨 [TaskScheduler] Routed mapped email ${inbound.messageId} to existing session ${mappedSessionId} agent=${agentId}`
+      );
+    } catch (error) {
+      this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
+      resumePausedSession(mappedSessionId);
+      console.warn(
+        `⚠️ [TaskScheduler] Failed p1_chat follow-up for mapped email ${inbound.messageId}; queued pending message for ${mappedSessionId}:`,
+        error
+      );
+    }
+
+    return true;
+  }
+
+  private resolveEmailReplyMailboxForAgent(
+    tasks: readonly Task[],
+    agentId: string | null | undefined
+  ): string | null {
+    const trimmedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+    if (!trimmedAgentId) {
+      return null;
+    }
+
+    for (const task of tasks) {
+      if (task.status !== 'active' || getConfiguredTaskAgentId(task) !== trimmedAgentId) {
+        continue;
+      }
+      for (const trigger of getEmailTriggers(task.trigger)) {
+        const mailboxIdentity = this.emailRelayService.resolveMailboxIdentity(trigger);
+        if (mailboxIdentity !== 'default') {
+          return mailboxIdentity;
+        }
+      }
+    }
+
+    return null;
+  }
+
   public async triggerWebhookEvent(event: WebhookEvent): Promise<{ matchedTaskIds: string[] }> {
     const slackInbound = this.slackRelayService.parseInboundMessage(event);
     if (slackInbound) {
@@ -1186,22 +1284,9 @@ export class TaskSchedulerService {
           return { matchedTaskIds: [] };
         }
 
-        const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
-        if (hasWaiter) {
-          this.pendingUserMessageService.queue(mappedSessionId, emailInbound.text, {
-            source: 'email_webhook',
-          });
-          this.emailRelayService.bindInboundToSession(emailInbound, mappedSessionId);
-          resumePausedSession(mappedSessionId);
-          return { matchedTaskIds: [] };
-        }
-
-        const resumeResult = resumePausedSession(mappedSessionId);
-        if (resumeResult.resumed) {
-          this.pendingUserMessageService.queue(mappedSessionId, emailInbound.text, {
-            source: 'email_webhook',
-          });
-          this.emailRelayService.bindInboundToSession(emailInbound, mappedSessionId);
+        if (
+          await this.routeMappedEmailFollowUp(mappedSessionId, emailInbound, 'email_webhook')
+        ) {
           return { matchedTaskIds: [] };
         }
       }
@@ -1256,6 +1341,9 @@ export class TaskSchedulerService {
         task.systemTaskKey !== 'default-email-router' &&
         getEmailTriggers(task.trigger).length > 0
     );
+    const processedMappedEmailMessageIds = new Set(
+      await this.taskService.getProcessedEmailMessageIds(MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID)
+    );
 
     for (const task of eligibleTasks) {
       const processedMessageIds = await this.taskService.getProcessedEmailMessageIds(task.id);
@@ -1273,11 +1361,18 @@ export class TaskSchedulerService {
           ReturnType<TaskEmailRelayService['listInboundMessages']>
         >;
         try {
-          inboundMessages = await this.emailRelayService.listInboundMessages(trigger, [
-            ...processedMessageIds,
-            ...consumedMessageIds,
-            ...seenThisTick,
-          ]);
+          inboundMessages = await this.emailRelayService.listInboundMessages(
+            trigger,
+            Array.from(
+              new Set([
+                ...processedMessageIds,
+                ...processedMappedEmailMessageIds,
+                ...consumedMessageIds,
+                ...this.inFlightEmailMessageIds,
+                ...seenThisTick,
+              ])
+            )
+          );
         } catch (error) {
           console.warn(
             `⚠️ [TaskScheduler] Failed to poll email trigger for task ${task.id}:`,
@@ -1308,7 +1403,10 @@ export class TaskSchedulerService {
         }
 
         for (const inbound of inboundMessages) {
-          if (seenThisTick.has(inbound.messageId)) {
+          if (
+            seenThisTick.has(inbound.messageId) ||
+            this.inFlightEmailMessageIds.has(inbound.messageId)
+          ) {
             continue;
           }
           const receivedAtMs = Date.parse(inbound.receivedAt);
@@ -1316,6 +1414,57 @@ export class TaskSchedulerService {
           console.log(
             `📨 [TaskScheduler] Processing inbound email for task ${task.id}: messageId=${inbound.messageId} threadId=${inbound.threadId} from=${inbound.fromEmail} subject=${JSON.stringify(inbound.subject)} pickupLatencyMs=${pickupLatencyMs ?? 'unknown'}`
           );
+
+          const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
+          if (mappedSessionId) {
+            const mappedReplyMailboxEmail = this.resolveEmailReplyMailboxForAgent(
+              eligibleTasks,
+              this.emailRelayService.resolveAgentIdForSession(mappedSessionId)
+            );
+
+            if (processedMappedEmailMessageIds.has(inbound.messageId)) {
+              seenThisTick.add(inbound.messageId);
+              continue;
+            }
+
+            if (await this.resolveEmailApprovalReply(mappedSessionId, inbound, 'email_trigger')) {
+              await this.taskService.markEmailMessageProcessed(
+                MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID,
+                inbound.messageId
+              );
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              processedMappedEmailMessageIds.add(inbound.messageId);
+              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
+              seenThisTick.add(inbound.messageId);
+              continue;
+            }
+
+            const routedMappedEmail = await this.routeMappedEmailFollowUp(
+              mappedSessionId,
+              inbound,
+              'email_trigger',
+              mappedReplyMailboxEmail ? { replyMailboxEmail: mappedReplyMailboxEmail } : undefined
+            );
+            if (routedMappedEmail) {
+              await this.taskService.markEmailMessageProcessed(
+                MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID,
+                inbound.messageId
+              );
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              processedMappedEmailMessageIds.add(inbound.messageId);
+              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
+              seenThisTick.add(inbound.messageId);
+              console.log(
+                `📨 [TaskScheduler] Routed inbound mapped email ${inbound.messageId} to existing session ${mappedSessionId}`
+              );
+              continue;
+            }
+            continue;
+          }
 
           try {
             const accessPolicy = await this.emailRelayService.evaluateAccessPolicyForInbound(
@@ -1348,87 +1497,44 @@ export class TaskSchedulerService {
             continue;
           }
 
-          const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
-          if (mappedSessionId) {
-            if (await this.resolveEmailApprovalReply(mappedSessionId, inbound, 'email_trigger')) {
-              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
-              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
-                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
-              }
-              seenThisTick.add(inbound.messageId);
-              continue;
-            }
-
-            const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
-            if (hasWaiter) {
-              this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {
-                source: 'email_trigger',
-              });
-              this.emailRelayService.bindInboundToSession(
-                inbound,
-                mappedSessionId,
-                replyMailboxEmail
-              );
-              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
-              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
-                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
-              }
-              seenThisTick.add(inbound.messageId);
-              console.log(
-                `📨 [TaskScheduler] Routed inbound email ${inbound.messageId} to waiting session ${mappedSessionId}`
-              );
-              resumePausedSession(mappedSessionId);
-              continue;
-            }
-
-            const resumeResult = resumePausedSession(mappedSessionId);
-            if (resumeResult.resumed) {
-              this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {
-                source: 'email_trigger',
-              });
-              this.emailRelayService.bindInboundToSession(
-                inbound,
-                mappedSessionId,
-                replyMailboxEmail
-              );
-              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
-              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
-                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
-              }
-              seenThisTick.add(inbound.messageId);
-              console.log(
-                `📨 [TaskScheduler] Resumed paused session ${mappedSessionId} for inbound email ${inbound.messageId}`
-              );
-              continue;
-            }
-          }
-
-          const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-          if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
-            continue;
-          }
-
           this.incrementActiveRun(task.id);
-          const executionStartedAt = Date.now();
-          const execution = await this.startTaskExecution(task, {
-            triggerSource: 'webhook',
-            triggerEvent: this.emailRelayService.toWebhookEvent(inbound),
-            emailInbound: inbound,
-            emailReplyMailbox: replyMailboxEmail,
-          });
-          await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
-          if (trigger.consumeMessage && mailboxIdentity !== 'default') {
-            await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
-          }
+          this.inFlightEmailMessageIds.add(inbound.messageId);
           seenThisTick.add(inbound.messageId);
-          console.log(
-            `🚀 [TaskScheduler] Started email-triggered task ${task.id} runId=${execution.runId} sessionId=${execution.sessionId} for messageId=${inbound.messageId} launchMs=${Date.now() - executionStartedAt}`
-          );
-          void execution.completion.finally(() => {
+          const executionStartedAt = Date.now();
+          let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
+          try {
+            execution = await this.startTaskExecution(task, {
+              triggerSource: 'webhook',
+              triggerEvent: this.emailRelayService.toWebhookEvent(inbound),
+              emailInbound: inbound,
+              emailReplyMailbox: replyMailboxEmail,
+            });
             console.log(
-              `✅ [TaskScheduler] Email-triggered task ${task.id} runId=${execution.runId} completed for messageId=${inbound.messageId}`
+              `🚀 [TaskScheduler] Started email-triggered task ${task.id} runId=${execution.runId} sessionId=${execution.sessionId} for messageId=${inbound.messageId} launchMs=${Date.now() - executionStartedAt}`
             );
+          } catch (error) {
+            this.inFlightEmailMessageIds.delete(inbound.messageId);
             this.decrementActiveRun(task.id);
+            throw error;
+          }
+          void execution.completion.finally(async () => {
+            try {
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
+              console.log(
+                `✅ [TaskScheduler] Email-triggered task ${task.id} runId=${execution.runId} completed for messageId=${inbound.messageId}`
+              );
+            } catch (error) {
+              console.warn(
+                `⚠️ [TaskScheduler] Failed to mark completed email-triggered task ${task.id} messageId=${inbound.messageId}:`,
+                error
+              );
+            } finally {
+              this.inFlightEmailMessageIds.delete(inbound.messageId);
+              this.decrementActiveRun(task.id);
+            }
           });
         }
       }

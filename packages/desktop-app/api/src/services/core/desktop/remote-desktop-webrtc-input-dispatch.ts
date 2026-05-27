@@ -54,6 +54,30 @@ export type WebRtcInputMessage =
       coordinateSystem?: WebRtcInputCoordinateSystem;
     }
   | {
+      type: 'mouseDown';
+      target: WebRtcInputTarget;
+      x: number;
+      y: number;
+      clickType?: 'left' | 'right';
+      coordinateSystem?: WebRtcInputCoordinateSystem;
+    }
+  | {
+      type: 'mouseUp';
+      target: WebRtcInputTarget;
+      x: number;
+      y: number;
+      clickType?: 'left' | 'right';
+      coordinateSystem?: WebRtcInputCoordinateSystem;
+    }
+  | {
+      type: 'mouseDrag';
+      target: WebRtcInputTarget;
+      x: number;
+      y: number;
+      clickType?: 'left' | 'right';
+      coordinateSystem?: WebRtcInputCoordinateSystem;
+    }
+  | {
       type: 'click';
       target: WebRtcInputTarget;
       x: number;
@@ -141,6 +165,9 @@ const buildPersistedWebRtcUserAction = (
     case 'focus':
       return base;
     case 'click':
+    case 'mouseDown':
+    case 'mouseDrag':
+    case 'mouseUp':
       return {
         ...base,
         details: {
@@ -474,7 +501,12 @@ export const dispatchWebRtcInput = async (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
-  if (message.type !== 'focus' && (await tryDispatchDirectDesktopWebRtcInput(sessionId, message))) {
+  if (
+    message.type !== 'focus' &&
+    (await tryDispatchDirectDesktopWebRtcInput(sessionId, message, {
+      allowCriticalInput: true,
+    }))
+  ) {
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: true,
     });
@@ -511,6 +543,24 @@ export const dispatchWebRtcInput = async (
 
     if (message.type === 'move') {
       await browserService.mouseMove(sessionId, Math.round(message.x), Math.round(message.y));
+      return;
+    }
+    if (message.type === 'mouseDown') {
+      await browserService.mouseDown(sessionId, Math.round(message.x), Math.round(message.y));
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
+      return;
+    }
+    if (message.type === 'mouseDrag') {
+      await browserService.mouseMove(sessionId, Math.round(message.x), Math.round(message.y));
+      return;
+    }
+    if (message.type === 'mouseUp') {
+      await browserService.mouseUp(sessionId, Math.round(message.x), Math.round(message.y));
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
     if (message.type === 'click') {
@@ -638,6 +688,48 @@ export const dispatchWebRtcInput = async (
     return;
   }
 
+  if (message.type === 'mouseDown') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    console.log('[remote-desktop-webrtc-input] desktop mouseDown', {
+      sessionId,
+      target: message.target,
+      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
+      resolvedPoint: point,
+    });
+    await desktopService.mouseDown(point.x, point.y, message.clickType ?? 'left');
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
+    return;
+  }
+
+  if (message.type === 'mouseDrag') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    console.log('[remote-desktop-webrtc-input] desktop mouseDrag', {
+      sessionId,
+      target: message.target,
+      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
+      resolvedPoint: point,
+    });
+    await desktopService.mouseDrag(point.x, point.y, message.clickType ?? 'left');
+    return;
+  }
+
+  if (message.type === 'mouseUp') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    console.log('[remote-desktop-webrtc-input] desktop mouseUp', {
+      sessionId,
+      target: message.target,
+      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
+      resolvedPoint: point,
+    });
+    await desktopService.mouseUp(point.x, point.y, message.clickType ?? 'left');
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
+    return;
+  }
+
   if (message.type === 'drag') {
     const startPoint = await toScreenPoint(
       message.target,
@@ -756,21 +848,24 @@ export const dispatchWebRtcInput = async (
 
 export const tryDispatchDirectDesktopWebRtcInput = async (
   sessionId: string,
-  message: WebRtcInputMessage
+  message: WebRtcInputMessage,
+  options: { allowCriticalInput?: boolean } = {}
 ): Promise<boolean> => {
   if (process.platform !== 'darwin' || message.target.streamType !== 'desktop') {
     return false;
   }
 
-  // Keep the direct macOS worker limited to high-frequency, non-critical input.
-  // Click, drag, type, and key events must go through the standard desktop
-  // automation path so failures are observable and the caller can rely on the
-  // existing Accessibility/TCC recovery behavior.
+  // Keep preflight callers from short-circuiting critical input before the
+  // normal dispatch path can persist the user action.
   if (
-    message.type === 'click' ||
-    message.type === 'drag' ||
-    message.type === 'type' ||
-    message.type === 'key'
+    !options.allowCriticalInput &&
+    (message.type === 'click' ||
+      message.type === 'mouseDown' ||
+      message.type === 'mouseDrag' ||
+      message.type === 'mouseUp' ||
+      message.type === 'drag' ||
+      message.type === 'type' ||
+      message.type === 'key')
   ) {
     return false;
   }
@@ -800,6 +895,134 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       { waitForResponse: false }
     );
     return true;
+  }
+
+  if (message.type === 'click') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    console.log('[remote-desktop-webrtc-input] direct desktop click', {
+      sessionId,
+      target: message.target,
+      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
+      resolvedPoint: point,
+    });
+    try {
+      await dispatchMacWebRtcInput({
+        type: 'click',
+        x: point.x,
+        y: point.y,
+        clickType: message.clickType ?? 'left',
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        '[remote-desktop-webrtc-input] direct desktop click failed; falling back to standard automation',
+        error
+      );
+      return false;
+    }
+  }
+
+  if (
+    message.type === 'mouseDown' ||
+    message.type === 'mouseDrag' ||
+    message.type === 'mouseUp'
+  ) {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    console.log(`[remote-desktop-webrtc-input] direct desktop ${message.type}`, {
+      sessionId,
+      target: message.target,
+      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
+      resolvedPoint: point,
+    });
+    try {
+      await dispatchMacWebRtcInput({
+        type: message.type,
+        x: point.x,
+        y: point.y,
+        clickType: message.clickType ?? 'left',
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        `[remote-desktop-webrtc-input] direct desktop ${message.type} failed; falling back to standard automation`,
+        error
+      );
+      return false;
+    }
+  }
+
+  if (message.type === 'drag') {
+    const startPoint = await toScreenPoint(
+      message.target,
+      { x: message.fromX, y: message.fromY },
+      message.coordinateSystem
+    );
+    const endPoint = await toScreenPoint(
+      message.target,
+      { x: message.toX, y: message.toY },
+      message.coordinateSystem
+    );
+    console.log('[remote-desktop-webrtc-input] direct desktop drag', {
+      sessionId,
+      target: message.target,
+      input: {
+        fromX: message.fromX,
+        fromY: message.fromY,
+        toX: message.toX,
+        toY: message.toY,
+      },
+      resolvedStartPoint: startPoint,
+      resolvedEndPoint: endPoint,
+    });
+    try {
+      await dispatchMacWebRtcInput({
+        type: 'drag',
+        fromX: startPoint.x,
+        fromY: startPoint.y,
+        toX: endPoint.x,
+        toY: endPoint.y,
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        '[remote-desktop-webrtc-input] direct desktop drag failed; falling back to standard automation',
+        error
+      );
+      return false;
+    }
+  }
+
+  if (message.type === 'type') {
+    try {
+      await dispatchMacWebRtcInput({
+        type: 'type',
+        text: message.text,
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        '[remote-desktop-webrtc-input] direct desktop type failed; falling back to standard automation',
+        error
+      );
+      return false;
+    }
+  }
+
+  if (message.type === 'key') {
+    try {
+      await dispatchMacWebRtcInput({
+        type: 'key',
+        key: message.key,
+        modifiers: message.modifiers,
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        '[remote-desktop-webrtc-input] direct desktop key failed; falling back to standard automation',
+        error
+      );
+      return false;
+    }
   }
 
   return false;

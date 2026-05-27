@@ -1157,34 +1157,6 @@ export class AvatarTool extends BaseTool {
             );
           }
 
-          // Determine output path - use custom path if provided (for pre-caching)
-          let outputPath: string;
-          let audioPath: string;
-          if (output_path) {
-            // Custom output path for pre-caching intro phrases
-            outputPath = output_path;
-            audioPath = output_path; // Internal use, not returned as URL
-            fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-          } else {
-            const sessionDirs = resolveSessionDirectories(context);
-            if (sessionDirs && context?.agentId && context?.sessionId) {
-              const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
-              fs.mkdirSync(sessionDir, { recursive: true });
-              const fileName = `speak-${Date.now()}.wav`;
-              outputPath = path.join(sessionDir, fileName);
-              audioPath = `/session-assets/${encodeURIComponent(
-                context.agentId
-              )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
-                fileName
-              )}`;
-            } else {
-              // No session - use tmpdir (lazy sessions before session is created)
-              const fileName = `speak-${Date.now()}.wav`;
-              outputPath = path.join(os.tmpdir(), fileName);
-              audioPath = outputPath;
-            }
-          }
-
           // Check for custom TTS provider
           let ttsResult: {
             path?: string;
@@ -1205,6 +1177,36 @@ export class AvatarTool extends BaseTool {
             !output_path && !force_file && Boolean(voiceSessionId && hasVoiceSession);
           const shouldGenerateFileTts = Boolean(output_path || force_file);
           const shouldSynthesizeAudio = canStreamTTS || shouldGenerateFileTts;
+          let outputPath: string | null = null;
+          let audioPath: string | null = null;
+          if (shouldSynthesizeAudio) {
+            // Determine output path lazily. Text-mode speak calls should not create
+            // phantom speech artifacts or persist a non-existent audio URL.
+            if (output_path) {
+              // Custom output path for pre-caching intro phrases
+              outputPath = output_path;
+              audioPath = output_path; // Internal use, not returned as URL
+              fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+            } else {
+              const sessionDirs = resolveSessionDirectories(context);
+              if (sessionDirs && context?.agentId && context?.sessionId) {
+                const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
+                fs.mkdirSync(sessionDir, { recursive: true });
+                const fileName = `speak-${Date.now()}.wav`;
+                outputPath = path.join(sessionDir, fileName);
+                audioPath = `/session-assets/${encodeURIComponent(
+                  context.agentId
+                )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
+                  fileName
+                )}`;
+              } else {
+                // No session - use tmpdir (lazy sessions before session is created)
+                const fileName = `speak-${Date.now()}.wav`;
+                outputPath = path.join(os.tmpdir(), fileName);
+                audioPath = outputPath;
+              }
+            }
+          }
           console.log('[AvatarTool] TTS check:', {
             sessionId: voiceSessionId,
             output_path: !!output_path,
@@ -1282,7 +1284,7 @@ export class AvatarTool extends BaseTool {
                       providerSettings.ttsModel,
                       ttsSpeed,
                       ttsLang,
-                      outputPath
+                      outputPath!
                     );
                     ttsResult = { path: customResult.path, durationMs: customResult.durationMs };
                   } catch (customErr) {
@@ -1348,7 +1350,7 @@ export class AvatarTool extends BaseTool {
               // Use sentence-splitting TTS for pipelined generation (reduces total time)
               const fileTtsTimeoutMs = getAvatarFileTtsTimeoutMs();
               const splitOutcome = (await Promise.race([
-                generateSpeechWithSentenceSplitting(processedText, outputPath, {
+                generateSpeechWithSentenceSplitting(processedText, outputPath!, {
                   voice: ttsVoice || CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
                   speed: ttsSpeed || 1.2,
                   lang: ttsLang || 'en-us',
@@ -1371,13 +1373,13 @@ export class AvatarTool extends BaseTool {
               });
 
               if (splitOutcome.kind === 'timeout') {
-                if (hasReadyAudioFile(outputPath)) {
+                if (hasReadyAudioFile(outputPath!)) {
                   console.warn(
                     `[AvatarTool] ⏱️ File TTS timed out after ${fileTtsTimeoutMs}ms, but audio file exists. Recovering with generated audio.`
                   );
                   ttsRecoveredFromTimeout = true;
                   ttsResult = {
-                    path: outputPath,
+                    path: outputPath!,
                     animations: textAnimations.length > 0 ? textAnimations : undefined,
                     emotions: textEmotions,
                   };
@@ -1402,7 +1404,7 @@ export class AvatarTool extends BaseTool {
                 }
 
                 ttsResult = {
-                  path: outputPath,
+                  path: outputPath!,
                   animations: textAnimations.length > 0 ? textAnimations : undefined,
                   emotions: textEmotions,
                 };
@@ -1451,7 +1453,7 @@ export class AvatarTool extends BaseTool {
             if (audioSkipped) {
               resultData.audioSkipped = true;
               resultData.audioSkipReason = 'text_mode';
-            } else if (!ttsDegradedReason) {
+            } else if (!ttsDegradedReason && audioPath) {
               resultData.audioPath = audioPath;
             }
             // Emit speak event with audioPath for non-streaming TTS so client can play it
@@ -1517,7 +1519,7 @@ export class AvatarTool extends BaseTool {
               context.sessionId
             );
             void updateSessionDialogContent(sessionPath, displayText, {
-              audioPath: streamed || ttsDegradedReason ? null : audioPath,
+              audioPath: streamed || audioSkipped || ttsDegradedReason ? null : audioPath,
               kind: 'spoken',
               updatedAt: Date.now(),
             });

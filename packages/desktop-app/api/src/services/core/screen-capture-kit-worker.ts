@@ -496,10 +496,11 @@ export class ScreenCaptureKitWorker {
       return this.startPromise;
     }
 
-    this.startPromise = new Promise<void>((resolve, reject) => {
-      try {
+    this.startPromise = (async () => {
+      await this.killOrphanHelpers();
+      await new Promise<void>((resolve, reject) => {
+        try {
         const startMs = Date.now();
-        void this.killOrphanHelpers();
         const helperPath = this.resolveHelperPath();
         const resolveElapsed = Date.now() - startMs;
         if (resolveElapsed > 50) {
@@ -612,10 +613,11 @@ export class ScreenCaptureKitWorker {
 
           void waitUntilReady();
         });
-      } catch (error) {
-        reject(error);
-      }
-    }).finally(() => {
+        } catch (error) {
+          reject(error);
+        }
+      });
+    })().finally(() => {
       this.startPromise = null;
     });
 
@@ -772,11 +774,11 @@ export class ScreenCaptureKitWorker {
         .filter(Boolean);
       let killedCount = 0;
       for (const line of lines) {
-        const parts = line.split(/\s+/, 3);
-        if (parts.length < 3) {
+        const match = line.match(/^(\d+)\s+(\d+)\s+(.+)$/);
+        if (!match) {
           continue;
         }
-        const [pidRaw, ppidRaw, command] = parts;
+        const [, pidRaw, ppidRaw, command] = match;
         const pid = Number(pidRaw);
         const ppid = Number(ppidRaw);
         if (!Number.isFinite(pid) || pid <= 0) {

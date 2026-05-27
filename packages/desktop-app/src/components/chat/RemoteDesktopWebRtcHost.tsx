@@ -791,7 +791,13 @@ const isNotFoundOrGoneError = (error: unknown): boolean => {
         ? error
         : String(error ?? '');
   const normalized = message.toLowerCase();
-  return normalized.includes('404') || normalized.includes('410');
+  return (
+    normalized.includes('404') ||
+    normalized.includes('410') ||
+    normalized.includes('session not found') ||
+    normalized.includes('not_found') ||
+    normalized.includes('gone')
+  );
 };
 
 const getRemoteDesktopHostFailurePayload = (error: unknown): HostWebRtcErrorPayload | null => {
@@ -875,6 +881,7 @@ export function RemoteDesktopWebRtcHostProvider({
   const pendingSessionPollTimerRef = useRef<number | null>(null);
   const pendingSessionPollInFlightRef = useRef(false);
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
+  const closedHostSessionIdsRef = useRef<Set<string>>(new Set());
   const emptyDiscoveryPollCountRef = useRef(0);
 
   const buildNoCacheHeaders = useCallback(
@@ -2302,6 +2309,13 @@ export function RemoteDesktopWebRtcHostProvider({
                   consecutiveSessionNotFoundPolls,
                   error: getErrorSummary(error),
                 });
+                closedHostSessionIdsRef.current.add(request.webrtcSessionId);
+                if (closedHostSessionIdsRef.current.size > 500) {
+                  const oldestClosedSessionId = closedHostSessionIdsRef.current.values().next().value;
+                  if (oldestClosedSessionId) {
+                    closedHostSessionIdsRef.current.delete(oldestClosedSessionId);
+                  }
+                }
                 stopHostForCurrentRequest();
               }
             } else {
@@ -2424,6 +2438,10 @@ export function RemoteDesktopWebRtcHostProvider({
           const discoveryTimestamp = discoveryUpdatedAt > 0 ? discoveryUpdatedAt : createdAt;
           const sessionKey = String(sessionRecord?.sessionId ?? '');
           if (!sessionKey) {
+            continue;
+          }
+          if (closedHostSessionIdsRef.current.has(sessionKey)) {
+            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;
           }
           if (seenPendingSessionIdsRef.current.has(sessionKey)) {

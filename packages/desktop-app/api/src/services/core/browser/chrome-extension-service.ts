@@ -790,6 +790,7 @@ export class ChromeExtensionService {
     userScriptsConfigured?: boolean;
     userScriptsLastError?: string | null;
     extensionVersion?: string | null;
+    fileSchemeAccessAllowed?: boolean | null;
   }> {
     try {
       const response = await this.sendNativeMessage({ type: 'status' }, 2000);
@@ -803,6 +804,12 @@ export class ChromeExtensionService {
         userScriptsRegistered: response.userScriptsRegistered,
         userScriptsConfigured: response.userScriptsConfigured,
         userScriptsLastError: response.userScriptsLastError ?? null,
+        fileSchemeAccessAllowed:
+          typeof response.fileSchemeAccessAllowed === 'boolean'
+            ? response.fileSchemeAccessAllowed
+            : response.fileSchemeAccessAllowed === null
+              ? null
+              : undefined,
       };
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Failed to fetch extension status:', error);

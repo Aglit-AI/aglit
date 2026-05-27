@@ -3477,6 +3477,7 @@ async function handleCaptureScreenshot(message) {
 
 async function handleStatus() {
   const probe = await probeUserScriptsSupport();
+  const fileSchemeAccessAllowed = await getFileSchemeAccessAllowed();
   if (probe) {
     state.userScriptsSupported = probe.supported;
     if (!probe.supported) {
@@ -3512,6 +3513,7 @@ async function handleStatus() {
     userScriptsRegistered: state.userScriptsRegistered,
     userScriptsConfigured: state.userScriptsConfigured,
     userScriptsLastError: state.userScriptsLastError,
+    fileSchemeAccessAllowed,
     nativeMessageSerialQueueDepth,
   };
 }
@@ -3615,6 +3617,7 @@ async function handleListTabs() {
 
 async function handleOpenTab(message) {
   const url = message?.url || 'about:blank';
+  const fileSchemeAccessAllowed = isFileUrl(url) ? await getFileSchemeAccessAllowed() : undefined;
   const active = message?.active !== false;
   const newWindow = message?.newWindow === true;
   const waitForLoad = message?.waitForLoad === true;
@@ -3644,18 +3647,27 @@ async function handleOpenTab(message) {
     }
   }
 
-  const created = newWindow
-    ? await chrome.windows
-        .create({
+  let created;
+  try {
+    created = newWindow
+      ? await chrome.windows
+          .create({
+            url,
+            focused: active,
+          })
+          .then(window => window?.tabs?.[0] || null)
+      : await chrome.tabs.create({
           url,
-          focused: active,
-        })
-        .then(window => window?.tabs?.[0] || null)
-    : await chrome.tabs.create({
-        url,
-        active,
-        ...(typeof windowId === 'number' ? { windowId } : {}),
-      });
+          active,
+          ...(typeof windowId === 'number' ? { windowId } : {}),
+        });
+  } catch (error) {
+    return {
+      ok: false,
+      error: error?.message || 'Failed to open tab.',
+      ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
+    };
+  }
 
   // Restore focus to the previously-focused window if we created a background window.
   if (!active && previousFocusedWindowId && typeof previousFocusedWindowId === 'number') {
@@ -3671,7 +3683,11 @@ async function handleOpenTab(message) {
     await waitForTabLoad(created.id, timeoutMs).catch(() => null);
   }
 
-  return { ok: true, tabId: created?.id };
+  return {
+    ok: true,
+    tabId: created?.id,
+    ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
+  };
 }
 
 async function handleNavigateTab(message) {
@@ -3683,12 +3699,9 @@ async function handleNavigateTab(message) {
     return { ok: false, error: 'Cannot navigate to a restricted URL.' };
   }
 
-  if (isFileUrl(targetUrl)) {
-    const allowed = await getFileSchemeAccessAllowed();
-    if (allowed === false) {
-      return { ok: false, error: 'File scheme access is disabled for this extension.' };
-    }
-  }
+  const fileSchemeAccessAllowed = isFileUrl(targetUrl)
+    ? await getFileSchemeAccessAllowed()
+    : undefined;
 
   const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
@@ -3739,9 +3752,14 @@ async function handleNavigateTab(message) {
       tabId: tab.id,
       url: finalTab?.url || targetUrl,
       title: finalTab?.title || '',
+      ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
     };
   } catch (error) {
-    return { ok: false, error: error?.message || 'Failed to navigate tab.' };
+    return {
+      ok: false,
+      error: error?.message || 'Failed to navigate tab.',
+      ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
+    };
   }
 }
 

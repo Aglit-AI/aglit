@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { promises as fs } from 'fs';
+import { appendFileSync, mkdirSync, promises as fs } from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
@@ -15,6 +15,7 @@ const DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const BUNDLED_PACKAGE_RESOURCES_DIR = 'workspaces';
 const SNAPSHOT_CACHE_TTL_MS = 60_000;
 const PACKAGE_MANIFEST_LOAD_CACHE_TTL_MS = 30_000;
+const BUNDLED_PACKAGE_REFERENCES_CACHE_TTL_MS = 5 * 60_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -388,12 +389,43 @@ type PackageManifestLoadCacheEntry = {
   result: Promise<{ manifest: PackageResourceManifest; source: SourceMode }>;
 };
 
+type BundledPackageReferencesCacheEntry = {
+  expiresAt: number;
+  result: Promise<PackageReferenceRecord[]>;
+};
+
 const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
 const failedReferenceCache = new WeakMap<
   FileStorageManager,
   Map<string, FailedReferenceCacheEntry>
 >();
 const packageManifestLoadCache = new Map<string, PackageManifestLoadCacheEntry>();
+let bundledPackageReferencesCache: BundledPackageReferencesCacheEntry | null = null;
+
+function logWorkspaceServiceTrace(event: string, details?: Record<string, unknown>): void {
+  const payload = {
+    ts: new Date().toISOString(),
+    source: 'service',
+    event,
+    ...(details ?? {}),
+  };
+  console.info(`[WorkspaceServiceTrace] ${event}`, payload);
+  try {
+    const configuredPath =
+      typeof process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH === 'string'
+        ? process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH.trim()
+        : '';
+    const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
+    const logPath =
+      configuredPath ||
+      path.join(homeDir, 'Library', 'Application Support', 'Aglit AI', 'logs', 'workspace-route-trace.log');
+    mkdirSync(path.dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
+  } catch {
+    // Best-effort diagnostics only.
+  }
+}
+
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
   'tasks',
@@ -1050,6 +1082,10 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     return JSON.parse(raw) as unknown;
   };
 
+  const startedAt = Date.now();
+  logWorkspaceServiceTrace('loadManifestFromDefaults:start', {
+    defaultsRoot,
+  });
   const metadata = (await readJson('metadata.json', {})) as Record<string, unknown>;
   const workspaceId =
     typeof metadata.workspaceId === 'string' && metadata.workspaceId.trim().length > 0
@@ -1104,7 +1140,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   const skills = normalizeSkills(await readJson('skills/skills.json', []));
   const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
 
-  return {
+  const manifest = {
     ...(workspaceId ? { workspaceId } : {}),
     slug,
     version:
@@ -1132,9 +1168,20 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       widgets,
     },
   };
+  const durationMs = Date.now() - startedAt;
+  if (durationMs > 1000) {
+    logWorkspaceServiceTrace('loadManifestFromDefaults:slow', {
+      defaultsRoot,
+      slug: manifest.slug,
+      workspaceId: manifest.workspaceId,
+      durationMs,
+    });
+  }
+  return manifest;
 }
 
 async function listBundledPackageResourceRoots(): Promise<string[]> {
+  const startedAt = Date.now();
   const candidates = [
     typeof process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT === 'string'
       ? process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT.trim()
@@ -1148,30 +1195,66 @@ async function listBundledPackageResourceRoots(): Promise<string[]> {
   const seen = new Set<string>();
   for (const candidate of candidates) {
     const root = path.resolve(candidate);
+    logWorkspaceServiceTrace('listBundledPackageResourceRoots:candidate', {
+      candidate,
+      root,
+    });
     if (seen.has(root) || !(await pathExists(root))) {
+      logWorkspaceServiceTrace('listBundledPackageResourceRoots:skip', {
+        candidate,
+        root,
+        seen: seen.has(root),
+      });
       continue;
     }
     seen.add(root);
     roots.push(root);
   }
+  logWorkspaceServiceTrace('listBundledPackageResourceRoots:done', {
+    roots,
+    durationMs: Date.now() - startedAt,
+  });
   return roots;
 }
 
-async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]> {
+async function listBundledPackageReferencesUncached(): Promise<PackageReferenceRecord[]> {
+  const startedAt = Date.now();
+  logWorkspaceServiceTrace('listBundledPackageReferences:uncached:start');
   const roots = await listBundledPackageResourceRoots();
   const references: PackageReferenceRecord[] = [];
   for (const root of roots) {
+    const rootStartedAt = Date.now();
+    logWorkspaceServiceTrace('listBundledPackageReferences:root:start', { root });
     let entries: string[] = [];
     try {
       const dirents = await fs.readdir(root, { withFileTypes: true });
       entries = dirents.filter(entry => entry.isDirectory()).map(entry => entry.name);
+      logWorkspaceServiceTrace('listBundledPackageReferences:root:entries', {
+        root,
+        entryCount: entries.length,
+        durationMs: Date.now() - rootStartedAt,
+      });
     } catch {
+      logWorkspaceServiceTrace('listBundledPackageReferences:root:readdirFailed', {
+        root,
+        durationMs: Date.now() - rootStartedAt,
+      });
       continue;
     }
 
     for (const entry of entries) {
+      const entryStartedAt = Date.now();
       const defaultsRoot = path.join(root, entry);
+      logWorkspaceServiceTrace('listBundledPackageReferences:entry:start', {
+        entry,
+        defaultsRoot,
+      });
       if (!(await pathExists(path.join(defaultsRoot, 'metadata.json')))) {
+        logWorkspaceServiceTrace('listBundledPackageReferences:entry:noMetadata', {
+          entry,
+          defaultsRoot,
+          durationMs: Date.now() - entryStartedAt,
+        });
         continue;
       }
 
@@ -1223,16 +1306,57 @@ async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]>
             : {}),
           ...(manifest.websiteBranding ? { websiteBranding: manifest.websiteBranding } : {}),
         });
+        logWorkspaceServiceTrace('listBundledPackageReferences:entry:done', {
+          entry,
+          defaultsRoot,
+          slug: manifest.slug,
+          workspaceId,
+          durationMs: Date.now() - entryStartedAt,
+        });
       } catch (error) {
         console.warn('[WorkspaceService] Failed to load bundled package resource', {
           defaultsRoot,
           error: error instanceof Error ? error.message : error,
         });
+        logWorkspaceServiceTrace('listBundledPackageReferences:entry:error', {
+          entry,
+          defaultsRoot,
+          error: error instanceof Error ? error.message : error,
+          durationMs: Date.now() - entryStartedAt,
+        });
       }
     }
   }
 
+  logWorkspaceServiceTrace('listBundledPackageReferences:done', {
+    rootCount: roots.length,
+    referenceCount: references.length,
+    durationMs: Date.now() - startedAt,
+  });
   return references;
+}
+
+async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]> {
+  const now = Date.now();
+  if (bundledPackageReferencesCache && bundledPackageReferencesCache.expiresAt > now) {
+    logWorkspaceServiceTrace('listBundledPackageReferences:cacheHit', {
+      expiresInMs: bundledPackageReferencesCache.expiresAt - now,
+    });
+    return bundledPackageReferencesCache.result;
+  }
+
+  logWorkspaceServiceTrace('listBundledPackageReferences:cacheMiss');
+  const result = listBundledPackageReferencesUncached().catch(error => {
+    if (bundledPackageReferencesCache?.result === result) {
+      bundledPackageReferencesCache = null;
+    }
+    throw error;
+  });
+  bundledPackageReferencesCache = {
+    result,
+    expiresAt: now + BUNDLED_PACKAGE_REFERENCES_CACHE_TTL_MS,
+  };
+  return result;
 }
 
 async function loadPackageManifest(
@@ -2404,6 +2528,7 @@ export async function getManagedResourcesSnapshot(
 export function invalidateManagedResourcesSnapshotCache(storageManager: FileStorageManager): void {
   snapshotCache.delete(storageManager);
   packageManifestLoadCache.clear();
+  bundledPackageReferencesCache = null;
 }
 
 export async function isManagedAgentId(

@@ -109,6 +109,174 @@ describe('UserOAuthRouter.refreshAccessToken', () => {
   });
 });
 
+describe('UserOAuthRouter.getGoogleAccessTokenForScopes', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
+  const createGoogleSession = (overrides: any) => ({
+    sessionId: overrides.sessionId,
+    user: {
+      id: 'google_123',
+      userId: 'user-123',
+      email: overrides.email ?? 'allen@aglit.ai',
+      firstName: 'Allen',
+      lastName: 'A',
+      provider: 'google' as const,
+      providerId: '123',
+    },
+    tokens: {
+      accessToken: overrides.accessToken ?? '',
+      refreshToken: overrides.refreshToken,
+      tokenType: 'Bearer' as const,
+      expiresAt: overrides.expiresAt ?? '2026-04-18T00:00:00.000Z',
+      scopes: overrides.scopes ?? [],
+      ...(overrides.scopeKey ? { scopeKey: overrides.scopeKey } : {}),
+    },
+    session: {
+      createdAt: overrides.createdAt ?? '2026-04-17T00:00:00.000Z',
+      lastActivity: overrides.lastActivity ?? '2026-04-19T08:00:00.000Z',
+      expiresAt: overrides.sessionExpiresAt ?? '2026-04-20T00:00:00.000Z',
+      isActive: overrides.isActive ?? true,
+    },
+  });
+
+  it('falls back to a same-account inactive Gmail-scoped refresh session', async () => {
+    const requiredScopes = [
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
+    ];
+    let unifiedStorage: UnifiedOAuthStorage = OAuthStorageHelper.createEmptyStorage();
+    unifiedStorage = OAuthStorageHelper.addSession(
+      unifiedStorage,
+      createGoogleSession({
+        sessionId: 'active-login-only',
+        accessToken: 'active-token',
+        scopes: ['openid'],
+        isActive: true,
+      })
+    );
+    unifiedStorage = OAuthStorageHelper.addSession(
+      unifiedStorage,
+      createGoogleSession({
+        sessionId: 'inactive-gmail',
+        accessToken: '',
+        refreshToken: 'refresh-gmail',
+        scopes: requiredScopes,
+        scopeKey: 'gsuite',
+        isActive: false,
+        lastActivity: '2026-04-18T08:00:00.000Z',
+      })
+    );
+
+    const storageManager = {
+      get: jest.fn().mockResolvedValue(unifiedStorage),
+      put: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const refreshRequest = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        accessToken: 'gmail-scoped-token',
+        refreshToken: 'refresh-gmail',
+        expiresIn: 3600,
+        scopes: requiredScopes,
+      }),
+    });
+    (createDesktopPublicApiClient as jest.Mock).mockReturnValue({ request: refreshRequest });
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          scope: 'openid',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          scope: requiredScopes.join(' '),
+        }),
+      }) as any;
+
+    const result = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+      storageManager,
+      requiredScopes
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      accessToken: 'gmail-scoped-token',
+      scopes: requiredScopes,
+    });
+    expect(refreshRequest).toHaveBeenCalledWith(
+      '/users/refresh-token',
+      expect.objectContaining({
+        refreshToken: 'refresh-gmail',
+        userEmail: 'allen@aglit.ai',
+        provider: 'google',
+      }),
+      expect.any(Object)
+    );
+    expect(storageManager.put).toHaveBeenCalled();
+  });
+
+  it('does not use inactive scoped Google sessions from another account', async () => {
+    const requiredScopes = [
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
+    ];
+    let unifiedStorage: UnifiedOAuthStorage = OAuthStorageHelper.createEmptyStorage();
+    unifiedStorage = OAuthStorageHelper.addSession(
+      unifiedStorage,
+      createGoogleSession({
+        sessionId: 'active-login-only',
+        email: 'allen@aglit.ai',
+        accessToken: 'active-token',
+        scopes: ['openid'],
+        isActive: true,
+      })
+    );
+    unifiedStorage = OAuthStorageHelper.addSession(
+      unifiedStorage,
+      createGoogleSession({
+        sessionId: 'inactive-other-gmail',
+        email: 'other@example.com',
+        accessToken: '',
+        refreshToken: 'refresh-other',
+        scopes: requiredScopes,
+        isActive: false,
+      })
+    );
+
+    const storageManager = {
+      get: jest.fn().mockResolvedValue(unifiedStorage),
+      put: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const refreshRequest = jest.fn();
+    (createDesktopPublicApiClient as jest.Mock).mockReturnValue({ request: refreshRequest });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        scope: 'openid',
+      }),
+    }) as any;
+
+    const result = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+      storageManager,
+      requiredScopes
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: false,
+        reason: 'google_scope_missing',
+      })
+    );
+    expect(refreshRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe('UserOAuthRouter Google auth defaults', () => {
   afterEach(() => {
     jest.restoreAllMocks();

@@ -391,6 +391,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleDoubleClick,
     handleFixedKey,
     handleKeyDown,
+    handleMouseDown,
+    handleMouseMove,
+    handleMouseUp,
     handlePointerDown,
     handlePointerEnter,
     handlePointerLeave,
@@ -839,6 +842,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         interactiveContainerRef={interactiveContainerRef}
         localCursorOverlay={localCursorOverlay}
         onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
+        onMouseDown={isRtcInteractive && !appControlPickerOpen ? handleMouseDown : undefined}
+        onMouseMove={isRtcInteractive && !appControlPickerOpen ? handleMouseMove : undefined}
+        onMouseUp={isRtcInteractive && !appControlPickerOpen ? handleMouseUp : undefined}
         onPointerDown={isRtcInteractive && !appControlPickerOpen ? handlePointerDown : undefined}
         onPointerEnter={isRtcInteractive && !appControlPickerOpen ? handlePointerEnter : undefined}
         onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}

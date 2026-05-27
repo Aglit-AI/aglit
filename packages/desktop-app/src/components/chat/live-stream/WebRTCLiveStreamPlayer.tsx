@@ -64,6 +64,9 @@ type WebRTCLiveStreamPlayerProps = {
     pulseKey: number;
   };
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
+  onMouseDown?: (event: MouseEvent<HTMLDivElement>) => void;
+  onMouseMove?: (event: MouseEvent<HTMLDivElement>) => void;
+  onMouseUp?: (event: MouseEvent<HTMLDivElement>) => void;
   onPointerDown?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerLeave?: (event: PointerEvent<HTMLDivElement>) => void;
@@ -144,6 +147,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   interactiveContainerRef,
   localCursorOverlay,
   onClick,
+  onMouseDown,
+  onMouseMove,
+  onMouseUp,
   onPointerDown,
   onPointerEnter,
   onPointerLeave,
@@ -805,6 +811,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ...(shouldUseTinyLandscapeStreamLayout ? { zIndex: 0 } : {}),
         }}
         onClick={onClick}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
         onPointerDown={onPointerDown}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}

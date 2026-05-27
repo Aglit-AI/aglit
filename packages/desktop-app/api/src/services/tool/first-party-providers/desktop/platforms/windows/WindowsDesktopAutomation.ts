@@ -499,7 +499,8 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     });
 
     if (!robot) {
-      await this.runPowerShellUser32Script(String.raw`
+      await this.requirePowerShellSuccess(
+        this.runPowerShellUser32Script(String.raw`
 $x = [Int32]${roundedX}
 $y = [Int32]${roundedY}
 $buttonDown = [uint32]${clickButton === 'right' ? 0x0008 : 0x0002}
@@ -512,7 +513,9 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
   [NativeAutomation.User32]::mouse_event($buttonUp, 0, 0, 0, [UIntPtr]::Zero)
   if ($i -lt ${clickCount - 1}) { Start-Sleep -Milliseconds 70 }
 }
-`);
+`),
+        'click'
+      );
       return;
     }
 
@@ -553,7 +556,7 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
         return;
       }
       const sendKeys = this.toPowerShellSendKeys(normalizedKey, normalizedModifiers);
-      await this.runPowerShellSendKeys(sendKeys);
+      await this.requirePowerShellSuccess(this.runPowerShellSendKeys(sendKeys), 'keyEvent');
       return;
     }
     if (normalizedModifiers.length > 0) {
@@ -570,12 +573,15 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
       const sendKeys = this.escapeForPowerShellSendKeys(text);
       if (delay > 0) {
         for (const char of text) {
-          await this.runPowerShellSendKeys(this.escapeForPowerShellSendKeys(char));
+          await this.requirePowerShellSuccess(
+            this.runPowerShellSendKeys(this.escapeForPowerShellSendKeys(char)),
+            'type'
+          );
           await new Promise(resolve => setTimeout(resolve, delay));
         }
         return;
       }
-      await this.runPowerShellSendKeys(sendKeys);
+      await this.requirePowerShellSuccess(this.runPowerShellSendKeys(sendKeys), 'type');
       return;
     }
 
@@ -594,12 +600,59 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
   async moveCursor(x: number, y: number): Promise<void> {
     const robot = await this.tryGetRobot();
     if (!robot) {
-      await this.runPowerShellUser32Script(String.raw`
+      await this.requirePowerShellSuccess(
+        this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${Math.round(x)}, [Int32]${Math.round(y)}) | Out-Null
-`);
+`),
+        'moveCursor'
+      );
       return;
     }
     robot.moveMouse(x, y);
+  }
+
+  async mouseDown(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    const robot = await this.tryGetRobot();
+    const roundedX = Math.round(x);
+    const roundedY = Math.round(y);
+    const clickButton = clickType === 'right' ? 'right' : 'left';
+    if (!robot) {
+      await this.requirePowerShellSuccess(
+        this.runPowerShellUser32Script(String.raw`
+[NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
+Start-Sleep -Milliseconds 10
+[NativeAutomation.User32]::mouse_event([uint32]${clickButton === 'right' ? 0x0008 : 0x0002}, 0, 0, 0, [UIntPtr]::Zero)
+`),
+        'mouseDown'
+      );
+      return;
+    }
+    robot.moveMouse(roundedX, roundedY);
+    robot.mouseToggle('down', clickButton);
+  }
+
+  async mouseDrag(x: number, y: number): Promise<void> {
+    await this.moveCursor(x, y);
+  }
+
+  async mouseUp(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    const robot = await this.tryGetRobot();
+    const roundedX = Math.round(x);
+    const roundedY = Math.round(y);
+    const clickButton = clickType === 'right' ? 'right' : 'left';
+    if (!robot) {
+      await this.requirePowerShellSuccess(
+        this.runPowerShellUser32Script(String.raw`
+[NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
+Start-Sleep -Milliseconds 10
+[NativeAutomation.User32]::mouse_event([uint32]${clickButton === 'right' ? 0x0010 : 0x0004}, 0, 0, 0, [UIntPtr]::Zero)
+`),
+        'mouseUp'
+      );
+      return;
+    }
+    robot.moveMouse(roundedX, roundedY);
+    robot.mouseToggle('up', clickButton);
   }
 
   async scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
@@ -613,9 +666,12 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     if (!robot) {
       const wheelFlag = vertical ? 0x0800 : 0x01000;
       const wheelDelta = -scrollAmount * 120;
-      await this.runPowerShellUser32Script(String.raw`
+      await this.requirePowerShellSuccess(
+        this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::mouse_event([uint32]${wheelFlag}, 0, 0, [Int32]${wheelDelta}, [UIntPtr]::Zero)
-`);
+`),
+        'scroll'
+      );
       return;
     }
 
@@ -634,7 +690,8 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     const robot = await this.tryGetRobot();
 
     if (!robot) {
-      await this.runPowerShellUser32Script(String.raw`
+      await this.requirePowerShellSuccess(
+        this.runPowerShellUser32Script(String.raw`
 $fromX = [Int32]${Math.round(fromX)}
 $fromY = [Int32]${Math.round(fromY)}
 $toX = [Int32]${Math.round(toX)}
@@ -646,7 +703,9 @@ Start-Sleep -Milliseconds 50
 [NativeAutomation.User32]::SetCursorPos($toX, $toY) | Out-Null
 Start-Sleep -Milliseconds 50
 [NativeAutomation.User32]::mouse_event([uint32]0x0004, 0, 0, 0, [UIntPtr]::Zero)
-`);
+`),
+        'drag'
+      );
       return;
     }
 
@@ -1371,16 +1430,6 @@ ConvertTo-Json -InputObject @($result.ToArray()) -Depth 5 -Compress
       };
     }
 
-    try {
-      await this.getRobot();
-    } catch (error) {
-      return {
-        available: false,
-        reason: 'not_implemented',
-        message: `RobotJS is not available for Windows desktop automation: ${(error as Error).message}`,
-      };
-    }
-
     const session = await this.runPowerShellJsonWithoutUser32<{
       sessionId?: number;
       userInteractive?: boolean;
@@ -1817,6 +1866,15 @@ Add-Type -AssemblyName System.Windows.Forms
     } catch (error) {
       console.error('❌ [WindowsAutomation] PowerShell automation failed:', error);
       return false;
+    }
+  }
+
+  private async requirePowerShellSuccess(
+    result: Promise<boolean>,
+    action: string
+  ): Promise<void> {
+    if (!(await result)) {
+      throw new Error(`Windows PowerShell input automation failed during ${action}`);
     }
   }
 

@@ -384,6 +384,20 @@ function normalizeEmailAgentLabel(value: unknown): string {
   return direct!;
 }
 
+function resolveEmailAgentDisplayName(value: unknown): string | null {
+  const direct = toNonEmptyString(value);
+  if (!direct) {
+    return null;
+  }
+
+  const normalized = normalizeEmailAgentLabel(direct);
+  if (normalized === 'Assistant' && direct.trim().toLowerCase() !== 'assistant') {
+    return null;
+  }
+
+  return normalized;
+}
+
 function normalizeEmailPatternList(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
@@ -415,6 +429,16 @@ function matchesAnyEmailPattern(emails: string[], patterns: string[]): boolean {
     return true;
   }
   return emails.some(email => patterns.some(pattern => matchesEmailPattern(email, pattern)));
+}
+
+function getExactEmailPatterns(patterns: string[]): string[] {
+  return Array.from(
+    new Set(
+      patterns
+        .map(pattern => normalizeEmailAddress(pattern))
+        .filter((pattern): pattern is string => Boolean(pattern))
+    )
+  );
 }
 
 function normalizeEmailTriggerAllowPolicy(value: unknown): EmailTriggerAllowPolicy {
@@ -449,7 +473,6 @@ export function matchesInboundEmailTrigger(
   if (exactTo && !recipients.some(email => normalizeEmailAddress(email) === exactTo)) {
     return false;
   }
-
   const allowedFromPatterns = normalizeEmailPatternList(trigger.allowedFromEmailPatterns);
   if (!matchesAnyEmailPattern([inbound.fromEmail], allowedFromPatterns)) {
     return false;
@@ -1607,12 +1630,22 @@ function buildGmailSearchQuery(trigger: EmailTrigger): string {
   const parts = ['is:unread', '-label:sent', '-label:drafts'];
   const from = toNonEmptyString(trigger.from);
   const to = toNonEmptyString(trigger.to);
+  const toAddresses = Array.from(
+    new Set([
+      ...(to ? [to] : []),
+      ...getExactEmailPatterns(normalizeEmailPatternList(trigger.allowedToEmailPatterns)),
+    ])
+  );
   const subject = toNonEmptyString(trigger.subjectIncludes);
   const query = toNonEmptyString(trigger.query);
   if (from) {
     parts.push(`from:${JSON.stringify(from)}`);
   }
-  if (to) {
+  if (toAddresses.length === 1) {
+    parts.push(`to:${JSON.stringify(toAddresses[0])}`);
+  } else if (toAddresses.length > 1) {
+    parts.push(`(${toAddresses.map(address => `to:${JSON.stringify(address)}`).join(' OR ')})`);
+  } else if (to) {
     parts.push(`to:${JSON.stringify(to)}`);
   }
   if (subject) {
@@ -1900,7 +1933,9 @@ export class TaskEmailRelayService {
         ) {
           normalized.toEmails = [...normalized.toEmails, connectedMailboxEmail];
         }
-        if (normalized && matchesInboundEmailTrigger(normalized, trigger)) {
+        const matchesTrigger = normalized ? matchesInboundEmailTrigger(normalized, trigger) : false;
+        const mappedSessionId = normalized ? this.resolveSessionForInbound(normalized) : null;
+        if (normalized && (matchesTrigger || mappedSessionId)) {
           inbound.push(normalized);
         }
       }
@@ -2164,6 +2199,20 @@ export class TaskEmailRelayService {
     }
 
     return null;
+  }
+
+  public resolveAgentIdForSession(sessionId: string): string | null {
+    const sessionDir = this.findSessionDirectory(sessionId, false);
+    if (!sessionDir) {
+      return null;
+    }
+
+    const sessionsDir = path.dirname(sessionDir);
+    if (path.basename(sessionsDir) !== 'sessions') {
+      return null;
+    }
+
+    return toNonEmptyString(path.basename(path.dirname(sessionsDir))) ?? null;
   }
 
   public transferSessionRelayTarget(fromSessionId: string, toSessionId: string): void {
@@ -2573,7 +2622,9 @@ export class TaskEmailRelayService {
     );
     const senderIdentityEmail =
       replyToEmail ?? connectedMailboxEmail ?? normalizeEmailAddress(target.toEmail);
-    const senderDisplayName = resolveEmailAgentLabelFromAddress(senderIdentityEmail);
+    const senderDisplayName =
+      resolveEmailAgentDisplayName(options?.agentName) ??
+      resolveEmailAgentLabelFromAddress(senderIdentityEmail);
     const fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
     const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
     const replyToHeader = null;

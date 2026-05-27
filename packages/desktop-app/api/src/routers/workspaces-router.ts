@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'child_process';
 import { createHash, randomUUID } from 'crypto';
-import { promises as fs, type Dirent } from 'fs';
+import { appendFileSync, mkdirSync, promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 
@@ -77,6 +77,30 @@ const COMPANY_NAME_OVERRIDES_BY_ID: Record<string, string> = {
 const PRIMARY_ASSISTANT_NAME_OVERRIDES_BY_SLUG: Record<string, string> = {
   'handshake-aglit': 'Handy',
 };
+
+function logWorkspaceRouteTrace(event: string, details?: Record<string, unknown>): void {
+  const payload = {
+    ts: new Date().toISOString(),
+    source: 'router',
+    event,
+    ...(details ?? {}),
+  };
+  console.info(`[WorkspaceRouterTrace] ${event}`, payload);
+  try {
+    const configuredPath =
+      typeof process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH === 'string'
+        ? process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH.trim()
+        : '';
+    const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
+    const logPath =
+      configuredPath ||
+      path.join(homeDir, 'Library', 'Application Support', 'Aglit AI', 'logs', 'workspace-route-trace.log');
+    mkdirSync(path.dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
+  } catch {
+    // Best-effort diagnostics only.
+  }
+}
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -260,6 +284,11 @@ async function refreshManagedToolRuntimeCaches(
   storageManager: FileStorageManager,
   reason: string
 ): Promise<void> {
+  const startedAt = Date.now();
+  logWorkspaceRouteTrace('refreshManagedToolRuntimeCaches:start', {
+    reason,
+    userDataPath: storageManager.userDataPath,
+  });
   try {
     const localToolsProvider =
       container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
@@ -268,6 +297,10 @@ async function refreshManagedToolRuntimeCaches(
     localToolsProvider.reloadActionToolRoots(reason);
     toolsProvider.invalidateToolCache();
     await toolsProvider.refreshToolCache();
+    logWorkspaceRouteTrace('refreshManagedToolRuntimeCaches:done', {
+      reason,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (error) {
     console.warn(
       `[WorkspaceRouter] Failed to refresh managed tool runtime caches (${reason}):`,
@@ -1499,19 +1532,48 @@ async function listSeedableCodeWorkspaceRoots(): Promise<string[]> {
 async function seedCodeWorkspaceReferencesIfEmpty(
   storageManager: FileStorageManager
 ): Promise<number> {
+  const startedAt = Date.now();
+  logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:start', {
+    userDataPath: storageManager.userDataPath,
+  });
   const existingKeys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+  logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:existingKeys', {
+    count: existingKeys.length,
+    durationMs: Date.now() - startedAt,
+  });
   if (existingKeys.length > 0) {
     return 0;
   }
 
   const workspaceRoots = await listSeedableCodeWorkspaceRoots();
+  logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:roots', {
+    count: workspaceRoots.length,
+    roots: workspaceRoots.slice(0, 20),
+    durationMs: Date.now() - startedAt,
+  });
   let seededCount = 0;
 
   for (const workspaceRoot of workspaceRoots) {
+    const rootStartedAt = Date.now();
+    logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:loadContext:start', {
+      workspaceRoot,
+    });
     const context = await loadPackageContext(workspaceRoot);
     if (!context) {
+      logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:loadContext:missing', {
+        workspaceRoot,
+        durationMs: Date.now() - rootStartedAt,
+      });
       continue;
     }
+    logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:loadContext:done', {
+      workspaceRoot,
+      packageRoot: context.packageRoot,
+      defaultsRoot: context.defaultsRoot,
+      slug: context.manifest.slug,
+      workspaceId: context.manifest.workspaceId,
+      durationMs: Date.now() - rootStartedAt,
+    });
 
     const existing = await findLatestLocalReferenceByPackageRoot(
       storageManager,
@@ -1536,9 +1598,21 @@ async function seedCodeWorkspaceReferencesIfEmpty(
       seededCount,
       userDataPath: storageManager.userDataPath,
     });
+    logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:refreshCaches:start', {
+      seededCount,
+      durationMs: Date.now() - startedAt,
+    });
     await refreshManagedToolRuntimeCaches(storageManager, 'package-references-seed-local-code');
+    logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:refreshCaches:done', {
+      seededCount,
+      durationMs: Date.now() - startedAt,
+    });
   }
 
+  logWorkspaceRouteTrace('seedCodeWorkspaceReferencesIfEmpty:done', {
+    seededCount,
+    durationMs: Date.now() - startedAt,
+  });
   return seededCount;
 }
 
@@ -4188,24 +4262,84 @@ async function listReferences(
     requestedFilters?: RequestedReferenceFilters;
   }
 ): Promise<PackageReferenceRecord[]> {
+  const startedAt = Date.now();
+  logWorkspaceRouteTrace('listReferences:start', {
+    userDataPath: storageManager.userDataPath,
+    includeInternal: options?.includeInternal === true,
+    requestedFilters: options?.requestedFilters ?? null,
+  });
   await seedCodeWorkspaceReferencesIfEmpty(storageManager);
+  logWorkspaceRouteTrace('listReferences:seed:done', {
+    durationMs: Date.now() - startedAt,
+  });
   const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+  logWorkspaceRouteTrace('listReferences:storageKeys:done', {
+    keyCount: keys.length,
+    durationMs: Date.now() - startedAt,
+  });
   const records =
     (await listEffectivePackageReferences(
       storageManager
     )) as unknown as PackageReferenceRecord[];
+  logWorkspaceRouteTrace('listReferences:effectiveReferences:done', {
+    recordCount: records.length,
+    durationMs: Date.now() - startedAt,
+  });
 
   const baseRecords = records.filter(
     (record): record is PackageReferenceRecord => !!record && isCodeWorkspaceReference(record)
   );
+  const recordsToHydrate = hasRequestedReferenceFilters(options?.requestedFilters)
+    ? baseRecords.filter(record =>
+        doesReferenceMatchRequestedFilters(record, options?.requestedFilters)
+      )
+    : baseRecords;
+  logWorkspaceRouteTrace('listReferences:hydrate:start', {
+    baseRecordCount: baseRecords.length,
+    recordsToHydrateCount: recordsToHydrate.length,
+    sample: recordsToHydrate.slice(0, 12).map(record => ({
+      id: record.id,
+      slug: record.slug,
+      sourceType: record.sourceType,
+      packageRoot: record.packageRoot,
+      defaultsRoot: record.defaultsRoot,
+      sourcePath: record.sourcePath,
+    })),
+    durationMs: Date.now() - startedAt,
+  });
   const normalizedWithManifest = await Promise.all(
-    baseRecords.map(async record => {
+    recordsToHydrate.map(async (record, index) => {
+      const recordStartedAt = Date.now();
+      logWorkspaceRouteTrace('listReferences:hydrateRecord:start', {
+        index,
+        id: record.id,
+        slug: record.slug,
+        sourceType: record.sourceType,
+        packageRoot: record.packageRoot,
+        defaultsRoot: record.defaultsRoot,
+        sourcePath: record.sourcePath,
+      });
       const context = await loadPackageContextFromReference(storageManager, record);
       if (!context) {
+        logWorkspaceRouteTrace('listReferences:hydrateRecord:missingContext', {
+          index,
+          id: record.id,
+          durationMs: Date.now() - recordStartedAt,
+        });
         return record;
       }
       const packageName = await readPackageNameFromPackageJson(context.packageRoot);
       const repositoryUrl = await readRepositoryUrlFromPackageJson(context.packageRoot);
+      logWorkspaceRouteTrace('listReferences:hydrateRecord:loadedContext', {
+        index,
+        id: record.id,
+        slug: context.manifest.slug,
+        workspaceId: context.manifest.workspaceId,
+        packageRoot: context.packageRoot,
+        defaultsRoot: context.defaultsRoot,
+        source: context.source,
+        durationMs: Date.now() - recordStartedAt,
+      });
 
       const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
         ? 'team'
@@ -4294,6 +4428,10 @@ async function listReferences(
       };
     })
   );
+  logWorkspaceRouteTrace('listReferences:hydrate:done', {
+    normalizedWithManifestCount: normalizedWithManifest.length,
+    durationMs: Date.now() - startedAt,
+  });
 
   const normalized = normalizedWithManifest.map(record => {
     const scopeType =

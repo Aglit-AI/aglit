@@ -103,6 +103,10 @@ import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
+import {
+  buildDeferredToolExecutionRecoveryHint,
+  findDeferredToolExecutionHints,
+} from '../tool/deferred-tool-execution-hints';
 
 export type ProviderIdentifier = Provider;
 export type { ActiveSessionSnapshot };
@@ -3140,6 +3144,7 @@ async function resolvePendingTodoSummary(
 ): Promise<{
   hasUnresolvedTodos: boolean;
   unresolvedMessage?: string;
+  deferredToolHint?: string;
 }> {
   if (!agentId || !sessionId) {
     return { hasUnresolvedTodos: false };
@@ -3147,11 +3152,25 @@ async function resolvePendingTodoSummary(
   try {
     const todoService = container.resolve(SessionTodoService);
     const todoCheck = await todoService.checkCanFinalize(agentId, sessionId);
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    const deferredToolHint = buildDeferredToolExecutionRecoveryHint(
+      await findDeferredToolExecutionHints(sessionPath)
+    );
     if (!todoCheck.canFinalize) {
       return {
         hasUnresolvedTodos: true,
         unresolvedMessage: todoCheck.unresolvedMessage || todoCheck.error || undefined,
+        ...(deferredToolHint ? { deferredToolHint } : {}),
       };
+    }
+    if (deferredToolHint) {
+      return { hasUnresolvedTodos: false, deferredToolHint };
     }
   } catch (error) {
     console.warn('⚠️ [ChatOrchestratorService] Failed to check session todos:', error);
@@ -4083,10 +4102,8 @@ export class ChatOrchestratorService {
         return;
       }
 
-      const { hasUnresolvedTodos, unresolvedMessage } = await resolvePendingTodoSummary(
-        agentId,
-        sessionId
-      );
+      const { hasUnresolvedTodos, unresolvedMessage, deferredToolHint } =
+        await resolvePendingTodoSummary(agentId, sessionId);
 
       const isFinalized = wasSessionFinalized(sessionId);
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
@@ -4162,8 +4179,10 @@ export class ChatOrchestratorService {
           ? `\n\nIMPORTANT: There are unresolved todos in this session. ` +
             `Resolve or cancel them before calling respond_to_user. ` +
             `If you need more information, use p1_system request_clarification.\n` +
-            `${unresolvedMessage ?? ''}`.trim()
+            `${[unresolvedMessage, deferredToolHint].filter(Boolean).join('\n\n')}`.trim()
           : '';
+        const deferredToolReminder =
+          !hasUnresolvedTodos && deferredToolHint ? `\n\n${deferredToolHint}` : '';
         const latestUserRequest = getLatestUserRequestForRecovery(agentId, sessionId);
         const latestUserAttachmentReminder = latestUserRequest?.imageAttachment
           ? `\n\nThe latest user request included an image attachment, and it has been reattached to this run. Use it as primary visual context.`
@@ -4199,7 +4218,8 @@ export class ChatOrchestratorService {
             `Before ending this run you MUST call either p1_system respond_to_user ` +
             `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
             `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
-            latestUserRequestReminder;
+            latestUserRequestReminder +
+            deferredToolReminder;
 
         // Restart the invocation asynchronously
         setImmediate(async () => {

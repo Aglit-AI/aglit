@@ -35,6 +35,7 @@ import {
 } from '../chat/chat-history-service';
 import { persistSessionAgentSnapshot } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
@@ -6343,6 +6344,11 @@ try {
           console.warn(
             `⏳ [AgentManagementService] Tool response soft-timeout: ${toolName} (${softTimeoutSeconds}s), execution continues in background`
           );
+          await stampDeferredToolSoftTimeout({
+            toolUseFilePath: pendingToolUseFilePath,
+            toolExecutionId,
+            timeoutMs: responseSoftTimeoutMs,
+          });
 
           const deferredRecoveryMs = this.resolveDeferredToolRecoveryTimeoutMillis(
             toolName,
@@ -6405,18 +6411,9 @@ try {
             timeoutMessageLines.push(`Session asset path: ${pendingSessionAssetPath}`);
           }
 
-          const deferredSoftTimeoutShouldBeError = !(
-            toolName === 'p1_custom' &&
-            typeof args?.action === 'string' &&
-            args.action === 'invoke' &&
-            /^custom_web_/i.test(
-              typeof args?.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name : ''
-            )
-          );
-
           const timeoutResult: CallToolResult = {
             content: [{ type: 'text', text: timeoutMessageLines.join('\n') }],
-            isError: deferredSoftTimeoutShouldBeError,
+            isError: false,
             _meta: {
               executionId: toolExecutionId,
               deferred: true,

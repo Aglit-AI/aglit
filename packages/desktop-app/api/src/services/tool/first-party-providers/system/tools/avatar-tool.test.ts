@@ -451,6 +451,9 @@ describe('AvatarTool', () => {
       } = require('../../../../voice/voice-tts-service');
       const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
       const { voiceWebSocketService } = require('../../../../voice/voice-websocket-service');
+      const {
+        updateSessionDialogContent,
+      } = require('../../../../chat/chat-history-service');
 
       voiceWebSocketService.hasVoiceSession.mockReturnValue(false);
       generateSpeechWithSentenceSplitting.mockClear();
@@ -478,6 +481,11 @@ describe('AvatarTool', () => {
         .filter((event: any) => event?.payload?.action === 'speak');
       expect(speakEvents.length).toBeGreaterThan(0);
       expect(speakEvents.some((event: any) => event?.payload?.audioPath)).toBe(false);
+      expect(updateSessionDialogContent).toHaveBeenCalledWith(
+        expect.any(String),
+        'I will ask before viewing that file.',
+        expect.objectContaining({ audioPath: null, kind: 'spoken' })
+      );
     });
 
     it('recovers when file TTS times out after writing audio', async () => {
