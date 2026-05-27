@@ -138,7 +138,14 @@ type UseMobileDeepLinkNotificationsProps = {
 };
 
 const MOBILE_OPEN_PATH = '/mobile/open';
-const MOBILE_OPEN_NATIVE_TARGET_PARAMS = ['deviceId', 'workspaceId', 'mode', 'followup'];
+const MOBILE_OPEN_NATIVE_TARGET_PARAMS = [
+  'deviceId',
+  'workspaceId',
+  'mode',
+  'followup',
+  'audit',
+  'loginToken',
+];
 
 const normalizeMobileOpenDeepLinkUrl = (url: string): string => {
   if (url.startsWith('aglit-ai://')) {
@@ -292,6 +299,8 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           mode: target.mode ?? undefined,
           deviceId: resolvedDeviceId,
           workspaceId: target.workspaceId ?? undefined,
+          audit: target.audit === true,
+          loginToken: target.loginToken ?? undefined,
           openLoadingImmediately: true,
         });
         return;
@@ -351,6 +360,22 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       );
     },
     [encryptionKeysRef, remoteSessionTokenRef, signingKeysRef]
+  );
+
+  const canOpenDeepLinkWithoutPublicSession = useCallback(
+    (target: any) => {
+      if (canOpenRemoteSurfaceWithoutPublicSession(target)) {
+        return true;
+      }
+      return (
+        target?.type === 'session' &&
+        typeof target.loginToken === 'string' &&
+        target.loginToken.trim().length > 0 &&
+        typeof target.deviceId === 'string' &&
+        target.deviceId.trim().length > 0
+      );
+    },
+    [canOpenRemoteSurfaceWithoutPublicSession]
   );
 
   const readPendingXOAuthRequest = useCallback(async (): Promise<PendingXOAuthRequest | null> => {
@@ -682,7 +707,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         return;
       }
 
-      if (!hasSession && !canOpenRemoteSurfaceWithoutPublicSession(target)) {
+      if (!hasSession && !canOpenDeepLinkWithoutPublicSession(target)) {
         console.log('[DeepLink] Storing pending deep link (no session yet)');
         logAppEvent('deep_link_deferred_no_session');
         pendingDeepLinkRef.current = target;
@@ -702,7 +727,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       FACEBOOK_NATIVE_STATE_MARKER,
       GOOGLE_NATIVE_OAUTH_STATE_TTL_MS,
       GOOGLE_NATIVE_STATE_MARKER,
-      canOpenRemoteSurfaceWithoutPublicSession,
+      canOpenDeepLinkWithoutPublicSession,
       hasSession,
       logAppEvent,
       openDeepLinkTarget,
@@ -780,7 +805,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   useEffect(() => {
     if (
       pendingDeepLinkRef.current &&
-      (hasSession || canOpenRemoteSurfaceWithoutPublicSession(pendingDeepLinkRef.current))
+      (hasSession || canOpenDeepLinkWithoutPublicSession(pendingDeepLinkRef.current))
     ) {
       const target = pendingDeepLinkRef.current;
       pendingDeepLinkRef.current = null;
@@ -788,7 +813,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       openDeepLinkTarget(target);
     }
   }, [
-    canOpenRemoteSurfaceWithoutPublicSession,
+    canOpenDeepLinkWithoutPublicSession,
     hasSession,
     openDeepLinkTarget,
     pendingDeepLinkRef,

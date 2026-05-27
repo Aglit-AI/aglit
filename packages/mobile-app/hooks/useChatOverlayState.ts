@@ -248,6 +248,11 @@ export function useChatOverlayState({
     renderedChatTarget.sessionId.trim().length > 0
       ? renderedChatTarget.sessionId.trim()
       : null;
+  const renderedChatLoginToken =
+    typeof renderedChatTarget?.loginToken === 'string' &&
+    renderedChatTarget.loginToken.trim().length > 0
+      ? renderedChatTarget.loginToken.trim()
+      : null;
   const renderedTargetDeviceId = resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId);
   const remoteApiBaseUrl = useMemo(
     () =>
@@ -284,6 +289,8 @@ export function useChatOverlayState({
               context: renderedChatTarget.context,
               examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
               mode: renderedChatTarget.mode ?? undefined,
+              audit: renderedChatTarget.audit === true,
+              loginToken: renderedChatTarget.loginToken ?? undefined,
               deviceId: renderedTargetDeviceId,
             })
         : null,
@@ -293,6 +300,8 @@ export function useChatOverlayState({
       renderedChatTarget?.title,
       renderedChatTarget?.context,
       renderedChatTarget?.examplePhraseFilter,
+      renderedChatTarget?.audit,
+      renderedChatTarget?.loginToken,
       renderedChatTarget?.mode,
       renderedChatTarget?.sessionId,
       renderedChatTarget?.surface,
@@ -339,7 +348,7 @@ export function useChatOverlayState({
       return null;
     }
 
-    if (!hasSession) {
+    if (!hasSession && !renderedChatLoginToken) {
       return null;
     }
 
@@ -362,6 +371,7 @@ export function useChatOverlayState({
     };
   }, [
     hasSession,
+    renderedChatLoginToken,
     accessTokenVersion,
     cachedPrefetchedHtmlEntry,
     chatHtmlContent,
@@ -516,6 +526,8 @@ export function useChatOverlayState({
     renderedChatTarget?.agentId,
     renderedChatTarget?.deviceId,
     renderedChatTarget?.initialSessionSnapshot,
+    renderedChatTarget?.audit,
+    renderedChatTarget?.loginToken,
     renderedChatTarget?.mode,
     renderedChatTarget?.sessionId,
     renderedSurfaceMode,

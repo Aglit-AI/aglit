@@ -25,6 +25,8 @@ export type DeepLinkTarget =
       mode: ChatModeParam | null;
       deviceId?: string | null;
       workspaceId?: string | null;
+      audit?: boolean;
+      loginToken?: string | null;
     }
   | {
       type: 'dashboard';
@@ -66,6 +68,8 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     const mode = isValidChatModeParam(modeParam) ? modeParam : null;
     const deviceId = readQueryParam(queryParams.deviceId) ?? null;
     const workspaceId = readQueryParam(queryParams.workspaceId) ?? null;
+    const audit = readQueryParam(queryParams.audit) === '1';
+    const loginToken = readQueryParam(queryParams.loginToken) ?? null;
 
     if (host === 'voice') {
       const agentIdFromPath = pathParts[0];
@@ -116,7 +120,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
 
     const agentId = pathParts[0];
     const sessionId = pathParts[1];
-    return { type: 'session', agentId, sessionId, mode, deviceId, workspaceId };
+    return { type: 'session', agentId, sessionId, mode, deviceId, workspaceId, audit, loginToken };
   } catch {
     return null;
   }
