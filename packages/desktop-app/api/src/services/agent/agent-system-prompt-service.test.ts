@@ -347,6 +347,11 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('completion requires proof of the rendered result');
     expect(prompt).toContain('capture or obtain a screenshot/preview image');
     expect(prompt).toContain('inspect that screenshot/image yourself');
+    expect(prompt).toContain('satisfies the user request');
+    expect(prompt).toContain('look intentional, polished, and useful');
+    expect(prompt).toContain('verify the main visible surfaces, navigation, hero/content areas, buttons, contrast');
+    expect(prompt).toContain('do not ship a superficial hue/filter overlay or tiny badge');
+    expect(prompt).toContain('If the screenshot shows a mediocre, partial, obscured, or low-quality result, iterate');
     expect(prompt).toContain(
       'For HTML/site/app and 3D model deliverables, attach both the generated file and the inspected screenshot/preview'
     );
