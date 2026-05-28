@@ -256,8 +256,8 @@ def ensure_vm_disk_size(vm_name):
     stop_vm_if_running(vm_name)
     run([tart, 'set', vm_name, '--disk-size', str(target_gb)], timeout=5 * 60)
 
-def tart_shell(vm_name, script, *, timeout=None):
-    return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout)
+def tart_shell(vm_name, script, *, timeout=None, check=True):
+    return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout, check=check)
 
 def open_tart_host_ui():
     if sys.platform != 'darwin':

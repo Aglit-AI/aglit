@@ -154,6 +154,15 @@ remove_physical_host_app_copies() {
     return 0
   fi
 
+  process_match_pattern() {
+    local pattern="$1"
+    if [[ "$pattern" == /* ]]; then
+      printf "[/]%s" "${pattern#/}"
+    else
+      printf "%s" "$pattern"
+    fi
+  }
+
   local home_app="$HOME/Applications/Aglit AI.app"
   if [[ "$SOURCE_APP" == "/Applications/Aglit AI.app" || "$SOURCE_APP" == "$home_app" ]]; then
     echo "Refusing managed rollout with a physical host install as --source-app: $SOURCE_APP" >&2
@@ -162,18 +171,20 @@ remove_physical_host_app_copies() {
   fi
 
   echo "Ensuring physical host does not have a runnable Aglit AI install..."
-  pkill -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-  pkill -f "$home_app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-  pkill -f "$SOURCE_APP/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-  pkill -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
-  pkill -f "$home_app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$home_app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/Resources/app/node_modules/cloudflared")" >/dev/null 2>&1 || true
 
   launchctl bootout "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true
   rm -f "$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
   rm -rf "/Applications/Aglit AI.app" "$home_app"
 
-  if pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 ||
-    pgrep -f "$home_app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+  if pgrep -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 ||
+    pgrep -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1; then
     echo "Physical host Aglit AI process is still running after cleanup; aborting managed rollout." >&2
     exit 1
   fi
@@ -1834,14 +1845,19 @@ test -f "$plist_path"
 	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
 	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
 	  tart_guest_agent="$(command -v tart-guest-agent || true)"
 	  tart_guest_agent_resolved=""
 	  if [ -n "$tart_guest_agent" ] && [ -e "$tart_guest_agent" ]; then
 	    tart_guest_agent_resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$tart_guest_agent" 2>/dev/null || true)"
 	  fi
-	  if [ ! -e "$screen_helper" ]; then
-	    screen_helper="$legacy_screen_helper"
-	  fi
+	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
+	    if [ -e "$helper_candidate" ]; then
+	      screen_helper="$helper_candidate"
+	      break
+	    fi
+	  done
 	  screen_helper_csreq_hex=""
 	  if [ -e "$screen_helper" ]; then
 	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
@@ -1854,7 +1870,7 @@ test -f "$plist_path"
 	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
 	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
 	    fi
-	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	      [ -e "$client" ] || continue
 	      csreq_hex="$(csreq_hex_for_client "$client")"
 	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
@@ -1863,7 +1879,7 @@ test -f "$plist_path"
 	  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
 	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
 	  done
-	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	    [ -e "$client" ] || continue
 	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
 	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
@@ -1874,6 +1890,15 @@ test -f "$plist_path"
 	killall tccd >/dev/null 2>&1 || sudo -n killall tccd >/dev/null 2>&1 || true
 	verify_screen_capture_helper_trust() {{
 	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
+	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
+	    if [ -x "$helper_candidate" ]; then
+	      screen_helper="$helper_candidate"
+	      break
+	    fi
+	  done
 	  if [ ! -x "$screen_helper" ]; then
 	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
 	    return 1
@@ -3383,14 +3408,19 @@ managed_app_path={q(app_path)}
 	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
 	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
 	  tart_guest_agent="$(command -v tart-guest-agent || true)"
 	  tart_guest_agent_resolved=""
 	  if [ -n "$tart_guest_agent" ] && [ -e "$tart_guest_agent" ]; then
 	    tart_guest_agent_resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$tart_guest_agent" 2>/dev/null || true)"
 	  fi
-	  if [ ! -e "$screen_helper" ]; then
-	    screen_helper="$legacy_screen_helper"
-	  fi
+	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
+	    if [ -e "$helper_candidate" ]; then
+	      screen_helper="$helper_candidate"
+	      break
+	    fi
+	  done
 	  screen_helper_csreq_hex=""
 	  if [ -e "$screen_helper" ]; then
 	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
@@ -3403,7 +3433,7 @@ managed_app_path={q(app_path)}
 	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
 	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
 	    fi
-	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	      [ -e "$client" ] || continue
 	      csreq_hex="$(csreq_hex_for_client "$client")"
 	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
@@ -3412,7 +3442,7 @@ managed_app_path={q(app_path)}
 	  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
 	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
 	  done
-	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	    [ -e "$client" ] || continue
 	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
 	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
@@ -3423,6 +3453,15 @@ managed_app_path={q(app_path)}
 	killall tccd >/dev/null 2>&1 || sudo -n killall tccd >/dev/null 2>&1 || true
 	verify_screen_capture_helper_trust() {{
 	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
+	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
+	    if [ -x "$helper_candidate" ]; then
+	      screen_helper="$helper_candidate"
+	      break
+	    fi
+	  done
 	  if [ ! -x "$screen_helper" ]; then
 	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
 	    return 1

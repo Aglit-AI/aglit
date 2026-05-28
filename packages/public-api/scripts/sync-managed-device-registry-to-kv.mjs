@@ -23,6 +23,14 @@ const DEVICE_ID_FILTER = (() => {
   }
   return normalizeArgValue(process.argv[index + 1]);
 })();
+const WORKSPACE_SUBDOMAIN_FILTER = (() => {
+  const index = process.argv.indexOf('--workspace-subdomain');
+  if (index === -1) {
+    return '';
+  }
+  const normalized = normalizeArgValue(process.argv[index + 1]).toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(normalized) ? normalized : '';
+})();
 const SHOULD_PROBE_HEALTH = process.argv.includes('--probe-health') || Boolean(DEVICE_ID_FILTER);
 
 function normalizeArgValue(value) {
@@ -793,6 +801,20 @@ const main = async () => {
   const registry = readRegistry();
   const workspaceSubdomainRegistrations =
     collectWorkspaceSubdomainRegistrations(readGeneratedWorkspaces());
+  if (WORKSPACE_SUBDOMAIN_FILTER) {
+    const registration = workspaceSubdomainRegistrations.get(WORKSPACE_SUBDOMAIN_FILTER);
+    if (!registration) {
+      throw new Error(
+        `No generated workspace vanity subdomain registration found for ${WORKSPACE_SUBDOMAIN_FILTER}`
+      );
+    }
+    kvPut('SUBDOMAIN_REGISTRY', WORKSPACE_SUBDOMAIN_FILTER, JSON.stringify(registration));
+    console.log(
+      `${DRY_RUN ? 'Dry run complete' : 'Registry sync complete'} for workspace subdomain ${WORKSPACE_SUBDOMAIN_FILTER}.`
+    );
+    return;
+  }
+
   if (!DEVICE_ID_FILTER) {
     for (const [subdomainHash, registration] of workspaceSubdomainRegistrations) {
       kvPut('SUBDOMAIN_REGISTRY', subdomainHash, JSON.stringify(registration));

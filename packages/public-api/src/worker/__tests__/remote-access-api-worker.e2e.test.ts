@@ -4165,6 +4165,36 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     }
   });
 
+  it('rejects workspace email code requests outside an exact enterprise allowlist', async () => {
+    const app = createApp();
+    const env = createEnv();
+
+    const response = await app.request(
+      'https://miki.aglit.ai/remote-access/api/auth?workspaceId=847c4eeb65397d80721e250d5d8615e6&mode=chat&deviceId=9ebc83c5d85d7b0e',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.8' },
+        body: JSON.stringify({
+          email: 'not-allowed@example.com',
+          requestCode: true,
+        }),
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(403);
+    const payload = await response.json();
+    expect(payload).toEqual(
+      expect.objectContaining({
+        authenticated: false,
+        authMode: 'email',
+        requiresEmail: true,
+        error: 'Forbidden',
+        allowedEmailPatterns: expect.arrayContaining(['allen@aglit.ai', 'allen@aglit.ai']),
+      })
+    );
+  });
+
   it('bootstraps workspace email verification with a rewritten upstream auth body', async () => {
     const app = createApp();
     const env = await createEnvWithRemoteWorkerIdentity();

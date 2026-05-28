@@ -182,6 +182,19 @@ const buildVanityPublicLoginHintPayload = (
     return null;
   }
 
+  const generatedWorkspace = (
+    (generatedEnterpriseWorkspaces.workspaces as Array<Record<string, unknown>> | undefined) ?? []
+  ).find(entry => {
+    const vanitySubdomains = Array.isArray(entry.vanitySubdomains) ? entry.vanitySubdomains : [];
+    return vanitySubdomains.some(
+      value => typeof value === 'string' && normalizeCompanyLookupToken(value) === token
+    );
+  });
+  const generatedHint = buildPublicLoginHintPayload(generatedWorkspace);
+  if (generatedHint) {
+    return generatedHint;
+  }
+
   const company = resolveBuiltinCompanyBySubdomain(token);
   const companyDomain = normalizeCompanyDomain(company?.companyId) ?? `${token}.com`;
   const companyLogoUrl = normalizeCompanyAssetLogoUrl(company?.companyLogoUrl);
@@ -690,6 +703,7 @@ type GeneratedEnterpriseWorkspaceBootstrap = {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: Record<string, unknown>;
   bootstrapResources?: Record<string, unknown>;
   isDemoComputer?: boolean;
@@ -815,6 +829,9 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
         : {}),
       ...(match.primaryAssistantExamplePhrases
         ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
+        : {}),
+      ...(Array.isArray(match.remoteAccessAllowedEmailPatterns)
+        ? { remoteAccessAllowedEmailPatterns: match.remoteAccessAllowedEmailPatterns }
         : {}),
       ...(match.websiteBranding ? { websiteBranding: match.websiteBranding } : {}),
       ...(match.bootstrapResources ? { bootstrapResources: match.bootstrapResources } : {}),
@@ -8304,6 +8321,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const shouldStripAuthRemoteSession =
       shouldStripCrossDeviceRemoteSession || isInitialRemoteSessionKeyBootstrap;
 
+    if (hasScopedAccessContext) {
+      await loadPublishedWorkspaceAccessPayload();
+    }
+
     const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
       hasRemoteSession,
       hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
@@ -8346,6 +8367,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const requestedCode = parsedAuthBody?.requestCode === true;
     const requestedEmail = normalizeEmailAddress(parsedAuthBody?.email);
+    const requestedVerifyCode =
+      typeof parsedAuthBody?.code === 'string' ? parsedAuthBody.code.trim() : '';
+
+    if (
+      requestedEmail &&
+      (requestedCode || requestedVerifyCode) &&
+      fallbackAuth.allowedEmailPatterns.length > 0 &&
+      !isAllowedEmailForPatterns(requestedEmail, fallbackAuth.allowedEmailPatterns)
+    ) {
+      return buildScopedAuthFallbackResponse(403, {
+        error: 'Forbidden',
+        message: 'Use an allowed workplace email to access this workspace.',
+      });
+    }
 
     const shouldReturnBareScopedAuthFallback =
       !requestedDeviceId && (authMethod === 'GET' || authMethod === 'HEAD');
@@ -8392,16 +8427,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
 
     if (requestedCode && requestedEmail) {
-      if (
-        fallbackAuth.allowedEmailPatterns.length > 0 &&
-        !isAllowedEmailForPatterns(requestedEmail, fallbackAuth.allowedEmailPatterns)
-      ) {
-        return buildScopedAuthFallbackResponse(403, {
-          error: 'Forbidden',
-          message: 'Use an allowed workplace email to access this workspace.',
-        });
-      }
-
       const clientIp =
         c.req.header('cf-connecting-ip')?.trim() ||
         c.req.header('true-client-ip')?.trim() ||
@@ -8422,8 +8447,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    const requestedVerifyCode =
-      typeof parsedAuthBody?.code === 'string' ? parsedAuthBody.code.trim() : '';
     let scopedEmailCodeVerified = false;
     if (requestedEmail && requestedVerifyCode) {
       const clientIp =
