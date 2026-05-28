@@ -1428,6 +1428,47 @@ describe('ChatTool', () => {
       expect(mockEmailRelayService.postSessionMessage).not.toHaveBeenCalled();
     });
 
+    it('marks email-bound finalized runs as errors when no final email response was delivered', async () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'merdy@aglit.ai',
+        subject: 'Email final smoke',
+        references: [],
+      });
+      jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('task-email-no-final');
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockImplementation(async () => {
+        emitGlobalSessionEvent('task-email-no-final', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage:
+            "Sure, I'll create the site and send back proof when it's done.",
+          finalMessageSource: 'provider_final_answer',
+        });
+        return true;
+      });
+
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Handle inbound email',
+          create_session_id: 'task-email-no-final',
+          agent_id: 'test-agent',
+          focus: false,
+          await_final_message: true,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(result.isError).toBe(true);
+      expect(result._meta?.emailRelayFinalResponseRequired).toBe(true);
+      expect(result._meta?.emailRelayFinalResponseDelivered).toBe(false);
+      expect(result._meta?.emailRelayFinalResponseMissing).toBe(true);
+      expect(mockEmailRelayService.postSessionMessage).not.toHaveBeenCalled();
+    });
+
     it('should resolve on session_stop and return terminal context without timeout', async () => {
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop');
       const terminalAssistantMessage =

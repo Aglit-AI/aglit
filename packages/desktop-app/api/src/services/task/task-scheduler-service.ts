@@ -862,6 +862,37 @@ function hasFinalMessageCompletionEvidence(result: unknown): boolean {
   return typeof finalMessage === 'string' && finalMessage.trim().length > 0;
 }
 
+function isAwaitFinalMessageRequested(toolArgs: Record<string, unknown>): boolean {
+  const completionMode =
+    typeof toolArgs.completion_mode === 'string'
+      ? toolArgs.completion_mode.trim().toLowerCase()
+      : typeof toolArgs.completionMode === 'string'
+        ? toolArgs.completionMode.trim().toLowerCase()
+        : '';
+  return (
+    toolArgs.await_final_message === true ||
+    toolArgs.awaitFinalMessage === true ||
+    completionMode === 'finalized'
+  );
+}
+
+function isEmailRelayFinalResponseMissing(result: unknown): boolean {
+  if (!isRecord(result)) {
+    return false;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  if (!meta) {
+    return false;
+  }
+  return (
+    meta['emailRelayFinalResponseMissing'] === true ||
+    meta['email_relay_final_response_missing'] === true ||
+    (meta['emailRelayFinalResponseRequired'] === true &&
+      meta['emailRelayFinalResponseDelivered'] !== true)
+  );
+}
+
 @singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
@@ -2192,14 +2223,14 @@ export class TaskSchedulerService {
       sessionId: implicitCreateSessionId ? executionContext.sessionId : ensuredTaskSessionId,
     });
     const resultIsError = isToolError(result);
-    const awaitFinalMessageRequested =
-      isChatSendMessage &&
-      (toolArgs.await_final_message === true || toolArgs.awaitFinalMessage === true);
+    const awaitFinalMessageRequested = isChatSendMessage && isAwaitFinalMessageRequested(toolArgs);
     const awaitFinalMessageTimedOut =
       awaitFinalMessageRequested && isAwaitFinalMessageTimedOut(result);
     const awaitFinalMessageCompleted =
       awaitFinalMessageRequested && hasFinalMessageCompletionEvidence(result);
     const awaitFinalMessageFailed = awaitFinalMessageTimedOut && !awaitFinalMessageCompleted;
+    const emailRelayFinalResponseMissing =
+      isChatSendMessage && emailInbound && isEmailRelayFinalResponseMissing(result);
     let autopilotEnforcementError: string | null = null;
     let autopilotSessionId: string | null = null;
 
@@ -2292,9 +2323,19 @@ export class TaskSchedulerService {
         `Task chat session ${ensuredTaskSessionId} timed out waiting for a final response.`
       );
     }
+    if (emailRelayFinalResponseMissing) {
+      this.appendLog(
+        context,
+        'error',
+        `Email-triggered chat session ${ensuredTaskSessionId} finished without sending a final email response.`
+      );
+    }
 
     const nodeFailed =
-      resultIsError || Boolean(autopilotEnforcementError) || awaitFinalMessageFailed;
+      resultIsError ||
+      Boolean(autopilotEnforcementError) ||
+      awaitFinalMessageFailed ||
+      emailRelayFinalResponseMissing;
 
     const finishedAt = new Date().toISOString();
     const postToolAgentId =
@@ -2322,6 +2363,7 @@ export class TaskSchedulerService {
               chatAgentId: postToolAgentId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
+              chatEmailRelayFinalResponseMissing: emailRelayFinalResponseMissing,
             }
           : {}),
       },
@@ -2338,6 +2380,16 @@ export class TaskSchedulerService {
       return {
         status: 'failed',
         error: new Error(`Timed out waiting for final message in session ${ensuredTaskSessionId}`),
+        result,
+      };
+    }
+
+    if (emailRelayFinalResponseMissing) {
+      return {
+        status: 'failed',
+        error: new Error(
+          `Email-triggered session ${ensuredTaskSessionId} did not send a final email response`
+        ),
         result,
       };
     }

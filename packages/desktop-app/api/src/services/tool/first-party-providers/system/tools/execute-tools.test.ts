@@ -115,6 +115,45 @@ describe('ExecuteToolsTool', () => {
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('returns a deferred child result instead of hanging when a child endpoint stalls', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockImplementation(() => new Promise(() => {}) as any);
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        waitForResults: true,
+        childWaitTimeoutMs: 1000,
+        calls: [
+          {
+            name: 'custom_web_chatgpt',
+            arguments: { action: 'check_login' },
+            callId: 'stalled-child-1',
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    const metaResult = (result as any)._meta?.result;
+    expect(result.isError).toBe(false);
+    expect(metaResult?.mode).toBe('await_results');
+    expect(metaResult?.deferredCount).toBe(1);
+    expect(metaResult?.results?.[0]).toMatchObject({
+      toolExecutionId: 'stalled-child-1',
+      isError: false,
+      status: 'deferred',
+    });
+    expect(metaResult?.results?.[0]?.result?._meta).toMatchObject({
+      executionId: 'stalled-child-1',
+      deferred: true,
+      timedOut: true,
+      isExecuting: true,
+    });
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('supports explicit fire-and-forget when waitForResults=false', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')

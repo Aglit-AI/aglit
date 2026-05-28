@@ -25,6 +25,7 @@ jest.mock('../remote/remote-access-service', () => {
     PUBLIC_CHAT_SESSION_TTL_MS: 30 * 60 * 1000,
     RemoteAccessService,
     getDeviceId: jest.fn(() => 'test-device-id'),
+    getManagedRemoteAccessDeviceOverrides: jest.fn(() => ({})),
   };
 });
 
@@ -1184,6 +1185,142 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Subject: Re: Update from Aglit AI: Remote email relay test');
   });
 
+  it('uses enterprise agent mailbox links for remote session config replies', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
+    const sessionDir = path.join(
+      tempRoot,
+      'agents',
+      'miki-lucas-agent',
+      'sessions',
+      'session-miki-remote-1'
+    );
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify(
+        {
+          title: 'Miki email relay test',
+          remoteAuth: {
+            authMode: 'email',
+            userEmail: 'allen@aglit.ai',
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
+      generatedAt: '2026-05-27T00:00:00.000Z',
+      references: [],
+      agents: [],
+      tasks: [
+        {
+          id: 'miki-miki-lucas-agent-email-trigger',
+          source: {} as any,
+          task: {
+            status: 'active',
+            sequence: {
+              tool: {
+                config: {
+                  agentId: 'miki-lucas-agent',
+                },
+              },
+            },
+            trigger: [
+              {
+                type: 'email',
+                mailbox: 'miki@aglit.ai',
+                to: 'miki@aglit.ai',
+              },
+            ],
+          } as any,
+        },
+      ],
+      customTools: [],
+      skills: [],
+      widgets: [],
+      conflicts: [],
+    });
+
+    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
+      ok: true,
+      accessToken: 'ya29.test',
+      scopes: ['https://www.googleapis.com/auth/gmail.send'],
+    });
+
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ id: 'sent-miki-remote-1' }),
+    })) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+
+    const result = await service.postSessionMessage('session-miki-remote-1', 'Miki replied.', {
+      agentName: 'Miki',
+      examplePhrases: ['Continue'],
+    });
+
+    expect(result.sent).toBe(true);
+    const [, init] = (fetchMock as unknown as jest.Mock).mock.calls[0] as [
+      string,
+      RequestInit | undefined,
+    ];
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const rawMime = decodeBase64Url(body.raw);
+    expect(rawMime).toContain('To: allen@aglit.ai');
+    expect(rawMime).toContain('From: "Miki" <miki@aglit.ai>');
+    expect(rawMime).toContain('mailto:miki@aglit.ai?subject=Update+from+Aglit+AI');
+    expect(rawMime).toContain('Security notice');
+    expect(rawMime).not.toContain('Demo account notice');
+    expect(rawMime).not.toContain('shared demo account');
+  });
+
+  it('uses the stored managed device id when building enterprise workspace links', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
+    fs.writeFileSync(
+      path.join(tempRoot, 'system-settings.json'),
+      JSON.stringify(
+        {
+          settings: {
+            remoteAccessDeviceId: '9ebc83c5d85d7b0e',
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    jest.spyOn(WorkspaceService, 'getManagedResourcesSnapshot').mockResolvedValue({
+      generatedAt: '2026-05-27T00:00:00.000Z',
+      references: [],
+      agents: [
+        {
+          id: 'miki-lucas-agent',
+          agent: {} as any,
+          source: {
+            workspaceId: '847c4eeb65397d80721e250d5d8615e6',
+            slug: 'miki-aglit',
+            companyId: 'miki.aglit.ai',
+          } as any,
+        },
+      ],
+      tasks: [],
+      customTools: [],
+      skills: [],
+      widgets: [],
+      conflicts: [],
+    });
+
+    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    const link = await service.createWorkspaceLink('miki-lucas-agent', { runtimePath: true });
+
+    expect(link).toBe(
+      'https://miki.aglit.ai/devices/9ebc83c5d85d7b0e?workspaceId=847c4eeb65397d80721e250d5d8615e6&deviceId=9ebc83c5d85d7b0e'
+    );
+  });
+
   it('lists inbound Gmail messages with a token that satisfies monitored mailbox scopes', async () => {
     const service = new TaskEmailRelayService({} as any);
     const scopedTokenSpy = jest
@@ -1517,7 +1654,7 @@ describe('TaskEmailRelayService', () => {
     ]);
   });
 
-  it('polls replies sent to the connected Gmail mailbox for enterprise alias triggers', async () => {
+  it('keeps enterprise alias Gmail polls scoped to the alias when a backing mailbox is also allowed', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn().mockResolvedValue({
         userSessions: {
@@ -1606,7 +1743,7 @@ describe('TaskEmailRelayService', () => {
     const listUrl = String((fetchMock as unknown as jest.Mock).mock.calls[0]?.[0] ?? '');
     const query = decodeURIComponent(new URL(listUrl).searchParams.get('q') ?? '');
     expect(query).toContain('to:"amaz@aglit.ai"');
-    expect(query).toContain('to:"allen@aglit.ai"');
+    expect(query).not.toContain('to:"allen@aglit.ai"');
     expect(inbound).toEqual([
       expect.objectContaining({
         messageId: 'msg-list-reply-1',

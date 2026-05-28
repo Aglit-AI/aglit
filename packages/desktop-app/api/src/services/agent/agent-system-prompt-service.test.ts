@@ -334,6 +334,25 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('Do NOT open session tool-use JSON files via p1_file action="view"');
   });
 
+  it('requires rendered artifact proof and screenshot inspection before completion', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('ARTIFACT COMPLETION PROOF');
+    expect(prompt).toContain('HTML apps, 3D models, visual docs');
+    expect(prompt).toContain('completion requires proof of the rendered result');
+    expect(prompt).toContain('capture or obtain a screenshot/preview image');
+    expect(prompt).toContain('inspect that screenshot/image yourself');
+    expect(prompt).toContain(
+      'For HTML/site/app and 3D model deliverables, attach both the generated file and the inspected screenshot/preview'
+    );
+    expect(prompt).toContain('report the blocker instead of claiming the artifact is complete');
+  });
+
   it('automatically appends recommended skills when the base prompt omits the macro', () => {
     const prompt = buildSystemPromptWithAssets(
       {

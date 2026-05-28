@@ -50,6 +50,9 @@ const IMAGE_TO_3D_GUIDANCE =
 const ARTIFACT_PREVIEW_GUIDANCE =
   'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, code/text files, and common 3D model files (.stl/.fbx/.obj/.glb/.gltf). For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). Include the final file path/URI in respond_to_user.';
 
+const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
+  'ARTIFACT COMPLETION PROOF: For generated sites, HTML apps, 3D models, visual docs, images, diagrams, dashboards, and other user-facing artifacts, completion requires proof of the rendered result, not just source/content inspection. Before marking the work done or calling respond_to_user, open/render the artifact, capture or obtain a screenshot/preview image, then inspect that screenshot/image yourself with the available image reader to verify it is nonblank, shows the intended artifact, and has no obvious layout or quality problems. For HTML/site/app and 3D model deliverables, attach both the generated file and the inspected screenshot/preview when replying or handing off. If the visual proof path is blocked, use the next available proof path; if no visual proof can be produced, report the blocker instead of claiming the artifact is complete.';
+
 const AUDIO_CLIP_WORKFLOW_GUIDANCE =
   'AUDIO CLIP WORKFLOW: When the user references a recording/audio clip/humming, discover candidate clips with p1_system action="list_speech_clips" and use returned audioPath values directly. Do NOT call p1_terminal or p1_file search/list just to locate clips. For MIDI/notes/chords/music-transcription lookups on clips, call list_speech_clips with tag filters first using tagsAny that includes has_midi, basic_pitch_ready, music_notes_detected, and likely_music. For remix/edit/promote-to-song requests like "this song", "make an EDM version", or "turn this into a song", prefer the primary matching tool path first and use recommended skills to guide the exact workflow when present; do not jump to local/offline generation unless the user explicitly asks for that or the primary web workflow fails. If clip reference is ambiguous, call p1_system action="start_audio_recording", create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then call p1_system action="request_clarification" to ask the user to perform/play the audio now and say "stop recording" when done. After that, call p1_system action="wait_for_message" to wait for that actual reply. Do not call end_audio_recording until the user actually replies with "stop recording". Do not infer stop from silence, timeout, elapsed time, or a guess.';
 
@@ -1048,6 +1051,7 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(sessionCompletionGuidance);
+  parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
   parts.push(todoPlanningGuidance);
   parts.push(toolWaitingGuidance);
 

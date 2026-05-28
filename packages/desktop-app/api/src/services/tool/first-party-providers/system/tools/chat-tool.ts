@@ -972,10 +972,17 @@ export class ChatTool extends ChatInvocationTool {
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
       });
+      const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
+      const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
+        finalMessageSource: finalization.finalMessageSource,
+        emailRelayFallbackSent,
+      });
+      const emailRelayFinalResponseMissing =
+        emailRelayFinalResponseRequired && !emailRelayFinalResponseDelivered;
 
       return {
         content: [{ type: 'text', text: summaryText }],
-        isError: false,
+        isError: emailRelayFinalResponseMissing,
         _meta: {
           agentId,
           sessionId,
@@ -990,6 +997,9 @@ export class ChatTool extends ChatInvocationTool {
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
           emailRelayFallbackSent,
+          emailRelayFinalResponseRequired,
+          emailRelayFinalResponseDelivered,
+          emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
@@ -1031,17 +1041,24 @@ export class ChatTool extends ChatInvocationTool {
         finalization,
         persistedAssistantMessage,
       });
-      await this.maybePostEmailRelayFallback({
+      const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
         agentId,
         responseText: answer,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
       });
+      const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
+      const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
+        finalMessageSource: finalization.finalMessageSource,
+        emailRelayFallbackSent,
+      });
+      const emailRelayFinalResponseMissing =
+        emailRelayFinalResponseRequired && !emailRelayFinalResponseDelivered;
 
       return {
         content: [{ type: 'text', text: answer }],
-        isError: false,
+        isError: emailRelayFinalResponseMissing,
         _meta: {
           agentId,
           sessionId,
@@ -1054,6 +1071,11 @@ export class ChatTool extends ChatInvocationTool {
           focusDeepLinkUrl: focusResult.deepLinkUrl,
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
+          finalMessageSource: finalization.finalMessageSource,
+          emailRelayFallbackSent,
+          emailRelayFinalResponseRequired,
+          emailRelayFinalResponseDelivered,
+          emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
@@ -1230,10 +1252,17 @@ export class ChatTool extends ChatInvocationTool {
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
       });
+      const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
+      const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
+        finalMessageSource: finalization.finalMessageSource,
+        emailRelayFallbackSent,
+      });
+      const emailRelayFinalResponseMissing =
+        emailRelayFinalResponseRequired && !emailRelayFinalResponseDelivered;
 
       return {
         content: [{ type: 'text', text: summaryText }],
-        isError: false,
+        isError: emailRelayFinalResponseMissing,
         _meta: {
           agentId,
           sessionId,
@@ -1247,6 +1276,9 @@ export class ChatTool extends ChatInvocationTool {
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
           emailRelayFallbackSent,
+          emailRelayFinalResponseRequired,
+          emailRelayFinalResponseDelivered,
+          emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
@@ -1325,19 +1357,26 @@ export class ChatTool extends ChatInvocationTool {
       finalization,
       persistedAssistantMessage,
     });
-    await this.maybePostEmailRelayFallback({
+    const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
       sessionId,
       agentId,
       responseText: answer,
       finalMessage: finalization.finalMessage,
       finalMessageSource: finalization.finalMessageSource,
     });
+    const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
+    const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
+      finalMessageSource: finalization.finalMessageSource,
+      emailRelayFallbackSent,
+    });
+    const emailRelayFinalResponseMissing =
+      emailRelayFinalResponseRequired && !emailRelayFinalResponseDelivered;
 
     const summary = this.buildFollowUpSummary(sessionId, message, answer, attachments);
 
     return {
       content: [{ type: 'text', text: summary }],
-      isError: false,
+      isError: emailRelayFinalResponseMissing,
       _meta: {
         agentId,
         sessionId,
@@ -1351,6 +1390,10 @@ export class ChatTool extends ChatInvocationTool {
         focusError: focusResult.error,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        emailRelayFallbackSent,
+        emailRelayFinalResponseRequired,
+        emailRelayFinalResponseDelivered,
+        emailRelayFinalResponseMissing,
         awaitFinalMessage: true,
         awaitFinalMessageTimedOut: finalization.timedOut,
         awaitFinalMessagePartials: finalization.partials,
@@ -1480,6 +1523,21 @@ export class ChatTool extends ChatInvocationTool {
   private hasEmailRelayTarget(sessionId: string): boolean {
     const emailRelayService = this.getEmailRelayService();
     return Boolean(emailRelayService?.getSessionRelayTarget(sessionId));
+  }
+
+  private isEmailRelayFinalResponseDelivered(options: {
+    finalMessageSource?: string;
+    emailRelayFallbackSent?: boolean;
+  }): boolean {
+    const finalMessageSource =
+      typeof options.finalMessageSource === 'string'
+        ? options.finalMessageSource.trim()
+        : '';
+    return (
+      options.emailRelayFallbackSent === true ||
+      finalMessageSource === 'respond_to_user' ||
+      finalMessageSource === 'email_relay_fallback'
+    );
   }
 
   private maybeTransferEmailRelayTargetFromContext(

@@ -21,7 +21,7 @@ type ChildExecutionResult = {
   requestedToolName: string;
   toolExecutionId: string;
   isError: boolean;
-  status: 'completed' | 'failed';
+  status: 'completed' | 'failed' | 'deferred';
   result?: unknown;
   error?: string;
 };
@@ -74,6 +74,26 @@ const normalizeOptionalString = (value: unknown): string | undefined => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const DEFAULT_CHILD_WAIT_TIMEOUT_MS = 30_000;
+const MIN_CHILD_WAIT_TIMEOUT_MS = 1_000;
+const MAX_CHILD_WAIT_TIMEOUT_MS = 120_000;
+
+const normalizeTimeoutMillis = (value: unknown, fallback: number): number => {
+  const numericValue =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim().length > 0
+        ? Number(value.trim())
+        : NaN;
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
+    return fallback;
+  }
+  return Math.max(
+    MIN_CHILD_WAIT_TIMEOUT_MS,
+    Math.min(MAX_CHILD_WAIT_TIMEOUT_MS, Math.round(numericValue))
+  );
 };
 
 const matchesPrimitiveType = (value: unknown, schemaType: string): boolean => {
@@ -397,10 +417,12 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       sessionId: string;
       parentExecutionId?: string;
       executeToolsChildCall?: boolean;
+      childWaitTimeoutMs: number;
     }
   ): Promise<ChildExecutionResult> {
     try {
-      const result = await this.executeViaEndpoint(
+      let timeoutHandle: NodeJS.Timeout | null = null;
+      const executionPromise = this.executeViaEndpoint(
         params.agentId,
         call.toolName,
         call.parameters,
@@ -411,6 +433,63 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           executeToolsChildCall: params.executeToolsChildCall === true,
         }
       );
+      const timeoutPromise = new Promise<'child_timeout'>(resolve => {
+        timeoutHandle = setTimeout(() => resolve('child_timeout'), params.childWaitTimeoutMs);
+      });
+      const outcome = await Promise.race([
+        executionPromise.then(
+          result => ({ kind: 'result' as const, result }),
+          error => ({ kind: 'error' as const, error })
+        ),
+        timeoutPromise,
+      ]);
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+
+      if (outcome === 'child_timeout') {
+        void executionPromise.catch((error: any) => {
+          this.logExecution('Deferred execute_tools child failed after wrapper returned', {
+            sessionId: params.sessionId,
+            toolName: call.toolName,
+            requestedToolExecutionId: call.requestedToolExecutionId,
+            error: error?.message || String(error),
+          });
+        });
+        const timeoutSeconds = Math.max(1, Math.round(params.childWaitTimeoutMs / 1000));
+        return {
+          index: call.index,
+          toolName: call.toolName,
+          requestedToolName: call.requestedToolName,
+          toolExecutionId: call.requestedToolExecutionId,
+          isError: false,
+          status: 'deferred',
+          result: {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `Tool ${call.toolName} did not finish within ${timeoutSeconds}s. ` +
+                  `It is still running as child execution ${call.requestedToolExecutionId}.`,
+              },
+            ],
+            isError: false,
+            _meta: {
+              executionId: call.requestedToolExecutionId,
+              deferred: true,
+              timedOut: true,
+              timeoutMs: params.childWaitTimeoutMs,
+              isExecuting: true,
+            },
+          },
+        };
+      }
+
+      if (outcome.kind === 'error') {
+        throw outcome.error;
+      }
+
+      const result = outcome.result;
       const resultMeta = isRecord(result?._meta) ? result._meta : null;
       const isError = result?.isError === true || resultMeta?.agentToolError === true;
       return {
@@ -924,6 +1003,10 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         (context.toolContext as Record<string, unknown>).executeToolsWrapperApproved === true
       );
       const waitForResults = args.waitForResults !== false && args.wait_for_results !== false;
+      const childWaitTimeoutMs = normalizeTimeoutMillis(
+        args.childWaitTimeoutMs ?? args.child_timeout_ms,
+        DEFAULT_CHILD_WAIT_TIMEOUT_MS
+      );
       const parentToolReason = normalizeOptionalString(args?.x_aglit_ai_tool_reason);
       const parentApprovalRequest =
         normalizeOptionalString(args?.x_aglit_ai_approval_request) ??
@@ -939,6 +1022,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         parentExecutionId,
         wrapperApproved,
         waitForResults,
+        childWaitTimeoutMs,
       });
 
       const preflight = await this.preflightToolCalls({
@@ -996,16 +1080,21 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
             sessionId,
             parentExecutionId,
             executeToolsChildCall: true,
+            childWaitTimeoutMs,
           })
         )
       );
       const failureCount = results.filter(result => result.isError).length;
-      const successCount = results.length - failureCount;
+      const deferredCount = results.filter(result => result.status === 'deferred').length;
+      const successCount = results.filter(
+        result => !result.isError && result.status === 'completed'
+      ).length;
 
       this.logExecution('Parallel tool execution completed', {
         dispatchedCount: toolExecutionIds.length,
         successCount,
         failureCount,
+        deferredCount,
         mode: 'await_results',
       });
 
@@ -1016,6 +1105,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           dispatchedCount: toolExecutionIds.length,
           successCount,
           failureCount,
+          deferredCount,
           errorCount: failureCount,
           results,
         },

@@ -15,6 +15,7 @@ import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
   getDeviceId,
+  getManagedRemoteAccessDeviceOverrides,
 } from '../remote/remote-access-service';
 import {
   createDesktopPublicApiClient,
@@ -28,7 +29,7 @@ const EMAIL_EVENT_TYPES = new Set([
   'gmail.message_received',
 ]);
 const GMAIL_API_BASE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
-const DEFAULT_GMAIL_MAX_RESULTS = 10;
+const DEFAULT_GMAIL_MAX_RESULTS = 50;
 const GMAIL_API_TIMEOUT_MS = 10_000;
 const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
 const GMAIL_POLL_RESULT_CACHE_TTL_MS = 2_000;
@@ -563,6 +564,22 @@ function buildMailtoHref(toEmail: string, subject: string, body: string): string
   }
   const query = params.toString();
   return query ? `mailto:${toEmail}?${query}` : `mailto:${toEmail}`;
+}
+
+function shouldUseDemoAccountEmailNotice(target: EmailSessionRelayTarget): boolean {
+  const replyMailboxEmail = normalizeEmailAddress(target.replyMailboxEmail);
+  if (replyMailboxEmail && replyMailboxEmail.endsWith('@aglit.ai')) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeRemoteAccessDeviceId(value: unknown): string | null {
+  const trimmed = toNonEmptyString(value);
+  if (!trimmed || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
 }
 
 function normalizeEmailCtaPhrases(phrases: EmailPostOptions['examplePhrases']): string[] {
@@ -1124,6 +1141,7 @@ function markdownToEmailHtml(
         ].join('')
       : '';
   const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
+  const useDemoAccountNotice = shouldUseDemoAccountEmailNotice(target);
   const examplePhraseHtml =
     examplePhrases.length > 0
       ? [
@@ -1149,7 +1167,8 @@ function markdownToEmailHtml(
     `<td class="email-footnote" style="padding-top:${examplePhrases.length > 0 ? 18 : 0}px;font-size:12px;line-height:18px;color:#64748b;">`,
     cardInnerOpen,
     'Reply to this email to send a follow-up and continue the same conversation. ',
-    'This is a shared demo account. Please avoid sending passwords, secrets, regulated data, or other sensitive information. ',
+    useDemoAccountNotice ? 'This is a shared demo account. ' : '',
+    'Please avoid sending passwords, secrets, regulated data, or other sensitive information. ',
     `<a href="${escapeHtml(UPGRADE_PLAN_URL)}" style="color:#1d4ed8;text-decoration:underline;">Upgrade your plan</a>`,
     ' for company-grade security and private deployments.',
     cardInnerClose,
@@ -1434,6 +1453,7 @@ function appendOutboundEmailTextSections(
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
   const auditHref = buildMobileAuditLinkUrl(options);
   const workspaceHref = buildMobileWorkspaceLinkUrl(workspaceUrl);
+  const useDemoAccountNotice = shouldUseDemoAccountEmailNotice(target);
 
   if (options?.auditLink) {
     const expiryLabel = new Date(options.auditLink.expiresAt).toLocaleString('en-US', {
@@ -1469,9 +1489,11 @@ function appendOutboundEmailTextSections(
 
   sections.push(
     [
-      'Demo account notice',
+      useDemoAccountNotice ? 'Demo account notice' : 'Security notice',
       'Reply to this email to send a follow-up and continue the same conversation.',
-      'This response came from a shared demo account. Do not send passwords, secrets, regulated data, or other sensitive information to this inbox.',
+      useDemoAccountNotice
+        ? 'This response came from a shared demo account. Do not send passwords, secrets, regulated data, or other sensitive information to this inbox.'
+        : 'Do not send passwords, secrets, regulated data, or other sensitive information to this inbox.',
       `Upgrade your plan for company-grade security and private deployments: ${UPGRADE_PLAN_URL}`,
     ].join('\n')
   );
@@ -1630,12 +1652,12 @@ function buildGmailSearchQuery(trigger: EmailTrigger): string {
   const parts = ['is:unread', '-label:sent', '-label:drafts'];
   const from = toNonEmptyString(trigger.from);
   const to = toNonEmptyString(trigger.to);
-  const toAddresses = Array.from(
-    new Set([
-      ...(to ? [to] : []),
-      ...getExactEmailPatterns(normalizeEmailPatternList(trigger.allowedToEmailPatterns)),
-    ])
-  );
+  const mailbox = toNonEmptyString(trigger.mailbox);
+  const explicitRecipients = Array.from(new Set([to, mailbox].filter(Boolean) as string[]));
+  const toAddresses =
+    explicitRecipients.length > 0
+      ? explicitRecipients
+      : getExactEmailPatterns(normalizeEmailPatternList(trigger.allowedToEmailPatterns));
   const subject = toNonEmptyString(trigger.subjectIncludes);
   const query = toNonEmptyString(trigger.query);
   if (from) {
@@ -1896,12 +1918,23 @@ export class TaskEmailRelayService {
     const now = Date.now();
     const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
     if (cachedPoll && cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) {
+      this.appendDebugLog('gmailPollBackoffCache', {
+        mailbox: connectedMailboxEmail ?? 'unknown',
+        query,
+        cachedMessages: cachedPoll.inbound.length,
+        remainingBackoffMs: cachedPoll.backoffUntil - now,
+      });
       console.log(
         `📬 [TaskEmailRelay] Using backoff cache mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length} remainingBackoffMs=${cachedPoll.backoffUntil - now}`
       );
       return cachedPoll.inbound.filter(message => !seenProcessed.has(message.messageId));
     }
     if (cachedPoll && cachedPoll.expiresAt > now) {
+      this.appendDebugLog('gmailPollWarmCache', {
+        mailbox: connectedMailboxEmail ?? 'unknown',
+        query,
+        cachedMessages: cachedPoll.inbound.length,
+      });
       console.log(
         `📬 [TaskEmailRelay] Using warm poll cache mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length}`
       );
@@ -1947,6 +1980,14 @@ export class TaskEmailRelayService {
         consecutive429Count: 0,
         inbound,
       });
+      this.appendDebugLog('gmailPollFetched', {
+        mailbox: connectedMailboxEmail ?? 'unknown',
+        query,
+        gmailListMessageCount: messages.length,
+        fetchedMessages: inbound.length,
+        processedIds: processedMessageIds.length,
+        durationMs: Date.now() - startedAt,
+      });
       console.log(
         `📬 [TaskEmailRelay] Gmail poll mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} fetchedMessages=${inbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
       );
@@ -1964,6 +2005,13 @@ export class TaskEmailRelayService {
           backoffUntil: retryAfterMs,
           consecutive429Count,
           inbound: cachedPoll?.inbound ?? [],
+        });
+        this.appendDebugLog('gmailPollRateLimited', {
+          mailbox: connectedMailboxEmail ?? 'unknown',
+          query,
+          consecutive429Count,
+          cachedMessages: cachedPoll?.inbound.length ?? 0,
+          backoffUntil: new Date(retryAfterMs).toISOString(),
         });
         console.warn(
           `⚠️ [TaskEmailRelay] Gmail poll rate limited mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} consecutive429Count=${consecutive429Count} backoffUntil=${new Date(retryAfterMs).toISOString()}`
@@ -2518,7 +2566,8 @@ export class TaskEmailRelayService {
     if (!target) {
       return { sent: false, reason: 'no_target' };
     }
-    return this.postMessage(target, markdown, options);
+    const effectiveTarget = await this.withResolvedSessionReplyMailbox(sessionId, target);
+    return this.postMessage(effectiveTarget, markdown, options);
   }
 
   public async postToolApprovalRequest(
@@ -2895,6 +2944,103 @@ export class TaskEmailRelayService {
     };
   }
 
+  private readStoredRemoteAccessDeviceId(): string | null {
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    if (!userDataPath) {
+      return null;
+    }
+
+    const settingsPath = path.join(userDataPath, 'system-settings.json');
+    if (!fs.existsSync(settingsPath)) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
+      const settings =
+        parsed.settings && typeof parsed.settings === 'object'
+          ? (parsed.settings as Record<string, unknown>)
+          : parsed;
+      return normalizeRemoteAccessDeviceId(settings.remoteAccessDeviceId);
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveWorkspaceLinkDeviceId(): string {
+    return (
+      normalizeRemoteAccessDeviceId(getManagedRemoteAccessDeviceOverrides().deviceId) ??
+      this.readStoredRemoteAccessDeviceId() ??
+      getDeviceId()
+    );
+  }
+
+  private async resolveAgentEmailReplyMailbox(agentId: string): Promise<string | null> {
+    const trimmedAgentId = toNonEmptyString(agentId);
+    if (!trimmedAgentId) {
+      return null;
+    }
+
+    try {
+      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+      for (const entry of snapshot.tasks) {
+        const task = entry.task as unknown as Record<string, unknown>;
+        if (task.status !== 'active') {
+          continue;
+        }
+
+        const sequence = task.sequence as Record<string, unknown> | undefined;
+        const tool = sequence?.tool as Record<string, unknown> | undefined;
+        const config = tool?.config as Record<string, unknown> | undefined;
+        if (toNonEmptyString(config?.agentId) !== trimmedAgentId) {
+          continue;
+        }
+
+        const triggers = Array.isArray(task.trigger) ? task.trigger : [];
+        for (const trigger of triggers) {
+          if (!trigger || typeof trigger !== 'object') {
+            continue;
+          }
+          const emailTrigger = trigger as Pick<EmailTrigger, 'type' | 'mailbox' | 'to'>;
+          if (emailTrigger.type !== 'email') {
+            continue;
+          }
+          const mailbox = this.resolveMailboxIdentity(emailTrigger);
+          if (mailbox !== 'default') {
+            return mailbox;
+          }
+        }
+      }
+    } catch {
+      return null;
+    }
+
+    return null;
+  }
+
+  private async withResolvedSessionReplyMailbox(
+    sessionId: string,
+    target: EmailSessionRelayTarget
+  ): Promise<EmailSessionRelayTarget> {
+    if (normalizeEmailAddress(target.replyMailboxEmail)) {
+      return target;
+    }
+
+    const agentId = this.resolveAgentIdForSession(sessionId);
+    const replyMailboxEmail = agentId ? await this.resolveAgentEmailReplyMailbox(agentId) : null;
+    if (!replyMailboxEmail) {
+      return target;
+    }
+
+    return {
+      ...target,
+      replyMailboxEmail,
+    };
+  }
+
   public async createWorkspaceLink(
     agentId: string,
     options?: { runtimePath?: boolean }
@@ -2903,7 +3049,7 @@ export class TaskEmailRelayService {
     if (!trimmedAgentId) {
       return null;
     }
-    const deviceId = getDeviceId();
+    const deviceId = this.resolveWorkspaceLinkDeviceId();
 
     try {
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);

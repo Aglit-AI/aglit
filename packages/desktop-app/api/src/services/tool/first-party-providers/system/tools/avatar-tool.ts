@@ -21,6 +21,7 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
+import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 
 /**
  * User info for variable substitution in avatar speak text
@@ -302,7 +303,6 @@ import {
 import { resolveSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
-import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import {
   AVATAR_MODELS,
@@ -585,69 +585,6 @@ function axisAngleToQuat(
 export class AvatarTool extends BaseTool {
   get id(): string {
     return 'p1_avatar';
-  }
-
-  private async postEmailRelayForSpeak(
-    sessionId: string | undefined,
-    displayText: string,
-    context?: ToolExecutionContext
-  ): Promise<void> {
-    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    const trimmedText = typeof displayText === 'string' ? displayText.trim() : '';
-    if (!trimmedSessionId || !trimmedText || context?.id?.includes('email_relay_speak')) {
-      return;
-    }
-
-    try {
-      const emailRelayService = container.resolve(TaskEmailRelayService);
-      if (!emailRelayService.getSessionRelayTarget(trimmedSessionId)) {
-        return;
-      }
-
-      let agentName: string | undefined;
-      let examplePhrases: Array<string | { phrase?: string | null } | null> = [];
-      const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
-      if (agentId) {
-        try {
-          const agentManagementService = container.resolve(AgentManagementService);
-          const agent = await agentManagementService.getAgent(agentId);
-          agentName = agent?.name?.trim() || agentId;
-          if (Array.isArray(agent?.examplePhrases)) {
-            examplePhrases = agent.examplePhrases;
-          }
-        } catch {
-          agentName = agentId;
-        }
-      }
-
-      const workspaceLink = agentId
-        ? await emailRelayService.createWorkspaceLink(agentId).catch(() => null)
-        : null;
-      const auditLink = agentId
-        ? await emailRelayService
-            .createAuditLink(agentId, trimmedSessionId, { workspaceUrl: workspaceLink })
-            .catch(() => null)
-        : null;
-      const result = await emailRelayService.postSessionMessage(trimmedSessionId, trimmedText, {
-        agentName,
-        auditLink,
-        examplePhrases: examplePhrases
-          .map(entry => (typeof entry === 'string' ? entry : entry?.phrase))
-          .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
-          .map(entry => entry.trim()),
-        workspaceLink,
-      });
-      if (!result.sent && result.reason !== 'no_target') {
-        console.warn(
-          `[AvatarTool] Failed to post speak text to email relay for session ${trimmedSessionId}: ${result.reason}${result.error ? ` (${result.error})` : ''}`
-        );
-      }
-    } catch (error) {
-      console.warn(
-        `[AvatarTool] Email relay speak post failed for session ${trimmedSessionId}:`,
-        error
-      );
-    }
   }
 
   get name(): string {
@@ -1030,8 +967,9 @@ export class AvatarTool extends BaseTool {
         case 'speak': {
           // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
           const processedText = await substituteVariables(text!);
-          const emailRelayDisplayText = stripNamespaceMarkers(processedText);
-          await this.postEmailRelayForSpeak(sessionId, emailRelayDisplayText, context);
+          // Avatar speech is UI/audio output only. Email-bound sessions are delivered by
+          // respond_to_user or final-message fallback so progress acknowledgements do not
+          // become duplicate outbound emails.
           const speakAnimation = resolvedSpeakAction;
           const speakEmotion = resolvedSpeakEmotion;
           const shouldUseDipMotion =
@@ -1524,6 +1462,7 @@ export class AvatarTool extends BaseTool {
               updatedAt: Date.now(),
             });
           }
+          await this.postEmailRelayForSpeak(displayText, context);
           break;
         }
         case 'look_at':
@@ -1678,6 +1617,47 @@ export class AvatarTool extends BaseTool {
       return this.createErrorResult(error.message || 'Avatar action failed', {
         windowId: 'system',
       });
+    }
+  }
+
+  private async postEmailRelayForSpeak(
+    text: string,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    const trimmedSessionId =
+      typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+        ? context.sessionId.trim()
+        : null;
+    const trimmedText = typeof text === 'string' ? text.trim() : '';
+    if (!trimmedSessionId || !trimmedText) {
+      return;
+    }
+
+    const executionId =
+      typeof context?.id === 'string' && context.id.trim().length > 0 ? context.id.trim() : '';
+    if (executionId.includes('email_relay_speak')) {
+      return;
+    }
+
+    try {
+      const emailRelayService = container.resolve(TaskEmailRelayService);
+      if (!emailRelayService.getSessionRelayTarget(trimmedSessionId)) {
+        return;
+      }
+
+      const result = await emailRelayService.postSessionMessage(trimmedSessionId, trimmedText, {
+        auditLinkLabel: 'View task',
+      });
+      if (!result.sent && result.reason && result.reason !== 'no_target') {
+        console.warn(
+          `[AvatarTool] Failed to post email progress message for session ${trimmedSessionId}: ${result.reason}${result.error ? ` (${result.error})` : ''}`
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `[AvatarTool] Failed to post email progress message for session ${trimmedSessionId}:`,
+        error
+      );
     }
   }
 

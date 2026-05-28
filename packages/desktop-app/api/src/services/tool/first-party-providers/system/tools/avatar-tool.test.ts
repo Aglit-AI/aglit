@@ -126,7 +126,7 @@ describe('AvatarTool', () => {
   });
 
   describe('speak email relay', () => {
-    it('posts spoken text to an email-bound session', async () => {
+    it('posts spoken progress text to an email-bound session', async () => {
       const postSessionMessage = jest.fn().mockResolvedValue({ sent: true });
       (container.resolve as jest.Mock).mockImplementation((token: any) => {
         if (token?.name === 'TaskEmailRelayService') {
@@ -164,16 +164,9 @@ describe('AvatarTool', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(postSessionMessage).toHaveBeenCalledWith(
-        'email-session',
-        'OK.',
-        expect.objectContaining({
-          agentName: 'Merdy',
-          auditLink: 'https://app.aglit.ai/audit',
-          examplePhrases: ['Run QA'],
-          workspaceLink: 'https://app.aglit.ai/workspace',
-        })
-      );
+      expect(postSessionMessage).toHaveBeenCalledWith('email-session', 'OK.', {
+        auditLinkLabel: 'View task',
+      });
     });
 
     it('does not repost internal email relay speech playback', async () => {

@@ -7,6 +7,7 @@ import { Agent } from 'undici';
 
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
+const MODEL_PROXY_TOKEN_PREFIX = 'aglit_model_proxy_v1.';
 function timeStart(_label: string): () => void {
   if (!TIMING_ENABLED) return () => {};
   const start = performance.now();
@@ -15,6 +16,14 @@ function timeStart(_label: string): () => void {
     // Timing logs disabled - enable via AGLIT_PROVIDER_TIMING=1
   };
 }
+
+const normalizeScopedToken = (value: string | null | undefined): string | null => {
+  const trimmed = typeof value === 'string' ? value.trim().replace(/^Bearer\s+/i, '') : '';
+  return trimmed ? trimmed : null;
+};
+
+const isModelProxyToken = (value: string | null | undefined): boolean =>
+  Boolean(normalizeScopedToken(value)?.startsWith(MODEL_PROXY_TOKEN_PREFIX));
 
 const preferGeminiFlashPreviewModel = (
   provider: Provider | string | null | undefined,
@@ -2644,6 +2653,8 @@ export interface InvokeSessionOptions {
     mimeType: string;
   };
   requestScopedPublicApiToken?: string | null;
+  requestScopedModelProxyToken?: string | null;
+  requestScopedUserToken?: string | null;
   /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
   hidden?: boolean;
 }
@@ -2887,16 +2898,27 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     imageAttachment,
     prewarm = false,
     requestScopedPublicApiToken = null,
+    requestScopedModelProxyToken = null,
+    requestScopedUserToken = null,
   } = options;
 
   try {
+    const legacyRequestScopedToken = normalizeScopedToken(requestScopedPublicApiToken);
+    const resolvedModelProxyToken =
+      normalizeScopedToken(requestScopedModelProxyToken) ??
+      (isModelProxyToken(legacyRequestScopedToken) ? legacyRequestScopedToken : null);
+    const resolvedUserToken =
+      normalizeScopedToken(requestScopedUserToken) ??
+      (legacyRequestScopedToken && !isModelProxyToken(legacyRequestScopedToken)
+        ? legacyRequestScopedToken
+        : null);
     appendAglitProxyDebugLog('invoke_session', {
       agentId,
       sessionId,
       provider,
-      hasRequestScopedPublicApiToken:
-        typeof requestScopedPublicApiToken === 'string' &&
-        requestScopedPublicApiToken.trim().length > 0,
+      hasRequestScopedPublicApiToken: Boolean(legacyRequestScopedToken),
+      hasRequestScopedModelProxyToken: Boolean(resolvedModelProxyToken),
+      hasRequestScopedUserToken: Boolean(resolvedUserToken),
       model,
       reasoningEffort,
       isSubInvocation,
@@ -2909,13 +2931,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          ...(typeof requestScopedPublicApiToken === 'string' &&
-          requestScopedPublicApiToken.trim().length > 0
-            ? {
-                'x-aglit-model-proxy-token': requestScopedPublicApiToken.trim(),
-                'x-aglit-user-token': requestScopedPublicApiToken.trim(),
-              }
+          ...(resolvedModelProxyToken
+            ? { 'x-aglit-model-proxy-token': resolvedModelProxyToken }
             : {}),
+          ...(resolvedUserToken ? { 'x-aglit-user-token': resolvedUserToken } : {}),
         },
         dispatcher: INTERNAL_FETCH_DISPATCHER,
         body: JSON.stringify({

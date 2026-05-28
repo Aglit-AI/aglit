@@ -886,6 +886,85 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
   });
 
+  it('fails email-triggered chat sends when no final email response was delivered', async () => {
+    const service = createService();
+    service.emailRelayService.parseInboundMessage.mockReturnValue({
+      eventType: 'email.received',
+      text: 'Make a small site.',
+      threadId: 'thread-no-final',
+      messageId: 'message-no-final',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['lucas@aglit.ai'],
+      ccEmails: [],
+      subject: 'Site request',
+    });
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: true,
+        _meta: {
+          sessionId: 'email-chat-session-no-final',
+          agentId: 'xai-lucas-agent',
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: false,
+          emailRelayFinalResponseRequired: true,
+          emailRelayFinalResponseDelivered: false,
+          emailRelayFinalResponseMissing: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-email-no-final',
+      name: 'Email Task',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-email-no-final',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'xai-lucas-agent',
+        arguments: {
+          action: 'send_message',
+          message: 'Handle the inbound email request fully.',
+          await_final_message: true,
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+
+    const context = {
+      taskId: 'task-email-no-final',
+      taskName: 'Email Task',
+      runId: 'run-email-no-final',
+      sessionId: 'task-task-email-no-final-run-email-no-final',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'webhook',
+      event: {
+        eventType: 'email.received',
+        payload: {},
+        headers: {},
+        receivedAt: new Date().toISOString(),
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.message).toContain('did not send a final email response');
+    expect(context.nodes['node-email-no-final']?.status).toBe('failed');
+    expect(
+      context.nodes['node-email-no-final']?.metadata?.chatEmailRelayFinalResponseMissing
+    ).toBe(true);
+  });
+
   it('adds Slack context to chat prompts and binds Slack thread to session', async () => {
     const service = createService();
     const inbound = {

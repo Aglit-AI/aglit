@@ -273,6 +273,41 @@ describe('chat-orchestrator invokeSession', () => {
     );
   });
 
+  it('does not forward model-proxy tokens as user tokens for internal session invocation', async () => {
+    process.env.SERVER_HOST = '0.0.0.0';
+    process.env.SERVER_PORT = '49118';
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'session_stop' })}\n\n`));
+        controller.close();
+      },
+    });
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      orchestrator.invokeSession({
+        agentId: 'root-agent',
+        sessionId: 'test-session',
+        query: 'hello',
+        provider: 'codex',
+        requestScopedPublicApiToken: 'aglit_model_proxy_v1.payload.signature',
+      })
+    ).resolves.toBe(true);
+
+    const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.headers as
+      | Record<string, string>
+      | undefined;
+    expect(headers?.['x-aglit-model-proxy-token']).toBe('aglit_model_proxy_v1.payload.signature');
+    expect(headers).not.toHaveProperty('x-aglit-user-token');
+  });
+
   it('uses the normalized internal server URL for hidden session invocation', async () => {
     process.env.SERVER_HOST = '::';
     process.env.PORT = '49222';

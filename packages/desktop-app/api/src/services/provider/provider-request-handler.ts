@@ -3336,7 +3336,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
         const aglitPublicModelProxyToken = await resolveAglitPublicModelProxyAccessToken(
           storageManager,
-          requestScopedPublicApiToken,
+          requestScopedModelProxyToken,
           {
             allowDesktopTokenFallback: !isRemoteAccessProviderRequest,
           }
