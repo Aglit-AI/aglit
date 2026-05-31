@@ -23,6 +23,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     androidGaMeasurementId,
     surfaceMode,
     remoteApiBaseUrl,
+    remoteDeviceId,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -47,6 +48,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     renderedChatTarget && typeof renderedChatTarget.workspaceId === 'string'
       ? renderedChatTarget.workspaceId.trim() || null
       : null;
+  const embeddedDeviceId =
+    (renderedChatTarget && typeof renderedChatTarget.deviceId === 'string'
+      ? renderedChatTarget.deviceId.trim()
+      : '') ||
+    (typeof remoteDeviceId === 'string' ? remoteDeviceId.trim() : '') ||
+    null;
   const embeddedSnapshotSessionId = renderedChatTarget?.sessionId ?? null;
   const embeddedSnapshotChatMode =
     renderedChatTarget?.mode === 'voice' || renderedChatTarget?.mode === 'speak' ? 'voice' : 'text';
@@ -70,6 +77,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   return `
 (function () {
   var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
+  var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
   var aglitMobileBridgeBootStartedAt =
     typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
@@ -91,15 +99,20 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
       var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
+      var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
       var embeddedPendingLaunchMessage = ${JSON.stringify(embeddedPendingLaunchMessage)};
+      if (embeddedDeviceId) {
+        window.__AGLIT_REMOTE_DEVICE_ID__ = embeddedDeviceId;
+      }
       if (embeddedSnapshotAgentId) {
         window.__AGLIT_EMBEDDED_AGENT_ID__ = embeddedSnapshotAgentId;
         window.__AGLIT_EMBEDDED_CHAT_TARGET__ = {
           agentId: embeddedSnapshotAgentId,
           sessionId: embeddedSnapshotSessionId || null,
           workspaceId: embeddedWorkspaceId || null,
+          deviceId: embeddedDeviceId || null,
           mode: embeddedSnapshotChatMode,
         };
       }
@@ -159,6 +172,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               sessionId: embeddedSnapshotSessionId,
               agentId: embeddedSnapshotAgentId,
               workspaceId: embeddedWorkspaceId || null,
+              deviceId: embeddedDeviceId || null,
               message: firstUserMessage,
               createdAt: Date.now()
             };

@@ -495,6 +495,7 @@ export function useChatOverlayState({
       csrfTokenToRestore,
       renderedChatTarget,
       surfaceMode: renderedSurfaceMode,
+      remoteDeviceId: renderedChatTargetDeviceId,
       parseCompositeAgentId,
       remoteSessionIdToRestore,
       remoteSessionTokenToRestore,

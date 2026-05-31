@@ -108,6 +108,19 @@ export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
       const canReuseCurrentServerPublicKey = !deviceId || previousActiveDeviceId === deviceId;
       const usableServerPublicKey =
         sessionServerPublicKey ?? (canReuseCurrentServerPublicKey ? currentServerPublicKey : null);
+      if (deviceId && previousActiveDeviceId !== deviceId && !sessionServerPublicKey) {
+        derivedAesKeyRef.current = null;
+        if (currentEncryptionKeys?.privateKeyBase64) {
+          encryptionKeysRef.current = {
+            ...currentEncryptionKeys,
+            serverPublicKeyBase64: '',
+          };
+          void SecureStore.setItemAsync(
+            encryptionKeysStorageKey,
+            JSON.stringify(encryptionKeysRef.current)
+          ).catch(() => {});
+        }
+      }
       if (session?.sessionToken && session.sessionId && usableServerPublicKey) {
         remoteSessionTokenRef.current = session.sessionToken;
         remoteSessionIdRef.current = session.sessionId;

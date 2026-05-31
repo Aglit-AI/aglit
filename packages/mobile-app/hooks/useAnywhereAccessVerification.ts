@@ -1075,15 +1075,29 @@ export function useAnywhereAccessVerification(props: any) {
             const existingDeviceSession = remoteSessionByDeviceRef.current[targetDeviceId] as
               | { serverPublicKey?: string }
               | undefined;
+            const resolvedServerPublicKey =
+              payloadServerPublicKey || existingDeviceSession?.serverPublicKey || '';
+            if (!resolvedServerPublicKey) {
+              if (
+                await bootstrapRemoteSessionKeys(
+                  targetDeviceId,
+                  'request-challenge:add-flow missing target encryption key'
+                )
+              ) {
+                handleAnywhereAccessComplete('request-challenge:add-flow bootstrapped crypto');
+                return;
+              }
+              setVisibleTwoFactorError(
+                'Verification code required for this computer. Please send a new code.'
+              );
+              return;
+            }
             const nextMap = {
               ...remoteSessionByDeviceRef.current,
               [targetDeviceId]: {
                 sessionId: payloadSessionId,
                 sessionToken: payloadSessionToken,
-                serverPublicKey:
-                  payloadServerPublicKey ||
-                  existingDeviceSession?.serverPublicKey ||
-                  encryptionKeysRef.current?.serverPublicKeyBase64,
+                serverPublicKey: resolvedServerPublicKey,
               },
             };
             persistRemoteSessionMap(nextMap);
@@ -1121,15 +1135,31 @@ export function useAnywhereAccessVerification(props: any) {
             const existingDeviceSession = remoteSessionByDeviceRef.current[targetDeviceId] as
               | { serverPublicKey?: string }
               | undefined;
+            const resolvedServerPublicKey =
+              payloadServerPublicKey || existingDeviceSession?.serverPublicKey || '';
+            if (!resolvedServerPublicKey) {
+              if (
+                await bootstrapRemoteSessionKeys(
+                  targetDeviceId,
+                  'request-challenge:add-flow reuse missing target encryption key'
+                )
+              ) {
+                handleAnywhereAccessComplete(
+                  'request-challenge:add-flow bootstrapped reused session crypto'
+                );
+                return;
+              }
+              setVisibleTwoFactorError(
+                'Verification code required for this computer. Please send a new code.'
+              );
+              return;
+            }
             persistRemoteSessionMap({
               ...remoteSessionByDeviceRef.current,
               [targetDeviceId]: {
                 sessionId: activeSessionId,
                 sessionToken: activeSessionToken,
-                serverPublicKey:
-                  payloadServerPublicKey ||
-                  existingDeviceSession?.serverPublicKey ||
-                  encryptionKeysRef.current?.serverPublicKeyBase64,
+                serverPublicKey: resolvedServerPublicKey,
               },
             });
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
@@ -1214,10 +1244,25 @@ export function useAnywhereAccessVerification(props: any) {
             ? remoteSessionByDeviceRef.current[targetDeviceId]
             : null;
           const resolvedServerPublicKey =
-            payloadServerPublicKey ||
-            targetSessionRecord?.serverPublicKey ||
-            encryptionKeysRef.current?.serverPublicKeyBase64 ||
-            '';
+            payloadServerPublicKey || targetSessionRecord?.serverPublicKey || '';
+          if (!resolvedServerPublicKey) {
+            if (
+              targetDeviceId &&
+              (await bootstrapRemoteSessionKeys(
+                targetDeviceId,
+                'request-challenge:connect-flow server session missing target encryption key'
+              ))
+            ) {
+              handleAnywhereAccessComplete(
+                'request-challenge:connect-flow bootstrapped missing target crypto'
+              );
+              return;
+            }
+            setVisibleTwoFactorError(
+              'Verification code required for this computer. Please send a new code.'
+            );
+            return;
+          }
 
           if (targetDeviceId) {
             persistRemoteSessionMap({

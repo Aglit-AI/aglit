@@ -101,6 +101,8 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setRemoteAuthBootstrapReady,
     setAppLifecycleState,
     setChatReady,
+    setWebViewReloadKey,
+    closeChatModal,
     refreshTokenStorageKey,
     userEmailStorageKey,
     oauthProviderStorageKey,
@@ -117,6 +119,30 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
   } = props;
   const didBootstrapRef = useRef(false);
   const syncMountedWebViewBridgeStateRef = useRef<(reason: string) => boolean>(() => false);
+
+  const markPublicAuthInactive = useCallback(
+    (reason: string) => {
+      setHasSession(false);
+      setAuthError(null);
+      setIsRestoringSession(false);
+      setChatReady(false);
+      if (typeof closeChatModal === 'function') {
+        closeChatModal();
+      }
+      if (typeof setWebViewReloadKey === 'function') {
+        setWebViewReloadKey((key: number) => key + 1);
+      }
+      console.warn('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
+    },
+    [
+      closeChatModal,
+      setAuthError,
+      setChatReady,
+      setHasSession,
+      setIsRestoringSession,
+      setWebViewReloadKey,
+    ]
+  );
 
   const syncMountedWebViewBridgeState = useCallback(
     (reason: string): boolean => {
@@ -767,8 +793,7 @@ true;
                 csrfTokenRef.current = null;
                 await SecureStore.deleteItemAsync('aglit_public_session_id');
                 await SecureStore.deleteItemAsync(csrfTokenStorageKey);
-                setHasSession(false);
-                setIsRestoringSession(false);
+                markPublicAuthInactive(`stored_cookie_rejected:${response.status}`);
                 return;
               }
               console.warn(
@@ -842,13 +867,10 @@ true;
                 console.warn(
                   `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state without marking public auth as active`
                 );
-                setHasSession(false);
-                setAuthError(null);
-                setIsRestoringSession(false);
+                markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
                 return;
               }
-              setHasSession(false);
-              setIsRestoringSession(false);
+              markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
             }
           } catch (error) {
             console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
@@ -856,19 +878,15 @@ true;
               console.warn(
                 '[auth] Preserving locally restored remote session state after bootstrap probe failure without marking public auth as active'
               );
-              setHasSession(false);
-              setAuthError(null);
-              setIsRestoringSession(false);
+              markPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state');
               return;
             }
-            setHasSession(false);
-            setIsRestoringSession(false);
+            markPublicAuthInactive('bootstrap_probe_failed');
           }
         }
       } catch (error) {
         console.warn('Failed to bootstrap auth tokens', error);
-        setHasSession(false);
-        setIsRestoringSession(false);
+        markPublicAuthInactive('bootstrap_exception');
       } finally {
         setRemoteAuthBootstrapReady(true);
       }
@@ -893,6 +911,7 @@ true;
     generateNonce,
     hadValidSessionRef,
     inferSigningAlgorithm,
+    markPublicAuthInactive,
     oauthProviderRef,
     oauthProviderStorageKey,
     publicSessionIdRef,
@@ -909,6 +928,7 @@ true;
     setAuthError,
     setHasSession,
     setIsRestoringSession,
+    setChatReady,
     setRemoteAuthBootstrapReady,
     setRemoteSessionByDevice,
     setUserEmail,

@@ -29,11 +29,6 @@ const isDesktopUnreachablePayload = (
   return DESKTOP_UNREACHABLE_ERROR_TOKENS.some(token => text.includes(token));
 };
 
-const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | undefined => {
-  const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return trimmed.length > 0 ? trimmed : undefined;
-};
-
 export function useMobileAgentsAndChats(props: any) {
   const storeRemoteAuthBootstrapReady = useMobileRemoteAuthStore(
     state => state.remoteAuthBootstrapReady
@@ -94,7 +89,6 @@ export function useMobileAgentsAndChats(props: any) {
     deviceSetupRequired,
     hasOpenChatTarget,
     defaultWorkspaceId,
-    userEmail,
   } = props;
   const chatsLengthRef = useRef(Array.isArray(chats) ? chats.length : 0);
   const effectiveRemoteAuthBootstrapReady =
@@ -112,10 +106,6 @@ export function useMobileAgentsAndChats(props: any) {
         context: 'remote',
       }),
     [remoteAccessRootUrl]
-  );
-  const remoteAuthUserEmail = useMemo(
-    () => normalizeRemoteAuthUserEmailFilter(userEmail),
-    [userEmail]
   );
   const buildRemoteRuntimeUrl = useCallback(
     (
@@ -603,11 +593,12 @@ export function useMobileAgentsAndChats(props: any) {
 
       try {
         const fetchChatsWithDevice = async (deviceIdOverride: string) => {
+          const workspaceId = resolveAgentListWorkspaceId();
           const chatsInput = {
             limit: requestLimit,
             offset: requestOffset,
             deviceId: deviceIdOverride,
-            remoteAuthUserEmail,
+            ...(workspaceId ? { workspaceId } : {}),
           };
           const chatsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_CHATS, chatsInput);
 
@@ -1016,10 +1007,10 @@ export function useMobileAgentsAndChats(props: any) {
       repairRemoteSessionAuth,
       remoteRequester,
       remoteCredentialResetReasons,
-      remoteAuthUserEmail,
       remoteSessionIdRef,
       remoteSessionTokenRef,
       resetRemoteAccessCredentials,
+      resolveAgentListWorkspaceId,
       resolveConversationPreviewFramePath,
       resolveConversationPreviewParts,
       selectFallbackRemoteDeviceId,

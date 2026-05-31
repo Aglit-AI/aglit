@@ -251,7 +251,10 @@ export function useMobileChatOpeners(props: any) {
       const sessionId = remoteSessionIdRef.current;
       const sessionToken = remoteSessionTokenRef.current;
       const canReuseActiveSession =
-        activeRemoteDeviceIdRef.current === deviceId && !!sessionToken && !!signingKeysRef.current;
+        activeRemoteDeviceIdRef.current === deviceId &&
+        !!sessionToken &&
+        !!signingKeysRef.current &&
+        Boolean(currentServerPublicKey);
 
       if (canReuseActiveSession) {
         if (sessionId) {

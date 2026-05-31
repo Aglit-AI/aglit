@@ -369,7 +369,17 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           typeof payload?.serverEncryptionPublicKey === 'string' &&
           payload.serverEncryptionPublicKey.trim().length > 0
             ? payload.serverEncryptionPublicKey.trim()
-            : (existing?.serverPublicKey ?? encryptionKeysRef.current?.serverPublicKeyBase64);
+            : existing?.serverPublicKey;
+        if (!serverPublicKey) {
+          console.warn('[remote-access] Reused server session is missing target encryption key', {
+            deviceId: trimmedDeviceId,
+          });
+          return {
+            ok: false,
+            requiresTwoFactor: true,
+            reason: 'encryption_required',
+          };
+        }
         const nextMap: Record<string, any> = {
           ...remoteSessionByDeviceRef.current,
           [trimmedDeviceId]: {

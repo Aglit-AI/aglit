@@ -579,6 +579,7 @@ export function useAuthSession(props: any) {
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
     setWebViewReloadKey,
+    closeChatModal,
     setAppLifecycleState,
     setChatReady,
     refreshTokenStorageKey: REFRESH_TOKEN_STORAGE_KEY,
