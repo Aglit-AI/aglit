@@ -208,11 +208,22 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     () => resolveManagedWorkspaceIds(activeRemoteDevice),
     [activeRemoteDevice]
   );
-  const activeManagedWorkspaceIdSet = useMemo(
-    () => (activeManagedWorkspaceIds.length > 0 ? new Set(activeManagedWorkspaceIds) : null),
-    [activeManagedWorkspaceIds]
-  );
   const activeManagedWorkspaceSignature = activeManagedWorkspaceIds.join('|');
+  const activeManagedWorkspaceIdSet = useMemo(
+    () =>
+      activeManagedWorkspaceSignature.length > 0
+        ? new Set(activeManagedWorkspaceSignature.split('|').filter(Boolean))
+        : null,
+    [activeManagedWorkspaceSignature]
+  );
+  const hasLoadedManagedWorkspaceOption = useMemo(
+    () =>
+      Boolean(
+        activeManagedWorkspaceIdSet &&
+          chatLandingAglitOptions.some((option: any) => activeManagedWorkspaceIdSet.has(option.id))
+      ),
+    [activeManagedWorkspaceIdSet, chatLandingAglitOptions]
+  );
 
   const chatLandingPickerSections = useMemo(
     () =>
@@ -222,7 +233,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
           label: section.label,
           options: section.options
             .filter((option: any) => {
-              if (!activeManagedWorkspaceIdSet) {
+              if (!activeManagedWorkspaceIdSet || !hasLoadedManagedWorkspaceOption) {
                 return true;
               }
               const optionId = typeof option?.id === 'string' ? option.id.trim() : '';
@@ -261,6 +272,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       appendRemoteAccessDeviceId,
       chatLandingAglitSections,
       chatLandingPreviewImageHeaders,
+      hasLoadedManagedWorkspaceOption,
       remoteAccessApiUrl,
       rootAgentId,
       resolveChatLandingWorkspaceLogoUri,
@@ -364,7 +376,11 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   );
 
   useEffect(() => {
-    if (!activeManagedWorkspaceIdSet || activeManagedWorkspaceIds.length === 0) {
+    if (
+      !activeManagedWorkspaceIdSet ||
+      activeManagedWorkspaceSignature.length === 0 ||
+      !hasLoadedManagedWorkspaceOption
+    ) {
       return;
     }
     const currentWorkspaceId =
@@ -375,33 +391,37 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       return;
     }
 
-    const nextWorkspaceId =
-      chatLandingAglitOptions.find((option: any) => activeManagedWorkspaceIdSet.has(option.id))
-        ?.id ?? activeManagedWorkspaceIds[0];
-    if (!nextWorkspaceId) {
+    const nextOption = chatLandingAglitOptions.find((option: any) =>
+      activeManagedWorkspaceIdSet.has(option.id)
+    );
+    if (!nextOption?.id) {
       return;
     }
-    const nextOption = chatLandingAglitOptions.find((option: any) => option.id === nextWorkspaceId);
+    const nextWorkspaceId = nextOption.id;
+    if (
+      selectedWorkspaceId === nextWorkspaceId &&
+      selectedWorkspaceIdRef?.current === nextWorkspaceId
+    ) {
+      return;
+    }
     hasUserSelectedWorkspaceRef.current = true;
     if (selectedWorkspaceIdRef) {
       selectedWorkspaceIdRef.current = nextWorkspaceId;
     }
     setSelectedWorkspaceId(nextWorkspaceId);
-    if (nextOption) {
-      setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(nextOption));
-    }
+    setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(nextOption));
     void loadAgents?.();
     void loadChats?.(chatFetchLimit, { reset: true });
     void loadTasks?.();
     void loadHomeReferences?.();
   }, [
     activeManagedWorkspaceIdSet,
-    activeManagedWorkspaceIds,
     activeManagedWorkspaceSignature,
     buildHomeScopeValueForChatLandingAglit,
     chatFetchLimit,
     chatLandingAglitOptions,
     hasUserSelectedWorkspaceRef,
+    hasLoadedManagedWorkspaceOption,
     loadAgents,
     loadChats,
     loadHomeReferences,
