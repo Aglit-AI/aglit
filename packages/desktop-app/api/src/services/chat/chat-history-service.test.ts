@@ -4,6 +4,17 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ReadableStream, TransformStream } from 'stream/web';
+import { MessageChannel, MessagePort } from 'worker_threads';
+
+(globalThis as typeof globalThis & { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+  ReadableStream;
+(globalThis as typeof globalThis & { TransformStream?: typeof TransformStream }).TransformStream ??=
+  TransformStream;
+(globalThis as typeof globalThis & { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
+(globalThis as typeof globalThis & { MessagePort?: typeof MessagePort }).MessagePort ??=
+  MessagePort;
 
 const createService = async (
   tmpRoot: string,
