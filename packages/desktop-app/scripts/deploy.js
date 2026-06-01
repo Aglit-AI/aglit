@@ -4608,9 +4608,9 @@ async function prepareManagedMacFastPayload({
 
   return {
     sourceApp: baseBundle.appPath,
-    mode: patchMode === 'unpacked-runtime-only' ? 'fast-patch' : 'full',
+    mode: 'full',
     patchMode,
-    extraArgs: patchMode === 'unpacked-runtime-only' ? ['--unpacked-runtime-only'] : [],
+    extraArgs: [],
   };
 }
 

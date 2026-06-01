@@ -29,6 +29,8 @@ Options:
                                   Default: ad-hoc (-)
   --no-sign                       Skip guest signing entirely
   --unpacked-runtime-only        Delta mode: update unpacked dist-electron only
+  --allow-unsupervised-cutover    Permit legacy stop/start fallback when the
+                                  guest does not yet have the runtime supervisor
   --help                          Show this help
 
 Examples:
@@ -66,6 +68,7 @@ GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
+ALLOW_UNSUPERVISED_CUTOVER=0
 CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1920x1200px}"
 
 while [[ $# -gt 0 ]]; do
@@ -112,6 +115,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --unpacked-runtime-only)
       DELTA_UNPACKED_RUNTIME_ONLY=1
+      shift
+      ;;
+    --allow-unsupervised-cutover)
+      ALLOW_UNSUPERVISED_CUTOVER=1
       shift
       ;;
     --help|-h)
@@ -585,7 +592,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -597,6 +604,7 @@ remote_env_cmd="$(
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
+    "$ALLOW_UNSUPERVISED_CUTOVER" \
     "$CAPTURE_DISPLAY" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
@@ -615,6 +623,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_SIGN_IDENTITY="$SIGN_IDENTITY" \
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
+    HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER="$ALLOW_UNSUPERVISED_CUTOVER" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
@@ -642,6 +651,7 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
+allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -2247,6 +2257,11 @@ try:
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
             if use_asar_patch:
+                if not allow_unsupervised_cutover:
+                    raise RuntimeError(
+                        'refusing unsafe in-place mac delta deploy; stage a full bundle through '
+                        'the runtime supervisor or pass --allow-unsupervised-cutover for a one-time bootstrap'
+                    )
                 if delta_unpacked_runtime_only:
                     reason = 'requested unpacked runtime delta mode'
                     print(f'{reason}; using in-place unpacked runtime patch path')
@@ -2299,6 +2314,12 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                         timeout=20,
                     )
                 else:
+                    if not allow_unsupervised_cutover:
+                        raise RuntimeError(
+                            'runtime supervisor is unavailable; refusing legacy mac stop/start cutover. '
+                            'Deploy once with --allow-unsupervised-cutover to bootstrap the supervisor, '
+                            'then future deploys will promote through the app-level supervisor.'
+                        )
                     candidate_remote_port = remote_port + 200
                     candidate_main_port = candidate_remote_port - 1
                     print(
@@ -2410,6 +2431,7 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
+allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -4003,6 +4025,11 @@ try:
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
             if use_asar_patch:
+                if not allow_unsupervised_cutover:
+                    raise RuntimeError(
+                        'refusing unsafe in-place mac delta deploy; stage a full bundle through '
+                        'the runtime supervisor or pass --allow-unsupervised-cutover for a one-time bootstrap'
+                    )
                 if delta_unpacked_runtime_only:
                     reason = 'requested unpacked runtime delta mode'
                     print(f'{reason}; using in-place unpacked runtime patch path')
@@ -4055,6 +4082,12 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                         timeout=20,
                     )
                 else:
+                    if not allow_unsupervised_cutover:
+                        raise RuntimeError(
+                            'runtime supervisor is unavailable; refusing legacy mac stop/start cutover. '
+                            'Deploy once with --allow-unsupervised-cutover to bootstrap the supervisor, '
+                            'then future deploys will promote through the app-level supervisor.'
+                        )
                     candidate_remote_port = remote_port + 200
                     candidate_main_port = candidate_remote_port - 1
                     print(
