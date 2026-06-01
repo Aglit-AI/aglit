@@ -8,6 +8,7 @@
     "stage": "node scripts/vm-images.mjs stage",
     "upload": "node scripts/vm-images.mjs upload",
     "download": "node scripts/vm-images.mjs download",
+    "restore": "node scripts/vm-images.mjs restore",
     "stage:mac": "node scripts/vm-images.mjs stage --device mac",
     "stage:windows": "node scripts/vm-images.mjs stage --device windows",
     "stage:linux": "node scripts/vm-images.mjs stage --device linux",
@@ -17,6 +18,7 @@
     "download:mac": "node scripts/vm-images.mjs download --device mac",
     "download:windows": "node scripts/vm-images.mjs download --device windows",
     "download:linux": "node scripts/vm-images.mjs download --device linux",
+    "restore:mac": "node scripts/vm-images.mjs restore --device mac",
     "ensure-bucket": "node scripts/vm-images.mjs ensure-bucket"
   },
   "devDependencies": {

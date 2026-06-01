@@ -24,8 +24,23 @@ pnpm --filter @aglit-ai/vms run upload:linux
 pnpm --filter @aglit-ai/vms run download:mac
 pnpm --filter @aglit-ai/vms run download:windows
 pnpm --filter @aglit-ai/vms run download:linux
+pnpm --filter @aglit-ai/vms run restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2
 ```
 
 The scripts use Wrangler R2 object commands. They will use `CLOUDFLARE_API_TOKEN` when present, which avoids interactive Wrangler OAuth.
 
 `stage:*` copies or archives the canonical host-side image into the ignored package-local `images/` directory first. `upload:*` uploads the package-local artifact to R2.
+
+`restore:mac` downloads the package-local artifact from R2 when missing, uploads it to the target host, restores it under the host-side Tart image tree, creates the `~/.tart/vms/<vmName>` symlink, and validates `tart get <vmName> --format json`. Use `--replace` when intentionally overwriting an existing restored VM path. Local artifact paths are package-root relative when not absolute; remote restore paths are target-host home relative when not absolute or `~`-prefixed.
+
+For large Mac Tart exports, prefer `--via-r2`. It uploads chunks directly from the source host to R2 with the existing Cloudflare API token, downloads those chunks directly on the target host, verifies size and SHA-256, then runs `tart import`. This avoids slow local relay transfers while keeping the workflow in `@aglit-ai/vms`.
+
+Managed Mac bootstrap remains in the deploy tooling:
+
+```sh
+scripts/deploy/bootstrap-remote-mac-vm.sh --host-id <host> --skip-app-install
+```
+
+For pre-registry host setup, `restore:mac -- --target-host <host> --bootstrap` calls bootstrap in direct VM-only mode after restore. Once the restored guest passes health and identity checks, update registry targeting and use the normal managed deploy command for app rollout.
+
+If a restore, migration, or image update needs different behavior, update this package or the existing bootstrap/deploy scripts instead of adding a one-off transfer script.

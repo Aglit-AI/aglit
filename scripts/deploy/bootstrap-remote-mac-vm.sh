@@ -6,6 +6,7 @@ usage() {
   cat <<'EOF'
 Usage:
   scripts/deploy/bootstrap-remote-mac-vm.sh (--host-id <magic-dns-name> | --device-id <vm-device-id>) [options]
+  scripts/deploy/bootstrap-remote-mac-vm.sh --ssh-host <user@magic-dns-name> --vm-name <tart-vm-name> --skip-app-install [options]
 
 One-time bootstrap for managed macOS Tart guests. This applies VM sizing,
 starts each guest, expands the guest APFS container, installs guest keep-awake
@@ -14,6 +15,8 @@ policy, and installs a baseline Aglit app for future fast deltas.
 Options:
   --host-id <magic-dns-name>      Tailscale MagicDNS host name resolved via the shared registry
   --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
+  --ssh-host <user@host>          Direct pre-registry host target for VM-only bootstrap
+  --vm-name <name>                Direct pre-registry Tart VM name
   --display <size>                Tart display setting
                                   Default: 1280x800px
   --cpu <count>                   Tart guest CPU count
@@ -31,6 +34,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 HOST_ID=""
 TARGET_DEVICE_ID=""
+DIRECT_SSH_HOST=""
+DIRECT_VM_NAME=""
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
 VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-6}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
@@ -45,6 +50,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --device-id)
       TARGET_DEVICE_ID="${2:-}"
+      shift 2
+      ;;
+    --ssh-host)
+      DIRECT_SSH_HOST="${2:-}"
+      shift 2
+      ;;
+    --vm-name)
+      DIRECT_VM_NAME="${2:-}"
       shift 2
       ;;
     --display)
@@ -79,12 +92,34 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
-  echo "Either --host-id or --device-id is required" >&2
+DIRECT_TARGET=0
+if [[ -n "$DIRECT_SSH_HOST" || -n "$DIRECT_VM_NAME" ]]; then
+  DIRECT_TARGET=1
+fi
+
+if [[ "$DIRECT_TARGET" == "1" ]]; then
+  if [[ -z "$DIRECT_SSH_HOST" || -z "$DIRECT_VM_NAME" ]]; then
+    echo "Direct bootstrap requires both --ssh-host and --vm-name" >&2
+    usage >&2
+    exit 1
+  fi
+  if [[ -n "$HOST_ID" || -n "$TARGET_DEVICE_ID" ]]; then
+    echo "Use direct --ssh-host/--vm-name or registry --host-id/--device-id, not both" >&2
+    usage >&2
+    exit 1
+  fi
+  if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
+    echo "Direct pre-registry bootstrap requires --skip-app-install. Use managed deploy after registry targeting is verified." >&2
+    exit 1
+  fi
+fi
+
+if [[ "$DIRECT_TARGET" != "1" && -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
+  echo "Either --host-id, --device-id, or direct --ssh-host/--vm-name is required" >&2
   usage >&2
   exit 1
 fi
-if [[ -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; then
+if [[ "$DIRECT_TARGET" != "1" && -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; then
   echo "Use either --host-id or --device-id, not both" >&2
   usage >&2
   exit 1
@@ -98,39 +133,61 @@ if [[ -n "$VM_DISK_SIZE_GB" && ! "$VM_DISK_SIZE_GB" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-resolve_args=(resolve-mac --registry "$MANAGED_DEVICE_REGISTRY_PATH")
-if [[ -n "$HOST_ID" ]]; then
-  resolve_args+=(--host-id "$HOST_ID")
-fi
-if [[ -n "$TARGET_DEVICE_ID" ]]; then
-  resolve_args+=(--device-id "$TARGET_DEVICE_ID")
-fi
-resolved_host_json="$(
-  node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" "${resolve_args[@]}"
-)"
+if [[ "$DIRECT_TARGET" == "1" ]]; then
+  TAILSCALE_HOST="$DIRECT_SSH_HOST"
+  if [[ "$TAILSCALE_HOST" != *@* ]]; then
+    TAILSCALE_HOST="aglit@$TAILSCALE_HOST"
+  fi
+  GUEST_TARGETS_B64="$(
+    node -e '
+const target = {
+  deviceId: "",
+  deviceName: process.argv[1],
+  vmName: process.argv[1],
+  remotePort: 49118,
+  emailTaskTriggersEnabled: false,
+  managedWorkspaceIds: [],
+  deviceIdentity: null,
+};
+process.stdout.write(Buffer.from(JSON.stringify([target]), "utf8").toString("base64"));
+' "$DIRECT_VM_NAME"
+  )"
+  GUEST_TARGET_LABELS="$DIRECT_VM_NAME [$DIRECT_VM_NAME]"
+else
+  resolve_args=(resolve-mac --registry "$MANAGED_DEVICE_REGISTRY_PATH")
+  if [[ -n "$HOST_ID" ]]; then
+    resolve_args+=(--host-id "$HOST_ID")
+  fi
+  if [[ -n "$TARGET_DEVICE_ID" ]]; then
+    resolve_args+=(--device-id "$TARGET_DEVICE_ID")
+  fi
+  resolved_host_json="$(
+    node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" "${resolve_args[@]}"
+  )"
 
-TAILSCALE_HOST="$(
-  printf '%s' "$resolved_host_json" | node -e '
+  TAILSCALE_HOST="$(
+    printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(data.sshHost || "");
 '
-)"
-GUEST_TARGETS_B64="$(
-  printf '%s' "$resolved_host_json" | node -e '
+  )"
+  GUEST_TARGETS_B64="$(
+    printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(Buffer.from(JSON.stringify(data.guestTargets || []), "utf8").toString("base64"));
 '
-)"
-GUEST_TARGET_LABELS="$(
-  printf '%s' "$resolved_host_json" | node -e '
+  )"
+  GUEST_TARGET_LABELS="$(
+    printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
 const labels = (data.guestTargets || []).map(entry => `${entry.deviceName} [${entry.vmName}]`);
 process.stdout.write(labels.join(", "));
 '
-)"
+  )"
+fi
 
 if [[ -z "$TAILSCALE_HOST" || -z "$GUEST_TARGETS_B64" ]]; then
   echo "Managed Mac registry resolution did not return a host and guest targets." >&2
