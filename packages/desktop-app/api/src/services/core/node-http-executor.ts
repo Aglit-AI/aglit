@@ -47,11 +47,15 @@ export class NodeHttpExecutor extends HttpExecutor<ClientRequest> {
 
   private requestUrlFromOptions(options: RequestOptions): string | null {
     const protocol = options.protocol || 'https:';
+    const headers =
+      options.headers && !Array.isArray(options.headers)
+        ? (options.headers as Record<string, unknown>)
+        : undefined;
     const host =
       options.hostname ||
       options.host ||
-      (typeof options.headers?.Host === 'string' ? options.headers.Host : null) ||
-      (typeof options.headers?.host === 'string' ? options.headers.host : null);
+      (typeof headers?.Host === 'string' ? headers.Host : null) ||
+      (typeof headers?.host === 'string' ? headers.host : null);
     if (!host) {
       return null;
     }
