@@ -41,6 +41,8 @@ import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
+import { ToolIcon } from '../shared/ToolIcon';
+import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
@@ -1163,6 +1165,20 @@ type SubtasksDialogProps = {
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
 };
 
+const formatSubtaskStatus = (status: SubsessionSummary['status']): string =>
+  status.charAt(0).toUpperCase() + status.slice(1);
+
+const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
+  const appIcon = subtask.toolPresentation?.appIcon ?? null;
+  const resolvedToolId = subtask.toolPresentation?.resolvedToolId ?? 'p1_chat';
+  return {
+    icon: appIcon,
+    glyph: appIcon
+      ? null
+      : resolveCoreToolPillGlyph(resolvedToolId, 'h-3.5 w-3.5 shrink-0 text-white'),
+  };
+};
+
 const SubtasksDialog = memo(function SubtasksDialog({
   parentMessage,
   formatTimestamp,
@@ -1198,7 +1214,9 @@ const SubtasksDialog = memo(function SubtasksDialog({
         { agentId: 'root-agent' }
       );
       const resultRecord =
-        result && typeof result === 'object' ? (result as unknown as Record<string, unknown>) : null;
+        result && typeof result === 'object'
+          ? (result as unknown as Record<string, unknown>)
+          : null;
       const metaRecord =
         resultRecord?._meta && typeof resultRecord._meta === 'object'
           ? (resultRecord._meta as Record<string, unknown>)
@@ -1308,6 +1326,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
       <div className="max-h-[68vh] overflow-y-auto p-2">
         {subtasks.map(subtask => {
           const isLoading = loadingSessionId === subtask.childSessionId;
+          const toolIconPresentation = resolveSubtaskIconPresentation(subtask);
           return (
             <button
               key={`${subtask.childAgentId}:${subtask.childSessionId}`}
@@ -1316,7 +1335,14 @@ const SubtasksDialog = memo(function SubtasksDialog({
               className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-sky-400/45"
             >
               <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-400/20 bg-sky-400/10 text-sky-100">
-                {isLoading ? <Loader2 size={15} className="animate-spin" /> : <Bot size={15} />}
+                {isLoading ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <ToolIcon
+                    presentation={toolIconPresentation}
+                    iconClassName="h-4 w-4 rounded-sm"
+                  />
+                )}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-slate-100">
@@ -1328,8 +1354,8 @@ const SubtasksDialog = memo(function SubtasksDialog({
                   </span>
                 ) : null}
                 <span className="mt-1.5 block text-[11px] text-slate-500">
-                  {subtask.status} · {subtask.messageCount} messages · {subtask.toolExecutionCount}{' '}
-                  tools
+                  {formatSubtaskStatus(subtask.status)} · {subtask.messageCount} messages ·{' '}
+                  {subtask.toolExecutionCount} tools
                 </span>
               </span>
             </button>

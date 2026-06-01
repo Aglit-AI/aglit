@@ -457,6 +457,7 @@ export interface SubsessionSummary {
   parentSessionId: string;
   parentMessageId?: string;
   parentToolExecutionId: string;
+  toolPresentation?: ToolPresentation;
   childSessionId: string;
   childAgentId: string;
   title: string;

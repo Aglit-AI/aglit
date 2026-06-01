@@ -3690,9 +3690,20 @@ ${toolsList}
     parentSessionId: string;
     parentMessageId?: string;
     parentToolExecutionId: string;
+    toolPresentation?: ToolExecutionRecord['presentation'] | null;
     childAgentId: string;
     childSessionId: string;
   }): Promise<SubsessionSummary | null> {
+    const toolPresentation = params.toolPresentation
+      ? createToolPresentation({
+          toolName: params.toolPresentation.resolvedToolId,
+          resolvedToolId: params.toolPresentation.resolvedToolId,
+          displayName: params.toolPresentation.displayName,
+          actionLabel: params.toolPresentation.actionLabel,
+          appIcon: params.toolPresentation.appIcon,
+          appId: params.toolPresentation.appId,
+        })
+      : undefined;
     const resolved = this.resolveSubsessionPath(params.childAgentId, params.childSessionId);
     if (!resolved) {
       const now = new Date().toISOString();
@@ -3700,6 +3711,7 @@ ${toolsList}
         parentSessionId: params.parentSessionId,
         ...(params.parentMessageId ? { parentMessageId: params.parentMessageId } : {}),
         parentToolExecutionId: params.parentToolExecutionId,
+        ...(toolPresentation ? { toolPresentation } : {}),
         childSessionId: params.childSessionId,
         childAgentId: params.childAgentId,
         title: `Session ${params.childSessionId.split('-').pop()}`,
@@ -3741,6 +3753,7 @@ ${toolsList}
       parentSessionId: params.parentSessionId,
       ...(params.parentMessageId ? { parentMessageId: params.parentMessageId } : {}),
       parentToolExecutionId: params.parentToolExecutionId,
+      ...(toolPresentation ? { toolPresentation } : {}),
       childSessionId: params.childSessionId,
       childAgentId: resolved.agentId,
       title,
@@ -3794,6 +3807,7 @@ ${toolsList}
         parentSessionId: link.parentSessionId,
         ...(parentMessageId ? { parentMessageId } : {}),
         parentToolExecutionId: link.parentToolExecutionId,
+        toolPresentation: tool.presentation,
         childAgentId: link.childAgentId,
         childSessionId: link.childSessionId,
       });
