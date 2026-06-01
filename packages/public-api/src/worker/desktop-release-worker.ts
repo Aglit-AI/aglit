@@ -1,4 +1,5 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
 
 type DesktopPlatform = 'mac' | 'win' | 'linux';
 
@@ -26,11 +27,51 @@ type DesktopReleaseTarget = {
 };
 
 type DesktopReleaseWorkerEnv = {
+  AGLIT_ARTIFACTS?: R2Bucket;
+  PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK?: string;
+  PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT?: string;
+  PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC?: string;
+  PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN?: string;
+  PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_LINUX?: string;
   PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN?: string;
   PUBLIC_API_DESKTOP_RELEASE_REPO_DEFAULT?: string;
   PUBLIC_API_DESKTOP_RELEASE_REPO_MAC?: string;
   PUBLIC_API_DESKTOP_RELEASE_REPO_WIN?: string;
   PUBLIC_API_DESKTOP_RELEASE_REPO_LINUX?: string;
+};
+
+type DesktopReleaseAssetMetadata = {
+  name: string;
+  contentType: string | null;
+  size: number | null;
+  url: string;
+};
+
+type DesktopReleaseMetadata = {
+  success: true;
+  platform: DesktopPlatform;
+  repo: string;
+  tagName: string | null;
+  releaseName: string | null;
+  publishedAt: string | null;
+  downloadUrl: string;
+  assetName: string;
+  assetSizeBytes: number | null;
+  assetContentType: string | null;
+  managedUpdateAsset: DesktopReleaseAssetMetadata;
+  manifestUrl: string;
+  manifestName: string;
+  releasePageUrl: string;
+  assetNames: string[];
+  assets: DesktopReleaseAssetMetadata[];
+};
+
+type R2MultipartAssetManifest = {
+  assetName?: string;
+  partCount?: number;
+  size?: number;
+  contentType?: string;
+  partKeys?: string[];
 };
 
 export type DesktopReleaseWorkerDependencies = {
@@ -144,6 +185,46 @@ const buildApiAssetPath = (platform: DesktopPlatform, assetName: string): string
 const buildApiManifestPath = (platform: DesktopPlatform, manifestName: string): string =>
   `/api/users/me/desktop/releases/${encodeURIComponent(platform)}/${encodeURIComponent(manifestName)}`;
 
+const defaultManifestNameForPlatform = (platform: DesktopPlatform): string =>
+  platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
+
+const getR2ReleasePrefix = (env: DesktopReleaseWorkerEnv, platform: DesktopPlatform): string => {
+  const platformPrefix =
+    platform === 'mac'
+      ? env.PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC
+      : platform === 'win'
+        ? env.PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN
+        : env.PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_LINUX;
+  return (
+    platformPrefix?.trim() ||
+    env.PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT?.trim() ||
+    `desktop/releases/${platform}`
+  ).replace(/^\/+|\/+$/g, '');
+};
+
+const buildR2Key = (prefix: string, ...parts: string[]): string =>
+  [prefix, ...parts]
+    .map(part => part.replace(/^\/+|\/+$/g, ''))
+    .filter(Boolean)
+    .join('/');
+
+const shouldAllowGitHubFallback = (env: DesktopReleaseWorkerEnv): boolean =>
+  env.PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK === '1';
+
+const sanitizeAssetName = (value: string | undefined): string | null => {
+  const trimmed = value?.trim() || '';
+  if (
+    !trimmed ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed === '.' ||
+    trimmed === '..'
+  ) {
+    return null;
+  }
+  return trimmed;
+};
+
 const serializeReleaseAsset = (platform: DesktopPlatform, asset: GitHubReleaseAsset) => {
   const name = typeof asset.name === 'string' ? asset.name : '';
   return {
@@ -152,6 +233,293 @@ const serializeReleaseAsset = (platform: DesktopPlatform, asset: GitHubReleaseAs
     size: typeof asset.size === 'number' ? asset.size : null,
     url: buildApiAssetPath(platform, name),
   };
+};
+
+const serializeR2ReleaseAsset = (
+  platform: DesktopPlatform,
+  asset: Partial<DesktopReleaseAssetMetadata> & { name?: string }
+): DesktopReleaseAssetMetadata | null => {
+  const name = sanitizeAssetName(asset.name);
+  if (!name) {
+    return null;
+  }
+  return {
+    name,
+    contentType: typeof asset.contentType === 'string' ? asset.contentType : null,
+    size: typeof asset.size === 'number' && Number.isFinite(asset.size) ? asset.size : null,
+    url: buildApiAssetPath(platform, name),
+  };
+};
+
+const readR2Text = async (object: R2ObjectBody): Promise<string> => {
+  if (typeof object.text === 'function') {
+    return await object.text();
+  }
+  return new TextDecoder().decode(await object.arrayBuffer());
+};
+
+const readR2Json = async <T>(object: R2ObjectBody): Promise<T | null> => {
+  try {
+    return JSON.parse(await readR2Text(object)) as T;
+  } catch {
+    return null;
+  }
+};
+
+const fetchR2Object = async (
+  env: DesktopReleaseWorkerEnv,
+  key: string
+): Promise<R2ObjectBody | null> => {
+  if (!env.AGLIT_ARTIFACTS) {
+    return null;
+  }
+  return await env.AGLIT_ARTIFACTS.get(key);
+};
+
+const findFirstR2Object = async (
+  env: DesktopReleaseWorkerEnv,
+  keys: string[]
+): Promise<{ key: string; object: R2ObjectBody } | null> => {
+  for (const key of keys) {
+    const object = await fetchR2Object(env, key);
+    if (object) {
+      return { key, object };
+    }
+  }
+  return null;
+};
+
+const createR2MultipartAssetResponse = async (
+  env: DesktopReleaseWorkerEnv,
+  prefix: string,
+  assetName: string
+): Promise<Response | null> => {
+  const manifestKey = buildR2Key(prefix, 'assets', `${assetName}.parts`, 'manifest.json');
+  const manifestObject = await fetchR2Object(env, manifestKey);
+  if (!manifestObject) {
+    return null;
+  }
+  const manifest = await readR2Json<R2MultipartAssetManifest>(manifestObject);
+  const partKeys = Array.isArray(manifest?.partKeys)
+    ? manifest.partKeys.filter(key => typeof key === 'string' && key.trim().length > 0)
+    : [];
+  const partCount =
+    typeof manifest?.partCount === 'number' && Number.isInteger(manifest.partCount)
+      ? manifest.partCount
+      : partKeys.length;
+  if (partCount <= 0 && partKeys.length === 0) {
+    return null;
+  }
+
+  let partIndex = 0;
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      while (true) {
+        if (!activeReader) {
+          if (partIndex >= partCount && partIndex >= partKeys.length) {
+            controller.close();
+            return;
+          }
+          const partKey =
+            partKeys[partIndex] ??
+            buildR2Key(prefix, 'assets', `${assetName}.parts`, String(partIndex).padStart(6, '0'));
+          const partObject = await fetchR2Object(env, partKey);
+          if (!partObject) {
+            controller.error(new Error(`Missing desktop release asset part: ${partKey}`));
+            return;
+          }
+          activeReader = (partObject.body as unknown as ReadableStream<Uint8Array>).getReader();
+        }
+
+        const next = await activeReader.read();
+        if (next.done) {
+          activeReader.releaseLock();
+          activeReader = null;
+          partIndex += 1;
+          continue;
+        }
+        controller.enqueue(next.value);
+        return;
+      }
+    },
+    cancel() {
+      activeReader?.cancel().catch(() => undefined);
+      activeReader = null;
+    },
+  });
+
+  const headers = new Headers();
+  headers.set('Content-Type', manifest?.contentType ?? 'application/octet-stream');
+  if (typeof manifest?.size === 'number' && Number.isFinite(manifest.size)) {
+    headers.set('Content-Length', String(manifest.size));
+  }
+  headers.set('Cache-Control', 'private, max-age=60');
+  headers.set('Content-Disposition', `attachment; filename="${assetName.replace(/"/g, '')}"`);
+  return new Response(stream, { status: 200, headers });
+};
+
+const extractAssetNameFromManifestUrl = (rawValue: string): string | null => {
+  const trimmedValue = rawValue.trim().replace(/^['"]|['"]$/g, '');
+  if (!trimmedValue) {
+    return null;
+  }
+
+  try {
+    const candidateUrl = new URL(trimmedValue);
+    const pathParts = candidateUrl.pathname.split('/').filter(Boolean);
+    return sanitizeAssetName(decodeURIComponent(pathParts[pathParts.length - 1] || ''));
+  } catch {
+    return sanitizeAssetName(decodeURIComponent(trimmedValue.split('/').pop() || ''));
+  }
+};
+
+const extractManifestAssetName = (manifestText: string): string | null => {
+  const match = manifestText.match(/^\s*url:\s*(.+)$/im);
+  return match ? extractAssetNameFromManifestUrl(match[1]) : null;
+};
+
+const rewriteManifestAssetUrls = (
+  manifestText: string,
+  platform: DesktopPlatform,
+  knownAssetNames: string[]
+): string => {
+  const knownAssets = new Map(knownAssetNames.map(name => [name.toLowerCase(), name]));
+  return manifestText.replace(
+    /(^\s*(?:-\s*)?(?:url|path):\s*)(.+)$/gim,
+    (_match, prefix: string, rawValue: string) => {
+      const assetName = extractAssetNameFromManifestUrl(rawValue);
+      if (!assetName) {
+        return `${prefix}${rawValue}`;
+      }
+      const knownName = knownAssets.get(assetName.toLowerCase()) ?? assetName;
+      return `${prefix}${buildApiAssetPath(platform, knownName)}`;
+    }
+  );
+};
+
+const buildR2MetadataFromRaw = (
+  platform: DesktopPlatform,
+  prefix: string,
+  raw: Partial<DesktopReleaseMetadata> & {
+    assets?: Array<Partial<DesktopReleaseAssetMetadata> & { name?: string }>;
+  },
+  requestUrl: string
+): DesktopReleaseMetadata | null => {
+  const assets = (Array.isArray(raw.assets) ? raw.assets : [])
+    .map(asset => serializeR2ReleaseAsset(platform, asset))
+    .filter((asset): asset is DesktopReleaseAssetMetadata => Boolean(asset));
+  const rawManagedAsset =
+    raw.managedUpdateAsset && typeof raw.managedUpdateAsset === 'object'
+      ? serializeR2ReleaseAsset(platform, raw.managedUpdateAsset)
+      : null;
+  const assetName =
+    sanitizeAssetName(raw.assetName) ??
+    rawManagedAsset?.name ??
+    assets.find(asset => !asset.name.toLowerCase().endsWith('.blockmap'))?.name ??
+    null;
+  if (!assetName) {
+    return null;
+  }
+
+  const primaryAsset =
+    assets.find(asset => asset.name === assetName) ??
+    serializeR2ReleaseAsset(platform, {
+      name: assetName,
+      contentType: raw.assetContentType ?? null,
+      size: raw.assetSizeBytes ?? null,
+    });
+  const managedUpdateAsset =
+    rawManagedAsset ??
+    assets.find(asset => asset.name.toLowerCase().endsWith('.zip')) ??
+    primaryAsset;
+  const manifestName =
+    sanitizeAssetName(raw.manifestName) ?? defaultManifestNameForPlatform(platform);
+  if (!primaryAsset || !managedUpdateAsset || !manifestName) {
+    return null;
+  }
+  const allAssets = assets.some(asset => asset.name === primaryAsset.name)
+    ? assets
+    : [primaryAsset, ...assets];
+
+  return {
+    success: true,
+    platform,
+    repo: typeof raw.repo === 'string' && raw.repo.trim() ? raw.repo : `secure-r2:${prefix}`,
+    tagName: typeof raw.tagName === 'string' ? raw.tagName : null,
+    releaseName: typeof raw.releaseName === 'string' ? raw.releaseName : null,
+    publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : null,
+    downloadUrl: buildApiAssetPath(platform, primaryAsset.name),
+    assetName: primaryAsset.name,
+    assetSizeBytes: primaryAsset.size,
+    assetContentType: primaryAsset.contentType,
+    managedUpdateAsset,
+    manifestUrl: buildApiManifestPath(platform, manifestName),
+    manifestName,
+    releasePageUrl:
+      typeof raw.releasePageUrl === 'string' && raw.releasePageUrl.trim()
+        ? raw.releasePageUrl
+        : new URL(`/api/users/me/desktop/releases/${platform}`, requestUrl).toString(),
+    assetNames: allAssets.map(asset => asset.name),
+    assets: allAssets,
+  };
+};
+
+const fetchR2ReleaseMetadata = async (
+  env: DesktopReleaseWorkerEnv,
+  platform: DesktopPlatform,
+  requestUrl: string
+): Promise<DesktopReleaseMetadata | null> => {
+  const prefix = getR2ReleasePrefix(env, platform);
+  const metadataObject = await findFirstR2Object(env, [
+    buildR2Key(prefix, 'latest.json'),
+    buildR2Key(prefix, 'metadata.json'),
+    buildR2Key(prefix, 'release.json'),
+  ]);
+  if (metadataObject) {
+    const raw = await readR2Json<Partial<DesktopReleaseMetadata>>(metadataObject.object);
+    if (raw) {
+      const metadata = buildR2MetadataFromRaw(platform, prefix, raw, requestUrl);
+      if (metadata) {
+        return metadata;
+      }
+    }
+  }
+
+  const manifestName = defaultManifestNameForPlatform(platform);
+  const manifestObject = await findFirstR2Object(env, [
+    buildR2Key(prefix, manifestName),
+    buildR2Key(prefix, 'latest.yml'),
+  ]);
+  if (!manifestObject) {
+    return null;
+  }
+  const manifestText = await readR2Text(manifestObject.object);
+  const assetName = extractManifestAssetName(manifestText);
+  if (!assetName) {
+    return null;
+  }
+  const assetObject =
+    (await fetchR2Object(env, buildR2Key(prefix, 'assets', assetName))) ??
+    (await fetchR2Object(env, buildR2Key(prefix, assetName)));
+  const asset = serializeR2ReleaseAsset(platform, {
+    name: assetName,
+    contentType: assetObject?.httpMetadata?.contentType ?? 'application/octet-stream',
+    size: assetObject?.size ?? null,
+  });
+  return asset
+    ? buildR2MetadataFromRaw(
+        platform,
+        prefix,
+        {
+          assetName,
+          managedUpdateAsset: asset,
+          manifestName,
+          assets: [asset],
+        },
+        requestUrl
+      )
+    : null;
 };
 
 const createGitHubHeaders = (env: DesktopReleaseWorkerEnv): HeadersInit => {
@@ -257,6 +625,20 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
     }
 
+    const r2Metadata = await fetchR2ReleaseMetadata(c.env, platform, c.req.url);
+    if (r2Metadata) {
+      return c.json(r2Metadata);
+    }
+    if (!shouldAllowGitHubFallback(c.env)) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: `No secure desktop release metadata found for ${platform}`,
+        },
+        404
+      );
+    }
+
     const target = getReleaseTarget(c.env, platform);
     const release = await fetchLatestRelease(c.env, target);
     const primaryAsset = findFirstAssetByExtensions(release, target.primaryAssetExtensions);
@@ -313,9 +695,48 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
       );
     }
 
+    const prefix = getR2ReleasePrefix(c.env, platform);
+    const sanitizedAssetName = sanitizeAssetName(assetName);
+    if (!sanitizedAssetName) {
+      return c.json(
+        { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
+        400
+      );
+    }
+    const r2Asset = await findFirstR2Object(c.env, [
+      buildR2Key(prefix, 'assets', sanitizedAssetName),
+      buildR2Key(prefix, sanitizedAssetName),
+    ]);
+    if (r2Asset) {
+      const headers = new Headers();
+      headers.set(
+        'Content-Type',
+        r2Asset.object.httpMetadata?.contentType ?? 'application/octet-stream'
+      );
+      headers.set('Content-Length', String(r2Asset.object.size));
+      headers.set('Cache-Control', 'private, max-age=60');
+      headers.set(
+        'Content-Disposition',
+        r2Asset.object.httpMetadata?.contentDisposition ??
+          `attachment; filename="${sanitizedAssetName.replace(/"/g, '')}"`
+      );
+      return new Response(r2Asset.object.body as unknown as BodyInit, { status: 200, headers });
+    }
+    const multipartAssetResponse = await createR2MultipartAssetResponse(
+      c.env,
+      prefix,
+      sanitizedAssetName
+    );
+    if (multipartAssetResponse) {
+      return multipartAssetResponse;
+    }
+    if (!shouldAllowGitHubFallback(c.env)) {
+      return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
+    }
+
     const target = getReleaseTarget(c.env, platform);
     const release = await fetchLatestRelease(c.env, target);
-    const asset = findAssetByName(release, assetName);
+    const asset = findAssetByName(release, sanitizedAssetName);
     if (!asset) {
       return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
     }
@@ -328,6 +749,27 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     const manifestName = c.req.path.endsWith('/latest-mac.yml') ? 'latest-mac.yml' : 'latest.yml';
     if (!platform) {
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
+    }
+
+    const prefix = getR2ReleasePrefix(c.env, platform);
+    const r2Manifest = await findFirstR2Object(c.env, [
+      buildR2Key(prefix, manifestName),
+      buildR2Key(prefix, 'latest.yml'),
+    ]);
+    if (r2Manifest) {
+      const manifestText = await readR2Text(r2Manifest.object);
+      const metadata = await fetchR2ReleaseMetadata(c.env, platform, c.req.url);
+      const knownAssetNames = metadata?.assetNames ?? [];
+      return new Response(rewriteManifestAssetUrls(manifestText, platform, knownAssetNames), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/yaml; charset=utf-8',
+          'Cache-Control': 'private, max-age=60',
+        },
+      });
+    }
+    if (!shouldAllowGitHubFallback(c.env)) {
+      return c.json({ error: 'Not Found', message: 'Release manifest not found' }, 404);
     }
 
     const target = getReleaseTarget(c.env, platform);

@@ -38,6 +38,10 @@ const DEFAULT_RUNTIME_TOOL_REPOS = {
 const DEFAULT_RUNTIME_TOOL_TAG = 'runtime';
 const RUNTIME_TOOL_MANIFEST_NAME = 'runtime-tools-manifest.json';
 const DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME = 'dist-models.tar.gz';
+const DEFAULT_DESKTOP_RELEASE_R2_BUCKET = 'aglit-package-artifacts';
+const DEFAULT_DESKTOP_RELEASE_R2_PREFIX = 'desktop/releases';
+const MAX_WRANGLER_R2_OBJECT_UPLOAD_BYTES = 290 * 1024 * 1024;
+const DEFAULT_DESKTOP_RELEASE_R2_PART_BYTES = 256 * 1024 * 1024;
 const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
   '@xenova/transformers',
   'onnxruntime-node',
@@ -86,14 +90,7 @@ const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES = [
 ];
 const MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
   path.join('@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe'),
-  path.join(
-    '@openai',
-    'codex-win32-x64',
-    'vendor',
-    'x86_64-pc-windows-msvc',
-    'codex',
-    'codex.exe'
-  ),
+  path.join('@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'codex', 'codex.exe'),
 ];
 const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = ['package.json'];
 const MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE = '@openai/codex-win32-x64';
@@ -1310,6 +1307,26 @@ function run(command, options = {}) {
     error(err.message);
     process.exit(1);
   }
+}
+
+function runAsync(command, options = {}) {
+  log(`Running: ${command}`);
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, {
+      cwd: options.cwd || process.cwd(),
+      env: options.env || process.env,
+      stdio: options.stdio || 'inherit',
+      shell: true,
+    });
+    child.on('error', reject);
+    child.on('exit', code => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`Command failed with exit code ${code}: ${command}`));
+      }
+    });
+  });
 }
 
 function terminateChildProcess(child) {
@@ -3633,6 +3650,351 @@ function createTarArchive({ sourceDir, archivePath, gzip = false }) {
   }
 }
 
+function createManagedMacZipArchive({ appPath, archivePath }) {
+  if (process.platform !== 'darwin') {
+    throw new Error('Managed macOS update archives can only be created on macOS.');
+  }
+  if (!fs.existsSync(appPath)) {
+    throw new Error(`Managed macOS app bundle missing: ${appPath}`);
+  }
+  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+  fs.rmSync(archivePath, { force: true });
+  const result = spawnSync(
+    'ditto',
+    ['-c', '-k', '--sequesterRsrc', '--keepParent', appPath, archivePath],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        COPYFILE_DISABLE: '1',
+      },
+    }
+  );
+  if (result.status !== 0 || !fs.existsSync(archivePath)) {
+    throw new Error(
+      `Failed to build managed macOS update zip: ${archivePath}\n` +
+        `stdout:\n${(result.stdout || '').trim()}\n` +
+        `stderr:\n${(result.stderr || '').trim()}`
+    );
+  }
+}
+
+function sha512Base64(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha512');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('base64')));
+  });
+}
+
+async function writeManagedMacSecureReleaseManifest({
+  archivePath,
+  manifestPath,
+  version,
+  assetName,
+}) {
+  const size = fs.statSync(archivePath).size;
+  const sha512 = await sha512Base64(archivePath);
+  const manifest = [
+    `version: ${version}`,
+    'files:',
+    `  - url: ${assetName}`,
+    `    sha512: ${sha512}`,
+    `    size: ${size}`,
+    `path: ${assetName}`,
+    `sha512: ${sha512}`,
+    `releaseDate: ${new Date().toISOString()}`,
+    '',
+  ].join('\n');
+  fs.writeFileSync(manifestPath, manifest, 'utf8');
+  return { size, sha512 };
+}
+
+function writeManagedMacSecureReleaseMetadata({
+  metadataPath,
+  version,
+  assetName,
+  assetSize,
+  manifestName,
+}) {
+  const now = new Date().toISOString();
+  const metadata = {
+    success: true,
+    platform: 'mac',
+    repo: `secure-r2:${DEFAULT_DESKTOP_RELEASE_R2_PREFIX}/mac`,
+    tagName: `v${version}`,
+    releaseName: `Aglit AI ${version}`,
+    publishedAt: now,
+    downloadUrl: `/api/users/me/desktop/releases/mac/assets/${assetName}`,
+    assetName,
+    assetSizeBytes: assetSize,
+    assetContentType: 'application/zip',
+    managedUpdateAsset: {
+      name: assetName,
+      contentType: 'application/zip',
+      size: assetSize,
+      url: `/api/users/me/desktop/releases/mac/assets/${assetName}`,
+    },
+    manifestUrl: `/api/users/me/desktop/releases/mac/${manifestName}`,
+    manifestName,
+    releasePageUrl: 'https://app.aglit.ai/api/users/me/desktop/releases/mac',
+    assetNames: [assetName],
+    assets: [
+      {
+        name: assetName,
+        contentType: 'application/zip',
+        size: assetSize,
+        url: `/api/users/me/desktop/releases/mac/assets/${assetName}`,
+      },
+    ],
+  };
+  fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+}
+
+function resolveDesktopReleaseR2Bucket() {
+  return (
+    normalizeOptionalString(process.env.AGLIT_DESKTOP_RELEASE_R2_BUCKET) ||
+    DEFAULT_DESKTOP_RELEASE_R2_BUCKET
+  );
+}
+
+function resolveDesktopReleaseR2Prefix(platform) {
+  const raw =
+    normalizeOptionalString(
+      process.env[`AGLIT_DESKTOP_RELEASE_R2_PREFIX_${platform.toUpperCase()}`]
+    ) ||
+    normalizeOptionalString(process.env.AGLIT_DESKTOP_RELEASE_R2_PREFIX) ||
+    `${DEFAULT_DESKTOP_RELEASE_R2_PREFIX}/${platform}`;
+  return raw.replace(/^\/+|\/+$/g, '');
+}
+
+function uploadR2Object({ bucket, key, filePath, contentType }) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`R2 upload source missing: ${filePath}`);
+  }
+  run(
+    [
+      'pnpm exec wrangler r2 object put',
+      quote(`${bucket}/${key}`),
+      '--remote',
+      '--file',
+      quote(filePath),
+      '--content-type',
+      quote(contentType),
+      '--cache-control',
+      quote('private, max-age=60'),
+    ].join(' '),
+    { cwd: REPO_ROOT, stdio: 'inherit' }
+  );
+}
+
+function buildR2ObjectPutCommand({ bucket, key, filePath, contentType }) {
+  return [
+    'pnpm exec wrangler r2 object put',
+    quote(`${bucket}/${key}`),
+    '--remote',
+    '--file',
+    quote(filePath),
+    '--content-type',
+    quote(contentType),
+    '--cache-control',
+    quote('private, max-age=60'),
+  ].join(' ');
+}
+
+async function uploadR2ObjectAsync({ bucket, key, filePath, contentType }) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`R2 upload source missing: ${filePath}`);
+  }
+  await runAsync(buildR2ObjectPutCommand({ bucket, key, filePath, contentType }), {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+  });
+}
+
+async function uploadR2ObjectsWithConcurrency(items, concurrency) {
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      await uploadR2ObjectAsync(items[index]);
+    }
+  });
+  await Promise.all(workers);
+}
+
+async function splitFileIntoParts({ filePath, partsDir, partSizeBytes }) {
+  fs.rmSync(partsDir, { recursive: true, force: true });
+  fs.mkdirSync(partsDir, { recursive: true });
+
+  const partPaths = [];
+  let partIndex = 0;
+  let currentStream = null;
+  let currentPartBytes = 0;
+
+  const openPart = () => {
+    const partPath = path.join(partsDir, String(partIndex).padStart(6, '0'));
+    currentStream = fs.createWriteStream(partPath);
+    currentPartBytes = 0;
+    partPaths.push(partPath);
+  };
+
+  const closePart = async () => {
+    if (!currentStream) {
+      return;
+    }
+    const stream = currentStream;
+    currentStream = null;
+    await new Promise((resolve, reject) => {
+      stream.on('error', reject);
+      stream.end(resolve);
+    });
+    partIndex += 1;
+  };
+
+  for await (const chunk of fs.createReadStream(filePath, { highWaterMark: 8 * 1024 * 1024 })) {
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (!currentStream) {
+        openPart();
+      }
+      const remaining = partSizeBytes - currentPartBytes;
+      const sliceLength = Math.min(remaining, chunk.length - offset);
+      const slice = chunk.subarray(offset, offset + sliceLength);
+      await new Promise((resolve, reject) => {
+        currentStream.write(slice, error => {
+          if (error) reject(error);
+          else resolve();
+        });
+      });
+      currentPartBytes += sliceLength;
+      offset += sliceLength;
+      if (currentPartBytes >= partSizeBytes) {
+        await closePart();
+      }
+    }
+  }
+  await closePart();
+  return partPaths;
+}
+
+async function uploadR2AssetObject({ bucket, key, filePath, contentType }) {
+  const size = fs.statSync(filePath).size;
+  if (size <= MAX_WRANGLER_R2_OBJECT_UPLOAD_BYTES) {
+    uploadR2Object({ bucket, key, filePath, contentType });
+    return { multipart: false, size };
+  }
+
+  const partSizeBytes = DEFAULT_DESKTOP_RELEASE_R2_PART_BYTES;
+  const partsDir = path.join(path.dirname(filePath), `${path.basename(filePath)}.parts`);
+  const partPaths = await splitFileIntoParts({ filePath, partsDir, partSizeBytes });
+  const partKeys = partPaths.map(partPath => `${key}.parts/${path.basename(partPath)}`);
+  const uploadConcurrency = parseOptionalInt(
+    process.env.AGLIT_DESKTOP_RELEASE_R2_UPLOAD_CONCURRENCY,
+    3
+  );
+  log(
+    `Uploading large R2 asset as ${partPaths.length} parts with concurrency ${uploadConcurrency} (${(
+      size /
+      1024 /
+      1024
+    ).toFixed(1)} MiB total)`
+  );
+
+  await uploadR2ObjectsWithConcurrency(
+    partPaths.map((partPath, index) => ({
+      bucket,
+      key: partKeys[index],
+      filePath: partPath,
+      contentType: 'application/octet-stream',
+    })),
+    uploadConcurrency
+  );
+
+  const manifestPath = path.join(partsDir, 'manifest.json');
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify(
+      {
+        assetName: path.basename(filePath),
+        size,
+        contentType,
+        partSizeBytes,
+        partCount: partPaths.length,
+        partKeys,
+      },
+      null,
+      2
+    ) + '\n',
+    'utf8'
+  );
+  uploadR2Object({
+    bucket,
+    key: `${key}.parts/manifest.json`,
+    filePath: manifestPath,
+    contentType: 'application/json; charset=utf-8',
+  });
+  return { multipart: true, size, partCount: partPaths.length };
+}
+
+async function publishManagedMacSecureReleaseFeed({ appPath, releaseDir, version }) {
+  if ((process.env.AGLIT_SKIP_DESKTOP_RELEASE_R2_PUBLISH || '').trim() === '1') {
+    log('Skipping secure desktop release feed publish (AGLIT_SKIP_DESKTOP_RELEASE_R2_PUBLISH=1).');
+    return null;
+  }
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const stageDir = path.join(releaseDir, 'secure-release');
+  const assetName = `Aglit.AI-${version}-mac-${arch}.zip`;
+  const manifestName = 'latest-mac.yml';
+  const archivePath = path.join(stageDir, assetName);
+  const manifestPath = path.join(stageDir, manifestName);
+  const metadataPath = path.join(stageDir, 'latest.json');
+
+  log('Publishing managed macOS secure update feed to R2...');
+  createManagedMacZipArchive({ appPath, archivePath });
+  const manifest = await writeManagedMacSecureReleaseManifest({
+    archivePath,
+    manifestPath,
+    version,
+    assetName,
+  });
+  writeManagedMacSecureReleaseMetadata({
+    metadataPath,
+    version,
+    assetName,
+    assetSize: manifest.size,
+    manifestName,
+  });
+
+  const bucket = resolveDesktopReleaseR2Bucket();
+  const prefix = resolveDesktopReleaseR2Prefix('mac');
+  await uploadR2AssetObject({
+    bucket,
+    key: `${prefix}/assets/${assetName}`,
+    filePath: archivePath,
+    contentType: 'application/zip',
+  });
+  uploadR2Object({
+    bucket,
+    key: `${prefix}/${manifestName}`,
+    filePath: manifestPath,
+    contentType: 'text/yaml; charset=utf-8',
+  });
+  uploadR2Object({
+    bucket,
+    key: `${prefix}/latest.json`,
+    filePath: metadataPath,
+    contentType: 'application/json; charset=utf-8',
+  });
+  success(`Secure desktop update feed published: r2://${bucket}/${prefix}/latest.json`);
+  return { bucket, prefix, assetName, manifestName, metadataPath };
+}
+
 function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
   if (!Array.isArray(changedFiles)) {
     return true;
@@ -4876,9 +5238,7 @@ function validateManagedLinuxUnpackedRootNodeModules(unpackedRootDir) {
     return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
   });
   if (!hasAnyRelativePath(nodeModulesRoot, MANAGED_LINUX_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
-    missing.push(
-      MANAGED_LINUX_CODEX_NATIVE_BINARY_CANDIDATE_FILES.join(' or ')
-    );
+    missing.push(MANAGED_LINUX_CODEX_NATIVE_BINARY_CANDIDATE_FILES.join(' or '));
   }
   if (missing.length > 0) {
     throw new Error(
@@ -7280,6 +7640,13 @@ async function main() {
         payloadsByPlatform,
         isDryRun: false,
       });
+      if (payloadsByPlatform.mac?.sourceApp && fs.existsSync(payloadsByPlatform.mac.sourceApp)) {
+        await publishManagedMacSecureReleaseFeed({
+          appPath: payloadsByPlatform.mac.sourceApp,
+          releaseDir: getReleaseDir(),
+          version: getCurrentVersion(),
+        });
+      }
       const managedRegistryChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
@@ -7501,4 +7868,8 @@ module.exports = {
   packageInstallers,
   createGitHubRelease,
   generateReleaseNotes,
+  publishManagedMacSecureReleaseFeed,
+  uploadR2AssetObject,
+  uploadR2Object,
+  uploadR2ObjectAsync,
 };
