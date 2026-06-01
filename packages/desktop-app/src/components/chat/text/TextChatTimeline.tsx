@@ -1198,7 +1198,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
         { agentId: 'root-agent' }
       );
       const resultRecord =
-        result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+        result && typeof result === 'object' ? (result as unknown as Record<string, unknown>) : null;
       const metaRecord =
         resultRecord?._meta && typeof resultRecord._meta === 'object'
           ? (resultRecord._meta as Record<string, unknown>)

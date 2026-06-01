@@ -35,13 +35,17 @@ const createService = async (
 
   const { ChatHistoryService } = await import('./chat-history-service');
   const storageManager = {
+    userDataPath: tmpRoot,
     getFullFilePath(parts: string[]) {
       return path.join(tmpRoot, ...parts);
     },
   } as any;
   const liveStreamController =
     liveStreamControllerOverride ?? ({ getStreamState: () => ({}) } as any);
-  return new ChatHistoryService(storageManager, liveStreamController);
+  const pausedToolService = {
+    getSessionPausedAction: () => null,
+  } as any;
+  return new ChatHistoryService(storageManager, liveStreamController, pausedToolService);
 };
 
 describe('ChatHistoryService', () => {
