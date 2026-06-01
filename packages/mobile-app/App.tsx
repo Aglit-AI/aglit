@@ -2540,6 +2540,25 @@ function AppContent(): React.JSX.Element {
           return;
         }
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+        const reuseResult = await tryReuseServerSessionForDevice(deviceId);
+        if (!reuseResult.ok) {
+          if (
+            reuseResult.reason === 'stale_device' ||
+            reuseResult.reason === 'missing_session_fields' ||
+            reuseResult.reason === 'encryption_required' ||
+            reuseResult.reason === 'unauthenticated'
+          ) {
+            const nextSessionMap = { ...remoteSessionByDeviceRef.current };
+            if (nextSessionMap[deviceId]) {
+              delete nextSessionMap[deviceId];
+              persistRemoteSessionMap(nextSessionMap);
+              applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+            }
+          }
+          openTwoFactorDialogForDevice(deviceId);
+          return;
+        }
+        applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
 
         const candidateChatTarget = activeChat ?? mountedChatTarget ?? warmingChatTarget;
         const currentChatTarget =
@@ -2594,12 +2613,16 @@ function AppContent(): React.JSX.Element {
             ? currentChatTarget.agentId.trim()
             : workspacePrimaryAssistantId ?? selectedLandingAgentId ?? ROOT_AGENT_ID;
 
+        const deviceSession = remoteSessionByDeviceRef.current[deviceId];
         const hasUsableRemoteSession = Boolean(
-          remoteSessionIdRef.current &&
-            remoteSessionTokenRef.current &&
+          deviceSession?.sessionId &&
+            deviceSession?.sessionToken &&
+            remoteSessionIdRef.current === deviceSession.sessionId &&
+            remoteSessionTokenRef.current === deviceSession.sessionToken &&
             signingKeysRef.current?.privateKeyBase64 &&
             encryptionKeysRef.current?.privateKeyBase64 &&
-            encryptionKeysRef.current?.serverPublicKeyBase64
+            encryptionKeysRef.current?.serverPublicKeyBase64 &&
+            activeRemoteDeviceIdRef.current === deviceId
         );
         if (!hasUsableRemoteSession) {
           openTwoFactorDialogForDevice(deviceId);
@@ -2656,6 +2679,7 @@ function AppContent(): React.JSX.Element {
       mountedChatTarget,
       openTwoFactorDialogForDevice,
       openWorkspaceComputerPicker,
+      persistRemoteSessionMap,
       queueActiveChat,
       refreshAccessTokenSafely,
       remoteSessionIdRef,
@@ -2670,6 +2694,7 @@ function AppContent(): React.JSX.Element {
       selectedChatLandingAgentId,
       warmingChatTarget,
       resolveRemoteOverlayWorkspaceId,
+      tryReuseServerSessionForDevice,
     ]
   );
 

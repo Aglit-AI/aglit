@@ -259,9 +259,6 @@ export function useMobileRemoteDevices(props: any) {
     refreshAccessTokenSafely,
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
-    remoteSessionTokenRef,
-    remoteSessionIdRef,
-    encryptionKeysRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
   } = props;
@@ -372,48 +369,8 @@ export function useMobileRemoteDevices(props: any) {
           ? latestActiveDeviceId
           : nextActiveDeviceId;
 
-      const legacySessionForNextActiveDevice =
-        resolvedNextActiveDeviceId &&
-        !prunedSessionMap[resolvedNextActiveDeviceId] &&
-        remoteSessionTokenRef.current &&
-        remoteSessionIdRef.current
-          ? {
-              sessionId: remoteSessionIdRef.current,
-              sessionToken: remoteSessionTokenRef.current,
-              ...(encryptionKeysRef.current?.serverPublicKeyBase64
-                ? { serverPublicKey: encryptionKeysRef.current.serverPublicKeyBase64 }
-                : {}),
-          }
-          : null;
-
-      if (resolvedNextActiveDeviceId && legacySessionForNextActiveDevice) {
-        persistRemoteSessionMap({
-          ...prunedSessionMap,
-          [resolvedNextActiveDeviceId]: legacySessionForNextActiveDevice,
-        });
-      }
-
       if (resolvedNextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(resolvedNextActiveDeviceId, { reloadWebView: false });
-      }
-
-      if (
-        resolvedNextActiveDeviceId &&
-        !prunedSessionMap[resolvedNextActiveDeviceId] &&
-        remoteSessionTokenRef.current &&
-        remoteSessionIdRef.current
-      ) {
-        const nextMap = {
-          ...prunedSessionMap,
-          [resolvedNextActiveDeviceId]: {
-            sessionId: remoteSessionIdRef.current,
-            sessionToken: remoteSessionTokenRef.current,
-            ...(encryptionKeysRef.current?.serverPublicKeyBase64
-              ? { serverPublicKey: encryptionKeysRef.current.serverPublicKeyBase64 }
-              : {}),
-          },
-        };
-        persistRemoteSessionMap(nextMap);
       }
     } catch (error) {
       console.warn('[remote-access] Failed to load devices:', error);
@@ -425,15 +382,12 @@ export function useMobileRemoteDevices(props: any) {
   }, [
     activeRemoteDeviceIdRef,
     applyRemoteSessionForDevice,
-    encryptionKeysRef,
     hasSession,
     persistRemoteSessionMap,
     publicApiClient,
     refreshAccessTokenSafely,
     remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,
-    remoteSessionIdRef,
-    remoteSessionTokenRef,
   ]);
 
   useEffect(() => {

@@ -6,7 +6,8 @@ import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileRemoteAuthStore } from '../stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
-const REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS = 15000;
+const REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS = 5000;
+const MOBILE_LIST_REQUEST_TIMEOUT_MS = 12000;
 const DESKTOP_UNREACHABLE_ERROR_TOKENS = [
   'tunnel_unreachable',
   'device_not_found',
@@ -91,6 +92,7 @@ export function useMobileAgentsAndChats(props: any) {
     defaultWorkspaceId,
   } = props;
   const chatsLengthRef = useRef(Array.isArray(chats) ? chats.length : 0);
+  const agentsFetchInFlightRef = useRef(false);
   const effectiveRemoteAuthBootstrapReady =
     storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
   const effectiveHasActiveRemoteSessionContext =
@@ -200,6 +202,33 @@ export function useMobileAgentsAndChats(props: any) {
     ]
   );
 
+  const requestRemoteList = useCallback(
+    async (url: string): Promise<Response> => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), MOBILE_LIST_REQUEST_TIMEOUT_MS);
+      try {
+        const response = await remoteRequester.request(url, {
+          signal: controller.signal,
+        });
+
+        if (response.status === 403) {
+          const body = await response
+            .clone()
+            .json()
+            .catch(() => null);
+          if (body?.error === 'account_deleted' || body?.code === 'account_deleted') {
+            await handleAccountDeleted();
+          }
+        }
+
+        return response;
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    [handleAccountDeleted, remoteRequester]
+  );
+
   useEffect(() => {
     chatsLengthRef.current = Array.isArray(chats) ? chats.length : 0;
   }, [chats]);
@@ -232,6 +261,9 @@ export function useMobileAgentsAndChats(props: any) {
   );
 
   const loadAgents = useCallback(async () => {
+    if (agentsFetchInFlightRef.current) {
+      return;
+    }
     if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
       setAgentsPage(0);
       setAgents([]);
@@ -249,6 +281,7 @@ export function useMobileAgentsAndChats(props: any) {
       }
     }
 
+    agentsFetchInFlightRef.current = true;
     setAgentsLoading(true);
 
     try {
@@ -266,34 +299,7 @@ export function useMobileAgentsAndChats(props: any) {
             url: agentsUrl,
           });
         }
-        const attempts = 3;
-        let response: Response | null = null;
-        for (let attempt = 0; attempt < attempts; attempt += 1) {
-          response = await remoteRequester.request(agentsUrl);
-
-          if (response.status === 403) {
-            const body = await response
-              .clone()
-              .json()
-              .catch(() => null);
-            if (body?.error === 'account_deleted' || body?.code === 'account_deleted') {
-              await handleAccountDeleted();
-              return response;
-            }
-          }
-
-          if (response.status !== 401 || attempt === attempts - 1) {
-            return response;
-          }
-
-          await refreshAccessTokenSafely();
-          console.warn('[loadAgents] retrying agents list after 401', {
-            attempt: attempt + 1,
-            url: agentsUrl,
-          });
-        }
-
-        return response ?? (await remoteRequester.request(agentsUrl));
+        return requestRemoteList(agentsUrl);
       };
 
       const initialDeviceId = activeRemoteDeviceIdRef.current;
@@ -493,6 +499,7 @@ export function useMobileAgentsAndChats(props: any) {
       }
       setAgents([]);
     } finally {
+      agentsFetchInFlightRef.current = false;
       setAgentsLoading(false);
     }
   }, [
@@ -505,10 +512,9 @@ export function useMobileAgentsAndChats(props: any) {
     deviceSetupRequired,
     forceNewChallengeRef,
     getRemoteSessionErrorReason,
-    handleAccountDeleted,
     hasSession,
-    remoteAuthBootstrapReady,
-    hasActiveRemoteSessionContext,
+    effectiveRemoteAuthBootstrapReady,
+    effectiveHasActiveRemoteSessionContext,
     bootstrapActiveRemoteSessionContext,
     buildRemoteRuntimeUrl,
     isEncryptionKeyMismatchError,
@@ -516,10 +522,8 @@ export function useMobileAgentsAndChats(props: any) {
     parseRemoteJsonResponse,
     parseOkRemoteJsonResponseWithRepair,
     parseCompositeAgentId,
-    prepareRemoteSessionRequest,
-    refreshAccessTokenSafely,
     repairRemoteSessionAuth,
-    remoteRequester,
+    requestRemoteList,
     remoteCredentialResetReasons,
     remoteSessionIdRef,
     remoteSessionTokenRef,
@@ -602,42 +606,7 @@ export function useMobileAgentsAndChats(props: any) {
           };
           const chatsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_CHATS, chatsInput);
 
-          const attempts = 3;
-          let response: Response | null = null;
-          for (let attempt = 0; attempt < attempts; attempt += 1) {
-            response = await remoteRequester.request(chatsUrl);
-
-            if (response.status === 403) {
-              const body = await response
-                .clone()
-                .json()
-                .catch(() => null);
-              if (body?.error === 'account_deleted' || body?.code === 'account_deleted') {
-                await handleAccountDeleted();
-                return response;
-              }
-            }
-
-            if (response.status !== 401 || attempt === attempts - 1) {
-              return response;
-            }
-
-            await refreshAccessTokenSafely();
-            console.warn('[loadChats] retrying chats list after 401', {
-              attempt: attempt + 1,
-              url: chatsUrl,
-            });
-          }
-
-          return response ?? (await remoteRequester.request(chatsUrl));
-        };
-
-        const chatsFetchTimeoutMs = 60000;
-        const withTimeout = async (promise: Promise<Response>) => {
-          const timeout = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Chats request timeout')), chatsFetchTimeoutMs)
-          );
-          return await Promise.race([promise, timeout]);
+          return requestRemoteList(chatsUrl);
         };
 
         const initialDeviceId = activeRemoteDeviceIdRef.current;
@@ -655,7 +624,7 @@ export function useMobileAgentsAndChats(props: any) {
           }
           return;
         }
-        let response = await withTimeout(fetchChatsWithDevice(attemptedDeviceId));
+        let response = await fetchChatsWithDevice(attemptedDeviceId);
         let errorBody: any = null;
         const allowFallbackDeviceSelection = false;
         if (!response.ok) {
@@ -679,7 +648,7 @@ export function useMobileAgentsAndChats(props: any) {
               });
               applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
               attemptedDeviceId = fallbackDeviceId;
-              response = await withTimeout(fetchChatsWithDevice(fallbackDeviceId));
+              response = await fetchChatsWithDevice(fallbackDeviceId);
               if (!response.ok) {
                 errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
               }
@@ -764,7 +733,7 @@ export function useMobileAgentsAndChats(props: any) {
           totalCount?: number;
         }>(
           response,
-          () => withTimeout(fetchChatsWithDevice(attemptedDeviceId)),
+          () => fetchChatsWithDevice(attemptedDeviceId),
           'loadChats'
         );
         response = parsedChatsResponse.response;
@@ -989,7 +958,6 @@ export function useMobileAgentsAndChats(props: any) {
       firstNonEmptyString,
       forceNewChallengeRef,
       getRemoteSessionErrorReason,
-      handleAccountDeleted,
       hasSession,
       effectiveRemoteAuthBootstrapReady,
       effectiveHasActiveRemoteSessionContext,
@@ -1002,10 +970,8 @@ export function useMobileAgentsAndChats(props: any) {
       parseRemoteJsonResponse,
       parseOkRemoteJsonResponseWithRepair,
       previewDebug,
-      prepareRemoteSessionRequest,
-      refreshAccessTokenSafely,
       repairRemoteSessionAuth,
-      remoteRequester,
+      requestRemoteList,
       remoteCredentialResetReasons,
       remoteSessionIdRef,
       remoteSessionTokenRef,
