@@ -1197,15 +1197,19 @@ const SubtasksDialog = memo(function SubtasksDialog({
         'UI: Load subtask chat details',
         { agentId: 'root-agent' }
       );
+      const resultRecord =
+        result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+      const metaRecord =
+        resultRecord?._meta && typeof resultRecord._meta === 'object'
+          ? (resultRecord._meta as Record<string, unknown>)
+          : null;
+      const metaResult =
+        metaRecord?.result && typeof metaRecord.result === 'object'
+          ? (metaRecord.result as Record<string, unknown>)
+          : null;
       const conversation =
-        result &&
-        typeof result === 'object' &&
-        result._meta &&
-        typeof result._meta === 'object' &&
-        (result._meta as Record<string, unknown>).result &&
-        typeof (result._meta as Record<string, unknown>).result === 'object'
-          ? (((result._meta as Record<string, unknown>).result as Record<string, unknown>)
-              .conversation as SessionConversation | undefined)
+        metaResult?.conversation && typeof metaResult.conversation === 'object'
+          ? (metaResult.conversation as SessionConversation)
           : undefined;
       if (!conversation) {
         throw new Error('Subtask conversation was not returned.');
