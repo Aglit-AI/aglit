@@ -234,7 +234,7 @@ describe('ChatHistoryService', () => {
 
     expect(conversation).not.toBeNull();
     const assistantMessage = conversation!.messages.find(message => message.role === 'assistant');
-    expect(assistantMessage?.id).toBe(`${parentSessionId}:message:2`);
+    expect(assistantMessage?.id).toBe(`${parentSessionId}:${parentAgentId}:message:2`);
     expect(assistantMessage?.subtasks).toEqual([
       expect.objectContaining({
         parentSessionId,

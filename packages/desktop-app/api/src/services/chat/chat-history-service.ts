@@ -980,10 +980,19 @@ export class ChatHistoryService {
       conversation.sessionContext && typeof conversation.sessionContext === 'object'
         ? (conversation.sessionContext as Record<string, unknown>)
         : undefined;
-    const remoteAuth =
+    let remoteAuth =
       sessionContext?.remoteAuth && typeof sessionContext.remoteAuth === 'object'
         ? (sessionContext.remoteAuth as Record<string, unknown>)
         : undefined;
+    if (!remoteAuth && typeof conversation.sessionPath === 'string' && conversation.sessionPath) {
+      const configRemoteAuth = normalizeRemoteAuthMetadata(
+        readSessionConfig(conversation.sessionPath)?.remoteAuth
+      );
+      remoteAuth =
+        configRemoteAuth && typeof configRemoteAuth === 'object'
+          ? (configRemoteAuth as Record<string, unknown>)
+          : undefined;
+    }
 
     if (!remoteAuth) {
       return false;
@@ -1176,13 +1185,13 @@ export class ChatHistoryService {
       (requestedAgentId !== ROOT_AGENT_ID
         ? contentfulConversations.find(conversation => conversation.agentId === requestedAgentId)
         : null) ??
-      contentfulConversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       sortedContentfulNonRootConversations[0] ??
+      contentfulConversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       (requestedAgentId !== ROOT_AGENT_ID
         ? conversations.find(conversation => conversation.agentId === requestedAgentId)
         : null) ??
-      conversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       sortedNonRootConversations[0] ??
+      conversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       conversations[0];
     if (!primaryConversation) {
       return null;
@@ -1872,16 +1881,15 @@ export class ChatHistoryService {
     options?: { lightweight?: boolean }
   ): Promise<RecentSessionMetadata> {
     const lightweight = options?.lightweight === true;
+    const sessionConfig = readSessionConfig(sessionPath);
+    const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
+    const workspaceId =
+      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
+        ? sessionConfig.workspaceId.trim()
+        : undefined;
     if (lightweight) {
       const sessionStat = await fsPromises.stat(sessionPath);
       const lastModifiedMs = await Promise.resolve(this.getSessionLastModified(sessionPath));
-      const sessionConfig = readSessionConfig(sessionPath);
-      const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
-      const workspaceId =
-        typeof sessionConfig?.workspaceId === 'string' &&
-        sessionConfig.workspaceId.trim().length > 0
-          ? sessionConfig.workspaceId.trim()
-          : undefined;
       const inferredLastActivity =
         lastModifiedMs > 0
           ? new Date(lastModifiedMs)
@@ -1945,6 +1953,8 @@ export class ChatHistoryService {
       hasTerminalData: terminalExists,
       hasToolUseData: toolUseExists,
       hasConversationLog: conversationExists,
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(remoteAuth ? { remoteAuth } : {}),
     };
   }
 
@@ -3380,6 +3390,7 @@ ${toolsList}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
+    const agentId = path.basename(path.dirname(path.dirname(sessionPath))) || 'unknown-agent';
 
     for (const entry of this.readSessionTimelineEntries(sessionPath)) {
       try {
@@ -3461,7 +3472,7 @@ ${toolsList}
           delete preservedMetadata.messageType;
         }
         const message: SessionMessage = {
-          id: this.buildMessageId(sessionId, entry),
+          id: this.buildMessageId(sessionId, agentId, entry),
           sessionId,
           role: entry.role,
           content,
@@ -3547,7 +3558,7 @@ ${toolsList}
     return { followUpSuggestions, bugs };
   }
 
-  private buildMessageId(sessionId: string, entry: ConversationLogEntry): string {
+  private buildMessageId(sessionId: string, agentId: string, entry: ConversationLogEntry): string {
     const entryRecord = entry as unknown as { id?: unknown; sequence?: unknown };
     const explicitId =
       typeof entryRecord.id === 'string'
@@ -3563,11 +3574,11 @@ ${toolsList}
         ? Math.trunc(entryRecord.sequence)
         : null;
     if (sequence !== null) {
-      return `${sessionId}:message:${sequence}`;
+      return `${sessionId}:${agentId}:message:${sequence}`;
     }
     const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : '';
     const role = typeof entry.role === 'string' ? entry.role : 'message';
-    return `${sessionId}:message:${role}:${timestamp}`;
+    return `${sessionId}:${agentId}:message:${role}:${timestamp}`;
   }
 
   private extractSubsessionLink(
