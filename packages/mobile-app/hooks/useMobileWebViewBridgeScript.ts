@@ -104,6 +104,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
       var embeddedPendingLaunchMessage = ${JSON.stringify(embeddedPendingLaunchMessage)};
+      var embeddedInitialSessionIsPlaceholder =
+        !!(
+          embeddedInitialSessionSnapshot &&
+          embeddedInitialSessionSnapshot.sessionContext &&
+          embeddedInitialSessionSnapshot.sessionContext.__aglitPlaceholderSnapshot === true
+        );
       if (embeddedDeviceId) {
         window.__AGLIT_REMOTE_DEVICE_ID__ = embeddedDeviceId;
       }
@@ -120,27 +126,28 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (
         embeddedSnapshotAgentId &&
         embeddedSnapshotSessionId &&
-        embeddedInitialSessionSnapshot &&
-        window.localStorage
+        embeddedInitialSessionSnapshot
       ) {
-        var remoteChatCacheKey =
-          'aglit:remote-chat-cache:v1:user:' +
-          embeddedSnapshotAgentId +
-          ':' +
-          embeddedSnapshotSessionId;
-        var remoteChatCachedState = {
-          version: 1,
-          scope: 'user',
-          savedAt: Date.now(),
-          agentId: embeddedSnapshotAgentId,
-          sessionId: embeddedSnapshotSessionId,
-          chatMode: embeddedSnapshotChatMode,
-          agent: null,
-          config: null,
-          initialSessionSnapshot: embeddedInitialSessionSnapshot,
-        };
         window.__AGLIT_EMBEDDED_INITIAL_SESSION_SNAPSHOT__ = embeddedInitialSessionSnapshot;
-        window.localStorage.setItem(remoteChatCacheKey, JSON.stringify(remoteChatCachedState));
+        if (!embeddedInitialSessionIsPlaceholder && window.localStorage) {
+          var remoteChatCacheKey =
+            'aglit:remote-chat-cache:v1:user:' +
+            embeddedSnapshotAgentId +
+            ':' +
+            embeddedSnapshotSessionId;
+          var remoteChatCachedState = {
+            version: 1,
+            scope: 'user',
+            savedAt: Date.now(),
+            agentId: embeddedSnapshotAgentId,
+            sessionId: embeddedSnapshotSessionId,
+            chatMode: embeddedSnapshotChatMode,
+            agent: null,
+            config: null,
+            initialSessionSnapshot: embeddedInitialSessionSnapshot,
+          };
+          window.localStorage.setItem(remoteChatCacheKey, JSON.stringify(remoteChatCachedState));
+        }
       }
       try {
         if (embeddedSnapshotAgentId && embeddedSnapshotSessionId) {

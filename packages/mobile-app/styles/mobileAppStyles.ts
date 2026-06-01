@@ -1224,6 +1224,9 @@ export const mobileAppStyles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     elevation: 6,
   },
+  chatLandingSpeakButton: {
+    width: 92,
+  },
   chatLandingPrimaryButtonDisabled: {
     opacity: 0.7,
   },
@@ -1245,6 +1248,17 @@ export const mobileAppStyles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  chatLandingSpeakButtonGradient: {
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
+  },
+  chatLandingSpeakButtonText: {
+    color: '#eff6ff',
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+    fontSize: 12,
+    fontWeight: '700',
   },
   chatLandingSuggestionScrollView: {
     maxHeight: CHAT_LANDING_SUGGESTION_CARD_HEIGHT,
