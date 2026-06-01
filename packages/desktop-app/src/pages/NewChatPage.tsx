@@ -3429,27 +3429,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         } as React.CSSProperties
       }
     >
-      <style>{`
-        @keyframes new-chat-personalize-glow-sweep {
-          0% {
-            transform: translateX(-165%) skewX(-22deg);
-            opacity: 0;
-          }
-          12% {
-            opacity: 0.08;
-          }
-          42% {
-            opacity: 0.72;
-          }
-          58% {
-            opacity: 0.18;
-          }
-          100% {
-            transform: translateX(165%) skewX(-22deg);
-            opacity: 0;
-          }
-        }
-      `}</style>
       {!useWorkspaceTaskRailOnly ? (
         <HomePersonalizationPanel
           agentId={agentId}
@@ -3718,10 +3697,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       />
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-[-35%] left-[-55%] w-[68%] rounded-full bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.88),rgba(125,211,252,0.58),transparent)] blur-[3px]"
-                        style={{
-                          animation: 'new-chat-personalize-glow-sweep 2.9s ease-in-out infinite',
-                        }}
+                        className="pointer-events-none absolute inset-y-[-35%] left-[16%] w-[46%] -skew-x-12 rounded-full bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.66),rgba(125,211,252,0.42),transparent)] opacity-45 blur-[3px]"
                       />
                       <span
                         aria-hidden="true"
