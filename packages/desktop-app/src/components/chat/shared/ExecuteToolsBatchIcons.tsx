@@ -1,6 +1,9 @@
 import React from 'react';
 
+import type { ToolExecutionRecord } from '@aglit-ai/types';
+
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
 import { ToolIcon } from './ToolIcon';
 
 type ExecuteToolsBatchIconItem = {
@@ -43,3 +46,11 @@ export const ExecuteToolsBatchIcons: React.FC<ExecuteToolsBatchIconsProps> = ({
     </span>
   );
 };
+
+export const buildExecuteToolsBatchIconItems = (
+  tools: ToolExecutionRecord[]
+): ExecuteToolsBatchIconItem[] =>
+  tools.map((tool, index) => ({
+    key: `${tool.id || tool.toolUseId || tool.toolName || 'tool'}-${index}`,
+    presentation: resolveToolPresentationModel({ execution: tool }),
+  }));

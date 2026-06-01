@@ -33,6 +33,11 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import {
+  ExecuteToolsBatchIcons,
+  buildExecuteToolsBatchIconItems,
+} from '../../../shared/ExecuteToolsBatchIcons';
+import { buildExecuteToolsChildren } from '../../../shared/executeToolsModel';
 import { BaseResponsePreview, CodeBlock, KeyValueRow } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -949,8 +954,11 @@ ExecuteToolResponse.displayName = 'ExecuteToolResponse';
 // p1_system action: execute_tools
 export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const tools = args.tools as unknown[] | undefined;
-  const count = Array.isArray(tools) ? tools.length : 0;
+  const tools = Array.isArray(args.tools)
+    ? (args.tools as unknown[])
+    : Array.isArray(args.calls)
+      ? (args.calls as unknown[])
+      : [];
   const output = extractTypedOutput<{
     mode?: string;
     results?: unknown[];
@@ -972,17 +980,44 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
       : undefined;
   const hasError = output?.isError === true || isError;
   const displayResults = mode === 'await_results' ? null : resultJson || contentText;
+  const groupedToolChildren = buildExecuteToolsChildren(
+    {
+      toolName: 'p1_system',
+      toolId: 'p1_system_execute_tools',
+      arguments: { tools },
+      result: output,
+      timestamp: Date.now(),
+    } as any,
+    0,
+    Date.now()
+  );
+  const groupedToolIconItems = buildExecuteToolsBatchIconItems(groupedToolChildren);
+  const count = groupedToolChildren.length || tools.length || results.length;
   return (
     <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
       <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        className={`flex items-center justify-between gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
       >
-        {hasError ? <XCircle size={12} /> : <Layers size={12} />}
-        <span className="font-medium">
-          {hasError
-            ? t('toolResponse.toolsExecutionFailed', { count })
-            : t('toolResponse.toolsExecuted', { count })}
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {hasError ? (
+            <XCircle size={12} className="shrink-0" />
+          ) : (
+            <Layers size={12} className="shrink-0" />
+          )}
+          <span className="font-medium">
+            {hasError
+              ? t('toolResponse.toolsExecutionFailed', { count })
+              : t('toolResponse.toolsExecuted', { count })}
+          </span>
         </span>
+        {groupedToolIconItems.length > 0 ? (
+          <ExecuteToolsBatchIcons
+            items={groupedToolIconItems}
+            totalCount={groupedToolIconItems.length}
+            avatarClassName="inline-flex h-5 w-5 items-center justify-center rounded-full border border-emerald-400/30 bg-slate-950/85"
+            overflowClassName="ml-1 text-[10px] text-emerald-200"
+          />
+        ) : null}
       </div>
       <KeyValueGrid
         rows={[

@@ -31,6 +31,11 @@ import {
 } from 'lucide-react';
 
 import { SecureImage } from '../../../../shared/SecureMedia';
+import {
+  ExecuteToolsBatchIcons,
+  buildExecuteToolsBatchIconItems,
+} from '../../../shared/ExecuteToolsBatchIcons';
+import { buildExecuteToolsChildren } from '../../../shared/executeToolsModel';
 import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 import {
   BaseRequestPreview,
@@ -356,6 +361,18 @@ export const ExecuteToolsRequest = memo(({ args, _meta }: ToolRequestProps) => {
       : callRecords;
   const count = displayCalls.length;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const groupedToolIconItems = buildExecuteToolsBatchIconItems(
+    buildExecuteToolsChildren(
+      {
+        toolName: 'p1_system',
+        toolId: 'p1_system_execute_tools',
+        arguments: { calls: displayCalls },
+        timestamp: Date.now(),
+      } as any,
+      0,
+      Date.now()
+    )
+  );
   const toolNames = displayCalls
     .map(tool => {
       if (!tool) {
@@ -372,7 +389,17 @@ export const ExecuteToolsRequest = memo(({ args, _meta }: ToolRequestProps) => {
     .filter((name): name is string => Boolean(name));
   return (
     <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
-      <RequestHeader title={t('toolRequest.executeTools', { count })} reason={reason} />
+      <div className="flex items-start justify-between gap-2">
+        <RequestHeader title={t('toolRequest.executeTools', { count })} reason={reason} />
+        {groupedToolIconItems.length > 0 ? (
+          <ExecuteToolsBatchIcons
+            items={groupedToolIconItems}
+            totalCount={groupedToolIconItems.length}
+            avatarClassName="inline-flex h-5 w-5 items-center justify-center rounded-full border border-blue-400/30 bg-slate-950/85"
+            overflowClassName="ml-1 text-[10px] text-blue-200"
+          />
+        ) : null}
+      </div>
       {toolNames.length > 0 && (
         <div className="flex flex-wrap gap-1 text-[9px]">
           {toolNames.slice(0, 8).map(name => (

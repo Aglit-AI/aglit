@@ -611,7 +611,7 @@ export const CustomToolResponse = memo(
                 className={`font-medium text-[11px] ${success && !invokeError ? 'text-emerald-300' : 'text-rose-300'}`}
               >
                 {toolName ?? 'Custom Tool'}
-                {success && !invokeError ? ' completed' : ' failed'}
+                {success && !invokeError ? ' Completed' : ' Failed'}
               </span>
             </div>
           )}
@@ -760,7 +760,7 @@ export const CustomToolResponse = memo(
             <span
               className={`font-medium text-[11px] ${success ? 'text-slate-300' : 'text-rose-300'}`}
             >
-              {action ?? 'Custom Tool'} {success ? 'completed' : 'failed'}
+              {action ?? 'Custom Tool'} {success ? 'Completed' : 'Failed'}
             </span>
           </div>
         )}
