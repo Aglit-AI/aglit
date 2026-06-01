@@ -14,6 +14,7 @@ import { NodeHttpExecutor } from './node-http-executor';
 import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
 
 const VERSION_FILE = 'last-version.txt';
 const UPDATE_READY_DELAY_MS = 5000; // 5 seconds delay to allow file system to sync
@@ -1226,6 +1227,7 @@ export class AutoUpdaterService extends EventEmitter {
       throw new Error('Secure desktop update metadata is unavailable.');
     }
 
+    await this.refreshPublicApiAuthIfNeeded();
     const metadataUrl = client.resolveUrl('/users/me/desktop/releases/:platform', {
       platform: this.resolveDesktopUpdatePlatform(),
     });
@@ -1248,6 +1250,7 @@ export class AutoUpdaterService extends EventEmitter {
         throw new Error('Secure desktop update metadata is unavailable.');
       }
 
+      await this.refreshPublicApiAuthIfNeeded();
       const metadataUrl = client.resolveUrl('/users/me/desktop/releases/:platform', {
         platform: this.resolveDesktopUpdatePlatform(),
       });
@@ -1319,7 +1322,7 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private async performManagedUpdateCheck(): Promise<void> {
-    if (!this.ensureCustomFeedAuthHeaders()) {
+    if (!(await this.ensureCustomFeedAuthHeaders())) {
       return;
     }
 
@@ -1790,11 +1793,23 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
-  private ensureCustomFeedAuthHeaders(): boolean {
+  private async refreshPublicApiAuthIfNeeded(): Promise<void> {
+    if (!this.storageManager) {
+      return;
+    }
+    try {
+      await UserOAuthRouter.refreshAccessToken(this.storageManager);
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to refresh public API auth before update check:', error);
+    }
+  }
+
+  private async ensureCustomFeedAuthHeaders(): Promise<boolean> {
     if (!this.customFeedActive || !this.customFeedRequiresAuth) {
       return true;
     }
 
+    await this.refreshPublicApiAuthIfNeeded();
     this.refreshCustomFeedRequestHeaders();
     if (this.customFeedRequestHeaders && Object.keys(this.customFeedRequestHeaders).length > 0) {
       return true;
@@ -1932,6 +1947,7 @@ export class AutoUpdaterService extends EventEmitter {
       return true;
     }
 
+    await this.refreshPublicApiAuthIfNeeded();
     this.refreshCustomFeedRequestHeaders();
     this.customFeedPreflightAuthFailed = false;
     const channel = this.customFeedChannel || 'latest';
@@ -2101,7 +2117,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     if (this.customFeedActive) {
-      if (!this.ensureCustomFeedAuthHeaders()) {
+      if (!(await this.ensureCustomFeedAuthHeaders())) {
         return;
       }
       const preflightOk = await this.preflightCustomFeed();
@@ -2148,7 +2164,7 @@ export class AutoUpdaterService extends EventEmitter {
 
     this.logUpdaterCacheState();
     if (this.customFeedActive) {
-      if (!this.ensureCustomFeedAuthHeaders()) {
+      if (!(await this.ensureCustomFeedAuthHeaders())) {
         return;
       }
     }
