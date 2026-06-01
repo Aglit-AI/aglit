@@ -9,10 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import log from 'electron-log/main';
-import {
-  createPublicApiClient,
-  type PublicApiRouteOutput,
-} from '@aglit-ai/public-api-client';
+import { createPublicApiClient, type PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import { NodeHttpExecutor } from './node-http-executor';
 import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
@@ -56,8 +53,7 @@ interface UpdateCheckAttempt {
 }
 
 type DesktopUpdatePlatform = 'mac' | 'win' | 'linux';
-type DesktopReleaseMetadata =
-  PublicApiRouteOutput<'/users/me/desktop/releases/:platform'>;
+type DesktopReleaseMetadata = PublicApiRouteOutput<'/users/me/desktop/releases/:platform'>;
 
 export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
@@ -680,6 +676,13 @@ export class AutoUpdaterService extends EventEmitter {
 
   private getUpdateCheckAttempts(): UpdateCheckAttempt[] {
     const rawMode = (process.env.AGLIT_UPDATER_HTTP_EXECUTOR || '').trim().toLowerCase();
+
+    if (this.shouldUseSignedUpdateRequestHeaders()) {
+      return [
+        { useNodeExecutor: true, modeLabel: 'node' },
+        { useNodeExecutor: true, modeLabel: 'node' },
+      ];
+    }
 
     if (process.platform !== 'darwin') {
       return [
@@ -1714,21 +1717,21 @@ export class AutoUpdaterService extends EventEmitter {
     try {
       const oauthStoragePath = path.join(this.storageManager.userDataPath, 'oauth.json');
       if (!fs.existsSync(oauthStoragePath)) {
-        return null;
+        return signedUpdateHeaders;
       }
 
       const raw = fs.readFileSync(oauthStoragePath, 'utf8');
       const parsed = JSON.parse(raw) as { sessions?: UnifiedOAuthStorage | null };
       const sessions = parsed.sessions;
       if (!sessions) {
-        return null;
+        return signedUpdateHeaders;
       }
 
       const activeSession =
         OAuthStorageHelper.getExplicitCurrentSession(sessions) ??
         OAuthStorageHelper.getMostRecentSession(sessions);
       if (!activeSession) {
-        return null;
+        return signedUpdateHeaders;
       }
 
       const headers: Record<string, string> = {};
@@ -1770,10 +1773,21 @@ export class AutoUpdaterService extends EventEmitter {
       provider: 'generic',
       url: this.customFeedBaseUrl,
       channel: this.customFeedChannel || 'latest',
-      ...(this.customFeedRequestHeaders
-        ? { requestHeaders: this.customFeedRequestHeaders }
-        : {}),
+      ...(this.customFeedRequestHeaders ? { requestHeaders: this.customFeedRequestHeaders } : {}),
     } as never);
+  }
+
+  private shouldUseSignedUpdateRequestHeaders(): boolean {
+    if (!this.customFeedRequiresAuth || !this.customFeedBaseUrl) {
+      return false;
+    }
+    if (this.customFeedRequestHeaders && Object.keys(this.customFeedRequestHeaders).length > 0) {
+      return false;
+    }
+    const channel = this.customFeedChannel || 'latest';
+    return this.buildGenericMetadataUrls(this.customFeedBaseUrl, channel).some(url =>
+      Boolean(this.createSignedUpdateRequestHeaders(url, 'GET'))
+    );
   }
 
   private ensureCustomFeedAuthHeaders(): boolean {
@@ -1783,6 +1797,9 @@ export class AutoUpdaterService extends EventEmitter {
 
     this.refreshCustomFeedRequestHeaders();
     if (this.customFeedRequestHeaders && Object.keys(this.customFeedRequestHeaders).length > 0) {
+      return true;
+    }
+    if (this.shouldUseSignedUpdateRequestHeaders()) {
       return true;
     }
 

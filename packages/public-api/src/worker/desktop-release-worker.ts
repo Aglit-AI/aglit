@@ -1,5 +1,9 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
+import {
+  verifyThirdPartyDeviceRequest,
+  type ThirdPartyDeviceAuthEnv,
+} from './third-party-api/device-signature-auth';
 
 type DesktopPlatform = 'mac' | 'win' | 'linux';
 
@@ -26,7 +30,7 @@ type DesktopReleaseTarget = {
   managedUpdateAssetExtensions: string[];
 };
 
-type DesktopReleaseWorkerEnv = {
+type DesktopReleaseWorkerEnv = ThirdPartyDeviceAuthEnv & {
   AGLIT_ARTIFACTS?: R2Bucket;
   PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK?: string;
   PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT?: string;
@@ -210,6 +214,15 @@ const buildR2Key = (prefix: string, ...parts: string[]): string =>
 
 const shouldAllowGitHubFallback = (env: DesktopReleaseWorkerEnv): boolean =>
   env.PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK === '1';
+
+const EMPTY_BODY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+const hasDeviceSignatureHeaders = (headers: Headers): boolean =>
+  Boolean(
+    headers.get('x-aglit-device-id') ||
+    headers.get('x-aglit-request-signature') ||
+    headers.get('x-aglit-signed-path')
+  );
 
 const sanitizeAssetName = (value: string | undefined): string | null => {
   const trimmed = value?.trim() || '';
@@ -619,7 +632,28 @@ type DesktopReleaseContext = Context<{ Bindings: DesktopReleaseWorkerEnv }>;
 export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencies) => {
   const app = new Hono<{ Bindings: DesktopReleaseWorkerEnv }>();
 
-  app.get('/me/desktop/releases/:platform', deps.requireAuth, async c => {
+  const requireDesktopReleaseAuth: MiddlewareHandler<{
+    Bindings: DesktopReleaseWorkerEnv;
+  }> = async (c, next) => {
+    if (!hasDeviceSignatureHeaders(c.req.raw.headers)) {
+      return deps.requireAuth(c as never, next);
+    }
+
+    const requestUrl = new URL(c.req.url);
+    const auth = await verifyThirdPartyDeviceRequest({
+      request: c.req.raw,
+      bodySha256: EMPTY_BODY_SHA256,
+      expectedPath: `${requestUrl.pathname}${requestUrl.search}`,
+      env: c.env,
+    });
+    if (!auth.ok) {
+      return c.json({ error: 'Unauthorized', message: auth.message, code: auth.code }, 401);
+    }
+
+    await next();
+  };
+
+  app.get('/me/desktop/releases/:platform', requireDesktopReleaseAuth, async c => {
     const platform = toPlatform(c.req.param('platform'));
     if (!platform) {
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
@@ -685,64 +719,68 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     });
   });
 
-  app.get('/me/desktop/releases/:platform/assets/:assetName', deps.requireAuth, async c => {
-    const platform = toPlatform(c.req.param('platform'));
-    const assetName = c.req.param('assetName');
-    if (!platform || !assetName) {
-      return c.json(
-        { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
-        400
-      );
-    }
+  app.get(
+    '/me/desktop/releases/:platform/assets/:assetName',
+    requireDesktopReleaseAuth,
+    async c => {
+      const platform = toPlatform(c.req.param('platform'));
+      const assetName = c.req.param('assetName');
+      if (!platform || !assetName) {
+        return c.json(
+          { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
+          400
+        );
+      }
 
-    const prefix = getR2ReleasePrefix(c.env, platform);
-    const sanitizedAssetName = sanitizeAssetName(assetName);
-    if (!sanitizedAssetName) {
-      return c.json(
-        { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
-        400
+      const prefix = getR2ReleasePrefix(c.env, platform);
+      const sanitizedAssetName = sanitizeAssetName(assetName);
+      if (!sanitizedAssetName) {
+        return c.json(
+          { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
+          400
+        );
+      }
+      const r2Asset = await findFirstR2Object(c.env, [
+        buildR2Key(prefix, 'assets', sanitizedAssetName),
+        buildR2Key(prefix, sanitizedAssetName),
+      ]);
+      if (r2Asset) {
+        const headers = new Headers();
+        headers.set(
+          'Content-Type',
+          r2Asset.object.httpMetadata?.contentType ?? 'application/octet-stream'
+        );
+        headers.set('Content-Length', String(r2Asset.object.size));
+        headers.set('Cache-Control', 'private, max-age=60');
+        headers.set(
+          'Content-Disposition',
+          r2Asset.object.httpMetadata?.contentDisposition ??
+            `attachment; filename="${sanitizedAssetName.replace(/"/g, '')}"`
+        );
+        return new Response(r2Asset.object.body as unknown as BodyInit, { status: 200, headers });
+      }
+      const multipartAssetResponse = await createR2MultipartAssetResponse(
+        c.env,
+        prefix,
+        sanitizedAssetName
       );
-    }
-    const r2Asset = await findFirstR2Object(c.env, [
-      buildR2Key(prefix, 'assets', sanitizedAssetName),
-      buildR2Key(prefix, sanitizedAssetName),
-    ]);
-    if (r2Asset) {
-      const headers = new Headers();
-      headers.set(
-        'Content-Type',
-        r2Asset.object.httpMetadata?.contentType ?? 'application/octet-stream'
-      );
-      headers.set('Content-Length', String(r2Asset.object.size));
-      headers.set('Cache-Control', 'private, max-age=60');
-      headers.set(
-        'Content-Disposition',
-        r2Asset.object.httpMetadata?.contentDisposition ??
-          `attachment; filename="${sanitizedAssetName.replace(/"/g, '')}"`
-      );
-      return new Response(r2Asset.object.body as unknown as BodyInit, { status: 200, headers });
-    }
-    const multipartAssetResponse = await createR2MultipartAssetResponse(
-      c.env,
-      prefix,
-      sanitizedAssetName
-    );
-    if (multipartAssetResponse) {
-      return multipartAssetResponse;
-    }
-    if (!shouldAllowGitHubFallback(c.env)) {
-      return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
-    }
+      if (multipartAssetResponse) {
+        return multipartAssetResponse;
+      }
+      if (!shouldAllowGitHubFallback(c.env)) {
+        return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
+      }
 
-    const target = getReleaseTarget(c.env, platform);
-    const release = await fetchLatestRelease(c.env, target);
-    const asset = findAssetByName(release, sanitizedAssetName);
-    if (!asset) {
-      return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
-    }
+      const target = getReleaseTarget(c.env, platform);
+      const release = await fetchLatestRelease(c.env, target);
+      const asset = findAssetByName(release, sanitizedAssetName);
+      if (!asset) {
+        return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
+      }
 
-    return createAssetProxyResponse(c.env, asset);
-  });
+      return createAssetProxyResponse(c.env, asset);
+    }
+  );
 
   const handleManifestRequest = async (c: DesktopReleaseContext) => {
     const platform = toPlatform(c.req.param('platform'));
@@ -813,8 +851,16 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     });
   };
 
-  app.get('/me/desktop/releases/:platform/latest-mac.yml', deps.requireAuth, handleManifestRequest);
-  app.get('/me/desktop/releases/:platform/latest.yml', deps.requireAuth, handleManifestRequest);
+  app.get(
+    '/me/desktop/releases/:platform/latest-mac.yml',
+    requireDesktopReleaseAuth,
+    handleManifestRequest
+  );
+  app.get(
+    '/me/desktop/releases/:platform/latest.yml',
+    requireDesktopReleaseAuth,
+    handleManifestRequest
+  );
 
   return app;
 };
