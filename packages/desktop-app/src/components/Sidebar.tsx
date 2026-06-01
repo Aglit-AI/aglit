@@ -923,7 +923,7 @@ export const Sidebar = memo(function Sidebar({
   ];
   const publishedAgentsBadge = hasPublishedAgents ? (
     <span className="pointer-events-none absolute -right-1 -top-1 flex h-2.5 w-2.5 items-center justify-center">
-      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-60" />
+      <span className="absolute inline-flex h-full w-full scale-150 rounded-full bg-green-400/25" />
       <span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" />
     </span>
   ) : null;
@@ -1191,7 +1191,7 @@ export const Sidebar = memo(function Sidebar({
                   <User size={collapsed ? 14 : 16} className="text-current" />
                   {builderAccessEnabled && (
                     <span className="pointer-events-none absolute -right-1 -top-1 flex h-3 w-3 items-center justify-center">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                      <span className="absolute inline-flex h-full w-full scale-150 rounded-full bg-emerald-400/25" />
                       <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.8)]" />
                     </span>
                   )}

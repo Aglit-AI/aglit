@@ -1366,7 +1366,7 @@ export function AgentsPage() {
   const renderTabOnlineIndicator = useCallback(
     () => (
       <span className="relative ml-1 inline-flex h-2.5 w-2.5 flex-shrink-0 items-center justify-center">
-        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+        <span className="absolute inline-flex h-full w-full scale-150 rounded-full bg-emerald-400/25" />
         <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
       </span>
     ),
