@@ -11,10 +11,11 @@
     "dev": "tsx src/server.ts",
     "type-check": "tsc --noEmit",
     "smoke": "tsx scripts/smoke.ts",
+    "summarize:usage": "node scripts/summarize-usage.mjs",
     "deploy:mike": "pnpm run build && node scripts/deploy-mike.mjs"
   },
   "dependencies": {
-    "@openai/codex": "0.129.0"
+    "@openai/codex": "0.134.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

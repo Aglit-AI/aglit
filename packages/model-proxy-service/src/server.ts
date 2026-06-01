@@ -4,10 +4,10 @@ import {
   timingSafeEqual,
   verify as verifySignature,
 } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
-import { delimiter as pathDelimiter } from 'node:path';
+import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 type ServiceConfig = {
@@ -21,14 +21,106 @@ type ServiceConfig = {
   codexHomes?: string[];
   codexExtraPath?: string | null;
   codexBackendBaseUrl?: string;
+  codexClientVersion?: string;
   codexRefreshTokenUrl?: string;
   codexRefreshTimeoutMs?: number;
+  codexRefreshProbeEnabled?: boolean;
+  codexHomeFailureCooldownMs?: number;
+  codexRetryAfterQuotaRotation?: boolean;
+  responsesStatefulRewriteEnabled?: boolean;
   allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
 };
 
+type CodexHomeFailureKind = 'auth_unusable' | 'quota_exhausted';
+
+type CodexHomeFailure = {
+  kind: CodexHomeFailureKind;
+  retryAfterMs: number;
+  status?: number;
+  reason?: string;
+};
+
 type RuntimeState = {
   activeCodexHomeIndex: number;
+  codexHomeFailures: Map<string, CodexHomeFailure>;
+  responsesContinuations: Map<string, ResponsesContinuationState>;
+};
+
+type ResponsesContinuationState = {
+  responseId: string;
+  inputItemJsons: string[];
+  outputItemJsons: string[];
+  updatedAtMs: number;
+};
+
+type ModelUsageMetrics = {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  cachedInputTokens: number | null;
+  reasoningOutputTokens: number | null;
+};
+
+type ResponseMetrics = {
+  responseByteLength: number;
+  sseEventCount: number;
+  responseCompleted: boolean;
+  responseId: string | null;
+  outputItemJsons: string[] | null;
+  usage: ModelUsageMetrics | null;
+  textSample: string;
+  sseRemainder: string;
+};
+
+type ResponsesContinuationRewrite = {
+  enabled: boolean;
+  key: string | null;
+  applied: boolean;
+  reason: string | null;
+  previousResponseIdPrefix: string | null;
+  originalInputItems: number | null;
+  rewrittenInputItems: number | null;
+  storeForced: boolean;
+};
+
+type ResponsesContinuationCapture = {
+  key: string;
+  originalInputItemJsons: string[];
+} | null;
+
+type UpstreamAttemptMetrics = {
+  upstreamAttempts: number;
+  codexHomeAttempts: number;
+  codexHome: string | null;
+  codexHomePoolSize: number | null;
+  retriedAfter401: boolean;
+  rotatedAfterQuota: boolean;
+};
+
+type ModelRequestShape = {
+  bodySha256: string | null;
+  topLevelKeys: string[];
+  inputKind: string | null;
+  inputItems: number | null;
+  messageItems: number;
+  reasoningItems: number;
+  functionCallItems: number;
+  functionCallOutputItems: number;
+  toolResultItems: number;
+  otherItems: number;
+  maxInputItemBytes: number | null;
+  totalInputItemBytes: number | null;
+  previousResponseIdPresent: boolean;
+  previousResponseIdPrefix: string | null;
+  instructionsBytes: number | null;
+  toolsCount: number | null;
+  toolTypes: string[];
+  includeCount: number | null;
+  stream: boolean | null;
+  store: boolean | null;
+  parallelToolCalls: boolean | null;
+  promptCacheKeyPresent: boolean;
 };
 
 const DEFAULT_PORT = 49280;
@@ -37,6 +129,7 @@ const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
 const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 const CODEX_REFRESH_TIMEOUT_MS = 30_000;
+const CODEX_HOME_FAILURE_COOLDOWN_MS = 30 * 60 * 1000;
 const TRUSTED_WORKER_PUBLIC_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 const codexTokenRefreshPromises = new Map<string, Promise<boolean>>();
@@ -65,6 +158,395 @@ const readBody = async (req: IncomingMessage): Promise<Buffer> => {
 
 const bodySha256Hex = (body: Buffer): string => {
   return createHash('sha256').update(body).digest('hex');
+};
+
+const safeJsonParse = (body: Buffer): unknown => {
+  if (body.length === 0) {
+    return null;
+  }
+  try {
+    return JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+};
+
+const stableJsonStringify = (value: unknown): string => JSON.stringify(value);
+
+const stringField = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const numberField = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const summarizeModelRequestBody = (body: Buffer): {
+  model: string | null;
+  reasoningEffort: string | null;
+  serviceTier: string | null;
+  shape: ModelRequestShape | null;
+} => {
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { model: null, reasoningEffort: null, serviceTier: null, shape: null };
+  }
+  const record = parsed as Record<string, unknown>;
+  const reasoning =
+    record.reasoning && typeof record.reasoning === 'object' && !Array.isArray(record.reasoning)
+      ? (record.reasoning as Record<string, unknown>)
+      : null;
+  const inputItems = Array.isArray(record.input) ? record.input : null;
+  const inputItemKinds = inputItems?.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return typeof item;
+    }
+    return stringField((item as Record<string, unknown>).type) ?? 'object';
+  });
+  const inputItemByteLengths = inputItems?.map(item => Buffer.byteLength(JSON.stringify(item)));
+  const tools = Array.isArray(record.tools) ? record.tools : null;
+  const include = Array.isArray(record.include) ? record.include : null;
+  const previousResponseId = stringField(record.previous_response_id);
+  const shape: ModelRequestShape = {
+    bodySha256: bodySha256Hex(body),
+    topLevelKeys: Object.keys(record).sort(),
+    inputKind: Array.isArray(record.input) ? 'array' : record.input === null ? 'null' : typeof record.input,
+    inputItems: inputItems?.length ?? null,
+    messageItems: inputItemKinds?.filter(kind => kind === 'message').length ?? 0,
+    reasoningItems: inputItemKinds?.filter(kind => kind === 'reasoning').length ?? 0,
+    functionCallItems: inputItemKinds?.filter(kind => kind === 'function_call').length ?? 0,
+    functionCallOutputItems: inputItemKinds?.filter(kind => kind === 'function_call_output').length ?? 0,
+    toolResultItems:
+      inputItemKinds?.filter(kind => kind === 'tool_result' || kind === 'tool_output').length ?? 0,
+    otherItems:
+      inputItemKinds?.filter(
+        kind =>
+          kind !== 'message' &&
+          kind !== 'reasoning' &&
+          kind !== 'function_call' &&
+          kind !== 'function_call_output' &&
+          kind !== 'tool_result' &&
+          kind !== 'tool_output'
+      ).length ?? 0,
+    maxInputItemBytes:
+      inputItemByteLengths && inputItemByteLengths.length > 0
+        ? Math.max(...inputItemByteLengths)
+        : null,
+    totalInputItemBytes:
+      inputItemByteLengths && inputItemByteLengths.length > 0
+        ? inputItemByteLengths.reduce((sum, value) => sum + value, 0)
+        : null,
+    previousResponseIdPresent: Boolean(previousResponseId),
+    previousResponseIdPrefix: previousResponseId ? previousResponseId.slice(0, 16) : null,
+    instructionsBytes:
+      typeof record.instructions === 'string' ? Buffer.byteLength(record.instructions) : null,
+    toolsCount: tools?.length ?? null,
+    toolTypes: (tools ?? [])
+      .map(tool =>
+        tool && typeof tool === 'object' && !Array.isArray(tool)
+          ? stringField((tool as Record<string, unknown>).type)
+          : null
+      )
+      .filter((value): value is string => Boolean(value))
+      .slice(0, 20),
+    includeCount: include?.length ?? null,
+    stream: typeof record.stream === 'boolean' ? record.stream : null,
+    store: typeof record.store === 'boolean' ? record.store : null,
+    parallelToolCalls:
+      typeof record.parallel_tool_calls === 'boolean' ? record.parallel_tool_calls : null,
+    promptCacheKeyPresent: Boolean(stringField(record.prompt_cache_key)),
+  };
+  return {
+    model: stringField(record.model),
+    reasoningEffort:
+      stringField(record.reasoning_effort) ??
+      stringField(record.model_reasoning_effort) ??
+      stringField(reasoning?.effort),
+    serviceTier: stringField(record.service_tier),
+    shape,
+  };
+};
+
+const createResponseMetrics = (): ResponseMetrics => ({
+  responseByteLength: 0,
+  sseEventCount: 0,
+  responseCompleted: false,
+  responseId: null,
+  outputItemJsons: null,
+  usage: null,
+  textSample: '',
+  sseRemainder: '',
+});
+
+const createUpstreamAttemptMetrics = (): UpstreamAttemptMetrics => ({
+  upstreamAttempts: 0,
+  codexHomeAttempts: 0,
+  codexHome: null,
+  codexHomePoolSize: null,
+  retriedAfter401: false,
+  rotatedAfterQuota: false,
+});
+
+const defaultResponsesContinuationRewrite = (
+  enabled: boolean
+): ResponsesContinuationRewrite => ({
+  enabled,
+  key: null,
+  applied: false,
+  reason: enabled ? 'not_evaluated' : 'disabled',
+  previousResponseIdPrefix: null,
+  originalInputItems: null,
+  rewrittenInputItems: null,
+  storeForced: false,
+});
+
+const responseContinuationKey = (
+  bodyRecord: Record<string, unknown>,
+  metadata: {
+    authenticatedUserEmail: string | null;
+    deviceId: string | null;
+    sessionId: string | null;
+  }
+): string | null => {
+  const promptCacheKey = stringField(bodyRecord.prompt_cache_key);
+  if (promptCacheKey) {
+    return `prompt:${promptCacheKey}`;
+  }
+  const model = stringField(bodyRecord.model);
+  const instructions =
+    typeof bodyRecord.instructions === 'string' ? bodyRecord.instructions : '';
+  const tools = Array.isArray(bodyRecord.tools) ? bodyRecord.tools : [];
+  const fallbackParts = [
+    metadata.authenticatedUserEmail || 'unknown-email',
+    metadata.deviceId || 'unknown-device',
+    metadata.sessionId || 'unknown-session',
+    model || 'unknown-model',
+    bodySha256Hex(Buffer.from(instructions)),
+    bodySha256Hex(Buffer.from(stableJsonStringify(tools))),
+  ];
+  return `fallback:${fallbackParts.join(':')}`;
+};
+
+const startsWithJsonItems = (items: string[], prefix: string[]): boolean => {
+  if (prefix.length > items.length) {
+    return false;
+  }
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (items[index] !== prefix[index]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const maybeRewriteResponsesContinuation = (
+  body: Buffer,
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  metadata: {
+    authenticatedUserEmail: string | null;
+    deviceId: string | null;
+    sessionId: string | null;
+  }
+): {
+  body: Buffer;
+  rewrite: ResponsesContinuationRewrite;
+  capture: ResponsesContinuationCapture;
+} => {
+  const rewrite = defaultResponsesContinuationRewrite(
+    Boolean(config.responsesStatefulRewriteEnabled)
+  );
+  if (!config.responsesStatefulRewriteEnabled) {
+    return { body, rewrite, capture: null };
+  }
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    rewrite.reason = 'body_not_json_object';
+    return { body, rewrite, capture: null };
+  }
+  const record = parsed as Record<string, unknown>;
+  if (!Array.isArray(record.input)) {
+    rewrite.reason = 'input_not_array';
+    return { body, rewrite, capture: null };
+  }
+  if (stringField(record.previous_response_id)) {
+    rewrite.reason = 'already_has_previous_response_id';
+    return { body, rewrite, capture: null };
+  }
+  const key = responseContinuationKey(record, metadata);
+  rewrite.key = key;
+  const originalInputItemJsons = record.input.map(item => stableJsonStringify(item));
+  rewrite.originalInputItems = originalInputItemJsons.length;
+  const nextRecord: Record<string, unknown> = { ...record };
+  let changed = false;
+  if (nextRecord.store !== true) {
+    nextRecord.store = true;
+    rewrite.storeForced = true;
+    changed = true;
+  }
+
+  const state = key ? runtimeState.responsesContinuations.get(key) : null;
+  if (!state) {
+    rewrite.reason = 'priming_store_true_no_prior_response';
+  } else {
+    const expectedPrefix = [...state.inputItemJsons, ...state.outputItemJsons];
+    if (!startsWithJsonItems(originalInputItemJsons, expectedPrefix)) {
+      rewrite.reason = 'prior_response_prefix_mismatch';
+    } else if (expectedPrefix.length === originalInputItemJsons.length) {
+      rewrite.reason = 'no_new_input_after_prior_response';
+    } else {
+      const rewrittenInput = record.input.slice(expectedPrefix.length);
+      nextRecord.input = rewrittenInput;
+      nextRecord.previous_response_id = state.responseId;
+      rewrite.applied = true;
+      rewrite.reason = 'applied';
+      rewrite.previousResponseIdPrefix = state.responseId.slice(0, 16);
+      rewrite.rewrittenInputItems = rewrittenInput.length;
+      changed = true;
+    }
+  }
+
+  return {
+    body: changed ? Buffer.from(JSON.stringify(nextRecord)) : body,
+    rewrite,
+    capture: key ? { key, originalInputItemJsons } : null,
+  };
+};
+
+const updateResponsesContinuationState = (
+  runtimeState: RuntimeState,
+  capture: ResponsesContinuationCapture,
+  metrics: ResponseMetrics
+): void => {
+  if (!capture || !metrics.responseCompleted || !metrics.responseId || !metrics.outputItemJsons) {
+    return;
+  }
+  runtimeState.responsesContinuations.set(capture.key, {
+    responseId: metrics.responseId,
+    inputItemJsons: capture.originalInputItemJsons,
+    outputItemJsons: metrics.outputItemJsons,
+    updatedAtMs: Date.now(),
+  });
+};
+
+const extractUsageMetrics = (usage: unknown): ModelUsageMetrics | null => {
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) {
+    return null;
+  }
+  const record = usage as Record<string, unknown>;
+  const inputDetails =
+    record.input_tokens_details && typeof record.input_tokens_details === 'object'
+      ? (record.input_tokens_details as Record<string, unknown>)
+      : null;
+  const outputDetails =
+    record.output_tokens_details && typeof record.output_tokens_details === 'object'
+      ? (record.output_tokens_details as Record<string, unknown>)
+      : null;
+  return {
+    inputTokens: numberField(record.input_tokens) ?? numberField(record.prompt_tokens),
+    outputTokens: numberField(record.output_tokens) ?? numberField(record.completion_tokens),
+    totalTokens: numberField(record.total_tokens),
+    cachedInputTokens:
+      numberField(record.cached_input_tokens) ?? numberField(inputDetails?.cached_tokens),
+    reasoningOutputTokens:
+      numberField(record.reasoning_output_tokens) ?? numberField(outputDetails?.reasoning_tokens),
+  };
+};
+
+const mergeUsageMetrics = (
+  current: ModelUsageMetrics | null,
+  next: ModelUsageMetrics | null
+): ModelUsageMetrics | null => {
+  if (!next) {
+    return current;
+  }
+  if (!current) {
+    return next;
+  }
+  return {
+    inputTokens: next.inputTokens ?? current.inputTokens,
+    outputTokens: next.outputTokens ?? current.outputTokens,
+    totalTokens: next.totalTokens ?? current.totalTokens,
+    cachedInputTokens: next.cachedInputTokens ?? current.cachedInputTokens,
+    reasoningOutputTokens: next.reasoningOutputTokens ?? current.reasoningOutputTokens,
+  };
+};
+
+const recordUsageFromPayload = (metrics: ResponseMetrics, payload: unknown): void => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return;
+  }
+  const record = payload as Record<string, unknown>;
+  metrics.usage = mergeUsageMetrics(metrics.usage, extractUsageMetrics(record.usage));
+  const nestedResponse =
+    record.response && typeof record.response === 'object'
+      ? (record.response as Record<string, unknown>)
+      : null;
+  if (nestedResponse) {
+    metrics.usage = mergeUsageMetrics(metrics.usage, extractUsageMetrics(nestedResponse.usage));
+    metrics.responseId = stringField(nestedResponse.id) ?? metrics.responseId;
+    if (Array.isArray(nestedResponse.output)) {
+      metrics.outputItemJsons = nestedResponse.output.map(item => stableJsonStringify(item));
+    }
+  }
+  metrics.responseId = stringField(record.id) ?? metrics.responseId;
+  if (Array.isArray(record.output)) {
+    metrics.outputItemJsons = record.output.map(item => stableJsonStringify(item));
+  }
+  const eventType = stringField(record.type);
+  if (eventType === 'response.completed' || eventType === 'response.done') {
+    metrics.responseCompleted = true;
+  }
+};
+
+const parseSseBlock = (metrics: ResponseMetrics, block: string): void => {
+  const dataLines = block
+    .split(/\r?\n/)
+    .filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trimStart());
+  if (dataLines.length === 0) {
+    return;
+  }
+  const data = dataLines.join('\n').trim();
+  if (!data || data === '[DONE]') {
+    return;
+  }
+  metrics.sseEventCount += 1;
+  try {
+    recordUsageFromPayload(metrics, JSON.parse(data));
+  } catch {
+    // Ignore non-JSON SSE payloads.
+  }
+};
+
+const recordResponseChunk = (metrics: ResponseMetrics, chunk: Buffer): void => {
+  metrics.responseByteLength += chunk.byteLength;
+  const text = chunk.toString('utf8');
+  metrics.sseRemainder += text;
+  let boundaryIndex = metrics.sseRemainder.search(/\r?\n\r?\n/);
+  while (boundaryIndex >= 0) {
+    const block = metrics.sseRemainder.slice(0, boundaryIndex);
+    const match = metrics.sseRemainder.slice(boundaryIndex).match(/^\r?\n\r?\n/);
+    metrics.sseRemainder = metrics.sseRemainder.slice(boundaryIndex + (match?.[0].length ?? 2));
+    parseSseBlock(metrics, block);
+    boundaryIndex = metrics.sseRemainder.search(/\r?\n\r?\n/);
+  }
+  if (metrics.textSample.length < 2_000_000) {
+    metrics.textSample = `${metrics.textSample}${text}`.slice(0, 2_000_000);
+  }
+};
+
+const finalizeResponseMetrics = (metrics: ResponseMetrics): void => {
+  if (metrics.sseRemainder.trim()) {
+    parseSseBlock(metrics, metrics.sseRemainder);
+  }
+  const trimmed = metrics.textSample.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      recordUsageFromPayload(metrics, JSON.parse(trimmed));
+    } catch {
+      // Ignore non-JSON response bodies.
+    }
+  }
+  metrics.sseRemainder = '';
 };
 
 const normalizeBase64DerOrPem = (input: string, pemLabel: string): Buffer => {
@@ -192,6 +674,72 @@ const codexCliModelArgument = (model: string | null): string[] => {
   return ['--model', model];
 };
 
+const codexClientVersionCache = new Map<string, string | null>();
+
+const normalizeCodexCliVersion = (value: string): string | null => {
+  const match = value.trim().match(/(?:codex(?:-cli)?\s+)?([0-9]+(?:\.[0-9]+){2}(?:-[0-9A-Za-z.-]+)?)/);
+  return match?.[1] ?? null;
+};
+
+const readCodexPackageVersionNearCli = (codexCliPath: string): string | null => {
+  try {
+    const resolvedCliPath = realpathSync(codexCliPath);
+    const candidates = [
+      join(dirname(dirname(resolvedCliPath)), 'package.json'),
+      join(dirname(resolvedCliPath), 'package.json'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as { version?: unknown };
+        if (typeof parsed.version === 'string') {
+          const normalized = normalizeCodexCliVersion(parsed.version);
+          if (normalized) {
+            return normalized;
+          }
+        }
+      } catch {
+        // Keep trying nearby package locations.
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+const resolveCodexClientVersion = (config: ServiceConfig): string | null => {
+  const configured = config.codexClientVersion?.trim();
+  if (configured) {
+    return configured;
+  }
+
+  const codexCliPath = (config.codexCliPath || 'codex').trim();
+  const cached = codexClientVersionCache.get(codexCliPath);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const packageVersion = readCodexPackageVersionNearCli(codexCliPath);
+  if (packageVersion) {
+    codexClientVersionCache.set(codexCliPath, packageVersion);
+    return packageVersion;
+  }
+
+  try {
+    const result = spawnSync(codexCliPath, ['--version'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const cliVersion = normalizeCodexCliVersion(`${result.stdout || ''}\n${result.stderr || ''}`);
+    codexClientVersionCache.set(codexCliPath, cliVersion);
+    return cliVersion;
+  } catch {
+    codexClientVersionCache.set(codexCliPath, null);
+    return null;
+  }
+};
+
 const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
   const configured = (config.codexHomes || [])
     .map(home => home.trim())
@@ -236,6 +784,59 @@ const rotateActiveCodexHome = (
     ...details,
   });
   return nextHome;
+};
+
+const resolveCodexHomeFailureCooldownMs = (config: ServiceConfig): number => {
+  const configured = config.codexHomeFailureCooldownMs;
+  return typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+    ? configured
+    : CODEX_HOME_FAILURE_COOLDOWN_MS;
+};
+
+const parseRetryAfterHeaderMs = (retryAfter: string | null, now: number): number | null => {
+  if (!retryAfter) {
+    return null;
+  }
+  const seconds = Number.parseInt(retryAfter, 10);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return now + seconds * 1000;
+  }
+  const parsedDate = Date.parse(retryAfter);
+  return Number.isFinite(parsedDate) && parsedDate > now ? parsedDate : null;
+};
+
+const markCodexHomeFailure = (
+  config: ServiceConfig,
+  state: RuntimeState,
+  codexHome: string,
+  kind: CodexHomeFailureKind,
+  details: Pick<CodexHomeFailure, 'status' | 'reason'> = {},
+  retryAfterHeader: string | null = null
+): CodexHomeFailure => {
+  const now = Date.now();
+  const cooldownUntilMs = now + resolveCodexHomeFailureCooldownMs(config);
+  const parsedRetryAfterMs = parseRetryAfterHeaderMs(retryAfterHeader, now);
+  const retryAfterMs =
+    kind === 'quota_exhausted'
+      ? Math.max(parsedRetryAfterMs ?? 0, cooldownUntilMs)
+      : (parsedRetryAfterMs ?? cooldownUntilMs);
+  const failure: CodexHomeFailure = {
+    kind,
+    retryAfterMs,
+    ...details,
+  };
+  state.codexHomeFailures.set(codexHome, failure);
+  console.warn('[ModelProxy] Marked Codex home temporarily unavailable', {
+    codexHome,
+    kind,
+    retryAfter: new Date(retryAfterMs).toISOString(),
+    ...details,
+  });
+  return failure;
+};
+
+const clearCodexHomeFailure = (state: RuntimeState, codexHome: string): void => {
+  state.codexHomeFailures.delete(codexHome);
 };
 
 const codexEventErrorMessage = (event: Record<string, unknown>): string | null => {
@@ -339,13 +940,17 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     'x-aglit-body-sha256',
     'x-aglit-company-id',
     'x-aglit-company-tier',
+    'x-aglit-device-host',
+    'x-aglit-device-id',
     'x-aglit-dispatch-id',
     'x-aglit-request-nonce',
     'x-aglit-request-signature',
     'x-aglit-request-timestamp',
+    'x-aglit-session-id',
     'x-aglit-signed-path',
     'x-aglit-signature-algorithm',
     'x-aglit-signature-version',
+    'x-aglit-workspace-id',
     'x-aglit-worker-id',
     'x-forwarded-for',
     'x-forwarded-host',
@@ -587,6 +1192,10 @@ const refreshCodexAuthToken = async (
       if (await refreshCodexAuthTokenDirect(config, codexHome)) {
         return true;
       }
+      if (!config.codexRefreshProbeEnabled) {
+        console.warn('[ModelProxy] Skipping Codex auth refresh probe because it is disabled.');
+        return false;
+      }
       return runCodexRefreshProbe(config, codexHome);
     })().finally(() => {
       codexTokenRefreshPromises.delete(refreshKey);
@@ -602,10 +1211,18 @@ const parseQuotaFailureSignal = (
   if (!responseBody.trim()) {
     return { shouldRotate: false, reason: null };
   }
+  const structuredQuotaReason = detectStructuredQuotaFailure(responseBody);
+  if (structuredQuotaReason) {
+    return { shouldRotate: true, reason: structuredQuotaReason };
+  }
   const haystack = responseBody.toLowerCase();
   const matchedReason =
     [
       'insufficient_quota',
+      'too many requests',
+      'rate limit',
+      'rate_limit',
+      'retry limit',
       'quota',
       'usage limit',
       'billing',
@@ -621,6 +1238,77 @@ const parseQuotaFailureSignal = (
     return { shouldRotate: false, reason: null };
   }
   return { shouldRotate: true, reason: matchedReason };
+};
+
+const quotaFailureReasonFromValue = (value: unknown): string | null => {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null;
+  }
+  const haystack = value.toLowerCase();
+  return (
+    [
+      'insufficient_quota',
+      'too many requests',
+      'rate limit',
+      'rate_limit',
+      'retry limit',
+      'quota',
+      'usage limit',
+      'billing',
+      'credit balance',
+      'credits',
+      'monthly usage',
+      'spending limit',
+    ].find(term => haystack.includes(term)) || null
+  );
+};
+
+const structuredErrorQuotaReason = (value: unknown): string | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const directReason =
+    quotaFailureReasonFromValue(record.code) ||
+    quotaFailureReasonFromValue(record.type) ||
+    quotaFailureReasonFromValue(record.message);
+  if (directReason) {
+    return directReason;
+  }
+  return structuredErrorQuotaReason(record.error) || structuredErrorQuotaReason(record.response);
+};
+
+const detectStructuredQuotaFailure = (responseBody: string): string | null => {
+  const parseStructuredPayload = (payload: string): string | null => {
+    try {
+      const parsed = JSON.parse(payload) as unknown;
+      return structuredErrorQuotaReason(parsed);
+    } catch {
+      return null;
+    }
+  };
+
+  const jsonReason = parseStructuredPayload(responseBody);
+  if (jsonReason) {
+    return jsonReason;
+  }
+
+  for (const line of responseBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) {
+      continue;
+    }
+    const data = trimmed.slice('data:'.length).trim();
+    if (!data || data === '[DONE]') {
+      continue;
+    }
+    const sseReason = parseStructuredPayload(data);
+    if (sseReason) {
+      return sseReason;
+    }
+  }
+
+  return null;
 };
 
 const summarizeErrorBody = (responseBody: string): { errorCode?: string; errorType?: string } => {
@@ -648,7 +1336,10 @@ const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceC
   const upstream = new URL(`${baseUrl.replace(/\/+$/, '')}${normalizedPath}`);
   incoming.searchParams.forEach((value, key) => upstream.searchParams.append(key, value));
   if (upstream.pathname === '/backend-api/codex/models' && !upstream.searchParams.has('client_version')) {
-    upstream.searchParams.set('client_version', '0.129.0');
+    const codexClientVersion = resolveCodexClientVersion(config);
+    if (codexClientVersion) {
+      upstream.searchParams.set('client_version', codexClientVersion);
+    }
   }
   return upstream;
 };
@@ -658,11 +1349,14 @@ const handleCodexBackendProxyRequest = async (
   res: ServerResponse,
   body: Buffer,
   config: ServiceConfig,
-  runtimeState: RuntimeState
+  runtimeState: RuntimeState,
+  responseMetrics: ResponseMetrics,
+  attemptMetrics: UpstreamAttemptMetrics
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
   const retryableBody = body.length > 0 ? body.toString('utf8') : null;
   const fetchCodexBackend = async (token: string): Promise<globalThis.Response> => {
+    attemptMetrics.upstreamAttempts += 1;
     const headers = stripHopByHopHeaders(req.headers);
     headers.set('Authorization', `Bearer ${token}`);
     return fetch(upstreamUrl, {
@@ -676,6 +1370,7 @@ const handleCodexBackendProxyRequest = async (
   };
 
   const codexHomes = resolveConfiguredCodexHomes(config);
+  attemptMetrics.codexHomePoolSize = codexHomes.length;
   if (codexHomes.length === 0) {
     json(res, 502, {
       error: 'Bad Gateway',
@@ -688,20 +1383,68 @@ const handleCodexBackendProxyRequest = async (
   let activeIndex = startIndex;
   let upstream: globalThis.Response | null = null;
   let lastQuotaFailureReason: string | null = null;
+  let lastSkippedHomeReason: string | null = null;
+  const skipToNextCodexHome = (
+    reason: string,
+    attempts: number,
+    activeHome: string,
+    rotateReason: CodexHomeFailureKind,
+    details: Record<string, unknown> = {}
+  ): boolean => {
+    lastSkippedHomeReason = reason;
+    upstream = null;
+    if (attempts >= codexHomes.length - 1) {
+      runtimeState.activeCodexHomeIndex = activeIndex;
+      return false;
+    }
+    rotateActiveCodexHome(config, runtimeState, rotateReason, {
+      codexHome: activeHome,
+      ...details,
+    });
+    activeIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+    return true;
+  };
 
   for (let attempts = 0; attempts < codexHomes.length; attempts += 1) {
     const activeHome = codexHomes[activeIndex] || codexHomes[0];
+    attemptMetrics.codexHomeAttempts += 1;
+    attemptMetrics.codexHome = activeHome;
+    const now = Date.now();
+    const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
+    if (homeFailure && homeFailure.retryAfterMs > now) {
+      const reason = `Codex home ${activeHome} is temporarily unavailable until ${new Date(homeFailure.retryAfterMs).toISOString()}.`;
+      if (homeFailure.kind === 'quota_exhausted') {
+        lastQuotaFailureReason = homeFailure.reason || homeFailure.kind;
+      }
+      console.warn('[ModelProxy] Skipping temporarily unavailable Codex home', {
+        codexHome: activeHome,
+        kind: homeFailure.kind,
+        retryAfter: new Date(homeFailure.retryAfterMs).toISOString(),
+        status: homeFailure.status,
+        reason: homeFailure.reason,
+      });
+      if (skipToNextCodexHome(reason, attempts, activeHome, homeFailure.kind)) continue;
+      break;
+    }
+    if (homeFailure) {
+      runtimeState.codexHomeFailures.delete(activeHome);
+    }
+
     let accessToken = resolveCodexAccessToken(config, activeHome);
     if (codexAccessTokenExpiresSoon(accessToken)) {
       await refreshCodexAuthToken(config, activeHome);
       accessToken = resolveCodexAccessToken(config, activeHome);
     }
     if (!accessToken) {
-      json(res, 502, {
-        error: 'Bad Gateway',
-        message: `Codex auth token is unavailable for home ${activeHome}.`,
+      lastSkippedHomeReason = `Codex auth token is unavailable for home ${activeHome}.`;
+      markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
+      console.warn('[ModelProxy] Skipping Codex home without usable auth token', {
+        codexHome: activeHome,
       });
-      return;
+      if (skipToNextCodexHome(lastSkippedHomeReason, attempts, activeHome, 'auth_unusable')) {
+        continue;
+      }
+      break;
     }
 
     try {
@@ -723,6 +1466,7 @@ const handleCodexBackendProxyRequest = async (
     }
 
     if (upstream.status === 401) {
+      attemptMetrics.retriedAfter401 = true;
       const authFailureBody = await upstream.text().catch(() => '');
       const errorSummary = summarizeErrorBody(authFailureBody);
       console.warn('[ModelProxy] Codex backend rejected access token; refreshing and retrying', {
@@ -743,18 +1487,39 @@ const handleCodexBackendProxyRequest = async (
             return;
           }
         } else {
-          json(res, 502, {
-            error: 'Bad Gateway',
-            message: `Codex auth refresh did not produce an access token for home ${activeHome}.`,
+          const reason = `Codex auth refresh did not produce an access token for home ${activeHome}.`;
+          console.warn('[ModelProxy] Skipping Codex home after refresh produced no access token', {
+            codexHome: activeHome,
           });
-          return;
+          markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
+            status: upstream.status,
+          });
+          if (
+            skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
+              status: upstream.status,
+            })
+          ) {
+            continue;
+          }
+          break;
         }
       } else {
-        json(res, 502, {
-          error: 'Bad Gateway',
-          message: `Codex auth refresh failed for home ${activeHome}; sign in again on the model proxy host.`,
+        const reason = `Codex auth refresh failed for home ${activeHome}; sign in again on the model proxy host.`;
+        console.warn('[ModelProxy] Skipping Codex home after auth refresh failed', {
+          codexHome: activeHome,
+          status: upstream.status,
         });
-        return;
+        markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
+          status: upstream.status,
+        });
+        if (
+          skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
+            status: upstream.status,
+          })
+        ) {
+          continue;
+        }
+        break;
       }
     }
 
@@ -767,12 +1532,35 @@ const handleCodexBackendProxyRequest = async (
     );
     if (!quotaSignal.shouldRotate) {
       runtimeState.activeCodexHomeIndex = activeIndex;
+      clearCodexHomeFailure(runtimeState, activeHome);
       break;
     }
 
     lastQuotaFailureReason = quotaSignal.reason;
+    attemptMetrics.rotatedAfterQuota = true;
+    markCodexHomeFailure(
+      config,
+      runtimeState,
+      activeHome,
+      'quota_exhausted',
+      {
+        status: upstream.status,
+        reason: quotaSignal.reason ?? undefined,
+      },
+      upstream.headers.get('retry-after')
+    );
+    if (!config.codexRetryAfterQuotaRotation) {
+      rotateActiveCodexHome(config, runtimeState, 'quota_exhausted', {
+        codexHome: activeHome,
+        status: upstream.status,
+        quotaReason: quotaSignal.reason,
+        retryDeferredToNextRequest: true,
+      });
+      break;
+    }
     if (attempts >= codexHomes.length - 1) {
       runtimeState.activeCodexHomeIndex = activeIndex;
+      upstream = null;
       break;
     }
     rotateActiveCodexHome(config, runtimeState, 'quota_exhausted', {
@@ -785,11 +1573,12 @@ const handleCodexBackendProxyRequest = async (
   }
 
   if (!upstream) {
-    json(res, 429, {
-      error: 'Too Many Requests',
+    const status = lastQuotaFailureReason ? 429 : 502;
+    json(res, status, {
+      error: lastQuotaFailureReason ? 'Too Many Requests' : 'Bad Gateway',
       message: lastQuotaFailureReason
-        ? `All configured Codex homes appear quota exhausted (${lastQuotaFailureReason}).`
-        : 'No usable Codex home remained after rotation attempts.',
+        ? `All configured Codex homes appear quota exhausted or rate-limited (${lastQuotaFailureReason}).`
+        : lastSkippedHomeReason || 'No usable Codex home remained after rotation attempts.',
     });
     return;
   }
@@ -807,8 +1596,11 @@ const handleCodexBackendProxyRequest = async (
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      res.write(Buffer.from(value));
+      const chunk = Buffer.from(value);
+      recordResponseChunk(responseMetrics, chunk);
+      res.write(chunk);
     }
+    finalizeResponseMetrics(responseMetrics);
     res.end();
   } catch (error) {
     req.destroy(error instanceof Error ? error : undefined);
@@ -1065,7 +1857,25 @@ const handleProxyRequest = async (
 ) => {
   const requestStartedAt = Date.now();
   const dispatchId = singleHeader(req.headers, 'x-aglit-dispatch-id');
+  const authenticatedUserEmail = singleHeader(req.headers, 'x-aglit-authenticated-user-email');
+  const authenticatedUserId = singleHeader(req.headers, 'x-aglit-authenticated-user-id');
+  const companyId = singleHeader(req.headers, 'x-aglit-company-id');
   const companyTier = singleHeader(req.headers, 'x-aglit-company-tier');
+  const deviceId = singleHeader(req.headers, 'x-aglit-device-id');
+  const deviceHost = singleHeader(req.headers, 'x-aglit-device-host');
+  const workspaceId = singleHeader(req.headers, 'x-aglit-workspace-id');
+  const sessionId = singleHeader(req.headers, 'x-aglit-session-id');
+  let bodyByteLength = 0;
+  let requestedModel: string | null = null;
+  let requestShape: ModelRequestShape | null = null;
+  let responsesContinuationRewrite = defaultResponsesContinuationRewrite(
+    Boolean(config.responsesStatefulRewriteEnabled)
+  );
+  let responsesContinuationCapture: ResponsesContinuationCapture = null;
+  const responseMetrics = createResponseMetrics();
+  const attemptMetrics = createUpstreamAttemptMetrics();
+  let requestedReasoningEffort: string | null = null;
+  let requestedServiceTier: string | null = null;
   res.on('finish', () => {
     if (req.url === '/health') {
       return;
@@ -1077,7 +1887,34 @@ const handleProxyRequest = async (
         url: req.url,
         statusCode: res.statusCode,
         dispatchId,
+        authenticatedUserEmail,
+        authenticatedUserId,
+        companyId,
         companyTier,
+        deviceId,
+        deviceHost,
+        workspaceId,
+        sessionId,
+        requestedModel,
+        requestedReasoningEffort,
+        requestedServiceTier,
+        bodyByteLength,
+        requestShape,
+        responsesContinuationRewrite,
+        responseByteLength: responseMetrics.responseByteLength,
+        responseId: responseMetrics.responseId,
+        responseCompleted: responseMetrics.responseCompleted || undefined,
+        sseEventCount: responseMetrics.sseEventCount || undefined,
+        responseErrorSample:
+          res.statusCode >= 400 ? responseMetrics.textSample.slice(0, 1_000) : undefined,
+        usage: responseMetrics.usage,
+        upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
+        codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,
+        codexHome: attemptMetrics.codexHome,
+        codexHomePoolSize: attemptMetrics.codexHomePoolSize,
+        retriedAfter401: attemptMetrics.retriedAfter401 || undefined,
+        rotatedAfterQuota: attemptMetrics.rotatedAfterQuota || undefined,
+        startedAt: new Date(requestStartedAt).toISOString(),
         durationMs: Date.now() - requestStartedAt,
       })
     );
@@ -1093,6 +1930,12 @@ const handleProxyRequest = async (
   }
 
   const body = await readBody(req);
+  bodyByteLength = body.length;
+  const requestSummary = summarizeModelRequestBody(body);
+  requestedModel = requestSummary.model;
+  requestedReasoningEffort = requestSummary.reasoningEffort;
+  requestedServiceTier = requestSummary.serviceTier;
+  requestShape = requestSummary.shape;
   if (!config.allowUnsignedRequests) {
     const verification = verifyDispatch(req, body, config);
     if (!verification.ok) {
@@ -1109,6 +1952,23 @@ const handleProxyRequest = async (
     }
   }
 
+  let forwardedBody = body;
+  if (
+    config.backend === 'codex' &&
+    req.method === 'POST' &&
+    req.url &&
+    (req.url === '/v1/responses' || req.url.startsWith('/v1/responses?'))
+  ) {
+    const rewriteResult = maybeRewriteResponsesContinuation(body, config, runtimeState, {
+      authenticatedUserEmail,
+      deviceId,
+      sessionId,
+    });
+    forwardedBody = rewriteResult.body;
+    responsesContinuationRewrite = rewriteResult.rewrite;
+    responsesContinuationCapture = rewriteResult.capture;
+  }
+
   if (
     config.backend === 'codex' &&
     ((req.method === 'POST' &&
@@ -1116,7 +1976,16 @@ const handleProxyRequest = async (
       (req.method === 'GET' &&
         (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))))
   ) {
-    await handleCodexBackendProxyRequest(req, res, body, config, runtimeState);
+    await handleCodexBackendProxyRequest(
+      req,
+      res,
+      forwardedBody,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics
+    );
+    updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
     return;
   }
 
@@ -1136,10 +2005,11 @@ const handleProxyRequest = async (
 
   let upstream: globalThis.Response;
   try {
+    attemptMetrics.upstreamAttempts += 1;
     upstream = await fetch(upstreamUrl, {
       method: req.method,
       headers,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : forwardedBody,
     });
   } catch (error) {
     json(res, 502, {
@@ -1164,8 +2034,11 @@ const handleProxyRequest = async (
       if (done) {
         break;
       }
-      res.write(Buffer.from(value));
+      const chunk = Buffer.from(value);
+      recordResponseChunk(responseMetrics, chunk);
+      res.write(chunk);
     }
+    finalizeResponseMetrics(responseMetrics);
     res.end();
   } catch (error) {
     req.destroy(error instanceof Error ? error : undefined);
@@ -1176,6 +2049,8 @@ const handleProxyRequest = async (
 export const createModelProxyServer = (config: ServiceConfig) => {
   const runtimeState: RuntimeState = {
     activeCodexHomeIndex: 0,
+    codexHomeFailures: new Map(),
+    responsesContinuations: new Map(),
   };
   return http.createServer((req, res) => {
     void handleProxyRequest(req, res, config, runtimeState).catch(error => {
@@ -1211,6 +2086,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     codexBackendBaseUrl:
       env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',
+    codexClientVersion: env.MODEL_PROXY_CODEX_CLIENT_VERSION?.trim() || undefined,
     codexRefreshTokenUrl:
       env.MODEL_PROXY_CODEX_REFRESH_TOKEN_URL?.trim() ||
       env.CODEX_REFRESH_TOKEN_URL_OVERRIDE?.trim() ||
@@ -1219,6 +2095,20 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       env.MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS || String(CODEX_REFRESH_TIMEOUT_MS),
       10
     ),
+    codexRefreshProbeEnabled:
+      env.MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED === '1' ||
+      env.MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED === 'true',
+    codexHomeFailureCooldownMs: Number.parseInt(
+      env.MODEL_PROXY_CODEX_HOME_FAILURE_COOLDOWN_MS ||
+        String(CODEX_HOME_FAILURE_COOLDOWN_MS),
+      10
+    ),
+    codexRetryAfterQuotaRotation:
+      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === '1' ||
+      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === 'true',
+    responsesStatefulRewriteEnabled:
+      env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === '1' ||
+      env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === 'true',
     allowUnsignedRequests: env.MODEL_PROXY_ALLOW_UNSIGNED_REQUESTS === '1',
     trustedWorkerPublicKey: env.MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY?.trim() || undefined,
   };

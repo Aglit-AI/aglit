@@ -126,11 +126,19 @@ function resolveConfig() {
       'local-codex@aglit.ai',
     companyId: get('AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID') || 'aglit.ai',
     companyTier: get('AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER') || 'business',
+    deviceHost: get('AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST') || os.hostname(),
+    deviceId:
+      get('AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID') ||
+      get('AGLIT_REMOTE_ACCESS_DEVICE_ID') ||
+      get('AGLIT_MANAGED_DEVICE_ID') ||
+      os.hostname(),
     envFile,
     listenHost: get('AGLIT_CODEX_SIGNED_PROXY_HOST') || DEFAULT_HOST,
     listenPort,
     privateKey,
+    sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
+    workspaceId: get('AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID') || get('AGLIT_WORKSPACE_ID'),
     workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
   };
 }
@@ -245,6 +253,8 @@ async function handleRequest(req, res, config) {
     'x-aglit-body-sha256': bodySha256,
     'x-aglit-company-id': config.companyId,
     'x-aglit-company-tier': config.companyTier,
+    'x-aglit-device-host': config.deviceHost,
+    'x-aglit-device-id': config.deviceId,
     'x-aglit-dispatch-id': dispatchId,
     'x-aglit-request-nonce': nonce,
     'x-aglit-request-signature': signature,
@@ -254,6 +264,12 @@ async function handleRequest(req, res, config) {
     'x-aglit-signed-path': requestPath,
     'x-aglit-worker-id': config.workerId,
   };
+  if (config.sessionId) {
+    headers['x-aglit-session-id'] = config.sessionId;
+  }
+  if (config.workspaceId) {
+    headers['x-aglit-workspace-id'] = config.workspaceId;
+  }
 
   const upstream = await fetch(upstreamUrl, {
     body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
@@ -279,6 +295,10 @@ function main() {
   const config = resolveConfig();
   const server = http.createServer((req, res) => {
     handleRequest(req, res, config).catch(error => {
+      if (res.headersSent) {
+        res.destroy(error);
+        return;
+      }
       res.writeHead(502, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -301,6 +321,8 @@ function main() {
           port: config.listenPort,
           startedAt: new Date().toISOString(),
           targetBaseUrl: config.targetBaseUrl,
+          deviceHost: config.deviceHost,
+          deviceId: config.deviceId,
           workerId: config.workerId,
         },
         null,

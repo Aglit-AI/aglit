@@ -54,16 +54,23 @@ const workerPublicKey = publicKey.export({ format: 'der', type: 'spki' }).toStri
 const body = JSON.stringify({ model: 'codex', input: 'hello', stream: true });
 const bodySha256 = createHash('sha256').update(body).digest('hex');
 
-const signedHeaders = (signingKey: KeyObject): Record<string, string> => {
+const signedHeaders = (
+  signingKey: KeyObject,
+  options: { method?: string; path?: string; body?: string } = {}
+): Record<string, string> => {
+  const requestMethod = options.method || 'POST';
+  const requestPath = options.path || '/v1/responses';
+  const requestBody = options.body ?? body;
+  const requestBodySha256 = createHash('sha256').update(requestBody).digest('hex');
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
   const canonical = [
-    'method=POST',
-    'path=/v1/responses',
+    `method=${requestMethod}`,
+    `path=${requestPath}`,
     `timestamp=${timestamp}`,
     `nonce=${nonce}`,
     'workerId=mike',
-    `bodySha256=${bodySha256}`,
+    `bodySha256=${requestBodySha256}`,
   ].join('\n');
   const signature = sign('RSA-SHA256', Buffer.from(canonical), {
     key: signingKey,
@@ -77,7 +84,7 @@ const signedHeaders = (signingKey: KeyObject): Record<string, string> => {
     'x-aglit-dispatch-id': crypto.randomUUID(),
     'x-aglit-request-timestamp': timestamp,
     'x-aglit-request-nonce': nonce,
-    'x-aglit-body-sha256': bodySha256,
+    'x-aglit-body-sha256': requestBodySha256,
     'x-aglit-signature-version': 'v1',
     'x-aglit-signature-algorithm': 'RSA-SHA256',
     'x-aglit-request-signature': signature,
@@ -101,8 +108,16 @@ const proxyPort = await listen(proxy);
 const codexAuthRoot = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-'));
 const quotaAuthRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-quota-a-'));
 const quotaAuthRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-quota-b-'));
+const allQuotaAuthRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-all-quota-a-'));
+const allQuotaAuthRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-all-quota-b-'));
+const rateLimitAuthRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-rate-limit-a-'));
+const rateLimitAuthRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-rate-limit-b-'));
+const authRotationRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-a-'));
+const authRotationRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-b-'));
 let codexBackendAttempts = 0;
+let codexModelsUrl = '';
 const quotaBackendAuthorizations: string[] = [];
+const authRotationBackendAuthorizations: string[] = [];
 const codexBackend = http.createServer((req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
     codexBackendAttempts += 1;
@@ -113,6 +128,12 @@ const codexBackend = http.createServer((req, res) => {
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.end('data: {"type":"response.output_text.delta","delta":"refreshed"}\n\n');
+    return;
+  }
+  if (req.url?.startsWith('/backend-api/codex/models') && req.method === 'GET') {
+    codexModelsUrl = req.url;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ models: [] }));
     return;
   }
   res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -135,7 +156,19 @@ const refreshEndpoint = http.createServer((req, res) => {
 const quotaBackend = http.createServer((req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
     quotaBackendAuthorizations.push(String(req.headers.authorization || ''));
-    if (req.headers.authorization === 'Bearer quota-token') {
+    if (
+      req.headers.authorization === 'Bearer quota-token' ||
+      req.headers.authorization === 'Bearer rate-limit-token' ||
+      req.headers.authorization === 'Bearer exhausted-token-a' ||
+      req.headers.authorization === 'Bearer exhausted-token-b'
+    ) {
+      if (req.headers.authorization === 'Bearer rate-limit-token') {
+        res.writeHead(429, { 'Content-Type': 'text/plain' });
+        res.end(
+          'exceeded retry limit, last status: 429 Too Many Requests, request id: a038ba5bac32dc3c-SJC'
+        );
+        return;
+      }
       res.writeHead(429, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -156,9 +189,37 @@ const quotaBackend = http.createServer((req, res) => {
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
 });
+const authRotationBackend = http.createServer((req, res) => {
+  if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
+    authRotationBackendAuthorizations.push(String(req.headers.authorization || ''));
+    if (req.headers.authorization === 'Bearer expired-token') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'expired token' } }));
+      return;
+    }
+    if (req.headers.authorization === 'Bearer fallback-token') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end('data: {"type":"response.output_text.delta","delta":"auth-rotated"}\n\n');
+      return;
+    }
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
+});
+const failingRefreshEndpoint = http.createServer((req, res) => {
+  if (req.url === '/oauth/token' && req.method === 'POST') {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'invalid_grant' }));
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found' }));
+});
 const codexBackendPort = await listen(codexBackend);
 const refreshEndpointPort = await listen(refreshEndpoint);
 const quotaBackendPort = await listen(quotaBackend);
+const authRotationBackendPort = await listen(authRotationBackend);
+const failingRefreshEndpointPort = await listen(failingRefreshEndpoint);
 writeFileSync(
   join(codexAuthRoot, 'auth.json'),
   JSON.stringify({
@@ -192,6 +253,72 @@ writeFileSync(
   }),
   'utf8'
 );
+writeFileSync(
+  join(allQuotaAuthRootA, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'exhausted-token-a',
+      refresh_token: 'exhausted-refresh-token-a',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(allQuotaAuthRootB, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'exhausted-token-b',
+      refresh_token: 'exhausted-refresh-token-b',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(rateLimitAuthRootA, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'rate-limit-token',
+      refresh_token: 'rate-limit-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(rateLimitAuthRootB, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'healthy-token',
+      refresh_token: 'healthy-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(authRotationRootA, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'expired-token',
+      refresh_token: 'expired-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(authRotationRootB, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'fallback-token',
+      refresh_token: 'fallback-refresh-token',
+    },
+  }),
+  'utf8'
+);
 const codexProxy = createModelProxyServer({
   host: '127.0.0.1',
   port: 0,
@@ -202,6 +329,7 @@ const codexProxy = createModelProxyServer({
   codexHome: codexAuthRoot,
   codexExtraPath: null,
   codexBackendBaseUrl: `http://127.0.0.1:${codexBackendPort}/backend-api/codex`,
+  codexClientVersion: '9.8.7-test',
   codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
   codexRefreshTimeoutMs: 5000,
   allowUnsignedRequests: false,
@@ -225,6 +353,58 @@ const quotaRotationProxy = createModelProxyServer({
   trustedWorkerPublicKey: workerPublicKey,
 });
 const quotaRotationProxyPort = await listen(quotaRotationProxy);
+const allQuotaProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: allQuotaAuthRootA,
+  codexHomes: [allQuotaAuthRootA, allQuotaAuthRootB],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${quotaBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  codexHomeFailureCooldownMs: 60_000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const allQuotaProxyPort = await listen(allQuotaProxy);
+const rateLimitRotationProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: rateLimitAuthRootA,
+  codexHomes: [rateLimitAuthRootA, rateLimitAuthRootB],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${quotaBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const rateLimitRotationProxyPort = await listen(rateLimitRotationProxy);
+const authRotationProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: authRotationRootA,
+  codexHomes: [authRotationRootA, authRotationRootB],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${authRotationBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${failingRefreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const authRotationProxyPort = await listen(authRotationProxy);
 
 try {
   const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
@@ -257,6 +437,20 @@ try {
   }
   if (codexBackendAttempts !== 2) {
     throw new Error(`Expected Codex backend to be tried twice, got ${codexBackendAttempts}.`);
+  }
+  const codexModelsResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/v1/models`, {
+    method: 'GET',
+    headers: signedHeaders(privateKey, {
+      method: 'GET',
+      path: '/v1/models',
+      body: '',
+    }),
+  });
+  if (!codexModelsResponse.ok) {
+    throw new Error(`Unexpected Codex models response: ${codexModelsResponse.status}`);
+  }
+  if (!codexModelsUrl.includes('client_version=9.8.7-test')) {
+    throw new Error(`Expected dynamic Codex client_version, got ${codexModelsUrl}`);
   }
   const refreshedAuth = JSON.parse(readFileSync(join(codexAuthRoot, 'auth.json'), 'utf8')) as {
     tokens?: { access_token?: string; refresh_token?: string };
@@ -312,6 +506,99 @@ try {
     );
   }
 
+  quotaBackendAuthorizations.length = 0;
+  const allQuotaResponse = await fetch(`http://127.0.0.1:${allQuotaProxyPort}/v1/responses`, {
+    method: 'POST',
+    headers: signedHeaders(privateKey),
+    body,
+  });
+  if (allQuotaResponse.status !== 429) {
+    throw new Error(`Expected all-quota proxy to return 429, got ${allQuotaResponse.status}.`);
+  }
+  const expectedAllQuotaAuthorizations = ['Bearer exhausted-token-a', 'Bearer exhausted-token-b'];
+  if (JSON.stringify(quotaBackendAuthorizations) !== JSON.stringify(expectedAllQuotaAuthorizations)) {
+    throw new Error(
+      `Expected all-quota proxy to probe each exhausted home once, got ${JSON.stringify(
+        quotaBackendAuthorizations
+      )}`
+    );
+  }
+
+  quotaBackendAuthorizations.length = 0;
+  const cachedAllQuotaResponse = await fetch(
+    `http://127.0.0.1:${allQuotaProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
+  if (cachedAllQuotaResponse.status !== 429) {
+    throw new Error(
+      `Expected cached all-quota proxy to return 429, got ${cachedAllQuotaResponse.status}.`
+    );
+  }
+  if (quotaBackendAuthorizations.length !== 0) {
+    throw new Error(
+      `Expected exhausted Codex homes to stay on cooldown, got ${JSON.stringify(
+        quotaBackendAuthorizations
+      )}`
+    );
+  }
+
+  quotaBackendAuthorizations.length = 0;
+  const rateLimitRotationResponse = await fetch(
+    `http://127.0.0.1:${rateLimitRotationProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
+  const rateLimitRotationText = await readText(rateLimitRotationResponse);
+  if (!rateLimitRotationResponse.ok || !rateLimitRotationText.includes('rotated')) {
+    throw new Error(
+      `Unexpected rate-limit rotation response: ${rateLimitRotationResponse.status} ${rateLimitRotationText}`
+    );
+  }
+  const expectedRateLimitAuthorizations = ['Bearer rate-limit-token', 'Bearer healthy-token'];
+  if (
+    JSON.stringify(quotaBackendAuthorizations.slice(0, 2)) !==
+    JSON.stringify(expectedRateLimitAuthorizations)
+  ) {
+    throw new Error(
+      `Expected rate-limit rotation to try rate-limit-token then healthy-token, got ${JSON.stringify(
+        quotaBackendAuthorizations
+      )}`
+    );
+  }
+
+  const authRotationResponse = await fetch(
+    `http://127.0.0.1:${authRotationProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
+  const authRotationText = await readText(authRotationResponse);
+  if (!authRotationResponse.ok || !authRotationText.includes('auth-rotated')) {
+    throw new Error(
+      `Unexpected auth rotation response: ${authRotationResponse.status} ${authRotationText}`
+    );
+  }
+  if (
+    authRotationBackendAuthorizations.length < 2 ||
+    authRotationBackendAuthorizations[0] !== 'Bearer expired-token' ||
+    authRotationBackendAuthorizations[1] !== 'Bearer fallback-token'
+  ) {
+    throw new Error(
+      `Expected auth rotation to try expired-token then fallback-token, got ${JSON.stringify(
+        authRotationBackendAuthorizations
+      )}`
+    );
+  }
+
   const health = await fetch(`http://127.0.0.1:${proxyPort}/health`);
   const healthJson = (await health.json()) as { trustedWorkerPublicKeyFingerprint?: string };
   const expectedFingerprint = createHash('sha256')
@@ -328,9 +615,20 @@ try {
   await new Promise<void>(resolve => codexProxy.close(() => resolve()));
   await new Promise<void>(resolve => codexBackend.close(() => resolve()));
   await new Promise<void>(resolve => quotaRotationProxy.close(() => resolve()));
+  await new Promise<void>(resolve => allQuotaProxy.close(() => resolve()));
+  await new Promise<void>(resolve => rateLimitRotationProxy.close(() => resolve()));
   await new Promise<void>(resolve => quotaBackend.close(() => resolve()));
+  await new Promise<void>(resolve => authRotationProxy.close(() => resolve()));
+  await new Promise<void>(resolve => authRotationBackend.close(() => resolve()));
   await new Promise<void>(resolve => refreshEndpoint.close(() => resolve()));
+  await new Promise<void>(resolve => failingRefreshEndpoint.close(() => resolve()));
   rmSync(codexAuthRoot, { recursive: true, force: true });
   rmSync(quotaAuthRootA, { recursive: true, force: true });
   rmSync(quotaAuthRootB, { recursive: true, force: true });
+  rmSync(allQuotaAuthRootA, { recursive: true, force: true });
+  rmSync(allQuotaAuthRootB, { recursive: true, force: true });
+  rmSync(rateLimitAuthRootA, { recursive: true, force: true });
+  rmSync(rateLimitAuthRootB, { recursive: true, force: true });
+  rmSync(authRotationRootA, { recursive: true, force: true });
+  rmSync(authRotationRootB, { recursive: true, force: true });
 }

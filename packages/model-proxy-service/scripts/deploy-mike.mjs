@@ -177,6 +177,10 @@ fi
 
 ln -sfn "$release_dir" "$SERVICE_DIR/current"
 plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+configured_codex_homes=${JSON.stringify(codexHomes || '')}
+if [ -z "$configured_codex_homes" ] && [ -f "$plist" ]; then
+  configured_codex_homes="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_HOMES' "$plist" 2>/dev/null || true)"
+fi
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -206,9 +210,9 @@ cat > "$plist" <<PLIST
     <key>MODEL_PROXY_CODEX_HOME</key>
     <string>/Users/aglit/.codex</string>
 PLIST
-if [ -n ${JSON.stringify(codexHomes || '')} ]; then
+if [ -n "$configured_codex_homes" ]; then
   printf '    <key>MODEL_PROXY_CODEX_HOMES</key>\n' >> "$plist"
-  printf '    <string>%s</string>\n' ${JSON.stringify(codexHomes || '')} >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_codex_homes" >> "$plist"
 fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>

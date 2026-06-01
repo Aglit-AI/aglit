@@ -22,15 +22,34 @@ Useful environment variables:
 - `MODEL_PROXY_CODEX_BACKEND_BASE_URL`: optional Codex backend base URL override for tests, default `https://chatgpt.com/backend-api/codex`.
 - `MODEL_PROXY_CODEX_REFRESH_TOKEN_URL`: optional Codex OAuth refresh endpoint override for tests.
 - `MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS`: optional timeout for Codex auth refresh attempts, default `30000`.
+- `MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED`: set to `1` only for manual auth repair. When unset, failed direct token refresh marks that Codex home unusable and rotates instead of running a quota-consuming `codex exec` probe.
+- `MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION`: set to `1` to retry the same inbound request against another Codex home after a quota or rate-limit response. The default is off so each inbound model request produces at most one upstream Codex inference attempt.
+- `MODEL_PROXY_RESPONSES_STATEFUL_REWRITE`: set to `1` to rewrite eligible stateless Responses API Codex requests into `store: true` continuation requests. The proxy only rewrites when the next request is an exact prefix-extension of the previous input plus previous response output; otherwise it forwards the full body with `store: true` and logs the miss reason.
 - `MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY`: base64 DER or PEM public key that must match the public API `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`.
 
 All paths are proxied as-is. For example, a public request to `/api/models/v1/responses` reaches this service as `/v1/responses`, then forwards to `${MODEL_PROXY_UPSTREAM_BASE_URL}/v1/responses`.
 
-When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `MODEL_PROXY_CODEX_HOME/auth.json`. If the access token is expired or the Codex backend returns `401`, the proxy uses the stored `tokens.refresh_token` to refresh the auth file, then retries the original request once. If direct refresh fails, it falls back to a minimal `codex exec` probe so the pinned CLI can repair auth when possible.
+When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `MODEL_PROXY_CODEX_HOME/auth.json`. If the access token is expired or the Codex backend returns `401`, the proxy uses the stored `tokens.refresh_token` to refresh the auth file, then retries the original request once. If direct refresh fails, it marks that home unusable and rotates. A minimal `codex exec` auth-repair probe is available only when `MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED=1` because the probe can consume model quota.
 
-If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as an ordered pool. It keeps one active home at a time and rotates to the next home only when the Codex backend responds with a quota-exhaustion style error such as `insufficient_quota`. It does not rotate on generic auth failures, network failures, or transient upstream errors.
+If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as an ordered pool. It keeps one active home at a time and rotates to the next home only when the Codex backend responds with a quota-exhaustion or rate-limit style error such as `insufficient_quota`, `rate limit`, or `Too Many Requests`. It does not rotate on generic auth failures, network failures, or transient upstream errors.
 
 The service verifies every non-health request with one configured public API worker public key. `/health` reports that trusted public key fingerprint, not the raw key material, so deploys can verify that the public API signer and model proxy verifier match. Model dispatch uses the same `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY` as remote worker identity; do not add a separate model-proxy signer unless the verifier is rotated at the same time.
+
+Each completed request emits a `model_proxy_request` JSON log. For `/v1/responses`, the log includes request and response byte counts plus parsed Responses API usage when the upstream response exposes it:
+
+- `usage.inputTokens`
+- `usage.outputTokens`
+- `usage.totalTokens`
+- `usage.cachedInputTokens`
+- `usage.reasoningOutputTokens`
+
+Signed callers can also provide attribution headers for investigation and aggregation: `x-aglit-device-id`, `x-aglit-device-host`, `x-aglit-workspace-id`, and `x-aglit-session-id`. These are logged by the proxy and stripped before forwarding upstream.
+
+Summarize a service log by device, user, and model:
+
+```sh
+pnpm --filter @aglit-ai/model-proxy-service run summarize:usage -- --since-minutes 30 < service.log
+```
 
 ## Deploying Mike
 
@@ -42,3 +61,5 @@ SSHPASS='...' pnpm --filter @aglit-ai/model-proxy-service run deploy:mike -- \
 ```
 
 The command builds locally, uploads a versioned release under `~/aglit-model-proxy-service/releases/`, installs the pinned `@openai/codex` dependency into that release, ensures the pinned Node runtime is present under `~/aglit-model-proxy-service/runtimes/`, updates the `current` symlink, rewrites the launchd service, restarts only `ai.aglit.model-proxy`, and verifies `/health`.
+
+If `MODEL_PROXY_CODEX_HOMES` is not provided during deploy, the deploy script preserves the existing launchd value so an ordinary redeploy does not collapse the configured Codex auth rotation pool back to `MODEL_PROXY_CODEX_HOME` only.
