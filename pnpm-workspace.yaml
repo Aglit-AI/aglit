@@ -2,6 +2,27 @@ packages:
   - packages/*
   - packages/sdk/typescript
 
-ignoredBuiltDependencies:
-  - '@hurdlegroup/robotjs'
-  - node-pty
+allowBuilds:
+  '@aglit-ai/crypto': false
+  '@aglit-ai/public-api-client': false
+  '@anthropic-ai/claude-code': true
+  '@firebase/util': true
+  '@hurdlegroup/robotjs': true
+  '@nestjs/core': true
+  '@openapitools/openapi-generator-cli': true
+  '@swc/core': true
+  better-sqlite3: true
+  classic-level: true
+  cloudflared: true
+  electron: true
+  esbuild: true
+  gl: true
+  keytar: true
+  node-pty: true
+  nx: true
+  protobufjs: true
+  sharp: true
+  tree-sitter-bash: true
+  workerd: true
+
+injectWorkspacePackages: true

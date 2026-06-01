@@ -5,8 +5,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
-HOST="${ALLENS_WINDOW_HOST:-allens-window.tailnet.ts.net}"
-USER_NAME="${ALLENS_WINDOW_USER:-allen}"
+HOST="${ALLENS_WINDOW_HOST:-allens-windows.tailnet.ts.net}"
+USER_NAME="${ALLENS_WINDOW_USER:-shiki}"
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 <powershell-script> [args...]" >&2

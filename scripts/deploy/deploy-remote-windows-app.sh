@@ -387,6 +387,9 @@ MANAGED_DEVICE_ID="$(
 MANAGED_DEVICE_NAME="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDeviceName || "");'
 )"
+MANAGED_WORKSPACE_IDS="$(
+  printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(Array.isArray(data.managedWorkspaceIds) ? data.managedWorkspaceIds.filter(Boolean).join(",") : "");'
+)"
 MANAGED_DEVICE_PRIVATE_KEY_BASE64="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDevicePrivateKeyBase64 || "");'
 )"
@@ -531,6 +534,7 @@ const [
   guestPassword,
   managedDeviceId,
   managedDeviceName,
+  managedWorkspaceIds,
   managedDevicePrivateKeyBase64,
   managedDeviceAccountsBase64,
   stdoutPath,
@@ -549,6 +553,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   guestPassword,
   managedDeviceId,
   managedDeviceName,
+  managedWorkspaceIds,
   managedDevicePrivateKeyBase64,
   managedDeviceAccountsBase64,
   stdoutPath,
@@ -558,7 +563,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then

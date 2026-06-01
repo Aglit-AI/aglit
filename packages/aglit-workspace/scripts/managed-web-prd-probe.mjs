@@ -578,6 +578,7 @@ const runTarget = async target => {
           Boolean(document.querySelector('[data-testid="webrtc-live-stream-video"]'))
         );
       },
+      undefined,
       { timeout: 90000 }
     );
     const before = await collectVideoState(page);

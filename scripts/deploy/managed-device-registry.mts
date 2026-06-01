@@ -49,6 +49,15 @@ const normalizeString = (value: unknown): string =>
 const normalizeStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(normalizeString).filter(Boolean) : [];
 
+const normalizeWorkspaceIds = (device: ManagedRegistryDevice): string[] =>
+  Array.from(
+    new Set(
+      (device.workspaces ?? [])
+        .map(workspace => normalizeString(workspace.workspaceId))
+        .filter(Boolean)
+    )
+  );
+
 const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
   if (!value || typeof value !== 'object') {
     return null;
@@ -236,6 +245,7 @@ if (command === 'resolve-windows') {
       vmName: device.vmName,
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,
+      managedWorkspaceIds: normalizeWorkspaceIds(device),
       managedDevicePrivateKeyBase64: loadPrivateKeyBase64(device),
     })
   );
@@ -277,6 +287,7 @@ if (command === 'resolve-windows') {
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,
         emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
+        managedWorkspaceIds: normalizeWorkspaceIds(device),
         deviceIdentity: identity,
       };
     });
@@ -309,6 +320,7 @@ if (command === 'resolve-windows') {
       vmName: device.vmName,
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,
+      managedWorkspaceIds: normalizeWorkspaceIds(device),
       managedDevicePrivateKeyBase64: loadPrivateKeyBase64(device),
     })
   );

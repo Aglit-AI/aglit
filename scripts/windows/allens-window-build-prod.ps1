@@ -57,9 +57,16 @@ $env:AGLIT_RELEASE_DIR = Join-Path $repoRoot 'release-iris-openai'
 $env:AGLIT_BUNDLE_RUNTIME_PYTHON = '0'
 $buildEnv = 'set "NODE_ENV=production" && set "AGLIT_SKIP_API_DECLARATIONS=1" && set "AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1" && set "AGLIT_SKIP_ELECTRON_TYPE_CHECK=1" && set "AGLIT_BUNDLE_RUNTIME_PYTHON=0" && set "AGLIT_RELEASE_DIR=' + $env:AGLIT_RELEASE_DIR + '" && '
 
-Invoke-Checked pnpm --filter @aglit-ai/enterprise-workspace run build
 Invoke-Checked pnpm --filter @aglit-ai/types run build
+Invoke-Checked pnpm --filter @aglit-ai/sdk run build
+Invoke-Checked node --experimental-strip-types scripts\sync\sync-action-tools.ts
+Invoke-Checked pnpm --filter @aglit-ai/crypto run build
 Invoke-Checked pnpm --filter @aglit-ai/public-api-client run build
+Invoke-Checked pnpm --filter @aglit-ai/template-workspace run build
+Invoke-Checked pnpm --filter @aglit-ai/default-workspace run build
+Invoke-Checked pnpm --filter @aglit-ai/aglit-workspace run build
+Invoke-Checked pnpm --filter @aglit-ai/anthropic-aglit-workspace run build
+Invoke-Checked pnpm --filter @aglit-ai/enterprise-workspace run build
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:api')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:electron')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:ui')

@@ -190,6 +190,13 @@ const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(data.managedDeviceName || "");
 '
 )"
+MANAGED_WORKSPACE_IDS="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(Array.isArray(data.managedWorkspaceIds) ? data.managedWorkspaceIds.filter(Boolean).join(",") : "");
+'
+)"
 MANAGED_PRIVATE_KEY_B64="$(
   printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");
@@ -518,6 +525,7 @@ fi
 echo "Installing and launching managed Linux app inside guest..."
 managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
 managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
+managed_workspace_ids_q="$(shell_quote "$MANAGED_WORKSPACE_IDS")"
 guest_app_path_q="$(shell_quote "$GUEST_APP_PATH")"
 install_runtime_deps_q="$(shell_quote "$INSTALL_RUNTIME_DEPS")"
 ssh_port_q="$(shell_quote "$SSH_PORT")"
@@ -533,6 +541,7 @@ env \
   REMOTE_APP_PATH=$guest_app_path_q \
   AGLIT_MANAGED_DEVICE_ID=$managed_device_id_q \
   AGLIT_MANAGED_DEVICE_NAME=$managed_device_name_q \
+  AGLIT_MANAGED_WORKSPACE_IDS=$managed_workspace_ids_q \
   AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
   AGLIT_LINUX_GUEST_SSH_KEY_PATH=$host_guest_key_path_q \
   AGLIT_LINUX_INSTALL_RUNTIME_DEPS=$install_runtime_deps_q \

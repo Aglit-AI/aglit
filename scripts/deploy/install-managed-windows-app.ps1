@@ -8,6 +8,7 @@ param(
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
+  [string]$ManagedWorkspaceIds = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [switch]$UnpackedRuntimeOnly,
@@ -694,6 +695,7 @@ $guestInstallPayloadJson = [ordered]@{
   guestPassword = $GuestPassword
   managedDeviceId = $ManagedDeviceId
   managedDeviceName = $ManagedDeviceName
+  managedWorkspaceIds = $ManagedWorkspaceIds
   managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
   managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
   hostUtcIso = $hostUtcIsoForLaunch
@@ -750,6 +752,7 @@ try {
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
+  $managedWorkspaceIds = [string]$payload.managedWorkspaceIds
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
   $managedDeviceAccountsBase64 = [string]$payload.managedDeviceAccountsBase64
   $hostUtcIso = [string]$payload.hostUtcIso
@@ -1793,6 +1796,7 @@ $stdout = "__STDOUT__"
 $stderr = "__STDERR__"
 $managedDeviceId = "__MANAGED_DEVICE_ID__"
 $managedDeviceName = "__MANAGED_DEVICE_NAME__"
+$managedWorkspaceIds = "__MANAGED_WORKSPACE_IDS__"
 Add-Content -Path $log -Value ("exe-exists=" + (Test-Path -LiteralPath $exe))
 Add-Content -Path $log -Value ("wd-exists=" + (Test-Path -LiteralPath $wd))
 try {
@@ -1832,7 +1836,12 @@ try {
       } else {
         ''
       }
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
+      $managedWorkspaceIdsCmd = if (-not [string]::IsNullOrWhiteSpace($managedWorkspaceIds)) {
+        "set `"AGLIT_MANAGED_WORKSPACE_IDS=$managedWorkspaceIds`" && "
+      } else {
+        ''
+      }
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Start-Sleep -Seconds 15
@@ -1868,8 +1877,10 @@ try {
   $startupPowerShell = $startupPowerShell.Replace('__STDERR__', $startupStderrPath.Replace("'", "''"))
   $managedDeviceIdForStartup = if ($null -ne $managedDeviceId) { $managedDeviceId } else { '' }
   $managedDeviceNameForStartup = if ($null -ne $managedDeviceName) { $managedDeviceName } else { '' }
+  $managedWorkspaceIdsForStartup = if ($null -ne $managedWorkspaceIds) { $managedWorkspaceIds } else { '' }
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_ID__', $managedDeviceIdForStartup.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_NAME__', $managedDeviceNameForStartup.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__MANAGED_WORKSPACE_IDS__', $managedWorkspaceIdsForStartup.Replace("'", "''"))
   Set-Content -LiteralPath $startupRunnerPath -Value $startupPowerShell -Encoding UTF8
   $startupScript = @"
 @echo off

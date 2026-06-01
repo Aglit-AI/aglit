@@ -13,7 +13,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "types": [],
-    "typeRoots": ["./src/types", "../../node_modules/@types"],
+    "typeRoots": ["./src/types", "./node_modules/@types", "../../node_modules/@types"],
     "paths": {
       "@aglit-ai/types": ["packages/types/dist/index"],
       "@aglit-ai/types/*": ["packages/types/dist/*"]

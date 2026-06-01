@@ -7,15 +7,15 @@
 # Usage:
 #   pnpm run sync:windows                          # Watch only (no initial sync)
 #   pnpm run sync:windows -- --rsync               # Run initial rsync then watch
-#   WINDOWS_HOST=192.168.1.50 pnpm run sync:windows  # Custom IP
+#   WINDOWS_HOST=allens-windows pnpm run sync:windows  # Custom host
 #   WINDOWS_DEST='D:\Projects\aglit-ai' pnpm run sync:windows  # Custom dest
 #
 # Prerequisites:
 #   - fswatch: brew install fswatch
-#   - SSH key configured for the Windows machine (ssh allen@aglits-virtual-machine.local)
+#   - SSH key configured for the Windows machine (ssh shiki@allens-windows)
 #
 # To set up SSH key (one time):
-#   ssh-copy-id allen@aglits-virtual-machine.local
+#   ssh-copy-id shiki@allens-windows
 
 set -euo pipefail
 
@@ -29,8 +29,8 @@ for arg in "$@"; do
   esac
 done
 
-WINDOWS_HOST="${WINDOWS_HOST:-aglits-virtual-machine.local}"
-WINDOWS_USER="${WINDOWS_USER:-allen}"
+WINDOWS_HOST="${WINDOWS_HOST:-allens-windows}"
+WINDOWS_USER="${WINDOWS_USER:-shiki}"
 WINDOWS_DEST="${WINDOWS_DEST:-Projects/aglit-ai}"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEBOUNCE_SECS="${DEBOUNCE_SECS:-0.5}"

@@ -41,6 +41,15 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ -f "$ROOT_DIR/.env.local" ]]; then
+  while IFS='=' read -r key value; do
+    [[ "$key" == AGLIT_CLOUDFLARE_TURN_KEY_ID || "$key" == AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN || "$key" == AGLIT_CLOUDFLARE_TURN_TTL_SECONDS ]] || continue
+    value="${value%$'\r'}"
+    value="${value%\"}"
+    value="${value#\"}"
+    export "$key=$value"
+  done < <(grep -E '^(AGLIT_CLOUDFLARE_TURN_KEY_ID|AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN|AGLIT_CLOUDFLARE_TURN_TTL_SECONDS)=' "$ROOT_DIR/.env.local" || true)
+fi
 MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 HOST_ID=""
 TARGET_DEVICE_ID=""
@@ -482,6 +491,14 @@ else
     if [[ -d "$source_runtime_root/dist" ]]; then
       runtime_delta_entries+=(dist)
     fi
+    if [[ -d "$source_runtime_root/node_modules/@openai/codex" ]]; then
+      runtime_delta_entries+=(node_modules/@openai/codex)
+    fi
+    for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
+      if [[ -d "$codex_native_dir" ]]; then
+        runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
+      fi
+    done
     bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
     if [[ -d "$bundled_workspace_resources" ]]; then
       runtime_delta_entries+=(__aglit_bundled_workspaces)
@@ -517,6 +534,17 @@ else
         if [ -d \"\$incoming_dir/dist\" ]; then
           rm -rf \"\$target_parent/dist\"
           mv \"\$incoming_dir/dist\" \"\$target_parent/dist\"
+        fi
+        if [ -d \"\$incoming_dir/node_modules/@openai\" ]; then
+          mkdir -p \"\$target_parent/node_modules/@openai\"
+          for package_dir in \"\$incoming_dir\"/node_modules/@openai/*; do
+            [ -d \"\$package_dir\" ] || continue
+            package_name=\$(basename \"\$package_dir\")
+            rm -rf \"\$target_parent/node_modules/@openai/\$package_name\"
+            mv \"\$package_dir\" \"\$target_parent/node_modules/@openai/\$package_name\"
+          done
+          rmdir \"\$incoming_dir/node_modules/@openai\" 2>/dev/null || true
+          rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
         if [ -d \"\$incoming_dir/__aglit_bundled_workspaces\" ]; then
           rm -rf \"\$target_resources/workspaces\"
@@ -562,7 +590,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_CAPTURE_DISPLAY=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -574,7 +602,10 @@ remote_env_cmd="$(
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
-    "$CAPTURE_DISPLAY"
+    "$CAPTURE_DISPLAY" \
+    "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
+    "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
+    "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
@@ -590,6 +621,9 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
+    AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
+    AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
+    AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     python3 - <<'PY'
 import base64
 import json
@@ -664,7 +698,7 @@ def check_auth():
     for auth_path in auth_paths:
         url = (
             f"http://127.0.0.1:{remote_port}{auth_path}"
-            "?workspaceId=probe&deviceId=probe-device&mode=chat"
+            "?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
@@ -674,8 +708,15 @@ def check_auth():
         except urllib.error.HTTPError as error:
             body = error.read().decode()
             status = error.code
-        json.loads(body)
-        if status in (200, 401, 403):
+        if status == 200:
+            return
+        try:
+            json.loads(body)
+        except Exception:
+            last_status = status
+            last_body = body
+            continue
+        if status in (401, 403):
             return
         last_status = status
         last_body = body
@@ -900,8 +941,7 @@ payload = {
     'Label': label,
     'ProgramArguments': [
         executable_path,
-        '--enable-logging',
-        '--v=1',
+        '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
     'WorkingDirectory': os.path.dirname(executable_path),
@@ -1031,6 +1071,14 @@ def build_http_payload():
     runtime_entries = ['dist-electron']
     if os.path.isdir(os.path.join(host_runtime_root, 'dist')):
         runtime_entries.append('dist')
+    openai_node_modules = os.path.join(host_runtime_root, 'node_modules', '@openai')
+    codex_package = os.path.join(openai_node_modules, 'codex')
+    if os.path.isdir(codex_package):
+        runtime_entries.append(os.path.join('node_modules', '@openai', 'codex'))
+    if os.path.isdir(openai_node_modules):
+        for entry in sorted(os.listdir(openai_node_modules)):
+            if entry.startswith('codex-darwin-') and os.path.isdir(os.path.join(openai_node_modules, entry)):
+                runtime_entries.append(os.path.join('node_modules', '@openai', entry))
     bundled_workspaces = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -1408,15 +1456,38 @@ tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 uid="$(id -u)"
 label="ai.aglit.desktop.managed"
+matching_process_exists() {{
+  pattern="$1"
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    return 0
+  done <<EOF
+$(pgrep -f "$pattern" 2>/dev/null || true)
+EOF
+  return 1
+}}
+terminate_matching_processes() {{
+  pattern="$1"
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    kill "$pid" >/dev/null 2>&1 || true
+  done <<EOF
+$(pgrep -f "$pattern" 2>/dev/null || true)
+EOF
+}}
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-pkill -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-pkill -f 'Aglit AI' >/dev/null 2>&1 || true
-pkill -f 'chrome-native-host' >/dev/null 2>&1 || true
-pkill -f 'screen-capture-helper' >/dev/null 2>&1 || true
+terminate_matching_processes "$target_app_path/Contents/MacOS/Aglit AI"
+terminate_matching_processes 'Aglit AI'
+terminate_matching_processes 'chrome-native-host'
+terminate_matching_processes 'screen-capture-helper'
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! pgrep -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 &&
-     ! pgrep -f 'chrome-native-host' >/dev/null 2>&1 &&
-     ! pgrep -f 'screen-capture-helper' >/dev/null 2>&1; then
+  if ! matching_process_exists "$target_app_path/Contents/MacOS/Aglit AI" &&
+     ! matching_process_exists 'chrome-native-host' &&
+     ! matching_process_exists 'screen-capture-helper'; then
     break
   fi
   sleep 0.5
@@ -1432,6 +1503,17 @@ mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
 if [ -d "$temp_unpack_root/dist" ]; then
   rm -rf "$target_unpacked_parent/dist"
   mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
+fi
+if [ -d "$temp_unpack_root/node_modules/@openai" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules/@openai"
+  for package_dir in "$temp_unpack_root"/node_modules/@openai/*; do
+    [ -d "$package_dir" ] || continue
+    package_name="$(basename "$package_dir")"
+    rm -rf "$target_unpacked_parent/node_modules/@openai/$package_name"
+    mv "$package_dir" "$target_unpacked_parent/node_modules/@openai/$package_name"
+  done
+  rmdir "$temp_unpack_root/node_modules/@openai" 2>/dev/null || true
+  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
   rm -rf "$target_resources_dir/workspaces"
@@ -1530,6 +1612,92 @@ def smoke_check(vm_name, app_path, remote_port):
         smoke_script,
         timeout=smoke_wait_seconds + 15,
     )
+
+def supervisor_status(vm_name, remote_port):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+with urllib.request.urlopen(req, timeout=5) as response:
+    body = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={body[:200]!r}")
+    print(body)
+'''.encode('utf-8')
+    try:
+        result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
+        return json.loads(result.stdout.decode('utf-8'))
+    except Exception:
+        return None
+
+def supervisor_available(vm_name, remote_port):
+    status = supervisor_status(vm_name, remote_port)
+    return bool(status and status.get('success') and status.get('supervisor'))
+
+def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
+    script = r'''
+import json
+import sys
+import urllib.error
+import urllib.request
+
+remote_port = int(sys.argv[1])
+payload = json.loads(sys.argv[2])
+body = json.dumps(payload).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
+    data=body,
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=90) as response:
+        text = response.read().decode()
+        if response.status != 200:
+            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+        print(text)
+except urllib.error.HTTPError as error:
+    text = error.read().decode()
+    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+'''.encode('utf-8')
+    payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=120)
+    return json.loads(result.stdout.decode('utf-8'))
+
+def rollback_supervised_generation(vm_name, remote_port, generation_id):
+    if not generation_id:
+        return None
+    script = r'''
+import json
+import sys
+import urllib.error
+import urllib.request
+
+remote_port = int(sys.argv[1])
+payload = json.loads(sys.argv[2])
+body = json.dumps(payload).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/rollback",
+    data=body,
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=30) as response:
+        text = response.read().decode()
+        if response.status != 200:
+            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+        print(text)
+except urllib.error.HTTPError as error:
+    text = error.read().decode()
+    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+'''.encode('utf-8')
+    payload = json.dumps({'generationId': generation_id})
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=45)
+    return json.loads(result.stdout.decode('utf-8'))
 
 def seed_remote_access_device(vm_name, device_id, device_name):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
@@ -1726,8 +1894,13 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, email_task_triggers_enabled, managed_workspace_ids):
     label = 'ai.aglit.desktop.managed'
+    managed_workspace_ids_csv = ','.join(
+        str(workspace_id).strip()
+        for workspace_id in (managed_workspace_ids or [])
+        if str(workspace_id).strip()
+    )
     tart_shell(
         vm_name,
         f'''
@@ -1737,13 +1910,18 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
 app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
+managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
+cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
+cloudflare_turn_key_api_token = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', '').strip()
+cloudflare_turn_ttl_seconds = os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
 bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
@@ -1752,8 +1930,7 @@ payload = {{
     'Label': 'ai.aglit.desktop.managed',
     'ProgramArguments': [
         executable_path,
-        '--enable-logging',
-        '--v=1',
+        '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
     'WorkingDirectory': os.path.dirname(executable_path),
@@ -1769,13 +1946,21 @@ payload = {{
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
+        'AGLIT_MANAGED_DEVICE_ID': device_id,
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+        'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
 }}
+if cloudflare_turn_key_id and cloudflare_turn_key_api_token:
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_ID'] = cloudflare_turn_key_id
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN'] = cloudflare_turn_key_api_token
+    if cloudflare_turn_ttl_seconds:
+        payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_TTL_SECONDS'] = cloudflare_turn_ttl_seconds
 with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
@@ -2049,6 +2234,8 @@ try:
         asar_backup = None
         unpack_backup = None
         frameworks_backup = None
+        used_supervised_promote = False
+        previous_supervised_generation_id = None
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -2083,8 +2270,10 @@ try:
                 install_guest_managed_launch_agent(
                     vm_name,
                     target_app,
+                    device_id,
                     device_name,
                     email_task_triggers_enabled,
+                    guest.get('managedWorkspaceIds') or [],
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
@@ -2107,14 +2296,35 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                stop_guest_processes(vm_name)
-                open_guest_app(vm_name, stage_app)
-                smoke_check(vm_name, stage_app, remote_port)
-                stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
+                supervisor_state = supervisor_status(vm_name, remote_port)
+                previous_supervised_generation_id = (
+                    supervisor_state.get('supervisor', {}).get('activeGenerationId')
+                    if isinstance(supervisor_state, dict)
+                    else None
+                )
+                if supervisor_state and supervisor_available(vm_name, remote_port):
+                    generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
+                    print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    promote_supervised_generation(vm_name, stage_app, remote_port, generation_id)
+                    used_supervised_promote = True
+                    tart_shell(
+                        vm_name,
+                        f'''
+set -e
+mkdir -p {q(deploy_root)}/current
+printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+''',
+                        timeout=20,
+                    )
+                else:
+                    stop_guest_processes(vm_name)
+                    open_guest_app(vm_name, stage_app)
+                    smoke_check(vm_name, stage_app, remote_port)
+                    stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
 
-                tart_shell(
-                    vm_name,
-                    f'''
+                    tart_shell(
+                        vm_name,
+                        f'''
 set -e
 rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
@@ -2123,20 +2333,22 @@ fi
 mv {q(stage_app)} {q(target_app)}
 rmdir {q(stage_dir)} || true
 ''',
-                    timeout=30,
-                )
-                install_guest_managed_launch_agent(
-                    vm_name,
-                    target_app,
-                    device_name,
-                    email_task_triggers_enabled,
-                )
-                smoke_check(vm_name, target_app, remote_port)
-                tart_shell(
-                    vm_name,
-                    f'rm -rf {q(backup_app)}',
-                    timeout=20,
-                )
+                        timeout=30,
+                    )
+                    install_guest_managed_launch_agent(
+                        vm_name,
+                        target_app,
+                        device_id,
+                        device_name,
+                        email_task_triggers_enabled,
+                        guest.get('managedWorkspaceIds') or [],
+                    )
+                    smoke_check(vm_name, target_app, remote_port)
+                    tart_shell(
+                        vm_name,
+                        f'rm -rf {q(backup_app)}',
+                        timeout=20,
+                    )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             results.append({
@@ -2151,7 +2363,17 @@ rmdir {q(stage_dir)} || true
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
                 except Exception:
                     pass
-            rollback_guest(vm_name, stage_dir, backup_app)
+            if used_supervised_promote:
+                try:
+                    rollback_supervised_generation(vm_name, remote_port, previous_supervised_generation_id)
+                except Exception:
+                    pass
+                try:
+                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                except Exception:
+                    pass
+            else:
+                rollback_guest(vm_name, stage_dir, backup_app)
             raise SystemExit(
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
             ) from exc
@@ -2255,7 +2477,7 @@ def check_auth():
     for auth_path in auth_paths:
         url = (
             f"http://127.0.0.1:{remote_port}{auth_path}"
-            "?workspaceId=probe&deviceId=probe-device&mode=chat"
+            "?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
@@ -2265,8 +2487,15 @@ def check_auth():
         except urllib.error.HTTPError as error:
             body = error.read().decode()
             status = error.code
-        json.loads(body)
-        if status in (200, 401, 403):
+        if status == 200:
+            return
+        try:
+            json.loads(body)
+        except Exception:
+            last_status = status
+            last_body = body
+            continue
+        if status in (401, 403):
             return
         last_status = status
         last_body = body
@@ -2491,8 +2720,7 @@ payload = {
     'Label': label,
     'ProgramArguments': [
         executable_path,
-        '--enable-logging',
-        '--v=1',
+        '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
     'WorkingDirectory': os.path.dirname(executable_path),
@@ -2607,6 +2835,14 @@ def build_http_payload():
     runtime_entries = ['dist-electron']
     if os.path.isdir(os.path.join(host_runtime_root, 'dist')):
         runtime_entries.append('dist')
+    openai_node_modules = os.path.join(host_runtime_root, 'node_modules', '@openai')
+    codex_package = os.path.join(openai_node_modules, 'codex')
+    if os.path.isdir(codex_package):
+        runtime_entries.append(os.path.join('node_modules', '@openai', 'codex'))
+    if os.path.isdir(openai_node_modules):
+        for entry in sorted(os.listdir(openai_node_modules)):
+            if entry.startswith('codex-darwin-') and os.path.isdir(os.path.join(openai_node_modules, entry)):
+                runtime_entries.append(os.path.join('node_modules', '@openai', entry))
     bundled_workspaces = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -2984,15 +3220,38 @@ tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 uid="$(id -u)"
 label="ai.aglit.desktop.managed"
+matching_process_exists() {{
+  pattern="$1"
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    return 0
+  done <<EOF
+$(pgrep -f "$pattern" 2>/dev/null || true)
+EOF
+  return 1
+}}
+terminate_matching_processes() {{
+  pattern="$1"
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    kill "$pid" >/dev/null 2>&1 || true
+  done <<EOF
+$(pgrep -f "$pattern" 2>/dev/null || true)
+EOF
+}}
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-pkill -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-pkill -f 'Aglit AI' >/dev/null 2>&1 || true
-pkill -f 'chrome-native-host' >/dev/null 2>&1 || true
-pkill -f 'screen-capture-helper' >/dev/null 2>&1 || true
+terminate_matching_processes "$target_app_path/Contents/MacOS/Aglit AI"
+terminate_matching_processes 'Aglit AI'
+terminate_matching_processes 'chrome-native-host'
+terminate_matching_processes 'screen-capture-helper'
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! pgrep -f "$target_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1 &&
-     ! pgrep -f 'chrome-native-host' >/dev/null 2>&1 &&
-     ! pgrep -f 'screen-capture-helper' >/dev/null 2>&1; then
+  if ! matching_process_exists "$target_app_path/Contents/MacOS/Aglit AI" &&
+     ! matching_process_exists 'chrome-native-host' &&
+     ! matching_process_exists 'screen-capture-helper'; then
     break
   fi
   sleep 0.5
@@ -3008,6 +3267,17 @@ mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
 if [ -d "$temp_unpack_root/dist" ]; then
   rm -rf "$target_unpacked_parent/dist"
   mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
+fi
+if [ -d "$temp_unpack_root/node_modules/@openai" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules/@openai"
+  for package_dir in "$temp_unpack_root"/node_modules/@openai/*; do
+    [ -d "$package_dir" ] || continue
+    package_name="$(basename "$package_dir")"
+    rm -rf "$target_unpacked_parent/node_modules/@openai/$package_name"
+    mv "$package_dir" "$target_unpacked_parent/node_modules/@openai/$package_name"
+  done
+  rmdir "$temp_unpack_root/node_modules/@openai" 2>/dev/null || true
+  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
   rm -rf "$target_resources_dir/workspaces"
@@ -3106,6 +3376,92 @@ def smoke_check(vm_name, app_path, remote_port):
         smoke_script,
         timeout=smoke_wait_seconds + 15,
     )
+
+def supervisor_status(vm_name, remote_port):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+with urllib.request.urlopen(req, timeout=5) as response:
+    body = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={body[:200]!r}")
+    print(body)
+'''.encode('utf-8')
+    try:
+        result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
+        return json.loads(result.stdout.decode('utf-8'))
+    except Exception:
+        return None
+
+def supervisor_available(vm_name, remote_port):
+    status = supervisor_status(vm_name, remote_port)
+    return bool(status and status.get('success') and status.get('supervisor'))
+
+def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
+    script = r'''
+import json
+import sys
+import urllib.error
+import urllib.request
+
+remote_port = int(sys.argv[1])
+payload = json.loads(sys.argv[2])
+body = json.dumps(payload).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
+    data=body,
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=90) as response:
+        text = response.read().decode()
+        if response.status != 200:
+            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+        print(text)
+except urllib.error.HTTPError as error:
+    text = error.read().decode()
+    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+'''.encode('utf-8')
+    payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=120)
+    return json.loads(result.stdout.decode('utf-8'))
+
+def rollback_supervised_generation(vm_name, remote_port, generation_id):
+    if not generation_id:
+        return None
+    script = r'''
+import json
+import sys
+import urllib.error
+import urllib.request
+
+remote_port = int(sys.argv[1])
+payload = json.loads(sys.argv[2])
+body = json.dumps(payload).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/rollback",
+    data=body,
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=30) as response:
+        text = response.read().decode()
+        if response.status != 200:
+            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+        print(text)
+except urllib.error.HTTPError as error:
+    text = error.read().decode()
+    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+'''.encode('utf-8')
+    payload = json.dumps({'generationId': generation_id})
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=45)
+    return json.loads(result.stdout.decode('utf-8'))
 
 def seed_remote_access_device(vm_name, device_id, device_name):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
@@ -3289,8 +3645,13 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(vm_name, app_path, device_name, email_task_triggers_enabled):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, email_task_triggers_enabled, managed_workspace_ids):
     label = 'ai.aglit.desktop.managed'
+    managed_workspace_ids_csv = ','.join(
+        str(workspace_id).strip()
+        for workspace_id in (managed_workspace_ids or [])
+        if str(workspace_id).strip()
+    )
     tart_shell(
         vm_name,
         f'''
@@ -3300,13 +3661,18 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
 app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
+managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
+cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
+cloudflare_turn_key_api_token = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', '').strip()
+cloudflare_turn_ttl_seconds = os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
 bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
@@ -3315,8 +3681,7 @@ payload = {{
     'Label': 'ai.aglit.desktop.managed',
     'ProgramArguments': [
         executable_path,
-        '--enable-logging',
-        '--v=1',
+        '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
     'WorkingDirectory': os.path.dirname(executable_path),
@@ -3332,13 +3697,21 @@ payload = {{
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
+        'AGLIT_MANAGED_DEVICE_ID': device_id,
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+        'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
 }}
+if cloudflare_turn_key_id and cloudflare_turn_key_api_token:
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_ID'] = cloudflare_turn_key_id
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN'] = cloudflare_turn_key_api_token
+    if cloudflare_turn_ttl_seconds:
+        payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_TTL_SECONDS'] = cloudflare_turn_ttl_seconds
 with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
@@ -3612,6 +3985,8 @@ try:
         asar_backup = None
         unpack_backup = None
         frameworks_backup = None
+        used_supervised_promote = False
+        previous_supervised_generation_id = None
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -3646,8 +4021,10 @@ try:
                 install_guest_managed_launch_agent(
                     vm_name,
                     target_app,
+                    device_id,
                     device_name,
                     email_task_triggers_enabled,
+                    guest.get('managedWorkspaceIds') or [],
                 )
                 smoke_check(vm_name, target_app, remote_port)
                 finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
@@ -3670,14 +4047,35 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                stop_guest_processes(vm_name)
-                open_guest_app(vm_name, stage_app)
-                smoke_check(vm_name, stage_app, remote_port)
-                stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
+                supervisor_state = supervisor_status(vm_name, remote_port)
+                previous_supervised_generation_id = (
+                    supervisor_state.get('supervisor', {}).get('activeGenerationId')
+                    if isinstance(supervisor_state, dict)
+                    else None
+                )
+                if supervisor_state and supervisor_available(vm_name, remote_port):
+                    generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
+                    print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    promote_supervised_generation(vm_name, stage_app, remote_port, generation_id)
+                    used_supervised_promote = True
+                    tart_shell(
+                        vm_name,
+                        f'''
+set -e
+mkdir -p {q(deploy_root)}/current
+printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+''',
+                        timeout=20,
+                    )
+                else:
+                    stop_guest_processes(vm_name)
+                    open_guest_app(vm_name, stage_app)
+                    smoke_check(vm_name, stage_app, remote_port)
+                    stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
 
-                tart_shell(
-                    vm_name,
-                    f'''
+                    tart_shell(
+                        vm_name,
+                        f'''
 set -e
 rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
@@ -3686,20 +4084,22 @@ fi
 mv {q(stage_app)} {q(target_app)}
 rmdir {q(stage_dir)} || true
 ''',
-                    timeout=30,
-                )
-                install_guest_managed_launch_agent(
-                    vm_name,
-                    target_app,
-                    device_name,
-                    email_task_triggers_enabled,
-                )
-                smoke_check(vm_name, target_app, remote_port)
-                tart_shell(
-                    vm_name,
-                    f'rm -rf {q(backup_app)}',
-                    timeout=20,
-                )
+                        timeout=30,
+                    )
+                    install_guest_managed_launch_agent(
+                        vm_name,
+                        target_app,
+                        device_id,
+                        device_name,
+                        email_task_triggers_enabled,
+                        guest.get('managedWorkspaceIds') or [],
+                    )
+                    smoke_check(vm_name, target_app, remote_port)
+                    tart_shell(
+                        vm_name,
+                        f'rm -rf {q(backup_app)}',
+                        timeout=20,
+                    )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             results.append({
@@ -3714,7 +4114,17 @@ rmdir {q(stage_dir)} || true
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
                 except Exception:
                     pass
-            rollback_guest(vm_name, stage_dir, backup_app)
+            if used_supervised_promote:
+                try:
+                    rollback_supervised_generation(vm_name, remote_port, previous_supervised_generation_id)
+                except Exception:
+                    pass
+                try:
+                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                except Exception:
+                    pass
+            else:
+                rollback_guest(vm_name, stage_dir, backup_app)
             raise SystemExit(
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
             ) from exc

@@ -35,11 +35,12 @@
     "@mediapipe/drawing_utils": "^0.3.1675466124",
     "@mediapipe/holistic": "^0.5.1675471629",
     "@modelcontextprotocol/sdk": "^1.22.0",
-    "@openai/codex": "^0.129.0",
+    "@openai/codex": "^0.134.0",
     "@pixiv/three-vrm": "3.4.4",
     "@qwen-code/qwen-code": "^0.14.5",
     "@tanstack/react-query": "^5.85.6",
     "@tanstack/react-query-devtools": "^5.85.6",
+    "@tanstack/react-virtual": "3.13.24",
     "@types/adm-zip": "^0.5.7",
     "@types/multer": "^2.0.0",
     "@types/three": "^0.182.0",
@@ -53,6 +54,7 @@
     "ai": "^6.0.116",
     "ansi-escapes": "7.2.0",
     "better-sqlite3": "^12.4.1",
+    "builder-util-runtime": "9.5.1",
     "classic-level": "^1.4.1",
     "cloudflared": "^0.7.1",
     "cookie-parser": "^1.4.7",
@@ -85,6 +87,7 @@
     "playwright": "^1.55.0",
     "playwright-core": "^1.55.0",
     "playwright-extra": "^4.3.6",
+    "protobufjs": "7.5.6",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-i18next": "^15.4.1",
@@ -105,6 +108,8 @@
     "strip-json-comments": "^5.0.3",
     "three": "^0.182.0",
     "tsyringe": "^4.10.0",
+    "undici": "7.25.0",
+    "ws": "8.20.0",
     "zustand": "^5.0.8"
   },
   "optionalDependencies": {
@@ -115,8 +120,10 @@
     "@img/sharp-libvips-darwin-x64": "^1.2.4",
     "@img/sharp-libvips-linux-arm64": "^1.2.4",
     "@img/sharp-libvips-linux-x64": "^1.2.4",
+    "@img/sharp-libvips-win32-x64": "1.2.4",
     "@img/sharp-linux-arm64": "^0.34.5",
-    "@img/sharp-linux-x64": "^0.34.5"
+    "@img/sharp-linux-x64": "^0.34.5",
+    "@img/sharp-win32-x64": "0.34.5"
   },
   "overrides": {
     "chalk": "4.1.2"
@@ -126,6 +133,9 @@
     "@commitlint/config-conventional": "^21.0.1",
     "@trivago/prettier-plugin-sort-imports": "^6.0.2",
     "lint-staged": "^17.0.5",
-    "nx": "22.7.1"
+    "nx": "22.7.1",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.9.3",
+    "yaml": "2.8.4"
   }
 }
