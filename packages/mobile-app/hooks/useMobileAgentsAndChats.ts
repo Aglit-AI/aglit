@@ -15,6 +15,13 @@ const DESKTOP_UNREACHABLE_ERROR_TOKENS = [
   'offline or unreachable',
   'anywhere_access_disabled',
 ] as const;
+const CHAT_LIST_TIMEOUT_MESSAGE = 'Recent chats did not finish loading. Tap to reconnect.';
+const AGENT_LIST_TIMEOUT_MESSAGE =
+  'Agents did not finish loading. Tap to reconnect.';
+
+const isAbortLikeError = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.name === 'AbortError' || error.message.trim().toLowerCase() === 'aborted');
 
 const isDesktopUnreachablePayload = (
   status: number,
@@ -445,6 +452,7 @@ export function useMobileAgentsAndChats(props: any) {
       setAgentsPage(0);
     } catch (error) {
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
+      const timedOut = isAbortLikeError(error);
       if (requiresSetup) {
         console.warn('[loadAgents] setup required', {
           activeDeviceId: activeRemoteDeviceIdRef.current,
@@ -492,6 +500,8 @@ export function useMobileAgentsAndChats(props: any) {
       }
       if (requiresSetup) {
         setAgentsError(deviceSetupRequired);
+      } else if (timedOut) {
+        setAgentsError(AGENT_LIST_TIMEOUT_MESSAGE);
       } else {
         setAgentsError(
           error instanceof Error ? error.message : 'Unable to load agents. Please try again.'
@@ -869,6 +879,7 @@ export function useMobileAgentsAndChats(props: any) {
         });
       } catch (error) {
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
+        const timedOut = isAbortLikeError(error);
         if (requiresSetup) {
           console.warn('[loadChats] setup required', {
             activeDeviceId: activeRemoteDeviceIdRef.current,
@@ -888,7 +899,11 @@ export function useMobileAgentsAndChats(props: any) {
         logAppEvent('chat_list_load_failed', {
           fetch_limit: effectiveLimit,
           incremental,
-          error_type: isRemoteSessionSetupRequiredError(error) ? 'setup_required' : 'request_error',
+          error_type: requiresSetup
+            ? 'setup_required'
+            : timedOut
+              ? 'request_timeout'
+              : 'request_error',
           error_name: error instanceof Error ? error.name : 'unknown',
         });
         applyChallengeTargetFromPayload((error as any)?.body, 'loadChats');
@@ -926,6 +941,8 @@ export function useMobileAgentsAndChats(props: any) {
         }
         const message = requiresSetup
           ? deviceSetupRequired
+          : timedOut
+            ? CHAT_LIST_TIMEOUT_MESSAGE
           : error instanceof Error
             ? error.message
             : 'Unable to load chats. Please try again.';

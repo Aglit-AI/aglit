@@ -22,6 +22,7 @@ export function MobileAppShell(props: {
   badgeTitle: string;
   badgeSubtitle: string;
   currentComputerName: string | null;
+  currentComputerNameLoading: boolean;
   isRestoringSession: boolean;
   onOpenNav: () => void;
   onOpenWorkspacePicker: () => void;
@@ -55,6 +56,7 @@ export function MobileAppShell(props: {
     badgeTitle,
     badgeSubtitle,
     currentComputerName,
+    currentComputerNameLoading,
     isRestoringSession,
     onOpenNav,
     onOpenWorkspacePicker,
@@ -99,6 +101,7 @@ export function MobileAppShell(props: {
             badgeTitle={badgeTitle}
             badgeSubtitle={badgeSubtitle}
             currentComputerName={currentComputerName}
+            currentComputerNameLoading={currentComputerNameLoading}
             logoSource={topBarLogoSource}
             logoUsesWorkspaceIcon={topBarLogoUsesWorkspaceIcon}
             logoUsesPersonalIcon={topBarLogoUsesPersonalIcon}

@@ -412,7 +412,9 @@ export function RemoteWorkspaceDeviceSelector({
   }, [normalizedDevices]);
 
   const selectedDevice =
-    normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
+    normalizedDevices.find(device => device.deviceId === selectedDeviceId) ??
+    (!selectedDeviceId ? normalizedDevices[0] : undefined);
+  const selectedDeviceNameLoading = Boolean(selectedDeviceId && !selectedDevice);
   const compatibleWorkspaces = useMemo(
     () =>
       workspaces.filter(workspace => isWorkspaceCompatibleWithDevice(workspace, selectedDevice)),
@@ -441,9 +443,7 @@ export function RemoteWorkspaceDeviceSelector({
     typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
       ? device.deviceName
       : toFallbackDeviceLabel(device.deviceId);
-  const selectedDeviceLabel = selectedDevice
-    ? toDeviceLabel(selectedDevice)
-    : toFallbackDeviceLabel(selectedDeviceId);
+  const selectedDeviceLabel = selectedDevice ? toDeviceLabel(selectedDevice) : 'Loading computer';
   const selectedWorkspace =
     compatibleWorkspaces.find(workspace => workspace.id === selectedWorkspaceId) ??
     compatibleWorkspaces[0] ??
@@ -493,8 +493,13 @@ export function RemoteWorkspaceDeviceSelector({
           <DefaultWorkspaceIcon className="h-[18px] w-[18px] shrink-0 bg-white" />
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] font-semibold leading-[1.2] text-slate-100">
-            {selectedDeviceLabel}
+          <span className="flex min-w-0 items-center gap-1.5">
+            {selectedDeviceNameLoading ? (
+              <RefreshCw size={11} className="shrink-0 animate-spin text-sky-300" />
+            ) : null}
+            <span className="block truncate text-[12px] font-semibold leading-[1.2] text-slate-100">
+              {selectedDeviceLabel}
+            </span>
           </span>
           <span className="mt-0.5 block truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-300/80">
             {selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : 'Workspace'}

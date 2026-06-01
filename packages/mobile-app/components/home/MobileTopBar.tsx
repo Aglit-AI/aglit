@@ -1,5 +1,5 @@
 import type { ImageSourcePropType } from 'react-native';
-import { Image, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Text, TouchableOpacity, View } from 'react-native';
 import { useEffect, useMemo, useState } from 'react';
 
 import { ChevronDown, Menu, User, UserCircle2 } from 'lucide-react-native';
@@ -9,6 +9,7 @@ type MobileTopBarProps = {
   badgeTitle: string;
   badgeSubtitle: string;
   currentComputerName: string | null;
+  currentComputerNameLoading: boolean;
   logoSource: ImageSourcePropType;
   logoUsesWorkspaceIcon: boolean;
   logoUsesPersonalIcon: boolean;
@@ -24,6 +25,7 @@ export function MobileTopBar({
   badgeTitle,
   badgeSubtitle,
   currentComputerName,
+  currentComputerNameLoading,
   logoSource,
   logoUsesWorkspaceIcon,
   logoUsesPersonalIcon,
@@ -67,6 +69,7 @@ export function MobileTopBar({
   };
 
   const topBarComputerName = formatMiddleTruncatedComputerName(currentComputerName);
+  const topBarComputerLabel = topBarComputerName || 'Computer';
   const resolvedLogoSource = logoLoadFailed
     ? require('../../assets/icon-trimmed.png')
     : logoSource;
@@ -107,9 +110,18 @@ export function MobileTopBar({
             />
           )}
           <View style={styles.topBarAglitSelectorText}>
-            <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
-              {topBarComputerName || badgeTitle}
-            </Text>
+            {currentComputerNameLoading ? (
+              <View style={styles.topBarAglitSelectorLoadingRow}>
+                <ActivityIndicator size="small" color="#38bdf8" />
+                <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
+                  Loading computer
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
+                {topBarComputerLabel}
+              </Text>
+            )}
             <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
               {badgeSubtitle}
             </Text>

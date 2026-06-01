@@ -85,6 +85,7 @@ import {
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
+import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
@@ -1445,6 +1446,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
+  const [inlineVoiceSession, setInlineVoiceSession] = React.useState<{
+    sessionId: string;
+    agentId: string;
+  } | null>(null);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
   const [refreshingSuggestedTasks, setRefreshingSuggestedTasks] = React.useState(false);
@@ -3234,14 +3239,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!voiceSessionId) {
         return;
       }
-      await openOverlay('voice', voiceSessionId);
+      const voiceAgentId =
+        getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
+      setInlineVoiceSession({
+        sessionId: voiceSessionId,
+        agentId: voiceAgentId,
+      });
     } catch (error) {
       console.error('[NewChatPage] Failed to launch voice session:', error);
       showError('Failed to start a new voice session.');
     } finally {
       setLaunchingVoice(false);
     }
-  }, [canUseWindowedOverlay, createSession, openChatViewForSession, openOverlay, showError]);
+  }, [agentId, canUseWindowedOverlay, createSession, getCreatedSessionAgentId, sessionLaunchAgentId, showError]);
 
   const handleOpenSketch = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();
@@ -3744,6 +3754,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
               />
             </AnchoredDialog>
           </div>
+        </div>
+      ) : null}
+
+      {inlineVoiceSession ? (
+        <div className="fixed inset-0 z-50 bg-slate-950">
+          <ChatDialog
+            isOpen={true}
+            onClose={() => setInlineVoiceSession(null)}
+            agentId={inlineVoiceSession.agentId}
+            sessionId={inlineVoiceSession.sessionId}
+            mode="voice"
+            allowSessionActions={true}
+            useOverlayChrome={false}
+            useCardChrome={false}
+            containerClassName="flex h-full min-h-0 bg-slate-950"
+            layout="public"
+            allowAgentNavigation={false}
+            headerVariant="publicChat"
+            voiceInputModeOverride="voice"
+            allowAppCapture={true}
+          />
         </div>
       ) : null}
 

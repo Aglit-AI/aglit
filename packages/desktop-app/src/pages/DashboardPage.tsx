@@ -1400,16 +1400,8 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         }
 
         if (effectiveMode === 'voice') {
-          const opened = enableWindowedOverlay(agentId, null, 'voice', {
-            agentName: selectedAgent?.name,
-            introductionPhrases: selectedAgent?.introductionPhrases,
-            examplePhraseTagFilter: nextExampleTagFilter,
-            skipMinimize: true,
-            agentConfig: selectedAgent,
-          });
-          if (!opened) {
-            setShowChatDialog(true);
-          }
+          setSessionOpenInApp(true);
+          setShowChatDialog(true);
         } else {
           const opened = enableWindowedOverlay(agentId, null, 'text', {
             agentName: selectedAgent?.name,
@@ -1419,6 +1411,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
             agentConfig: selectedAgent,
           });
           if (!opened) {
+            setSessionOpenInApp(true);
             setShowChatDialog(true);
           }
         }

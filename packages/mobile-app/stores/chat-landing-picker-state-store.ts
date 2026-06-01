@@ -30,6 +30,7 @@ export type ChatLandingPickerDialogData = {
   activeDeviceId: string | null;
   linkedDeviceIds: Record<string, boolean>;
   currentComputerName: string | null;
+  currentComputerNameLoading: boolean;
   refresh: () => Promise<void>;
   selectWorkspace: (id: string) => void;
   selectDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void | Promise<boolean>;
@@ -60,6 +61,7 @@ export const useChatLandingPickerStateStore = create<ChatLandingPickerState>(set
     activeDeviceId: null,
     linkedDeviceIds: {},
     currentComputerName: null,
+    currentComputerNameLoading: false,
     refresh: async () => {},
     selectWorkspace: () => {},
     selectDevice: () => {},

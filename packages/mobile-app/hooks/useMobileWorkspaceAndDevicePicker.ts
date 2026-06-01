@@ -168,8 +168,18 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     const activeDevice = remoteDevices.find(
       (device: RemoteDesktopDevice) => device.deviceId === activeId
     );
-    return normalizeMobileDeviceName(activeDevice?.deviceName) ?? activeId;
+    return normalizeMobileDeviceName(activeDevice?.deviceName);
   }, [activeRemoteDeviceId, remoteDevices]);
+  const currentComputerNameLoading = useMemo(() => {
+    const activeId = activeRemoteDeviceId?.trim();
+    if (!activeId || activeRemoteDeviceName) {
+      return false;
+    }
+    const activeDevice = remoteDevices.find(
+      (device: RemoteDesktopDevice) => device.deviceId === activeId
+    );
+    return remoteDevicesLoading || !activeDevice;
+  }, [activeRemoteDeviceId, activeRemoteDeviceName, remoteDevices, remoteDevicesLoading]);
   const unifiedRemoteDevices = useMemo(() => {
     const byId = new Map<string, RemoteDesktopDevice>();
 
@@ -460,6 +470,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       activeDeviceId: activeRemoteDeviceId ?? null,
       linkedDeviceIds,
       currentComputerName,
+      currentComputerNameLoading,
       refresh: refreshChatLandingAglits,
       selectWorkspace: handleSelectChatLandingAglit,
       openComputerSetup: () => {
@@ -473,6 +484,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     activeRemoteDeviceId,
     chatLandingPickerSections,
     currentComputerName,
+    currentComputerNameLoading,
     handleSelectChatLandingAglit,
     linkedDeviceIds,
     openTwoFactorDialogForDevice,
@@ -489,6 +501,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     unifiedRemoteDevices,
     linkedDeviceIds,
     currentComputerName,
+    currentComputerNameLoading,
     chatLandingPickerSections,
     chatLandingTopBarLogoUri: chatLandingTopBarLogo?.uri ?? null,
     chatLandingTopBarLogoSource,

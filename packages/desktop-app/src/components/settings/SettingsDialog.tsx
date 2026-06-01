@@ -163,6 +163,8 @@ type RemoteUserAccessStatusResponse = {
   error?: string;
   status?: {
     deviceId?: string;
+    deviceName?: string;
+    enabled?: boolean;
   };
 };
 
@@ -469,7 +471,11 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
+  const [builderAccessDeviceId, setBuilderAccessDeviceId] = useState('');
+  const [builderAccessDeviceName, setBuilderAccessDeviceName] = useState('');
+  const [builderAccessDeviceNameDraft, setBuilderAccessDeviceNameDraft] = useState('');
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
+  const [isSavingBuilderAccessDeviceName, setIsSavingBuilderAccessDeviceName] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const { data: tasks = [] } = useTasks({ enabled: isOpen });
@@ -607,6 +613,12 @@ export const SettingsDialog = memo(function SettingsDialog({
             setBuilderAccessTwoFactorEnabled(response.settings.requireTwoFactor);
           } else {
             setBuilderAccessTwoFactorEnabled(true);
+          }
+
+          if (typeof response.settings.remoteAccessDeviceName === 'string') {
+            const deviceName = response.settings.remoteAccessDeviceName.trim();
+            setBuilderAccessDeviceName(deviceName);
+            setBuilderAccessDeviceNameDraft(deviceName);
           }
         }
       } catch (error) {
@@ -825,6 +837,59 @@ export const SettingsDialog = memo(function SettingsDialog({
       alert(error.message || t('settingsDialog.twoFactorUpdateFailed'));
     } finally {
       setIsSavingBuilderAccess(false);
+    }
+  };
+
+  const handleAnywhereDeviceNameSave = async () => {
+    const nextDeviceName = builderAccessDeviceNameDraft.trim();
+    if (!nextDeviceName) {
+      alert('Device name is required.');
+      return;
+    }
+
+    setIsSavingBuilderAccessDeviceName(true);
+    try {
+      const settingsResponse = await typedApi.call<{ success?: boolean; error?: string }>({
+        method: 'PUT',
+        path: '/system/user-settings',
+        body: {
+          remoteAccessDeviceName: nextDeviceName,
+        },
+      });
+
+      if (!settingsResponse?.success) {
+        throw new Error(settingsResponse?.error || 'Failed to save device name');
+      }
+
+      if (user && builderAccessDeviceId) {
+        const syncResponse = await typedApi.call<{
+          success?: boolean;
+          error?: string;
+          message?: string;
+        }>({
+          method: 'POST',
+          path: '/users/me/devices',
+          body: {
+            deviceId: builderAccessDeviceId,
+            deviceName: nextDeviceName,
+            enabled: true,
+          },
+        });
+
+        if (!syncResponse?.success) {
+          throw new Error(
+            syncResponse?.error || syncResponse?.message || 'Failed to sync device name'
+          );
+        }
+      }
+
+      setBuilderAccessDeviceName(nextDeviceName);
+      setBuilderAccessDeviceNameDraft(nextDeviceName);
+    } catch (error: any) {
+      console.error('Failed to update anywhere access device name:', error);
+      alert(error.message || 'Failed to update device name.');
+    } finally {
+      setIsSavingBuilderAccessDeviceName(false);
     }
   };
 
@@ -1697,8 +1762,9 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [checkAuth, fetchCompanyOverview, refreshSpoofStatus, selectedCompanyId, settingsTab]);
 
   useEffect(() => {
-    if (!isOpen || !user || !developerModeEnabled) {
+    if (!isOpen) {
       setRemoteAccessDeviceId('');
+      setBuilderAccessDeviceId('');
       return;
     }
     let cancelled = false;
@@ -1716,16 +1782,23 @@ export const SettingsDialog = memo(function SettingsDialog({
             ? response.status.deviceId.trim()
             : '';
         setRemoteAccessDeviceId(deviceId);
+        setBuilderAccessDeviceId(deviceId);
+        if (typeof response.status?.deviceName === 'string') {
+          const deviceName = response.status.deviceName.trim();
+          setBuilderAccessDeviceName(deviceName);
+          setBuilderAccessDeviceNameDraft(deviceName);
+        }
       } catch {
         if (!cancelled) {
           setRemoteAccessDeviceId('');
+          setBuilderAccessDeviceId('');
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [developerModeEnabled, isOpen, user]);
+  }, [isOpen]);
 
   const submitJoinRequest = useCallback(
     async (params: {
@@ -1995,8 +2068,36 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </p>
               </div>
             </div>
-            {user ? (
-              <div className="mt-5 space-y-4">
+            <div className="mt-5 space-y-4">
+              <label className="block space-y-2">
+                  <span className="block text-xs text-slate-200">Device Name</span>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      value={builderAccessDeviceNameDraft}
+                      onChange={event => setBuilderAccessDeviceNameDraft(event.target.value)}
+                      placeholder={builderAccessDeviceName || 'This computer'}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-600/50 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAnywhereDeviceNameSave()}
+                      disabled={
+                        isSavingBuilderAccessDeviceName ||
+                        builderAccessDeviceNameDraft.trim().length === 0 ||
+                        builderAccessDeviceNameDraft.trim() === builderAccessDeviceName.trim()
+                      }
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-600/50 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isSavingBuilderAccessDeviceName ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] leading-5 text-slate-500">
+                    This label appears in remote approvals, session lists, and device pickers.
+                  </p>
+              </label>
+              {user ? (
+                <>
                 <div
                   className="flex items-center justify-between"
                   title={t('settingsDialog.twoFactorTooltip')}
@@ -2036,11 +2137,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                   }`}
                 >
                   {builderAccessEnabled ? t('common.action.disable') : t('common.action.enable')}
-                </button>
-              </div>
-            ) : (
-              <p className="mt-5 text-[11px] text-slate-500">{t('settings.signInRequired')}</p>
-            )}
+                  </button>
+                </>
+              ) : (
+                <p className="text-[11px] text-slate-500">{t('settings.signInRequired')}</p>
+              )}
+            </div>
           </div>
         );
       case 'account-delete':

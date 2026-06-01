@@ -150,41 +150,22 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         }
       }
       try {
-        if (embeddedSnapshotAgentId && embeddedSnapshotSessionId) {
-          var initialMessages =
-            embeddedInitialSessionSnapshot && Array.isArray(embeddedInitialSessionSnapshot.messages)
-            ? embeddedInitialSessionSnapshot.messages
-            : [];
+        if (
+          embeddedSnapshotAgentId &&
+          embeddedSnapshotSessionId &&
+          typeof embeddedPendingLaunchMessage === 'string' &&
+          embeddedPendingLaunchMessage.trim().length > 0
+        ) {
           var firstUserMessage =
-            typeof embeddedPendingLaunchMessage === 'string' &&
-            embeddedPendingLaunchMessage.trim().length > 0
-              ? embeddedPendingLaunchMessage.trim()
-              : null;
-          for (var i = 0; i < initialMessages.length; i += 1) {
-            if (firstUserMessage) {
-              break;
-            }
-            var candidate = initialMessages[i];
-            if (
-              candidate &&
-              candidate.role === 'user' &&
-              typeof candidate.content === 'string' &&
-              candidate.content.trim().length > 0
-            ) {
-              firstUserMessage = candidate.content.trim();
-              break;
-            }
-          }
-          if (firstUserMessage) {
-            window.__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = {
-              sessionId: embeddedSnapshotSessionId,
-              agentId: embeddedSnapshotAgentId,
-              workspaceId: embeddedWorkspaceId || null,
-              deviceId: embeddedDeviceId || null,
-              message: firstUserMessage,
-              createdAt: Date.now()
-            };
-          }
+            embeddedPendingLaunchMessage.trim();
+          window.__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = {
+            sessionId: embeddedSnapshotSessionId,
+            agentId: embeddedSnapshotAgentId,
+            workspaceId: embeddedWorkspaceId || null,
+            deviceId: embeddedDeviceId || null,
+            message: firstUserMessage,
+            createdAt: Date.now()
+          };
         }
       } catch (launchError) {
         console.warn('aglit-mobile-bridge-pending-launch-error', launchError);

@@ -466,6 +466,12 @@ const sanitizeConversationForCache = (
   };
 };
 
+const isPlaceholderConversationSnapshot = (
+  conversation: SessionConversation | null | undefined
+): boolean =>
+  (conversation?.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
+    ?.__aglitPlaceholderSnapshot === true;
+
 const isStorageQuotaError = (error: unknown): boolean => {
   if (!error) {
     return false;
@@ -2380,8 +2386,15 @@ export function RemoteChatPage() {
         if (parsed.config) {
           setPersistedSnapshotConfig(prev => prev ?? parsed.config);
         }
-        if (parsed.initialSessionSnapshot) {
-          setInitialSessionSnapshot(prev => prev ?? parsed.initialSessionSnapshot);
+        if (
+          parsed.initialSessionSnapshot &&
+          !isPlaceholderConversationSnapshot(parsed.initialSessionSnapshot)
+        ) {
+          setInitialSessionSnapshot(prev =>
+            isPlaceholderConversationSnapshot(prev)
+              ? parsed.initialSessionSnapshot
+              : (prev ?? parsed.initialSessionSnapshot)
+          );
         }
         if (!requestedSessionId && cachedSessionId) {
           explicitSessionIdsRef.current.add(cachedSessionId);
@@ -2427,7 +2440,13 @@ export function RemoteChatPage() {
     ) {
       return;
     }
-    if (!agent && !persistedSnapshotConfig && !initialSessionSnapshot) {
+    const cacheableInitialSessionSnapshot = isPlaceholderConversationSnapshot(
+      initialSessionSnapshot
+    )
+      ? null
+      : initialSessionSnapshot;
+
+    if (!agent && !persistedSnapshotConfig && !cacheableInitialSessionSnapshot) {
       return;
     }
 
@@ -2440,7 +2459,7 @@ export function RemoteChatPage() {
       chatMode: chatModeParam,
       agent,
       config: sanitizeConfigForCache(persistedSnapshotConfig),
-      initialSessionSnapshot: sanitizeConversationForCache(initialSessionSnapshot),
+      initialSessionSnapshot: sanitizeConversationForCache(cacheableInitialSessionSnapshot),
     };
 
     const keys = Array.from(

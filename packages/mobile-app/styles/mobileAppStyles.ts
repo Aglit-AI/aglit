@@ -118,6 +118,12 @@ export const mobileAppStyles = StyleSheet.create({
     flexShrink: 1,
     alignItems: 'flex-start',
   },
+  topBarAglitSelectorLoadingRow: {
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   topBarAglitSelectorTitle: {
     color: '#f8fafc',
     fontSize: 11,

@@ -9,7 +9,7 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, ListChecks, MessageCircle, Paperclip, User } from 'lucide-react';
+import { Bot, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
@@ -823,11 +823,20 @@ export const MessageItem = memo(function MessageItem({
               type="button"
               data-prevent-assistant-dialog
               onClick={() => onSubtasksClick?.(message as AssistantChainMessage)}
-              className="mt-3 inline-flex h-8 items-center gap-2 rounded-md border border-sky-400/25 bg-sky-400/10 px-2.5 text-xs font-medium text-sky-100 transition hover:border-sky-300/45 hover:bg-sky-300/15 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+              className="mt-3 flex w-full items-center gap-2 text-left text-xs transition focus:outline-none focus:ring-2 focus:ring-sky-400/40"
               title="Open subtasks"
             >
-              <ListChecks size={14} className="text-sky-200" />
-              <span>
+              <span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
+                {subtasks.slice(0, 3).map((subtask, index) => (
+                  <span
+                    key={`${subtask.childAgentId}:${subtask.childSessionId}:${index}`}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-950 bg-slate-800 text-sky-200 shadow-sm"
+                  >
+                    <Bot size={11} />
+                  </span>
+                ))}
+              </span>
+              <span className="font-medium text-sky-300 hover:text-sky-200 hover:underline">
                 {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
               </span>
             </button>

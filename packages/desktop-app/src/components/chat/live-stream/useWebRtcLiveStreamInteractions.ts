@@ -430,9 +430,12 @@ export const useWebRtcLiveStreamInteractions = ({
     [getMediaNaturalSize]
   );
 
-  const isOuterRotatedSurfaceActive = useCallback((element: Element): boolean => {
+  const isRotatedSurfaceActive = useCallback((element: Element): boolean => {
     if (typeof window === 'undefined') {
       return false;
+    }
+    if (element.closest('[data-tiny-landscape-rotation="true"]')) {
+      return true;
     }
     if (!element.closest('[data-rotate-small="true"]')) {
       return false;
@@ -446,7 +449,7 @@ export const useWebRtcLiveStreamInteractions = ({
       clientX: number,
       clientY: number
     ): { relX: number; relY: number; width: number; height: number } | null => {
-      if (!isOuterRotatedSurfaceActive(media)) {
+      if (!isRotatedSurfaceActive(media)) {
         const rect = getMediaContentRect(media);
         if (!rect || rect.width === 0 || rect.height === 0) {
           return null;
@@ -497,7 +500,7 @@ export const useWebRtcLiveStreamInteractions = ({
         height: contentRect.height,
       };
     },
-    [getMediaContentRect, getMediaNaturalSize, isOuterRotatedSurfaceActive]
+    [getMediaContentRect, getMediaNaturalSize, isRotatedSurfaceActive]
   );
 
   const updateLocalCursorOverlay = useCallback(
@@ -1963,20 +1966,19 @@ export const useWebRtcLiveStreamInteractions = ({
         window.clearTimeout(trackpadTouchStartTimerRef.current);
       }
       trackpadTouchStartTimerRef.current = window.setTimeout(() => {
-        setLocalCursorOverlay(prev => ({
+        updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
           visible: true,
-          x: prev.visible
-            ? prev.x
-            : (interactiveContainerRef.current?.getBoundingClientRect().width ?? 0) / 2,
-          y: prev.visible
-            ? prev.y
-            : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2,
           pressed: false,
-          pulseKey: prev.pulseKey,
-        }));
+        });
       }, 0);
     },
-    [clearPendingTouchTap, interaction.isReady, interactiveContainerRef, isInteractive]
+    [
+      clearPendingTouchTap,
+      interaction.isReady,
+      interactiveContainerRef,
+      isInteractive,
+      updateLocalCursorOverlay,
+    ]
   );
 
   const handleTouchMove = useCallback(
@@ -2160,15 +2162,22 @@ export const useWebRtcLiveStreamInteractions = ({
       const touch = event.changedTouches[0] ?? event.touches[0];
       if (activeGesture.kind === 'tap') {
         if (!activeGesture.moved) {
-          const { target, coordinateSystem } = convertContainerPointToTarget(
-            localCursorOverlay.visible
-              ? localCursorOverlay.x
-              : (interactiveContainerRef.current?.getBoundingClientRect().width ?? 0) / 2,
-            localCursorOverlay.visible
-              ? localCursorOverlay.y
-              : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2
-          );
+          const tapClientX = touch?.clientX ?? activeGesture.startX;
+          const tapClientY = touch?.clientY ?? activeGesture.startY;
+          const coords = convertToVideoCoordinates(tapClientX, tapClientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
           const clickType = getTouchClickType();
+          updateLocalCursorOverlay(tapClientX, tapClientY, {
+            visible: true,
+            pressed: true,
+            pulse: true,
+          });
+          if (releaseCursorPressTimerRef.current != null) {
+            window.clearTimeout(releaseCursorPressTimerRef.current);
+          }
+          releaseCursorPressTimerRef.current = window.setTimeout(() => {
+            setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+          }, 120);
           if (target) {
             void interaction.click({
               x: target.x,
@@ -2204,18 +2213,12 @@ export const useWebRtcLiveStreamInteractions = ({
       event.preventDefault();
     },
     [
-      clearPendingTouchTap,
-      convertContainerPointToTarget,
       convertToVideoCoordinates,
       getTouchClickType,
       interaction,
-      interactiveContainerRef,
       isInteractive,
-      localCursorOverlay.visible,
-      localCursorOverlay.x,
-      localCursorOverlay.y,
       resolveInteractionPoints,
-      triggerInteractionClick,
+      updateLocalCursorOverlay,
     ]
   );
 

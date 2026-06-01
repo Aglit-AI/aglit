@@ -162,6 +162,7 @@ export function ChatLandingAglitPickerModal({
   activeDeviceId,
   linkedDeviceIds,
   currentComputerName,
+  currentComputerNameLoading,
   onClose,
   onRefresh,
   onSelect,
@@ -181,6 +182,7 @@ export function ChatLandingAglitPickerModal({
   activeDeviceId: string | null;
   linkedDeviceIds: Record<string, boolean>;
   currentComputerName: string | null;
+  currentComputerNameLoading: boolean;
   onClose: () => void;
   onRefresh: () => void;
   onSelect: (id: string) => void;
@@ -247,7 +249,9 @@ export function ChatLandingAglitPickerModal({
       .filter(section => section.devices.length > 0);
   }, [devices]);
   const tabSubtitle = isWorkspaceTab
-    ? selectedComputerName
+    ? currentComputerNameLoading
+      ? 'Loading the selected computer...'
+      : selectedComputerName
       ? `Choose a workspace on ${selectedComputerName}.`
       : 'Select a computer first to view its workspaces.'
     : 'Choose a computer, then pick one of its workspaces.';
@@ -366,7 +370,11 @@ export function ChatLandingAglitPickerModal({
                     <View style={styles.devicePickerEmpty}>
                       <ActivityIndicator size="small" color="#38bdf8" />
                       <Text style={styles.devicePickerEmptyText}>
-                        Loading workspaces for {selectedComputerName || 'this computer'}…
+                        Loading workspaces for{' '}
+                        {currentComputerNameLoading
+                          ? 'the selected computer'
+                          : selectedComputerName || 'this computer'}
+                        …
                       </Text>
                     </View>
                   ) : sections.length === 0 ? (

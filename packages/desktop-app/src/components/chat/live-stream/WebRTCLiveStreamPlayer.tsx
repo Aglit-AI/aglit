@@ -982,6 +982,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"
+        data-tiny-landscape-rotation={shouldUseTinyLandscapeStreamLayout ? 'true' : undefined}
         className={`${
           shouldUseTinyLandscapeStreamLayout
             ? 'min-h-0 flex-1'

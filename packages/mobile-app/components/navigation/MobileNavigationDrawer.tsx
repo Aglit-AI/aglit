@@ -43,6 +43,32 @@ const getRemoteAuthInitiatorLabel = (
   return pickRemoteAuthValue(remoteAuth.userEmail);
 };
 
+const formatRecentChatsError = (error: unknown, reasons: {
+  connectionLostReason?: string | null;
+  deviceSetupRequiredReason?: string | null;
+  desktopUnreachableReason?: string | null;
+}): string => {
+  const rawError = typeof error === 'string' ? error.trim() : String(error ?? '').trim();
+  const normalizedError = rawError.toLowerCase();
+  if (
+    normalizedError === 'aborted' ||
+    normalizedError === 'aborterror' ||
+    normalizedError.includes('request timed out')
+  ) {
+    return 'Recent chats did not finish loading. Tap to reconnect.';
+  }
+  if (rawError === reasons.connectionLostReason) {
+    return 'Connection lost - tap to reconnect';
+  }
+  if (
+    rawError === reasons.deviceSetupRequiredReason ||
+    rawError === reasons.desktopUnreachableReason
+  ) {
+    return 'Desktop app unavailable - tap to set up Anywhere Access';
+  }
+  return rawError || 'Unable to load recent chats. Tap to reconnect.';
+};
+
 export function MobileNavigationDrawer(props: any) {
   const {
     visible,
@@ -440,12 +466,11 @@ export function MobileNavigationDrawer(props: any) {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
                   <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                    {chatsError === connectionLostReason
-                      ? 'Connection lost — tap to reconnect'
-                      : chatsError === deviceSetupRequiredReason ||
-                          chatsError === desktopUnreachableReason
-                        ? 'Desktop app unavailable — tap to set up Anywhere Access'
-                        : chatsError}
+                    {formatRecentChatsError(chatsError, {
+                      connectionLostReason,
+                      deviceSetupRequiredReason,
+                      desktopUnreachableReason,
+                    })}
                   </Text>
                 </View>
               </TouchableOpacity>

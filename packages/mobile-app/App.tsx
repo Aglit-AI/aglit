@@ -2154,6 +2154,7 @@ function AppContent(): React.JSX.Element {
     devicePickerDevices,
     linkedDeviceIds,
     currentComputerName,
+    currentComputerNameLoading,
     chatLandingTopBarLogoUri,
     chatLandingTopBarLogoSource,
     chatLandingTopBarUsesPersonalIcon,
@@ -2798,6 +2799,7 @@ function AppContent(): React.JSX.Element {
           badgeTitle={chatLandingBadgeTitle}
           badgeSubtitle={chatLandingBadgeSubtitle}
           currentComputerName={currentComputerName}
+          currentComputerNameLoading={currentComputerNameLoading}
           isRestoringSession={isRestoringSession}
           onOpenNav={openNavDrawer}
           onOpenWorkspacePicker={() => openWorkspaceComputerPicker('computers')}

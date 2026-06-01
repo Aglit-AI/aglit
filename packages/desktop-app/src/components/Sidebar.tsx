@@ -823,12 +823,8 @@ export const Sidebar = memo(function Sidebar({
       openSettings('account');
       return;
     }
-    if (!user) {
-      setShowSettingsLoginDialog(true);
-      return;
-    }
     openSettings();
-  }, [hasRemoteSidebarAccount, openSettings, user]);
+  }, [hasRemoteSidebarAccount, openSettings]);
 
   const toolsCategoryItems: Array<{
     view: View;

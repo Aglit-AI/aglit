@@ -23,6 +23,7 @@ export function MobileChatLandingPickerDialog({ landscapeOnly = false }: { lands
       activeDeviceId={dialogData.activeDeviceId}
       linkedDeviceIds={dialogData.linkedDeviceIds}
       currentComputerName={dialogData.currentComputerName}
+      currentComputerNameLoading={dialogData.currentComputerNameLoading}
       onClose={() => setVisible(false)}
       onRefresh={() => {
         void dialogData.refresh();
