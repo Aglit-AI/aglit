@@ -203,6 +203,37 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     });
   });
 
+  it('stops advertising sessions after a host startup error', () => {
+    const session = service.createSession(agentId, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+    service.setOffer(session.sessionId, 'viewer', [
+      'v=0',
+      'm=video 9 UDP/TLS/RTP/SAVPF 96',
+      'a=ice-ufrag:viewer',
+    ].join('\r\n'));
+
+    expect(service.listSessionsSince(0).map(entry => entry.sessionId)).toContain(
+      session.sessionId
+    );
+
+    service.reportError(session.sessionId, 'host', {
+      message: 'Native capture failed.',
+      code: 'native_capture_failed',
+      recoverable: true,
+    });
+
+    expect(service.listSessionsSince(0).map(entry => entry.sessionId)).not.toContain(
+      session.sessionId
+    );
+    expect(
+      service
+        .getEventsSince(session.sessionId, 0, 'viewer')
+        ?.events.some(event => event.type === 'error' && event.from === 'host')
+    ).toBe(true);
+  });
+
   it('does not reuse persisted sessions across a full process restart', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rdw-'));
     const storageFilePath = path.join(tempRoot, 'remote-desktop-webrtc.json');

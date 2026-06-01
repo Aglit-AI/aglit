@@ -28,6 +28,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   isPreview: boolean;
   modifierPanelRows: Array<{ key: string; label: string }>;
   onOpenAppPicker?: () => void;
+  onOpenChat?: () => void;
   onOpenDesktop?: () => void;
   onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
@@ -54,6 +55,7 @@ export function WebRtcLiveStreamHeaderControls({
   isPreview,
   modifierPanelRows,
   onOpenAppPicker,
+  onOpenChat,
   onOpenDesktop,
   onToggleFramesVisible,
   pendingModifier,
@@ -129,7 +131,11 @@ export function WebRtcLiveStreamHeaderControls({
 
   if (
     isPreview ||
-    (!isInteractive && !onToggleFramesVisible && !canUseAppPicker && !canUseDesktopPicker)
+      (!isInteractive &&
+        !onToggleFramesVisible &&
+        !canUseAppPicker &&
+        !canUseDesktopPicker &&
+        !onOpenChat)
   ) {
     return undefined;
   }
@@ -249,17 +255,17 @@ export function WebRtcLiveStreamHeaderControls({
             {renderActionContent('Audit', <History className="h-4 w-4" />)}
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => {
-            window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
-          }}
-          className={actionButtonClass}
-          title="Open chat"
-          aria-label="Open chat"
-        >
-          {renderActionContent('Chat', <MessageCircle className="h-4 w-4" />)}
-        </button>
+        {onOpenChat ? (
+          <button
+            type="button"
+            onClick={onOpenChat}
+            className={actionButtonClass}
+            title="Open chat"
+            aria-label="Open chat"
+          >
+            {renderActionContent('Chat', <MessageCircle className="h-4 w-4" />)}
+          </button>
+        ) : null}
       </div>
       {showTypePanel ? (
         <div

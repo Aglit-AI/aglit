@@ -42,6 +42,7 @@ interface InteractiveTerminalProps {
   forceTextInputBridge?: boolean;
   showTextInputBridge?: boolean;
   mobileEmbedMode?: boolean;
+  showOpenChatButton?: boolean;
 }
 
 export const InteractiveTerminal = memo(function InteractiveTerminal({
@@ -69,6 +70,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   forceTextInputBridge = false,
   showTextInputBridge = true,
   mobileEmbedMode = false,
+  showOpenChatButton = false,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -234,6 +236,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
                 forceTextInputBridge={forceTextInputBridge}
                 showTextInputBridge={showTextInputBridge}
                 mobileLayout={mobileEmbedMode}
+                showOpenChatButton={showOpenChatButton}
               />
             ) : null}
             {showControls ? (
@@ -307,6 +310,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             forceTextInputBridge={forceTextInputBridge}
             showTextInputBridge={showTextInputBridge}
             mobileLayout={mobileEmbedMode}
+            showOpenChatButton={showOpenChatButton}
           />
         </div>
       ) : null}

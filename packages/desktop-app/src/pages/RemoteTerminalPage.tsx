@@ -637,6 +637,7 @@ export function RemoteTerminalPage() {
         forceTextInputBridge={isMobileEmbed}
         showTextInputBridge={!isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
+        showOpenChatButton
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{
           surface: 'remote-device-terminal',

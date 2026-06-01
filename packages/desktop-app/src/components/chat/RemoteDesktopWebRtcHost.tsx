@@ -162,13 +162,13 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
 const MAX_WEBRTC_HOSTS_TOTAL = 8;
-const DESKTOP_WEBRTC_TARGET_FPS = 15;
-const DESKTOP_WEBRTC_MAX_FPS = 20;
+const DESKTOP_WEBRTC_TARGET_FPS = 10;
+const DESKTOP_WEBRTC_MAX_FPS = 12;
 const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
 const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 4_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_MOVE_COALESCE_DELAY_MS = 16;
@@ -369,6 +369,11 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
     },
   }) as MediaStreamConstraints;
 
+const capPositiveNumber = (value: unknown, cap: number): number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.min(value, cap)
+    : cap;
+
 const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
   for (const sender of peer.getSenders()) {
     if (sender.track?.kind !== 'video') {
@@ -380,8 +385,8 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
         ? parameters.encodings.map(encoding => ({
             ...encoding,
-            maxBitrate: Math.max(encoding.maxBitrate ?? 0, DESKTOP_WEBRTC_MAX_BITRATE_BPS),
-            maxFramerate: Math.max(encoding.maxFramerate ?? 0, DESKTOP_WEBRTC_TARGET_FPS),
+            maxBitrate: capPositiveNumber(encoding.maxBitrate, DESKTOP_WEBRTC_MAX_BITRATE_BPS),
+            maxFramerate: capPositiveNumber(encoding.maxFramerate, DESKTOP_WEBRTC_TARGET_FPS),
             scaleResolutionDownBy: 1,
           }))
         : [
@@ -399,7 +404,7 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
         encodings: nextEncodings,
       })
       .catch(error => {
-        console.warn('[RemoteDesktopWebRtcHost] Failed to raise video sender quality profile', {
+        console.warn('[RemoteDesktopWebRtcHost] Failed to apply video sender quality profile', {
           error,
         });
       });
@@ -943,6 +948,16 @@ export function RemoteDesktopWebRtcHostProvider({
     }
   }, []);
 
+  const markHostSessionClosed = useCallback((webrtcSessionId: string) => {
+    closedHostSessionIdsRef.current.add(webrtcSessionId);
+    if (closedHostSessionIdsRef.current.size > 500) {
+      const oldestClosedSessionId = closedHostSessionIdsRef.current.values().next().value;
+      if (oldestClosedSessionId) {
+        closedHostSessionIdsRef.current.delete(oldestClosedSessionId);
+      }
+    }
+  }, []);
+
   const cleanupPeer = useCallback(() => {
     for (const webrtcSessionId of Array.from(activeHostsRef.current.keys())) {
       cleanupHostConnection(webrtcSessionId);
@@ -1348,35 +1363,36 @@ export function RemoteDesktopWebRtcHostProvider({
       const hostStartRequestedAt = Date.now();
       let displayStream: MediaStream | null = null;
       let mediaCleanup: (() => void) | null = null;
+      let hostErrorReported = false;
+      const reportHostError = async (payload: HostWebRtcErrorPayload): Promise<void> => {
+        const electronInvoke = getElectronInvoke();
+        if (!electronInvoke) {
+          return;
+        }
+        hostErrorReported = true;
+        try {
+          const result = (await electronInvoke('remote-desktop:webrtc-report-host-error', {
+            sessionId: request.webrtcSessionId,
+            message: payload.message,
+            code: payload.code,
+            recoverable: payload.recoverable,
+            permission: payload.permission,
+          })) as { success?: boolean; error?: string } | null;
+          if (!result?.success) {
+            throw new Error(result?.error || 'Failed to report host WebRTC error');
+          }
+        } catch (error) {
+          console.warn('[RemoteDesktopWebRtcHost] Failed to report host WebRTC error', {
+            sessionId: currentSessionId,
+            webrtcSessionId: request.webrtcSessionId,
+            streamId: request.streamId,
+            payload,
+            error,
+          });
+        }
+      };
 
       try {
-        const reportHostError = async (payload: HostWebRtcErrorPayload): Promise<void> => {
-          const electronInvoke = getElectronInvoke();
-          if (!electronInvoke) {
-            return;
-          }
-          try {
-            const result = (await electronInvoke('remote-desktop:webrtc-report-host-error', {
-              sessionId: request.webrtcSessionId,
-              message: payload.message,
-              code: payload.code,
-              recoverable: payload.recoverable,
-              permission: payload.permission,
-            })) as { success?: boolean; error?: string } | null;
-            if (!result?.success) {
-              throw new Error(result?.error || 'Failed to report host WebRTC error');
-            }
-          } catch (error) {
-            console.warn('[RemoteDesktopWebRtcHost] Failed to report host WebRTC error', {
-              sessionId: currentSessionId,
-              webrtcSessionId: request.webrtcSessionId,
-              streamId: request.streamId,
-              payload,
-              error,
-            });
-          }
-        };
-
         const requestScreenRecordingRecovery = async (): Promise<void> => {
           if (typeof window === 'undefined') {
             return;
@@ -1540,6 +1556,18 @@ export function RemoteDesktopWebRtcHostProvider({
                 error: error instanceof Error ? error.message : String(error),
               });
             }
+          }
+
+          if (!displayStream && !canUseFrameBackedCaptureForRequest(request)) {
+            const message =
+              sourceResult?.error ||
+              `No native ${request.streamType ?? 'desktop'} WebRTC capture source found`;
+            await reportHostError({
+              message,
+              code: 'native_capture_source_unavailable',
+              recoverable: true,
+            });
+            throw new Error(message);
           }
         }
 
@@ -1824,6 +1852,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 streamId: request.streamId,
                 webrtcSessionId: request.webrtcSessionId,
               });
+              markHostSessionClosed(request.webrtcSessionId);
               cleanupHostConnection(request.webrtcSessionId);
             },
             { once: true }
@@ -1842,6 +1871,7 @@ export function RemoteDesktopWebRtcHostProvider({
             window.clearTimeout(disconnectedCleanupTimer);
             disconnectedCleanupTimer = null;
           }
+          markHostSessionClosed(request.webrtcSessionId);
           if (!isCurrentHost()) {
             return;
           }
@@ -2328,13 +2358,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   consecutiveSessionNotFoundPolls,
                   error: getErrorSummary(error),
                 });
-                closedHostSessionIdsRef.current.add(request.webrtcSessionId);
-                if (closedHostSessionIdsRef.current.size > 500) {
-                  const oldestClosedSessionId = closedHostSessionIdsRef.current.values().next().value;
-                  if (oldestClosedSessionId) {
-                    closedHostSessionIdsRef.current.delete(oldestClosedSessionId);
-                  }
-                }
+                markHostSessionClosed(request.webrtcSessionId);
                 stopHostForCurrentRequest();
               }
             } else {
@@ -2371,6 +2395,17 @@ export function RemoteDesktopWebRtcHostProvider({
             // ignore cleanup races
           }
         }
+        if (!hostErrorReported) {
+          const message =
+            error instanceof Error && error.message.trim().length > 0
+              ? error.message
+              : `Failed to start ${request.streamType ?? 'desktop'} WebRTC host`;
+          await reportHostError({
+            message,
+            code: 'host_start_failed',
+            recoverable: false,
+          });
+        }
         console.error('[RemoteDesktopWebRtcHost] Failed to start host for request:', {
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
@@ -2387,6 +2422,7 @@ export function RemoteDesktopWebRtcHostProvider({
       flushPendingBufferedInput,
       flushPendingScrollInput,
       flushPendingTypeInput,
+      markHostSessionClosed,
       pruneExcessHostConnections,
       registerSharedCapture,
       scheduleMoveDispatch,

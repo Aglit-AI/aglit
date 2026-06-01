@@ -69,6 +69,7 @@ export type AppControlTarget =
 
 type AppControlPickerDialogProps = {
   agentId?: string | null;
+  deviceId?: string | null;
   isOpen: boolean;
   onClose: () => void;
   onSelectTarget: (target: AppControlTarget) => Promise<void> | void;
@@ -106,6 +107,7 @@ const shouldUseRemoteRuntimeForPicker = (): boolean => {
 const fetchRemotePickerJson = async <T,>(
   path: string,
   sessionId?: string | null,
+  deviceId?: string | null,
   workspaceId?: string | null
 ): Promise<T> => {
   const runtime = getRemoteRuntime();
@@ -123,7 +125,7 @@ const fetchRemotePickerJson = async <T,>(
   if (scopedWorkspaceId) {
     url.searchParams.set('workspaceId', scopedWorkspaceId);
   }
-  const scopedDeviceId = getRemoteDeviceId();
+  const scopedDeviceId = deviceId?.trim() || getRemoteDeviceId();
   if (scopedDeviceId) {
     url.searchParams.set('deviceId', scopedDeviceId);
   }
@@ -152,12 +154,14 @@ const fetchRemotePickerJson = async <T,>(
 
 const fetchRunningApplications = async (
   sessionId?: string | null,
+  deviceId?: string | null,
   workspaceId?: string | null
 ): Promise<{ applications?: unknown }> => {
   if (shouldUseRemoteRuntimeForPicker()) {
     return fetchRemotePickerJson<{ applications?: unknown }>(
       '/desktop-sessions/running-applications',
       sessionId,
+      deviceId,
       workspaceId
     );
   }
@@ -166,12 +170,14 @@ const fetchRunningApplications = async (
 
 const fetchBrowserTabs = async (
   sessionId?: string | null,
+  deviceId?: string | null,
   workspaceId?: string | null
 ): Promise<{ tabs?: unknown }> => {
   if (shouldUseRemoteRuntimeForPicker()) {
     return fetchRemotePickerJson<{ tabs?: unknown }>(
       '/desktop-sessions/browser-tabs',
       sessionId,
+      deviceId,
       workspaceId
     );
   }
@@ -306,6 +312,7 @@ const normalizeBrowserTabs = (value: unknown): BrowserControlTabInfo[] => {
 
 export const AppControlPickerDialog = memo(function AppControlPickerDialog({
   agentId,
+  deviceId,
   isOpen,
   onClose,
   onSelectTarget,
@@ -374,7 +381,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       let nextBrowserTabs: BrowserControlTabInfo[] = [];
       try {
         const tabsResponse = await withTimeout(
-          fetchBrowserTabs(sessionId, workspaceId),
+          fetchBrowserTabs(sessionId, deviceId, workspaceId),
           5000,
           'Timed out loading browser tabs.'
         );
@@ -395,7 +402,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
         for (let attempt = 0; attempt < 4; attempt += 1) {
           try {
             const response = await withTimeout(
-              fetchRunningApplications(sessionId, workspaceId),
+              fetchRunningApplications(sessionId, deviceId, workspaceId),
               8000,
               'Timed out loading applications from the remote desktop.'
             );
@@ -422,7 +429,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       } else {
         try {
           const response = await withTimeout(
-            fetchRunningApplications(sessionId, workspaceId),
+            fetchRunningApplications(sessionId, deviceId, workspaceId),
             2500,
             'Timed out loading local applications.'
           );
@@ -449,7 +456,14 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     } finally {
       setLoading(false);
     }
-  }, [fetchApplicationsViaDesktopTool, fetchBrowserTabsViaBrowserTool, sessionId, t, workspaceId]);
+  }, [
+    deviceId,
+    fetchApplicationsViaDesktopTool,
+    fetchBrowserTabsViaBrowserTool,
+    sessionId,
+    t,
+    workspaceId,
+  ]);
 
   useEffect(() => {
     if (isOpen) {

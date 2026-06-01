@@ -148,7 +148,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     suppressInternalLandscapeRotation = false,
     suppressStatusOverlay = false,
     onOpenStream,
+    allowOpenChatButton = false,
     workspaceId,
+    deviceId,
   } = props;
   const {
     streamId,
@@ -735,6 +737,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
       onOpenAppPicker={() => setAppControlPickerOpen(true)}
+      onOpenChat={
+        allowOpenChatButton
+          ? () => {
+              window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
+            }
+          : undefined
+      }
       onOpenDesktop={() => {
         void handleSelectAppControlTarget({ type: 'desktop' });
       }}
@@ -836,6 +845,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       />
       <AppControlPickerDialog
         agentId={agentId}
+        deviceId={deviceId}
         isOpen={appControlPickerOpen}
         onClose={() => setAppControlPickerOpen(false)}
         onSelectTarget={handleSelectAppControlTarget}

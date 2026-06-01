@@ -90,11 +90,20 @@ export const isWebRtcTurnIceServerUrl = (url: string): boolean => /^turns?:/i.te
 export const hasWebRtcTurnIceServer = (iceServers: RTCIceServer[]): boolean =>
   iceServers.some(server => getWebRtcIceServerUrls(server).some(isWebRtcTurnIceServerUrl));
 
+const isWebRtcRelayOnlyEnabled = (): boolean => {
+  if (typeof process === 'undefined') {
+    return false;
+  }
+  return process.env?.AGLIT_WEBRTC_RELAY_ONLY === '1';
+};
+
 export const createWebRtcPeerConnectionConfiguration = (
   iceServers: RTCIceServer[]
 ): RTCConfiguration => ({
   iceServers,
-  ...(hasWebRtcTurnIceServer(iceServers) ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}),
+  ...(isWebRtcRelayOnlyEnabled() && hasWebRtcTurnIceServer(iceServers)
+    ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy }
+    : {}),
 });
 
 export const summarizeWebRtcIceCandidate = (

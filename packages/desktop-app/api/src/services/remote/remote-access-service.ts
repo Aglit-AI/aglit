@@ -857,7 +857,11 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private isManagedRemoteAccessRuntime(): boolean {
-    return process.env.AGLIT_MANAGED_DEVICE === '1';
+    return (
+      process.env.AGLIT_MANAGED_DEVICE === '1' &&
+      process.env.AGLIT_IS_PACKAGED === '1' &&
+      process.env.AGLIT_RUNTIME_MODE !== 'development'
+    );
   }
 
   private tunnelDiagnosticsEnabled(): boolean {
@@ -934,7 +938,18 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const systemSettingsService = await this.resolveSystemSettingsService();
-    const managedOverrides = getManagedRemoteAccessDeviceOverrides();
+    const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
+    const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
+      rawManagedOverrides.deviceId && !this.isManagedRemoteAccessRuntime()
+        ? (() => {
+            this.log(
+              `⚠️ [RemoteAccess] Ignoring managed remote access device override outside packaged managed runtime: ${rawManagedOverrides.deviceId}`
+            );
+            return {
+              ...(rawManagedOverrides.deviceName ? { deviceName: rawManagedOverrides.deviceName } : {}),
+            };
+          })()
+        : rawManagedOverrides;
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
     const storedRemoteAccessDeviceName = systemSettingsService
       ? await systemSettingsService

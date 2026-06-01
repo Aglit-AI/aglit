@@ -699,7 +699,8 @@ export class RemoteDesktopWebRtcService {
         session.offerSdp ||
         session.answerSdp ||
         session.hostCandidates.length > 0 ||
-        session.viewerCandidates.length > 0
+        session.viewerCandidates.length > 0 ||
+        session.events.some(event => event.type === 'error')
       ) {
         continue;
       }
@@ -742,6 +743,9 @@ export class RemoteDesktopWebRtcService {
     now = Date.now()
   ): boolean {
     if (session.answerSdp) {
+      return false;
+    }
+    if (session.events.some(event => event.type === 'error' && event.from === 'host')) {
       return false;
     }
     if (session.offerSdp) {

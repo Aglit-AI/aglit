@@ -1748,17 +1748,6 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     return idMatch ?? titleExactMatch ?? titleContainsMatch ?? null;
   };
 
-  if (params.streamType === 'app' || params.streamType === 'browser') {
-    const windowMatch = await findWindowCaptureSource();
-    if (windowMatch) {
-      return {
-        sourceId: String(windowMatch.id),
-        sourceName: String(windowMatch.name ?? ''),
-        targetType: 'window',
-      };
-    }
-  }
-
   if (
     (params.streamType === 'app' || params.streamType === 'browser') &&
     resolvedTargetWindowBounds &&

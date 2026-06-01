@@ -537,8 +537,7 @@ export function RemoteDesktopPage() {
       resolvedStreamCandidate &&
       isDeadDesktopStream(resolvedStreamCandidate)
   );
-  const shouldMountOptimisticStream =
-    Boolean(optimisticStream) && !(isMobileEmbed && canonicalRemoteDeviceSurface);
+  const shouldMountOptimisticStream = Boolean(optimisticStream);
   const activeStream = shouldIgnoreStaleResolvedDesktopStream
     ? (shouldMountOptimisticStream ? (optimisticStream ?? resolvedStreamCandidate) : null)
     : (resolvedStreamCandidate ?? (shouldMountOptimisticStream ? optimisticStream : null));
@@ -956,17 +955,15 @@ export function RemoteDesktopPage() {
           if (canonicalRemoteDeviceSurface) {
             setError(null);
             setStreamId(defaultStreamId);
-            if (!isMobileEmbed) {
-              setHydratedStream(current =>
-                current?.sessionId === resolvedSessionId && current.streamId === defaultStreamId
-                  ? current
-                  : buildPendingDesktopStream(
-                      resolvedSessionId,
-                      defaultStreamId,
-                      liveStreamStateAgentId
-                    )
-              );
-            }
+            setHydratedStream(current =>
+              current?.sessionId === resolvedSessionId && current.streamId === defaultStreamId
+                ? current
+                : buildPendingDesktopStream(
+                    resolvedSessionId,
+                    defaultStreamId,
+                    liveStreamStateAgentId
+                  )
+            );
             logStartPhase('optimisticStream:mounted', {
               resolvedSessionId,
               streamId: defaultStreamId,
@@ -1001,21 +998,18 @@ export function RemoteDesktopPage() {
                 );
               });
             };
-            if (isMobileEmbed) {
-              logStartPhase('startDesktopLiveStream:begin', {
+            logStartPhase('startDesktopLiveStream:begin', {
+              resolvedSessionId,
+              mobileEmbed: isMobileEmbed,
+            });
+            void handleStartedDesktopStream().catch(error => {
+              console.warn('[RemoteComputerPage] startStream:background-start-failed', {
+                elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
                 resolvedSessionId,
-                mobileEmbed: true,
+                error,
               });
-              await handleStartedDesktopStream();
-            } else {
-              void handleStartedDesktopStream().catch(error => {
-                console.warn('[RemoteComputerPage] startStream:background-start-failed', {
-                  elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
-                  resolvedSessionId,
-                  error,
-                });
-              });
-            }
+              setError(toUserFacingRemoteDesktopError(error, effectiveDeviceId));
+            });
             logStartPhase('complete', {
               resolvedSessionId,
               streamId: defaultStreamId,
@@ -1496,10 +1490,12 @@ export function RemoteDesktopPage() {
           forceWindowChrome={isMobileEmbed ? false : undefined}
           transparentHeader={isMobileEmbed}
           showFooter={false}
+          deviceId={effectiveDeviceId}
           workspaceId={effectiveWorkspaceId}
           allowFrameFallback={!shouldUseSurfaceFrame && activeStreamHasFrames}
           suppressInternalLandscapeRotation={shouldUseSurfaceFrame}
           suppressStatusOverlay={shouldUseSurfaceFrame}
+          allowOpenChatButton
           borderless={isMobileEmbed}
           className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
           onOpenStream={handleOpenStream}

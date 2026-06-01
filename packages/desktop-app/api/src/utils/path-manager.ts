@@ -1114,6 +1114,20 @@ export class PathManager {
     const runtimeRoot = this.getCanonicalRuntimeRoot();
 
     for (const name of names) {
+      if (process.env.NODE_ENV !== 'production') {
+        const appPath = path.resolve(this.getAppInstallationPath());
+        candidates.add(
+          path.resolve(path.join(appPath, 'node_modules', 'cloudflared', 'bin', name))
+        );
+        const workspaceRoot = this.findWorkspaceRoot();
+        if (workspaceRoot) {
+          candidates.add(
+            path.resolve(
+              path.join(workspaceRoot, 'packages', 'desktop-app', 'node_modules', 'cloudflared', 'bin', name)
+            )
+          );
+        }
+      }
       if (resourceRoot) {
         candidates.add(path.resolve(path.join(resourceRoot, 'bin', name)));
         candidates.add(

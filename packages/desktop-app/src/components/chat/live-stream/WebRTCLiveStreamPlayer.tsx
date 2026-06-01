@@ -550,7 +550,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasFallbackFrame: Boolean(lastVisibleFrameSrc),
     hasConnectedRemoteVideoTrack,
     hasRenderableVideo,
-    allowLiveFrameFallback: Boolean(retainedDecodedFrameSrc),
+    allowLiveFrameFallback: true,
   });
   const shouldRefreshBackendFallbackFrame =
     shouldRefreshFallbackFrame &&

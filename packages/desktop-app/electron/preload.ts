@@ -1,4 +1,4 @@
-import { contextBridge, desktopCapturer, ipcRenderer, screen } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
 
 import type { ApiAgent } from '../src/types/api';
 import type { ScreenOverlayState } from '../shared/screen-overlay';
@@ -11,7 +11,6 @@ type AgentConfig = ApiAgent & {
   apiKeys?: Array<{ id?: string; name?: string }>;
 };
 import log from 'electron-log/renderer';
-import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { resolveRuntimeEnvValue } from '../shared/runtime-env';
 
 // Initialize renderer logging - forwards to main process log file
@@ -110,100 +109,13 @@ type DesktopCaptureSourceResult = {
   error?: string;
 };
 
-const DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS = 15000;
-
-const getSourcesWithTimeout = async (
-  options: Electron.SourcesOptions,
-  timeoutMs = DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS
-): Promise<Electron.DesktopCapturerSource[]> =>
-  await Promise.race([
-    desktopCapturer.getSources(options),
-    new Promise<never>((_, reject) => {
-      setTimeout(() => {
-        reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-    }),
-  ]);
-
 const getDesktopCaptureSourceForStream = async (
   payload?: DesktopCaptureStreamLookupPayload
 ): Promise<DesktopCaptureSourceResult> => {
-  const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
-  if (!streamId) {
-    return { success: false, error: 'streamId is required' };
-  }
-
-  const hintedDisplayId =
-    typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
-      ? String(payload.displayId)
-      : null;
-  const isDesktopStream =
-    payload?.streamType === 'desktop' ||
-    Boolean(hintedDisplayId) ||
-    streamId.toLowerCase().startsWith('display-');
-
-  if (!isDesktopStream) {
-    return (await ipcRenderer.invoke(
-      'desktop-capture:get-source-id-for-stream',
-      payload
-    )) as DesktopCaptureSourceResult;
-  }
-
-  const requestedDisplayId = hintedDisplayId ?? streamId.slice('display-'.length).trim();
-  if (!requestedDisplayId) {
-    return { success: false, error: `No display id found for ${streamId}` };
-  }
-
-  try {
-    if (!desktopCapturer || typeof desktopCapturer.getSources !== 'function') {
-      throw new Error('renderer desktopCapturer unavailable');
-    }
-    const sources = await getSourcesWithTimeout({
-      types: ['screen'],
-      thumbnailSize: { width: 0, height: 0 },
-      fetchWindowIcons: false,
-    });
-    const primaryDisplayId = screen.getPrimaryDisplay()?.id;
-    const displays = screen
-      .getAllDisplays()
-      .map(display => ({
-        id: display.id,
-        primary:
-          display.id != null &&
-          primaryDisplayId != null &&
-          String(display.id) === String(primaryDisplayId),
-      }))
-      .filter(display => display.id != null);
-    const match = matchDesktopCaptureScreenSource({
-      sources,
-      requestedDisplayId,
-      platform: process.platform,
-      displays,
-    });
-    if (!match) {
-      return {
-        success: false,
-        error: `No desktop capture source found for ${streamId}`,
-      };
-    }
-    return {
-      success: true,
-      sourceId: String(match.id ?? ''),
-      sourceName: String(match.name ?? ''),
-      targetType: 'screen',
-    };
-  } catch (error) {
-    console.warn('[Preload] Renderer desktop capture lookup failed, falling back to main', {
-      streamId,
-      streamType: payload?.streamType,
-      displayId: payload?.displayId,
-      error,
-    });
-    return (await ipcRenderer.invoke(
-      'desktop-capture:get-source-id-for-stream',
-      payload
-    )) as DesktopCaptureSourceResult;
-  }
+  return (await ipcRenderer.invoke(
+    'desktop-capture:get-source-id-for-stream',
+    payload
+  )) as DesktopCaptureSourceResult;
 };
 
 const interceptRemoteDesktopWebRtcApiRequest = async (

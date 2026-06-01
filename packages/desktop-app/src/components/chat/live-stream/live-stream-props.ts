@@ -72,6 +72,8 @@ export interface LiveStreamWindowBaseProps {
   event: LiveStream;
   /** Explicit workspace scope for remote runtime requests */
   workspaceId?: string | null;
+  /** Explicit device scope for remote runtime requests */
+  deviceId?: string | null;
   /** Disable direct interaction while another modal owns input focus */
   interactionBlocked?: boolean;
   /** Session ID key to use for pending attachments in chat input */
@@ -121,6 +123,8 @@ export interface LiveStreamWindowBaseProps {
   onOpenStream?: (sessionId: string, streamId: string, source: string) => void;
   /** Optional list of available visual streams for stream switch controls */
   availableVisualStreams?: LiveStream[];
+  /** Show the remote surface Chat button; only desktop/terminal surface pages should enable this */
+  allowOpenChatButton?: boolean;
 }
 
 // ============================================================================
