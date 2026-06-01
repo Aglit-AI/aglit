@@ -162,13 +162,13 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
 const MAX_WEBRTC_HOSTS_TOTAL = 8;
-const DESKTOP_WEBRTC_TARGET_FPS = 10;
-const DESKTOP_WEBRTC_MAX_FPS = 12;
+const DESKTOP_WEBRTC_TARGET_FPS = 15;
+const DESKTOP_WEBRTC_MAX_FPS = 20;
 const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
 const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 4_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_MOVE_COALESCE_DELAY_MS = 16;
@@ -369,11 +369,6 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
     },
   }) as MediaStreamConstraints;
 
-const capPositiveNumber = (value: unknown, cap: number): number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.min(value, cap)
-    : cap;
-
 const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
   for (const sender of peer.getSenders()) {
     if (sender.track?.kind !== 'video') {
@@ -385,8 +380,8 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
         ? parameters.encodings.map(encoding => ({
             ...encoding,
-            maxBitrate: capPositiveNumber(encoding.maxBitrate, DESKTOP_WEBRTC_MAX_BITRATE_BPS),
-            maxFramerate: capPositiveNumber(encoding.maxFramerate, DESKTOP_WEBRTC_TARGET_FPS),
+            maxBitrate: Math.max(encoding.maxBitrate ?? 0, DESKTOP_WEBRTC_MAX_BITRATE_BPS),
+            maxFramerate: Math.max(encoding.maxFramerate ?? 0, DESKTOP_WEBRTC_TARGET_FPS),
             scaleResolutionDownBy: 1,
           }))
         : [
@@ -404,7 +399,7 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
         encodings: nextEncodings,
       })
       .catch(error => {
-        console.warn('[RemoteDesktopWebRtcHost] Failed to apply video sender quality profile', {
+        console.warn('[RemoteDesktopWebRtcHost] Failed to raise video sender quality profile', {
           error,
         });
       });
