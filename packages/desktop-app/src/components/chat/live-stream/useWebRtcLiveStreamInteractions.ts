@@ -53,16 +53,15 @@ type LocalCursorOverlayState = {
 const POINTER_MOVE_THROTTLE_MS = 8;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
-const TOUCH_DRAG_HOLD_DELAY_MS = 260;
 const TOUCH_DRAG_THRESHOLD_PX = 8;
-const TOUCH_CLICK_DEDUPE_MS = 350;
-const TOUCH_CLICK_DEDUPE_DISTANCE_PX = 16;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 80;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
   (window.location.search.includes('debugInputEvents=1') ||
     window.localStorage.getItem('aglit.debugInputEvents') === '1');
+
+const shouldAttachWindowDragFallback = (): boolean => false;
 
 const logInputDebug = (event: string, details: Record<string, unknown>): void => {
   if (!shouldLogInputDebug()) {
@@ -189,7 +188,6 @@ export const useWebRtcLiveStreamInteractions = ({
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
   const pendingTouchTapTimerRef = useRef<number | null>(null);
   const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
-  const lastTouchClickRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
   const touchDragHoldTimerRef = useRef<number | null>(null);
   const touchDragStartRef = useRef<{
     x: number;
@@ -893,6 +891,11 @@ export const useWebRtcLiveStreamInteractions = ({
     [convertContainerPointToTarget, interaction, isInteractive]
   );
 
+  const getTouchClickType = useCallback(
+    (): 'left' | 'right' => (pointerMode === 'trackpad' ? 'right' : 'left'),
+    [pointerMode]
+  );
+
   const triggerInteractionClick = useCallback(
     (clientX: number, clientY: number, clickType: 'left' | 'double' | 'right', reason: string) => {
       if (!isInteractive || !interaction.isReady) {
@@ -915,21 +918,6 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
   );
-
-  const recentlySentTouchClick = (clientX: number, clientY: number): boolean => {
-    const previous = lastTouchClickRef.current;
-    if (!previous) {
-      return false;
-    }
-    return (
-      Date.now() - previous.timestamp <= TOUCH_CLICK_DEDUPE_MS &&
-      Math.hypot(clientX - previous.x, clientY - previous.y) <= TOUCH_CLICK_DEDUPE_DISTANCE_PX
-    );
-  };
-
-  const markTouchClickSent = (clientX: number, clientY: number): void => {
-    lastTouchClickRef.current = { x: clientX, y: clientY, timestamp: Date.now() };
-  };
 
   const clearPendingTouchTap = useCallback(() => {
     if (pendingTouchTapTimerRef.current != null) {
@@ -1184,6 +1172,11 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive) {
         return;
       }
+      if (event.pointerType === 'touch') {
+        interactiveContainerRef.current?.focus();
+        updateHoverFocus(true);
+        return;
+      }
       interactiveContainerRef.current?.focus();
       updateHoverFocus(true);
       updateLocalCursorOverlay(event.clientX, event.clientY, {
@@ -1240,14 +1233,25 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'touch') {
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerMouseButtonDownRef.current = false;
+        pointerDragLastTargetRef.current = null;
+        pointerDragMovedRef.current = false;
+        if (pointerCaptureRef.current === event.pointerId) {
+          pointerCaptureRef.current = null;
+          event.currentTarget.releasePointerCapture?.(event.pointerId);
+        }
+        return;
+      }
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, coordinateSystem } = resolveInteractionPoints(coords);
       let dragStart = pointerDragStartRef.current;
       const clientStart = pointerDragStartClientRef.current;
       const mouseStart = mouseDragStartRef.current;
       const clientMoved =
-        clientStart &&
-        (clientStart.pointerId === event.pointerId || event.pointerType === 'mouse')
+        clientStart && (clientStart.pointerId === event.pointerId || event.pointerType === 'mouse')
           ? Math.hypot(event.clientX - clientStart.x, event.clientY - clientStart.y) > 3
           : mouseStart && event.pointerType === 'mouse'
             ? Math.hypot(event.clientX - mouseStart.x, event.clientY - mouseStart.y) > 3
@@ -1283,8 +1287,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pointerMouseButtonDownRef.current &&
         isInteractive &&
         interaction.isReady &&
-        Boolean(target) &&
-        event.pointerType !== 'touch';
+        Boolean(target);
       if (usedStreamingMouseButton && target) {
         logInputDebug('pointerUp.mouseUp', {
           x: target.x,
@@ -1355,9 +1358,6 @@ export const useWebRtcLiveStreamInteractions = ({
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 350);
-        if (event.pointerType === 'touch') {
-          markTouchClickSent(event.clientX, event.clientY);
-        }
         void interaction.click({
           x: target.x,
           y: target.y,
@@ -1440,6 +1440,9 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive) {
         return;
       }
+      if (event.pointerType === 'touch') {
+        return;
+      }
       updateHoverFocus(true);
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
@@ -1468,11 +1471,7 @@ export const useWebRtcLiveStreamInteractions = ({
         coordinateSystem,
       };
       updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true });
-      if (
-        pointerCaptureRef.current == null &&
-        event.buttons === 1 &&
-        event.pointerType !== 'touch'
-      ) {
+      if (pointerCaptureRef.current == null && event.buttons === 1) {
         pointerCaptureRef.current = event.pointerId;
         pointerDragStartClientRef.current ??= {
           pointerId: event.pointerId,
@@ -1484,8 +1483,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (
         pointerCaptureRef.current != null &&
         pointerDragStartRef.current == null &&
-        event.buttons === 1 &&
-        event.pointerType !== 'touch'
+        event.buttons === 1
       ) {
         pointerDragStartRef.current = {
           x: target.x,
@@ -1824,7 +1822,9 @@ export const useWebRtcLiveStreamInteractions = ({
     const attachListeners = (): void => {
       // The stream element owns pointer capture. A window-level capture fallback
       // races React pointer/mouse handlers and can downgrade drags into clicks.
-      return;
+      if (!shouldAttachWindowDragFallback()) {
+        return;
+      }
       if (cancelled || cleanupListeners) {
         return;
       }
@@ -1929,37 +1929,6 @@ export const useWebRtcLiveStreamInteractions = ({
 
       interactiveContainerRef.current?.focus();
 
-      if (pointerMode === 'trackpad') {
-        clearPendingTouchTap();
-        const firstTouch = event.touches[0];
-        if (!firstTouch) {
-          return;
-        }
-        activeTouchGestureRef.current = {
-          kind: 'tap',
-          startX: firstTouch.clientX,
-          startY: firstTouch.clientY,
-          moved: false,
-        };
-        if (trackpadTouchStartTimerRef.current != null) {
-          window.clearTimeout(trackpadTouchStartTimerRef.current);
-        }
-        trackpadTouchStartTimerRef.current = window.setTimeout(() => {
-          setLocalCursorOverlay(prev => ({
-            visible: true,
-            x: prev.visible
-              ? prev.x
-              : (interactiveContainerRef.current?.getBoundingClientRect().width ?? 0) / 2,
-            y: prev.visible
-              ? prev.y
-              : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2,
-            pressed: false,
-            pulseKey: prev.pulseKey,
-          }));
-        }, 0);
-        return;
-      }
-
       if (event.touches.length >= 2) {
         clearPendingTouchTap();
         const [firstTouch, secondTouch] = Array.from(event.touches);
@@ -1991,41 +1960,25 @@ export const useWebRtcLiveStreamInteractions = ({
         startY: firstTouch.clientY,
         moved: false,
       };
-      const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      if (touchDragHoldTimerRef.current != null) {
-        window.clearTimeout(touchDragHoldTimerRef.current);
+      clearPendingTouchTap();
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
       }
-      touchDragStartRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-              clientX: firstTouch.clientX,
-              clientY: firstTouch.clientY,
-              active: false,
-            }
-          : null;
-      touchDragHoldTimerRef.current = window.setTimeout(() => {
-        if (!touchDragStartRef.current || !activeTouchGestureRef.current?.kind) {
-          return;
-        }
-        touchDragStartRef.current = {
-          ...touchDragStartRef.current,
-          active: true,
-        };
-      }, TOUCH_DRAG_HOLD_DELAY_MS);
+      trackpadTouchStartTimerRef.current = window.setTimeout(() => {
+        setLocalCursorOverlay(prev => ({
+          visible: true,
+          x: prev.visible
+            ? prev.x
+            : (interactiveContainerRef.current?.getBoundingClientRect().width ?? 0) / 2,
+          y: prev.visible
+            ? prev.y
+            : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2,
+          pressed: false,
+          pulseKey: prev.pulseKey,
+        }));
+      }, 0);
     },
-    [
-      clearPendingTouchTap,
-      convertToVideoCoordinates,
-      interaction.isReady,
-      interactiveContainerRef,
-      isInteractive,
-      pointerMode,
-      resolveInteractionPoints,
-    ]
+    [clearPendingTouchTap, interaction.isReady, interactiveContainerRef, isInteractive]
   );
 
   const handleTouchMove = useCallback(
@@ -2036,26 +1989,6 @@ export const useWebRtcLiveStreamInteractions = ({
 
       const activeGesture = activeTouchGestureRef.current;
       if (!activeGesture) {
-        return;
-      }
-
-      if (pointerMode === 'trackpad' && activeGesture.kind === 'tap') {
-        const firstTouch = event.touches[0];
-        if (!firstTouch) {
-          return;
-        }
-        const deltaX = firstTouch.clientX - activeGesture.startX;
-        const deltaY = firstTouch.clientY - activeGesture.startY;
-        if (Math.hypot(deltaX, deltaY) > 1) {
-          moveTrackpadCursor(deltaX, deltaY);
-          activeTouchGestureRef.current = {
-            kind: 'tap',
-            startX: firstTouch.clientX,
-            startY: firstTouch.clientY,
-            moved: true,
-          };
-        }
-        event.preventDefault();
         return;
       }
 
@@ -2130,11 +2063,18 @@ export const useWebRtcLiveStreamInteractions = ({
         firstTouch.clientX - activeGesture.startX,
         firstTouch.clientY - activeGesture.startY
       );
-      if (movement > 8) {
+      const deltaX = firstTouch.clientX - activeGesture.startX;
+      const deltaY = firstTouch.clientY - activeGesture.startY;
+      if (movement > 1) {
+        moveTrackpadCursor(deltaX, deltaY);
         activeTouchGestureRef.current = {
-          ...activeGesture,
+          kind: 'tap',
+          startX: firstTouch.clientX,
+          startY: firstTouch.clientY,
           moved: true,
         };
+        event.preventDefault();
+        return;
       }
       if (touchDragStartRef.current) {
         if (
@@ -2154,7 +2094,7 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       }
     },
-    [interaction.isReady, isInteractive, moveTrackpadCursor, pointerMode, updateZoom]
+    [interaction, isInteractive, moveTrackpadCursor, updateZoom]
   );
 
   const handleTouchEnd = useCallback(
@@ -2219,12 +2159,8 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      if (pointerMode === 'trackpad') {
-        if (activeGesture.kind !== 'tap') {
-          activeTouchGestureRef.current = null;
-          event.preventDefault();
-          return;
-        }
+      const touch = event.changedTouches[0] ?? event.touches[0];
+      if (activeGesture.kind === 'tap') {
         if (!activeGesture.moved) {
           const { target, coordinateSystem } = convertContainerPointToTarget(
             localCursorOverlay.visible
@@ -2234,22 +2170,23 @@ export const useWebRtcLiveStreamInteractions = ({
               ? localCursorOverlay.y
               : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2
           );
+          const clickType = getTouchClickType();
           if (target) {
             void interaction.click({
               x: target.x,
               y: target.y,
-              clickType: 'left',
-              reason: 'User trackpad tap',
+              clickType,
+              reason: clickType === 'right' ? 'User trackpad right tap' : 'User trackpad tap',
               coordinateSystem,
             });
           }
         }
         activeTouchGestureRef.current = null;
+        touchDragStartRef.current = null;
         event.preventDefault();
         return;
       }
 
-      const touch = event.changedTouches[0] ?? event.touches[0];
       if (touch && touchDragStartRef.current?.active) {
         const coords = convertToVideoCoordinates(touch.clientX, touch.clientY);
         const { target } = resolveInteractionPoints(coords);
@@ -2263,16 +2200,6 @@ export const useWebRtcLiveStreamInteractions = ({
           });
         }
         touchDragStartRef.current = null;
-      } else if (touch && activeGesture.kind === 'tap' && !activeGesture.moved) {
-        suppressNextClickRef.current = true;
-        window.setTimeout(() => {
-          suppressNextClickRef.current = false;
-        }, 350);
-        if (!recentlySentTouchClick(touch.clientX, touch.clientY)) {
-          clearPendingTouchTap();
-          markTouchClickSent(touch.clientX, touch.clientY);
-          triggerInteractionClick(touch.clientX, touch.clientY, 'left', 'User tap');
-        }
       }
       activeTouchGestureRef.current = null;
       touchDragStartRef.current = null;
@@ -2282,13 +2209,13 @@ export const useWebRtcLiveStreamInteractions = ({
       clearPendingTouchTap,
       convertContainerPointToTarget,
       convertToVideoCoordinates,
+      getTouchClickType,
       interaction,
       interactiveContainerRef,
       isInteractive,
       localCursorOverlay.visible,
       localCursorOverlay.x,
       localCursorOverlay.y,
-      pointerMode,
       resolveInteractionPoints,
       triggerInteractionClick,
     ]
@@ -2330,7 +2257,6 @@ export const useWebRtcLiveStreamInteractions = ({
     };
     // This cleanup must be unmount-only. Running it on ordinary re-renders clears
     // active drag state between mousemove and mouseup, which turns drags into clicks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const processKeyboardEvent = useCallback(
@@ -2372,10 +2298,7 @@ export const useWebRtcLiveStreamInteractions = ({
             command: event.metaKey || undefined,
           },
         });
-      } else if (
-        event.key.length === 1 &&
-        (event.metaKey || event.ctrlKey || event.altKey)
-      ) {
+      } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         event.preventDefault();
         flushPendingKeyboardType();
         void interaction.key({
@@ -2536,14 +2459,22 @@ export const useWebRtcLiveStreamInteractions = ({
     if (remoteDesktopPlatform === 'mac') {
       void interaction.key({
         key: 'space',
-        reason: 'User search shortcut from live stream toolbar',
+        reason: 'User Finder search shortcut from live stream toolbar',
+        modifiers: { command: true, option: true },
+      });
+      return;
+    }
+    if (remoteDesktopPlatform === 'windows') {
+      void interaction.key({
+        key: 's',
+        reason: 'User Windows search shortcut from live stream toolbar',
         modifiers: { command: true },
       });
       return;
     }
     void interaction.key({
       key: 'command',
-      reason: 'User search shortcut from live stream toolbar',
+      reason: 'User Linux app search shortcut from live stream toolbar',
     });
   }, [interaction, remoteDesktopPlatform]);
 

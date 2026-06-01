@@ -3,10 +3,10 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
-  RuntimeApiEndpoint,
-  WELL_KNOWN_APP_IDS,
   type LiveStream,
+  RuntimeApiEndpoint,
   type ToolAnnotation,
+  WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -515,7 +515,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
                 sessionId,
                 displayId,
                 streamTransport: 'webrtc',
-                reason: 'UI: Control desktop from live stream action rail',
+                reason: 'UI: Control desktop from live stream app picker',
                 agentId,
               },
               query: workspaceId ? { workspaceId } : undefined,
@@ -744,9 +744,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             }
           : undefined
       }
-      onOpenDesktop={() => {
-        void handleSelectAppControlTarget({ type: 'desktop' });
-      }}
       onToggleFramesVisible={
         canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
       }

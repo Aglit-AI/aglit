@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  type SyntheticEvent,
   type TouchEvent,
   type WheelEvent,
   memo,
@@ -712,7 +713,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     const backButtonClassName = shouldUseTinyLandscapeStreamLayout
       ? 'pointer-events-auto absolute right-4 top-[5.25rem] z-50 inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80'
       : 'pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80';
-    const stopControlEvent = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const stopControlEvent = (event: SyntheticEvent<HTMLDivElement>) => {
       if (
         event.target instanceof Element &&
         event.target.closest('[data-live-stream-action-rail-drag-handle="true"]')
@@ -742,7 +743,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             <div
               data-dock-action="true"
               className="pointer-events-auto absolute right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
-              onPointerDownCapture={stopControlEvent}
+              onPointerDown={stopControlEvent}
+              onPointerUp={stopControlEvent}
+              onClick={stopControlEvent}
+              onTouchStart={stopControlEvent}
+              onTouchMove={stopControlEvent}
+              onTouchEnd={stopControlEvent}
+              onTouchCancel={stopControlEvent}
+              onMouseDown={stopControlEvent}
+              onMouseUp={stopControlEvent}
               style={{
                 ...railStyle,
                 background: 'rgba(30, 41, 59, 0.92)',
@@ -791,7 +800,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-dock-action="true"
             data-testid="webrtc-live-stream-action-rail"
             className={`pointer-events-auto absolute z-[70] touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}
-            onPointerDownCapture={stopControlEvent}
+            onPointerDown={stopControlEvent}
+            onPointerUp={stopControlEvent}
+            onClick={stopControlEvent}
+            onTouchStart={stopControlEvent}
+            onTouchMove={stopControlEvent}
+            onTouchEnd={stopControlEvent}
+            onTouchCancel={stopControlEvent}
+            onMouseDown={stopControlEvent}
+            onMouseUp={stopControlEvent}
             style={railStyle}
           >
             <div

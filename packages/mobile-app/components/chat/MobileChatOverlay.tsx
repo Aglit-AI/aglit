@@ -141,8 +141,9 @@ export function MobileChatOverlay(props: any) {
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
               sharedCookiesEnabled
-              cacheEnabled
-              scrollEnabled
+              cacheEnabled={!isRemoteSurface}
+              scrollEnabled={!isRemoteSurface}
+              nestedScrollEnabled={!isRemoteSurface}
               bounces={false}
               originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
               allowUniversalAccessFromFileURLs={true}

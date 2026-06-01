@@ -13,8 +13,7 @@ export const DEFAULT_WEBRTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
 
-const isAllowedIceServerUrl = (url: string): boolean =>
-  /^(stun|stuns|turn|turns):/i.test(url);
+const isAllowedIceServerUrl = (url: string): boolean => /^(stun|stuns|turn|turns):/i.test(url);
 
 const normalizeIceServerUrls = (urls: unknown): string | string[] | null => {
   if (typeof urls === 'string') {

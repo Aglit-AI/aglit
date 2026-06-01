@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { listRunningApplications as listWindowRunningApplications } from '../../../../core/window';
 import { DESKTOP_CATEGORIES } from '../constants';
 
 /**
@@ -47,8 +48,21 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
     try {
       this.desktopService.checkPlatformSupported();
 
-      const running = await this.desktopService.listRunningApplications();
-      const applications = running ?? [];
+      const windowApplications = await listWindowRunningApplications();
+      const running =
+        windowApplications.length > 0
+          ? windowApplications
+          : ((await this.desktopService.listRunningApplications()) ?? []);
+      const applications = running.map(app => {
+        const source = app as { hidden?: boolean; icon?: unknown; windows?: unknown };
+        return {
+          ...app,
+          appId: app.appId || app.name,
+          hidden: source.hidden,
+          windows: Array.isArray(source.windows) ? source.windows : [],
+          icon: typeof source.icon === 'string' ? source.icon : null,
+        };
+      });
       const apps = applications;
 
       if (applications.length === 0) {

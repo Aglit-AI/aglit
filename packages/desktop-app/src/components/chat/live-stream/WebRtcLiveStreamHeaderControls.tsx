@@ -1,15 +1,13 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import {
   AppWindow,
   Clipboard,
-  Hand,
   History,
   Keyboard,
   MessageCircle,
-  Monitor,
   Mouse,
   Search,
 } from 'lucide-react';
@@ -29,7 +27,6 @@ type WebRtcLiveStreamHeaderControlsProps = {
   modifierPanelRows: Array<{ key: string; label: string }>;
   onOpenAppPicker?: () => void;
   onOpenChat?: () => void;
-  onOpenDesktop?: () => void;
   onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
@@ -56,7 +53,6 @@ export function WebRtcLiveStreamHeaderControls({
   modifierPanelRows,
   onOpenAppPicker,
   onOpenChat,
-  onOpenDesktop,
   onToggleFramesVisible,
   pendingModifier,
   pendingModifierLabel,
@@ -104,14 +100,6 @@ export function WebRtcLiveStreamHeaderControls({
         : 'w-[24rem]';
 
   useEffect(() => {
-    if (!isInteractive) {
-      setShowTypePanel(false);
-      return;
-    }
-    return undefined;
-  }, [isInteractive, setShowTypePanel]);
-
-  useEffect(() => {
     if (!showTypePanel) {
       return;
     }
@@ -127,16 +115,8 @@ export function WebRtcLiveStreamHeaderControls({
   }, [isTouchLayout, showTypePanel, typeInputRef]);
 
   const canUseAppPicker = Boolean(onOpenAppPicker);
-  const canUseDesktopPicker = Boolean(onOpenDesktop);
 
-  if (
-    isPreview ||
-      (!isInteractive &&
-        !onToggleFramesVisible &&
-        !canUseAppPicker &&
-        !canUseDesktopPicker &&
-        !onOpenChat)
-  ) {
+  if (isPreview || (!isInteractive && !onToggleFramesVisible && !canUseAppPicker && !onOpenChat)) {
     return undefined;
   }
 
@@ -157,9 +137,43 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const actionButtonClass =
-    'flex min-h-11 w-full min-w-[4.25rem] shrink-0 items-center justify-center rounded-md border-0 bg-transparent px-2 py-2 text-[10px] font-semibold text-white hover:bg-white/10 hover:text-white';
+    'flex min-h-11 w-full min-w-[4.25rem] shrink-0 select-none items-center justify-center rounded-md border-0 bg-transparent px-2 py-2 text-[10px] font-semibold text-white hover:bg-white/10 hover:text-white';
   const interactiveActionButtonClass = `${actionButtonClass} disabled:cursor-not-allowed disabled:opacity-45`;
-  const canUseInteractiveActions = isInteractive;
+  const lastPointerActivationRef = useRef(0);
+
+  const buildActionButtonHandlers = (action: () => void) => {
+    const runAction = (event: React.SyntheticEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      action();
+    };
+    const runDedupedAction = (event: React.SyntheticEvent<HTMLButtonElement>) => {
+      if (Date.now() - lastPointerActivationRef.current < 250) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      lastPointerActivationRef.current = Date.now();
+      runAction(event);
+    };
+
+    return {
+      onPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => {
+        runDedupedAction(event);
+      },
+      onTouchEnd: (event: React.TouchEvent<HTMLButtonElement>) => {
+        runDedupedAction(event);
+      },
+      onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+        if (Date.now() - lastPointerActivationRef.current < 750) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        runAction(event);
+      },
+    };
+  };
 
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
     <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
@@ -177,23 +191,24 @@ export function WebRtcLiveStreamHeaderControls({
       >
         <button
           type="button"
-          disabled={!canUseInteractiveActions}
-          onClick={() => setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))}
+          {...buildActionButtonHandlers(() =>
+            setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
+          )}
           className={interactiveActionButtonClass}
-          title={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
-          aria-label={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
+          title={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
+          aria-label={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
         >
           {pointerMode === 'touch'
-            ? renderActionContent('Touch', <Hand className="h-4 w-4" />)
-            : renderActionContent('Trackpad', <Mouse className="h-4 w-4" />)}
+            ? renderActionContent('Left', <Mouse className="h-4 w-4" />)
+            : renderActionContent('Right', <Mouse className="h-4 w-4" />)}
         </button>
         <button
           type="button"
-          disabled={!canUseInteractiveActions || !canUseAppPicker}
-          onClick={() => {
+          disabled={!canUseAppPicker}
+          {...buildActionButtonHandlers(() => {
             setShowTypePanel(false);
             onOpenAppPicker?.();
-          }}
+          })}
           className={interactiveActionButtonClass}
           title="Select app to control"
           aria-label="Select app to control"
@@ -202,21 +217,7 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
-          disabled={!canUseInteractiveActions || !canUseDesktopPicker}
-          onClick={() => {
-            setShowTypePanel(false);
-            onOpenDesktop?.();
-          }}
-          className={interactiveActionButtonClass}
-          title="Control desktop"
-          aria-label="Control desktop"
-        >
-          {renderActionContent('Desktop', <Monitor className="h-4 w-4" />)}
-        </button>
-        <button
-          type="button"
-          disabled={!canUseInteractiveActions}
-          onClick={handleSearchShortcut}
+          {...buildActionButtonHandlers(handleSearchShortcut)}
           className={interactiveActionButtonClass}
           title="Open search"
           aria-label="Open apps or search"
@@ -225,10 +226,9 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
-          disabled={!canUseInteractiveActions}
-          onClick={() => {
+          {...buildActionButtonHandlers(() => {
             setShowTypePanel(value => !value);
-          }}
+          })}
           className={interactiveActionButtonClass}
           title={t('liveStream.visualWindow.typeAndKeysTitle')}
           aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
@@ -238,7 +238,7 @@ export function WebRtcLiveStreamHeaderControls({
         {onToggleFramesVisible ? (
           <button
             type="button"
-            onClick={onToggleFramesVisible}
+            {...buildActionButtonHandlers(onToggleFramesVisible)}
             className={actionButtonClass}
             title={
               framesVisible
@@ -258,7 +258,7 @@ export function WebRtcLiveStreamHeaderControls({
         {onOpenChat ? (
           <button
             type="button"
-            onClick={onOpenChat}
+            {...buildActionButtonHandlers(onOpenChat)}
             className={actionButtonClass}
             title="Open chat"
             aria-label="Open chat"

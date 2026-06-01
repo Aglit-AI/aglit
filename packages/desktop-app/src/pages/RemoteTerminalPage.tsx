@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { type ReactElement, useCallback, useEffect, useState } from 'react';
 
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 
@@ -24,13 +24,14 @@ import {
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
+import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const terminalLaunchPromises = new Map<string, Promise<TerminalSessionDescriptor>>();
 const TERMINAL_LAUNCH_REUSE_TIMEOUT_MS = 15000;
 const TERMINAL_OPEN_TIMEOUT_MS = 20000;
 const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
+const REMOTE_TERMINAL_SESSION_CONTEXT = 'remote-terminal';
 
 const normalizeWorkspaceScopedAgentId = (
   agentId: string | null | undefined,
@@ -97,10 +98,7 @@ const waitForExistingTerminalLaunch = async (
       () => ({ status: 'failed' as const })
     ),
     new Promise<{ status: 'timed-out' }>(resolve => {
-      window.setTimeout(
-        () => resolve({ status: 'timed-out' }),
-        TERMINAL_LAUNCH_REUSE_TIMEOUT_MS
-      );
+      window.setTimeout(() => resolve({ status: 'timed-out' }), TERMINAL_LAUNCH_REUSE_TIMEOUT_MS);
     }),
   ]);
 };
@@ -402,11 +400,13 @@ export function RemoteTerminalPage() {
       ? {
           agentId: resolvedTerminalAgentId,
           ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          context: REMOTE_TERMINAL_SESSION_CONTEXT,
           remotelyInitiated: true,
         }
       : {
           agentId: resolvedTerminalAgentId,
           ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          context: REMOTE_TERMINAL_SESSION_CONTEXT,
           userInitiated: true,
         };
     const initStartMs = getNow();
@@ -550,8 +550,7 @@ export function RemoteTerminalPage() {
     pushRoute({
       view: 'chat',
       sessionId: ensured.sessionId,
-      agentId:
-        effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId,
+      agentId: effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId,
       sessionInitAgentId: ensured.agentId,
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
     });

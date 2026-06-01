@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import {
@@ -14,12 +14,8 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../../../api/desktop-api';
-import {
-  getApiUrl,
-  getRemoteDeviceId,
-  getRemotePublicApiAuthHeaders,
-  getRemoteWorkspaceIdFromLocation,
-} from '../../../config/api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
@@ -48,6 +44,9 @@ export type AppControlApplicationInfo = {
 export type BrowserControlTabInfo = {
   tabId: number;
   windowId?: string;
+  browserName?: string;
+  browserIcon?: string | null;
+  browserAppId?: string;
   title: string;
   url: string;
   isActive?: boolean;
@@ -89,6 +88,31 @@ const withTimeout = async <T,>(
     }),
   ]);
 
+const looksLikeHtmlDocument = (value: string): boolean =>
+  /<!doctype\s+html|<html[\s>]/i.test(value);
+
+const getReadablePickerError = (error: unknown, fallback: string): string => {
+  const rawMessage =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : error && typeof error === 'object' && 'message' in error
+          ? String((error as { message?: unknown }).message ?? '')
+          : '';
+  const message = rawMessage.trim();
+  if (!message) {
+    return fallback;
+  }
+  if (looksLikeHtmlDocument(message)) {
+    return 'The desktop returned an HTML error page instead of app data. Reconnect the desktop stream and try again.';
+  }
+  if (message.length > 240) {
+    return `${message.slice(0, 237)}...`;
+  }
+  return message;
+};
+
 const shouldUseRemoteRuntimeForPicker = (): boolean => {
   if (getRemoteRuntime().enabled) {
     return true;
@@ -111,12 +135,7 @@ const fetchRemotePickerJson = async <T,>(
   workspaceId?: string | null
 ): Promise<T> => {
   const runtime = getRemoteRuntime();
-  const prefix =
-    runtime.apiBasePath?.trim().replace(/\/+$/, '') ||
-    (typeof window !== 'undefined' && window.location.pathname.startsWith('/remote-access/')
-      ? '/remote-access/api'
-      : '/remote-access/api');
-  const url = new URL(getApiUrl(`${prefix}${path}`), window.location.origin);
+  const url = new URL(path, 'https://runtime.local');
   if (sessionId?.trim()) {
     url.searchParams.set('sessionId', sessionId.trim());
   }
@@ -129,27 +148,11 @@ const fetchRemotePickerJson = async <T,>(
   if (scopedDeviceId) {
     url.searchParams.set('deviceId', scopedDeviceId);
   }
-  const response = await fetch(url.toString(), {
-    method: 'GET',
+  const requestPath = `${url.pathname}${url.search}`;
+  return getRuntimeAPI().fetchJson<T>('GET', requestPath, undefined, {
     cache: 'no-store',
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-      ...getRemotePublicApiAuthHeaders(),
-    },
+    sessionId: sessionId?.trim() || undefined,
   });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message =
-      payload &&
-      typeof payload === 'object' &&
-      typeof (payload as { message?: unknown }).message === 'string'
-        ? (payload as { message: string }).message
-        : `Request failed (${response.status})`;
-    throw new Error(message);
-  }
-  return payload as T;
 };
 
 const fetchRunningApplications = async (
@@ -209,8 +212,20 @@ const normalizeApplications = (value: unknown): AppControlApplicationInfo[] => {
       return;
     }
     const record = item as Record<string, unknown>;
-    const appId = typeof record.appId === 'string' ? record.appId.trim() : '';
-    const name = typeof record.name === 'string' ? record.name.trim() : appId;
+    const appId =
+      typeof record.appId === 'string'
+        ? record.appId.trim()
+        : typeof record.bundleId === 'string'
+          ? record.bundleId.trim()
+          : typeof record.id === 'string'
+            ? record.id.trim()
+            : '';
+    const name =
+      typeof record.name === 'string' && record.name.trim().length > 0
+        ? record.name.trim()
+        : typeof record.appName === 'string' && record.appName.trim().length > 0
+          ? record.appName.trim()
+          : appId;
     if (!appId || !name || isBrowserApplication(appId)) {
       return;
     }
@@ -251,15 +266,31 @@ const normalizeApplications = (value: unknown): AppControlApplicationInfo[] => {
               : typeof windowRecord.frontmost === 'boolean'
                 ? windowRecord.frontmost
                 : undefined,
+          windowNumber:
+            typeof windowRecord.windowNumber === 'number' &&
+            Number.isFinite(windowRecord.windowNumber)
+              ? windowRecord.windowNumber
+              : undefined,
         });
       });
     }
+
+    const icon =
+      typeof record.icon === 'string'
+        ? record.icon
+        : typeof record.appIcon === 'string'
+          ? record.appIcon
+          : typeof record.iconUrl === 'string'
+            ? record.iconUrl
+            : typeof record.iconDataUrl === 'string'
+              ? record.iconDataUrl
+              : null;
 
     applications.push({
       name,
       appId,
       frontmost: typeof record.frontmost === 'boolean' ? record.frontmost : undefined,
-      icon: typeof record.icon === 'string' ? record.icon : null,
+      icon,
       windows,
     });
   });
@@ -299,15 +330,62 @@ const normalizeBrowserTabs = (value: unknown): BrowserControlTabInfo[] => {
         ? record.title.trim()
         : 'Browser Tab';
     const url = typeof record.url === 'string' ? record.url.trim() : '';
+    const browserName =
+      typeof record.browserName === 'string' && record.browserName.trim().length > 0
+        ? record.browserName.trim()
+        : typeof record.browserAppName === 'string' && record.browserAppName.trim().length > 0
+          ? record.browserAppName.trim()
+          : typeof record.appName === 'string' && record.appName.trim().length > 0
+            ? record.appName.trim()
+            : 'Chrome';
+    const browserIcon =
+      typeof record.browserIcon === 'string'
+        ? record.browserIcon
+        : typeof record.appIcon === 'string'
+          ? record.appIcon
+          : typeof record.icon === 'string'
+            ? record.icon
+            : null;
+    const browserAppId =
+      typeof record.browserAppId === 'string' && record.browserAppId.trim().length > 0
+        ? record.browserAppId.trim()
+        : typeof record.appId === 'string' && record.appId.trim().length > 0
+          ? record.appId.trim()
+          : undefined;
     tabs.push({
       tabId,
       ...(windowId ? { windowId } : {}),
+      browserName,
+      browserIcon,
+      ...(browserAppId ? { browserAppId } : {}),
       title,
       url,
       isActive: typeof record.isActive === 'boolean' ? record.isActive : undefined,
     });
   });
   return tabs;
+};
+
+const getToolPayload = (result: { data?: unknown; raw?: unknown }): Record<string, unknown> => {
+  const data = result.data;
+  if (data && typeof data === 'object') {
+    return data as Record<string, unknown>;
+  }
+
+  const raw = result.raw;
+  if (raw && typeof raw === 'object') {
+    const meta = (raw as { _meta?: unknown })._meta;
+    if (meta && typeof meta === 'object') {
+      const metaRecord = meta as Record<string, unknown>;
+      const nestedResult = metaRecord.result;
+      if (nestedResult && typeof nestedResult === 'object') {
+        return nestedResult as Record<string, unknown>;
+      }
+      return metaRecord;
+    }
+  }
+
+  return {};
 };
 
 export const AppControlPickerDialog = memo(function AppControlPickerDialog({
@@ -326,6 +404,20 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
   const [error, setError] = useState<string | null>(null);
   const [expandedApp, setExpandedApp] = useState<string | null>(null);
   const [selectingKey, setSelectingKey] = useState<string | null>(null);
+  const browserTabGroups = useMemo(() => {
+    const groups = new Map<string, BrowserControlTabInfo[]>();
+    browserTabs.forEach(tab => {
+      const name = tab.browserName?.trim() || 'Chrome';
+      const group = groups.get(name) ?? [];
+      group.push(tab);
+      groups.set(name, group);
+    });
+    return Array.from(groups.entries()).map(([name, tabs]) => ({
+      name,
+      icon: tabs.find(tab => tab.browserIcon)?.browserIcon ?? null,
+      tabs,
+    }));
+  }, [browserTabs]);
 
   const fetchApplicationsViaDesktopTool = useCallback(async () => {
     const result = await withTimeout(
@@ -342,9 +434,9 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       'Timed out loading applications from the desktop tool.'
     );
     if (!result.success) {
-      throw new Error(result.error || t('chat.failedToFetchApps'));
+      throw new Error(getReadablePickerError(result.error, t('chat.failedToFetchApps')));
     }
-    const data = result.data as Record<string, unknown> | undefined;
+    const data = getToolPayload(result);
     return normalizeApplications(data?.applications ?? data?.apps);
   }, [agentId, sessionId, t, workspaceId]);
 
@@ -367,103 +459,153 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
       'Timed out loading browser tabs from the browser tool.'
     );
     if (!result.success) {
-      throw new Error(result.error || 'Failed to list browser tabs.');
+      throw new Error(getReadablePickerError(result.error, 'Failed to list browser tabs.'));
     }
-    const data = result.data as Record<string, unknown> | undefined;
-    return normalizeBrowserTabs(data?.tabs ?? (result as any).rawResult?._meta?.tabs);
+    const data = getToolPayload(result);
+    return normalizeBrowserTabs(data?.tabs);
   }, [agentId, sessionId, workspaceId]);
 
-  const fetchApplications = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const fetchApplicationsViaEndpoint = useCallback(async () => {
+    if (shouldUseRemoteRuntimeForPicker()) {
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          const response = await withTimeout(
+            fetchRunningApplications(sessionId, deviceId, workspaceId),
+            8000,
+            'Timed out loading applications from the remote desktop.'
+          );
+          const nextApplications = normalizeApplications(
+            (response as { applications?: unknown }).applications
+          );
+          if (nextApplications.length > 0) {
+            return nextApplications;
+          }
+        } catch (remoteError) {
+          lastError = remoteError;
+        }
+        if (attempt < 3) {
+          await sleep(700 + attempt * 500);
+        }
+      }
+      console.warn(
+        '[AppControlPickerDialog] Remote app list endpoint returned no usable applications.',
+        getReadablePickerError(lastError, t('chat.failedToFetchApps'))
+      );
+      return [];
+    }
+
+    const response = await withTimeout(
+      fetchRunningApplications(sessionId, deviceId, workspaceId),
+      2500,
+      'Timed out loading local applications.'
+    );
+    return normalizeApplications((response as { applications?: unknown }).applications);
+  }, [deviceId, sessionId, t, workspaceId]);
+
+  const loadApplications = useCallback(async () => {
     try {
-      let nextApplications: AppControlApplicationInfo[] = [];
-      let nextBrowserTabs: BrowserControlTabInfo[] = [];
+      const nextApplications = await fetchApplicationsViaEndpoint();
+      if (nextApplications.length > 0) {
+        return { applications: nextApplications, error: null };
+      }
+    } catch (endpointError) {
+      const loadFailureDetail = getReadablePickerError(endpointError, t('chat.failedToFetchApps'));
+      console.warn(
+        '[AppControlPickerDialog] Runtime app list endpoint failed, using desktop tool fallback:',
+        loadFailureDetail
+      );
+      try {
+        const nextApplications = await fetchApplicationsViaDesktopTool();
+        return { applications: nextApplications, error: loadFailureDetail };
+      } catch (toolError) {
+        return {
+          applications: [],
+          error: getReadablePickerError(toolError, loadFailureDetail),
+        };
+      }
+    }
+
+    try {
+      const nextApplications = await fetchApplicationsViaDesktopTool();
+      return { applications: nextApplications, error: null };
+    } catch (toolError) {
+      return {
+        applications: [],
+        error: getReadablePickerError(toolError, t('chat.failedToFetchApps')),
+      };
+    }
+  }, [fetchApplicationsViaDesktopTool, fetchApplicationsViaEndpoint, t]);
+
+  const loadBrowserTabs = useCallback(async () => {
+    try {
+      return { browserTabs: await fetchBrowserTabsViaBrowserTool(), error: null };
+    } catch (browserToolError) {
+      const loadFailureDetail = getReadablePickerError(
+        browserToolError,
+        'Failed to list browser tabs.'
+      );
+      console.warn(
+        '[AppControlPickerDialog] Browser tool tab list failed, using endpoint fallback:',
+        loadFailureDetail
+      );
       try {
         const tabsResponse = await withTimeout(
           fetchBrowserTabs(sessionId, deviceId, workspaceId),
           5000,
           'Timed out loading browser tabs.'
         );
-        nextBrowserTabs = normalizeBrowserTabs(tabsResponse.tabs);
+        return { browserTabs: normalizeBrowserTabs(tabsResponse.tabs), error: loadFailureDetail };
       } catch (browserError) {
-        console.warn('[AppControlPickerDialog] Failed to list browser tabs:', browserError);
-        try {
-          nextBrowserTabs = await fetchBrowserTabsViaBrowserTool();
-        } catch (browserToolError) {
-          console.warn(
-            '[AppControlPickerDialog] Browser tool tab list fallback failed:',
-            browserToolError
-          );
-        }
+        return {
+          browserTabs: [],
+          error: getReadablePickerError(browserError, loadFailureDetail),
+        };
       }
-      if (shouldUseRemoteRuntimeForPicker()) {
-        let lastError: unknown = null;
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          try {
-            const response = await withTimeout(
-              fetchRunningApplications(sessionId, deviceId, workspaceId),
-              8000,
-              'Timed out loading applications from the remote desktop.'
-            );
-            nextApplications = normalizeApplications(
-              (response as { applications?: unknown }).applications
-            );
-            if (nextApplications.length > 0) {
-              break;
-            }
-          } catch (remoteError) {
-            lastError = remoteError;
-          }
-          if (attempt < 3) {
-            await sleep(700 + attempt * 500);
-          }
-        }
-        if (nextApplications.length === 0 && lastError) {
-          console.warn(
-            '[AppControlPickerDialog] Remote app list endpoint failed, using desktop tool:',
-            lastError
-          );
-          nextApplications = await fetchApplicationsViaDesktopTool();
-        }
-      } else {
-        try {
-          const response = await withTimeout(
-            fetchRunningApplications(sessionId, deviceId, workspaceId),
-            2500,
-            'Timed out loading local applications.'
-          );
-          nextApplications = normalizeApplications(
-            (response as { applications?: unknown }).applications
-          );
-        } catch (localError) {
-          console.warn(
-            '[AppControlPickerDialog] Local app list failed, using tool fallback:',
-            localError
-          );
-          nextApplications = await fetchApplicationsViaDesktopTool();
-        }
-      }
+    }
+  }, [deviceId, fetchBrowserTabsViaBrowserTool, sessionId, workspaceId]);
 
-      setApplications(nextApplications);
-      setBrowserTabs(nextBrowserTabs);
-      const frontmost = nextApplications.find(app => app.frontmost);
-      setExpandedApp((frontmost ?? nextApplications[0])?.appId ?? null);
+  const fetchApplications = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setApplications([]);
+    setBrowserTabs([]);
+    try {
+      let nextApplications: AppControlApplicationInfo[] = [];
+      let nextBrowserTabs: BrowserControlTabInfo[] = [];
+      const loadErrors: string[] = [];
+
+      const applicationsPromise = loadApplications().then(result => {
+        nextApplications = result.applications;
+        if (result.error) {
+          loadErrors.push(result.error);
+        }
+        setApplications(result.applications);
+        const frontmost = result.applications.find(app => app.frontmost);
+        setExpandedApp((frontmost ?? result.applications[0])?.appId ?? null);
+      });
+
+      const browserTabsPromise = loadBrowserTabs().then(result => {
+        nextBrowserTabs = result.browserTabs;
+        if (result.error) {
+          loadErrors.push(result.error);
+        }
+        setBrowserTabs(result.browserTabs);
+      });
+
+      await Promise.all([applicationsPromise, browserTabsPromise]);
+
+      if (nextApplications.length === 0 && nextBrowserTabs.length === 0 && loadErrors.length > 0) {
+        setError(`${t('chat.failedToFetchApps')}: ${loadErrors[0]}`);
+      }
     } catch (err) {
       console.error('[AppControlPickerDialog] Failed to fetch applications:', err);
-      const detail = err instanceof Error ? err.message.trim() : '';
+      const detail = getReadablePickerError(err, '').trim();
       setError(detail ? `${t('chat.failedToFetchApps')}: ${detail}` : t('chat.failedToFetchApps'));
     } finally {
       setLoading(false);
     }
-  }, [
-    deviceId,
-    fetchApplicationsViaDesktopTool,
-    fetchBrowserTabsViaBrowserTool,
-    sessionId,
-    t,
-    workspaceId,
-  ]);
+  }, [loadApplications, loadBrowserTabs, t]);
 
   useEffect(() => {
     if (isOpen) {
@@ -546,21 +688,28 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
           </div>
         ) : (
           <div className="max-h-[400px] space-y-2 overflow-y-auto pr-1">
-            {browserTabs.length > 0 ? (
-              <div className="overflow-hidden rounded-lg border border-slate-700/60 bg-slate-800/40">
+            {browserTabGroups.map(group => (
+              <div
+                key={`browser:${group.name}`}
+                className="overflow-hidden rounded-lg border border-slate-700/60 bg-slate-800/40"
+              >
                 <div className="flex items-center gap-3 border-b border-slate-700/40 px-4 py-3">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-700/60">
-                    <Globe2 size={16} className="text-sky-300" />
+                    {group.icon ? (
+                      <img src={group.icon} alt={group.name} className="h-8 w-8 object-contain" />
+                    ) : (
+                      <Globe2 size={16} className="text-sky-300" />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-slate-100">Browser Tabs</span>
+                    <span className="block truncate font-medium text-slate-100">{group.name}</span>
                     <p className="truncate text-xs text-slate-400">
-                      {t('chat.windowCount', { count: browserTabs.length })}
+                      {t('chat.windowCount', { count: group.tabs.length })}
                     </p>
                   </div>
                 </div>
                 <div className="space-y-1 bg-slate-900/40 px-4 py-2">
-                  {browserTabs.map(tab => {
+                  {group.tabs.map(tab => {
                     const tabKey = `browser:${tab.tabId}`;
                     return (
                       <div
@@ -594,7 +743,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
                   })}
                 </div>
               </div>
-            ) : null}
+            ))}
             {applications.map(app => {
               const isExpanded = expandedApp === app.appId;
               const windows = app.windows ?? [];
@@ -608,6 +757,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
                   <div
                     className="flex cursor-pointer items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-700/40"
                     onClick={() => toggleExpand(app.appId)}
+                    aria-expanded={isExpanded}
                   >
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-700/60">
                       {app.icon ? (
@@ -647,56 +797,60 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
                       )}
                       Control
                     </button>
-                    {windows.length > 0 ? (
-                      <ChevronDown
-                        size={16}
-                        className={`shrink-0 text-slate-400 transition-transform ${
-                          isExpanded ? 'rotate-180' : ''
-                        }`}
-                      />
-                    ) : null}
+                    <ChevronDown
+                      size={16}
+                      className={`shrink-0 text-slate-400 transition-transform ${
+                        isExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
                   </div>
 
-                  {isExpanded && windows.length > 0 ? (
+                  {isExpanded ? (
                     <div className="space-y-1 border-t border-slate-700/40 bg-slate-900/40 px-4 py-2">
-                      {windows.map(window => {
-                        const windowKey = `${app.appId}:${window.id}`;
-                        return (
-                          <div
-                            key={window.id}
-                            className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-slate-700/30"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm text-slate-200">
-                                {window.title || t('chat.untitledWindow')}
-                              </p>
-                              <p className="text-xs text-slate-500">
-                                {window.bounds
-                                  ? `${window.bounds.width}x${window.bounds.height}`
-                                  : t('chat.unknownSize')}
-                                {window.isFrontmost ? (
-                                  <span className="ml-2 text-sky-400">{t('chat.frontmost')}</span>
-                                ) : null}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleSelect(windowKey, { type: 'app', app, window })
-                              }
-                              disabled={selectingKey !== null}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-400 disabled:opacity-50"
+                      {windows.length > 0 ? (
+                        windows.map(window => {
+                          const windowKey = `${app.appId}:${window.id}`;
+                          return (
+                            <div
+                              key={window.id}
+                              className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-slate-700/30"
                             >
-                              {selectingKey === windowKey ? (
-                                <Loader2 size={12} className="animate-spin" />
-                              ) : (
-                                <MousePointer2 size={12} />
-                              )}
-                              Control
-                            </button>
-                          </div>
-                        );
-                      })}
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm text-slate-200">
+                                  {window.title || t('chat.untitledWindow')}
+                                </p>
+                                <p className="text-xs text-slate-500">
+                                  {window.bounds
+                                    ? `${window.bounds.width}x${window.bounds.height}`
+                                    : t('chat.unknownSize')}
+                                  {window.isFrontmost ? (
+                                    <span className="ml-2 text-sky-400">{t('chat.frontmost')}</span>
+                                  ) : null}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSelect(windowKey, { type: 'app', app, window })
+                                }
+                                disabled={selectingKey !== null}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-400 disabled:opacity-50"
+                              >
+                                {selectingKey === windowKey ? (
+                                  <Loader2 size={12} className="animate-spin" />
+                                ) : (
+                                  <MousePointer2 size={12} />
+                                )}
+                                Control
+                              </button>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div className="rounded-lg px-3 py-2 text-sm text-slate-400">
+                          No visible windows. Use Control to focus the app directly.
+                        </div>
+                      )}
                     </div>
                   ) : null}
                 </div>
