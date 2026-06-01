@@ -6,6 +6,13 @@ import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
 } from '@aglit-ai/types';
 import {
+  DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL,
+  DEFAULT_PUBLIC_API_BASE_URL,
+  DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL,
+  DEFAULT_PUBLIC_API_REMOTE_ACCESS_API_URL,
+  DEFAULT_PUBLIC_API_ROOT_URL,
+} from '@aglit-ai/public-api-client';
+import {
   getRemoteSessionErrorReason,
   isRemoteSessionSetupRequiredError,
   shouldClearRemoteSessionDeviceKeys,
@@ -114,7 +121,7 @@ const RAW_API_BASE_URL = resolvePlatformEnv(
   'API_BASE_URL',
   __DEV__ && !IS_PRODUCTION_ENVIRONMENT
     ? DEFAULT_LOCAL_PUBLIC_API_BASE_URL
-    : 'https://app.aglit.ai/api'
+    : DEFAULT_PUBLIC_API_BASE_URL
 );
 const localRemoteAccessOriginOverride = getRawEnvOverride('AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN');
 const localAppPublicOriginOverride = getRawEnvOverride('AGLIT_LOCAL_APP_PUBLIC_ORIGIN');
@@ -125,7 +132,7 @@ const RAW_REMOTE_ACCESS_API_URL =
     : undefined);
 
 let resolvedApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
-let resolvedAppHostUrl = 'https://app.aglit.ai';
+let resolvedAppHostUrl = DEFAULT_PUBLIC_API_ROOT_URL;
 try {
   resolvedAppHostUrl = new URL(resolvedApiBaseUrl).origin;
 } catch (error) {
@@ -164,6 +171,9 @@ const resolveRemoteAccessApiUrl = (
     return stripTrailingSlashes(
       normalizeDevLoopbackHost(normalizeLocalhostForAndroid(rawRemoteAccessApiUrl.trim()))
     );
+  }
+  if (!__DEV__ || IS_PRODUCTION_ENVIRONMENT) {
+    return DEFAULT_PUBLIC_API_REMOTE_ACCESS_API_URL;
   }
   return `${resolvePublicApiOrigin(apiBaseUrl, appHostUrl)}/remote-access/api`;
 };
@@ -223,38 +233,31 @@ export const REMOTE_SURFACE_HOST_URL = resolveRemoteSurfaceHostUrl(
   APP_HOST_URL
 );
 
-const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
 export const buildRemoteDeviceApiOrigin = (
   deviceId: string | null | undefined
 ): string | null => {
-  const normalizedDeviceId =
-    typeof deviceId === 'string' ? deviceId.trim().toLowerCase() : '';
-  if (!normalizedDeviceId || !DEVICE_API_LABEL_PATTERN.test(normalizedDeviceId)) {
-    return null;
-  }
-  const domain = APP_DOMAIN.trim().toLowerCase() || 'aglit.ai';
-  return `https://${normalizedDeviceId}-api.${domain}`;
+  void deviceId;
+  return null;
 };
 
 export const buildRemoteDeviceApiUrl = (
   deviceId: string | null | undefined
 ): string | null => {
-  const origin = buildRemoteDeviceApiOrigin(deviceId);
-  return origin ? `${origin}/remote-access/api` : null;
+  void deviceId;
+  return null;
 };
 
 export const resolveRemoteAccessApiUrlForDevice = (
   deviceId: string | null | undefined
-): string => buildRemoteDeviceApiUrl(deviceId) ?? REMOTE_ACCESS_API_URL;
+): string => {
+  void deviceId;
+  return REMOTE_ACCESS_API_URL;
+};
 
 export const resolveRemoteRuntimeBaseUrlForDevice = (
   deviceId: string | null | undefined
 ): string => {
-  const deviceOrigin = buildRemoteDeviceApiOrigin(deviceId);
-  if (deviceOrigin) {
-    return deviceOrigin;
-  }
+  void deviceId;
   try {
     return new URL(REMOTE_ACCESS_API_URL).origin;
   } catch {
@@ -302,15 +305,15 @@ export const FACEBOOK_APP_ID =
   DEFAULT_FACEBOOK_APP_ID;
 export const GOOGLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'GOOGLE_OAUTH_REDIRECT_URI',
-  'https://app.aglit.ai/oauth/callback'
+  DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL
 );
 export const FACEBOOK_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'FACEBOOK_OAUTH_REDIRECT_URI',
-  'https://app.aglit.ai/oauth/callback'
+  DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL
 );
 export const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'APPLE_OAUTH_REDIRECT_URI',
-  'https://app.aglit.ai/auth/apple/callback'
+  DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL
 );
 export const X_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'X_OAUTH_REDIRECT_URI',

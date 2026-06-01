@@ -13,6 +13,7 @@ interface ToolCall {
 interface ExecuteToolsBatchDispatchOptions {
   parentExecutionId?: string;
   executeToolsChildCall?: boolean;
+  source?: string;
 }
 
 type ChildExecutionResult = {
@@ -344,6 +345,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         useDesktopApprovals: true,
         executeToolsChildCall: options?.executeToolsChildCall === true,
         requestedToolExecutionId,
+        ...(options?.source ? { source: options.source } : {}),
         ...(options?.parentExecutionId
           ? { executeToolsParentExecutionId: options.parentExecutionId }
           : {}),
@@ -417,6 +419,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       sessionId: string;
       parentExecutionId?: string;
       executeToolsChildCall?: boolean;
+      source?: string;
       childWaitTimeoutMs: number;
     }
   ): Promise<ChildExecutionResult> {
@@ -431,6 +434,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         {
           parentExecutionId: params.parentExecutionId,
           executeToolsChildCall: params.executeToolsChildCall === true,
+          source: params.source,
         }
       );
       const timeoutPromise = new Promise<'child_timeout'>(resolve => {
@@ -997,6 +1001,10 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         typeof context?.id === 'string' && context.id.trim().length > 0
           ? context.id.trim()
           : undefined;
+      const source =
+        typeof context?.source === 'string' && context.source.trim().length > 0
+          ? context.source.trim()
+          : undefined;
       const wrapperApproved = Boolean(
         context?.toolContext &&
         typeof context.toolContext === 'object' &&
@@ -1050,7 +1058,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
             toolCall.parameters,
             sessionId,
             toolCall.requestedToolExecutionId,
-            { parentExecutionId, executeToolsChildCall: true }
+            { parentExecutionId, executeToolsChildCall: true, source }
           );
         }
 
@@ -1080,6 +1088,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
             sessionId,
             parentExecutionId,
             executeToolsChildCall: true,
+            source,
             childWaitTimeoutMs,
           })
         )

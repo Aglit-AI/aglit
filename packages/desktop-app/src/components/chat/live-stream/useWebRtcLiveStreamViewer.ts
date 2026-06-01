@@ -1884,7 +1884,7 @@ export const useWebRtcLiveStreamViewer = ({
     let baselineSample: WebRtcVideoProgressSample | null = null;
     let lastProgressSample: WebRtcVideoProgressSample | null = null;
     let stalledSampleCount = 0;
-    let recovered = false;
+    let stalledReported = false;
 
     const clearProgressTimers = () => {
       if (progressTimer != null) {
@@ -1897,13 +1897,11 @@ export const useWebRtcLiveStreamViewer = ({
       }
     };
 
-    const recoverFromStalledMedia = (sample: WebRtcVideoProgressSample) => {
-      if (recovered) {
+    const reportStalledMedia = (sample: WebRtcVideoProgressSample) => {
+      if (stalledReported) {
         return;
       }
-      recovered = true;
-      clearProgressTimers();
-      const error = new Error('WebRTC media timed out waiting for decoded frame progress');
+      stalledReported = true;
       recordViewerDebugStep('media-progress-stalled', {
         currentTime: sample.currentTime,
         decodedFrames: sample.decodedFrames,
@@ -1911,16 +1909,12 @@ export const useWebRtcLiveStreamViewer = ({
         videoWidth: sample.videoWidth,
         videoHeight: sample.videoHeight,
       });
-      if (scheduleWebRtcRestart(error, 'poll')) {
-        return;
-      }
-      stopWebRtcViewer({ reason: 'media-progress-stalled' });
-      void startFrameFallbackForCurrentStream();
+      setWebRtcBootstrapping(false);
+      setWebRtcUnavailableMessage('WebRTC connected, waiting for decoded video frames.');
     };
 
     const checkMediaProgress = () => {
       if (
-        recovered ||
         !webRtcConnectedRef.current ||
         !isUsablePeerConnection(webRtcPeerRef.current)
       ) {
@@ -1947,7 +1941,7 @@ export const useWebRtcLiveStreamViewer = ({
             videoHeight: sample.videoHeight,
           });
           if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
-            recoverFromStalledMedia(sample);
+            reportStalledMedia(sample);
           }
           return;
         }
@@ -1972,6 +1966,17 @@ export const useWebRtcLiveStreamViewer = ({
         hasWebRtcVideoProgressAdvanced(lastProgressSample, sample) ||
         hasWebRtcVideoProgressAdvanced(baselineSample, sample)
       ) {
+        if (stalledReported) {
+          stalledReported = false;
+          setWebRtcUnavailableMessage(null);
+          recordViewerDebugStep('media-progress-recovered', {
+            currentTime: sample.currentTime,
+            decodedFrames: sample.decodedFrames,
+            readyState: sample.readyState,
+            videoWidth: sample.videoWidth,
+            videoHeight: sample.videoHeight,
+          });
+        }
         baselineSample = sample;
         lastProgressSample = sample;
         stalledSampleCount = 0;
@@ -1989,7 +1994,7 @@ export const useWebRtcLiveStreamViewer = ({
       });
 
       if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
-        recoverFromStalledMedia(sample);
+        reportStalledMedia(sample);
       }
     };
 
@@ -2002,10 +2007,9 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     recordViewerDebugStep,
-    scheduleWebRtcRestart,
+    setWebRtcBootstrapping,
+    setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
-    startFrameFallbackForCurrentStream,
-    stopWebRtcViewer,
     webRtcClientActive,
     webRtcConnected,
     webRtcConnectedRef,

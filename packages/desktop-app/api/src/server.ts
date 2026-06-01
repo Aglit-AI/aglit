@@ -159,7 +159,11 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildRemoteAccessRouter = () => createRemoteAccessManagementRouter();
   const buildSetupRouter = () => createSetupRouter({ enableSetupAPI: true });
   const buildDesktopSessionRouter = () =>
-    createDesktopSessionRouter({ desktopService, desktopCapturerService });
+    createDesktopSessionRouter({
+      desktopService,
+      desktopCapturerService,
+      chromeExtensionService: services.chromeExtensionService,
+    });
   const buildChatsRouter = () => createChatsRouter();
   const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
   const buildSessionAssetsRouter = () =>

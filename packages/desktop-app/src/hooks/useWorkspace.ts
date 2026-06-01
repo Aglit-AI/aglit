@@ -10,10 +10,9 @@ import {
   type AglitWebsiteBrandingFont,
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
-import { getDesktopLocalPackageResourceUrl } from '@/config/api';
+import { getDesktopLocalPackageResourceUrl, getRemoteSessionToken } from '@/config/api';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { getRemoteRuntime } from '@/config/remote-runtime';
-import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
@@ -487,7 +486,13 @@ const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
 };
 
 const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
-  return false;
+  const remoteScope = useRemoteScopeStore.getState();
+  return Boolean(
+    remoteScope.enabled &&
+    remoteScope.workspaceId &&
+    remoteScope.activeContext &&
+    !getRemoteSessionToken()
+  );
 };
 
 type ReferenceScopeFilterPayload = {
@@ -554,13 +559,8 @@ const loadDirectRemoteReferences = async (
     return null;
   }
 
-  const routeState = matchRemoteRoute(window.location.pathname ?? '');
-  const deviceId = routeState.deviceId?.trim() || useRemoteScopeStore.getState().deviceId || '';
   const searchParams = new URLSearchParams();
   searchParams.set('includeInternal', '1');
-  if (deviceId) {
-    searchParams.set('deviceId', deviceId);
-  }
   appendScopeFilterSearchParams(searchParams, filters);
   try {
     const payload = await apiClient.call<AglitReferencesResponse>({
@@ -568,6 +568,7 @@ const loadDirectRemoteReferences = async (
       path: buildWorkspacePackageReferencesPath(
         Object.fromEntries(searchParams.entries()) as Record<string, string>
       ),
+      skipRemoteContext: true,
     });
     return normalizeReferences(payload?.references);
   } catch {
@@ -660,6 +661,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       ? effectiveActiveAccess.activatedAt
       : null;
   const selectedWorkspaceId = useSelectedWorkspaceStore(state => state.selectedWorkspaceId);
+  const selectionMode = useSelectedWorkspaceStore(state => state.selectionMode);
   const sourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>(
@@ -672,7 +674,10 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   );
   const shouldUseBootstrapOnlyReferences = shouldUseBootstrapOnlyWorkspaceReferences();
   const scopeFilters = useMemo(
-    () => buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess),
+    () =>
+      shouldUseDirectRemoteReferenceFetch()
+        ? {}
+        : buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess),
     [
       effectiveActiveAccess?.companyId,
       effectiveActiveAccess?.organizationId,
@@ -882,10 +887,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     if (!effectiveActiveAccess) {
       return false;
     }
-    if (options?.forcedReferenceId) {
-      return true;
-    }
-    return shouldUseDirectRemoteReferenceFetch();
+    return Boolean(options?.forcedReferenceId) || shouldUseDirectRemoteReferenceFetch();
   }, [effectiveActiveAccess, options?.forcedReferenceId]);
 
   const resolvedReferences = useMemo(
@@ -903,16 +905,12 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       }),
     [effectiveActiveAccess, agents, resolvedReferences, rootAgent]
   );
-  const forcedReferenceId =
+  const routedReferenceId =
     options?.forcedReferenceId?.trim() ||
     (remoteRuntime.enabled ? scopedWorkspaceId?.trim() || null : null);
   const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {
-    if (forcedReferenceId) {
-      return workspaces.find(workspace => workspace.id === forcedReferenceId) || null;
-    }
-
     return workspaces.find(workspace => workspace.id === selectedWorkspaceId) || null;
-  }, [forcedReferenceId, selectedWorkspaceId, workspaces]);
+  }, [selectedWorkspaceId, workspaces]);
 
   useEffect(() => {
     if (!explicitlySelectedWorkspace) {
@@ -922,10 +920,6 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   }, [explicitlySelectedWorkspace]);
 
   const stabilizedWorkspaces = useMemo(() => {
-    if (forcedReferenceId) {
-      return workspaces;
-    }
-
     if (selectedWorkspaceId === DEFAULT_WORKSPACE_ID) {
       return workspaces;
     }
@@ -946,37 +940,19 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       workspace => workspace.id !== DEFAULT_WORKSPACE_ID && workspace.id !== cachedWorkspace.id
     );
     return [defaultWorkspace, cachedWorkspace, ...nonDefaultWorkspaces];
-  }, [forcedReferenceId, rootAgent, selectedWorkspaceId, workspaces]);
+  }, [rootAgent, selectedWorkspaceId, workspaces]);
   const canShowWorkspaceSelector = useMemo(() => {
-    if (forcedReferenceId) {
-      return false;
-    }
     return stabilizedWorkspaces.length > 1;
-  }, [forcedReferenceId, stabilizedWorkspaces]);
+  }, [stabilizedWorkspaces]);
   const preferredWorkspaceId = useMemo(
     () =>
       getPreferredInitialAglitWorkspaceId(stabilizedWorkspaces, {
-        workspaceId: effectiveActiveAccess?.workspaceId,
+        workspaceId: routedReferenceId || effectiveActiveAccess?.workspaceId,
       }),
-    [effectiveActiveAccess?.workspaceId, stabilizedWorkspaces]
+    [effectiveActiveAccess?.workspaceId, routedReferenceId, stabilizedWorkspaces]
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
-    if (forcedReferenceId) {
-      return (
-        stabilizedWorkspaces.find(workspace => workspace.id === forcedReferenceId) ||
-        stabilizedWorkspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
-        stabilizedWorkspaces[0] || {
-          id: DEFAULT_WORKSPACE_ID,
-          label: 'Default',
-          primaryAssistantAgentId: ROOT_AGENT_ID,
-          primaryAssistantName: 'Lucas',
-          primaryAssistantShortDescription:
-            'Your desktop AI assistant for work across apps, files, and the web.',
-          primaryAssistantExamplePhrases: [],
-        }
-      );
-    }
     return (
       stabilizedWorkspaces.find(workspace => workspace.id === selectedWorkspaceId) ||
       stabilizedWorkspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
@@ -990,25 +966,23 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
         primaryAssistantExamplePhrases: [],
       }
     );
-  }, [forcedReferenceId, preferredWorkspaceId, selectedWorkspaceId, stabilizedWorkspaces]);
+  }, [preferredWorkspaceId, selectedWorkspaceId, stabilizedWorkspaces]);
 
   useEffect(() => {
-    if (forcedReferenceId) {
-      return;
-    }
     if (loading || !hasLoadedReferences) {
       return;
     }
     const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedWorkspaceId);
-    if (!hasSelectedWorkspace) {
+    if (!hasSelectedWorkspace || (routedReferenceId && selectionMode === 'auto')) {
       setSelectedWorkspaceId(preferredWorkspaceId, { selectionMode: 'auto' });
       return;
     }
   }, [
-    forcedReferenceId,
     hasLoadedReferences,
     loading,
     preferredWorkspaceId,
+    routedReferenceId,
+    selectionMode,
     selectedWorkspaceId,
     setSelectedWorkspaceId,
     workspaces,

@@ -94,7 +94,6 @@ const BROWSER_WEBSITE_ACTIONS = new Set([
   'view_assets',
   'select_file',
   'download_file',
-  'check_download_progress',
 ]);
 
 const BROWSER_TAB_TARGETED_ACTIONS = new Set([
@@ -1099,7 +1098,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         agentId,
         sessionId: context?.sessionId ?? browserSessionId,
         streamId: windowId,
-        streamType: 'app',
+        streamType: 'browser',
         label: appId,
         alwaysOn: true,
         captureTarget: {

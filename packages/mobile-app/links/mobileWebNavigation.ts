@@ -1,22 +1,28 @@
-import { APP_DOMAIN } from '../config/mobileRuntimeConfig';
+import { APP_DOMAIN, APP_HOST_URL } from '../config/mobileRuntimeConfig';
 
 const WEB_BACK_HOSTS = (() => {
   const domain = APP_DOMAIN;
   const hosts = new Set([
     'aglit.ai',
     'www.aglit.ai',
-    'app.aglit.ai',
     'localhost',
     'app.localhost',
     '127.0.0.1',
   ]);
+  try {
+    const appHost = new URL(APP_HOST_URL).hostname.toLowerCase();
+    if (appHost) {
+      hosts.add(appHost);
+    }
+  } catch {
+    // Keep the static host set.
+  }
   if (domain.includes('localhost')) {
     hosts.add(domain);
     return hosts;
   }
   hosts.add(domain);
   hosts.add(`www.${domain}`);
-  hosts.add(`app.${domain}`);
   return hosts;
 })();
 

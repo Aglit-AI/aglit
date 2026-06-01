@@ -31,6 +31,8 @@ const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
 const MAX_WINDOW_CAPTURE_DIMENSION = 4096;
 const SCREENSHOT_SESSION_IDLE_MS = 5_000; // Release keep-alive screenshot sessions 5s after last use
 const STREAM_HELPER_RESTART_COOLDOWN_MS = 15_000;
+const MAC_SCREEN_CAPTURE_KIT_FAILURE_BACKOFF_MS = 30_000;
+const MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS = 60_000;
 const AGLIT_APP_ID = 'ai.aglit.desktop';
 const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
 const ELECTRON_DEV_APP_ID = 'com.github.electron';
@@ -298,6 +300,9 @@ export class WindowRecordingService {
   private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
   private streamHelperRecoveryPromise: Promise<void> | null = null;
   private lastStreamHelperRecoveryAt = 0;
+  private macScreenCaptureKitFailureBackoffUntil = 0;
+  private macScreenCaptureKitFailureReason: string | null = null;
+  private macDesktopCapturerFallbackBackoffUntil = 0;
   private screenshotSessionIdleTimers = new Map<string, NodeJS.Timeout>();
   /** Maps screenshot session keys to the set of sessionIds that are using them */
   private screenshotSessionOwners = new Map<string, Set<string>>();
@@ -593,6 +598,21 @@ export class WindowRecordingService {
   }
 
   async restartScreenCaptureHelper(): Promise<void> {
+    const now = Date.now();
+    if (
+      process.platform === 'darwin' &&
+      this.macScreenCaptureKitFailureBackoffUntil > now
+    ) {
+      throw new Error(
+        `ScreenCaptureKit helper restart suppressed for ${Math.ceil(
+          (this.macScreenCaptureKitFailureBackoffUntil - now) / 1000
+        )}s after repeated failure${
+          this.macScreenCaptureKitFailureReason
+            ? `: ${this.macScreenCaptureKitFailureReason}`
+            : ''
+        }`
+      );
+    }
     const worker = this.screenCaptureKitWorker ?? new ScreenCaptureKitWorker();
     await worker.restart();
     this.screenCaptureKitWorker = null;
@@ -607,6 +627,9 @@ export class WindowRecordingService {
     }
 
     const now = Date.now();
+    if (this.macScreenCaptureKitFailureBackoffUntil > now) {
+      return false;
+    }
     if (now - this.lastStreamHelperRecoveryAt < STREAM_HELPER_RESTART_COOLDOWN_MS) {
       return false;
     }
@@ -706,6 +729,7 @@ export class WindowRecordingService {
       return await captureWithWorker(worker);
     } catch (error) {
       console.warn('⚠️ [WindowRecordingService] ScreenCaptureKit capture failed:', error);
+      this.markMacScreenCaptureKitFailureBackoff(error, 'stream frame');
       const recovered = await this.recoverScreenCaptureKitForStream(session, error);
       if (!recovered) {
         return null;
@@ -2055,7 +2079,16 @@ export class WindowRecordingService {
       }
       return await attemptCaptureViaScreenCaptureKit(5000);
     } catch (error) {
-      if (process.platform === 'darwin' && this.isRecoverableMacScreenCaptureKitError(error)) {
+      this.markMacScreenCaptureKitFailureBackoff(error, 'window screenshot');
+      const skipMacDesktopCapturerFallback = this.shouldSkipMacDesktopCapturerFallback(
+        error,
+        options
+      );
+      if (
+        process.platform === 'darwin' &&
+        this.isRecoverableMacScreenCaptureKitError(error) &&
+        !skipMacDesktopCapturerFallback
+      ) {
         try {
           console.warn(
             '[WindowRecordingService] ScreenCaptureKit window capture failed; trying macOS desktopCapturer fallback:',
@@ -2076,7 +2109,7 @@ export class WindowRecordingService {
         }
       }
       this.throwPermissionAwareCaptureError('window screenshot', error);
-      if (options?.allowRetry === false) {
+      if (options?.allowRetry === false || skipMacDesktopCapturerFallback) {
         throw error;
       }
       console.warn(
@@ -2106,7 +2139,11 @@ export class WindowRecordingService {
         }
         throw new Error('ScreenCaptureKit helper not available');
       } catch (retryError) {
-        if (process.platform === 'darwin') {
+        this.markMacScreenCaptureKitFailureBackoff(retryError, 'window screenshot retry');
+        if (
+          process.platform === 'darwin' &&
+          !this.shouldSkipMacDesktopCapturerFallback(retryError, options)
+        ) {
           console.warn(
             '[WindowRecordingService] ScreenCaptureKit window capture still failing after restart; trying macOS desktopCapturer fallback:',
             retryError
@@ -2278,7 +2315,16 @@ export class WindowRecordingService {
       }
       return await captureDisplayViaScreenCaptureKit(5000);
     } catch (error) {
-      if (process.platform === 'darwin' && this.isRecoverableMacScreenCaptureKitError(error)) {
+      this.markMacScreenCaptureKitFailureBackoff(error, 'display screenshot');
+      const skipMacDesktopCapturerFallback = this.shouldSkipMacDesktopCapturerFallback(
+        error,
+        options
+      );
+      if (
+        process.platform === 'darwin' &&
+        this.isRecoverableMacScreenCaptureKitError(error) &&
+        !skipMacDesktopCapturerFallback
+      ) {
         try {
           console.warn(
             '[WindowRecordingService] ScreenCaptureKit display capture failed; trying macOS desktopCapturer fallback:',
@@ -2299,7 +2345,7 @@ export class WindowRecordingService {
         }
       }
       this.throwPermissionAwareCaptureError('display screenshot', error);
-      if (options?.allowRetry === false) {
+      if (options?.allowRetry === false || skipMacDesktopCapturerFallback) {
         throw error;
       }
       console.warn(
@@ -2310,25 +2356,29 @@ export class WindowRecordingService {
           await this.restartScreenCaptureHelper();
           return await captureDisplayViaScreenCaptureKit(20000, true);
         } catch (retryError) {
-          console.warn(
-            '[WindowRecordingService] ScreenCaptureKit display capture still failing after restart; trying macOS desktopCapturer fallback:',
-            retryError
-          );
-          try {
-            return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-              displayId,
-              format,
-              quality,
-              width,
-              height
-            );
-          } catch (fallbackError) {
+          this.markMacScreenCaptureKitFailureBackoff(retryError, 'display screenshot retry');
+          if (!this.shouldSkipMacDesktopCapturerFallback(retryError, options)) {
             console.warn(
-              '[WindowRecordingService] macOS desktopCapturer display fallback after restart failed:',
-              fallbackError
+              '[WindowRecordingService] ScreenCaptureKit display capture still failing after restart; trying macOS desktopCapturer fallback:',
+              retryError
             );
-            throw retryError;
+            try {
+              return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+                displayId,
+                format,
+                quality,
+                width,
+                height
+              );
+            } catch (fallbackError) {
+              console.warn(
+                '[WindowRecordingService] macOS desktopCapturer display fallback after restart failed:',
+                fallbackError
+              );
+              throw retryError;
+            }
           }
+          throw retryError;
         }
       }
       if (process.platform === 'linux') {
@@ -2929,13 +2979,71 @@ export class WindowRecordingService {
     }
   }
 
+  private markMacScreenCaptureKitFailureBackoff(error: unknown, context: string): void {
+    if (process.platform !== 'darwin' || !this.isRecoverableMacScreenCaptureKitError(error)) {
+      return;
+    }
+
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    this.macScreenCaptureKitFailureReason = `${context}: ${message}`;
+    this.macScreenCaptureKitFailureBackoffUntil =
+      Date.now() + MAC_SCREEN_CAPTURE_KIT_FAILURE_BACKOFF_MS;
+  }
+
+  private isMacScreenCaptureKitHelperStartupError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return (
+      /helper exited before becoming ready/i.test(message) ||
+      /failed to become ready/i.test(message) ||
+      /screencapturekit helper not available/i.test(message) ||
+      /sigkill/i.test(message)
+    );
+  }
+
+  private shouldSkipMacDesktopCapturerFallback(
+    error: unknown,
+    options?: { allowRetry?: boolean }
+  ): boolean {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+    if (options?.allowRetry === false) {
+      return true;
+    }
+    if (!this.isRecoverableMacScreenCaptureKitError(error)) {
+      return false;
+    }
+
+    const now = Date.now();
+    if (this.macDesktopCapturerFallbackBackoffUntil > now) {
+      return true;
+    }
+
+    const status = this.getScreenRecordingStatus();
+    if (status !== 'granted') {
+      this.macDesktopCapturerFallbackBackoffUntil =
+        now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
+      return true;
+    }
+
+    if (this.isMacScreenCaptureKitHelperStartupError(error)) {
+      this.macDesktopCapturerFallbackBackoffUntil =
+        now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
+      return true;
+    }
+
+    return false;
+  }
+
   private isRecoverableMacScreenCaptureKitError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error ?? '');
     return (
       /declined tccs/i.test(message) ||
       /screen capture.*denied/i.test(message) ||
+      /helper exited before becoming ready/i.test(message) ||
       /screencapturekit helper not available/i.test(message) ||
       /failed to become ready/i.test(message) ||
+      /sigkill/i.test(message) ||
       /capture timed out/i.test(message)
     );
   }

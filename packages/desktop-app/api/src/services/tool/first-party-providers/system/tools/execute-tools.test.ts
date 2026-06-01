@@ -93,6 +93,26 @@ describe('ExecuteToolsTool', () => {
     expect(secondCall?.body?._meta?.executeToolsChildCall).toBe(true);
   });
 
+  it('propagates MCP stdio source to child executions for soft timeout handling', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    await tool.execute(
+      {
+        waitForResults: false,
+        calls: [{ name: 'custom_web_chatgpt', arguments: { action: 'check_login' } }],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1', source: 'mcp_stdio' } as any
+    );
+
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?._meta?.source).toBe('mcp_stdio');
+    expect(call?.body?._meta?.executeToolsChildCall).toBe(true);
+  });
+
   it('waits for child results when waitForResults=true', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')

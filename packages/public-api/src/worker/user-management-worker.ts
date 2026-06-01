@@ -1897,6 +1897,54 @@ const listManagedRegistryDevicesForUser = (
         enabled: true,
         shared: !matchesUser,
         registrationType: 'managed',
+        ...(Array.isArray(device.workspaces) && device.workspaces.length > 0
+          ? {
+              managedWorkspaces: device.workspaces.map(workspace => {
+                const workspaceRecord = workspace as Record<string, unknown>;
+                return {
+                  ...(typeof workspaceRecord.slug === 'string'
+                    ? { slug: workspaceRecord.slug }
+                    : {}),
+                  ...(typeof workspaceRecord.workspaceId === 'string'
+                    ? { workspaceId: workspaceRecord.workspaceId }
+                    : {}),
+                  ...(typeof workspaceRecord.companyId === 'string'
+                    ? { companyId: workspaceRecord.companyId }
+                    : {}),
+                  ...(typeof workspaceRecord.companyName === 'string'
+                    ? { companyName: workspaceRecord.companyName }
+                    : {}),
+                  ...(typeof workspaceRecord.companyLogoUrl === 'string'
+                    ? { companyLogoUrl: workspaceRecord.companyLogoUrl }
+                    : {}),
+                  ...(typeof workspaceRecord.primaryAssistantAgentId === 'string'
+                    ? { primaryAssistantAgentId: workspaceRecord.primaryAssistantAgentId }
+                    : {}),
+                  ...(typeof workspaceRecord.primaryAssistantName === 'string'
+                    ? { primaryAssistantName: workspaceRecord.primaryAssistantName }
+                    : {}),
+                  ...(typeof workspaceRecord.primaryAssistantShortDescription === 'string'
+                    ? {
+                        primaryAssistantShortDescription:
+                          workspaceRecord.primaryAssistantShortDescription,
+                      }
+                    : {}),
+                  ...(Array.isArray(workspaceRecord.primaryAssistantExamplePhrases)
+                    ? {
+                        primaryAssistantExamplePhrases:
+                          workspaceRecord.primaryAssistantExamplePhrases,
+                      }
+                    : {}),
+                  ...(Array.isArray(workspaceRecord.remoteAccessAllowedEmailPatterns)
+                    ? {
+                        remoteAccessAllowedEmailPatterns:
+                          workspaceRecord.remoteAccessAllowedEmailPatterns,
+                      }
+                    : {}),
+                };
+              }),
+            }
+          : {}),
       },
     ];
   });
@@ -6262,6 +6310,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastUpdated?: string;
         lastSeen?: string;
         isHealthy?: boolean;
+        managedWorkspaces?: unknown[];
       }
     >();
 
@@ -6325,6 +6374,7 @@ app.get('/me/devices', requireAuth, async c => {
       const existing = visibleDevices.get(device.deviceId);
       const isHealthy = managedDeviceHealth.get(device.deviceId);
       const healthyTimestamp = isHealthy === true ? managedDeviceHealthCheckedAt : undefined;
+      const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
       if (existing) {
         visibleDevices.set(device.deviceId, {
           ...existing,
@@ -6332,6 +6382,11 @@ app.get('/me/devices', requireAuth, async c => {
           platform: device.platform ?? existing.platform,
           specs: device.specs ?? existing.specs,
           registrationType: 'managed',
+          ...(Array.isArray(managedWorkspaces) && managedWorkspaces.length > 0
+            ? { managedWorkspaces }
+            : Array.isArray(existing.managedWorkspaces) && existing.managedWorkspaces.length > 0
+              ? { managedWorkspaces: existing.managedWorkspaces }
+              : {}),
           tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
           ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
           lastUpdated: healthyTimestamp ?? existing.lastUpdated,
@@ -6372,6 +6427,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastUpdated: d.lastUpdated,
         lastSeen: d.lastSeen,
         isHealthy: d.isHealthy,
+        managedWorkspaces: d.managedWorkspaces,
       })),
       totalDevices: devices.length,
     });

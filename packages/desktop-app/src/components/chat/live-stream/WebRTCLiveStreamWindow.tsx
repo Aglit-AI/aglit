@@ -2,9 +2,17 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { type ToolAnnotation, WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
+import {
+  RuntimeApiEndpoint,
+  WELL_KNOWN_APP_IDS,
+  type LiveStream,
+  type ToolAnnotation,
+} from '@aglit-ai/types';
 
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -15,7 +23,6 @@ import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import {
-  PREVIEW_HEADER_HEIGHT,
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
@@ -25,9 +32,7 @@ import { getVisualStreamType } from './useVisualStreamInteraction';
 import { useWebRtcLiveStreamInteractions } from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
-import { buildDesktopFocusSelectors } from './visualStreamFocus';
 import {
-  extractNumericId,
   hasVisualStreamInteractionContext,
   resolveBrowserStreamTarget,
   resolveDesktopDisplayId,
@@ -37,32 +42,9 @@ import {
   formatFooterText,
   getLatestAnnotation,
   getVisualFrames,
-  isChromeAppId,
   isLowLevelInteractionAnnotation,
   isScopedRemoteChat,
 } from './webRtcLiveStreamShared';
-
-const isMacPlatform = (): boolean => {
-  if (typeof navigator === 'undefined') {
-    return false;
-  }
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
-};
-
-const buildBrowserAppFocusSelector = ({
-  appId,
-  appName,
-}: {
-  appId?: string | null;
-  appName?: string | null;
-}): { appId?: string; appName?: string } => {
-  const normalizedAppId = typeof appId === 'string' ? appId.trim() : '';
-  const normalizedAppName = typeof appName === 'string' ? appName.trim() : '';
-  if (!isMacPlatform()) {
-    return normalizedAppName ? { appName: normalizedAppName } : { appId: normalizedAppId };
-  }
-  return normalizedAppId ? { appId: normalizedAppId } : { appName: normalizedAppName };
-};
 
 const buildActionFrameMap = (
   visualFrames: ReturnType<typeof getVisualFrames>,
@@ -151,10 +133,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const {
     event,
     interactionBlocked = false,
-    browserProfileId,
     variant = 'full',
     fitPreviewToContent = false,
-    onClose,
     showControls = true,
     className,
     onChangeStartFrame,
@@ -164,7 +144,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onBack,
     showFooter = true,
     forceWindowChrome = false,
-    transparentHeader = false,
     allowFrameFallback: allowFrameFallbackOverride,
     suppressInternalLandscapeRotation = false,
     suppressStatusOverlay = false,
@@ -179,7 +158,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     appName,
     windowId,
     tabId,
-    tabName,
     windowName,
     frames,
     annotations,
@@ -194,11 +172,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
   const containerHeight = previewHeight - 10;
-  const previewBodyHeight = borderless
-    ? containerHeight
-    : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+  const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 
-  const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
+  const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
   const frameToActionMap = useMemo(
     () => buildActionFrameMap(visualFrames, annotations),
@@ -219,13 +195,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const footerText = useMemo(
     () => formatFooterText(filteredLatestAnnotation),
     [filteredLatestAnnotation]
-  );
-  const title = useMemo(
-    () =>
-      transparentHeader && streamType === 'desktop'
-        ? 'Desktop'
-        : deriveStreamTitle(appName, windowName, tabName),
-    [appName, streamType, tabName, transparentHeader, windowName]
   );
   const normalizedStreamStatus = typeof status === 'string' ? status.trim().toLowerCase() : '';
   const isDeadStreamStatus =
@@ -250,7 +219,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     Boolean(streamId);
   const shouldAttachDedicatedWebRtc =
     shouldUseDedicatedWebRtc && (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
-  const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
+  const { browserTabId, browserInteractionWindowId } = useMemo(
     () =>
       resolveBrowserStreamTarget({
         appId,
@@ -290,11 +259,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     streamType === 'desktop' &&
     Boolean(sessionId) &&
     Boolean(streamId);
-  const hasTerminalFrameFallback = visualFrames.length > 0 && isDeadStreamStatus;
+  const hasVisualFrameFallback = visualFrames.length > 0;
   const allowFrameFallback =
-    (allowFrameFallbackOverride ?? hasTerminalFrameFallback) &&
-    hasTerminalFrameFallback &&
-    (streamType !== 'desktop' || allowScopedRemoteDesktopFrameFallback || !isScopedRemoteChat());
+    (allowFrameFallbackOverride ?? hasVisualFrameFallback) &&
+    hasVisualFrameFallback &&
+    (!isScopedRemoteChat() ||
+      (streamType !== 'desktop' && streamType !== 'app' && streamType !== 'browser') ||
+      allowScopedRemoteDesktopFrameFallback);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -494,159 +465,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     windowName,
   });
 
-  const handleFocusWindow = useCallback(async () => {
-    if (!appId) {
-      return;
-    }
-
-    if (appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-      try {
-        await p1_desktopTools.desktop(
-          {
-            action: 'view',
-            appId: 'desktop',
-            ...(desktopDisplayId != null ? { display: desktopDisplayId } : {}),
-            fast: true,
-            visionMode: 'skip',
-          },
-          'UI: Focus desktop stream from live stream',
-          {
-            agentId,
-            sessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-      } catch (error) {
-        console.error('[WebRTCLiveStreamWindow] Failed to refocus desktop stream:', error);
-      }
-      return;
-    }
-
-    const focusDesktopChromeWindow = async () => {
-      if (!isChromeAppId(appId)) {
-        return;
-      }
-
-      const baseFocusArgs = buildBrowserAppFocusSelector({ appId, appName });
-      const titleFocusArgs =
-        typeof windowName === 'string' && windowName.trim().length > 0
-          ? { windowTitle: windowName.trim() }
-          : undefined;
-
-      const focusResult = await p1_desktopTools.desktop(
-        {
-          action: 'focus',
-          ...baseFocusArgs,
-          ...(titleFocusArgs ?? {}),
-        } as const,
-        'UI: Focus Chrome window from live stream',
-        {
-          agentId,
-          sessionId,
-          source: 'user',
-          userInitiated: true,
-        }
-      );
-
-      if (titleFocusArgs && focusResult.success === false) {
-        await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            ...baseFocusArgs,
-          } as const,
-          'UI: Focus Chrome window from live stream (fallback)',
-          {
-            agentId,
-            sessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-      }
-    };
-
-    try {
-      if (isExtensionBrowserStream) {
-        if (browserTabId == null) {
-          return;
-        }
-        await focusDesktopChromeWindow();
-        await new Promise(resolve => setTimeout(resolve, 150));
-        const switchResult = await p1_browserTools.browser(
-          {
-            action: 'switch_tab',
-            tabId: browserTabId,
-            ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
-          },
-          'UI: Focus browser tab from live stream',
-          {
-            agentId,
-            sessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        if (switchResult.isError || switchResult.success === false) {
-          await p1_desktopTools.desktop(
-            {
-              action: 'focus',
-              ...buildBrowserAppFocusSelector({ appId, appName }),
-            },
-            'UI: Fallback Chrome focus after tab switch failure',
-            {
-              agentId,
-              sessionId,
-              source: 'user',
-              userInitiated: true,
-            }
-          );
-        }
-        return;
-      }
-      const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
-      const focusSelectors = buildDesktopFocusSelectors({
-        appId,
-        appName,
-        windowTitle: windowName,
-        windowId: numericWindowId,
-      });
-
-      for (const selector of focusSelectors) {
-        const result = await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            ...selector,
-          },
-          'UI: Focus window from live stream',
-          {
-            agentId,
-            sessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        if (!result?.isError && result?.success !== false) {
-          return;
-        }
-      }
-    } catch (error) {
-      console.error('[WebRTCLiveStreamWindow] Failed to focus window:', error);
-    }
-  }, [
-    agentId,
-    appId,
-    browserInteractionWindowId,
-    browserTabId,
-    desktopDisplayId,
-    isExtensionBrowserStream,
-    sessionId,
-    appName,
-    windowId,
-    windowName,
-  ]);
-
-  const canFocusWindow = Boolean(appId && sessionId && agentId && streamType !== 'desktop');
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
     return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
@@ -658,11 +476,120 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       text: typeInput || '...',
     });
   }, [pendingModifierLabel, t, typeInput]);
+  const publishSelectedControlStream = useCallback(
+    (stream: LiveStream) => {
+      if (!sessionId || !agentId) {
+        return;
+      }
+      useLiveStreamStore.getState().updateStream(sessionId, stream, agentId);
+      onOpenStream?.(sessionId, stream.streamId, 'app_control_picker_direct_webrtc');
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${sessionId}`, {
+            detail: {
+              type: 'live_stream_expand',
+              streamId: stream.streamId,
+            },
+          })
+        );
+      }, 50);
+    },
+    [agentId, onOpenStream, sessionId]
+  );
 
   const handleSelectAppControlTarget = useCallback(
     async (target: AppControlTarget) => {
       if (!sessionId || !agentId) {
         throw new Error('A live session is required to control an app.');
+      }
+      const now = Date.now();
+      if (getRemoteRuntime().enabled) {
+        if (target.type === 'desktop') {
+          const displayId = desktopDisplayId ?? 1;
+          const result = await getRuntimeAPI().requestEndpoint(
+            RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+            {
+              input: {
+                sessionId,
+                displayId,
+                streamTransport: 'webrtc',
+                reason: 'UI: Control desktop from live stream action rail',
+                agentId,
+              },
+              query: workspaceId ? { workspaceId } : undefined,
+            }
+          );
+          if (!result?.success) {
+            throw new Error(result?.error || 'Failed to start desktop control.');
+          }
+          const streamId =
+            typeof result.streamId === 'string' && result.streamId.trim().length > 0
+              ? result.streamId.trim()
+              : `display-${displayId}`;
+          publishSelectedControlStream({
+            streamId,
+            appId: WELL_KNOWN_APP_IDS.DESKTOP,
+            appName: 'Desktop',
+            appIcon: null,
+            windowId: `display:${displayId}`,
+            windowName: 'Desktop',
+            timestamp: now,
+            createdAt: now,
+            updatedAt: now,
+            status: 'running',
+            frames: [],
+            annotations: [],
+            sessionId,
+            agentId,
+            type: 'desktop',
+          });
+          return;
+        }
+
+        if (target.type === 'browser') {
+          const tabId = String(target.tab.tabId);
+          publishSelectedControlStream({
+            streamId: tabId,
+            appId: 'com.google.Chrome',
+            appName: 'Chrome',
+            appIcon: null,
+            windowId: target.tab.windowId ?? tabId,
+            tabId,
+            tabName: target.tab.title,
+            windowName: target.tab.title || target.tab.url || 'Browser Tab',
+            timestamp: now,
+            createdAt: now,
+            updatedAt: now,
+            status: 'running',
+            frames: [],
+            annotations: [],
+            sessionId,
+            agentId,
+            type: 'browser',
+          });
+          return;
+        }
+
+        const app = target.app;
+        const targetWindowId = target.window?.id ?? app.windows?.[0]?.id ?? app.appId;
+        publishSelectedControlStream({
+          streamId: targetWindowId,
+          appId: app.appId,
+          appName: app.name,
+          appIcon: app.icon ?? null,
+          windowId: targetWindowId,
+          windowName: target.window?.title ?? app.windows?.[0]?.title ?? app.name,
+          timestamp: now,
+          createdAt: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+          annotations: [],
+          sessionId,
+          agentId,
+          type: 'app',
+        });
+        return;
       }
 
       if (target.type === 'desktop') {
@@ -698,6 +625,39 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
               ? data.windowId.trim()
               : `display-${displayId}`;
         onOpenStream?.(sessionId, nextStreamId, 'desktop_stream_app_control_picker');
+        return;
+      }
+
+      if (target.type === 'browser') {
+        const result = await p1_browserTools.browser(
+          {
+            action: 'view',
+            tabId: target.tab.tabId,
+            ...(target.tab.windowId ? { windowId: target.tab.windowId } : {}),
+          } as any,
+          'UI: Start browser WebRTC control from live stream app picker',
+          {
+            agentId,
+            hiddenFromConversation: true,
+            sessionId,
+            source: 'user',
+            userHidden: true,
+            userInitiated: true,
+            workspaceId: workspaceId ?? undefined,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || `Failed to start control for ${target.tab.title}.`);
+        }
+
+        const data = result.data as Record<string, unknown> | undefined;
+        const nextStreamId =
+          typeof data?.streamId === 'string' && data.streamId.trim().length > 0
+            ? data.streamId.trim()
+            : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+              ? data.windowId.trim()
+              : String(target.tab.tabId);
+        onOpenStream?.(sessionId, nextStreamId, 'browser_stream_app_control_picker');
         return;
       }
 
@@ -760,7 +720,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onOpenStream?.(sessionId, nextStreamId, 'desktop_stream_app_control_picker');
       }
     },
-    [agentId, desktopDisplayId, onOpenStream, sessionId, workspaceId]
+    [agentId, desktopDisplayId, onOpenStream, publishSelectedControlStream, sessionId, workspaceId]
   );
 
   const renderKeyboardActionControl = (panelPlacement: 'header' | 'dock-left') => (
@@ -775,6 +735,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
       onOpenAppPicker={() => setAppControlPickerOpen(true)}
+      onOpenDesktop={() => {
+        void handleSelectAppControlTarget({ type: 'desktop' });
+      }}
       onToggleFramesVisible={
         canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
       }
@@ -814,22 +777,15 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   return (
     <>
       <WebRTCLiveStreamPlayer
-        title={title}
-        browserProfileId={browserProfileId}
         variant={variant}
-        status={status}
         showControls={showControls}
-        onClose={onClose}
         stream={event}
-        rightContent={headerRightContent}
+        rightContent={isPreview ? headerRightContent : undefined}
         floatingRightContent={floatingRightContent}
-        onFocus={canFocusWindow ? handleFocusWindow : undefined}
         onBack={onBack}
-        hideHeaderTitle={transparentHeader && streamType === 'desktop'}
         className={className}
         borderless={borderless}
         forceWindowChrome={forceWindowChrome}
-        transparentHeader={transparentHeader}
         fitPreviewToContent={fitPreviewToContent}
         zIndex={zIndex}
         containerClasses={containerClasses}
@@ -877,7 +833,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         formatTimestamp={formatTimestamp}
         footerText={footerText}
         showFooter={showFooter}
-        framesVisible={framesVisible}
       />
       <AppControlPickerDialog
         agentId={agentId}

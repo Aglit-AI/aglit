@@ -213,10 +213,13 @@ export class DesktopInputTool extends BaseDesktopTool {
       }
 
       case 'move_cursor': {
-        const moveResult = await this.moveCursorTool.execute({
-          ...resolvedArgs,
-          action: undefined,
-        });
+        const moveResult = await this.moveCursorTool.execute(
+          {
+            ...resolvedArgs,
+            action: undefined,
+          },
+          context
+        );
         const meta = extractMetaPayload(moveResult);
         return attachResult(moveResult, {
           success: !moveResult.isError,

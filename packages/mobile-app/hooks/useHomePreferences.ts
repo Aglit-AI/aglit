@@ -8,17 +8,25 @@ const CHAT_LANDING_WORKSPACE_STORAGE_KEY = 'aglit_chat_landing_workspace_id';
 
 type UseHomePreferencesProps = {
   selectedHomeScopeValue: string;
+  selectedWorkspaceId: string;
   setSelectedHomeScopeValue: (value: string) => void;
+  setSelectedWorkspaceId: (value: string) => void;
   hasLoadedHomeScopePreferenceRef: MutableRefObject<boolean>;
   hasLoadedChatLandingWorkspacePreferenceRef: MutableRefObject<boolean>;
+  hasUserSelectedWorkspaceRef: MutableRefObject<boolean>;
+  selectedWorkspaceIdRef: MutableRefObject<string | null>;
 };
 
 export function useHomePreferences(props: UseHomePreferencesProps): void {
   const {
     selectedHomeScopeValue,
+    selectedWorkspaceId,
     setSelectedHomeScopeValue,
+    setSelectedWorkspaceId,
     hasLoadedHomeScopePreferenceRef,
     hasLoadedChatLandingWorkspacePreferenceRef,
+    hasUserSelectedWorkspaceRef,
+    selectedWorkspaceIdRef,
   } = props;
 
   useEffect(() => {
@@ -45,17 +53,32 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
 
   useEffect(() => {
     let cancelled = false;
-    const clearStoredWorkspace = async () => {
-      await SecureStore.deleteItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY).catch(() => {});
+    const loadStoredWorkspace = async () => {
+      try {
+        const stored = await SecureStore.getItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY);
+        const workspaceId = typeof stored === 'string' ? stored.trim() : '';
+        if (!cancelled && workspaceId.length > 0) {
+          hasUserSelectedWorkspaceRef.current = true;
+          selectedWorkspaceIdRef.current = workspaceId;
+          setSelectedWorkspaceId(workspaceId);
+        }
+      } catch {
+        // Ignore preference read failures.
+      }
       if (!cancelled) {
         hasLoadedChatLandingWorkspacePreferenceRef.current = true;
       }
     };
-    void clearStoredWorkspace();
+    void loadStoredWorkspace();
     return () => {
       cancelled = true;
     };
-  }, [hasLoadedChatLandingWorkspacePreferenceRef]);
+  }, [
+    hasLoadedChatLandingWorkspacePreferenceRef,
+    hasUserSelectedWorkspaceRef,
+    selectedWorkspaceIdRef,
+    setSelectedWorkspaceId,
+  ]);
 
   useEffect(() => {
     if (!hasLoadedHomeScopePreferenceRef.current) {
@@ -67,4 +90,17 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
       }
     );
   }, [hasLoadedHomeScopePreferenceRef, selectedHomeScopeValue]);
+
+  useEffect(() => {
+    if (!hasLoadedChatLandingWorkspacePreferenceRef.current) {
+      return;
+    }
+    const workspaceId = typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId.trim() : '';
+    if (workspaceId.length === 0) {
+      return;
+    }
+    void SecureStore.setItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY, workspaceId).catch(() => {
+      // Ignore preference write failures.
+    });
+  }, [hasLoadedChatLandingWorkspacePreferenceRef, selectedWorkspaceId]);
 }

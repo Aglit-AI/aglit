@@ -471,50 +471,6 @@ export class UserOAuthRouter {
     // setInterval(() => this.cleanupExpiredSessions(), 2 * 60 * 60 * 1000);
   }
 
-  private async getLocalDevRemoteDevice(): Promise<{
-    deviceId: string;
-    deviceName: string;
-  } | null> {
-    try {
-      const { container } = await import('tsyringe');
-      const remoteAccessService = container.resolve<any>('RemoteAccessService');
-      const systemSettingsService = container.resolve<any>('SystemSettingsService');
-      const status = await remoteAccessService?.getUserRemoteAccessInfo?.();
-      if (!status?.enabled) {
-        return null;
-      }
-
-      const { getDeviceInfo, getManagedRemoteAccessDeviceOverrides } =
-        await import('../services/remote/remote-access-service');
-      const managedOverrides = getManagedRemoteAccessDeviceOverrides();
-      const storedDeviceId =
-        managedOverrides.deviceId ||
-        (await systemSettingsService
-          ?.getSetting?.('remoteAccessDeviceId')
-          ?.then((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
-          ?.catch?.(() => '')) ||
-        '';
-      const storedDeviceName =
-        managedOverrides.deviceName ||
-        (await systemSettingsService
-          ?.getSetting?.('remoteAccessDeviceName')
-          ?.then((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
-          ?.catch?.(() => '')) ||
-        '';
-      const detectedDeviceName = getDeviceInfo(storedDeviceName || null).deviceName;
-      if (!storedDeviceId) {
-        return null;
-      }
-
-      return {
-        deviceId: storedDeviceId,
-        deviceName: storedDeviceName || detectedDeviceName || 'This Mac',
-      };
-    } catch {
-      return null;
-    }
-  }
-
   private async requestAuthenticatedPublicApi(
     route: string,
     input: unknown,
@@ -2406,47 +2362,6 @@ export class UserOAuthRouter {
 
   private async getRemoteDevices(_req: Request, res: Response) {
     try {
-      const localDevDevice = await this.getLocalDevRemoteDevice();
-      const currentSession = await this.getCurrentActiveSession();
-      if (localDevDevice) {
-        const now = new Date().toISOString();
-        return res.json({
-          success: true,
-          devices: [
-            {
-              deviceId: localDevDevice.deviceId,
-              deviceName: localDevDevice.deviceName,
-              enabled: true,
-              shared: false,
-              lastSeen: now,
-              lastUpdated: now,
-            },
-          ],
-          registrations: [
-            {
-              registrationType: 'personal',
-              deviceId: localDevDevice.deviceId,
-              deviceName: localDevDevice.deviceName,
-              enabled: true,
-              shared: false,
-              lastSeen: now,
-              lastUpdated: now,
-              ownerEmail: currentSession?.user?.email ?? null,
-              ownerUserId: currentSession?.user?.id ?? null,
-            },
-          ],
-          totalDevices: 1,
-          totalRegistrations: 1,
-          degraded: true,
-        });
-      }
-
-      const currentUserEmail =
-        typeof currentSession?.user?.email === 'string'
-          ? currentSession.user.email.trim().toLowerCase()
-          : '';
-      const currentUserId =
-        typeof currentSession?.user?.id === 'string' ? currentSession.user.id.trim() : '';
       let response:
         | { ok: true; status: number; payload: any }
         | { ok: false; status: number; payload: any };
@@ -2476,52 +2391,9 @@ export class UserOAuthRouter {
 
       const payload =
         response.payload && typeof response.payload === 'object' ? response.payload : {};
-      const rawRegistrations = Array.isArray((payload as any).registrations)
-        ? [...(payload as any).registrations]
-        : [];
-      const ownedRegistrations = rawRegistrations.filter((registration: any) => {
-        if (registration?.registrationType !== 'personal') {
-          return false;
-        }
-
-        const ownerEmail =
-          typeof registration?.ownerEmail === 'string'
-            ? registration.ownerEmail.trim().toLowerCase()
-            : '';
-        const ownerUserId =
-          typeof registration?.ownerUserId === 'string' ? registration.ownerUserId.trim() : '';
-
-        if (currentUserEmail && ownerEmail === currentUserEmail) {
-          return true;
-        }
-
-        if (currentUserId && ownerUserId === currentUserId) {
-          return true;
-        }
-
-        return false;
-      });
-      const ownedDeviceIds = new Set(
-        ownedRegistrations
-          .map((registration: any) =>
-            typeof registration?.deviceId === 'string' ? registration.deviceId.trim() : ''
-          )
-          .filter(Boolean)
-      );
-      const devices = Array.isArray((payload as any).devices)
-        ? [...(payload as any).devices].filter(
-            (device: any) =>
-              typeof device?.deviceId === 'string' && ownedDeviceIds.has(device.deviceId.trim())
-          )
-        : [];
-      const registrations = [...ownedRegistrations];
       return res.status(response.status).json({
         ...(payload as object),
         success: true,
-        devices,
-        registrations,
-        totalDevices: devices.length,
-        totalRegistrations: registrations.length,
       });
     } catch (error) {
       return res.status(500).json({
@@ -3431,6 +3303,179 @@ export class UserOAuthRouter {
         message: `Failed to read Google OAuth session storage${detail}.`,
         tokenScopes: [],
       };
+    }
+  }
+
+  static async getGoogleAccessTokensForScopes(
+    storageManager: FileStorageManager,
+    requiredScopes: string[]
+  ): Promise<
+    | {
+        ok: true;
+        tokens: Array<{
+          accessToken: string;
+          scopes: string[];
+          email: string;
+          sessionId: string;
+        }>;
+      }
+    | {
+        ok: false;
+        reason: 'google_oauth_required' | 'google_scope_missing';
+        message: string;
+        tokenScopes: string[];
+      }
+  > {
+    const normalizedRequiredScopes = normalizeScopeList(requiredScopes);
+
+    try {
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+
+      if (!unifiedStorage?.userSessions || Object.keys(unifiedStorage.userSessions).length === 0) {
+        return {
+          ok: false,
+          reason: 'google_oauth_required',
+          message: 'No Google OAuth sessions found in local oauth storage.',
+          tokenScopes: [],
+        };
+      }
+
+      const candidates = Object.values(unifiedStorage.userSessions)
+        .filter(session => normalizePublicApiRefreshProvider(session.user.provider) === 'google')
+        .filter(session => {
+          if (session.session.isActive) {
+            return true;
+          }
+          return Boolean(session.tokens.refreshToken || session.tokens.accessToken);
+        })
+        .sort((a, b) => {
+          const requiredScopeKey = getRequiredGoogleScopeKey(normalizedRequiredScopes);
+          if (a.session.isActive !== b.session.isActive) {
+            return a.session.isActive ? -1 : 1;
+          }
+          const leftExact =
+            (a.tokens.scopeKey ?? buildGoogleScopeKey(a.tokens.scopes ?? [])) === requiredScopeKey;
+          const rightExact =
+            (b.tokens.scopeKey ?? buildGoogleScopeKey(b.tokens.scopes ?? [])) === requiredScopeKey;
+          if (leftExact !== rightExact) {
+            return leftExact ? -1 : 1;
+          }
+          return (
+            new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
+          );
+        });
+
+      if (candidates.length === 0) {
+        return {
+          ok: false,
+          reason: 'google_oauth_required',
+          message: 'No Google OAuth sessions found in local oauth storage.',
+          tokenScopes: [],
+        };
+      }
+
+      let workingStorage = unifiedStorage;
+      let observedTokenScopes: string[] = [];
+      const tokens: Array<{
+        accessToken: string;
+        scopes: string[];
+        email: string;
+        sessionId: string;
+      }> = [];
+      const seenEmails = new Set<string>();
+
+      for (const candidateSession of candidates) {
+        const normalizedEmail = normalizeGoogleSessionEmail(candidateSession.user.email);
+        if (!normalizedEmail || seenEmails.has(normalizedEmail)) {
+          continue;
+        }
+
+        let workingSession = candidateSession;
+        let accessToken = workingSession.tokens.accessToken || '';
+
+        if (!accessToken && !workingSession.tokens.refreshToken) {
+          continue;
+        }
+
+        let verified: Awaited<ReturnType<typeof verifyGoogleTokenScopes>> =
+          accessToken.length > 0
+            ? await verifyGoogleTokenScopes(accessToken)
+            : {
+                ok: false,
+                status: 0,
+                error: 'missing_access_token',
+              };
+
+        if (
+          (!verified.ok || !hasAllScopes(verified.scopes, normalizedRequiredScopes)) &&
+          workingSession.tokens.refreshToken
+        ) {
+          const refreshedSession = await UserOAuthRouter.refreshSpecificSessionAccessToken(
+            storageManager,
+            workingStorage,
+            workingSession
+          );
+          if (refreshedSession?.tokens.accessToken) {
+            workingSession = refreshedSession;
+            workingStorage = OAuthStorageHelper.addSession(workingStorage, refreshedSession);
+            accessToken = refreshedSession.tokens.accessToken;
+            verified = await verifyGoogleTokenScopes(accessToken);
+          }
+        }
+
+        if (!verified.ok) {
+          continue;
+        }
+
+        observedTokenScopes = verified.scopes;
+        if (!hasAllScopes(verified.scopes, normalizedRequiredScopes)) {
+          continue;
+        }
+
+        seenEmails.add(normalizedEmail);
+        tokens.push({
+          accessToken,
+          scopes: verified.scopes,
+          email: normalizedEmail,
+          sessionId: workingSession.sessionId,
+        });
+      }
+
+      if (tokens.length > 0) {
+        return { ok: true, tokens };
+      }
+
+      return {
+        ok: false,
+        reason: observedTokenScopes.length > 0 ? 'google_scope_missing' : 'google_oauth_required',
+        message:
+          observedTokenScopes.length > 0
+            ? `Google token is missing required scopes: ${normalizedRequiredScopes.join(', ')}`
+            : 'No Google OAuth session with usable Gmail access was found.',
+        tokenScopes: observedTokenScopes,
+      };
+    } catch (error) {
+      const singleToken = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+        storageManager,
+        requiredScopes
+      );
+      if (singleToken.ok) {
+        return {
+          ok: true,
+          tokens: [
+            {
+              accessToken: singleToken.accessToken,
+              scopes: singleToken.scopes,
+              email: '',
+              sessionId: 'default',
+            },
+          ],
+        };
+      }
+      return singleToken;
     }
   }
 

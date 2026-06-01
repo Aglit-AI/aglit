@@ -5,10 +5,10 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 import path from 'path';
 import type { TaskSchedulerService as TaskSchedulerServiceType } from './task-scheduler-service';
 
-((globalThis as unknown) as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+(globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
   ReadableStream;
-((globalThis as unknown) as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
-((globalThis as unknown) as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+(globalThis as unknown as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
   MessageChannel;
 
 jest.mock('sharp', () => {
@@ -58,6 +58,7 @@ type PrivateTaskSchedulerService = {
     listTasks: jest.Mock;
     getTask: jest.Mock;
     updateTask: jest.Mock;
+    listTaskRuns: jest.Mock;
     recordTaskRun: jest.Mock;
     getProcessedEmailMessageIds: jest.Mock;
     getConsumedEmailMessageIds: jest.Mock;
@@ -102,6 +103,7 @@ const createService = (): PrivateTaskSchedulerService => {
     listTasks: jest.fn(async () => []),
     getTask: jest.fn(async () => null),
     updateTask: jest.fn(async (_taskId, updates) => updates),
+    listTaskRuns: jest.fn(async () => []),
     recordTaskRun: jest.fn(async (_taskId, run) => run),
     getProcessedEmailMessageIds: jest.fn(async () => []),
     getConsumedEmailMessageIds: jest.fn(async () => []),
@@ -156,6 +158,7 @@ const createConstructedService = (): TaskSchedulerServiceType =>
       listTasks: jest.fn(async () => []),
       getTask: jest.fn(async () => null),
       updateTask: jest.fn(async (_taskId, updates) => updates),
+      listTaskRuns: jest.fn(async () => []),
       recordTaskRun: jest.fn(async (_taskId, run) => run),
       getProcessedEmailMessageIds: jest.fn(async () => []),
       getConsumedEmailMessageIds: jest.fn(async () => []),
@@ -228,6 +231,8 @@ describe('TaskSchedulerService polling interval', () => {
     );
 
     service.start();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(tickSpy).toHaveBeenCalledTimes(1);
 
     jest.advanceTimersByTime(5_000);
@@ -960,9 +965,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(result.status).toBe('failed');
     expect(result.error?.message).toContain('did not send a final email response');
     expect(context.nodes['node-email-no-final']?.status).toBe('failed');
-    expect(
-      context.nodes['node-email-no-final']?.metadata?.chatEmailRelayFinalResponseMissing
-    ).toBe(true);
+    expect(context.nodes['node-email-no-final']?.metadata?.chatEmailRelayFinalResponseMissing).toBe(
+      true
+    );
   });
 
   it('adds Slack context to chat prompts and binds Slack thread to session', async () => {
@@ -1476,6 +1481,94 @@ describe('TaskSchedulerService chat task session routing', () => {
       })
     );
     expect(service.emailRelayService.bindInboundToSession).not.toHaveBeenCalled();
+  });
+
+  it('does not route an email webhook that is already being handled as a follow-up', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Please reply to this email.',
+      threadId: 'thread-inflight-webhook-1',
+      messageId: 'message-inflight-webhook-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['miki@aglit.ai'],
+      ccEmails: [],
+      subject: 'Miki duplicate suppression',
+    };
+    (service as any).inFlightEmailMessageIds.add(inbound.messageId);
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-inflight-1');
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: [] });
+    expect(service.emailRelayService.resolveSessionForInbound).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+    expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
+  });
+
+  it('claims email webhook messages until the started task run completes', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Please reply to this email.',
+      threadId: 'thread-claim-webhook-1',
+      messageId: 'message-claim-webhook-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['miki@aglit.ai'],
+      ccEmails: [],
+      subject: 'Miki duplicate suppression',
+    };
+    const task = {
+      id: 'task-email-webhook-claim',
+      status: 'active',
+      trigger: [{ type: 'webhook', eventType: 'email.received' }],
+    } as any;
+    let resolveCompletion!: () => void;
+    const completion = new Promise<void>(resolve => {
+      resolveCompletion = resolve;
+    });
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.taskService.listTasks.mockResolvedValue([task]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-webhook-claim',
+      sessionId: 'session-email-webhook-claim',
+      completion,
+    });
+
+    const firstResult = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+    const secondResult = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(firstResult).toEqual({ matchedTaskIds: [task.id] });
+    expect(secondResult).toEqual({ matchedTaskIds: [] });
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+    expect((service as any).inFlightEmailMessageIds.has(inbound.messageId)).toBe(true);
+    expect(service.taskService.markEmailMessageProcessed).not.toHaveBeenCalled();
+
+    resolveCompletion();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      task.id,
+      inbound.messageId
+    );
+    expect((service as any).inFlightEmailMessageIds.has(inbound.messageId)).toBe(false);
   });
 
   it('binds inbound email metadata before task execution starts', async () => {

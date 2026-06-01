@@ -596,6 +596,31 @@ function referenceIdsOverlap(left: string | undefined, right: string | undefined
   return referenceIdMatches(leftAliases, right);
 }
 
+function parseManagedWorkspaceIdScope(): Set<string> {
+  if (process.env.AGLIT_MANAGED_DEVICE !== '1') {
+    return new Set();
+  }
+  const raw = process.env.AGLIT_MANAGED_WORKSPACE_IDS;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return new Set();
+  }
+  const aliases = new Set<string>();
+  for (const entry of raw.split(',')) {
+    for (const alias of getWorkspaceReferenceIdAliases(entry)) {
+      aliases.add(alias);
+    }
+  }
+  return aliases;
+}
+
+function isReferenceAllowedByManagedWorkspaceScope(reference: PackageReferenceRecord): boolean {
+  const scopedWorkspaceIds = parseManagedWorkspaceIdScope();
+  if (scopedWorkspaceIds.size === 0) {
+    return true;
+  }
+  return referenceIdMatches(scopedWorkspaceIds, reference.id);
+}
+
 function normalizeReferenceIdentityPart(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
@@ -1342,7 +1367,9 @@ async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]>
     logWorkspaceServiceTrace('listBundledPackageReferences:cacheHit', {
       expiresInMs: bundledPackageReferencesCache.expiresAt - now,
     });
-    return bundledPackageReferencesCache.result;
+    return (await bundledPackageReferencesCache.result).filter(
+      isReferenceAllowedByManagedWorkspaceScope
+    );
   }
 
   logWorkspaceServiceTrace('listBundledPackageReferences:cacheMiss');
@@ -1356,7 +1383,7 @@ async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]>
     result,
     expiresAt: now + BUNDLED_PACKAGE_REFERENCES_CACHE_TTL_MS,
   };
-  return result;
+  return (await result).filter(isReferenceAllowedByManagedWorkspaceScope);
 }
 
 async function loadPackageManifest(

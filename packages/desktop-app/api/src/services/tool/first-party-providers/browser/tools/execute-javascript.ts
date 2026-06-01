@@ -338,7 +338,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         sessionId,
         streamId,
         label: windowInfo.appName ?? appId,
-        streamType: 'app',
+        streamType: 'browser',
         captureTarget: {
           type: 'app',
           appId,

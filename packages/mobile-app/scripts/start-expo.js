@@ -1100,31 +1100,31 @@ function setEnvDefault(key, value, { override = false } = {}) {
 }
 
 function applyProductionEndpointDefaults({ override = false } = {}) {
-  const apiBaseUrl = 'https://app.aglit.ai/api';
-  const appHostUrl = 'https://app.aglit.ai';
-  const remoteAccessApiUrl = 'https://app.aglit.ai/remote-access/api';
-  const oauthCallbackUrl = 'https://app.aglit.ai/oauth/callback';
+  const apiRootUrl = 'https://app.aglit.ai';
+  const apiBaseUrl = `${apiRootUrl}/api`;
+  const remoteAccessApiUrl = `${apiRootUrl}/remote-access/api`;
+  const oauthCallbackUrl = `${apiRootUrl}/oauth/callback`;
   const endpointDefaults = {
     EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
     EXPO_PUBLIC_API_BASE_URL_IOS: apiBaseUrl,
     EXPO_PUBLIC_API_BASE_URL_ANDROID: apiBaseUrl,
     EXPO_PUBLIC_API_BASE_URL_MACOS: apiBaseUrl,
     EXPO_PUBLIC_API_BASE_URL_WINDOWS: apiBaseUrl,
-    EXPO_PUBLIC_CHAT_HOST_URL: appHostUrl,
-    EXPO_PUBLIC_CHAT_HOST_URL_IOS: appHostUrl,
-    EXPO_PUBLIC_CHAT_HOST_URL_ANDROID: appHostUrl,
-    EXPO_PUBLIC_CHAT_HOST_URL_MACOS: appHostUrl,
-    EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS: appHostUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_IOS: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_ANDROID: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_MACOS: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS: apiRootUrl,
     EXPO_PUBLIC_REMOTE_ACCESS_API_URL: remoteAccessApiUrl,
     EXPO_PUBLIC_REMOTE_ACCESS_API_URL_IOS: remoteAccessApiUrl,
     EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID: remoteAccessApiUrl,
     EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS: remoteAccessApiUrl,
     EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS: remoteAccessApiUrl,
-    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL: appHostUrl,
-    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS: appHostUrl,
-    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID: appHostUrl,
-    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS: appHostUrl,
-    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS: appHostUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS: apiRootUrl,
     EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI: oauthCallbackUrl,
     EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_IOS: oauthCallbackUrl,
     EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_ANDROID: oauthCallbackUrl,

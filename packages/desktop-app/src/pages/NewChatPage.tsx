@@ -110,6 +110,7 @@ import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore'
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import type { ApiAgent } from '../types/api';
@@ -149,9 +150,7 @@ const toEmailLocalPart = (value: string): string =>
 const getTaskSequenceAgentId = (task: UITask): string | null => {
   const sequenceTool = task.sequence?.tool;
   const agentId = sequenceTool?.config?.agentId;
-  return typeof agentId === 'string' && agentId.trim().length > 0
-    ? agentId.trim()
-    : null;
+  return typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
 };
 
 const getTaskAssociatedAgentId = (task: UITask): string | null => {
@@ -887,6 +886,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
+  const selectedWorkspaceSelectionMode = useSelectedWorkspaceStore(state => state.selectionMode);
   const remoteHeaderWorkspaces = React.useMemo(
     () =>
       isRemoteScopedLocation()
@@ -910,7 +910,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
   }, [remoteHeaderWorkspaces, selectedWorkspace.id]);
   React.useEffect(() => {
-    if (!routeWorkspaceId) {
+    if (!routeWorkspaceId || selectedWorkspaceSelectionMode !== 'auto') {
       return;
     }
     const matchingWorkspace = workspaces.find(
@@ -920,7 +920,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     setSelectedWorkspaceId(matchingWorkspace.id, { selectionMode: 'auto' });
-  }, [routeWorkspaceId, selectedWorkspace.id, setSelectedWorkspaceId, workspaces]);
+  }, [
+    routeWorkspaceId,
+    selectedWorkspace.id,
+    selectedWorkspaceSelectionMode,
+    setSelectedWorkspaceId,
+    workspaces,
+  ]);
   const resolvedRemoteWorkspaceId = forcedReferenceId || routeWorkspaceId || null;
   const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
   const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
@@ -3459,7 +3465,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         {remoteHeaderSelectedDeviceId ||
         remoteHeaderWorkspaces.length > 0 ||
         (hasRoutedWorkspaceScope && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
-        (!isRemoteScopedPage && canShowWorkspaceSelector) ? (
+        canShowWorkspaceSelector ? (
           <div className="mb-3 mt-1 flex items-center justify-end gap-3">
             {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
               remoteHeaderWorkspaces.length > 0) &&
@@ -3492,7 +3498,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 onRefresh={refreshWorkspaces}
                 refreshing={refreshingWorkspaces}
               />
-            ) : !isRemoteScopedPage && canShowWorkspaceSelector ? (
+            ) : canShowWorkspaceSelector ? (
               <WorkspaceSelector
                 workspaces={workspaces}
                 selectedId={selectedWorkspace.id}

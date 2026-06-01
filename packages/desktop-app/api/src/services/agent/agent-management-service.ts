@@ -1554,44 +1554,19 @@ export class AgentManagementService {
     );
   }
 
-  private isMcpStdioToolSource(source?: string | null): boolean {
-    if (typeof source !== 'string') {
-      return false;
-    }
-    const normalized = source.trim().toLowerCase();
-    return normalized === 'mcp_stdio' || normalized === 'mcp-stdio' || normalized === 'mcpstdio';
-  }
-
   private resolveToolResponseSoftTimeoutMillis(
     toolId?: string,
     toolArgs?: Record<string, any> | null,
-    options?: {
+    _options?: {
       userInitiated?: boolean;
       source?: string | null;
     }
   ): number | null {
-    // Scope response soft-timeouts to MCP stdio callers only.
-    // Desktop/web/native callers should receive final tool completion directly.
-    if (!this.isMcpStdioToolSource(options?.source)) {
-      return null;
-    }
-
     if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
-      return null;
-    }
-    if (options?.userInitiated === true || options?.source === 'user') {
       return null;
     }
 
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : null;
-    if (
-      toolId === 'p1_chat' &&
-      action !== 'send_message' &&
-      action !== 'queue_message' &&
-      action !== 'view'
-    ) {
-      return null;
-    }
     if (toolId === 'p1_file' && action === 'image_to_text') {
       // OCR can pay a one-time vision-worker cold start cost; avoid premature deferred responses.
       return Math.max(Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS), 45) * 1000;
@@ -1662,10 +1637,6 @@ export class AgentManagementService {
       return null;
     }
 
-    // Keep generation/edit tools with known long queue times out of auto-recovery.
-    if (/meshy/i.test(targetToolId)) {
-      return null;
-    }
     if (/^custom_web_/i.test(targetToolId)) {
       return DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS;
     }
@@ -6250,6 +6221,7 @@ try {
           displayName: toolDisplayName,
           ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           toolId: resolvedToolIdForMetadata,
+          source: typeof _meta?.source === 'string' ? _meta.source : undefined,
         };
         if (resolvedChatProvider === 'aglit' || toolName === 'p1_chat' || toolName === 'p1_task') {
           appendAglitProxyDebugLog('agent_management_execute_tool', {
@@ -8390,10 +8362,6 @@ try {
     requestedToolName: string;
     args?: Record<string, any>;
   }): boolean | null {
-    if (this.actionNameLooksSensitiveForApproval(params.args)) {
-      return true;
-    }
-
     const approvalPolicy = this.resolveToolActionApprovalPolicy(
       params.tool,
       params.requestedToolName,
@@ -8407,6 +8375,12 @@ try {
     }
     if (approvalPolicy === 'reversible') {
       return this.containsSensitiveApprovalMutation(params.args);
+    }
+    if (this.extractToolRiskScore(params.args) !== null) {
+      return null;
+    }
+    if (this.actionNameLooksSensitiveForApproval(params.args)) {
+      return true;
     }
     return null;
   }

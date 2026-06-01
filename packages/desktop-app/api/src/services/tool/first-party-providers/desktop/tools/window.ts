@@ -1119,7 +1119,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
       }
 
       case 'move_cursor': {
-        return this.moveCursorTool.execute({ ...args, action: undefined });
+        return this.moveCursorTool.execute({ ...args, action: undefined }, context);
       }
 
       case 'get_cursor_position': {

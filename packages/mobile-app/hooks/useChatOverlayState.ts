@@ -255,8 +255,7 @@ export function useChatOverlayState({
       : null;
   const renderedTargetDeviceId = resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId);
   const remoteApiBaseUrl = useMemo(
-    () =>
-      resolveRemoteAccessApiUrlForDevice(renderedTargetDeviceId || null).replace(/\/+$/, ''),
+    () => resolveRemoteAccessApiUrlForDevice(renderedTargetDeviceId || null).replace(/\/+$/, ''),
     [renderedTargetDeviceId]
   );
   const cachedPrefetchedHtmlEntry = useMemo(
@@ -426,14 +425,17 @@ export function useChatOverlayState({
     warmChatOpenTimeoutRef,
   ]);
 
-  const renderedChatTargetDeviceId = resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId);
+  const renderedChatTargetDeviceId = resolveTargetDeviceId(
+    renderedChatTarget,
+    activeRemoteDeviceId
+  );
   const renderedSurfaceMode =
     renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal'
       ? 'remote-surface'
       : 'chat';
   const targetRemoteSession = renderedChatTargetDeviceId
-    ? remoteSessionByDevice[renderedChatTargetDeviceId] ??
-      remoteSessionByDeviceRef.current[renderedChatTargetDeviceId]
+    ? (remoteSessionByDevice[renderedChatTargetDeviceId] ??
+      remoteSessionByDeviceRef.current[renderedChatTargetDeviceId])
     : null;
   const targetRemoteSessionId =
     typeof targetRemoteSession?.sessionId === 'string' &&
@@ -467,11 +469,14 @@ export function useChatOverlayState({
     (canUseCurrentRemoteSessionFallback ? remoteSessionTokenRef.current : null);
   const publicSessionIdToRestore = publicSessionIdRef.current;
   const csrfTokenToRestore = csrfTokenRef.current;
-  const signingKeysToRestore = canUseCurrentRemoteSessionFallback ? signingKeysRef.current : null;
-  const encryptionKeysToRestore =
-    !shouldRestoreEncryptionMaterial || !canUseCurrentRemoteSessionFallback
-      ? null
-      : encryptionKeysRef.current && targetServerPublicKey
+  const shouldInjectRemoteSurfaceKeyMaterial = renderedSurfaceMode === 'remote-surface';
+  const signingKeysToRestore =
+    canUseCurrentRemoteSessionFallback || shouldInjectRemoteSurfaceKeyMaterial
+      ? signingKeysRef.current
+      : null;
+  const encryptionKeysToRestore = !shouldRestoreEncryptionMaterial
+    ? null
+    : encryptionKeysRef.current && targetServerPublicKey
       ? {
           ...encryptionKeysRef.current,
           serverPublicKeyBase64: targetServerPublicKey,
@@ -480,7 +485,6 @@ export function useChatOverlayState({
   const clientInstanceIdToRestore = clientInstanceIdRef.current;
   const derivedAesKeyBase64ToRestore =
     shouldRestoreEncryptionMaterial &&
-    canUseCurrentRemoteSessionFallback &&
     derivedAesKeyRef.current &&
     (!targetServerPublicKey ||
       encryptionKeysRef.current?.serverPublicKeyBase64 === targetServerPublicKey)

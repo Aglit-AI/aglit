@@ -1628,6 +1628,7 @@ Options:
   --submit-beta-review - Submit external TestFlight build for beta review (default with --testflight)
   --no-submit-beta-review - Skip external TestFlight beta review
   --agentic-submit   - Fallback: use local Aglit/Computer Use to submit in App Store Connect UI
+  --skip-git         - Skip git commit/tag/push
 
 Examples:
   pnpm run deploy:ios                 # Build, upload, and add to TestFlight groups
@@ -1673,6 +1674,7 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
+  const skipGit = args.includes('--skip-git');
   const submitForReview =
     args.includes('--submit-for-review') || process.env.IOS_SUBMIT_FOR_REVIEW === '1';
   const submitToTestFlight =
@@ -1722,6 +1724,9 @@ async function main() {
   }
   if (agenticSubmit) {
     log('Will use local Aglit/Computer Use fallback for App Store Connect submission');
+  }
+  if (skipGit) {
+    log('Skipping git commit/tag/push');
   }
 
   if (buildOnly && (submitForReview || submitToTestFlight || agenticSubmit)) {
@@ -1891,7 +1896,7 @@ async function main() {
     }
 
     // 4. Commit and push (unless upload-only)
-    if (!uploadOnly && !submitOnly) {
+    if (!uploadOnly && !submitOnly && !skipGit) {
       commitAndTag(newVersion, newBuild);
     }
 

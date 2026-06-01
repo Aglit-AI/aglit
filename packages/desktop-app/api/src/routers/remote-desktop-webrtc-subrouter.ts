@@ -5,7 +5,7 @@ import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,
   getRemoteDesktopWebRtcIceServers,
-  resolveRemoteDesktopWebRtcIceServers,
+  resolveRemoteDesktopWebRtcIceServersAsync,
   summarizeRemoteDesktopWebRtcIceServers,
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
@@ -431,6 +431,9 @@ export function addRemoteDesktopWebRtcRoutes(
         }
 
         const requestedTarget = getRequestedTarget(req.body);
+        const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
+          readWorkerIceServersHeader(req)
+        );
         console.log(`📡 [${logPrefix}] WebRTC session create:start`, {
           chatSessionId,
           agentId: requestAgentId,
@@ -438,6 +441,7 @@ export function addRemoteDesktopWebRtcRoutes(
           target: requestedTarget ?? null,
           hasRemoteSession: Boolean(req.remoteSession),
           hasEncryptionKey: Boolean(req.encryptionKey),
+          iceServers: summarizeRemoteDesktopWebRtcIceServers(iceServers),
         });
         const webrtc = getRemoteDesktopWebRtcService();
         const session = webrtc.createSession(
@@ -445,9 +449,9 @@ export function addRemoteDesktopWebRtcRoutes(
           chatSessionId,
           streamId,
           requestedTarget,
-          resolveRemoteDesktopWebRtcIceServers(readWorkerIceServersHeader(req))
+          iceServers
         );
-        const iceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+        const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
         emitEventToSession(chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: chatSessionId,
@@ -455,7 +459,7 @@ export function addRemoteDesktopWebRtcRoutes(
             streamId,
             webrtcSessionId: session.sessionId,
             chatSessionId,
-            iceServers,
+            iceServers: sessionIceServers,
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
             ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
             ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
@@ -470,7 +474,7 @@ export function addRemoteDesktopWebRtcRoutes(
           streamId,
           webrtcSessionId: session.sessionId,
           chatSessionId,
-          iceServers,
+          iceServers: sessionIceServers,
           ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
           ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
           ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
@@ -486,7 +490,7 @@ export function addRemoteDesktopWebRtcRoutes(
           agentId: requestAgentId,
           streamId,
           webrtcSessionId: session.sessionId,
-          iceServers: summarizeRemoteDesktopWebRtcIceServers(iceServers),
+          iceServers: summarizeRemoteDesktopWebRtcIceServers(sessionIceServers),
           elapsedMs: Date.now() - startedAt,
         });
         return res.json({
@@ -495,7 +499,7 @@ export function addRemoteDesktopWebRtcRoutes(
           chatSessionId: session.chatSessionId,
           streamId: session.streamId,
           target: session.target,
-          iceServers,
+          iceServers: sessionIceServers,
           createdAt: session.createdAt,
         });
       } catch (error: any) {

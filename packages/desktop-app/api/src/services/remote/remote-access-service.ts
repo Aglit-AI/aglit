@@ -996,6 +996,9 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   public async setWorkerModeEnabled(enabled: boolean): Promise<void> {
+    if (process.env.AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS === '1') {
+      enabled = false;
+    }
     const changed = this.workerModeEnabled !== enabled;
     if (changed) {
       this.workerModeEnabled = enabled;

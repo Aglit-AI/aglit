@@ -230,6 +230,7 @@ export type DesktopStreamCaptureTarget =
     };
 
 type StreamTransportMode = 'frames' | 'webrtc';
+type VisualDesktopStreamType = 'desktop' | 'app' | 'browser';
 
 /**
  * Derive minimal stream identity fields from capture target.
@@ -237,7 +238,7 @@ type StreamTransportMode = 'frames' | 'webrtc';
  */
 const deriveStreamIdentity = async (
   target: DesktopStreamCaptureTarget | undefined,
-  streamType: 'desktop' | 'app',
+  streamType: VisualDesktopStreamType,
   label: string | undefined,
   options?: { windowManager?: WindowManagementService | null }
 ): Promise<WindowIdentitySeed> => {
@@ -247,7 +248,13 @@ const deriveStreamIdentity = async (
   if (!target) {
     const defaultName =
       fallbackLabel ??
-      (streamType === 'app' ? 'Application' : streamType === 'desktop' ? 'Desktop' : 'Stream');
+      (streamType === 'app'
+        ? 'Application'
+        : streamType === 'browser'
+          ? 'Browser'
+          : streamType === 'desktop'
+            ? 'Desktop'
+            : 'Stream');
     console.warn(
       `⚠️ [DesktopService] deriveStreamIdentity: No target provided for streamType=${streamType}, using fallback. label=${fallbackLabel ?? 'none'}`
     );
@@ -337,7 +344,7 @@ export class DesktopService {
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
   private static readonly MIN_FRAME_CAPTURE_INTERVAL_MS = 2000;
-  private static readonly INTERACTIVE_WEBRTC_FALLBACK_CAPTURE_INTERVAL_MS = 10000;
+  private static readonly INTERACTIVE_WEBRTC_THUMBNAIL_CAPTURE_INTERVAL_MS = 30000;
   private static readonly MAX_PERSISTED_LIVE_STREAM_FRAMES = 180;
   private static readonly RECORDING_CAPTURE_INTERVAL_MS = (() => {
     const parsed = Number(process.env.AGLIT_RECORDING_CAPTURE_INTERVAL_MS);
@@ -402,11 +409,11 @@ export class DesktopService {
   ): number {
     const requestedIntervalMs =
       this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
-    // For interactive WebRTC, the screenshot loop is only a fallback/audit surface.
-    // Keep it much colder so it does not contend with the native live stream path.
+    // For interactive WebRTC, screenshots only refresh the thumbnail/last-frame
+    // audit surface. Keep them cold so the native media track remains the live path.
     if (streamTransport === 'webrtc' && this.interactiveStreams.has(key)) {
       return Math.max(
-        DesktopService.INTERACTIVE_WEBRTC_FALLBACK_CAPTURE_INTERVAL_MS,
+        DesktopService.INTERACTIVE_WEBRTC_THUMBNAIL_CAPTURE_INTERVAL_MS,
         requestedIntervalMs
       );
     }
@@ -818,7 +825,7 @@ export class DesktopService {
     streamId: string;
     label: string;
     url?: string;
-    streamType?: 'desktop' | 'app';
+    streamType?: VisualDesktopStreamType;
     captureTarget?: DesktopStreamCaptureTarget;
     alwaysOn?: boolean;
     allowInactiveSession?: boolean;
@@ -1085,7 +1092,14 @@ export class DesktopService {
     const rawAppId = metadata?.appId as string | undefined;
     const displayId = metadata?.displayId as string | number | undefined;
     const appId = rawAppId || (displayId ? 'desktop' : 'desktop');
-    const streamType: 'desktop' | 'app' = appId === 'desktop' ? 'desktop' : 'app';
+    const metadataStreamType =
+      metadata?.streamType === 'desktop' ||
+      metadata?.streamType === 'app' ||
+      metadata?.streamType === 'browser'
+        ? metadata.streamType
+        : undefined;
+    const streamType: VisualDesktopStreamType =
+      metadataStreamType ?? (appId === 'desktop' ? 'desktop' : 'app');
 
     const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
     const extension = path.extname(hostPath).toLowerCase();
@@ -1129,7 +1143,7 @@ export class DesktopService {
             sessionId,
             streamId,
             label: (metadata.appName as string) || appId,
-            streamType: 'app',
+            streamType,
             captureTarget: target,
           });
           captureTarget = this.desktopStreamCaptureTargets.get(key);
@@ -1211,6 +1225,7 @@ export class DesktopService {
         sessionId,
         agentId,
         appId: identity.appId,
+        type: streamType,
         windowId: identity.windowId,
         timestamp,
         // Content via frames array - frontend renders directly from this
@@ -1230,6 +1245,7 @@ export class DesktopService {
         sessionId,
         agentId,
         appId: identity.appId,
+        type: streamType,
         windowId: identity.windowId,
         timestamp,
         updatedAt: timestamp,
@@ -1246,7 +1262,7 @@ export class DesktopService {
     streamId: string,
     reason?: string,
     _label = 'Desktop',
-    streamType: 'desktop' | 'app' = 'desktop'
+    streamType: VisualDesktopStreamType = 'desktop'
   ): Promise<void> {
     if (!this.liveStreamControllerService) {
       console.warn(
@@ -1504,7 +1520,7 @@ export class DesktopService {
         continue;
       }
 
-      const streamType: 'desktop' | 'app' = target.type === 'app' ? 'app' : 'desktop';
+      const streamType: VisualDesktopStreamType = target.type === 'app' ? 'app' : 'desktop';
       const label = this.desktopStreamLabels.get(key) || (streamType === 'app' ? 'App' : 'Desktop');
 
       void this.startDesktopStreamCaptureLoop({
@@ -1526,7 +1542,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    streamType: 'desktop' | 'app';
+    streamType: VisualDesktopStreamType;
     captureTarget: DesktopStreamCaptureTarget;
     streamTransport?: StreamTransportMode;
     label?: string;
@@ -1625,9 +1641,9 @@ export class DesktopService {
           await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
         }
 
-        // Stop any existing frame capture loop before changing transport. WebRTC
-        // owns live video through the peer connection; frame fallback is only for
-        // dead/history surfaces and should not run beside an active live stream.
+        // Stop any existing loop before changing transport. WebRTC keeps a cold
+        // persisted snapshot loop for thumbnails/last-frame audit only; live
+        // playback must stay on the native WebRTC media track.
         const stopCaptureStartedAt = Date.now();
         await this.stopDesktopCaptureForStream(key);
         const stopDesktopCaptureMs = Date.now() - stopCaptureStartedAt;
@@ -1662,15 +1678,13 @@ export class DesktopService {
         }
 
         const restartFallbackCaptureStartedAt = Date.now();
-        if (requestedTransport !== 'webrtc') {
-          void this.startDesktopStreamCaptureLoop({
-            agentId,
-            sessionId,
-            streamId,
-            streamType,
-            label,
-          });
-        }
+        void this.startDesktopStreamCaptureLoop({
+          agentId,
+          sessionId,
+          streamId,
+          streamType,
+          label,
+        });
         const restartFallbackCaptureKickoffMs = Date.now() - restartFallbackCaptureStartedAt;
 
         // Enable interactive mode for faster frame broadcasts
@@ -2133,7 +2147,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    streamType: 'desktop' | 'app';
+    streamType: VisualDesktopStreamType;
     label: string;
     captureTarget: DesktopStreamCaptureTarget;
   }): Promise<boolean> {
@@ -2222,7 +2236,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    streamType: 'desktop' | 'app';
+    streamType: VisualDesktopStreamType;
     label: string;
   }): void {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
@@ -2273,7 +2287,7 @@ export class DesktopService {
       agentId: string;
       sessionId: string;
       streamId: string;
-      streamType: 'desktop' | 'app';
+      streamType: VisualDesktopStreamType;
       label: string;
     },
     captureLoopToken: number
@@ -2520,7 +2534,10 @@ export class DesktopService {
 
     // Check for inactivity timeout
     const lastActivity = this.streamLastActivity.get(key);
-    const skipInactivityTimeout = params.streamType === 'desktop' || params.streamType === 'app';
+    const skipInactivityTimeout =
+      params.streamType === 'desktop' ||
+      params.streamType === 'app' ||
+      params.streamType === 'browser';
     if (
       !isAlwaysOn &&
       !skipInactivityTimeout &&
@@ -2605,7 +2622,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    streamType: 'desktop' | 'app';
+    streamType: VisualDesktopStreamType;
     label: string;
     key: string;
     captureTarget: DesktopStreamCaptureTarget;
@@ -2698,7 +2715,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    streamType: 'desktop' | 'app';
+    streamType: VisualDesktopStreamType;
     label: string;
     captureTarget: DesktopStreamCaptureTarget;
     metadata?: Record<string, unknown>;
@@ -2813,6 +2830,7 @@ export class DesktopService {
 
     const metadataForPublish: Record<string, any> = {
       ...(params.metadata ?? {}),
+      streamType: params.streamType,
     };
     // Add identity info to metadata so publishDesktopFrame can derive streamType
     if (params.captureTarget.type === 'app') {
@@ -2934,7 +2952,7 @@ export class DesktopService {
     agentId: string,
     sessionId: string,
     streamId: string,
-    streamType: 'desktop' | 'app'
+    streamType: VisualDesktopStreamType
   ): string | null {
     const streamIdStr = String(streamId ?? '');
     const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
@@ -2958,7 +2976,7 @@ export class DesktopService {
     agentId: string,
     sessionId: string,
     streamId: string,
-    streamType: 'desktop' | 'app'
+    streamType: VisualDesktopStreamType
   ): Promise<void> {
     const framesDir = this.getPersistedLiveStreamFramesDir(
       agentId,

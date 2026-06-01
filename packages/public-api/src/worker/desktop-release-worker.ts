@@ -183,22 +183,18 @@ const createAssetProxyResponse = async (
     );
   }
 
-  if (downloadUrl.includes('/repos/') && downloadUrl.includes('/assets/')) {
-    const response = await fetch(downloadUrl, {
-      headers: {
-        ...createGitHubHeaders(env),
-        Accept: 'application/octet-stream',
-      },
-      redirect: 'follow',
-    });
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
-  }
-
-  return Response.redirect(downloadUrl, 302);
+  const response = await fetch(downloadUrl, {
+    headers: {
+      ...createGitHubHeaders(env),
+      Accept: 'application/octet-stream',
+    },
+    redirect: 'follow',
+  });
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 };
 
 const rewriteDesktopReleaseManifest = (

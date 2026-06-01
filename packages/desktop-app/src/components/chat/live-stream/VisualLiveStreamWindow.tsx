@@ -352,7 +352,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     status,
   } = event;
   const { t } = useTypedTranslation();
-  const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
+  const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
 
   const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
     () =>
@@ -2094,7 +2094,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
                   <div
-                    className="relative"
+                    className="relative rounded border border-slate-500/45 bg-slate-950/80 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.85)]"
                     style={{ width: 56, height: 35 }}
                     data-frame-index={originalFrameIndex}
                   >

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream, SessionConversation } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
@@ -13,6 +13,8 @@ import {
 type SessionContextEntry = {
   liveStreamSnapshots?: Record<string, LiveStream> | null;
 };
+
+const PUBLIC_STREAM_SNAPSHOT_REFRESH_MS = 5_000;
 
 const isResolvedChatSessionId = (value: string | null | undefined): value is string => {
   if (typeof value !== 'string') {
@@ -53,6 +55,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     sessionContextRef,
   } = params;
   const publicStateBackfillAttemptAtRef = useRef<Record<string, number>>({});
+  const [retainedPublicStreams, setRetainedPublicStreams] = useState<LiveStream[]>([]);
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
     if (
@@ -84,7 +87,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     return 0;
   }, []);
 
-  const liveStreams = useMemo<LiveStream[]>(() => {
+  const storeLiveStreams = useMemo<LiveStream[]>(() => {
     const storeEntries = liveStreamMap ? (Object.values(liveStreamMap) as LiveStream[]) : [];
     if (storeEntries.length === 0) {
       return [];
@@ -93,6 +96,25 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       (a, b) => resolveActivityTimestamp(b) - resolveActivityTimestamp(a)
     );
   }, [liveStreamMap, resolveActivityTimestamp]);
+
+  useEffect(() => {
+    if (!isPublicLayout || storeLiveStreams.length === 0) {
+      return;
+    }
+    const visualStoreStreams = storeLiveStreams.filter(
+      stream => getVisualFrames(stream).length > 0
+    );
+    if (visualStoreStreams.length > 0) {
+      setRetainedPublicStreams(visualStoreStreams);
+    }
+  }, [isPublicLayout, storeLiveStreams]);
+
+  const liveStreams = useMemo<LiveStream[]>(() => {
+    if (!isPublicLayout || storeLiveStreams.length > 0) {
+      return storeLiveStreams;
+    }
+    return retainedPublicStreams;
+  }, [isPublicLayout, retainedPublicStreams, storeLiveStreams]);
 
   const resolveStreamEntryRecency = useCallback((entry: LiveStream): number => {
     if (
@@ -345,6 +367,60 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     currentSession?.id,
     isPublicLayout,
     orderedStreams,
+    sessionId,
+    workspaceId,
+  ]);
+
+  useEffect(() => {
+    if (!isPublicLayout) {
+      return;
+    }
+    const targetSessionId = sessionId ?? currentSession?.id ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
+    if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId) {
+      return;
+    }
+
+    let cancelled = false;
+    const refreshSnapshots = async () => {
+      try {
+        const state = await runtimeAPI.getLiveStreamState(
+          targetSessionId,
+          targetAgentId,
+          workspaceId ?? undefined
+        );
+        if (cancelled || !state || typeof state !== 'object') {
+          return;
+        }
+        const snapshotEntries = Object.values(state);
+        if (snapshotEntries.length === 0) {
+          return;
+        }
+        applySnapshotsToLiveStreamStore(
+          targetSessionId,
+          targetAgentId,
+          state as Record<string, LiveStream>,
+          { force: true }
+        );
+      } catch (error) {
+        console.warn(
+          '[useChatDialogLiveStreamsView] Failed to refresh public stream snapshots:',
+          error
+        );
+      }
+    };
+
+    const interval = window.setInterval(refreshSnapshots, PUBLIC_STREAM_SNAPSHOT_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [
+    agentId,
+    applySnapshotsToLiveStreamStore,
+    currentSession?.agentId,
+    currentSession?.id,
+    isPublicLayout,
     sessionId,
     workspaceId,
   ]);

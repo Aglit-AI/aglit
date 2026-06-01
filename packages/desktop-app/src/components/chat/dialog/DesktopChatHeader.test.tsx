@@ -399,7 +399,7 @@ describe('DesktopChatHeader', () => {
     await cleanup();
   });
 
-  it('does not render the legacy computer button', async () => {
+  it('renders the desktop button when remote computer control is available', async () => {
     const onOpenComputer = jest.fn();
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
@@ -413,13 +413,19 @@ describe('DesktopChatHeader', () => {
     );
 
     const computerButton = host.querySelector('button[aria-label="Open desktop"]');
-    expect(computerButton).toBeNull();
-    expect(onOpenComputer).not.toHaveBeenCalled();
+    expect(computerButton).not.toBeNull();
+    expect(computerButton?.getAttribute('aria-pressed')).toBe('true');
+    if (computerButton) {
+      await act(async () => {
+        fireEvent.click(computerButton);
+      });
+    }
+    expect(onOpenComputer).toHaveBeenCalledTimes(1);
 
     await cleanup();
   });
 
-  it('places the agent menu before terminal controls', async () => {
+  it('places the agent menu before desktop and terminal controls', async () => {
     const onOpenTerminal = jest.fn();
     const onOpenComputer = jest.fn();
     const { host, cleanup } = await renderHeader(
@@ -445,10 +451,16 @@ describe('DesktopChatHeader', () => {
 
     expect(menuButton).not.toBeNull();
     expect(terminalButton).not.toBeNull();
-    expect(computerButton).toBeNull();
-    if (!menuButton || !terminalButton) {
+    expect(computerButton).not.toBeNull();
+    if (!menuButton || !computerButton || !terminalButton) {
       throw new Error('Expected chat header action controls to render');
     }
+    expect(menuButton.compareDocumentPosition(computerButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(computerButton.compareDocumentPosition(terminalButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
     expect(menuButton.compareDocumentPosition(terminalButton)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );

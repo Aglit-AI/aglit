@@ -1,12 +1,28 @@
 import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
 
 describe('resolveWebRtcLiveStreamRenderState', () => {
-  it('keeps showing and refreshing fallback frames while WebRTC has a track but no decoded frames', () => {
+  it('does not mask WebRTC decode failures with fallback frames by default', () => {
     expect(
       resolveWebRtcLiveStreamRenderState({
         hasFallbackFrame: true,
         hasConnectedRemoteVideoTrack: true,
         hasRenderableVideo: false,
+      })
+    ).toEqual({
+      waitingForDecodedVideo: true,
+      showFallbackFrame: false,
+      showStatusOverlay: true,
+      shouldRefreshFallbackFrame: true,
+    });
+  });
+
+  it('can explicitly show fallback frames for audit/history surfaces', () => {
+    expect(
+      resolveWebRtcLiveStreamRenderState({
+        hasFallbackFrame: true,
+        hasConnectedRemoteVideoTrack: true,
+        hasRenderableVideo: false,
+        allowLiveFrameFallback: true,
       })
     ).toEqual({
       waitingForDecodedVideo: true,

@@ -457,3 +457,115 @@ describe('UserOAuthRouter Google mailbox status', () => {
     );
   });
 });
+
+describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
+  it('returns every registered Gmail OAuth mailbox that satisfies the requested scopes', async () => {
+    const requiredScopes = [
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
+    ];
+    const unifiedStorage: UnifiedOAuthStorage = {
+      ...OAuthStorageHelper.createEmptyStorage(),
+      userSessions: {
+        'google-demo': {
+          sessionId: 'google-demo',
+          user: {
+            id: 'google_demo',
+            userId: 'user-demo',
+            email: 'allen@aglit.ai',
+            firstName: 'Demo',
+            lastName: 'Aglit',
+            provider: 'google',
+            providerId: 'demo',
+          },
+          tokens: {
+            accessToken: 'token-demo',
+            refreshToken: 'refresh-demo',
+            tokenType: 'Bearer',
+            expiresAt: '2099-04-19T00:00:00.000Z',
+            scopes: requiredScopes,
+            scopeKey: 'gsuite',
+          },
+          session: {
+            createdAt: '2026-04-19T00:00:00.000Z',
+            lastActivity: '2026-04-19T08:00:00.000Z',
+            expiresAt: '2099-04-20T00:00:00.000Z',
+            isActive: true,
+          },
+        },
+        'google-team': {
+          sessionId: 'google-team',
+          user: {
+            id: 'google_team',
+            userId: 'user-team',
+            email: 'allen@aglit.ai',
+            firstName: 'Team',
+            lastName: 'Demo',
+            provider: 'google',
+            providerId: 'team',
+          },
+          tokens: {
+            accessToken: 'token-team',
+            refreshToken: 'refresh-team',
+            tokenType: 'Bearer',
+            expiresAt: '2099-04-19T00:00:00.000Z',
+            scopes: requiredScopes,
+            scopeKey: 'gsuite',
+          },
+          session: {
+            createdAt: '2026-04-19T00:00:00.000Z',
+            lastActivity: '2026-04-19T08:01:00.000Z',
+            expiresAt: '2099-04-20T00:00:00.000Z',
+            isActive: true,
+          },
+        },
+      },
+      activeSessionIndex: {
+        'allen@aglit.ai': 'google-demo',
+        'allen@aglit.ai': 'google-team',
+      },
+      metadata: {
+        lastUpdated: '2026-04-19T08:01:00.000Z',
+        totalSessions: 2,
+        activeSessionCount: 2,
+      },
+    };
+    const storageManager = {
+      get: jest.fn().mockResolvedValue(unifiedStorage),
+      put: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        scope: requiredScopes.join(' '),
+      }),
+    }) as any;
+
+    const result = await UserOAuthRouter.getGoogleAccessTokensForScopes(
+      storageManager,
+      requiredScopes
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      tokens: [
+        expect.objectContaining({
+          accessToken: 'token-team',
+          email: 'allen@aglit.ai',
+          sessionId: 'google-team',
+        }),
+        expect.objectContaining({
+          accessToken: 'token-demo',
+          email: 'allen@aglit.ai',
+          sessionId: 'google-demo',
+        }),
+      ],
+    });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+});

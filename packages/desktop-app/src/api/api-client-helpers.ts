@@ -7,6 +7,7 @@ export interface APIRequest<TBody = unknown> {
   rawResponse?: boolean;
   isFormData?: boolean;
   skipCache?: boolean;
+  skipRemoteContext?: boolean;
   sessionOwnerRetryAttempted?: boolean;
   publicAuthRecoveryAttempted?: boolean;
   tunnelRetryCount?: number;

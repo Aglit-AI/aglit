@@ -25,6 +25,7 @@ import {
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
+import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 
 const terminalLaunchPromises = new Map<string, Promise<TerminalSessionDescriptor>>();
 const TERMINAL_LAUNCH_REUSE_TIMEOUT_MS = 15000;
@@ -136,6 +137,7 @@ export function RemoteTerminalPage() {
   const querySessionId = readRemoteSurfaceQueryParam('sessionId');
   const queryAgentId = readRemoteSurfaceQueryParam('agentId');
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const pushRoute = useRemoteRouteStore(state => state.pushRoute);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -538,6 +540,36 @@ export function RemoteTerminalPage() {
       terminalLaunchPromises.delete(launchKey);
     }
   }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession]);
+
+  const handleOpenChat = useCallback(async () => {
+    const repaired = await ensureRemoteBrowserSession();
+    if (!repaired) {
+      return;
+    }
+    const ensured = await ensureSession();
+    pushRoute({
+      view: 'chat',
+      sessionId: ensured.sessionId,
+      agentId:
+        effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId,
+      sessionInitAgentId: ensured.agentId,
+      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+    });
+    notifyRemoteChatSessionChanged(
+      ensured.sessionId,
+      effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId
+    );
+  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, pushRoute]);
+
+  useEffect(() => {
+    const listener = () => {
+      void handleOpenChat();
+    };
+    window.addEventListener('aglit:remote-surface-open-chat', listener);
+    return () => {
+      window.removeEventListener('aglit:remote-surface-open-chat', listener);
+    };
+  }, [handleOpenChat]);
 
   const renderMobileAwareStatus = (screen: ReactElement) =>
     isMobileEmbed ? (

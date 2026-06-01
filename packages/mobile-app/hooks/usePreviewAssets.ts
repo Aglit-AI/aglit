@@ -3,7 +3,6 @@ import { useCallback, useMemo } from 'react';
 import {
   REMOTE_ACCESS_API_URL,
   REMOTE_SURFACE_HOST_URL,
-  buildRemoteDeviceApiOrigin,
 } from '../config/mobileRuntimeConfig';
 import {
   arrayBufferToBase64,
@@ -31,26 +30,12 @@ const resolveDeviceApiProtectedAssetUrl = (
   value: string | null | undefined,
   deviceId: string | null | undefined
 ): string | null => {
+  void deviceId;
   const resolved = resolveRemoteProtectedAssetUrl(value);
   if (!resolved || !isProtectedSessionAssetUrl(resolved)) {
     return resolved;
   }
-  const deviceApiOrigin = buildRemoteDeviceApiOrigin(deviceId);
-  if (!deviceApiOrigin) {
-    return resolved;
-  }
-  try {
-    const parsed = new URL(resolved, REMOTE_ACCESS_API_URL);
-    if (!/^\/remote-access\/api(?:\/|$)/i.test(parsed.pathname)) {
-      return resolved;
-    }
-    const rebased = new URL(parsed.pathname, deviceApiOrigin);
-    rebased.search = parsed.search;
-    rebased.hash = parsed.hash;
-    return rebased.toString();
-  } catch {
-    return resolved;
-  }
+  return resolved;
 };
 
 export function usePreviewAssets(props: UsePreviewAssetsProps) {

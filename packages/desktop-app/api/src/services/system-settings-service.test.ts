@@ -37,4 +37,14 @@ describe('SystemSettingsService', () => {
 
     await expect(service.getToolApprovalMode()).resolves.toBe('all');
   });
+
+  it('defaults biometric tool approval to disabled unless explicitly enabled', async () => {
+    await expect(createService({}).isBiometricToolApprovalEnabled()).resolves.toBe(false);
+    await expect(
+      createService({ biometricToolApprovalEnabled: false }).isBiometricToolApprovalEnabled()
+    ).resolves.toBe(false);
+    await expect(
+      createService({ biometricToolApprovalEnabled: true }).isBiometricToolApprovalEnabled()
+    ).resolves.toBe(true);
+  });
 });

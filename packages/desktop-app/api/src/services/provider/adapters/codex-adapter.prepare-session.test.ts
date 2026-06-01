@@ -257,6 +257,7 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.computer_use=false');
     expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=true');
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.image_generation=true');
 
     const overridden = adapter.sanitizeArgs(['-c', 'features.computer_use=true'], 'hello');
     expect(overridden.cliArgs.filter(arg => arg === 'features.computer_use=true')).toHaveLength(1);
@@ -273,6 +274,18 @@ describe('CodexAdapter prepareSession', () => {
     expect(overridden.cliArgs).not.toContain('features.memories=true');
   });
 
+  it('keeps Codex native image generation enabled unless explicitly overridden', () => {
+    const adapter = new CodexAdapter();
+
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.image_generation=true');
+
+    const overridden = adapter.sanitizeArgs(['-c', 'features.image_generation=false'], 'hello');
+    expect(
+      overridden.cliArgs.filter(arg => arg === 'features.image_generation=false')
+    ).toHaveLength(1);
+    expect(overridden.cliArgs).not.toContain('features.image_generation=true');
+  });
+
   it('includes p1_file guardrails only when p1_file is available', () => {
     const adapter = new CodexAdapter();
 
@@ -284,6 +297,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(withFileTool).toContain('`p1_file` action="search_paths" with `file_pattern`');
     expect(withFileTool).toContain('`p1_file` action="search_content" with `pattern`');
     expect(withFileTool).toContain('Never use provider-native edit tools');
+    expect(withFileTool).toContain('Codex may expose `imagegen` as a native skill');
+    expect(withFileTool).toContain('not a `p1_custom` target');
     expect(withFileTool).not.toContain('action="list"');
 
     const withoutFileTool = adapter.getProviderToolGuardrail({
@@ -292,6 +307,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(withoutFileTool).not.toContain('FILE READS:');
     expect(withoutFileTool).not.toContain('`p1_file` action="view"');
     expect(withoutFileTool).toContain('`view_image` tool');
+    expect(withoutFileTool).toContain('Codex may expose `imagegen` as a native skill');
     expect(withoutFileTool).not.toContain('CODEX COMPUTER USE:');
   });
 

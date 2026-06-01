@@ -2,8 +2,10 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { container } from 'tsyringe';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
+import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
 import {
   enumerateWindows,
   getAppIconBase64,
@@ -16,6 +18,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 export interface DesktopSessionRouterDependencies {
   desktopService: DesktopService;
   desktopCapturerService?: WindowRecordingService;
+  chromeExtensionService?: ChromeExtensionService;
 }
 
 export function createDesktopSessionRouter(
@@ -77,6 +80,55 @@ export function createDesktopSessionRouter(
     } catch (error) {
       console.error('List running applications error:', error);
       res.status(500).json({ error: 'Failed to list running applications' });
+    }
+  };
+
+  const listBrowserTabsHandler = async (req: Request, res: Response) => {
+    try {
+      const rawWindowId = req.query.browserWindowId ?? req.query.windowId;
+      const browserWindowId =
+        typeof rawWindowId === 'string' && /^\d+$/.test(rawWindowId.trim())
+          ? Number(rawWindowId.trim())
+          : typeof rawWindowId === 'number' && Number.isFinite(rawWindowId)
+            ? Math.trunc(rawWindowId)
+            : undefined;
+      const chromeExtensionService =
+        deps.chromeExtensionService ??
+        (() => {
+          try {
+            return container.resolve(ChromeExtensionService);
+          } catch {
+            return null;
+          }
+        })();
+      if (!chromeExtensionService) {
+        return res.json({ tabs: [], totalTabs: 0, runtime: 'chrome-extension-unavailable' });
+      }
+
+      const extensionTabs = await chromeExtensionService.listTabs({ skipAvailabilityCheck: true });
+      const tabs = extensionTabs
+        .filter(tab => browserWindowId === undefined || tab.windowId === browserWindowId)
+        .map(tab => ({
+          tabId: tab.id,
+          index: tab.index,
+          url: typeof tab.url === 'string' ? tab.url : '',
+          title:
+            typeof tab.title === 'string' && tab.title.trim().length > 0
+              ? tab.title.trim()
+              : 'Browser Tab',
+          isActive: Boolean(tab.active),
+          ...(typeof tab.windowId === 'number' ? { windowId: tab.windowId } : {}),
+        }));
+
+      res.json({
+        tabs,
+        totalTabs: tabs.length,
+        activeTabIndex: tabs.findIndex(tab => tab.isActive),
+        runtime: 'chrome-extension-direct',
+      });
+    } catch (error) {
+      console.error('List browser tabs error:', error);
+      res.status(500).json({ error: 'Failed to list browser tabs' });
     }
   };
 
@@ -222,6 +274,11 @@ export function createDesktopSessionRouter(
       path: '/running-applications',
       method: 'GET',
       handler: listRunningAppsHandler,
+    },
+    {
+      path: '/browser-tabs',
+      method: 'GET',
+      handler: listBrowserTabsHandler,
     },
     {
       path: '/windows',

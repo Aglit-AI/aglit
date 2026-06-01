@@ -38,7 +38,7 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   RemoteDesktopWebRtcService,
   getRemoteDesktopWebRtcIceServers,
-  resolveRemoteDesktopWebRtcIceServers,
+  resolveRemoteDesktopWebRtcIceServersAsync,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import {
@@ -831,14 +831,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const sessionEventSubscriber = (event: Record<string, unknown>) => {
         if (res.writableEnded) {
+          handleDisconnect();
           return;
         }
         try {
           const ok = writeRemoteSseData(remoteReq, res, event);
-          consecutiveWriteFailures = 0;
           if (!ok) {
             throw new Error('Failed to write SSE payload');
           }
+          consecutiveWriteFailures = 0;
         } catch (error) {
           consecutiveWriteFailures++;
           console.error(
@@ -1487,14 +1488,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         req.query.remoteAuthUserEmail.trim().length > 0
           ? req.query.remoteAuthUserEmail.trim()
           : undefined;
+      const workspaceId = extractWorkspaceIdFromRequest(req) ?? undefined;
 
       const result = await chatHistoryService.getRecentConversations({
         ...(agentId ? { agentId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         limit,
         offset,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
-        includeMessages: false,
+        includeMessages: Boolean(workspaceId || remoteAuthUserEmail),
         includeToolExecutions: false,
         includeHidden,
         ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
@@ -2066,6 +2069,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           error: 'agentId is required',
         });
       }
+      const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
+        readWorkerWebRtcIceServersHeader(req)
+      );
       const session = remoteDesktopWebRtcService.createSession(
         requestAgentId,
         sessionId,
@@ -2076,9 +2082,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ...(windowId ? { windowId } : {}),
           ...(displayId != null ? { displayId } : {}),
         },
-        resolveRemoteDesktopWebRtcIceServers(readWorkerWebRtcIceServersHeader(req))
+        iceServers
       );
-      const iceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+      const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
       emitEventToSession(sessionId, {
         type: 'remote_desktop_webrtc_request',
         sessionId,
@@ -2086,7 +2092,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           streamId,
           webrtcSessionId: session.sessionId,
           chatSessionId: sessionId,
-          iceServers,
+          iceServers: sessionIceServers,
           ...(streamType ? { streamType } : {}),
           ...(appId ? { appId } : {}),
           ...(windowId ? { windowId } : {}),
@@ -2099,7 +2105,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         webrtcSessionId: session.sessionId,
         chatSessionId: sessionId,
         ...(requestAgentId ? { agentId: requestAgentId } : {}),
-        iceServers,
+        iceServers: sessionIceServers,
         ...(streamType ? { streamType } : {}),
         ...(appId ? { appId } : {}),
         ...(windowId ? { windowId } : {}),
@@ -2111,7 +2117,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         chatSessionId: session.chatSessionId,
         streamId: session.streamId,
         target: session.target,
-        iceServers,
+        iceServers: sessionIceServers,
         createdAt: session.createdAt,
       });
     } catch (error: any) {

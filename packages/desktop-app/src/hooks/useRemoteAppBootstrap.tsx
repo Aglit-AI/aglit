@@ -28,10 +28,10 @@ import {
   clearRemoteSessionToken,
   getApiUrl,
   getPublicRemoteDeviceId,
+  getRemotePublicApiAuthHeaders,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
-  getRemotePublicApiAuthHeaders,
   getRemoteUserAuthHeaders,
   isRemoteAccessAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
@@ -66,7 +66,11 @@ import {
   buildRemoteAuthenticatedAccountState,
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
-import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
+import {
+  type RemoteSurfaceAuthPayload,
+  authenticateRemoteSurface,
+  checkRemoteSurfaceAuth,
+} from '../utils/remoteSurfaceAuthApi';
 
 const clearStaleRemoteWorkspaceSessionState = (): void => {
   clearRemoteSessionToken();
@@ -169,6 +173,10 @@ const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const isWorkspaceBootstrapFallbackPayload = (
+  payload: RemoteSurfaceAuthPayload | null | undefined
+): boolean => payload?.fallback === 'workspace_bootstrap';
 
 const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
   for (const value of values) {
@@ -545,6 +553,42 @@ const normalizeRemoteHeaderDevices = (
             (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0
           ) as string[])
         : undefined;
+      const managedWorkspaces = Array.isArray(
+        (entry as { managedWorkspaces?: unknown }).managedWorkspaces
+      )
+        ? (entry as { managedWorkspaces: unknown[] }).managedWorkspaces
+            .map(workspace => {
+              if (!workspace || typeof workspace !== 'object') {
+                return null;
+              }
+              const record = workspace as Record<string, unknown>;
+              const workspaceId =
+                typeof record.workspaceId === 'string' ? record.workspaceId.trim() : '';
+              const slug = typeof record.slug === 'string' ? record.slug.trim() : '';
+              const companyId = typeof record.companyId === 'string' ? record.companyId.trim() : '';
+              const companyName =
+                typeof record.companyName === 'string' ? record.companyName.trim() : '';
+              if (!workspaceId && !slug && !companyId && !companyName) {
+                return null;
+              }
+              return {
+                ...(workspaceId ? { workspaceId } : {}),
+                ...(slug ? { slug } : {}),
+                ...(companyId ? { companyId } : {}),
+                ...(companyName ? { companyName } : {}),
+              };
+            })
+            .filter(
+              (
+                workspace
+              ): workspace is {
+                workspaceId?: string;
+                slug?: string;
+                companyId?: string;
+                companyName?: string;
+              } => workspace !== null
+            )
+        : undefined;
       return {
         deviceId,
         deviceName,
@@ -570,6 +614,7 @@ const normalizeRemoteHeaderDevices = (
         ...(typeof (entry as { teamId?: unknown }).teamId === 'string'
           ? { teamId: (entry as { teamId: string }).teamId.trim() }
           : {}),
+        ...(managedWorkspaces && managedWorkspaces.length > 0 ? { managedWorkspaces } : {}),
         ...(tags && tags.length > 0 ? { tags } : {}),
       };
     })
@@ -1632,6 +1677,51 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const payloadSessionToken = readTrimmedString(payload?.sessionToken);
         const payloadSessionId =
           readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
+        const isWorkspaceBootstrapFallback = isWorkspaceBootstrapFallbackPayload(payload);
+        if (isWorkspaceBootstrapFallback && (!payloadSessionId || !payloadSessionToken)) {
+          const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail().catch(() => null);
+          const accountState = buildRemoteAuthenticatedAccountState({
+            authenticatedEmail: payload?.authenticatedEmail,
+            fetchedUserEmail,
+          });
+          if (fetchedUserEmail) {
+            await loadRemoteUserDeviceList(publicApiClient)
+              .then(devicesResponse => {
+                const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+                if (userDevices.length === 0) {
+                  return;
+                }
+                setRemoteHeaderDevices(userDevices);
+                const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+                const selectedUserDevice = authenticatedDeviceId
+                  ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+                  : null;
+                setRemoteHeaderSelectedDeviceId(
+                  selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
+                );
+              })
+              .catch((error: unknown) => {
+                console.warn(
+                  '[RemoteSurface] Failed to refresh fallback-authenticated user device list',
+                  error
+                );
+              });
+            await refreshRemoteUserDeviceNames();
+          }
+          setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
+          setAuthenticatedAccountLabel(accountState.label);
+          setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
+          setError(null);
+          setShowLoginDialog(false);
+          setShowTwoFactorPage(false);
+          setIsAuthenticated(true);
+          setRemoteRuntimeAuthReady(true);
+          lastAuthenticatedScopeRef.current = {
+            workspaceId: resolvedWorkspaceId || workspaceReferenceId || null,
+            deviceId: payloadDeviceId || effectiveDeviceId || null,
+          };
+          return;
+        }
         let bootstrap: PublicApiSecurityBootstrapResult | null = null;
         if (
           !payloadSessionId ||
@@ -2000,6 +2090,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
       setError(null);
       setRemoteHeaderSelectedDeviceId(normalized);
+      const targetDevice = remoteHeaderDevices.find(device => device.deviceId === normalized);
+      const targetWorkspaceId =
+        targetDevice?.managedWorkspaces
+          ?.find(workspace => workspace.workspaceId?.trim())
+          ?.workspaceId?.trim() || null;
+      if (targetWorkspaceId) {
+        replaceRoute({
+          deviceId: normalized,
+          workspaceId: targetWorkspaceId,
+          view: 'new-chat',
+          sessionId: null,
+        });
+        return;
+      }
       if (!workspaceReferenceId) {
         const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(normalized);
         if (fallbackWorkspaceId) {
@@ -2019,7 +2123,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         sessionId: null,
       });
     },
-    [deviceId, remoteHeaderSelectedDeviceId, replaceRoute, workspaceReferenceId]
+    [remoteHeaderDevices, remoteHeaderSelectedDeviceId, replaceRoute, workspaceReferenceId]
   );
 
   const handleRemoteHeaderDeviceDelete = useCallback(

@@ -1,4 +1,4 @@
-import type { ChatUIMode } from '@aglit-ai/types';
+import { buildRemoteBrowserRoutePath, type ChatUIMode } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import {
@@ -183,6 +183,15 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.pathname = buildRemoteAccessViewPath(deviceId, workspaceId, {
       page: nextState.view,
       sessionId: nextState.sessionId,
+    });
+  } else if (deviceId && nextState.view === 'chat' && nextState.sessionId) {
+    url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
+      deviceId,
+      sessionId: nextState.sessionId,
+    });
+  } else if (deviceId && (nextState.view === 'chat' || nextState.view === 'new-chat')) {
+    url.pathname = buildRemoteBrowserRoutePath('deviceChat', {
+      deviceId,
     });
   } else if (deviceId && (nextState.view === 'computer' || nextState.view === 'terminal')) {
     url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, nextState.view);

@@ -1,0 +1,810 @@
+import * as http from 'http';
+import * as fs from 'fs';
+import * as path from 'path';
+import { spawn, type ChildProcess } from 'child_process';
+
+import { PathManager } from '../../utils/path-manager';
+import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
+
+type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
+
+type RuntimeGeneration = {
+  id: string;
+  appPath: string;
+  mainPort: number;
+  remotePort: number;
+  pid?: number;
+  status: GenerationStatus;
+  startedAt: number;
+  promotedAt?: number;
+  drainingSince?: number;
+  stoppedAt?: number;
+  lastHealth?: RuntimeHealth;
+  lastError?: string;
+};
+
+type RuntimeHealth = {
+  ok: boolean;
+  mainOk: boolean;
+  remoteOk: boolean;
+  checkedAt: number;
+  error?: string;
+};
+
+type RuntimeDrainStatus = {
+  activeProviderInvocations: number;
+  activeTerminalSessions: number;
+  activeWebRtcSessions: number;
+  activeSessionIds: string[];
+};
+
+type SupervisorState = {
+  activeGenerationId: string | null;
+  generations: Record<string, RuntimeGeneration>;
+  sessionPins: Record<string, string>;
+  updatedAt: number;
+};
+
+type SupervisorOptions = {
+  host?: string;
+  stableRemotePort?: number;
+  firstGenerationMainPort?: number;
+  firstGenerationRemotePort?: number;
+  appPath?: string;
+  autostartGeneration?: boolean;
+  startTunnel?: boolean;
+};
+
+const CONTROL_PREFIX = '/__aglit/deploy';
+const DEFAULT_MAIN_PORT = 49217;
+const DEFAULT_REMOTE_PORT = 49218;
+const GENERATION_PORT_STRIDE = 20;
+const HEALTH_TIMEOUT_MS = 2500;
+const PROMOTE_TIMEOUT_MS = 45_000;
+const ROUTED_VERIFY_TIMEOUT_MS = 30_000;
+const DRAIN_IDLE_TTL_MS = 30_000;
+const DRAIN_MAX_TTL_MS = 30 * 60_000;
+
+const readIntEnv = (name: string, fallback: number): number => {
+  const parsed = Number.parseInt((process.env[name] || '').trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const now = () => Date.now();
+
+const jsonResponse = (res: http.ServerResponse, status: number, payload: unknown): void => {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(payload));
+};
+
+const readRequestBody = async (req: http.IncomingMessage): Promise<Record<string, unknown>> => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  if (chunks.length === 0) {
+    return {};
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+
+const fetchOk = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<boolean> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  timeout.unref?.();
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<T | null> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  timeout.unref?.();
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) {
+      return null;
+    }
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<number | null> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  timeout.unref?.();
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    return response.status;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const defaultAppPath = (): string => {
+  const managedAppPath = (process.env.AGLIT_MANAGED_APP_PATH || '').trim();
+  if (managedAppPath) {
+    return managedAppPath;
+  }
+  const execPath = process.execPath || '';
+  if (execPath.includes('.app/Contents/MacOS/')) {
+    return path.resolve(execPath, '../../..');
+  }
+  return execPath;
+};
+
+const resolveAppExecutable = (appPath: string): string => {
+  if (appPath.endsWith('.app')) {
+    return path.join(appPath, 'Contents', 'MacOS', 'Aglit AI');
+  }
+  return appPath;
+};
+
+const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
+  const keys = new Set<string>();
+  const rawUrl = req.url || '/';
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl, `http://${req.headers.host || '127.0.0.1'}`);
+  } catch {
+    parsed = new URL('/', 'http://127.0.0.1');
+  }
+
+  for (const param of ['sessionId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'windowId']) {
+    const value = parsed.searchParams.get(param)?.trim();
+    if (value) {
+      keys.add(`${param}:${value}`);
+    }
+  }
+
+  const pathSegments = parsed.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  for (let index = 0; index < pathSegments.length; index += 1) {
+    const segment = pathSegments[index];
+    const next = pathSegments[index + 1];
+    if (!next) {
+      continue;
+    }
+    if (segment === 'chats') {
+      keys.add(`sessionId:${next}`);
+    } else if (segment === 'sessions') {
+      keys.add(`webrtcSessionId:${next}`);
+    } else if (segment === 'terminal-sessions') {
+      keys.add(`windowId:${next}`);
+    }
+  }
+
+  return [...keys];
+};
+
+const clonePublicState = (state: SupervisorState): SupervisorState => ({
+  activeGenerationId: state.activeGenerationId,
+  updatedAt: state.updatedAt,
+  sessionPins: { ...state.sessionPins },
+  generations: Object.fromEntries(
+    Object.entries(state.generations).map(([id, generation]) => [
+      id,
+      {
+        ...generation,
+        lastHealth: generation.lastHealth ? { ...generation.lastHealth } : undefined,
+      },
+    ])
+  ),
+});
+
+export class RuntimeGenerationSupervisor {
+  private readonly host: string;
+  private readonly stableRemotePort: number;
+  private readonly appPath: string;
+  private readonly statePath: string;
+  private readonly children = new Map<string, ChildProcess>();
+  private readonly server: http.Server;
+  private tunnelProcess: ChildProcess | null = null;
+  private reapTimer: NodeJS.Timeout | null = null;
+  private state: SupervisorState = {
+    activeGenerationId: null,
+    generations: {},
+    sessionPins: {},
+    updatedAt: now(),
+  };
+
+  constructor(private readonly options: SupervisorOptions = {}) {
+    this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
+    this.stableRemotePort =
+      options.stableRemotePort ?? readIntEnv('REMOTE_ACCESS_SERVER_PORT', 49118);
+    this.appPath = options.appPath || defaultAppPath();
+    this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
+    this.loadState();
+    this.server = http.createServer((req, res) => {
+      void this.handleRequest(req, res);
+    });
+    this.server.on('upgrade', (req, socket, head) => {
+      void this.handleUpgrade(req, socket as any, head);
+    });
+  }
+
+  async start(): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.stableRemotePort, this.host, () => {
+        this.server.off('error', reject);
+        console.log(`[DeploySupervisor] Listening on http://${this.host}:${this.stableRemotePort}`);
+        resolve();
+      });
+    });
+
+    if (this.options.startTunnel !== false) {
+      this.startCloudflareTunnel();
+    }
+
+    if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
+      const generation = await this.spawnGeneration({
+        id: `gen-${Date.now().toString(36)}`,
+        appPath: this.appPath,
+        mainPort: this.options.firstGenerationMainPort ?? DEFAULT_MAIN_PORT,
+        remotePort: this.options.firstGenerationRemotePort ?? DEFAULT_REMOTE_PORT,
+      });
+      await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+      this.promoteGeneration(generation.id);
+    }
+
+    this.reapTimer = setInterval(() => {
+      void this.reapDrainedGenerations();
+    }, 10_000);
+    this.reapTimer.unref?.();
+  }
+
+  async close(): Promise<void> {
+    if (this.reapTimer) {
+      clearInterval(this.reapTimer);
+      this.reapTimer = null;
+    }
+    this.tunnelProcess?.kill('SIGTERM');
+    for (const child of this.children.values()) {
+      child.kill('SIGTERM');
+    }
+    await new Promise<void>(resolve => this.server.close(() => resolve()));
+  }
+
+  private loadState(): void {
+    try {
+      if (!fs.existsSync(this.statePath)) {
+        return;
+      }
+      const parsed = JSON.parse(
+        fs.readFileSync(this.statePath, 'utf8')
+      ) as Partial<SupervisorState>;
+      this.state = {
+        activeGenerationId:
+          typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId : null,
+        generations:
+          parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
+        sessionPins:
+          parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
+      };
+      for (const generation of Object.values(this.state.generations)) {
+        if (generation.status === 'starting' || generation.status === 'ready') {
+          generation.status = 'failed';
+          generation.lastError = 'Supervisor restarted without the child process handle';
+        }
+      }
+    } catch (error) {
+      console.warn('[DeploySupervisor] Failed to load generation state:', error);
+    }
+  }
+
+  private persistState(): void {
+    this.state.updatedAt = now();
+    fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
+    fs.writeFileSync(this.statePath, JSON.stringify(this.state, null, 2));
+  }
+
+  private getActiveGeneration(): RuntimeGeneration | null {
+    const id = this.state.activeGenerationId;
+    return id ? (this.state.generations[id] ?? null) : null;
+  }
+
+  private nextPortPair(): { mainPort: number; remotePort: number } {
+    const used = new Set<number>();
+    for (const generation of Object.values(this.state.generations)) {
+      used.add(generation.mainPort);
+      used.add(generation.remotePort);
+    }
+    for (let offset = 0; offset < 40; offset += 1) {
+      const mainPort = DEFAULT_MAIN_PORT + offset * GENERATION_PORT_STRIDE;
+      const remotePort = DEFAULT_REMOTE_PORT + offset * GENERATION_PORT_STRIDE;
+      if (!used.has(mainPort) && !used.has(remotePort)) {
+        return { mainPort, remotePort };
+      }
+    }
+    throw new Error('No free supervised generation port pair available');
+  }
+
+  private async spawnGeneration(options: {
+    id?: string;
+    appPath: string;
+    mainPort?: number;
+    remotePort?: number;
+  }): Promise<RuntimeGeneration> {
+    const ports =
+      options.mainPort && options.remotePort
+        ? { mainPort: options.mainPort, remotePort: options.remotePort }
+        : this.nextPortPair();
+    const id = options.id || `gen-${Date.now().toString(36)}`;
+    const appPath = options.appPath || this.appPath;
+    const executablePath = resolveAppExecutable(appPath);
+    if (!fs.existsSync(executablePath)) {
+      throw new Error(`Generation executable does not exist: ${executablePath}`);
+    }
+    const args = process.argv.filter(arg => arg !== '--aglit-runtime-supervisor');
+    if (!args.includes('--aglit-managed-start-hidden')) {
+      args.push('--aglit-managed-start-hidden');
+    }
+    const child = spawn(executablePath, args.slice(1), {
+      cwd: path.dirname(executablePath),
+      env: {
+        ...process.env,
+        AGLIT_SUPERVISED_GENERATION: '1',
+        AGLIT_DEPLOY_GENERATION_ID: id,
+        AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
+        AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS: '1',
+        AGLIT_MANAGED_APP_PATH: appPath,
+        SERVER_PORT: String(ports.mainPort),
+        REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
+        REMOTE_CHAT_PORT: String(ports.remotePort + 1),
+        REMOTE_WEBHOOK_PORT: String(ports.remotePort + 2),
+        ELECTRON_BRIDGE_PORT: String(ports.remotePort + 3),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', chunk => {
+      String(chunk)
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .forEach(line => console.log(`[DeploySupervisor:${id}] ${line}`));
+    });
+    child.stderr?.on('data', chunk => {
+      String(chunk)
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .forEach(line => console.warn(`[DeploySupervisor:${id}] ${line}`));
+    });
+    child.on('exit', (code, signal) => {
+      const generation = this.state.generations[id];
+      if (generation && generation.status !== 'stopped') {
+        generation.status = code === 0 ? 'stopped' : 'failed';
+        generation.stoppedAt = now();
+        generation.lastError = `child exited code=${code ?? 'null'} signal=${signal ?? 'null'}`;
+        this.persistState();
+      }
+      this.children.delete(id);
+    });
+
+    const generation: RuntimeGeneration = {
+      id,
+      appPath,
+      mainPort: ports.mainPort,
+      remotePort: ports.remotePort,
+      pid: child.pid,
+      status: 'starting',
+      startedAt: now(),
+    };
+    this.children.set(id, child);
+    this.state.generations[id] = generation;
+    this.persistState();
+    return generation;
+  }
+
+  private async checkGenerationHealth(generation: RuntimeGeneration): Promise<RuntimeHealth> {
+    const [mainOk, remoteOk] = await Promise.all([
+      fetchOk(`http://127.0.0.1:${generation.mainPort}/health`),
+      fetchOk(`http://127.0.0.1:${generation.remotePort}/health`),
+    ]);
+    const health: RuntimeHealth = {
+      ok: mainOk && remoteOk,
+      mainOk,
+      remoteOk,
+      checkedAt: now(),
+      ...(mainOk && remoteOk ? {} : { error: 'main or remote health check failed' }),
+    };
+    generation.lastHealth = health;
+    if (health.ok && generation.status === 'starting') {
+      generation.status = 'ready';
+    }
+    this.persistState();
+    return health;
+  }
+
+  private async waitForGenerationReady(id: string, timeoutMs: number): Promise<RuntimeGeneration> {
+    const deadline = now() + timeoutMs;
+    const generation = this.state.generations[id];
+    if (!generation) {
+      throw new Error(`Generation not found: ${id}`);
+    }
+    while (now() < deadline) {
+      const health = await this.checkGenerationHealth(generation);
+      if (health.ok) {
+        return generation;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    generation.status = 'failed';
+    generation.lastError = 'Generation did not become healthy before timeout';
+    this.persistState();
+    throw new Error(generation.lastError);
+  }
+
+  private promoteGeneration(id: string): void {
+    const next = this.state.generations[id];
+    if (!next) {
+      throw new Error(`Generation not found: ${id}`);
+    }
+    const previous = this.getActiveGeneration();
+    if (previous && previous.id !== id && previous.status !== 'stopped') {
+      previous.status = 'draining';
+      previous.drainingSince = now();
+    }
+    next.status = 'ready';
+    next.promotedAt = now();
+    this.state.activeGenerationId = id;
+    this.persistState();
+  }
+
+  private async promoteGenerationWithRollback(id: string): Promise<void> {
+    const previousId = this.state.activeGenerationId;
+    this.promoteGeneration(id);
+    try {
+      await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
+    } catch (error) {
+      const previous = previousId ? this.state.generations[previousId] : null;
+      if (previous && previous.status !== 'stopped' && previous.status !== 'failed') {
+        try {
+          const previousHealth = await this.checkGenerationHealth(previous);
+          if (previousHealth.ok) {
+            this.promoteGeneration(previous.id);
+          }
+        } catch (rollbackError) {
+          console.warn(
+            '[DeploySupervisor] Failed to rollback to previous generation:',
+            rollbackError
+          );
+        }
+      }
+      const failed = this.state.generations[id];
+      if (failed) {
+        failed.status = 'failed';
+        failed.lastError =
+          error instanceof Error ? error.message : `Routed verification failed: ${String(error)}`;
+        this.children.get(id)?.kill('SIGTERM');
+        this.persistState();
+      }
+      throw error;
+    }
+  }
+
+  private async verifyActiveGenerationRouting(id: string, timeoutMs: number): Promise<void> {
+    const deadline = now() + timeoutMs;
+    let lastError = 'unknown';
+    while (now() < deadline) {
+      const active = this.getActiveGeneration();
+      if (active?.id !== id) {
+        lastError = `active generation is ${active?.id ?? 'none'}, expected ${id}`;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+
+      const healthOk = await fetchOk(`http://127.0.0.1:${this.stableRemotePort}/health`);
+      if (!healthOk) {
+        lastError = 'stable supervisor health failed';
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+
+      const authUrl =
+        `http://127.0.0.1:${this.stableRemotePort}/remote-access/api/auth` +
+        '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
+      const authStatus = await fetchStatus(authUrl, 5000);
+      if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
+        return;
+      }
+
+      lastError = `stable auth probe returned ${authStatus ?? 'no response'}`;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+
+    throw new Error(`Generation ${id} did not pass stable routed verification: ${lastError}`);
+  }
+
+  private startCloudflareTunnel(): void {
+    try {
+      const provider = new TryCloudflareTunnelProvider();
+      if (!provider.isSupported()) {
+        return;
+      }
+      const deviceId =
+        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+        process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+      this.tunnelProcess = provider.spawnTunnel({
+        localPort: this.stableRemotePort,
+        targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
+        metadata: {
+          purpose: 'user-remote-access',
+          ...(deviceId ? { deviceId } : {}),
+        },
+      } as any);
+    } catch (error) {
+      console.warn('[DeploySupervisor] Failed to start Cloudflare connector:', error);
+    }
+  }
+
+  private selectGeneration(req: http.IncomingMessage): RuntimeGeneration | null {
+    const keys = extractRoutingKeys(req);
+    for (const key of keys) {
+      const generationId = this.state.sessionPins[key];
+      const pinned = generationId ? this.state.generations[generationId] : null;
+      if (pinned && pinned.status !== 'stopped' && pinned.status !== 'failed') {
+        return pinned;
+      }
+    }
+
+    const active = this.getActiveGeneration();
+    if (active && active.status !== 'stopped' && active.status !== 'failed') {
+      for (const key of keys) {
+        this.state.sessionPins[key] = active.id;
+      }
+      if (keys.length > 0) {
+        this.persistState();
+      }
+      return active;
+    }
+
+    return null;
+  }
+
+  private async handleControlRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    const method = req.method || 'GET';
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`) {
+      jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
+      return;
+    }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/promote`) {
+      const body = await readRequestBody(req);
+      const appPath =
+        typeof body.appPath === 'string' && body.appPath.trim()
+          ? body.appPath.trim()
+          : this.appPath;
+      const generation = await this.spawnGeneration({
+        id:
+          typeof body.generationId === 'string' && body.generationId.trim()
+            ? body.generationId.trim()
+            : undefined,
+        appPath,
+      });
+      await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+      await this.promoteGenerationWithRollback(generation.id);
+      jsonResponse(res, 200, { success: true, generation: this.state.generations[generation.id] });
+      return;
+    }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/rollback`) {
+      const body = await readRequestBody(req);
+      const generationId =
+        typeof body.generationId === 'string' && body.generationId.trim()
+          ? body.generationId.trim()
+          : '';
+      const generation = generationId ? this.state.generations[generationId] : null;
+      if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
+        jsonResponse(res, 404, {
+          success: false,
+          error: 'Generation is not available for rollback',
+        });
+        return;
+      }
+      const health = await this.checkGenerationHealth(generation);
+      if (!health.ok) {
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'Rollback generation is not healthy',
+          health,
+        });
+        return;
+      }
+      this.promoteGeneration(generation.id);
+      jsonResponse(res, 200, { success: true, generation: this.state.generations[generation.id] });
+      return;
+    }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/reap`) {
+      const body = await readRequestBody(req);
+      await this.reapDrainedGenerations(body.force === true);
+      jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
+      return;
+    }
+    jsonResponse(res, 404, { success: false, error: 'Unknown supervisor control route' });
+  }
+
+  private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
+      const active = this.getActiveGeneration();
+      if (active) {
+        await this.checkGenerationHealth(active);
+      }
+      jsonResponse(res, active?.lastHealth?.ok ? 200 : 503, {
+        status: active?.lastHealth?.ok ? 'ok' : 'unavailable',
+        server: 'deploy-supervisor',
+        activeGenerationId: active?.id ?? null,
+        generationHealth: active?.lastHealth ?? null,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+    if (url.pathname.startsWith(CONTROL_PREFIX)) {
+      await this.handleControlRequest(req, res);
+      return;
+    }
+
+    const generation = this.selectGeneration(req);
+    if (!generation) {
+      jsonResponse(res, 503, {
+        error: 'runtime_unavailable',
+        message: 'No healthy runtime generation is available',
+      });
+      return;
+    }
+    this.proxyHttp(req, res, generation);
+  }
+
+  private proxyHttp(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    generation: RuntimeGeneration
+  ): void {
+    const headers = { ...req.headers, host: `127.0.0.1:${generation.remotePort}` };
+    const upstream = http.request(
+      {
+        host: '127.0.0.1',
+        port: generation.remotePort,
+        method: req.method,
+        path: req.url,
+        headers,
+      },
+      upstreamRes => {
+        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      }
+    );
+    upstream.on('error', error => {
+      jsonResponse(res, 502, {
+        error: 'generation_proxy_error',
+        generationId: generation.id,
+        message: error.message,
+      });
+    });
+    req.pipe(upstream);
+  }
+
+  private async handleUpgrade(
+    req: http.IncomingMessage,
+    socket: NodeJS.ReadWriteStream & { destroy?: () => void },
+    head: Buffer
+  ): Promise<void> {
+    const generation = this.selectGeneration(req);
+    if (!generation) {
+      socket.destroy?.();
+      return;
+    }
+    const upstream = http.request({
+      host: '127.0.0.1',
+      port: generation.remotePort,
+      method: req.method,
+      path: req.url,
+      headers: { ...req.headers, host: `127.0.0.1:${generation.remotePort}` },
+    });
+    upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+      socket.write(
+        `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode} ${upstreamRes.statusMessage}\r\n`
+      );
+      for (const [key, value] of Object.entries(upstreamRes.headers)) {
+        if (Array.isArray(value)) {
+          value.forEach(entry => socket.write(`${key}: ${entry}\r\n`));
+        } else if (value !== undefined) {
+          socket.write(`${key}: ${value}\r\n`);
+        }
+      }
+      socket.write('\r\n');
+      if (upstreamHead.length > 0) {
+        socket.write(upstreamHead);
+      }
+      if (head.length > 0) {
+        upstreamSocket.write(head);
+      }
+      upstreamSocket.pipe(socket);
+      socket.pipe(upstreamSocket);
+    });
+    upstream.on('error', () => socket.destroy?.());
+    upstream.end();
+  }
+
+  private async getDrainStatus(generation: RuntimeGeneration): Promise<RuntimeDrainStatus | null> {
+    return fetchJson<RuntimeDrainStatus>(
+      `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/drain-status`
+    );
+  }
+
+  private async reapDrainedGenerations(force = false): Promise<void> {
+    const activeId = this.state.activeGenerationId;
+    for (const generation of Object.values(this.state.generations)) {
+      if (generation.id === activeId || generation.status !== 'draining') {
+        continue;
+      }
+      const drainStatus = await this.getDrainStatus(generation);
+      const activeCount = drainStatus
+        ? drainStatus.activeProviderInvocations +
+          drainStatus.activeTerminalSessions +
+          drainStatus.activeWebRtcSessions
+        : 0;
+      const drainingFor =
+        now() - (generation.drainingSince ?? generation.promotedAt ?? generation.startedAt);
+      if (!force && activeCount > 0 && drainingFor < DRAIN_MAX_TTL_MS) {
+        continue;
+      }
+      if (!force && drainingFor < DRAIN_IDLE_TTL_MS) {
+        continue;
+      }
+      const child = this.children.get(generation.id);
+      child?.kill('SIGTERM');
+      generation.status = 'stopped';
+      generation.stoppedAt = now();
+      for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+        if (generationId === generation.id) {
+          delete this.state.sessionPins[key];
+        }
+      }
+    }
+    this.persistState();
+  }
+}
+
+export async function startRuntimeGenerationSupervisor(
+  options: SupervisorOptions = {}
+): Promise<RuntimeGenerationSupervisor> {
+  const supervisor = new RuntimeGenerationSupervisor(options);
+  await supervisor.start();
+  return supervisor;
+}

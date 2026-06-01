@@ -2,7 +2,18 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 import {
-  getApiUrl, getRemoteAuthSessionId, getRemoteOwnerSessionContext, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, REMOTE_API_PREFIX, getRemoteSessionClientId, getRemoteSessionToken, getRemotePublicApiAuthHeaders, getRemoteUserAuthHeaders, isRemoteAccessPagePath, } from '../config/api';
+  getApiUrl,
+  getRemoteAuthSessionId,
+  getRemoteOwnerSessionContext,
+  getRemoteDeviceId,
+  getRemoteWorkspaceIdFromLocation,
+  REMOTE_API_PREFIX,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemotePublicApiAuthHeaders,
+  getRemoteUserAuthHeaders,
+  isRemoteAccessPagePath,
+} from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
 import {
@@ -517,6 +528,7 @@ class ApiClient {
         const runtimeRequestOptions = {
           headers: request.headers,
           cache: request.skipCache ? ('no-store' as RequestCache) : undefined,
+          skipRemoteContext: request.skipRemoteContext,
         };
         if (request.rawResponse) {
           return (await runtimeAPI.fetchRaw(

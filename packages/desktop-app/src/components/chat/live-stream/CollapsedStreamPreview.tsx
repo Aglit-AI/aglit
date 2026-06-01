@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { Apple, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
@@ -28,6 +28,7 @@ const INNER_WIDTH = 260;
 const INNER_HEIGHT = 150;
 const DEFAULT_SCALE = 0.74;
 const EMPHASIZED_SCALE = 0.92;
+const stableCollapsedPreviewFrames = new Map<string, { path: string; src: string | null }>();
 
 // Inner dimensions - sized to the viewport at the given scale
 
@@ -52,6 +53,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const previewFrame = previewEntry ? getLatestRenderableVisualFrame(previewEntry) : null;
   const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(null);
   const [stablePreviewFrameSrc, setStablePreviewFrameSrc] = useState<string | null>(null);
+  const stableCacheKeyRef = useRef(`${sessionId}:${streamId}`);
 
   useEffect(() => {
     if (previewFrame?.path) {
@@ -71,15 +73,29 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   useEffect(() => {
     if (previewFrameSrc) {
       setStablePreviewFrameSrc(previewFrameSrc);
+      stableCollapsedPreviewFrames.set(stableCacheKeyRef.current, {
+        path: displayFramePath ?? previewFrameSrc,
+        src: previewFrameSrc,
+      });
     }
-  }, [previewFrameSrc]);
+  }, [displayFramePath, previewFrameSrc]);
+
+  useEffect(() => {
+    const cached = stableCollapsedPreviewFrames.get(stableCacheKeyRef.current);
+    if (!cached) {
+      return;
+    }
+    setStablePreviewFramePath(previous => previous ?? cached.path);
+    setStablePreviewFrameSrc(previous => previous ?? cached.src ?? cached.path);
+  }, []);
 
   const displayFrameSrc = previewFrameSrc ?? stablePreviewFrameSrc;
 
-  if (!liveEntry) return null;
+  const displayEntry = liveEntry ?? previewEntry;
+  if (!displayEntry && !displayFrameSrc) return null;
 
-  const { appIcon } = liveEntry;
-  const isDesktopPreviewStream = isDesktopLiveStream(liveEntry);
+  const { appIcon } = displayEntry ?? {};
+  const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
@@ -94,10 +110,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       onClick={onExpand}
       className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200"
     >
-      <div className="pointer-events-none absolute left-1 top-1 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-100 shadow-sm">
+      <div className="pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-100 shadow-sm">
         {isDesktopPreviewStream ? (
           <DevicePlatformIcon
-            platform={normalizeDesktopPlatform(liveEntry.desktopPlatform)}
+            platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
             className={`${iconSizeClass} text-slate-100`}
           />
         ) : (

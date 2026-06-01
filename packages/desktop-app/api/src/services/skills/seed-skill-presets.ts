@@ -191,7 +191,7 @@ const SECTION_ROWS_RETURN_FORMAT = `{
 }`;
 
 const CHATGPT_SHARED_GUIDANCE = [
-  'Prefer `custom_web_chatgpt` first for ChatGPT tasks when that tool is available. Use this skill to continue or recover with direct browser/desktop steps when the custom tool needs help.',
+  'Prefer `custom_web_chatgpt` first only for explicitly ChatGPT-specific tasks when that tool is available. For provider-native image generation/editing requests, use `imagegen` first and treat ChatGPT as a fallback only when imagegen is unavailable or blocked.',
   'Reuse the current ChatGPT tab when possible. Stay in the same conversation or Images workspace unless the page is clearly broken.',
   'Work in Chrome when possible. ChatGPT upload flows, images mode, and Google account chooser handling are most stable there.',
   'Treat login gates, consent dialogs, and plan or upsell prompts separately. Clear only obvious consent UI; do not accept upgrade prompts unless the user asked for that.',
@@ -202,7 +202,7 @@ const CHATGPT_SHARED_GUIDANCE = [
   'If Google AccountChooser lands on a bad-request page, recover by navigating to `https://accounts.google.com/AccountChooser` and retrying the selection.',
   'For uploads, click the visible add/upload/attach/photo control first so the real file input is mounted before selecting a file.',
   'After a file select, verify attachment evidence exists before submitting: a mounted file input with `files.length > 0`, an attachment chip, a thumbnail, or a pending upload indicator.',
-  'For image output, do not treat an in-progress placeholder as success. Wait for the assistant turn and the final image element or downloadable asset.',
+  'For image output through ChatGPT fallback, do not treat an in-progress placeholder as success. Wait for the assistant turn and the final image element or downloadable asset.',
   'ChatGPT image generation and edits often take a while. If `custom_web_chatgpt` already returned a `windowId` or tab, keep checking that same returned tab/window for the final image before declaring failure or starting a duplicate fallback flow.',
 ].join('\n');
 
@@ -1097,7 +1097,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
       'search',
     ],
     content: [
-      'Prefer `custom_web_chatgpt` first. Use this skill when button-by-button browser automation is needed to continue or recover after the custom tool path.',
+      'Prefer `custom_web_chatgpt` first only for explicitly ChatGPT-specific tasks. For generic image generation/editing, provider-native `imagegen` is the first choice when exposed by the provider; use this ChatGPT skill only as a fallback or recovery path.',
       CHATGPT_SHARED_GUIDANCE,
       'Prefer these page targets by action: `https://chatgpt.com/` for asking and image generation/editing, existing conversation URLs for follow-up work, and the ChatGPT sidebar or search UI for conversation lookup.',
       'If the current ChatGPT tab is already on the right conversation or workspace, continue there rather than opening a new tab.',

@@ -179,9 +179,7 @@ export const useChatInputStream = (
         storeActiveSession.streamingOutput.length > 0;
       let isSessionStreaming = Boolean(
         storeActiveSession &&
-        (storeActiveSession.status === 'active' ||
-          storeActiveSession.isStreaming ||
-          storeActiveSession.hasPendingApproval)
+        (storeActiveSession.isStreaming || storeActiveSession.hasPendingApproval)
       );
       if (
         isSessionStreaming &&

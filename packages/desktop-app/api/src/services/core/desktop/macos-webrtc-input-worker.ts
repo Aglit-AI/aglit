@@ -25,8 +25,11 @@ type MacWebRtcInputCommand = {
   deltaX?: number;
   deltaY?: number;
   clickType?: 'left' | 'right' | 'double';
+  pid?: number;
   text?: string;
   key?: string;
+  keyEvent?: 'press' | 'down' | 'up';
+  holdMs?: number;
   modifiers?: {
     shift?: boolean;
     control?: boolean;
@@ -231,11 +234,13 @@ export const dispatchMacWebRtcInput = async (
     : MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS,
   options: { waitForResponse?: boolean } = {}
 ): Promise<void> => {
-  console.log('[macos-webrtc-input-worker] dispatch', {
-    pid: process.pid,
-    command,
-    waitForResponse: options.waitForResponse !== false,
-  });
+  if (process.env.AGLIT_MAC_INPUT_DEBUG === '1') {
+    console.log('[macos-webrtc-input-worker] dispatch', {
+      pid: process.pid,
+      command,
+      waitForResponse: options.waitForResponse !== false,
+    });
+  }
   await startWorker();
   if (!worker || worker.killed || !worker.stdin.writable) {
     throw new Error('macOS input helper is not writable');
@@ -279,7 +284,3 @@ export const dispatchMacWebRtcInput = async (
     });
   });
 };
-
-if (process.platform === 'darwin') {
-  setTimeout(prewarmMacWebRtcInputWorker, 5_000).unref?.();
-}

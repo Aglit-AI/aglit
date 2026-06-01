@@ -1612,7 +1612,43 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   }
 
   let targetNumericId = parseDesktopCaptureNumericId(explicitWindowId ?? streamId);
-  if (targetNumericId == null && (explicitAppId || explicitAppName || explicitWindowTitle)) {
+  if ((params.streamType === 'app' || params.streamType === 'browser') && targetNumericId != null) {
+    try {
+      const desktopService = container.resolve<any>('DesktopService');
+      const candidateIdentifiers = [explicitAppId, explicitAppName].filter(
+        (value): value is string => Boolean(value)
+      );
+      const candidateWindowLists = await Promise.all(
+        (candidateIdentifiers.length > 0 ? candidateIdentifiers : [undefined]).map(identifier =>
+          desktopService?.getWindows?.(identifier)
+        )
+      );
+      const appWindows = candidateWindowLists.flatMap((windows: any) =>
+        Array.isArray(windows) ? windows : []
+      );
+      const candidateWindow =
+        appWindows.find((window: any) => {
+          const id =
+            typeof window?.id === 'number' && Number.isFinite(window.id)
+              ? window.id
+              : typeof window?.numericId === 'number' && Number.isFinite(window.numericId)
+                ? window.numericId
+                : null;
+          return id === targetNumericId;
+        }) ?? null;
+      if (candidateWindow?.bounds) {
+        resolvedTargetWindowBounds = {
+          x: Number(candidateWindow.bounds.x) || 0,
+          y: Number(candidateWindow.bounds.y) || 0,
+          width: Number(candidateWindow.bounds.width) || 0,
+          height: Number(candidateWindow.bounds.height) || 0,
+        };
+      }
+    } catch {
+      // Best-effort lookup; fall through to existing source matching below.
+    }
+  }
+  if (!resolvedTargetWindowBounds && (explicitAppId || explicitAppName || explicitWindowTitle)) {
     try {
       const desktopService = container.resolve<any>('DesktopService');
       const candidateIdentifiers = [explicitAppId, explicitAppName].filter(
@@ -1673,6 +1709,56 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       // Best-effort lookup; fall through to desktop capturer matching below.
     }
   }
+
+  const findWindowCaptureSource = async (): Promise<Electron.DesktopCapturerSource | null> => {
+    const sources = await getSourcesWithTimeout({
+      types: ['window'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false,
+    });
+    const normalizedWindowTitle = explicitWindowTitle?.trim().toLowerCase() ?? null;
+    const idMatch =
+      sources.find((source: any) => {
+        const sourceId = String(source?.id ?? '');
+        if (sourceId === streamId) {
+          return true;
+        }
+        if (explicitWindowId && sourceId === explicitWindowId) {
+          return true;
+        }
+        const sourceNumericId = parseDesktopCaptureNumericId(sourceId);
+        return targetNumericId !== null && sourceNumericId === targetNumericId;
+      }) ?? null;
+    const titleExactMatch =
+      normalizedWindowTitle == null
+        ? null
+        : (sources.find((source: any) => {
+            const sourceName =
+              typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
+            return sourceName.length > 0 && sourceName === normalizedWindowTitle;
+          }) ?? null);
+    const titleContainsMatch =
+      normalizedWindowTitle == null
+        ? null
+        : (sources.find((source: any) => {
+            const sourceName =
+              typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
+            return sourceName.length > 0 && sourceName.includes(normalizedWindowTitle);
+          }) ?? null);
+    return idMatch ?? titleExactMatch ?? titleContainsMatch ?? null;
+  };
+
+  if (params.streamType === 'app' || params.streamType === 'browser') {
+    const windowMatch = await findWindowCaptureSource();
+    if (windowMatch) {
+      return {
+        sourceId: String(windowMatch.id),
+        sourceName: String(windowMatch.name ?? ''),
+        targetType: 'window',
+      };
+    }
+  }
+
   if (
     (params.streamType === 'app' || params.streamType === 'browser') &&
     resolvedTargetWindowBounds &&
@@ -1727,41 +1813,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       // Fall back to window capture if display resolution fails.
     }
   }
-  const sources = await getSourcesWithTimeout({
-    types: ['window'],
-    thumbnailSize: { width: 0, height: 0 },
-    fetchWindowIcons: false,
-  });
-  const normalizedWindowTitle = explicitWindowTitle?.trim().toLowerCase() ?? null;
-  const idMatch =
-    sources.find((source: any) => {
-      const sourceId = String(source?.id ?? '');
-      if (sourceId === streamId) {
-        return true;
-      }
-      if (explicitWindowId && sourceId === explicitWindowId) {
-        return true;
-      }
-      const sourceNumericId = parseDesktopCaptureNumericId(sourceId);
-      return targetNumericId !== null && sourceNumericId === targetNumericId;
-    }) ?? null;
-  const titleExactMatch =
-    normalizedWindowTitle == null
-      ? null
-      : (sources.find((source: any) => {
-          const sourceName =
-            typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
-          return sourceName.length > 0 && sourceName === normalizedWindowTitle;
-        }) ?? null);
-  const titleContainsMatch =
-    normalizedWindowTitle == null
-      ? null
-      : (sources.find((source: any) => {
-          const sourceName =
-            typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
-          return sourceName.length > 0 && sourceName.includes(normalizedWindowTitle);
-        }) ?? null);
-  const match = idMatch ?? titleExactMatch ?? titleContainsMatch ?? null;
+  const match = await findWindowCaptureSource();
   return match
     ? {
         sourceId: String(match.id),
@@ -1771,7 +1823,11 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     : null;
 };
 
-const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> =>
+const withTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string
+): Promise<T> =>
   await Promise.race([
     promise,
     new Promise<never>((_, reject) => {
@@ -2022,6 +2078,7 @@ import {
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
+import { startRuntimeGenerationSupervisor } from '../api/src/services/deploy/runtime-generation-supervisor';
 import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
 import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
@@ -5465,6 +5522,9 @@ const allowMultipleInstances = parseBoolEnv(
   process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES,
   allowMultipleInstancesDefault
 );
+const shouldRunRuntimeSupervisor =
+  process.argv.includes('--aglit-runtime-supervisor') ||
+  process.env.AGLIT_RUNTIME_SUPERVISOR === '1';
 const shouldUseStartupPortIsolation = (): boolean =>
   isLocalDevRuntime ||
   allowMultipleInstances ||
@@ -5498,13 +5558,18 @@ const applyStartupPortIsolationDefaults = (): void => {
 applyStartupPortIsolationDefaults();
 
 const shouldEnforceSingleInstance =
-  isElectronContext && !!app && app.isPackaged && !isDevModeEarly() && !allowMultipleInstances;
+  isElectronContext &&
+  !!app &&
+  app.isPackaged &&
+  !isDevModeEarly() &&
+  !allowMultipleInstances &&
+  !shouldRunRuntimeSupervisor;
 const hasSingleInstanceLock = shouldEnforceSingleInstance ? app.requestSingleInstanceLock() : true;
 if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
   console.warn('âš ï¸ [DesktopApp] Another instance is already running. Exiting this one.');
   app.quit();
 }
-const shouldStartElectronApp = isElectronContext && hasSingleInstanceLock;
+const shouldStartElectronApp = isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
 
 // Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
@@ -9119,8 +9184,17 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   }
 }
 
-// Startup logic - different for Electron vs Pure Node.js
-if (shouldStartElectronApp) {
+// Startup logic - different for supervised runtime, Electron, and pure Node.js
+if (shouldRunRuntimeSupervisor) {
+  app.whenReady()
+    .then(async () => {
+      await startRuntimeGenerationSupervisor();
+    })
+    .catch((error: unknown) => {
+      console.error('[DeploySupervisor] Failed to start runtime supervisor:', error);
+      app.exit(1);
+    });
+} else if (shouldStartElectronApp) {
   // Electron application startup
   app.whenReady().then(async () => {
     logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });

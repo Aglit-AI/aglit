@@ -49,6 +49,8 @@ interface RemoteDesktopWebRtcSession {
   createdAt: number;
   updatedAt: number;
   discoveryUpdatedAt: number;
+  hostLastSeenAt?: number;
+  viewerLastSeenAt?: number;
   offerSdp?: string;
   answerSdp?: string;
   hostCandidates: unknown[];
@@ -61,13 +63,18 @@ interface RemoteDesktopWebRtcSession {
 // down active viewers. The desktop host/viewer both heartbeat through
 // getEventsSince(), so truly abandoned sessions will still age out.
 const SESSION_TTL_MS = 10 * 60 * 1000;
+const ANSWERED_SESSION_VIEWER_IDLE_TTL_MS = 45 * 1000;
+const VIEWER_HEARTBEAT_PERSIST_INTERVAL_MS = 5 * 1000;
 const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HOST_DISCOVERY_PENDING_WINDOW_MS = 2 * 60 * 1000;
+const UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS = HOST_DISCOVERY_PENDING_WINDOW_MS + 30 * 1000;
 const SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 1000;
+const DISK_SESSION_CACHE_TTL_MS = 100;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 const DEFAULT_WEBRTC_ICE_SERVERS: RemoteDesktopWebRtcIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
+const CLOUDFLARE_TURN_CREDENTIAL_TIMEOUT_MS = 2500;
 
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -121,6 +128,11 @@ const normalizeIceServer = (server: unknown): RemoteDesktopWebRtcIceServer | nul
     normalized.credentialType = record.credentialType;
   }
   return normalized;
+};
+
+const iceServerHasTurnUrl = (server: RemoteDesktopWebRtcIceServer): boolean => {
+  const urls = typeof server.urls === 'string' ? [server.urls] : server.urls;
+  return urls.some(url => /^turns?:/i.test(url));
 };
 
 const cloneIceServers = (
@@ -196,6 +208,55 @@ export const getRemoteDesktopWebRtcIceServers = (): RemoteDesktopWebRtcIceServer
     : cloneIceServers(DEFAULT_WEBRTC_ICE_SERVERS);
 };
 
+const fetchCloudflareTurnIceServers = async (): Promise<RemoteDesktopWebRtcIceServer[] | null> => {
+  const keyId = process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID?.trim();
+  const apiToken = process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim();
+  if (!keyId || !apiToken) {
+    return null;
+  }
+
+  const ttlSeconds = Number.parseInt(process.env.AGLIT_CLOUDFLARE_TURN_TTL_SECONDS || '', 10);
+  const ttl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 3600;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CLOUDFLARE_TURN_CREDENTIAL_TIMEOUT_MS);
+  try {
+    const response = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
+        keyId
+      )}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl }),
+        signal: controller.signal,
+      }
+    );
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      console.warn('[RemoteDesktopWebRtcService] Failed to generate Cloudflare TURN credentials', {
+        status: response.status,
+        body: body.slice(0, 300),
+      });
+      return null;
+    }
+    const payload = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
+    const iceServers = Array.isArray(payload?.iceServers)
+      ? (payload.iceServers.map(normalizeIceServer).filter(Boolean) as RemoteDesktopWebRtcIceServer[])
+      : [];
+    return iceServers.length > 0 ? cloneIceServers(iceServers) : null;
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcService] Unable to generate Cloudflare TURN credentials', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
 export const summarizeRemoteDesktopWebRtcIceServers = (
   iceServers: readonly RemoteDesktopWebRtcIceServer[]
 ): Array<Record<string, unknown>> =>
@@ -218,6 +279,27 @@ export const resolveRemoteDesktopWebRtcIceServers = (
     }
   }
   return getRemoteDesktopWebRtcIceServers();
+};
+
+export const resolveRemoteDesktopWebRtcIceServersAsync = async (
+  candidateIceServers?: unknown
+): Promise<RemoteDesktopWebRtcIceServer[]> => {
+  if (Array.isArray(candidateIceServers)) {
+    const normalized = candidateIceServers
+      .map(normalizeIceServer)
+      .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
+    if (normalized.length > 0) {
+      return cloneIceServers(normalized);
+    }
+  }
+
+  const configured = getRemoteDesktopWebRtcIceServers();
+  if (configured.some(iceServerHasTurnUrl)) {
+    return configured;
+  }
+
+  const cloudflareIceServers = await fetchCloudflareTurnIceServers();
+  return cloudflareIceServers ?? configured;
 };
 
 const isProcessAlive = (pid: number): boolean => {
@@ -338,6 +420,14 @@ export class RemoteDesktopWebRtcService {
   private readonly storageFilePath: string | null;
   private readonly processStartedAt: number;
   private readonly explicitProcessStartedAt: boolean;
+  private diskSessionCache:
+    | {
+        loadedAt: number;
+        mtimeMs: number;
+        size: number;
+        sessions: Map<string, RemoteDesktopWebRtcSession>;
+      }
+    | null = null;
 
   constructor(options: RemoteDesktopWebRtcServiceOptions = {}) {
     this.explicitProcessStartedAt = options.processStartedAt !== undefined;
@@ -385,6 +475,9 @@ export class RemoteDesktopWebRtcService {
       offerSdp: incoming.offerSdp ?? base.offerSdp,
       answerSdp: incoming.answerSdp ?? base.answerSdp,
       updatedAt: Math.max(base.updatedAt, incoming.updatedAt),
+      hostLastSeenAt: Math.max(base.hostLastSeenAt ?? 0, incoming.hostLastSeenAt ?? 0) || undefined,
+      viewerLastSeenAt:
+        Math.max(base.viewerLastSeenAt ?? 0, incoming.viewerLastSeenAt ?? 0) || undefined,
       discoveryUpdatedAt: Math.max(
         typeof base.discoveryUpdatedAt === 'number' ? base.discoveryUpdatedAt : base.updatedAt,
         typeof incoming.discoveryUpdatedAt === 'number'
@@ -403,11 +496,43 @@ export class RemoteDesktopWebRtcService {
     }
 
     try {
-      if (!fs.existsSync(this.storageFilePath)) {
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(this.storageFilePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          this.diskSessionCache = null;
+          return new Map();
+        }
+        throw error;
+      }
+      const now = Date.now();
+      if (
+        this.diskSessionCache &&
+        this.diskSessionCache.mtimeMs === stat.mtimeMs &&
+        this.diskSessionCache.size === stat.size
+      ) {
+        this.diskSessionCache.loadedAt = now;
+        return new Map(this.diskSessionCache.sessions);
+      }
+      if (
+        this.diskSessionCache &&
+        now - this.diskSessionCache.loadedAt < DISK_SESSION_CACHE_TTL_MS
+      ) {
+        return new Map(this.diskSessionCache.sessions);
+      }
+      if (!stat.isFile()) {
+        this.diskSessionCache = null;
         return new Map();
       }
       const raw = fs.readFileSync(this.storageFilePath, 'utf8').trim();
       if (!raw) {
+        this.diskSessionCache = {
+          loadedAt: now,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          sessions: new Map(),
+        };
         return new Map();
       }
       const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
@@ -443,7 +568,7 @@ export class RemoteDesktopWebRtcService {
         typeof parsed.sessions === 'object'
           ? Object.entries(parsed.sessions)
           : [];
-      return new Map(
+      const loadedSessions = new Map(
         entries.filter((entry): entry is [string, RemoteDesktopWebRtcSession] => {
           const [sessionId, session] = entry;
           return (
@@ -456,6 +581,13 @@ export class RemoteDesktopWebRtcService {
           );
         })
       );
+      this.diskSessionCache = {
+        loadedAt: now,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        sessions: new Map(loadedSessions),
+      };
+      return loadedSessions;
     } catch (error) {
       console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to load persisted sessions:', error);
       return new Map(this.sessions);
@@ -484,7 +616,7 @@ export class RemoteDesktopWebRtcService {
         sessions: Object.fromEntries(merged.entries()),
       };
       const tempPath = `${this.storageFilePath}.${process.pid}.${Date.now()}.tmp`;
-      const serialized = JSON.stringify(payload, null, 2);
+      const serialized = JSON.stringify(payload);
       fs.writeFileSync(tempPath, serialized, 'utf8');
       try {
         fs.renameSync(tempPath, this.storageFilePath);
@@ -503,6 +635,13 @@ export class RemoteDesktopWebRtcService {
           // ignore temp cleanup failures
         }
       }
+      const stat = fs.statSync(this.storageFilePath);
+      this.diskSessionCache = {
+        loadedAt: Date.now(),
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        sessions: new Map(merged),
+      };
     } catch (error) {
       console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to persist sessions:', error);
     }
@@ -580,7 +719,15 @@ export class RemoteDesktopWebRtcService {
   private cleanupExpiredSessions(now = Date.now()): void {
     let removed = false;
     for (const [id, session] of this.sessions) {
-      if (now - session.updatedAt > SESSION_TTL_MS) {
+      const answeredViewerIdle =
+        Boolean(session.answerSdp) &&
+        typeof session.viewerLastSeenAt === 'number' &&
+        now - session.viewerLastSeenAt > ANSWERED_SESSION_VIEWER_IDLE_TTL_MS;
+      const unansweredViewerIdle =
+        !session.answerSdp &&
+        typeof session.viewerLastSeenAt === 'number' &&
+        now - session.viewerLastSeenAt > UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS;
+      if (answeredViewerIdle || unansweredViewerIdle || now - session.updatedAt > SESSION_TTL_MS) {
         this.sessions.delete(id);
         removed = true;
       }
@@ -626,6 +773,7 @@ export class RemoteDesktopWebRtcService {
     if (reusableSession) {
       reusableSession.updatedAt = now;
       reusableSession.discoveryUpdatedAt = now;
+      reusableSession.viewerLastSeenAt = now;
       if (Array.isArray(iceServers) && iceServers.length > 0) {
         reusableSession.iceServers = cloneIceServers(iceServers);
       }
@@ -644,6 +792,7 @@ export class RemoteDesktopWebRtcService {
       createdAt: now,
       updatedAt: now,
       discoveryUpdatedAt: now,
+      viewerLastSeenAt: now,
       hostCandidates: [],
       viewerCandidates: [],
       events: [
@@ -682,6 +831,11 @@ export class RemoteDesktopWebRtcService {
     if (!session) return null;
     session.offerSdp = sdp;
     session.updatedAt = Date.now();
+    if (from === 'viewer') {
+      session.viewerLastSeenAt = session.updatedAt;
+    } else {
+      session.hostLastSeenAt = session.updatedAt;
+    }
     session.events.push({
       type: 'offer',
       from,
@@ -733,6 +887,11 @@ export class RemoteDesktopWebRtcService {
     }
     session.answerSdp = sdp;
     session.updatedAt = Date.now();
+    if (from === 'viewer') {
+      session.viewerLastSeenAt = session.updatedAt;
+    } else {
+      session.hostLastSeenAt = session.updatedAt;
+    }
     session.events.push({
       type: 'answer',
       from,
@@ -782,6 +941,11 @@ export class RemoteDesktopWebRtcService {
       session.viewerCandidates.push(candidate);
     }
     session.updatedAt = Date.now();
+    if (from === 'viewer') {
+      session.viewerLastSeenAt = session.updatedAt;
+    } else {
+      session.hostLastSeenAt = session.updatedAt;
+    }
     session.events.push({
       type: 'ice',
       from,
@@ -811,6 +975,11 @@ export class RemoteDesktopWebRtcService {
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
     session.updatedAt = Date.now();
+    if (from === 'viewer') {
+      session.viewerLastSeenAt = session.updatedAt;
+    } else {
+      session.hostLastSeenAt = session.updatedAt;
+    }
     session.events.push({
       type: 'error',
       from,
@@ -833,7 +1002,19 @@ export class RemoteDesktopWebRtcService {
     // Polling from either side is an activity heartbeat, but persisting every
     // poll creates disk churn exactly while WebRTC is trying to attach.
     const now = Date.now();
-    if (now - session.updatedAt >= SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS) {
+    const previousViewerLastSeenAt = session.viewerLastSeenAt ?? 0;
+    if (forRole === 'viewer') {
+      session.viewerLastSeenAt = now;
+    } else {
+      session.hostLastSeenAt = now;
+    }
+    const shouldPersistViewerHeartbeat =
+      forRole === 'viewer' &&
+      now - previousViewerLastSeenAt >= VIEWER_HEARTBEAT_PERSIST_INTERVAL_MS;
+    if (
+      shouldPersistViewerHeartbeat ||
+      now - session.updatedAt >= SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS
+    ) {
       session.updatedAt = now;
       this.persistSessionsToDisk();
     }

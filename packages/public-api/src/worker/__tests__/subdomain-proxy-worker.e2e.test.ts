@@ -472,7 +472,7 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).url).toBe(
       'https://app.aglit.ai/devices/device-1/workspaces/openai-workspace/chats?agentId=myra-personalization'
     );
-    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBeNull();
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       'openai-workspace'
     );

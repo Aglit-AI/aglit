@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { dispatchDirectMacDrag } from '../utils/direct-macos-input';
 
 /**
  * Drag tool - performs drag operation from start to end coordinates
@@ -94,10 +95,25 @@ export class DragTool extends BaseDesktopTool {
         `🖱️  [Drag] Dragging from (${startX}, ${startY}) to (${endX}, ${endY}) over ${duration}ms`
       );
 
-      // Delegate to platform-specific automation implementation
-      await this.desktopService.drag(startX, startY, endX, endY);
-
-      const method = this.desktopService.getAutomationMethod();
+      let method = this.desktopService.getAutomationMethod();
+      let inputMode: 'direct' | 'global_event' = 'global_event';
+      try {
+        const dispatched = await dispatchDirectMacDrag(startX, startY, endX, endY);
+        if (dispatched) {
+          method = 'direct_macos_helper';
+          inputMode = 'direct';
+        } else {
+          await this.desktopService.drag(startX, startY, endX, endY);
+          method = this.desktopService.getAutomationMethod();
+        }
+      } catch (directError) {
+        console.warn(
+          '⚠️  [Drag] Direct macOS drag failed; falling back to standard automation:',
+          directError instanceof Error ? directError.message : directError
+        );
+        await this.desktopService.drag(startX, startY, endX, endY);
+        method = this.desktopService.getAutomationMethod();
+      }
       console.log(`✅ [Drag] Drag performed using ${method}`);
 
       const distance = Math.sqrt(Math.pow(endX - startX, 2) + Math.pow(endY - startY, 2));
@@ -108,7 +124,12 @@ export class DragTool extends BaseDesktopTool {
           `**End:** (${endX}, ${endY})\n` +
           `**Distance:** ${Math.round(distance)}px\n` +
           `**Duration:** ${duration}ms\n` +
-          `**Method:** ${method}`,
+          `**Method:** ${method}\n` +
+          `**Input Mode:** ${
+            inputMode === 'direct'
+              ? 'Direct macOS helper (no explicit focus)'
+              : 'Global event stream'
+          }`,
         {
           startX,
           startY,
@@ -117,6 +138,7 @@ export class DragTool extends BaseDesktopTool {
           distance: Math.round(distance),
           duration,
           method,
+          inputMode,
           timestamp: new Date().toISOString(),
         }
       );

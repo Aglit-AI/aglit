@@ -19,6 +19,7 @@ const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB safety
 const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1536 * 1024 * 1024; // 1.5 GB safety guard for full mac downloads
 const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
 const UPDATE_CHECK_RETRY_DELAY_MS = 2000;
+const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
 const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
@@ -74,6 +75,7 @@ export class AutoUpdaterService extends EventEmitter {
   private customFeedBaseUrl: string | null = null;
   private customFeedChannel: string | null = null;
   private customFeedRequestHeaders: Record<string, string> | null = null;
+  private customFeedRequiresAuth = false;
   private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
@@ -162,6 +164,24 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    const secureFeedUrl = this.resolveSecurePublicApiFeedUrl();
+    if (
+      secureFeedUrl &&
+      this.configureCustomFeed(secureFeedUrl, runningInDev, { requiresAuth: true })
+    ) {
+      this.customFeedActive = true;
+      this.registerAutoUpdaterEvents();
+      return;
+    }
+
+    if (process.env.AGLIT_ENABLE_LEGACY_GITHUB_UPDATER !== '1') {
+      autoUpdater.updateConfigPath = null;
+      console.warn(
+        '⚠️ Auto-updater disabled: secure public API update feed could not be configured. Set AGLIT_ENABLE_LEGACY_GITHUB_UPDATER=1 only for emergency legacy GitHub updater fallback.'
+      );
+      return;
+    }
+
     const updateConfigPath = path.join(process.resourcesPath, 'app-update.yml');
     if (!fs.existsSync(updateConfigPath)) {
       console.warn(
@@ -175,7 +195,11 @@ export class AutoUpdaterService extends EventEmitter {
     this.registerAutoUpdaterEvents();
   }
 
-  private configureCustomFeed(feedUrl: string, runningInDev: boolean): boolean {
+  private configureCustomFeed(
+    feedUrl: string,
+    runningInDev: boolean,
+    options?: { requiresAuth?: boolean }
+  ): boolean {
     const trimmedUrl = feedUrl.trim();
     if (!trimmedUrl) {
       console.warn('⚠️ Custom auto-update feed URL is empty, skipping override.');
@@ -220,8 +244,11 @@ export class AutoUpdaterService extends EventEmitter {
       this.customFeedActive = true;
       this.customFeedBaseUrl = normalizedUrl;
       this.customFeedChannel = channel;
+      this.customFeedRequiresAuth = Boolean(options?.requiresAuth);
       this.customFeedRequestHeaders = headers;
-      console.log(`🔧 Auto-updater using custom feed ${normalizedUrl} (channel: ${channel})`);
+      console.log(
+        `🔧 Auto-updater using custom feed ${normalizedUrl} (channel: ${channel}, auth: ${this.customFeedRequiresAuth ? 'required' : 'optional'})`
+      );
       return true;
     } catch (error) {
       console.error('❌ Failed to configure custom auto-update feed:', error);
@@ -1131,6 +1158,42 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
+  private normalizePublicApiBaseUrl(rawBaseUrl: string): string | null {
+    const trimmed = rawBaseUrl.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    try {
+      const url = new URL(trimmed);
+      url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/api$/i, '');
+      url.search = '';
+      url.hash = '';
+      return url.toString().replace(/\/+$/, '');
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Invalid public API base URL for secure updater:', error);
+      return null;
+    }
+  }
+
+  private resolveSecurePublicApiFeedUrl(): string | null {
+    const platform =
+      process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux';
+    const baseUrl = this.normalizePublicApiBaseUrl(
+      process.env.AGLIT_UPDATE_PUBLIC_API_BASE_URL ||
+        process.env.AGLIT_PUBLIC_API_BASE_URL ||
+        process.env.AGLIT_PUBLIC_API_URL ||
+        process.env.PUBLIC_API_URL ||
+        DEFAULT_PUBLIC_API_BASE_URL
+    );
+
+    if (!baseUrl) {
+      return null;
+    }
+
+    return `${baseUrl}/api/users/me/desktop/releases/${platform}`;
+  }
+
   private hasCachedMacUpdateZip(): boolean {
     if (process.platform !== 'darwin') return false;
     const configPath = this.resolveUpdateConfigPath();
@@ -1180,7 +1243,9 @@ export class AutoUpdaterService extends EventEmitter {
         return null;
       }
 
-      const activeSession = OAuthStorageHelper.getMostRecentSession(sessions);
+      const activeSession =
+        OAuthStorageHelper.getExplicitCurrentSession(sessions) ??
+        OAuthStorageHelper.getMostRecentSession(sessions);
       if (!activeSession) {
         return null;
       }
@@ -1224,6 +1289,22 @@ export class AutoUpdaterService extends EventEmitter {
       channel: this.customFeedChannel || 'latest',
       ...(this.customFeedRequestHeaders ? { headers: this.customFeedRequestHeaders } : {}),
     } as never);
+  }
+
+  private ensureCustomFeedAuthHeaders(): boolean {
+    if (!this.customFeedActive || !this.customFeedRequiresAuth) {
+      return true;
+    }
+
+    this.refreshCustomFeedRequestHeaders();
+    if (this.customFeedRequestHeaders && Object.keys(this.customFeedRequestHeaders).length > 0) {
+      return true;
+    }
+
+    this.emitUpdateError(
+      new Error('Sign in is required before checking for secure desktop updates.')
+    );
+    return false;
   }
 
   private async runWithHttpExecutor<T>(
@@ -1727,7 +1808,9 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     if (this.customFeedActive) {
-      this.refreshCustomFeedRequestHeaders();
+      if (!this.ensureCustomFeedAuthHeaders()) {
+        return;
+      }
       const preflightOk = await this.preflightCustomFeed();
       if (!preflightOk) {
         return;
@@ -1808,7 +1891,9 @@ export class AutoUpdaterService extends EventEmitter {
 
     this.logUpdaterCacheState();
     if (this.customFeedActive) {
-      this.refreshCustomFeedRequestHeaders();
+      if (!this.ensureCustomFeedAuthHeaders()) {
+        return;
+      }
     }
 
     if (!this.availableUpdateInfo) {

@@ -60,6 +60,7 @@ type DeviceRegistration = {
   registeredAt: string;
   lastUpdated: string;
   lastSeen?: string;
+  managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
 };
 
 type DevicePlatform = DeviceRegistration['platform'];
@@ -118,6 +119,7 @@ type PublicRemoteBootstrapPayload = {
       storageGb?: number;
     };
     lastSeen?: string;
+    managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
   }>;
   selectedDeviceId: string | null;
   selectedDeviceName: string | null;
@@ -580,7 +582,7 @@ const resolveManagedRegistryDeviceMetadata = (
   managedByRegistry: boolean | null | undefined
 ):
   | (Pick<DeviceRegistration, 'deviceName'> &
-      Partial<Pick<DeviceRegistration, 'platform' | 'specs'>>)
+      Partial<Pick<DeviceRegistration, 'platform' | 'specs' | 'managedWorkspaces'>>)
   | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   if (!normalizedDeviceId) {
@@ -601,6 +603,25 @@ const resolveManagedRegistryDeviceMetadata = (
     deviceName,
     ...(entry?.platform ? { platform: entry.platform } : {}),
     ...(entry?.specs ? { specs: entry.specs } : {}),
+    ...(entry?.workspaces?.length
+      ? {
+          managedWorkspaces: entry.workspaces.map(workspace => ({
+            slug: workspace.slug,
+            ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
+              ? { workspaceId: workspace.workspaceId.trim() }
+              : {}),
+            ...(typeof workspace.companyId === 'string' && workspace.companyId.trim().length > 0
+              ? { companyId: workspace.companyId.trim() }
+              : {}),
+            ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
+              ? { companyName: workspace.companyName.trim() }
+              : {}),
+            remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+              workspace.remoteAccessAllowedEmailPatterns
+            ),
+          })),
+        }
+      : {}),
   };
 };
 
@@ -866,6 +887,86 @@ const resolveBuiltinWorkspaceAssistantBootstrap = (params: {
   };
 };
 
+const buildGeneratedEnterpriseWorkspaceReference = (
+  workspace: GeneratedEnterpriseWorkspaceBootstrap
+): Record<string, unknown> => {
+  const companyLogoUrl = normalizeCompanyAssetLogoUrl(workspace.companyLogoUrl);
+  return {
+    id: workspace.workspaceId,
+    workspaceId: workspace.workspaceId,
+    slug: workspace.slug,
+    displayName: workspace.displayName,
+    scopeType: 'company',
+    scopeId: workspace.companyId,
+    companyId: workspace.companyId,
+    companyName: workspace.companyName,
+    origin: 'server',
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
+    ...(workspace.primaryAssistantAgentId
+      ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId }
+      : {}),
+    ...(workspace.primaryAssistantName
+      ? { primaryAssistantName: workspace.primaryAssistantName }
+      : {}),
+    ...(workspace.primaryAssistantShortDescription
+      ? { primaryAssistantShortDescription: workspace.primaryAssistantShortDescription }
+      : {}),
+    ...(workspace.primaryAssistantExamplePhrases
+      ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
+      : {}),
+    ...(workspace.remoteAccessAllowedEmailPatterns
+      ? { remoteAccessAllowedEmailPatterns: workspace.remoteAccessAllowedEmailPatterns }
+      : {}),
+    ...(workspace.websiteBranding ? { websiteBranding: workspace.websiteBranding } : {}),
+  };
+};
+
+const mergeGeneratedEnterpriseWorkspaceReferences = (
+  payload: unknown,
+  viewerEmail: string | null | undefined
+): unknown => {
+  if (!payload || typeof payload !== 'object' || !('references' in payload)) {
+    return payload;
+  }
+  const record = payload as Record<string, unknown>;
+  if (!Array.isArray(record.references)) {
+    return payload;
+  }
+  const canSeeAllGeneratedWorkspaces = hasAglitInternalAdminAccess(viewerEmail);
+  const references = [...record.references];
+  const existingIds = new Set(
+    references
+      .map(reference =>
+        reference && typeof reference === 'object'
+          ? toTrimmedString(
+              (reference as Record<string, unknown>).workspaceId ??
+                (reference as Record<string, unknown>).id
+            )
+          : null
+      )
+      .filter((id): id is string => Boolean(id))
+  );
+
+  for (const workspace of GENERATED_ENTERPRISE_WORKSPACES) {
+    if (existingIds.has(workspace.workspaceId)) {
+      continue;
+    }
+    if (
+      !canSeeAllGeneratedWorkspaces &&
+      !isAllowedEmailForPatterns(viewerEmail, workspace.remoteAccessAllowedEmailPatterns ?? [])
+    ) {
+      continue;
+    }
+    references.push(buildGeneratedEnterpriseWorkspaceReference(workspace));
+    existingIds.add(workspace.workspaceId);
+  }
+
+  return {
+    ...record,
+    references,
+  };
+};
+
 const resolveBuiltinCompanyBySubdomain = (
   subdomain: string | null | undefined
 ): BuiltinCompanyAllowlistEntry | null => {
@@ -1066,6 +1167,9 @@ const scopedRemoteDeviceToDeviceRegistration = (
     ...((registryMetadata?.specs ?? device.specs)
       ? { specs: registryMetadata?.specs ?? device.specs }
       : {}),
+    ...((registryMetadata?.managedWorkspaces ?? device.managedWorkspaces)?.length
+      ? { managedWorkspaces: registryMetadata?.managedWorkspaces ?? device.managedWorkspaces }
+      : {}),
   };
 };
 
@@ -1089,6 +1193,9 @@ const buildDeterministicDeviceRegistration = (
     ...(overrides.managedByRegistry === true ? { managedByRegistry: true } : {}),
     ...(overrides.platform ? { platform: overrides.platform } : {}),
     ...(overrides.specs ? { specs: overrides.specs } : {}),
+    ...(overrides.managedWorkspaces?.length
+      ? { managedWorkspaces: overrides.managedWorkspaces }
+      : {}),
   };
 };
 
@@ -1101,6 +1208,9 @@ const resolveDeterministicDeviceOverrides = (
     deviceName: resolveDeviceDisplayName(deviceId, registryMetadata?.deviceName, fallback),
     ...(registryMetadata?.platform ? { platform: registryMetadata.platform } : {}),
     ...(registryMetadata?.specs ? { specs: registryMetadata.specs } : {}),
+    ...(registryMetadata?.managedWorkspaces?.length
+      ? { managedWorkspaces: registryMetadata.managedWorkspaces }
+      : {}),
   };
 };
 
@@ -1266,6 +1376,36 @@ const loadScopedSharedDeviceByDeviceId = async (
       if (preferred) {
         return preferred;
       }
+    }
+  }
+
+  const listed = await env.SCOPED_REMOTE_DEVICES.list({
+    prefix: 'workspace-device:scope:',
+    limit: 1000,
+  });
+  for (const key of listed.keys) {
+    const keyName = typeof key.name === 'string' ? key.name : '';
+    if (!keyName.includes(':device:')) {
+      continue;
+    }
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(keyName, {
+      type: 'text',
+      cacheTtlBypass: true,
+    } as any);
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+      if (
+        parsed &&
+        parsed.enabled !== false &&
+        getRemoteDeviceIdAliases(parsed.deviceId).some(alias => candidateDeviceIds.includes(alias))
+      ) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed records and continue searching scoped device entries.
     }
   }
   return null;
@@ -1456,6 +1596,22 @@ const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
   });
 };
 
+const mergeDeviceRegistrationMetadata = <T extends DeviceRegistration>(previous: T, next: T): T => {
+  const previousManagedWorkspaces = Array.isArray(previous.managedWorkspaces)
+    ? previous.managedWorkspaces
+    : [];
+  const nextManagedWorkspaces = Array.isArray(next.managedWorkspaces) ? next.managedWorkspaces : [];
+  return {
+    ...previous,
+    ...next,
+    ...(!next.platform && previous.platform ? { platform: previous.platform } : {}),
+    ...(!next.specs && previous.specs ? { specs: previous.specs } : {}),
+    ...(nextManagedWorkspaces.length === 0 && previousManagedWorkspaces.length > 0
+      ? { managedWorkspaces: previousManagedWorkspaces }
+      : {}),
+  };
+};
+
 const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly T[]): T[] => {
   const byDeviceId = new Map<string, T>();
   for (const device of devices) {
@@ -1472,12 +1628,12 @@ const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly 
     const candidateHealthy = isRemoteDeviceHealthy(device);
     if (candidateHealthy !== existingHealthy) {
       if (candidateHealthy) {
-        byDeviceId.set(deviceId, device);
+        byDeviceId.set(deviceId, mergeDeviceRegistrationMetadata(existing, device));
       }
       continue;
     }
     if (getRemoteDeviceTimestamp(device) >= getRemoteDeviceTimestamp(existing)) {
-      byDeviceId.set(deviceId, device);
+      byDeviceId.set(deviceId, mergeDeviceRegistrationMetadata(existing, device));
     }
   }
   return orderDevicesByHealthAndRecency(Array.from(byDeviceId.values()));
@@ -2425,6 +2581,9 @@ const attachAvailableDevicesToAuthPayload = (
             ...(device.platform ? { platform: device.platform } : {}),
             ...(device.specs ? { specs: device.specs } : {}),
             ...(lastSeen ? { lastSeen } : {}),
+            ...(Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0
+              ? { managedWorkspaces: device.managedWorkspaces }
+              : {}),
           };
         })
         .filter(
@@ -2444,6 +2603,7 @@ const attachAvailableDevicesToAuthPayload = (
               storageGb?: number;
             };
             lastSeen?: string;
+            managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
           } => device !== null
         )
         .sort((left, right) => {
@@ -2488,6 +2648,7 @@ const buildPublicRemoteBootstrapPayload = (options: {
           storageGb?: number;
         };
         lastSeen?: string;
+        managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
       }>)
     : [];
   const availableDevices = Array.from(
@@ -2507,14 +2668,35 @@ const buildPublicRemoteBootstrapPayload = (options: {
         const candidateHealthy = candidate.isHealthy === true;
         if (candidateHealthy !== existingHealthy) {
           if (candidateHealthy) {
-            acc.set(normalizedDeviceId, candidate);
+            acc.set(normalizedDeviceId, {
+              ...existing,
+              ...candidate,
+              ...(!candidate.platform && existing.platform ? { platform: existing.platform } : {}),
+              ...(!candidate.specs && existing.specs ? { specs: existing.specs } : {}),
+              ...(Array.isArray(candidate.managedWorkspaces) &&
+              candidate.managedWorkspaces.length > 0
+                ? {}
+                : Array.isArray(existing.managedWorkspaces) && existing.managedWorkspaces.length > 0
+                  ? { managedWorkspaces: existing.managedWorkspaces }
+                  : {}),
+            });
           }
           return acc;
         }
         const existingTimestamp = Date.parse(existing.lastSeen ?? '') || 0;
         const candidateTimestamp = Date.parse(candidate.lastSeen ?? '') || 0;
         if (candidateTimestamp >= existingTimestamp) {
-          acc.set(normalizedDeviceId, candidate);
+          acc.set(normalizedDeviceId, {
+            ...existing,
+            ...candidate,
+            ...(!candidate.platform && existing.platform ? { platform: existing.platform } : {}),
+            ...(!candidate.specs && existing.specs ? { specs: existing.specs } : {}),
+            ...(Array.isArray(candidate.managedWorkspaces) && candidate.managedWorkspaces.length > 0
+              ? {}
+              : Array.isArray(existing.managedWorkspaces) && existing.managedWorkspaces.length > 0
+                ? { managedWorkspaces: existing.managedWorkspaces }
+                : {}),
+          });
         }
         return acc;
       }, new Map<string, (typeof rawAvailableDevices)[number] & { deviceId: string }>())
@@ -5502,6 +5684,19 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     };
   }
 
+  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
+    getRemoteEnv(c),
+    effectiveRequestedDeviceId
+  );
+  const scopedDeviceRegistration = await loadScopedSharedDeviceByDeviceId(
+    getRemoteEnv(c),
+    effectiveRequestedDeviceId
+  );
+  const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
+    Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
+  const candidateSharedDevices = [scopedDeviceRegistration, globalDeviceRegistration].filter(
+    (device): device is ScopedRemoteDeviceRecord => Boolean(device)
+  );
   const deterministicDevice =
     requestedDeviceId && effectiveRequestedDeviceId === requestedDeviceId.trim()
       ? buildDeterministicDeviceRegistration(
@@ -5510,7 +5705,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
           resolveDeterministicDeviceOverrides(effectiveRequestedDeviceId)
         )
       : null;
-  if (deterministicDevice) {
+  if (candidateSharedDevices.length === 0 && deterministicDevice) {
     console.log('[RemoteChatProxy] Anonymous workspace tunnel selection', {
       branch: 'deterministic_device_api',
       workspaceId,
@@ -5526,20 +5721,6 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
       sharedDevice: null,
     };
   }
-
-  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
-    getRemoteEnv(c),
-    effectiveRequestedDeviceId
-  );
-  const scopedDeviceRegistration = await loadScopedSharedDeviceByDeviceId(
-    getRemoteEnv(c),
-    effectiveRequestedDeviceId
-  );
-  const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
-    Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
-  const candidateSharedDevices = [scopedDeviceRegistration, globalDeviceRegistration].filter(
-    (device): device is ScopedRemoteDeviceRecord => Boolean(device)
-  );
   const effectiveSharedDevice = await (async (): Promise<ScopedRemoteDeviceRecord | null> => {
     if (candidateSharedDevices.length === 0) {
       return null;
@@ -7891,7 +8072,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
         hasRemoteSession,
         hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
-        allowSignedInUserBypass: c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD',
+        allowSignedInUserBypass: true,
         signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
         remoteAccessAllowedEmailPatterns:
           publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
@@ -7902,13 +8083,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           c.json(
             stripLoginDeviceMetadata({
               authenticated: false,
+              ...(fallbackAuth.authenticated
+                ? {
+                    authenticated: true,
+                    requiresEmail: false,
+                    authenticatedEmail: fallbackAuth.authenticatedEmail,
+                  }
+                : {}),
               requiresApiKey: fallbackAuth.requiresApiKey,
-              requiresEmail: fallbackAuth.requiresEmail,
+              requiresEmail: fallbackAuth.authenticated ? false : fallbackAuth.requiresEmail,
               authMode: fallbackAuth.authMode,
-              ...(fallbackAuth.requiresEmail
+              ...(!fallbackAuth.authenticated && fallbackAuth.requiresEmail
                 ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
                 : {}),
-              ...(fallbackAuth.authenticatedEmail
+              ...(fallbackAuth.authenticatedEmail && !fallbackAuth.authenticated
                 ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
                 : {}),
               ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
@@ -7919,7 +8107,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               fallback: 'workspace_bootstrap',
               tunnelStatus: status,
             }),
-            502
+            fallbackAuth.authenticated ? 200 : 502
           )
         );
       }
@@ -7943,15 +8131,127 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return attachFallbackHeaders(c.json(fallbackPayload, fallbackAuth.authenticated ? 200 : 401));
     }
 
-    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats`) {
+    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/agents`) {
+      const fallbackManagedSource = {
+        workspaceId: fallbackWorkspaceId,
+        slug: fallbackSlug,
+        displayName: fallbackDisplayName,
+        ...(trimOptionalString(publishedWorkspaceAccess?.companyId)
+          ? { companyId: trimOptionalString(publishedWorkspaceAccess?.companyId) }
+          : {}),
+        ...(trimOptionalString(publishedWorkspaceAccess?.organizationId)
+          ? {
+              organizationId: trimOptionalString(publishedWorkspaceAccess?.organizationId),
+            }
+          : {}),
+        ...(trimOptionalString(publishedWorkspaceAccess?.teamId)
+          ? { teamId: trimOptionalString(publishedWorkspaceAccess?.teamId) }
+          : {}),
+        ...(trimOptionalString(publishedWorkspaceAccess?.companyName)
+          ? { companyName: trimOptionalString(publishedWorkspaceAccess?.companyName) }
+          : {}),
+        ...(trimOptionalString(publishedWorkspaceAccess?.organizationName)
+          ? {
+              organizationName: trimOptionalString(publishedWorkspaceAccess?.organizationName),
+            }
+          : {}),
+        ...(trimOptionalString(publishedWorkspaceAccess?.teamName)
+          ? { teamName: trimOptionalString(publishedWorkspaceAccess?.teamName) }
+          : {}),
+        ...(normalizeCompanyAssetLogoUrl(publishedWorkspaceAccess?.companyLogoUrl)
+          ? {
+              companyLogoUrl: normalizeCompanyAssetLogoUrl(
+                publishedWorkspaceAccess?.companyLogoUrl
+              ),
+            }
+          : {}),
+      };
+      const bootstrapAgents = Array.isArray(fallbackBootstrapResources?.agents)
+        ? (fallbackBootstrapResources.agents
+            .filter(isRecord)
+            .map(agent => {
+              const agentId = trimOptionalString(agent.id);
+              const agentName = trimOptionalString(agent.name);
+              if (!agentId || !agentName) {
+                return null;
+              }
+              const description =
+                trimOptionalString(agent.description) ??
+                trimOptionalString(agent.shortDescription) ??
+                '';
+              const examplePhrases = Array.isArray(agent.examplePhrases)
+                ? agent.examplePhrases
+                    .map(phrase =>
+                      typeof phrase === 'string'
+                        ? trimOptionalString(phrase)
+                        : isRecord(phrase)
+                          ? trimOptionalString(phrase.phrase)
+                          : null
+                    )
+                    .filter((phrase): phrase is string => Boolean(phrase))
+                    .map(phrase => ({ phrase }))
+                : [];
+              return {
+                ...agent,
+                id: agentId,
+                name: agentName,
+                shortDescription:
+                  trimOptionalString(agent.shortDescription) || description || agentName,
+                description: description || agentName,
+                examplePhrases,
+                scenarios: Array.isArray(agent.scenarios) ? agent.scenarios : [],
+                managedSource: {
+                  ...fallbackManagedSource,
+                  ...(isRecord(agent.managedSource) ? agent.managedSource : {}),
+                  resourceType: 'agent',
+                  resourceId: agentId,
+                },
+              };
+            })
+            .filter(Boolean) as Array<Record<string, unknown>>)
+        : [];
+      const fallbackAgentId =
+        trimOptionalString(publishedWorkspaceAccess?.primaryAssistantAgentId) ??
+        `${fallbackWorkspaceId || 'workspace'}-assistant`;
+      const fallbackAgentName =
+        trimOptionalString(publishedWorkspaceAccess?.primaryAssistantName) ??
+        fallbackDisplayName ??
+        'Assistant';
+      const fallbackShortDescription =
+        trimOptionalString(publishedWorkspaceAccess?.primaryAssistantShortDescription) ??
+        `${fallbackAgentName} is temporarily loading while the remote desktop reconnects.`;
+      const fallbackExamplePhrases = Array.isArray(
+        publishedWorkspaceAccess?.primaryAssistantExamplePhrases
+      )
+        ? publishedWorkspaceAccess.primaryAssistantExamplePhrases
+            .map(phrase => trimOptionalString(phrase))
+            .filter((phrase): phrase is string => Boolean(phrase))
+            .map(phrase => ({ phrase }))
+        : [];
+
       return attachFallbackHeaders(
         c.json(
           {
             success: true,
-            summaries: [],
-            totalCount: 0,
-            hasMore: false,
-            lastScanTime: null,
+            agents:
+              bootstrapAgents.length > 0
+                ? bootstrapAgents
+                : [
+                    {
+                      id: fallbackAgentId,
+                      name: fallbackAgentName,
+                      shortDescription: fallbackShortDescription,
+                      description: fallbackShortDescription,
+                      picture: '',
+                      examplePhrases: fallbackExamplePhrases,
+                      scenarios: [],
+                      managedSource: {
+                        ...fallbackManagedSource,
+                        resourceType: 'agent',
+                        resourceId: fallbackAgentId,
+                      },
+                    },
+                  ],
             tunnelState: 'starting',
             retryable: true,
             fallback: 'workspace_bootstrap',
@@ -7998,6 +8298,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
 
     return null;
+  };
+  const canUseWorkspaceTunnelFallback = (forwardedPath: string): boolean => {
+    if (!hasScopedAccessContext) {
+      return false;
+    }
+    const normalizedForwardedPath = forwardedPath.split('?')[0] ?? forwardedPath;
+    return (
+      normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH ||
+      normalizedForwardedPath === `${REMOTE_API_PREFIX}/agents` ||
+      normalizedForwardedPath === `${REMOTE_API_PREFIX}/workspaces` ||
+      (normalizedForwardedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces/`) &&
+        normalizedForwardedPath.endsWith('/resources'))
+    );
   };
 
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
@@ -8932,6 +9245,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     if (hasScopedAccessContext && !user && isAuthRequest) {
       if (c.req.raw.method !== 'GET' && c.req.raw.method !== 'HEAD') {
+        const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
+          forwardedPath,
+          502
+        );
+        if (workspaceTunnelFallback) {
+          return workspaceTunnelFallback;
+        }
         return respondWithError(
           c,
           {
@@ -9010,6 +9330,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     if (hasScopedAccessContext && isAuthRequest) {
       if (c.req.raw.method !== 'GET' && c.req.raw.method !== 'HEAD') {
+        const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
+          forwardedPath,
+          502
+        );
+        if (workspaceTunnelFallback) {
+          return workspaceTunnelFallback;
+        }
         return respondWithError(
           c,
           {
@@ -9772,7 +10099,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const requestBuildMs = elapsedMs(requestBuildStartedAt);
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
-        const upstreamTimeoutMs = hasScopedAccessContext ? 15_000 : 30_000;
+        const upstreamTimeoutMs = canUseWorkspaceTunnelFallback(forwardedPath)
+          ? 2_500
+          : hasScopedAccessContext
+            ? 15_000
+            : 30_000;
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
         const fetchOptions = isEventStream
@@ -9832,6 +10163,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       try {
         response = await executeFetch();
       } catch (error) {
+        if (canUseWorkspaceTunnelFallback(forwardedPath)) {
+          throw error;
+        }
         if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(
             '[RemoteChatProxy] Upstream fetch failed for signed request, not retrying',
@@ -9849,6 +10183,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
 
       if (isTransientTunnelStatus(response.status)) {
+        if (canUseWorkspaceTunnelFallback(forwardedPath)) {
+          const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
+            forwardedPath,
+            response.status
+          );
+          if (workspaceTunnelFallback) {
+            await response.body?.cancel();
+            return workspaceTunnelFallback;
+          }
+        }
         if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(
             '[RemoteChatProxy] Upstream returned',
@@ -10115,6 +10459,38 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
 
       const contentType = mutableHeaders.get('content-type') || '';
+      if (
+        method === 'GET' &&
+        forwardedPath === `${REMOTE_API_PREFIX}/workspaces` &&
+        contentType.toLowerCase().includes('application/json')
+      ) {
+        const payload = await response.json().catch(() => null);
+        const mergedPayload = mergeGeneratedEnterpriseWorkspaceReferences(
+          payload,
+          proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null
+        );
+        mutableHeaders.delete('content-length');
+        mutableHeaders.set('content-type', 'application/json; charset=UTF-8');
+        const allowedOriginsForCookie = parseAllowedOrigins(env);
+        applySecurityHeaders(mutableHeaders, nonce, allowedOriginsForCookie);
+        applyCorsHeaders(mutableHeaders, requestOrigin, env);
+        if (agentIdFromQuery) {
+          setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsForCookie));
+        }
+        if (requestedDeviceId) {
+          setDeviceContextCookie(
+            mutableHeaders,
+            requestedDeviceId,
+            hasDevOrigins(allowedOriginsForCookie)
+          );
+        }
+        return new Response(JSON.stringify(mergedPayload), {
+          status: response.status,
+          statusText: response.statusText,
+          headers: mutableHeaders,
+        });
+      }
+
       if (contentType.includes('text/html')) {
         if (isAuthRequest) {
           return await normalizeAuthProxyResponse(response, null, user?.id ?? null);
@@ -10338,7 +10714,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return response;
       }
 
-      if (hasScopedAccessContext && isAuthRequest) {
+      if (hasScopedAccessContext) {
         const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
           forwardedPath,
           502

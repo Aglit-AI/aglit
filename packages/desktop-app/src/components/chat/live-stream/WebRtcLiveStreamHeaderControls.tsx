@@ -2,7 +2,17 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useEffect, useMemo } from 'react';
 
-import { AppWindow, Clipboard, Hand, History, Keyboard, Mouse, Search } from 'lucide-react';
+import {
+  AppWindow,
+  Clipboard,
+  Hand,
+  History,
+  Keyboard,
+  MessageCircle,
+  Monitor,
+  Mouse,
+  Search,
+} from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
@@ -18,6 +28,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   isPreview: boolean;
   modifierPanelRows: Array<{ key: string; label: string }>;
   onOpenAppPicker?: () => void;
+  onOpenDesktop?: () => void;
   onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
@@ -43,6 +54,7 @@ export function WebRtcLiveStreamHeaderControls({
   isPreview,
   modifierPanelRows,
   onOpenAppPicker,
+  onOpenDesktop,
   onToggleFramesVisible,
   pendingModifier,
   pendingModifierLabel,
@@ -113,8 +125,12 @@ export function WebRtcLiveStreamHeaderControls({
   }, [isTouchLayout, showTypePanel, typeInputRef]);
 
   const canUseAppPicker = Boolean(onOpenAppPicker);
+  const canUseDesktopPicker = Boolean(onOpenDesktop);
 
-  if (isPreview || (!isInteractive && !onToggleFramesVisible && !canUseAppPicker)) {
+  if (
+    isPreview ||
+    (!isInteractive && !onToggleFramesVisible && !canUseAppPicker && !canUseDesktopPicker)
+  ) {
     return undefined;
   }
 
@@ -180,6 +196,19 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
+          disabled={!canUseInteractiveActions || !canUseDesktopPicker}
+          onClick={() => {
+            setShowTypePanel(false);
+            onOpenDesktop?.();
+          }}
+          className={interactiveActionButtonClass}
+          title="Control desktop"
+          aria-label="Control desktop"
+        >
+          {renderActionContent('Desktop', <Monitor className="h-4 w-4" />)}
+        </button>
+        <button
+          type="button"
           disabled={!canUseInteractiveActions}
           onClick={handleSearchShortcut}
           className={interactiveActionButtonClass}
@@ -220,6 +249,17 @@ export function WebRtcLiveStreamHeaderControls({
             {renderActionContent('Audit', <History className="h-4 w-4" />)}
           </button>
         ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
+          }}
+          className={actionButtonClass}
+          title="Open chat"
+          aria-label="Open chat"
+        >
+          {renderActionContent('Chat', <MessageCircle className="h-4 w-4" />)}
+        </button>
       </div>
       {showTypePanel ? (
         <div

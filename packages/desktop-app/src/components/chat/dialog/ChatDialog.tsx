@@ -2685,7 +2685,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     stopLatchActive ||
     loading ||
     hasExecutingToolExecution ||
-    (!awaitingUserMessage && chatActiveSessionEntry?.status === 'active') ||
     (!awaitingUserMessage && chatActiveSessionEntry?.isStreaming === true) ||
     pendingToolApproval?.status === 'pending' ||
     chatActiveSessionEntry?.hasPendingApproval === true ||
@@ -3190,7 +3189,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
   });
   const liveStreamInteractionBlocked = Boolean(
-    shouldShowApprovalDialog && effectivePendingApproval
+    !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
   );
 
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
@@ -4742,6 +4741,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const shouldRenderPublicSplitLayout = Boolean(
     shouldUseDesktopSplitLayout && (isTerminalVisibleInPublicPane || livePublicPaneStream)
   );
+  const wasRenderingPublicSplitLayoutRef = useRef(shouldRenderPublicSplitLayout);
+  useEffect(() => {
+    const wasRenderingPublicSplitLayout = wasRenderingPublicSplitLayoutRef.current;
+    wasRenderingPublicSplitLayoutRef.current = shouldRenderPublicSplitLayout;
+
+    if (
+      !isPublicLayout ||
+      !wasRenderingPublicSplitLayout ||
+      shouldRenderPublicSplitLayout ||
+      !livePublicPaneStream ||
+      activeStreamId
+    ) {
+      return;
+    }
+
+    setActiveStreamId(livePublicPaneStream.streamId);
+  }, [
+    activeStreamId,
+    isPublicLayout,
+    livePublicPaneStream,
+    setActiveStreamId,
+    shouldRenderPublicSplitLayout,
+  ]);
   const handleRemoteTerminalNavigation = useCallback(() => {
     if (openMobileNativeRemoteSurface('terminal')) {
       return;
@@ -5157,13 +5179,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const trimmedMessage = message.trim();
     const pendingAttachment = getPendingAttachment(attachmentSessionId);
     const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
-    const canSubmitPendingApprovalMessage = Boolean(pendingApproval && trimmedMessage);
+    const canSubmitPendingApprovalMessage = Boolean(
+      pendingApproval && trimmedMessage && !isPublicLayout
+    );
 
     if (!canSend && !canSubmitPendingApprovalMessage) {
       return;
     }
 
-    if (pendingApproval && trimmedMessage) {
+    if (canSubmitPendingApprovalMessage && pendingApproval) {
       if (pendingAttachment) {
         showError('Attachments are not supported while a tool approval is pending.');
         return;

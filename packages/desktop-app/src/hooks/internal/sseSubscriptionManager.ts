@@ -1337,6 +1337,13 @@ class SSESubscriptionManager {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
         }
       }
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
+      this.notifyListeners(true);
+    } else if (eventType === 'message_added') {
+      // Final assistant/user messages are recovery-critical. A stale per-session
+      // SSE subscription flag must not prevent the active-session stream from
+      // hydrating the visible conversation.
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       this.notifyListeners(true);
     } else if (eventType === 'remote_camera_request') {
       // Camera requests must be resilient to per-session SSE reconnect races.

@@ -2,6 +2,7 @@ export type WebRtcLiveStreamRenderStateInput = {
   hasFallbackFrame: boolean;
   hasConnectedRemoteVideoTrack: boolean;
   hasRenderableVideo: boolean;
+  allowLiveFrameFallback?: boolean;
 };
 
 export type WebRtcLiveStreamRenderState = {
@@ -15,10 +16,11 @@ export const resolveWebRtcLiveStreamRenderState = ({
   hasFallbackFrame,
   hasConnectedRemoteVideoTrack,
   hasRenderableVideo,
+  allowLiveFrameFallback = false,
 }: WebRtcLiveStreamRenderStateInput): WebRtcLiveStreamRenderState => {
   const waitingForDecodedVideo = hasConnectedRemoteVideoTrack && !hasRenderableVideo;
   const showFallbackFrame =
-    hasFallbackFrame && (!hasConnectedRemoteVideoTrack || waitingForDecodedVideo);
+    allowLiveFrameFallback && hasFallbackFrame && (!hasConnectedRemoteVideoTrack || waitingForDecodedVideo);
 
   return {
     waitingForDecodedVideo,

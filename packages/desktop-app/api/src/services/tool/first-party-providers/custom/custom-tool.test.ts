@@ -66,7 +66,7 @@ describe('CustomTool describe ranking', () => {
     expect(first?.text).toContain('Custom tools are temporarily disabled');
   });
 
-  it('keeps chatgpt and meshy visible for search=3D even with sparse metadata', async () => {
+  it('ranks 3D tools from their own metadata without forcing ChatGPT into the workflow', async () => {
     const tool = buildTool([
       {
         id: 'custom_web_chatgpt',
@@ -84,7 +84,7 @@ describe('CustomTool describe ranking', () => {
           id: 'custom_web_meshy_ai',
           name: 'Meshy',
           description: '3d model generation',
-          categories: ['Web'],
+          categories: ['Web', '3D'],
           sampleUtterances: [{ utterance: 'open meshy' }],
         },
       },
@@ -104,13 +104,12 @@ describe('CustomTool describe ranking', () => {
     const payload = parseFirstResult(result);
     const ids = payload.tools.map((t: any) => t.id);
 
-    expect(ids[0]).toBe('custom_web_chatgpt');
-    expect(ids[1]).toBe('custom_web_meshy_ai');
-    expect(payload.description).toContain('custom_web_chatgpt edit_image first');
-    expect(payload.description).toContain('custom_web_meshy_ai create_3d_from_image');
+    expect(ids[0]).toBe('custom_web_meshy_ai');
+    expect(ids).not.toContain('custom_web_chatgpt');
+    expect(payload.description).not.toContain('custom_web_chatgpt edit_image first');
   });
 
-  it('prioritizes chatgpt before meshy for query-based 3D requests', async () => {
+  it('prioritizes the matching 3D tool for query-based 3D requests', async () => {
     const tool = buildTool([
       {
         id: 'custom_web_meshy_ai',
@@ -142,8 +141,7 @@ describe('CustomTool describe ranking', () => {
     const payload = parseFirstResult(result);
     const ids = payload.tools.map((t: any) => t.id);
 
-    expect(ids[0]).toBe('custom_web_chatgpt');
-    expect(ids[1]).toBe('custom_web_meshy_ai');
+    expect(ids[0]).toBe('custom_web_meshy_ai');
   });
 
   it('normalizes shorthand invoke action for custom tools', async () => {

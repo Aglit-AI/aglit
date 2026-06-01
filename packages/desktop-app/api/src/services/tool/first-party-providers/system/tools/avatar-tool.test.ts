@@ -131,12 +131,7 @@ describe('AvatarTool', () => {
       (container.resolve as jest.Mock).mockImplementation((token: any) => {
         if (token?.name === 'TaskEmailRelayService') {
           return {
-            getSessionRelayTarget: jest.fn().mockReturnValue({
-              threadId: 'thread-1',
-              toEmail: 'allen@aglit.ai',
-              subject: 'Smoke',
-              references: [],
-            }),
+            claimProgressMessageRelay: jest.fn().mockReturnValue(true),
             createWorkspaceLink: jest.fn().mockResolvedValue('https://app.aglit.ai/workspace'),
             createAuditLink: jest.fn().mockResolvedValue('https://app.aglit.ai/audit'),
             postSessionMessage,
@@ -174,12 +169,7 @@ describe('AvatarTool', () => {
       (container.resolve as jest.Mock).mockImplementation((token: any) => {
         if (token?.name === 'TaskEmailRelayService') {
           return {
-            getSessionRelayTarget: jest.fn().mockReturnValue({
-              threadId: 'thread-1',
-              toEmail: 'allen@aglit.ai',
-              subject: 'Smoke',
-              references: [],
-            }),
+            claimProgressMessageRelay: jest.fn().mockReturnValue(true),
             createWorkspaceLink: jest.fn(),
             createAuditLink: jest.fn(),
             postSessionMessage,
@@ -196,6 +186,32 @@ describe('AvatarTool', () => {
           output_path: path.join(os.tmpdir(), 'avatar-email-relay-internal.wav'),
         },
         { sessionId: 'email-session', agentId: 'merdy-agent', id: 'system:email_relay_speak' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(postSessionMessage).not.toHaveBeenCalled();
+    });
+
+    it('does not post spoken progress text when the email relay target disables progress messages', async () => {
+      const postSessionMessage = jest.fn().mockResolvedValue({ sent: true });
+      (container.resolve as jest.Mock).mockImplementation((token: any) => {
+        if (token?.name === 'TaskEmailRelayService') {
+          return {
+            claimProgressMessageRelay: jest.fn().mockReturnValue(false),
+            postSessionMessage,
+          };
+        }
+        throw new Error(`Unexpected token ${token?.name || String(token)}`);
+      });
+
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: "I'll run that now.",
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-email-relay-progress-disabled.wav'),
+        },
+        { sessionId: 'email-session', agentId: 'merdy-agent', id: 'tool-call-1' }
       );
 
       expect(result.isError).toBe(false);

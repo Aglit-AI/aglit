@@ -76,6 +76,12 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'TASK TO COMPLETE:',
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
+
+type RecentSessionMetadata = SessionMetadata & {
+  workspaceId?: string;
+  remoteAuth?: SessionContext['remoteAuth'];
+};
+
 const resolveCanonicalAgentName = (
   agentId: string | undefined,
   agentName: string | null | undefined
@@ -605,9 +611,12 @@ export class ChatHistoryService {
       includeMessages = false,
       includeToolExecutions = false,
       includeHidden = false,
+      workspaceId,
       remoteAuthApiKey,
       remoteAuthUserEmail,
     } = query;
+    const normalizedWorkspaceId =
+      typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : '';
     const normalizedRemoteAuthApiKey =
       typeof remoteAuthApiKey === 'string' && remoteAuthApiKey.trim().length > 0
         ? remoteAuthApiKey.trim().toLowerCase()
@@ -621,9 +630,14 @@ export class ChatHistoryService {
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
-    const sessionMetadataGroups = await this.collectRecentSessionMetadataGroups(
-      agentId,
-      includeHidden
+    const sessionMetadataGroups = (
+      await this.collectRecentSessionMetadataGroups(agentId, includeHidden)
+    ).filter(metadataGroup =>
+      this.matchesRecentMetadataFilters(metadataGroup, {
+        workspaceId: normalizedWorkspaceId,
+        apiKeyFilter: normalizedRemoteAuthApiKey,
+        userEmailFilter: normalizedRemoteAuthUserEmail,
+      })
     );
     const scanTime = Date.now() - startScan;
 
@@ -764,9 +778,9 @@ export class ChatHistoryService {
   }
 
   private pickPrimaryMetadataForRecentGroup(
-    metadataGroup: SessionMetadata[],
+    metadataGroup: RecentSessionMetadata[],
     requestedAgentId?: string
-  ): SessionMetadata {
+  ): RecentSessionMetadata {
     const normalizedRequestedAgentId = requestedAgentId?.trim();
     if (normalizedRequestedAgentId) {
       const requestedMatch = metadataGroup.find(
@@ -804,13 +818,13 @@ export class ChatHistoryService {
   private async collectRecentSessionMetadataGroups(
     requestedAgentId?: string,
     includeHidden: boolean = false
-  ): Promise<SessionMetadata[][]> {
+  ): Promise<RecentSessionMetadata[][]> {
     const baseMetadata = await this.scanAllSessions(requestedAgentId, includeHidden, {
       lightweight: true,
     });
-    const metadataGroups = new Map<string, SessionMetadata[]>();
+    const metadataGroups = new Map<string, RecentSessionMetadata[]>();
 
-    const addMetadata = (metadata: SessionMetadata) => {
+    const addMetadata = (metadata: RecentSessionMetadata) => {
       const existing = metadataGroups.get(metadata.sessionId) ?? [];
       const existingIndex = existing.findIndex(item => item.agentId === metadata.agentId);
       if (existingIndex >= 0) {
@@ -1010,6 +1024,62 @@ export class ChatHistoryService {
     }
 
     return true;
+  }
+
+  private matchesRecentMetadataFilters(
+    metadataGroup: RecentSessionMetadata[],
+    filters: {
+      workspaceId: string;
+      apiKeyFilter: string;
+      userEmailFilter: string;
+    }
+  ): boolean {
+    if (filters.workspaceId) {
+      const workspaceMatches = metadataGroup.some(
+        metadata => metadata.workspaceId?.trim() === filters.workspaceId
+      );
+      if (!workspaceMatches) {
+        return false;
+      }
+    }
+
+    if (!filters.apiKeyFilter && !filters.userEmailFilter) {
+      return true;
+    }
+
+    return metadataGroup.some(metadata => {
+      const remoteAuth =
+        metadata.remoteAuth && typeof metadata.remoteAuth === 'object'
+          ? (metadata.remoteAuth as Record<string, unknown>)
+          : null;
+      if (!remoteAuth) {
+        return false;
+      }
+
+      let apiKeyMatches = false;
+      let userEmailMatches = false;
+      if (filters.apiKeyFilter) {
+        const apiKeyCandidates = [
+          pickNonEmptyString(remoteAuth.apiKeyId),
+          pickNonEmptyString(remoteAuth.apiKeyName),
+          pickNonEmptyString(remoteAuth.apiKeyHint),
+        ]
+          .filter((value): value is string => Boolean(value))
+          .map(value => value.toLowerCase());
+        apiKeyMatches = apiKeyCandidates.some(value => value.includes(filters.apiKeyFilter));
+      }
+
+      if (filters.userEmailFilter) {
+        const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
+        userEmailMatches =
+          remoteAuthUserEmail.length > 0 && remoteAuthUserEmail === filters.userEmailFilter;
+      }
+
+      if (filters.apiKeyFilter && filters.userEmailFilter) {
+        return apiKeyMatches || userEmailMatches;
+      }
+      return filters.apiKeyFilter ? apiKeyMatches : userEmailMatches;
+    });
   }
 
   private isHiddenSessionConversation(conversation: SessionConversation): boolean {
@@ -1756,7 +1826,9 @@ export class ChatHistoryService {
           sessionDirs.map(async sessionDir => {
             const sessionPath = path.join(sessionsPath, sessionDir);
             try {
-              return await this.parseSessionMetadataAsync(sessionPath, currentAgentId, sessionDir);
+              return await this.parseSessionMetadataAsync(sessionPath, currentAgentId, sessionDir, {
+                lightweight,
+              });
             } catch (error) {
               console.warn(
                 `⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`,
@@ -1797,11 +1869,17 @@ export class ChatHistoryService {
     agentId: string,
     sessionId: string,
     options?: { lightweight?: boolean }
-  ): Promise<SessionMetadata> {
+  ): Promise<RecentSessionMetadata> {
     const lightweight = options?.lightweight === true;
     if (lightweight) {
       const sessionStat = await fsPromises.stat(sessionPath);
       const lastModifiedMs = await Promise.resolve(this.getSessionLastModified(sessionPath));
+      const sessionConfig = readSessionConfig(sessionPath);
+      const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
+      const workspaceId =
+        typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
+          ? sessionConfig.workspaceId.trim()
+          : undefined;
       const inferredLastActivity =
         lastModifiedMs > 0
           ? new Date(lastModifiedMs)
@@ -1817,6 +1895,8 @@ export class ChatHistoryService {
         hasTerminalData: false,
         hasToolUseData: false,
         hasConversationLog: hasSessionTimelineEntries(sessionPath),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(remoteAuth ? { remoteAuth } : {}),
       };
     }
 

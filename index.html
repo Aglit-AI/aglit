@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit AI</title>
     <script>
       (async function() {
@@ -17,24 +17,12 @@
           path.indexOf('/public-') !== -1 ||
           search.indexOf('agentId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(path);
-        var workspaceReference = params.get('workspaceId');
-        var hasWorkspaceReference =
-          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = isRemoteDevicePath || hasWorkspaceReference || workspaceSurface === 'home';
-        var isWorkspaceRuntimePath = isRemoteDevicePath;
+        var isRemoteWorkspace = isRemoteDevicePath || workspaceSurface === 'home';
         var isMobileEmbedded =
           search.indexOf('client=mobile') !== -1 ||
           search.indexOf('client%3Dmobile') !== -1 ||
           /Aglit-Mobile/i.test(navigator.userAgent || '');
-        if (isWorkspaceRuntimePath && hasWorkspaceReference) {
-          var normalizedWorkspaceId = workspaceReference.trim();
-          window.__REMOTE_CHAT_BASE_PATH__ = '/devices';
-          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/api';
-          window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, {
-            workspaceId: normalizedWorkspaceId,
-          });
-        }
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
         }
@@ -360,24 +348,24 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="./assets/C41INxYX.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/Cu3lXGO2.js">
-    <link rel="modulepreload" crossorigin href="./assets/AMy97jbC.js">
-    <link rel="modulepreload" crossorigin href="./assets/DExaIuyF.js">
-    <link rel="modulepreload" crossorigin href="./assets/BDYE2jOJ.js">
-    <link rel="modulepreload" crossorigin href="./assets/WlmLSqAt.js">
-    <link rel="modulepreload" crossorigin href="./assets/bFMdSNfU.js">
-    <link rel="modulepreload" crossorigin href="./assets/CMJyV1u0.js">
-    <link rel="modulepreload" crossorigin href="./assets/CYouyUvc.js">
+    <script type="module" crossorigin src="./assets/D1o1_qaP.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/P6NgFtfU.js">
+    <link rel="modulepreload" crossorigin href="./assets/CtB7W7AL.js">
+    <link rel="modulepreload" crossorigin href="./assets/CKfjAr2B.js">
+    <link rel="modulepreload" crossorigin href="./assets/C0K_osmh.js">
+    <link rel="modulepreload" crossorigin href="./assets/SgkVkUkK.js">
+    <link rel="modulepreload" crossorigin href="./assets/ZLEZHnv6.js">
+    <link rel="modulepreload" crossorigin href="./assets/Cp3W4r7S.js">
+    <link rel="modulepreload" crossorigin href="./assets/BoZ0M9D9.js">
     <link rel="modulepreload" crossorigin href="./assets/Dmth1JHB.js">
     <link rel="modulepreload" crossorigin href="./assets/BrTqedlK.js">
     <link rel="modulepreload" crossorigin href="./assets/Pr5IawdT.js">
     <link rel="modulepreload" crossorigin href="./assets/DX6XiGOO.js">
-    <link rel="modulepreload" crossorigin href="./assets/CSHqTWIA.js">
-    <link rel="modulepreload" crossorigin href="./assets/VUb55zkW.js">
+    <link rel="modulepreload" crossorigin href="./assets/D5GxCQ0w.js">
+    <link rel="modulepreload" crossorigin href="./assets/C3zAbUDy.js">
+    <link rel="stylesheet" crossorigin href="./assets/Dksyf2_8.css">
     <link rel="stylesheet" crossorigin href="./assets/6RewuQ7A.css">
-    <link rel="stylesheet" crossorigin href="./assets/CAoNaRE-.css">
-    <link rel="stylesheet" crossorigin href="./assets/pxIxvXIM.css">
+    <link rel="stylesheet" crossorigin href="./assets/DRJE5h71.css">
   </head>
   <body class="min-h-screen">
     <div id="initial-startup-screen" class="startup-screen">
@@ -416,6 +404,7 @@
         var startupFrameSyncHandle = null;
         var startupFrameSyncStopped = false;
         var lastShellColor = null;
+        var startupHardTimeoutMs = 15000;
 
         function averageChannel(currentValue, nextValue) {
           return Math.round(currentValue * 0.72 + nextValue * 0.28);
@@ -555,7 +544,11 @@
           }, 900);
         }
 
-        function maybeHideStartupScreen() {
+        function maybeHideStartupScreen(force) {
+          if (force === true) {
+            hideStartupScreen();
+            return;
+          }
           if (splashReadyToHide && splashVideoCompleted) {
             hideStartupScreen();
           }
@@ -563,8 +556,17 @@
 
         window.__AGLIT_REQUEST_STARTUP_HIDE__ = function() {
           splashReadyToHide = true;
-          maybeHideStartupScreen();
+          // The startup video is decorative. If it fails to complete or stalls
+          // under Electron/Vite startup timing, do not block the app shell.
+          maybeHideStartupScreen(true);
         };
+
+        window.setTimeout(function() {
+          if (document.getElementById('initial-startup-screen')) {
+            console.warn('[StartupSplash] forcing hide after timeout');
+            hideStartupScreen();
+          }
+        }, startupHardTimeoutMs);
 
         var startupVideo = document.getElementById('initial-startup-video');
         if (!startupVideo) {
@@ -619,11 +621,8 @@
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
-        var workspaceReference = params.get('workspaceId');
-        var hasWorkspaceReference =
-          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || hasWorkspaceReference || workspaceSurface === 'home';
+        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || workspaceSurface === 'home';
         var isMobileEmbedded =
           window.location.search.indexOf('client=mobile') !== -1 ||
           window.location.search.indexOf('client%3Dmobile') !== -1 ||

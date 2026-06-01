@@ -53,7 +53,6 @@ export class BrowserProvider {
     'view_assets',
     'select_file',
     'download_file',
-    'check_download_progress',
   ]);
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();

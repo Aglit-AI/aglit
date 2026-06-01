@@ -353,6 +353,8 @@ describe('global-skills-service seed skills', () => {
     expect(kdenlive?.appDisplayName).toBe('Kdenlive');
     expect(blender?.appDisplayName).toBe('Blender');
     expect(aglit?.appDisplayName).toBe('Aglit Desktop');
+    expect(chatgpt?.content).toContain('provider-native `imagegen` is the first choice');
+    expect(chatgpt?.content).toContain('use this ChatGPT skill only as a fallback');
 
     const sheetsActions = new Set((googleSheets?.actions || []).map(action => action.name));
     expect(sheetsActions.has('open_sheet')).toBe(true);

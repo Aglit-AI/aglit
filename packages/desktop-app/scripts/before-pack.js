@@ -378,12 +378,13 @@ module.exports = async function beforePack(context) {
     );
   }
   log(`  Resolving provider runtime closure (${providerClosure.packages.length} packages)...`);
-  for (const packageName of providerClosure.packages) {
+  for (const resolvedPackage of providerClosure.resolved) {
     ensureLocalPackageFromRoot({
       projectRoot,
       packageNodeModules,
-      packageName,
+      packageName: resolvedPackage.name,
       required: true,
+      sourcePath: resolvedPackage.packageDir,
     });
   }
   endTimer('copy required runtime packages');
@@ -497,9 +498,21 @@ function syncTransformersSharpDlls({ packageNodeModules, projectRoot }) {
   }
 }
 
-function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageName, required }) {
+function ensureLocalPackageFromRoot({
+  projectRoot,
+  packageNodeModules,
+  packageName,
+  required,
+  sourcePath: explicitSourcePath,
+}) {
   const segments = packageName.split('/');
-  const sourcePath = path.join(projectRoot, 'node_modules', ...segments);
+  const sourcePath =
+    explicitSourcePath ||
+    resolvePackageSourceDir({
+      projectRoot,
+      packageName,
+    }) ||
+    path.join(projectRoot, 'node_modules', ...segments);
   const targetPath = path.join(packageNodeModules, ...segments);
 
   if (!fs.existsSync(sourcePath)) {
@@ -552,6 +565,26 @@ function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageNa
     errorOnExist: false,
   });
   log(`  Copied ${packageName}`);
+}
+
+function resolvePackageSourceDir({ projectRoot, packageName }) {
+  const directPath = path.join(projectRoot, 'node_modules', ...packageName.split('/'));
+  if (fs.existsSync(path.join(directPath, 'package.json'))) {
+    return directPath;
+  }
+
+  try {
+    const packageJsonPath = require.resolve(`${packageName}/package.json`, {
+      paths: [
+        projectRoot,
+        path.join(projectRoot, 'node_modules'),
+        path.join(projectRoot, 'packages', 'desktop-app'),
+      ],
+    });
+    return path.dirname(packageJsonPath);
+  } catch {
+    return null;
+  }
 }
 
 function pruneNonTargetProviderVariants({ packageNodeModules, targetPlatform, targetArch }) {
@@ -834,52 +867,44 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
     );
   }
 
-  const linuxCodexPlatformBinaryByArch = {
-    arm64: path.join(
+  const linuxCodexPlatformBinaryCandidatesByArch = {
+    arm64: codexNativeBinaryCandidates({
       packageNodeModules,
-      '@openai',
-      'codex-linux-arm64',
-      'vendor',
-      'aarch64-unknown-linux-musl',
-      'codex',
-      'codex'
-    ),
-    x64: path.join(
+      packageName: 'codex-linux-arm64',
+      targetTriple: 'aarch64-unknown-linux-musl',
+      binaryName: 'codex',
+    }),
+    x64: codexNativeBinaryCandidates({
       packageNodeModules,
-      '@openai',
-      'codex-linux-x64',
-      'vendor',
-      'x86_64-unknown-linux-musl',
-      'codex',
-      'codex'
-    ),
+      packageName: 'codex-linux-x64',
+      targetTriple: 'x86_64-unknown-linux-musl',
+      binaryName: 'codex',
+    }),
   };
-  const codexPlatformBinaryByHost = {
-    win32: path.join(
+  const codexPlatformBinaryCandidatesByHost = {
+    win32: codexNativeBinaryCandidates({
       packageNodeModules,
-      '@openai',
-      'codex-win32-x64',
-      'vendor',
-      'x86_64-pc-windows-msvc',
-      'codex',
-      'codex.exe'
-    ),
-    darwin: path.join(
+      packageName: 'codex-win32-x64',
+      targetTriple: 'x86_64-pc-windows-msvc',
+      binaryName: 'codex.exe',
+    }),
+    darwin: codexNativeBinaryCandidates({
       packageNodeModules,
-      '@openai',
-      'codex-darwin-arm64',
-      'vendor',
-      'aarch64-apple-darwin',
-      'codex',
-      'codex'
-    ),
-    linux: linuxCodexPlatformBinaryByArch[process.arch],
+      packageName: 'codex-darwin-arm64',
+      targetTriple: 'aarch64-apple-darwin',
+      binaryName: 'codex',
+    }),
+    linux: linuxCodexPlatformBinaryCandidatesByArch[process.arch],
   };
 
-  const hostCodexBinary = codexPlatformBinaryByHost[process.platform];
-  if (hostCodexBinary && !fs.existsSync(hostCodexBinary)) {
+  const hostCodexBinaryCandidates = codexPlatformBinaryCandidatesByHost[process.platform] || [];
+  if (
+    hostCodexBinaryCandidates.length > 0 &&
+    !hostCodexBinaryCandidates.some(candidate => fs.existsSync(candidate))
+  ) {
     throw new Error(
-      `Critical bundled dependency missing: Codex platform binary not found at ${hostCodexBinary}\n` +
+      `Critical bundled dependency missing: Codex platform binary not found at any expected location:\n` +
+        `${hostCodexBinaryCandidates.join('\n')}\n` +
         'Ensure @openai/codex optional platform package is installed before packaging.'
     );
   }
@@ -982,6 +1007,19 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
         'Ensure sharp and its platform packages are installed and copied before packaging.'
     );
   }
+}
+
+function codexNativeBinaryCandidates({
+  packageNodeModules,
+  packageName,
+  targetTriple,
+  binaryName,
+}) {
+  const packageRoot = path.join(packageNodeModules, '@openai', packageName);
+  return [
+    path.join(packageRoot, 'vendor', targetTriple, 'bin', binaryName),
+    path.join(packageRoot, 'vendor', targetTriple, 'codex', binaryName),
+  ];
 }
 
 function ensureTransformersSharpVendor({ packageNodeModules, platform }) {

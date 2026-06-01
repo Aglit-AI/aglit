@@ -2,13 +2,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  ChevronDown,
-  Cpu,
-  HardDrive,
-  MemoryStick,
-  MonitorSmartphone,
-} from 'lucide-react';
+import { ChevronDown, Cpu, HardDrive, MemoryStick, MonitorSmartphone } from 'lucide-react';
 
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
@@ -22,6 +16,12 @@ export interface RemoteHeaderDeviceOption {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
+  managedWorkspaces?: Array<{
+    workspaceId?: string;
+    slug?: string;
+    companyId?: string;
+    companyName?: string;
+  }>;
   tags?: string[];
   specs?: {
     architecture?: string;

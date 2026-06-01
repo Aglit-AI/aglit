@@ -79,6 +79,8 @@ export type ToolExecutionContext = {
   appIcon?: string;
   /** Tool ID being executed */
   toolId?: string;
+  /** Request source that initiated this execution, for example mcp_stdio or user. */
+  source?: string;
   /** Whether this invocation originated from an authenticated remote session */
   isRemoteSession?: boolean;
   /** Request-scoped public API token forwarded from signed remote/public auth. */

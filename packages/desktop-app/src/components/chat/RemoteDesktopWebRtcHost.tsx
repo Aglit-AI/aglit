@@ -162,13 +162,13 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
 const MAX_WEBRTC_HOSTS_TOTAL = 8;
-const DESKTOP_WEBRTC_TARGET_FPS = 24;
-const DESKTOP_WEBRTC_MAX_FPS = 30;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 3840;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 2400;
-const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1920;
-const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 1200;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 18_000_000;
+const DESKTOP_WEBRTC_TARGET_FPS = 15;
+const DESKTOP_WEBRTC_MAX_FPS = 20;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
+const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
+const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_MOVE_COALESCE_DELAY_MS = 16;
@@ -202,10 +202,8 @@ const getInputAgeMs = (message: WebRtcInputMessage, now = Date.now()): number | 
 const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
 
-const canUseFrameBackedWebRtcCapture = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof HTMLCanvasElement !== 'undefined' &&
-  typeof HTMLCanvasElement.prototype.captureStream === 'function';
+const canUseFrameBackedCaptureForRequest = (_request: RemoteDesktopWebRtcRequest): boolean =>
+  false;
 
 const canUseGeneratedWebRtcVideoTrack = (): boolean =>
   typeof window !== 'undefined' &&
@@ -1313,7 +1311,7 @@ export function RemoteDesktopWebRtcHostProvider({
         cleanupHostConnection(request.webrtcSessionId);
       }
       pruneExcessHostConnections(request, currentSessionId);
-      if (!canUseLocalMediaCapture() && !canUseFrameBackedWebRtcCapture()) {
+      if (!canUseLocalMediaCapture() && !canUseFrameBackedCaptureForRequest(request)) {
         console.warn(
           '[RemoteDesktopWebRtcHost] WebRTC capture APIs not ready yet; deferring host start',
           {
@@ -1497,6 +1495,15 @@ export function RemoteDesktopWebRtcHostProvider({
                   }
                 }
                 displayStream = null;
+                if (!canUseFrameBackedCaptureForRequest(request)) {
+                  const message = `Native ${request.streamType ?? 'desktop'} WebRTC capture produced no frame progress`;
+                  await reportHostError({
+                    message,
+                    code: 'native_capture_no_progress',
+                    recoverable: true,
+                  });
+                  throw new Error(message);
+                }
                 logWebRtcHostWarn(
                   'Native desktop capture produced no frame progress; falling back to frame-backed capture',
                   {
@@ -1514,6 +1521,18 @@ export function RemoteDesktopWebRtcHostProvider({
                 await requestScreenRecordingRecovery();
                 throw new Error(failurePayload.message);
               }
+              if (!canUseFrameBackedCaptureForRequest(request)) {
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : `Native ${request.streamType ?? 'desktop'} WebRTC capture failed`;
+                await reportHostError({
+                  message,
+                  code: 'native_capture_failed',
+                  recoverable: true,
+                });
+                throw error;
+              }
               logWebRtcHostWarn('Native desktop capture failed; falling back to frame-backed capture', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
@@ -1525,7 +1544,7 @@ export function RemoteDesktopWebRtcHostProvider({
         }
 
         if (!displayStream) {
-          if (!canUseFrameBackedWebRtcCapture()) {
+          if (!canUseFrameBackedCaptureForRequest(request)) {
             throw new Error('No WebRTC capture path available');
           }
 

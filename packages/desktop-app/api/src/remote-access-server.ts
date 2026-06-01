@@ -49,8 +49,11 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
+import { getActiveProviderInvocations } from './services/chat/chat-orchestrator-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
+import { RemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
+import { TerminalService } from './services/core/terminal/terminal-automation-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
@@ -2105,6 +2108,66 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.get(`${REMOTE_ACCESS_API_PREFIX}/health`, sendRemoteAccessHealth);
   app.head(`${REMOTE_ACCESS_API_PREFIX}/health`, (_req, res) => {
     res.status(200).end();
+  });
+  app.get('/__aglit/runtime/drain-status', (req: any, res: any) => {
+    const remoteAddress = String(req.socket?.remoteAddress || '');
+    const forwardedFor = String(req.headers?.['x-forwarded-for'] || '');
+    const isLoopback =
+      remoteAddress === '127.0.0.1' ||
+      remoteAddress === '::1' ||
+      remoteAddress === '::ffff:127.0.0.1' ||
+      forwardedFor === '127.0.0.1' ||
+      forwardedFor === '::1';
+    if (!isLoopback) {
+      return res.status(404).json({ error: 'Not Found' });
+    }
+
+    const activeProviderInvocations = getActiveProviderInvocations(true);
+    let terminalSessions: Array<{ sessionId?: string; windowId?: string; isActive?: boolean }> = [];
+    try {
+      const terminalService = container.resolve(TerminalService);
+      terminalSessions = terminalService
+        .listSessions()
+        .filter(session => session.isActive)
+        .map(session => ({
+          sessionId: session.sessionId,
+          windowId: session.windowId,
+          isActive: session.isActive,
+        }));
+    } catch {
+      terminalSessions = [];
+    }
+
+    let webRtcSessions: Array<{ sessionId: string; chatSessionId: string; streamId: string }> = [];
+    try {
+      const webRtcService = container.resolve(RemoteDesktopWebRtcService);
+      webRtcSessions = webRtcService.listSessionsSince(Date.now() - 60 * 60 * 1000);
+    } catch {
+      webRtcSessions = [];
+    }
+
+    const activeSessionIds = new Set<string>();
+    activeProviderInvocations.forEach(invocation => {
+      if (invocation.sessionId) activeSessionIds.add(invocation.sessionId);
+    });
+    terminalSessions.forEach(session => {
+      if (session.sessionId) activeSessionIds.add(session.sessionId);
+      if (session.windowId) activeSessionIds.add(session.windowId);
+    });
+    webRtcSessions.forEach(session => {
+      activeSessionIds.add(session.sessionId);
+      activeSessionIds.add(session.chatSessionId);
+      activeSessionIds.add(session.streamId);
+    });
+
+    return res.json({
+      activeProviderInvocations: activeProviderInvocations.length,
+      activeTerminalSessions: terminalSessions.length,
+      activeWebRtcSessions: webRtcSessions.length,
+      activeSessionIds: [...activeSessionIds],
+      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // Canonical remote runtime API

@@ -1,3 +1,4 @@
+import { DEFAULT_PUBLIC_API_BASE_URL } from '@aglit-ai/public-api-client';
 import { Platform } from 'react-native';
 
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -43,7 +44,7 @@ const getConfig = () => {
     return null;
   }
   const apiBaseUrl = normalizeApiBaseUrl(
-    process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api'
+    process.env.EXPO_PUBLIC_API_BASE_URL || DEFAULT_PUBLIC_API_BASE_URL
   );
   const service = (process.env.EXPO_PUBLIC_DATADOG_SERVICE || 'aglit-mobile-app').trim();
   const env = (

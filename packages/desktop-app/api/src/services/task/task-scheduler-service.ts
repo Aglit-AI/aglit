@@ -1309,15 +1309,20 @@ export class TaskSchedulerService {
 
     const emailInbound = this.emailRelayService.parseInboundMessage(event);
     if (emailInbound) {
+      if (this.inFlightEmailMessageIds.has(emailInbound.messageId)) {
+        console.log(
+          `📨 [TaskScheduler] Skipping webhook email ${emailInbound.messageId}; message is already being handled`
+        );
+        return { matchedTaskIds: [] };
+      }
+
       const mappedSessionId = this.emailRelayService.resolveSessionForInbound(emailInbound);
       if (mappedSessionId) {
         if (await this.resolveEmailApprovalReply(mappedSessionId, emailInbound, 'email_webhook')) {
           return { matchedTaskIds: [] };
         }
 
-        if (
-          await this.routeMappedEmailFollowUp(mappedSessionId, emailInbound, 'email_webhook')
-        ) {
+        if (await this.routeMappedEmailFollowUp(mappedSessionId, emailInbound, 'email_webhook')) {
           return { matchedTaskIds: [] };
         }
       }
@@ -1336,6 +1341,12 @@ export class TaskSchedulerService {
     );
 
     const matchedTaskIds: string[] = [];
+    let startedEmailRunCount = 0;
+    const claimedEmailMessageId =
+      emailInbound && matchingTasks.length > 0 ? emailInbound.messageId : null;
+    if (claimedEmailMessageId) {
+      this.inFlightEmailMessageIds.add(claimedEmailMessageId);
+    }
 
     for (const task of matchingTasks) {
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
@@ -1343,22 +1354,64 @@ export class TaskSchedulerService {
         continue;
       }
       this.incrementActiveRun(task.id);
+      if (claimedEmailMessageId) {
+        startedEmailRunCount += 1;
+      }
       matchedTaskIds.push(task.id);
-      const execution = await this.startTaskExecution(task, {
-        triggerSource: 'webhook',
-        triggerEvent: event,
-        slackInbound: slackInbound ?? undefined,
-        emailInbound: emailInbound ?? undefined,
-        emailReplyMailbox: emailInbound
-          ? getEmailReplyMailboxForInbound(this.emailRelayService, task.trigger, emailInbound)
-          : null,
-      });
-      void execution.completion.finally(() => {
+      let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
+      try {
+        execution = await this.startTaskExecution(task, {
+          triggerSource: 'webhook',
+          triggerEvent: event,
+          slackInbound: slackInbound ?? undefined,
+          emailInbound: emailInbound ?? undefined,
+          emailReplyMailbox: emailInbound
+            ? getEmailReplyMailboxForInbound(this.emailRelayService, task.trigger, emailInbound)
+            : null,
+        });
+      } catch (error) {
         this.decrementActiveRun(task.id);
+        if (claimedEmailMessageId && --startedEmailRunCount <= 0) {
+          this.inFlightEmailMessageIds.delete(claimedEmailMessageId);
+        }
+        throw error;
+      }
+      void execution.completion.finally(async () => {
+        if (emailInbound) {
+          try {
+            await this.markWebhookEmailEventProcessed(task, emailInbound);
+          } catch (error) {
+            console.warn(
+              `⚠️ [TaskScheduler] Failed to mark completed webhook email task ${task.id} messageId=${emailInbound.messageId}:`,
+              error
+            );
+          }
+        }
+        this.decrementActiveRun(task.id);
+        if (claimedEmailMessageId && --startedEmailRunCount <= 0) {
+          this.inFlightEmailMessageIds.delete(claimedEmailMessageId);
+        }
       });
     }
 
+    if (claimedEmailMessageId && startedEmailRunCount === 0) {
+      this.inFlightEmailMessageIds.delete(claimedEmailMessageId);
+    }
+
     return { matchedTaskIds };
+  }
+
+  private async markWebhookEmailEventProcessed(
+    task: Task,
+    inbound: EmailInboundMessage
+  ): Promise<void> {
+    await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+    for (const trigger of getEmailTriggers(task.trigger)) {
+      const mailboxIdentity = this.emailRelayService.resolveMailboxIdentity(trigger, inbound);
+      if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+        await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+      }
+    }
   }
 
   private async processEmailTriggers(tasks: Task[]): Promise<void> {

@@ -138,20 +138,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
-        if (localSession.status === 'active') {
-          return true;
-        }
-        if (localSession.hasPendingApproval) {
+        if (localSession.isStreaming || localSession.hasPendingApproval) {
           return true;
         }
         return false;
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
-      if (session?.status === 'active') {
-        return true;
-      }
-      if (session?.hasPendingApproval) {
+      if (session?.messageStreamActive || session?.toolExecutionActive || session?.hasPendingApproval) {
         return true;
       }
       return false;

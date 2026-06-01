@@ -81,6 +81,10 @@ export function MobileOpenPage() {
     return () => window.clearTimeout(timeout);
   }, [isMobilePlatform, safeFallbackUrl, safeNativeTarget]);
 
+  if (!isMobilePlatform) {
+    return null;
+  }
+
   return (
     <main className="min-h-screen bg-slate-950 text-white">
       <div className="mx-auto flex min-h-screen w-full max-w-lg flex-col items-center justify-center px-6 py-12 text-center">

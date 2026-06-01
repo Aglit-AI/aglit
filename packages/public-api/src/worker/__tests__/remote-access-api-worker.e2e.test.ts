@@ -3506,6 +3506,37 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).not.toContain('aglit-workspace');
   });
 
+  it('serves matching enterprise vanity page routes with the matching public login hint', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-page</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://miki.aglit.ai/devices/device-shared/workspaces/847c4eeb65397d80721e250d5d8615e6/chats',
+      { method: 'GET' },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('location')).toBeNull();
+    const body = await response.text();
+    expect(body).toContain('workspace-page');
+    expect(body).toContain(
+      '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fmiki\\u002fcompany-logo.svg'
+    );
+    expect(body).not.toContain('company-assets\\u002fa16z');
+  });
+
   it('rejects legacy workspace-nested API paths', async () => {
     const app = createApp();
     const response = await app.request(
@@ -3949,6 +3980,205 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
           }),
         ])
       );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 20_000);
+
+  it('returns workspace bootstrap agents when the requested tunnel is unreachable', async () => {
+    authState.session = {
+      sessionId: 'session-workspace-agents-fallback',
+      userId: 'email_user_workspace_agents_fallback',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const app = createApp();
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'email_user_workspace_agents_fallback',
+      JSON.stringify({
+        id: 'email_user_workspace_agents_fallback',
+        email: 'developers@aglit.ai',
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put(
+      'developers@aglit.ai',
+      'email_user_workspace_agents_fallback'
+    );
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-linux',
+      JSON.stringify({
+        deviceId: 'device-linux',
+        deviceName: 'Linux VM',
+        tunnelUrl: 'https://linux-owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'google_owner_linux',
+        ownerEmail: 'infra@aglit.ai',
+        lastUpdated: '2026-04-28T18:00:00.000Z',
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_linux',
+      JSON.stringify({
+        userId: 'google_owner_linux',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-linux',
+            deviceName: 'Linux VM',
+            tunnelUrl: 'https://linux-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-28T18:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (request.url.includes('/remote-access/api/')) {
+        throw new Error(`Simulated tunnel outage for ${request.url}`);
+      }
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/api/agents?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
+        {
+          method: 'GET',
+          headers: {
+            Cookie: 'aglit_session_id=session-workspace-agents-fallback',
+          },
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(200);
+      const payload = (await response.json()) as {
+        success?: boolean;
+        fallback?: string;
+        agents?: Array<{
+          id?: string;
+          name?: string;
+          managedSource?: { workspaceId?: string };
+        }>;
+      };
+      expect(payload.success).toBe(true);
+      expect(payload.fallback).toBe('workspace_bootstrap');
+      expect(payload.agents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'aglit-lucas-agent',
+            name: 'Lucas',
+            managedSource: expect.objectContaining({
+              workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+            }),
+          }),
+        ])
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 20_000);
+
+  it('allows authenticated workspace bootstrap auth when the requested tunnel is unreachable', async () => {
+    authState.session = {
+      sessionId: 'session-workspace-auth-fallback',
+      userId: 'email_user_workspace_auth_fallback',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const app = createApp();
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'email_user_workspace_auth_fallback',
+      JSON.stringify({
+        id: 'email_user_workspace_auth_fallback',
+        email: 'developers@aglit.ai',
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('developers@aglit.ai', 'email_user_workspace_auth_fallback');
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-linux',
+      JSON.stringify({
+        deviceId: 'device-linux',
+        deviceName: 'Linux VM',
+        tunnelUrl: 'https://linux-owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'google_owner_linux',
+        ownerEmail: 'infra@aglit.ai',
+        lastUpdated: '2026-04-28T18:00:00.000Z',
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_linux',
+      JSON.stringify({
+        userId: 'google_owner_linux',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-linux',
+            deviceName: 'Linux VM',
+            tunnelUrl: 'https://linux-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-28T18:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (request.url.includes('/remote-access/api/')) {
+        throw new Error(`Simulated tunnel outage for ${request.url}`);
+      }
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
+        {
+          method: 'POST',
+          headers: {
+            Cookie: 'aglit_session_id=session-workspace-auth-fallback',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(200);
+      const payload = (await response.json()) as {
+        authenticated?: boolean;
+        fallback?: string;
+        retryable?: boolean;
+        sessionToken?: string;
+      };
+      expect(payload).toEqual(
+        expect.objectContaining({
+          authenticated: true,
+          fallback: 'workspace_bootstrap',
+          retryable: true,
+        })
+      );
+      expect(payload.sessionToken).toBeUndefined();
     } finally {
       fetchSpy.mockRestore();
     }

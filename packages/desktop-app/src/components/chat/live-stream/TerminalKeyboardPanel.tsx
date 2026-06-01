@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react';
 
-import { Keyboard } from 'lucide-react';
+import { Keyboard, MessageCircle } from 'lucide-react';
 
 import {
   TERMINAL_FUNCTION_KEYS,
@@ -298,6 +298,26 @@ export function TerminalKeyboardPanel({
               <span className="text-slate-400">{action.secondaryLabel}</span>
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
+            }}
+            onMouseDown={event => {
+              event.preventDefault();
+            }}
+            style={mobileLayout ? MOBILE_QUICK_ACTION_STYLE : undefined}
+            className={
+              mobileLayout
+                ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
+                : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
+            }
+            title="Open chat"
+            aria-label="Open chat"
+          >
+            <MessageCircle className={mobileLayout ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+            <span>Chat</span>
+          </button>
           {showMobileInputBridge ? (
             <form
               onSubmit={handleMobileInputSubmit}

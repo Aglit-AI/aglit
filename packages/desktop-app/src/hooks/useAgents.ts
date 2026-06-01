@@ -10,6 +10,7 @@ import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope'
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import { ensureAgentName } from '../utils/agentName';
 import { useAgentStore } from '../stores/agentStore';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import type { AgentToolContext } from '../stores/agentStore';
 import type {
   ApiAgent,
@@ -139,8 +140,14 @@ export function useAgents() {
   const zustandAgents = useAgentStore(state => state.agents);
   const refreshZustandAgents = useAgentStore(state => state.refreshAgents);
   const remoteRuntime = typeof window === 'undefined' ? null : getRemoteRuntime();
+  const remoteWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteActiveContext = useRemoteScopeStore(state => state.activeContext);
+  const canUseWorkspaceBootstrapFallback = Boolean(remoteWorkspaceId && remoteActiveContext);
   const canLoadRemoteAgents =
-    typeof window === 'undefined' || !remoteRuntime?.enabled || Boolean(getRemoteSessionToken());
+    typeof window === 'undefined' ||
+    !remoteRuntime?.enabled ||
+    Boolean(getRemoteSessionToken()) ||
+    canUseWorkspaceBootstrapFallback;
 
   return useQuery({
     queryKey: agentKeys.lists(),

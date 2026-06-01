@@ -1641,7 +1641,7 @@ export class AvatarTool extends BaseTool {
 
     try {
       const emailRelayService = container.resolve(TaskEmailRelayService);
-      if (!emailRelayService.getSessionRelayTarget(trimmedSessionId)) {
+      if (!emailRelayService.claimProgressMessageRelay(trimmedSessionId)) {
         return;
       }
 

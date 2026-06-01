@@ -1223,6 +1223,62 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('uses explicit intelligent risk scores before generic sensitive action-name fallback', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+    const directCustomWebTool = {
+      id: 'custom_web_chatgpt',
+      name: 'custom_web_chatgpt',
+      isReadOnly: false,
+    } as ProviderTool;
+    const agentConfig = {
+      id: 'root-agent',
+      toolIdToAgentSpecificToolContext: {},
+    };
+
+    expect(
+      service.toolRequiresApproval(
+        agentConfig,
+        directCustomWebTool,
+        'custom_web_chatgpt',
+        'intelligent',
+        {
+          action: 'send_message',
+          prompt: 'Create a reference image.',
+          x_aglit_ai_risk_score: 45,
+        }
+      )
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, p1CustomTool, 'p1_custom', 'intelligent', {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: {
+          action: 'send_message',
+          prompt: 'Create a reference image.',
+        },
+        x_aglit_ai_risk_score: 45,
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, p1CustomTool, 'p1_custom', 'intelligent', {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: {
+          action: 'send_message',
+          prompt: 'Create a reference image.',
+        },
+      })
+    ).toBe(true);
+  });
+
   it('uses custom tool action metadata to avoid intelligent approvals for reversible Google Sheets edits', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -1880,53 +1936,6 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(call).toBeTruthy();
     expect(call.previewPayload).toEqual(existingPreview);
     expect(getToolPreviewSpy).not.toHaveBeenCalled();
-  });
-
-  it('forces manual approval for ChatGPT image actions even when session autopilot is on', async () => {
-    const harness = await createDesktopAppTestHarness();
-    const service = harness.agentManagementService as any;
-
-    expect(
-      service.requiresManualApprovalEvenInAutoApproveSession('p1_custom', {
-        action: 'invoke',
-        x_aglit_tool_name: 'custom_web_chatgpt',
-        payload: { action: 'generate_image' },
-      })
-    ).toBe(true);
-
-    expect(
-      service.requiresManualApprovalEvenInAutoApproveSession('p1_custom', {
-        action: 'invoke',
-        x_aglit_tool_name: 'custom_web_chatgpt',
-        payload: { action: 'edit_image' },
-      })
-    ).toBe(true);
-
-    expect(
-      service.requiresManualApprovalEvenInAutoApproveSession('custom_web_chatgpt', {
-        action: 'generate_image',
-      })
-    ).toBe(true);
-
-    expect(
-      service.requiresManualApprovalEvenInAutoApproveSession('custom_web_chatgpt', {
-        action: 'edit_image',
-      })
-    ).toBe(true);
-
-    expect(
-      service.requiresManualApprovalEvenInAutoApproveSession('p1_custom', {
-        action: 'invoke',
-        x_aglit_tool_name: 'custom_web_chatgpt',
-        payload: { action: 'open' },
-      })
-    ).toBe(false);
-
-    expect(
-      service.requiresManualApprovalEvenInAutoApproveSession('custom_web_chatgpt', {
-        action: 'open',
-      })
-    ).toBe(false);
   });
 
   it('requires approval for Google Analytics ask when custom tool is not marked read-only', async () => {

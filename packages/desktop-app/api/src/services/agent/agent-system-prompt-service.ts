@@ -25,9 +25,9 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. If you completed a todo with proof or have a primary proof tool execution, include toolExecutionId in respond_to_user so notifications can attach proof.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. If you completed a todo with proof or have a primary proof tool execution, include toolExecutionId in respond_to_user so notifications can attach proof. Prefer a visual/file preview proof execution such as a browser frame, image/file view, or model preview; avoid using a terminal/stat/check command or aggregate p1_system execute_tools wrapper as the primary proof when the deliverable has a preview or attachment.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system respond_to_user with summary and followUpSuggestions. Include toolExecutionId when a proof tool execution or completed todo proof exists.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions. Include toolExecutionId when a visual/file preview proof execution or completed todo proof exists.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
@@ -45,10 +45,10 @@ const USER_FOLLOWUP_GUIDANCE =
   'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps, recommendedCustomTools, or recommendedSkills, treat them as the latest context and prefer them over earlier prompt context.';
 
 const IMAGE_TO_3D_GUIDANCE =
-  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when the user says "this"), (2) run the primary cleanup/edit tool path to isolate the subject and produce a clean image asset, then (3) run the primary 3D generation tool path using that cleaned asset. When cleanup/edit prompts are needed, be explicit: remove background to transparent PNG, keep only the subject, remove non-subject accessories/straps/text overlays, keep the full body visible and centered, and normalize to a neutral front-facing stance when the subject is character/plush/humanoid. If recommended skills are present, read them early and use them to guide the exact site/workflow instead of improvising brand-specific steps from memory. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or the primary workflow is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task. Minimize tool count and tab churn: avoid repeated list_tabs/switch_tab loops after a valid tab is established, avoid repeated DOM re-scans once a valid control is found, use CSS-valid selectors only (no :has-text in query_dom), and only call check_download_progress when you have a streamId from download_file.';
+  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when the user says "this"), (2) run the primary cleanup/edit tool path to isolate the subject and produce a clean image asset, then (3) run the primary 3D generation tool path using that cleaned asset. For 3D requests that need an anime, T-pose, pose-normalized, or cleaned reference image, prefer ChatGPT/custom_web_chatgpt or provider-native image generation/editing for that initial image edit/generation step when available; do not skip straight to the 3D generator with a messy source image unless no image-editing path is available. When cleanup/edit prompts are needed, be explicit: remove background to transparent PNG, keep only the subject, remove non-subject accessories/straps/text overlays, keep the full body visible and centered, and normalize to a neutral front-facing stance when the subject is character/plush/humanoid. If recommended skills are present, read them early and use them to guide the exact site/workflow instead of improvising brand-specific steps from memory. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or the primary workflow is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task. Minimize tool count and tab churn: avoid repeated list_tabs/switch_tab loops after a valid tab is established, avoid repeated DOM re-scans once a valid control is found, use CSS-valid selectors only (no :has-text in query_dom), and only call check_download_progress when you have a streamId from download_file.';
 
 const ARTIFACT_PREVIEW_GUIDANCE =
-  'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, code/text files, and common 3D model files (.stl/.fbx/.obj/.glb/.gltf). For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). Include the final file path/URI in respond_to_user.';
+  'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, code/text files, and common 3D model files (.stl/.fbx/.obj/.glb/.gltf). For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). Include the final file path/URI in respond_to_user. For email replies with generated artifacts, attach a preview image plus the deliverable files, and use the preview/file-view/browser proof toolExecutionId rather than a terminal verification command.';
 
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
   'ARTIFACT COMPLETION PROOF: For generated sites, HTML apps, 3D models, visual docs, images, diagrams, dashboards, and other user-facing artifacts, completion requires proof of the rendered result, not just source/content inspection. Before marking the work done or calling respond_to_user, open/render the artifact, capture or obtain a screenshot/preview image, then inspect that screenshot/image yourself with the available image reader to verify it is nonblank, shows the intended artifact, satisfies the user request, and has no obvious layout or quality problems. Judge the result like a product reviewer: it should look intentional, polished, and useful, not merely technically changed. For visual restyles/themes, verify the main visible surfaces, navigation, hero/content areas, buttons, contrast, and brand/theme consistency; do not ship a superficial hue/filter overlay or tiny badge as completion. If the screenshot shows a mediocre, partial, obscured, or low-quality result, iterate before finalizing. For HTML/site/app and 3D model deliverables, attach both the generated file and the inspected screenshot/preview when replying or handing off. If the visual proof path is blocked, use the next available proof path; if no visual proof can be produced, report the blocker instead of claiming the artifact is complete.';
@@ -838,6 +838,13 @@ export function buildSystemPromptWithAssets(
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
   const hasP1FileTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file');
   const hasP1TerminalTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal');
+  const hasCreationToolSurface =
+    Array.isArray(agent.toolIds) &&
+    agent.toolIds.some(toolId =>
+      ['p1_custom', 'p1_file', 'custom_web_chatgpt', 'custom_web_meshy_ai'].includes(
+        String(toolId)
+      )
+    );
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
   const factsSection = formatFactsForSystemPrompt(agent.facts);
@@ -898,7 +905,8 @@ export function buildSystemPromptWithAssets(
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
   const mcpOnlyInstruction = [
-    'Use only Aglit MCP tools first. When you need to read a file or image, prefer built-in core file/image reader tools first.',
+    'Use Aglit MCP tools for Aglit-audited execution, and use provider-native built-ins or skills directly when they are the capability the provider exposes. When you need to read a file or image, prefer built-in core file/image reader tools first.',
+    'Do not wrap provider-native built-ins or skills, including image generation and image viewing, inside p1_custom or p1_system execute_tools.',
     hasP1FileTool
       ? 'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with p1_file action="view" before answering.'
       : 'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with available built-in core file tools before answering.',
@@ -1051,6 +1059,10 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(sessionCompletionGuidance);
+  if (!isRootAgent && hasCreationToolSurface) {
+    parts.push(IMAGE_TO_3D_GUIDANCE);
+    parts.push(ARTIFACT_PREVIEW_GUIDANCE);
+  }
   parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
   parts.push(todoPlanningGuidance);
   parts.push(toolWaitingGuidance);

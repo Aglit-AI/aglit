@@ -35,9 +35,84 @@ const createEmailTask = (overrides: Record<string, unknown> = {}) => {
   } as any;
 };
 
+const writeBundledWorkspace = (
+  root: string,
+  input: { directory: string; workspaceId: string; taskId: string }
+) => {
+  const defaultsRoot = path.join(root, input.directory);
+  for (const subdir of ['agents', 'tasks', 'tools', 'skills', 'widgets']) {
+    fs.mkdirSync(path.join(defaultsRoot, subdir), { recursive: true });
+  }
+
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'metadata.json'),
+    JSON.stringify(
+      {
+        workspaceId: input.workspaceId,
+        slug: input.directory,
+        version: '1.0.0',
+        displayName: input.directory,
+        companyId: `${input.directory}.test`,
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'agents', 'user-agents.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'assistant',
+          name: `${input.directory} Assistant`,
+          toolIds: [],
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'tasks', 'tasks.json'),
+    JSON.stringify(
+      [
+        {
+          id: input.taskId,
+          task: createEmailTask({
+            id: input.taskId,
+            name: input.taskId,
+            sequence: {
+              tool: {
+                id: 'node-1',
+                type: 'call-tool',
+                config: {
+                  toolId: 'p1_chat',
+                  arguments: {
+                    action: 'send_message',
+                    agent_id: 'assistant',
+                    message: 'Process inbound email',
+                  },
+                },
+              },
+            },
+          }),
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+};
+
 describe('TaskService email trigger runtime state', () => {
   const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
   const originalSuppressLogs = process.env.AGLIT_SUPPRESS_STORAGE_LOGS;
+  const originalBundledRoot = process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT;
+  const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
+  const originalManagedWorkspaceIds = process.env.AGLIT_MANAGED_WORKSPACE_IDS;
   let tempRoot: string;
   let storageManager: FileStorageManager;
   let taskService: TaskService;
@@ -61,8 +136,45 @@ describe('TaskService email trigger runtime state', () => {
     } else {
       process.env.AGLIT_SUPPRESS_STORAGE_LOGS = originalSuppressLogs;
     }
+    if (originalBundledRoot === undefined) {
+      delete process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT;
+    } else {
+      process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = originalBundledRoot;
+    }
+    if (originalManagedDevice === undefined) {
+      delete process.env.AGLIT_MANAGED_DEVICE;
+    } else {
+      process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
+    }
+    if (originalManagedWorkspaceIds === undefined) {
+      delete process.env.AGLIT_MANAGED_WORKSPACE_IDS;
+    } else {
+      process.env.AGLIT_MANAGED_WORKSPACE_IDS = originalManagedWorkspaceIds;
+    }
     fs.rmSync(tempRoot, { recursive: true, force: true });
     jest.restoreAllMocks();
+  });
+
+  it('limits bundled managed workspace tasks to the current device workspace ids', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-workspaces-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'current-workspace',
+      workspaceId: 'ws_managed_current',
+      taskId: 'task-current',
+    });
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'other-workspace',
+      workspaceId: 'ws_managed_other',
+      taskId: 'task-other',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_managed_current';
+
+    const tasks = await taskService.listTasks();
+
+    expect(tasks.map(task => task.id)).toEqual(['task-current']);
+    expect((tasks[0] as any).managedSource?.workspaceId).toBe('ws_managed_current');
   });
 
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {

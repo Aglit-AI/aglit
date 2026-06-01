@@ -529,6 +529,7 @@ type RuntimeRequestOptions = {
   headers?: Record<string, string>;
   cache?: RequestCache;
   signal?: AbortSignal;
+  skipRemoteContext?: boolean;
 };
 
 type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
@@ -546,17 +547,7 @@ type RuntimeRequestRetryState = {
 
 const REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS = [1500, 4000, 8000];
 const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
-  502,
-  503,
-  504,
-  520,
-  521,
-  522,
-  523,
-  524,
-  525,
-  526,
-  530,
+  502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
 ]);
 
 const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal): Promise<void> => {
@@ -748,12 +739,20 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
  * Build a full URL for an API path based on context.
  * Uses the context to determine the correct prefix instead of relying on window globals.
  */
-const buildUrlForContext = (context: ChatContext, path: string): string => {
+const buildUrlForContext = (
+  context: ChatContext,
+  path: string,
+  options?: Pick<RuntimeRequestOptions, 'skipRemoteContext'>
+): string => {
   const runtimeAdjustedPath = context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
   const agentScopedPath =
-    context === 'remote' ? withScopedRemoteAgentContext(runtimeAdjustedPath) : runtimeAdjustedPath;
+    context === 'remote' && !options?.skipRemoteContext
+      ? withScopedRemoteAgentContext(runtimeAdjustedPath)
+      : runtimeAdjustedPath;
   const scopedPath =
-    context === 'remote' ? withScopedRemoteWorkspaceContext(agentScopedPath) : agentScopedPath;
+    context === 'remote' && !options?.skipRemoteContext
+      ? withScopedRemoteWorkspaceContext(agentScopedPath)
+      : agentScopedPath;
 
   // Get base URL
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');
@@ -1536,7 +1535,7 @@ const makeRequest = async <T>(
     });
   }
   const requestPublicAuthSessionId = null;
-  const url = buildUrlForContext(context, path);
+  const url = buildUrlForContext(context, path, options);
   const remoteSessionAesKeyBase64 = isRemoteSessionContext
     ? (remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64()))
     : null;
@@ -1812,7 +1811,7 @@ const makeRawRequest = async (
   }
 
   const headers = await buildHeaders(context, path, method, payload, options);
-  const response = await fetch(buildUrlForContext(context, path), {
+  const response = await fetch(buildUrlForContext(context, path, options), {
     method,
     headers,
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
@@ -1886,7 +1885,9 @@ export class RuntimeAPI {
       normalizeRuntimeAgentId(this.agentId) ??
       normalizeRuntimeAgentId(useRemoteScopeStore.getState().activeContext?.resolvedAgentId) ??
       getExplicitAgentIdFromLocation();
-    return targetAgentId ? appendQueryParamIfMissing(scopedPath, 'agentId', targetAgentId) : scopedPath;
+    return targetAgentId
+      ? appendQueryParamIfMissing(scopedPath, 'agentId', targetAgentId)
+      : scopedPath;
   }
 
   // ---------------------------------------------------------------------------

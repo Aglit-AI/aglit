@@ -1509,7 +1509,9 @@ export class LiveStreamControllerService implements LiveStreamController {
         );
       } else {
         const coordinates = this.extractClickCoordinates(meta);
-        const isClickAction = ['click', 'double_click', 'right_click'].includes(actionType);
+        const isCoordinateAction = ['click', 'double_click', 'right_click', 'move_cursor'].includes(
+          actionType
+        );
         const rawReason = actionReason || actionDescription;
         const incomingReason = this.normalizeReason(rawReason);
         const lastReason = this.normalizeReason(lastAnnotation?.toolReason);
@@ -1544,7 +1546,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           displayName: meta.displayName || undefined,
           executionId: meta.executionId || undefined,
         };
-        if (isClickAction && coordinates) {
+        if (isCoordinateAction && coordinates) {
           annotation.coordinates = coordinates;
         }
 

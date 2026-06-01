@@ -115,6 +115,7 @@ describe('ToolsProviderService Integration', () => {
           providerId: 'local',
           providerName: 'local',
           providerType: 'local',
+          inputSchema: { type: 'object', properties: {} },
           sampleUtterances: [{ utterance: 'sample one' }, { utterance: 'sample two' }],
         },
         {
@@ -123,6 +124,7 @@ describe('ToolsProviderService Integration', () => {
           providerId: 'local',
           providerName: 'local',
           providerType: 'local',
+          inputSchema: { type: 'object', properties: {} },
           sampleUtterances: [
             { utterance: 'pattern {arg}' }, // Should be skipped
           ],
@@ -341,7 +343,7 @@ describe('ToolsProviderService Integration', () => {
       expect(recommendations).toEqual([]);
     });
 
-    it('keeps chatgpt discoverable for 3d requests even without explicit 3d metadata tags', async () => {
+    it('does not recommend ChatGPT for 3d requests without matching 3d metadata', async () => {
       mockLocal.getCustomTools.mockResolvedValue([
         {
           id: 'custom_web_chatgpt',
@@ -368,11 +370,11 @@ describe('ToolsProviderService Integration', () => {
       const recommendations = await service.getRecommendedCustomTools('make this a 3d model', 5);
       const ids = recommendations.map(tool => tool.id);
 
-      expect(ids).toContain('custom_web_chatgpt');
+      expect(ids).not.toContain('custom_web_chatgpt');
       expect(ids).not.toContain('custom_web_datadog');
     });
 
-    it('pins chatgpt and meshy for 3d intent even when metadata is sparse', async () => {
+    it('does not pin brand-specific 3d workflow tools when metadata is sparse', async () => {
       mockLocal.getCustomTools.mockResolvedValue([
         {
           id: 'custom_web_chatgpt',
@@ -407,13 +409,13 @@ describe('ToolsProviderService Integration', () => {
       ]);
 
       const recommendations = await service.getRecommendedCustomTools(
-        'make a THREE DIMENSIONAL printable model',
+        'make a 3D printable model',
         5
       );
       const ids = recommendations.map(tool => tool.id);
 
-      expect(ids[0]).toBe('custom_web_chatgpt');
-      expect(ids[1]).toBe('custom_web_meshy_ai');
+      expect(ids).toContain('custom_web_meshy_ai');
+      expect(ids).not.toContain('custom_web_chatgpt');
       expect(ids).not.toContain('custom_web_datadog');
     });
 

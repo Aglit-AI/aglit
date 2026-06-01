@@ -14,6 +14,7 @@ import {
   isBackgroundInputAllowed,
   shouldAvoidForegroundFallback,
 } from '../utils/background-input-whitelist';
+import { dispatchDirectMacType } from '../utils/direct-macos-input';
 
 /**
  * Type tool - types text into a specific application window without stealing focus
@@ -36,7 +37,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into app window by bundle ID. windowId is optional - if omitted, types in the frontmost window. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. Background typing is only used for whitelisted apps; otherwise the target app will be focused.`;
+    return `Type text into app window by bundle ID. windowId is optional - if omitted, types in the frontmost window. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. On macOS the tool avoids explicit focus by default by sending keyboard events to the target process; pass allowFocus=true to permit foreground fallback.`;
   }
 
   get shortDescription(): string {
@@ -100,6 +101,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
       const originalWindowId = args.windowId;
+      const allowExplicitFocus = args.allowFocus === true || args.focus === true;
       const initiatedByUser =
         args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
 
@@ -181,7 +183,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
       const avoidForegroundFallback =
         !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'type' });
       let method: string = this.desktopService.getAutomationMethod();
-      let inputMode: 'background' | 'global_event' = 'global_event';
+      let inputMode: 'background' | 'global_event' | 'direct' = 'global_event';
 
       const sendAutocompleteEscape = async (phase: 'before' | 'after') => {
         if (!dismissAutocomplete) {
@@ -215,9 +217,22 @@ export class DesktopTypeTool extends BaseDesktopTool {
           );
         }
         console.warn(
-          '⚠️  [DesktopType] Background typing unavailable; falling back to foreground automation.'
+          '⚠️  [DesktopType] Background typing unavailable; evaluating direct/no-focus fallback.'
         );
         const foregroundType = async () => {
+          if (process.platform === 'darwin' && !allowExplicitFocus) {
+            await sendAutocompleteEscape('before');
+            const dispatched = await dispatchDirectMacType(processedText, targetPid);
+            if (!dispatched) {
+              throw new Error('Direct macOS typing was not available');
+            }
+            await sendAutocompleteEscape('after');
+            method = 'direct_macos_helper';
+            inputMode = 'direct';
+            console.log('✅ [DesktopType] Text typed through direct macOS helper');
+            return;
+          }
+
           try {
             await this.desktopService.focusWindow(
               appId,
@@ -238,7 +253,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
           console.log(`✅ [DesktopType] Text typed using ${method}`);
         };
 
-        if (initiatedByUser) {
+        if (initiatedByUser || (process.platform === 'darwin' && !allowExplicitFocus)) {
           await foregroundType();
         } else {
           await this.executeWithFocusPreservation(foregroundType);
@@ -264,6 +279,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
 
+      const renderedInputMode = inputMode as string;
       const message =
         `Text typed successfully into ${appName}${
           originalWindowId
@@ -280,7 +296,13 @@ export class DesktopTypeTool extends BaseDesktopTool {
           : '') +
         `**Length:** ${text.length} characters\n` +
         `**Method:** ${method}\n` +
-        `**Input Mode:** ${inputMode === 'background' ? 'Background (no focus change)' : 'Foreground event stream'}\n` +
+        `**Input Mode:** ${
+          renderedInputMode === 'background'
+            ? 'Background (no focus change)'
+            : renderedInputMode === 'direct'
+              ? 'Direct macOS helper (no explicit focus)'
+              : 'Foreground event stream'
+        }\n` +
         (reason ? `**Reason:** ${reason}\n` : '') +
         `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}`;
 

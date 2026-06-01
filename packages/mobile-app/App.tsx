@@ -1731,9 +1731,13 @@ function AppContent(): React.JSX.Element {
 
   useHomePreferences({
     selectedHomeScopeValue,
+    selectedWorkspaceId,
     setSelectedHomeScopeValue,
+    setSelectedWorkspaceId,
     hasLoadedHomeScopePreferenceRef,
     hasLoadedChatLandingWorkspacePreferenceRef,
+    hasUserSelectedWorkspaceRef,
+    selectedWorkspaceIdRef,
   });
 
   useUserSettingsActions({

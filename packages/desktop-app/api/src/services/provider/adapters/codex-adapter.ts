@@ -365,6 +365,10 @@ export class CodexAdapter implements ProviderAdapter {
             '- Use `p1_desktop` first for Aglit-audited desktop work. If `p1_desktop` fails, gets stuck, or cannot inspect/control the target reliably, switch to CUA for the problematic step, then return to `p1_desktop` when it is healthy.',
           ]
         : []),
+      'NATIVE IMAGE GENERATION:',
+      '- Codex may expose `imagegen` as a native skill/capability seeded into the session-scoped Codex home.',
+      '- `imagegen` is not an Aglit MCP tool, not a `p1_custom` target, and not a child for `p1_system execute_tools`; use it directly when the current Codex session offers it.',
+      '- If native image generation is unavailable or fails, fall back to the Aglit tools available in list_tools and continue without repeatedly searching for an `imagegen` tool id.',
     ].join('\n');
   }
 
@@ -480,11 +484,17 @@ export class CodexAdapter implements ProviderAdapter {
     if (!hasComputerUseOverride) {
       sanitizedProviderArgs.push('-c', 'features.computer_use=false');
     }
-    const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
-      /features\.memories\s*=/i.test(arg)
+    // const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
+    //   /features\.memories\s*=/i.test(arg)
+    // );
+    // if (!hasMemoriesOverride) {
+    //   sanitizedProviderArgs.push('-c', 'features.memories=true');
+    // }
+    const hasImageGenerationOverride = sanitizedProviderArgs.some(arg =>
+      /features\.image_generation\s*=/i.test(arg)
     );
-    if (!hasMemoriesOverride) {
-      sanitizedProviderArgs.push('-c', 'features.memories=true');
+    if (!hasImageGenerationOverride) {
+      sanitizedProviderArgs.push('-c', 'features.image_generation=true');
     }
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(
@@ -664,6 +674,7 @@ tools_view_image = true
 [features]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
+image_generation = true
 memories = true
 shell_tool = false
 unified_exec = true
@@ -710,6 +721,7 @@ tools_view_image = true
 [features]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
+image_generation = true
 memories = true
 shell_tool = false
 unified_exec = true

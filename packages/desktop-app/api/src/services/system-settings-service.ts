@@ -384,11 +384,11 @@ export class SystemSettingsService {
 
   /**
    * Check if biometric authentication is required for tool approvals.
-   * Default: true
+   * Default: false
    */
   async isBiometricToolApprovalEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('biometricToolApprovalEnabled');
-    return setting !== false;
+    return setting === true;
   }
 
   /**

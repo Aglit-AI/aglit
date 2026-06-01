@@ -120,7 +120,7 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   agentLearningEnabled: false,
   showHiddenChats: false,
   showEnterpriseExtensionSetup: false,
-  biometricToolApprovalEnabled: true,
+  biometricToolApprovalEnabled: false,
   speakReasoningEnabled: false,
   voiceBasedApprovalsEnabled: false,
   preferredUIMode: 'text',
@@ -239,7 +239,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const agentLearningEnabled = (response.settings as any).agentLearningEnabled === true;
       const showHiddenChats = response.settings.showHiddenChats === true;
       const showEnterpriseExtensionSetup = response.settings.showEnterpriseExtensionSetup === true;
-      const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled !== false;
+      const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled === true;
       const speakReasoningEnabled = response.settings.speakReasoningEnabled === true;
       const voiceBasedApprovalsEnabled = response.settings.voiceBasedApprovalsEnabled === true;
       const storedPreferredUIMode =

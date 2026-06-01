@@ -49,10 +49,11 @@ function runPnpmScript(filter, scriptName) {
 function fixWorkspaceEsmImports(packageName) {
   const packageRoot = path.join(repoRoot, 'packages', packageName);
   const scriptPath = path.join(repoRoot, 'scripts', 'build', 'fix-esm-imports.js');
-  const result = spawnSync(process.execPath, [scriptPath], {
+  const nodeBin = process.platform === 'win32' ? 'node' : process.execPath;
+  const result = spawnSync(nodeBin, [scriptPath], {
     cwd: packageRoot,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
+    shell: false,
   });
   if (result.status !== 0) {
     const reason = result.error?.message || `status ${result.status}`;

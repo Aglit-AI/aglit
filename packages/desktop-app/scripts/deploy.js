@@ -79,11 +79,21 @@ const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES = [
   path.join('@hurdlegroup', 'robotjs', 'package.json'),
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', 'codex-win32-x64', 'package.json'),
-  path.join('@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'codex', 'codex.exe'),
   path.join('debug', 'package.json'),
   path.join('long', 'package.json'),
   path.join('playwright', 'package.json'),
   path.join('playwright-core', 'package.json'),
+];
+const MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
+  path.join('@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe'),
+  path.join(
+    '@openai',
+    'codex-win32-x64',
+    'vendor',
+    'x86_64-pc-windows-msvc',
+    'codex',
+    'codex.exe'
+  ),
 ];
 const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_FILES = ['package.json'];
 const MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE = '@openai/codex-win32-x64';
@@ -100,9 +110,63 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
     'playwright-core',
   ]),
 ];
+const MANAGED_MAC_TARGET_ARCH = (process.env.AGLIT_MANAGED_MAC_ARCH || process.arch).trim();
+const MANAGED_MAC_CODEX_NATIVE_ARCH =
+  MANAGED_MAC_TARGET_ARCH === 'arm64' || MANAGED_MAC_TARGET_ARCH === 'aarch64' ? 'arm64' : 'x64';
+const MANAGED_MAC_CODEX_NATIVE_PACKAGE = `@openai/codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`;
+const MANAGED_MAC_CODEX_TARGET_TRIPLE =
+  MANAGED_MAC_CODEX_NATIVE_ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+const MANAGED_MAC_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
+  path.join(
+    '@openai',
+    `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`,
+    'vendor',
+    MANAGED_MAC_CODEX_TARGET_TRIPLE,
+    'bin',
+    'codex'
+  ),
+  path.join(
+    '@openai',
+    `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`,
+    'vendor',
+    MANAGED_MAC_CODEX_TARGET_TRIPLE,
+    'codex',
+    'codex'
+  ),
+];
+const MANAGED_MAC_UNPACKED_ROOT_ENTRY_PACKAGES = [
+  '@openai/codex',
+  MANAGED_MAC_CODEX_NATIVE_PACKAGE,
+];
+const MANAGED_MAC_REQUIRED_UNPACKED_ROOT_FILES = [
+  path.join('@openai', 'codex', 'package.json'),
+  path.join('@openai', `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`, 'package.json'),
+];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
 const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;
 const MANAGED_LINUX_NODE_PTY_NATIVE_PACKAGE = `@lydell/node-pty-linux-${MANAGED_LINUX_TARGET_ARCH}`;
+const MANAGED_LINUX_CODEX_TARGET_TRIPLE =
+  MANAGED_LINUX_TARGET_ARCH === 'arm64'
+    ? 'aarch64-unknown-linux-musl'
+    : 'x86_64-unknown-linux-musl';
+const MANAGED_LINUX_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
+  path.join(
+    '@openai',
+    `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`,
+    'vendor',
+    MANAGED_LINUX_CODEX_TARGET_TRIPLE,
+    'bin',
+    'codex'
+  ),
+  path.join(
+    '@openai',
+    `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`,
+    'vendor',
+    MANAGED_LINUX_CODEX_TARGET_TRIPLE,
+    'codex',
+    'codex'
+  ),
+];
 const MANAGED_LINUX_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_LINUX_CODEX_NATIVE_PACKAGE,
@@ -117,16 +181,6 @@ const MANAGED_LINUX_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@lydell', `node-pty-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'package.json'),
   path.join('@lydell', `node-pty-linux-${MANAGED_LINUX_TARGET_ARCH}`, 'pty.node'),
   path.join('node-forge', 'package.json'),
-  path.join(
-    '@openai',
-    `codex-linux-${MANAGED_LINUX_TARGET_ARCH}`,
-    'vendor',
-    MANAGED_LINUX_TARGET_ARCH === 'arm64'
-      ? 'aarch64-unknown-linux-musl'
-      : 'x86_64-unknown-linux-musl',
-    'codex',
-    'codex'
-  ),
 ];
 
 const resolveReleaseRepo = () => {
@@ -1129,7 +1183,16 @@ function loadEnvFile() {
     }
   }
 
-  // 3. Load local .env.* (overrides)
+  // 3. Load root-local overrides. Managed desktop rollout needs operator-local
+  // transport credentials, and process.env may already have been normalized by
+  // the production deploy env above.
+  const rootLocalEnvPath = path.join(__dirname, '..', '..', '..', '.env.local');
+  if (fs.existsSync(rootLocalEnvPath)) {
+    Object.assign(envVars, parseEnvFile(rootLocalEnvPath));
+    loadedFiles.push('root .env.local');
+  }
+
+  // 4. Load package-local .env.* (overrides)
   const localEnvName = envPreset === 'development' ? '.env.development' : '.env.production';
   const localEnvPath = path.join(__dirname, '..', localEnvName);
   if (fs.existsSync(localEnvPath)) {
@@ -4165,6 +4228,11 @@ async function prepareManagedMacFastPayload({
     preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
   const buildSources = prepareManagedPlatformBuildSources('mac');
   patchManagedResourcesTree({ resourcesDir, mode: patchMode, buildSources });
+  const unpackedRootDir = path.join(resourcesDir, 'app.asar.unpacked');
+  if (fs.existsSync(unpackedRootDir)) {
+    copyManagedMacUnpackedRootNodeModules(unpackedRootDir);
+    validateManagedMacUnpackedRootNodeModules(unpackedRootDir);
+  }
   writeManagedMacBundleMetadata({
     releaseDir: baseBundle.releaseDir,
     appPath: baseBundle.appPath,
@@ -4682,9 +4750,75 @@ function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
     ...missingRoot,
     ...missingNodeModules.map(relativePath => path.join('node_modules', relativePath)),
   ];
+  if (!hasAnyRelativePath(nodeModulesRoot, MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
+    missing.push(
+      `node_modules/${MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES.join(' or node_modules/')}`
+    );
+  }
   if (missing.length > 0) {
     throw new Error(
       `Managed Windows unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
+    );
+  }
+}
+
+function copyManagedMacUnpackedRootNodeModules(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
+  const installedPackages = new Map();
+  const missingRequired = [];
+
+  try {
+    for (const packageName of MANAGED_MAC_UNPACKED_ROOT_ENTRY_PACKAGES) {
+      const sourceDir = resolveRuntimePackageSourceDir({
+        packageName,
+        searchRoots,
+        tempRoots,
+      });
+      if (!sourceDir) {
+        missingRequired.push(packageName);
+        continue;
+      }
+      installedPackages.set(packageName, sourceDir);
+    }
+
+    if (missingRequired.length > 0) {
+      throw new Error(
+        `Managed macOS unpacked root dependency copy missing required package(s): ${missingRequired.join(', ')}`
+      );
+    }
+
+    for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    )) {
+      copyPackageToNodeModules({
+        packageName,
+        sourceDir,
+        nodeModulesRoot,
+      });
+    }
+    log(
+      `Copied ${installedPackages.size} managed macOS unpacked root package(s) into app.asar.unpacked/node_modules.`
+    );
+  } finally {
+    for (const tempRoot of tempRoots) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+}
+
+function validateManagedMacUnpackedRootNodeModules(unpackedRootDir) {
+  const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
+  const missing = MANAGED_MAC_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
+    return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
+  });
+  if (!hasAnyRelativePath(nodeModulesRoot, MANAGED_MAC_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
+    missing.push(MANAGED_MAC_CODEX_NATIVE_BINARY_CANDIDATE_FILES.join(' or '));
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Managed macOS unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
     );
   }
 }
@@ -4740,11 +4874,20 @@ function validateManagedLinuxUnpackedRootNodeModules(unpackedRootDir) {
   const missing = MANAGED_LINUX_REQUIRED_UNPACKED_ROOT_FILES.filter(relativePath => {
     return !fs.existsSync(path.join(nodeModulesRoot, relativePath));
   });
+  if (!hasAnyRelativePath(nodeModulesRoot, MANAGED_LINUX_CODEX_NATIVE_BINARY_CANDIDATE_FILES)) {
+    missing.push(
+      MANAGED_LINUX_CODEX_NATIVE_BINARY_CANDIDATE_FILES.join(' or ')
+    );
+  }
   if (missing.length > 0) {
     throw new Error(
       `Managed Linux unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
     );
   }
+}
+
+function hasAnyRelativePath(rootDir, relativePaths) {
+  return relativePaths.some(relativePath => fs.existsSync(path.join(rootDir, relativePath)));
 }
 
 function writeManagedWindowsPayloadManifest({

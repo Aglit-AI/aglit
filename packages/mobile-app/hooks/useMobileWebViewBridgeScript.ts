@@ -63,7 +63,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       ? renderedChatTarget.pendingLaunchMessage.trim() || null
       : null;
   const mobileAppState = AppState.currentState;
-  const isRemoteControlSurface = surfaceMode === 'remote-control';
+  const isRemoteControlSurface =
+    surfaceMode === 'remote-control' || surfaceMode === 'remote-surface';
   const normalizedSigningKeysToRestore =
     signingKeysToRestore && signingKeysToRestore.publicKeyBase64
       ? {

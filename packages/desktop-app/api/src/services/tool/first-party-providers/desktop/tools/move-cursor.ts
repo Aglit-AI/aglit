@@ -2,6 +2,10 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { dispatchDirectMacMove } from '../utils/direct-macos-input';
+
+const virtualCursorBySession = new Map<string, { x: number; y: number; updatedAt: string }>();
 
 /**
  * Move Cursor tool - moves the mouse cursor to specific coordinates
@@ -47,9 +51,13 @@ export class MoveCursorTool extends BaseDesktopTool {
     if (args.x < 0 || args.y < 0) {
       throw new Error('x and y must be non-negative');
     }
+
+    if (args.virtual !== undefined && typeof args.virtual !== 'boolean') {
+      throw new Error('virtual must be a boolean when provided');
+    }
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check platform compatibility
       this.desktopService.checkPlatformSupported();
@@ -59,6 +67,7 @@ export class MoveCursorTool extends BaseDesktopTool {
 
       const x = args.x;
       const y = args.y;
+      const virtual = args.virtual === true;
 
       // Validate coordinates are within screen bounds
       const validation = await this.desktopService.validateCoordinates(x, y);
@@ -74,23 +83,89 @@ export class MoveCursorTool extends BaseDesktopTool {
         return this.formatErrorResult(errorMsg, { x, y, validation });
       }
 
+      if (virtual) {
+        const updatedAt = new Date().toISOString();
+        const sessionKey =
+          context?.agentId && context?.sessionId
+            ? `${context.agentId}:${context.sessionId}`
+            : '__global__';
+        virtualCursorBySession.set(sessionKey, { x, y, updatedAt });
+        console.log(`🖱️  [MoveCursor] Updated virtual cursor to (${x}, ${y})`);
+
+        return this.formatSuccessResult(
+          `Virtual cursor moved to (${x}, ${y})\n\n` +
+            `**Coordinates:** (${x}, ${y})\n` +
+            `**Input Mode:** Virtual (real cursor unchanged)`,
+          {
+            x,
+            y,
+            virtual: true,
+            inputMode: 'virtual',
+            timestamp: updatedAt,
+          },
+          {
+            action: 'move_cursor',
+            appId: 'desktop',
+            desktopAppleBundleId: 'desktop',
+            desktopStreamMode: 'desktop',
+            visualTarget: 'desktop',
+            x,
+            y,
+            virtual: true,
+            inputMode: 'virtual',
+            timestamp: updatedAt,
+          }
+        );
+      }
+
       console.log(`🖱️  [MoveCursor] Moving cursor to (${x}, ${y})`);
 
-      // Delegate to platform-specific automation implementation
-      await this.desktopService.moveCursor(x, y);
+      let method = this.desktopService.getAutomationMethod();
+      let inputMode: 'direct' | 'global_event' = 'global_event';
+      try {
+        await dispatchDirectMacMove(x, y);
+        method = 'direct_macos_helper';
+        inputMode = 'direct';
+      } catch (directError) {
+        if (process.platform === 'darwin') {
+          console.warn(
+            '⚠️  [MoveCursor] Direct macOS move failed; falling back to standard automation:',
+            directError instanceof Error ? directError.message : directError
+          );
+        }
+        await this.desktopService.moveCursor(x, y);
+        method = this.desktopService.getAutomationMethod();
+      }
 
-      const method = this.desktopService.getAutomationMethod();
       console.log(`✅ [MoveCursor] Cursor moved using ${method}`);
 
       return this.formatSuccessResult(
         `Cursor moved to (${x}, ${y})\n\n` +
           `**Method:** ${method}\n` +
-          `**Coordinates:** (${x}, ${y})`,
+          `**Coordinates:** (${x}, ${y})\n` +
+          `**Input Mode:** ${
+            inputMode === 'direct'
+              ? 'Direct macOS helper (no explicit focus)'
+              : 'Global event stream'
+          }`,
         {
           x,
           y,
           method,
+          inputMode,
+          virtual: false,
           timestamp: new Date().toISOString(),
+        },
+        {
+          action: 'move_cursor',
+          appId: 'desktop',
+          desktopAppleBundleId: 'desktop',
+          desktopStreamMode: 'desktop',
+          visualTarget: 'desktop',
+          x,
+          y,
+          virtual: false,
+          inputMode,
         }
       );
     } catch (error: any) {

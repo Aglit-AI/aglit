@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { assertExportSanity } from '../../template-workspace/scripts/export-sanity-checks.ts';
 import { resolveBuildDistRoot, resolveDistDirName } from './dist-paths.ts';
@@ -69,7 +69,7 @@ async function run(): Promise<void> {
     : path.join(distRoot, 'defaults');
   const manifestModulePath = await resolveManifestModulePath(distDirName);
   const { DEFAULT_WORKSPACE_PACKAGE } = (await import(
-    manifestModulePath
+    pathToFileURL(manifestModulePath).href
   )) as typeof import('../dist/src/manifest.js');
 
   const { resources } = DEFAULT_WORKSPACE_PACKAGE;

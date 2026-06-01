@@ -29,7 +29,7 @@ const EMAIL_EVENT_TYPES = new Set([
   'gmail.message_received',
 ]);
 const GMAIL_API_BASE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
-const DEFAULT_GMAIL_MAX_RESULTS = 50;
+const DEFAULT_GMAIL_MAX_RESULTS = 250;
 const GMAIL_API_TIMEOUT_MS = 10_000;
 const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
 const GMAIL_POLL_RESULT_CACHE_TTL_MS = 2_000;
@@ -39,6 +39,7 @@ const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
+const INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS = 30_000;
 const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
@@ -106,6 +107,12 @@ type MinimalUnifiedGoogleSessionStorage = {
   >;
 };
 
+type GooglePollTarget = {
+  accessToken: string;
+  email: string | null;
+  sessionId: string;
+};
+
 export interface EmailInboundMessage {
   eventType: string;
   messageId: string;
@@ -140,8 +147,12 @@ export interface EmailSessionRelayTarget {
   toEmail: string;
   replyMailboxEmail?: string;
   subject: string;
+  sourceMessageId?: string;
   internetMessageId?: string;
   references: string[];
+  progressMessages?: boolean;
+  progressRelayMode?: 'off' | 'first' | 'all';
+  progressMessageCount?: number;
 }
 
 export interface EmailRelayAttachment {
@@ -442,6 +453,17 @@ function getExactEmailPatterns(patterns: string[]): string[] {
   );
 }
 
+function buildGmailFromSearchTerm(allowedFromEmailPatterns: unknown): string | null {
+  const exactSenders = getExactEmailPatterns(normalizeEmailPatternList(allowedFromEmailPatterns));
+  if (exactSenders.length === 0) {
+    return null;
+  }
+  if (exactSenders.length === 1) {
+    return `from:${exactSenders[0]}`;
+  }
+  return `{${exactSenders.map(sender => `from:${sender}`).join(' ')}}`;
+}
+
 function normalizeEmailTriggerAllowPolicy(value: unknown): EmailTriggerAllowPolicy {
   if (
     value === 'registered_company' ||
@@ -694,36 +716,6 @@ function readUrlContext(value: string | null | undefined): {
   }
 }
 
-function buildMobileNativeSessionDeepLink(
-  agentId: string,
-  sessionId: string,
-  context?: {
-    deviceId?: string | null;
-    workspaceId?: string | null;
-    audit?: boolean;
-    loginToken?: string | null;
-  }
-): string {
-  const params = new URLSearchParams();
-  const deviceId = toNonEmptyString(context?.deviceId);
-  const workspaceId = toNonEmptyString(context?.workspaceId);
-  const loginToken = toNonEmptyString(context?.loginToken);
-  if (deviceId) {
-    params.set('deviceId', deviceId);
-  }
-  if (workspaceId) {
-    params.set('workspaceId', workspaceId);
-  }
-  if (context?.audit === true) {
-    params.set('audit', '1');
-  }
-  if (loginToken) {
-    params.set(LOGIN_LINK_QUERY_PARAM, loginToken);
-  }
-  const query = params.toString();
-  return `aglit-ai://session/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
-}
-
 function buildMobileNativeDashboardDeepLink(context?: {
   deviceId?: string | null;
   workspaceId?: string | null;
@@ -754,12 +746,9 @@ function buildMobileOpenUrl(nativeTarget: string, fallbackUrl: string | null): s
 function buildMobileAuditLinkUrl(
   options?: Pick<EmailPostOptions, 'auditLink' | 'workspaceLink'>
 ): string | null {
-  const auditAgentId = toNonEmptyString(options?.auditLink?.agentId);
-  const auditSessionId = toNonEmptyString(options?.auditLink?.sessionId);
   const auditUrl = toNonEmptyString(options?.auditLink?.url);
   const loginToken = toNonEmptyString(options?.auditLink?.loginToken);
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
-  const context = readUrlContext(workspaceUrl ?? auditUrl);
   const auditFallbackUrl = (() => {
     const fallback = auditUrl ?? workspaceUrl;
     if (!fallback || !loginToken) {
@@ -775,25 +764,10 @@ function buildMobileAuditLinkUrl(
     }
   })();
 
-  if (auditAgentId && auditSessionId) {
-    return buildMobileOpenUrl(
-      buildMobileNativeSessionDeepLink(auditAgentId, auditSessionId, {
-        ...context,
-        audit: true,
-        loginToken,
-      }),
-      auditFallbackUrl
-    );
-  }
-
-  return auditUrl;
+  return toNonEmptyString(auditFallbackUrl) ?? auditUrl;
 }
 
-function buildAuditSessionUrl(
-  baseUrl: string,
-  agentId: string,
-  sessionId: string
-): URL {
+function buildAuditSessionUrl(baseUrl: string, agentId: string, sessionId: string): URL {
   const url = new URL(baseUrl);
   const context = readUrlContext(url.toString());
 
@@ -1291,13 +1265,18 @@ function wrapBase64(value: string, lineLength = 76): string {
   return chunks.join('\r\n');
 }
 
-function guessMimeType(name: string, explicitMimeType?: string): string {
+function guessMimeType(
+  name: string,
+  explicitMimeType?: string,
+  fallbackName?: string | null
+): string {
   const trimmedExplicit = toNonEmptyString(explicitMimeType);
-  if (trimmedExplicit) {
+  if (trimmedExplicit && trimmedExplicit.toLowerCase() !== 'application/octet-stream') {
     return trimmedExplicit;
   }
 
-  const extension = path.extname(name).toLowerCase();
+  const extension =
+    path.extname(name).toLowerCase() || path.extname(fallbackName ?? '').toLowerCase();
   switch (extension) {
     case '.pdf':
       return 'application/pdf';
@@ -1334,8 +1313,77 @@ function guessMimeType(name: string, explicitMimeType?: string): string {
     case '.zip':
       return 'application/zip';
     default:
-      return 'application/octet-stream';
+      return trimmedExplicit ?? 'application/octet-stream';
   }
+}
+
+function extensionForMimeType(mimeType?: string): string {
+  switch ((toNonEmptyString(mimeType) ?? '').toLowerCase()) {
+    case 'application/pdf':
+      return '.pdf';
+    case 'text/csv':
+      return '.csv';
+    case 'text/plain':
+      return '.txt';
+    case 'application/json':
+      return '.json';
+    case 'application/msword':
+      return '.doc';
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      return '.docx';
+    case 'application/vnd.ms-excel':
+      return '.xls';
+    case 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+      return '.xlsx';
+    case 'application/vnd.ms-powerpoint':
+      return '.ppt';
+    case 'application/vnd.openxmlformats-officedocument.presentationml.presentation':
+      return '.pptx';
+    case 'image/png':
+      return '.png';
+    case 'image/jpeg':
+      return '.jpg';
+    case 'image/gif':
+      return '.gif';
+    case 'image/webp':
+      return '.webp';
+    case 'image/svg+xml':
+      return '.svg';
+    case 'application/zip':
+      return '.zip';
+    default:
+      return '';
+  }
+}
+
+function filenameFromAttachmentSource(source?: string): string {
+  const trimmed = toNonEmptyString(source);
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return path.basename(decodeURIComponent(parsed.pathname));
+  } catch {
+    return path.basename(trimmed);
+  }
+}
+
+function ensureEmailAttachmentFilenameExtension(
+  name: string,
+  mimeType?: string,
+  source?: string
+): string {
+  const trimmedName = toNonEmptyString(name) ?? 'attachment';
+  if (path.extname(trimmedName)) {
+    return trimmedName;
+  }
+  const sourceExtension = path.extname(filenameFromAttachmentSource(source)).toLowerCase();
+  if (sourceExtension) {
+    return `${trimmedName}${sourceExtension}`;
+  }
+  const mimeExtension = extensionForMimeType(mimeType);
+  return mimeExtension ? `${trimmedName}${mimeExtension}` : trimmedName;
 }
 
 function quoteMimeParameter(value: string): string {
@@ -1384,9 +1432,11 @@ function normalizeEmailRelayAttachments(
     if (!url && !localPath) {
       continue;
     }
+    const sourceName = localPath ?? url;
+    const mimeType = guessMimeType(name, attachment.mimeType, sourceName);
     normalized.push({
-      name,
-      mimeType: toNonEmptyString(attachment.mimeType) ?? undefined,
+      name: ensureEmailAttachmentFilenameExtension(name, mimeType, sourceName),
+      mimeType,
       size:
         typeof attachment.size === 'number' && Number.isFinite(attachment.size)
           ? attachment.size
@@ -1409,10 +1459,9 @@ function appendInlineEmailAssetSection(markdown: string, inlineAssets: InlineEma
   }
   return [
     markdown.trim(),
-    [
-      '## Images',
-      ...missingAssets.map(asset => `![${asset.filename}](cid:${asset.cid})`),
-    ].join('\n'),
+    ['## Images', ...missingAssets.map(asset => `![${asset.filename}](cid:${asset.cid})`)].join(
+      '\n'
+    ),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -1648,31 +1697,18 @@ function toIsoTimestamp(internalDate: string | undefined, fallback: string): str
   return new Date(millis).toISOString();
 }
 
-function buildGmailSearchQuery(trigger: EmailTrigger): string {
+function buildGmailSearchQuery(trigger: EmailTrigger, pollTargetEmail?: string | null): string {
   const parts = ['is:unread', '-label:sent', '-label:drafts'];
-  const from = toNonEmptyString(trigger.from);
-  const to = toNonEmptyString(trigger.to);
-  const mailbox = toNonEmptyString(trigger.mailbox);
-  const explicitRecipients = Array.from(new Set([to, mailbox].filter(Boolean) as string[]));
-  const toAddresses =
-    explicitRecipients.length > 0
-      ? explicitRecipients
-      : getExactEmailPatterns(normalizeEmailPatternList(trigger.allowedToEmailPatterns));
-  const subject = toNonEmptyString(trigger.subjectIncludes);
+  const exactTo = normalizeEmailAddress(trigger.to);
+  const targetEmail = normalizeEmailAddress(pollTargetEmail);
+  if (exactTo && targetEmail === exactTo) {
+    parts.push(`to:${exactTo}`);
+  }
+  const fromSearchTerm = buildGmailFromSearchTerm(trigger.allowedFromEmailPatterns);
+  if (fromSearchTerm) {
+    parts.push(fromSearchTerm);
+  }
   const query = toNonEmptyString(trigger.query);
-  if (from) {
-    parts.push(`from:${JSON.stringify(from)}`);
-  }
-  if (toAddresses.length === 1) {
-    parts.push(`to:${JSON.stringify(toAddresses[0])}`);
-  } else if (toAddresses.length > 1) {
-    parts.push(`(${toAddresses.map(address => `to:${JSON.stringify(address)}`).join(' OR ')})`);
-  } else if (to) {
-    parts.push(`to:${JSON.stringify(to)}`);
-  }
-  if (subject) {
-    parts.push(`subject:${JSON.stringify(subject)}`);
-  }
   if (query) {
     parts.push(query);
   }
@@ -1770,9 +1806,15 @@ export class TaskEmailRelayService {
   private readonly threadToSession = new Map<string, string>();
   private readonly sessionTargets = new Map<string, EmailSessionRelayTarget>();
   private readonly emailedToolApprovalRequestIds = new Set<string>();
+  private readonly emailedSessionMessageKeys = new Set<string>();
+  private readonly loadedPersistedThreadIds = new Set<string>();
+  private readonly inboundSessionResolutionCache = new Map<
+    string,
+    { expiresAt: number; sessionId: string | null }
+  >();
   private persistedThreadIndexLoaded = false;
-  private cachedGmailPollAccessToken: {
-    accessToken: string;
+  private cachedGooglePollTargets: {
+    targets: GooglePollTarget[];
     expiresAt: number;
   } | null = null;
   private readonly gmailPollQueryCache = new Map<
@@ -1787,17 +1829,17 @@ export class TaskEmailRelayService {
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
-  private async getGooglePollAccessToken(): Promise<string> {
+  private async getGooglePollTargets(): Promise<GooglePollTarget[]> {
     const now = Date.now();
     if (
-      this.cachedGmailPollAccessToken &&
-      this.cachedGmailPollAccessToken.expiresAt > now &&
-      this.cachedGmailPollAccessToken.accessToken.trim().length > 0
+      this.cachedGooglePollTargets &&
+      this.cachedGooglePollTargets.expiresAt > now &&
+      this.cachedGooglePollTargets.targets.length > 0
     ) {
-      return this.cachedGmailPollAccessToken.accessToken;
+      return this.cachedGooglePollTargets.targets;
     }
 
-    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+    const tokenResult = await UserOAuthRouter.getGoogleAccessTokensForScopes(
       this.storageManager,
       GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES
     );
@@ -1805,11 +1847,17 @@ export class TaskEmailRelayService {
       throw new Error(tokenResult.message);
     }
 
-    this.cachedGmailPollAccessToken = {
-      accessToken: tokenResult.accessToken,
+    const targets = tokenResult.tokens.map(token => ({
+      accessToken: token.accessToken,
+      email: normalizeEmailAddress(token.email),
+      sessionId: token.sessionId,
+    }));
+
+    this.cachedGooglePollTargets = {
+      targets,
       expiresAt: now + GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS,
     };
-    return tokenResult.accessToken;
+    return targets;
   }
 
   private async getConnectedGoogleMailboxEmail(): Promise<string | null> {
@@ -1910,117 +1958,133 @@ export class TaskEmailRelayService {
     processedMessageIds: string[]
   ): Promise<EmailInboundMessage[]> {
     const startedAt = Date.now();
-    const accessToken = await this.getGooglePollAccessToken();
-    const connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
-    const query = buildGmailSearchQuery(trigger);
+    const pollTargets = await this.getGooglePollTargets();
     const seenProcessed = new Set(processedMessageIds);
-    const cacheKey = `${connectedMailboxEmail ?? 'unknown'}::${query}`;
     const now = Date.now();
-    const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
-    if (cachedPoll && cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) {
-      this.appendDebugLog('gmailPollBackoffCache', {
-        mailbox: connectedMailboxEmail ?? 'unknown',
-        query,
-        cachedMessages: cachedPoll.inbound.length,
-        remainingBackoffMs: cachedPoll.backoffUntil - now,
-      });
-      console.log(
-        `📬 [TaskEmailRelay] Using backoff cache mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length} remainingBackoffMs=${cachedPoll.backoffUntil - now}`
-      );
-      return cachedPoll.inbound.filter(message => !seenProcessed.has(message.messageId));
-    }
-    if (cachedPoll && cachedPoll.expiresAt > now) {
-      this.appendDebugLog('gmailPollWarmCache', {
-        mailbox: connectedMailboxEmail ?? 'unknown',
-        query,
-        cachedMessages: cachedPoll.inbound.length,
-      });
-      console.log(
-        `📬 [TaskEmailRelay] Using warm poll cache mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length}`
-      );
-      return cachedPoll.inbound.filter(message => !seenProcessed.has(message.messageId));
-    }
 
     const inbound: EmailInboundMessage[] = [];
-    try {
-      const listResponse = await this.fetchGmailJson<GmailListResponse>(
-        `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
-        accessToken
-      );
-      const messages = listResponse.messages ?? [];
 
-      for (const message of messages) {
-        const messageId = toNonEmptyString(message.id);
-        if (!messageId || seenProcessed.has(messageId)) {
+    for (const target of pollTargets) {
+      const mailbox = target.email ?? 'unknown';
+      const query = buildGmailSearchQuery(trigger, target.email);
+      const cacheKey = `${target.sessionId}:${mailbox}::${query}`;
+      const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
+      let mailboxInbound = cachedPoll?.inbound ?? [];
+
+      if (cachedPoll && cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) {
+        this.appendDebugLog('gmailPollBackoffCache', {
+          mailbox,
+          query,
+          cachedMessages: cachedPoll.inbound.length,
+          remainingBackoffMs: cachedPoll.backoffUntil - now,
+        });
+        console.log(
+          `📬 [TaskEmailRelay] Using backoff cache mailbox=${mailbox} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length} remainingBackoffMs=${cachedPoll.backoffUntil - now}`
+        );
+      } else if (cachedPoll && cachedPoll.expiresAt > now) {
+        this.appendDebugLog('gmailPollWarmCache', {
+          mailbox,
+          query,
+          cachedMessages: cachedPoll.inbound.length,
+        });
+        console.log(
+          `📬 [TaskEmailRelay] Using warm poll cache mailbox=${mailbox} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length}`
+        );
+      } else {
+        try {
+          const listResponse = await this.fetchGmailJson<GmailListResponse>(
+            `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
+            target.accessToken
+          );
+          const messages = listResponse.messages ?? [];
+          mailboxInbound = [];
+
+          for (const message of messages) {
+            const messageId = toNonEmptyString(message.id);
+            if (!messageId) {
+              continue;
+            }
+            const details = await this.fetchGmailJson<GmailMessageResponse>(
+              `/messages/${encodeURIComponent(messageId)}?format=full`,
+              target.accessToken
+            );
+            const normalized = this.normalizeGmailMessage(details);
+            if (
+              normalized &&
+              target.email &&
+              !normalizeEmailAddress(trigger.to) &&
+              !normalized.toEmails.some(email => normalizeEmailAddress(email) === target.email)
+            ) {
+              normalized.toEmails = [...normalized.toEmails, target.email];
+            }
+            if (normalized) {
+              mailboxInbound.push(normalized);
+            }
+          }
+
+          mailboxInbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+          this.gmailPollQueryCache.set(cacheKey, {
+            expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
+            backoffUntil: null,
+            consecutive429Count: 0,
+            inbound: mailboxInbound,
+          });
+          this.appendDebugLog('gmailPollFetched', {
+            mailbox,
+            query,
+            gmailListMessageCount: messages.length,
+            fetchedMessages: mailboxInbound.length,
+            processedIds: processedMessageIds.length,
+            durationMs: Date.now() - startedAt,
+          });
+          console.log(
+            `📬 [TaskEmailRelay] Gmail poll mailbox=${mailbox} query=${JSON.stringify(query)} fetchedMessages=${mailboxInbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
+          );
+        } catch (error) {
+          if (error instanceof GmailApiError && error.status === 429) {
+            const consecutive429Count = (cachedPoll?.consecutive429Count ?? 0) + 1;
+            const backoffMs = Math.min(
+              GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
+              GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
+            );
+            const retryAfterMs =
+              error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : now + backoffMs;
+            this.gmailPollQueryCache.set(cacheKey, {
+              expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
+              backoffUntil: retryAfterMs,
+              consecutive429Count,
+              inbound: cachedPoll?.inbound ?? [],
+            });
+            this.appendDebugLog('gmailPollRateLimited', {
+              mailbox,
+              query,
+              consecutive429Count,
+              cachedMessages: cachedPoll?.inbound.length ?? 0,
+              backoffUntil: new Date(retryAfterMs).toISOString(),
+            });
+            console.warn(
+              `⚠️ [TaskEmailRelay] Gmail poll rate limited mailbox=${mailbox} query=${JSON.stringify(query)} consecutive429Count=${consecutive429Count} backoffUntil=${new Date(retryAfterMs).toISOString()}`
+            );
+            mailboxInbound = cachedPoll?.inbound ?? [];
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      for (const message of mailboxInbound) {
+        if (seenProcessed.has(message.messageId)) {
           continue;
         }
-        const details = await this.fetchGmailJson<GmailMessageResponse>(
-          `/messages/${encodeURIComponent(messageId)}?format=full`,
-          accessToken
-        );
-        const normalized = this.normalizeGmailMessage(details);
-        if (
-          normalized &&
-          connectedMailboxEmail &&
-          !normalized.toEmails.some(email => normalizeEmailAddress(email) === connectedMailboxEmail)
-        ) {
-          normalized.toEmails = [...normalized.toEmails, connectedMailboxEmail];
-        }
-        const matchesTrigger = normalized ? matchesInboundEmailTrigger(normalized, trigger) : false;
-        const mappedSessionId = normalized ? this.resolveSessionForInbound(normalized) : null;
-        if (normalized && (matchesTrigger || mappedSessionId)) {
-          inbound.push(normalized);
+        const matchesTrigger = matchesInboundEmailTrigger(message, trigger);
+        const mappedSessionId = this.resolveSessionForInbound(message);
+        if (matchesTrigger || mappedSessionId) {
+          inbound.push(message);
         }
       }
-
-      inbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
-      this.gmailPollQueryCache.set(cacheKey, {
-        expiresAt: now + GMAIL_POLL_RESULT_CACHE_TTL_MS,
-        backoffUntil: null,
-        consecutive429Count: 0,
-        inbound,
-      });
-      this.appendDebugLog('gmailPollFetched', {
-        mailbox: connectedMailboxEmail ?? 'unknown',
-        query,
-        gmailListMessageCount: messages.length,
-        fetchedMessages: inbound.length,
-        processedIds: processedMessageIds.length,
-        durationMs: Date.now() - startedAt,
-      });
-      console.log(
-        `📬 [TaskEmailRelay] Gmail poll mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} fetchedMessages=${inbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
-      );
-    } catch (error) {
-      if (error instanceof GmailApiError && error.status === 429) {
-        const consecutive429Count = (cachedPoll?.consecutive429Count ?? 0) + 1;
-        const backoffMs = Math.min(
-          GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
-          GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
-        );
-        const retryAfterMs =
-          error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : now + backoffMs;
-        this.gmailPollQueryCache.set(cacheKey, {
-          expiresAt: now + GMAIL_POLL_RESULT_CACHE_TTL_MS,
-          backoffUntil: retryAfterMs,
-          consecutive429Count,
-          inbound: cachedPoll?.inbound ?? [],
-        });
-        this.appendDebugLog('gmailPollRateLimited', {
-          mailbox: connectedMailboxEmail ?? 'unknown',
-          query,
-          consecutive429Count,
-          cachedMessages: cachedPoll?.inbound.length ?? 0,
-          backoffUntil: new Date(retryAfterMs).toISOString(),
-        });
-        console.warn(
-          `⚠️ [TaskEmailRelay] Gmail poll rate limited mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} consecutive429Count=${consecutive429Count} backoffUntil=${new Date(retryAfterMs).toISOString()}`
-        );
-        return (cachedPoll?.inbound ?? []).filter(message => !seenProcessed.has(message.messageId));
-      }
-      throw error;
     }
 
+    inbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
     return inbound.filter(message => !seenProcessed.has(message.messageId));
   }
 
@@ -2065,10 +2129,11 @@ export class TaskEmailRelayService {
     );
     fs.mkdirSync(attachmentDirectory, { recursive: true });
 
-    const accessToken =
-      attachments.some(attachment => attachment.attachmentId && !attachment.localPath)
-        ? await this.getGooglePollAccessToken()
-        : null;
+    const accessToken = attachments.some(
+      attachment => attachment.attachmentId && !attachment.localPath
+    )
+      ? (await this.getGooglePollTargets())[0]?.accessToken
+      : null;
 
     for (const [index, attachment] of attachments.entries()) {
       const safeFilename = sanitizeEmailAttachmentFilename(
@@ -2113,12 +2178,24 @@ export class TaskEmailRelayService {
   }
 
   public resolveSessionForInbound(
-    inbound: Pick<EmailInboundMessage, 'threadId'> &
-      Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
+    inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
   ): string | null {
+    const cacheKey = this.buildInboundSessionResolutionCacheKey(inbound);
+    const cached = cacheKey ? this.inboundSessionResolutionCache.get(cacheKey) : null;
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) {
+      return cached.sessionId;
+    }
+    if (cacheKey && cached) {
+      this.inboundSessionResolutionCache.delete(cacheKey);
+    }
+
     const direct = this.threadToSession.get(inbound.threadId);
     let directHasPendingApproval = false;
-    if (direct) {
+    const directIsOriginMessage = direct
+      ? this.isInboundOriginalMessageForSession(direct, inbound)
+      : false;
+    if (direct && !directIsOriginMessage) {
       const directSessionDir = this.findSessionDirectory(direct, false);
       directHasPendingApproval = Boolean(
         directSessionDir && this.sessionHasPendingToolApproval(directSessionDir)
@@ -2130,6 +2207,7 @@ export class TaskEmailRelayService {
           selectedSessionId: direct,
           selectedBy: 'direct_pending',
         });
+        this.cacheInboundSessionResolution(cacheKey, direct);
         return direct;
       }
     }
@@ -2137,7 +2215,10 @@ export class TaskEmailRelayService {
     this.loadPersistedThreadMappings(inbound.threadId);
     const mapped = this.threadToSession.get(inbound.threadId);
     let mappedHasPendingApproval = false;
-    if (mapped) {
+    const mappedIsOriginMessage = mapped
+      ? this.isInboundOriginalMessageForSession(mapped, inbound)
+      : false;
+    if (mapped && !mappedIsOriginMessage) {
       const mappedSessionDir = this.findSessionDirectory(mapped, false);
       mappedHasPendingApproval = Boolean(
         mappedSessionDir && this.sessionHasPendingToolApproval(mappedSessionDir)
@@ -2150,25 +2231,147 @@ export class TaskEmailRelayService {
           selectedBy: 'mapped_pending',
           direct,
         });
+        this.cacheInboundSessionResolution(cacheKey, mapped);
         return mapped;
       }
     }
 
-    const fallback = this.resolvePersistedSessionForInboundFallback(inbound);
-    const selected = fallback ?? mapped ?? direct ?? null;
+    const fallback = this.shouldAttemptPersistedInboundFallback(inbound)
+      ? this.resolvePersistedSessionForInboundFallback(inbound)
+      : null;
+    const selected =
+      fallback ??
+      (mapped && !mappedIsOriginMessage ? mapped : null) ??
+      (direct && !directIsOriginMessage ? direct : null);
     this.appendDebugLog('resolveSessionForInbound', {
       threadId: inbound.threadId,
       subject: inbound.subject,
       selectedSessionId: selected,
-      selectedBy: fallback ? 'fallback_pending' : mapped ? 'mapped' : direct ? 'direct' : 'none',
+      selectedBy: fallback
+        ? 'fallback_pending'
+        : mapped && !mappedIsOriginMessage
+          ? 'mapped'
+          : direct && !directIsOriginMessage
+            ? 'direct'
+            : 'none',
       direct,
       mapped,
       directHasPendingApproval,
       mappedHasPendingApproval,
+      directIsOriginMessage,
+      mappedIsOriginMessage,
       referencesCount: inbound.references?.length ?? 0,
       hasInternetMessageId: Boolean(inbound.internetMessageId),
     });
+    this.cacheInboundSessionResolution(cacheKey, selected);
     return selected;
+  }
+
+  private buildInboundSessionResolutionCacheKey(
+    inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
+  ): string | null {
+    const threadId = toNonEmptyString(inbound.threadId);
+    if (!threadId) {
+      return null;
+    }
+    const internetMessageId = toNonEmptyString(inbound.internetMessageId) ?? '';
+    const references = coerceStringArray(inbound.references).join(',');
+    return `${threadId}\0${internetMessageId}\0${references}`;
+  }
+
+  private cacheInboundSessionResolution(cacheKey: string | null, sessionId: string | null): void {
+    if (!cacheKey) {
+      return;
+    }
+    const now = Date.now();
+    this.inboundSessionResolutionCache.set(cacheKey, {
+      expiresAt: now + INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS,
+      sessionId,
+    });
+    if (this.inboundSessionResolutionCache.size <= 500) {
+      return;
+    }
+    for (const [key, cached] of this.inboundSessionResolutionCache.entries()) {
+      if (cached.expiresAt <= now) {
+        this.inboundSessionResolutionCache.delete(key);
+      }
+    }
+  }
+
+  private shouldAttemptPersistedInboundFallback(
+    inbound: Partial<Pick<EmailInboundMessage, 'subject' | 'references'>>
+  ): boolean {
+    if (coerceStringArray(inbound.references).length > 0) {
+      return true;
+    }
+    const subject = toNonEmptyString(inbound.subject) ?? '';
+    return /^\s*(re|fw|fwd)\s*:/i.test(subject);
+  }
+
+  private isInboundOriginalMessageForSession(
+    sessionId: string,
+    inbound: Partial<Pick<EmailInboundMessage, 'messageId' | 'internetMessageId'>>
+  ): boolean {
+    const target =
+      this.sessionTargets.get(sessionId) ?? this.loadPersistedSessionRelayTarget(sessionId);
+    if (!target) {
+      return false;
+    }
+    const sourceMessageId = toNonEmptyString(target.sourceMessageId);
+    const inboundMessageId = toNonEmptyString(inbound.messageId);
+    if (sourceMessageId && inboundMessageId && sourceMessageId === inboundMessageId) {
+      return true;
+    }
+    const sourceInternetMessageId = toNonEmptyString(target.internetMessageId);
+    const inboundInternetMessageId = toNonEmptyString(inbound.internetMessageId);
+    return Boolean(
+      sourceInternetMessageId &&
+      inboundInternetMessageId &&
+      sourceInternetMessageId === inboundInternetMessageId
+    );
+  }
+
+  private getProgressRelayMode(target: EmailSessionRelayTarget): 'off' | 'first' | 'all' {
+    if (
+      target.progressRelayMode === 'off' ||
+      target.progressRelayMode === 'first' ||
+      target.progressRelayMode === 'all'
+    ) {
+      return target.progressRelayMode;
+    }
+    return target.progressMessages === false ? 'off' : 'all';
+  }
+
+  public claimProgressMessageRelay(sessionId: string): boolean {
+    const trimmedSessionId = toNonEmptyString(sessionId);
+    if (!trimmedSessionId) {
+      return false;
+    }
+    const target = this.getSessionRelayTarget(trimmedSessionId);
+    if (!target) {
+      return false;
+    }
+    const mode = this.getProgressRelayMode(target);
+    if (mode === 'off') {
+      return false;
+    }
+    if (mode === 'all') {
+      return true;
+    }
+
+    const currentCount =
+      typeof target.progressMessageCount === 'number' &&
+      Number.isFinite(target.progressMessageCount)
+        ? Math.max(0, Math.floor(target.progressMessageCount))
+        : 0;
+    if (currentCount > 0) {
+      return false;
+    }
+
+    target.progressMessageCount = currentCount + 1;
+    this.sessionTargets.set(trimmedSessionId, target);
+    this.persistSessionRelayTarget(trimmedSessionId);
+    return true;
   }
 
   public bindInboundToSession(
@@ -2192,8 +2395,10 @@ export class TaskEmailRelayService {
       toEmail: inbound.replyToEmail ?? inbound.fromEmail,
       replyMailboxEmail,
       subject: inbound.subject,
+      sourceMessageId: inbound.messageId,
       internetMessageId: inbound.internetMessageId,
       references: inbound.references ?? [],
+      progressRelayMode: 'first',
     });
   }
 
@@ -2208,8 +2413,24 @@ export class TaskEmailRelayService {
       toEmail: target.toEmail,
       replyMailboxEmail: target.replyMailboxEmail ?? existing?.replyMailboxEmail,
       subject: target.subject || existing?.subject || '',
+      sourceMessageId: target.sourceMessageId ?? existing?.sourceMessageId,
       internetMessageId: target.internetMessageId ?? existing?.internetMessageId,
       references: target.references.length > 0 ? target.references : (existing?.references ?? []),
+      progressMessages:
+        typeof target.progressMessages === 'boolean'
+          ? target.progressMessages
+          : existing?.progressMessages,
+      progressRelayMode:
+        target.progressRelayMode === 'off' ||
+        target.progressRelayMode === 'first' ||
+        target.progressRelayMode === 'all'
+          ? target.progressRelayMode
+          : existing?.progressRelayMode,
+      progressMessageCount:
+        typeof target.progressMessageCount === 'number' &&
+        Number.isFinite(target.progressMessageCount)
+          ? Math.max(0, Math.floor(target.progressMessageCount))
+          : existing?.progressMessageCount,
     };
     this.sessionTargets.set(trimmedSessionId, nextTarget);
     this.persistSessionRelayTarget(trimmedSessionId);
@@ -2567,7 +2788,58 @@ export class TaskEmailRelayService {
       return { sent: false, reason: 'no_target' };
     }
     const effectiveTarget = await this.withResolvedSessionReplyMailbox(sessionId, target);
-    return this.postMessage(effectiveTarget, markdown, options);
+    const dedupeKey = this.buildSessionMessageDedupeKey(
+      sessionId,
+      effectiveTarget,
+      markdown,
+      options
+    );
+    if (this.emailedSessionMessageKeys.has(dedupeKey)) {
+      this.appendDebugLog('postSessionMessageDuplicateSkipped', {
+        sessionId,
+        threadId: effectiveTarget.threadId,
+        sourceMessageId: effectiveTarget.sourceMessageId ?? null,
+      });
+      return { sent: false, reason: 'duplicate' };
+    }
+
+    this.emailedSessionMessageKeys.add(dedupeKey);
+    const result = await this.postMessage(effectiveTarget, markdown, options);
+    if (!result.sent && result.reason !== 'duplicate') {
+      this.emailedSessionMessageKeys.delete(dedupeKey);
+    }
+    return result;
+  }
+
+  private buildSessionMessageDedupeKey(
+    sessionId: string,
+    target: EmailSessionRelayTarget,
+    markdown: string,
+    options?: EmailPostOptions
+  ): string {
+    const normalizedMarkdown = stripOutboundSubjectLine(markdown).trim().replace(/\s+/g, ' ');
+    const attachmentFingerprint = normalizeEmailRelayAttachments(options?.attachments)
+      .map(attachment =>
+        [
+          attachment.name,
+          attachment.mimeType ?? '',
+          attachment.size ?? '',
+          attachment.localPath ?? '',
+          attachment.url ?? '',
+        ].join(':')
+      )
+      .sort()
+      .join('|');
+    const payload = JSON.stringify({
+      sessionId,
+      threadId: target.threadId,
+      toEmail: normalizeEmailAddress(target.toEmail) ?? '',
+      sourceMessageId: target.sourceMessageId ?? '',
+      internetMessageId: target.internetMessageId ?? '',
+      markdown: normalizedMarkdown,
+      attachments: attachmentFingerprint,
+    });
+    return crypto.createHash('sha256').update(payload).digest('hex');
   }
 
   public async postToolApprovalRequest(
@@ -3335,8 +3607,22 @@ export class TaskEmailRelayService {
         toEmail,
         replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
         subject,
+        sourceMessageId: toNonEmptyString(parsed.sourceMessageId) ?? undefined,
         internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
         references: coerceStringArray(parsed.references),
+        progressMessages:
+          typeof parsed.progressMessages === 'boolean' ? parsed.progressMessages : undefined,
+        progressRelayMode:
+          parsed.progressRelayMode === 'off' ||
+          parsed.progressRelayMode === 'first' ||
+          parsed.progressRelayMode === 'all'
+            ? parsed.progressRelayMode
+            : undefined,
+        progressMessageCount:
+          typeof parsed.progressMessageCount === 'number' &&
+          Number.isFinite(parsed.progressMessageCount)
+            ? Math.max(0, Math.floor(parsed.progressMessageCount))
+            : undefined,
       };
     } catch {
       return null;
@@ -3345,6 +3631,10 @@ export class TaskEmailRelayService {
 
   private loadPersistedThreadMappings(threadId?: string): void {
     if (!threadId && this.persistedThreadIndexLoaded) {
+      return;
+    }
+    const requestedThreadId = toNonEmptyString(threadId);
+    if (requestedThreadId && this.loadedPersistedThreadIds.has(requestedThreadId)) {
       return;
     }
 
@@ -3361,7 +3651,6 @@ export class TaskEmailRelayService {
       return;
     }
 
-    const requestedThreadId = toNonEmptyString(threadId);
     const latestByThread = new Map<
       string,
       {
@@ -3402,8 +3691,22 @@ export class TaskEmailRelayService {
             toEmail,
             replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
             subject: toNonEmptyString(parsed.subject) ?? '',
+            sourceMessageId: toNonEmptyString(parsed.sourceMessageId) ?? undefined,
             internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
             references: coerceStringArray(parsed.references),
+            progressMessages:
+              typeof parsed.progressMessages === 'boolean' ? parsed.progressMessages : undefined,
+            progressRelayMode:
+              parsed.progressRelayMode === 'off' ||
+              parsed.progressRelayMode === 'first' ||
+              parsed.progressRelayMode === 'all'
+                ? parsed.progressRelayMode
+                : undefined,
+            progressMessageCount:
+              typeof parsed.progressMessageCount === 'number' &&
+              Number.isFinite(parsed.progressMessageCount)
+                ? Math.max(0, Math.floor(parsed.progressMessageCount))
+                : undefined,
           };
           const mtimeMs = fs.statSync(filePath).mtimeMs;
           const sessionDir = path.join(sessionsDir, sessionEntry);
@@ -3434,6 +3737,8 @@ export class TaskEmailRelayService {
 
     if (!requestedThreadId) {
       this.persistedThreadIndexLoaded = true;
+    } else {
+      this.loadedPersistedThreadIds.add(requestedThreadId);
     }
   }
 

@@ -662,6 +662,7 @@ export function buildTimelineItems(
 
   // Process messages
   if (sourceMessages.length > 0) {
+    let hasSeenDisplayUserMessage = false;
     sourceMessages.forEach(message => {
       if (message.role === 'system') return;
       if (hidePrewarmAssistant && message.role !== 'user') return;
@@ -675,17 +676,10 @@ export function buildTimelineItems(
         }
       }
       if (displayMessage.role === 'assistant' && !includeHiddenMessages) {
-        if (firstUserMessageTimestamp === null) {
+        if (!hasSeenDisplayUserMessage) {
           return;
         }
         const messageTimestamp = toTimestampValue(displayMessage.timestamp);
-        if (
-          firstUserMessageTimestamp !== null &&
-          messageTimestamp !== null &&
-          messageTimestamp < firstUserMessageTimestamp
-        ) {
-          return;
-        }
         if (
           hidePrewarmGreeting &&
           firstUserMessageTimestamp !== null &&
@@ -697,6 +691,7 @@ export function buildTimelineItems(
       }
       const messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'user') {
+        hasSeenDisplayUserMessage = true;
         const clientMessageId =
           typeof (displayMessage as { clientMessageId?: string }).clientMessageId === 'string'
             ? (displayMessage as { clientMessageId?: string }).clientMessageId!
@@ -3313,29 +3308,28 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
-  const streamingTextElement =
-    streamingPreviewVisible ? (
-      <div className="pb-2 last:pb-0">
-        <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
-            <div className="relative z-10">
-              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-                <MessageCircle size={16} className="aglit-accent-icon" />
-                <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
-                <span className="text-[11px] text-slate-500">{formatTimestamp(new Date())}</span>
-              </div>
-              <div className="relative break-words">
-                <div
-                  className={`${assistantStreamingTextClass} text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
-                >
-                  {cleanStreamingText}
-                </div>
+  const streamingTextElement = streamingPreviewVisible ? (
+    <div className="pb-2 last:pb-0">
+      <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
+        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
+          <div className="relative z-10">
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+              <MessageCircle size={16} className="aglit-accent-icon" />
+              <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
+              <span className="text-[11px] text-slate-500">{formatTimestamp(new Date())}</span>
+            </div>
+            <div className="relative break-words">
+              <div
+                className={`${assistantStreamingTextClass} text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
+              >
+                {cleanStreamingText}
               </div>
             </div>
           </div>
         </div>
       </div>
-    ) : null;
+    </div>
+  ) : null;
 
   return (
     <Fragment>

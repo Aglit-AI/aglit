@@ -293,17 +293,38 @@ export function useLiveStreamUI({
     state => state.sessions[voiceSessionKey]?.pendingStreamClick ?? null
   );
   const clearStreamClick = useVoiceSessionStore(state => state.clearStreamClick);
-  const [isWindowWideEnoughForPersistedRestore, setIsWindowWideEnoughForPersistedRestore] =
-    useState(() => {
-      if (!windowed || typeof window === 'undefined') {
-        return true;
-      }
-      return window.innerWidth >= WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX;
-    });
   const pendingExpandedStreamRef = useRef<string | null>(null);
+  const findSelectableStreamById = useCallback(
+    (streamId: string): LiveStream | null => {
+      const localSessionId = sessionIdForStreams ?? timelineSessionId ?? streamSelectionSessionId;
+      const streamFromStore = localSessionId ? getStreamFromStore(localSessionId, streamId) : null;
+      return (
+        streamFromStore ??
+        orderedStreams.find(stream => stream.streamId === streamId) ??
+        liveStreams.find(stream => stream.streamId === streamId) ??
+        null
+      );
+    },
+    [
+      getStreamFromStore,
+      liveStreams,
+      orderedStreams,
+      sessionIdForStreams,
+      streamSelectionSessionId,
+      timelineSessionId,
+    ]
+  );
   const openStreamOrQueue = useCallback(
     (streamId: string) => {
       suppressAutomaticPublicStreamSelectionRef.current = false;
+      const storeStream = findSelectableStreamById(streamId);
+      if (storeStream) {
+        manualPublicStreamSelectionRef.current = true;
+        setDesktopStreamPinned(isDesktopStream(storeStream));
+        pendingExpandedStreamRef.current = null;
+        setActiveStreamId(streamId);
+        return;
+      }
       const { activeStreamId: nextActiveStreamId, pendingStreamId } = resolveOpenStreamState(
         streamId,
         liveStreams
@@ -315,7 +336,7 @@ export function useLiveStreamUI({
       }
       pendingExpandedStreamRef.current = pendingStreamId;
     },
-    [liveStreams]
+    [findSelectableStreamById, liveStreams]
   );
 
   // Set active stream ID from prop when opening from overlay stream click
@@ -364,23 +385,6 @@ export function useLiveStreamUI({
     }
     skipPersistedRestoreRef.current = false;
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!windowed || typeof window === 'undefined') {
-      setIsWindowWideEnoughForPersistedRestore(true);
-      return;
-    }
-    const handleResize = () => {
-      setIsWindowWideEnoughForPersistedRestore(
-        window.innerWidth >= WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX
-      );
-    };
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => {
-      window.removeEventListener('resize', handleResize);
-    };
-  }, [windowed]);
 
   // Clear activeStreamId if the stream is no longer available
   useEffect(() => {
@@ -975,7 +979,11 @@ export function useLiveStreamUI({
     if (isRemoteScopedLocation()) {
       return;
     }
-    if (windowed && !isWindowWideEnoughForPersistedRestore) {
+    if (
+      windowed &&
+      typeof window !== 'undefined' &&
+      window.innerWidth < WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX
+    ) {
       return;
     }
     if (skipPersistedRestoreRef.current) {
@@ -997,7 +1005,6 @@ export function useLiveStreamUI({
     activeStreamId,
     initialActiveStreamId,
     isOpen,
-    isWindowWideEnoughForPersistedRestore,
     openStreamOrQueue,
     windowed,
     streamSelectionSessionId,
@@ -1060,6 +1067,7 @@ export function useLiveStreamUI({
 
     const handleEvent = (e: CustomEvent<{ type: string; streamId?: string | null }>) => {
       if (e.detail?.type === 'live_stream_expand' && e.detail.streamId) {
+        manualPublicStreamSelectionRef.current = true;
         openStreamOrQueue(e.detail.streamId);
       } else if (e.detail?.type === 'live_stream_collapse') {
         skipPersistedRestoreRef.current = true;
@@ -1081,10 +1089,7 @@ export function useLiveStreamUI({
   const handleOpenLiveStream = useCallback(
     (_sessionIdArg: string, streamId: string) => {
       manualPublicStreamSelectionRef.current = true;
-      const matchingStream =
-        orderedStreams.find(stream => stream.streamId === streamId) ??
-        liveStreams.find(stream => stream.streamId === streamId) ??
-        null;
+      const matchingStream = findSelectableStreamById(streamId);
       if (matchingStream) {
         setDesktopStreamPinned(isDesktopStream(matchingStream));
       } else if (desktopStream?.streamId === streamId) {
@@ -1094,7 +1099,7 @@ export function useLiveStreamUI({
       }
       openStreamOrQueue(streamId);
     },
-    [desktopStream?.streamId, liveStreams, openStreamOrQueue, orderedStreams]
+    [desktopStream?.streamId, findSelectableStreamById, openStreamOrQueue]
   );
 
   const handleCloseLiveStream = useCallback(() => {

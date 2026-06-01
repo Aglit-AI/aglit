@@ -77,6 +77,7 @@ struct InputCommand: Decodable {
     let type: String
     let requestId: String
     let action: String
+    let pid: Int32?
     let x: Double?
     let y: Double?
     let fromX: Double?
@@ -88,6 +89,8 @@ struct InputCommand: Decodable {
     let clickType: String?
     let text: String?
     let key: String?
+    let keyEvent: String?
+    let holdMs: Int?
     let modifiers: InputModifiers?
 }
 
@@ -180,6 +183,21 @@ private func moveMouse(_ point: CGPoint, _ source: CGEventSource) throws {
         throw HelperError.inputFailed("Failed to create move event")
     }
     event.post(tap: .cghidEventTap)
+}
+
+private func postMouseEvent(_ event: CGEvent, pid: Int32?) {
+    if let pid = pid, pid > 0 {
+        event.postToPid(pid_t(pid))
+    } else {
+        event.post(tap: .cghidEventTap)
+    }
+}
+
+private func postMouseMove(_ point: CGPoint, _ source: CGEventSource, pid: Int32?) throws {
+    guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
+        throw HelperError.inputFailed("Failed to create move event")
+    }
+    postMouseEvent(event, pid: pid)
 }
 
 private func copyAXStringAttribute(_ element: AXUIElement, _ attribute: CFString) -> String? {
@@ -330,11 +348,15 @@ private func pressAccessibilityElement(at point: CGPoint) -> Bool {
     return false
 }
 
-private func clickMouse(_ point: CGPoint, clickType: String?) throws {
+private func clickMouse(_ point: CGPoint, clickType: String?, pid: Int32? = nil) throws {
     let source = try inputEventSource()
-    try moveMouse(point, source)
+    if let pid = pid, pid > 0 {
+        try postMouseMove(point, source, pid: pid)
+    } else {
+        try moveMouse(point, source)
+    }
     usleep(8_000)
-    if clickType != "right", pressAccessibilityElement(at: point) {
+    if pid == nil, clickType != "right", pressAccessibilityElement(at: point) {
         return
     }
     let rightClick = clickType == "right"
@@ -349,25 +371,29 @@ private func clickMouse(_ point: CGPoint, clickType: String?) throws {
         }
         down.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
         up.setIntegerValueField(.mouseEventClickState, value: Int64(index + 1))
-        down.post(tap: .cghidEventTap)
+        postMouseEvent(down, pid: pid)
         usleep(18_000)
-        up.post(tap: .cghidEventTap)
+        postMouseEvent(up, pid: pid)
         if index < clickCount - 1 {
             usleep(35_000)
         }
     }
 }
 
-private func dragMouse(from start: CGPoint, to end: CGPoint) throws {
+private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) throws {
     let source = try inputEventSource()
-    try moveMouse(start, source)
+    if let pid = pid, pid > 0 {
+        try postMouseMove(start, source, pid: pid)
+    } else {
+        try moveMouse(start, source)
+    }
     usleep(20_000)
     guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left),
           let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) else {
         throw HelperError.inputFailed("Failed to create drag event")
     }
     down.setIntegerValueField(.mouseEventClickState, value: 1)
-    down.post(tap: .cghidEventTap)
+    postMouseEvent(down, pid: pid)
     usleep(35_000)
 
     let distance = hypot(end.x - start.x, end.y - start.y)
@@ -382,17 +408,21 @@ private func dragMouse(from start: CGPoint, to end: CGPoint) throws {
             throw HelperError.inputFailed("Failed to create drag event")
         }
         drag.setIntegerValueField(.mouseEventClickState, value: 1)
-        drag.post(tap: .cghidEventTap)
+        postMouseEvent(drag, pid: pid)
         usleep(12_000)
     }
 
     up.setIntegerValueField(.mouseEventClickState, value: 1)
-    up.post(tap: .cghidEventTap)
+    postMouseEvent(up, pid: pid)
 }
 
-private func postMouseButton(_ point: CGPoint, clickType: String?, down: Bool) throws {
+private func postMouseButton(_ point: CGPoint, clickType: String?, down: Bool, pid: Int32? = nil) throws {
     let source = try inputEventSource()
-    try moveMouse(point, source)
+    if let pid = pid, pid > 0 {
+        try postMouseMove(point, source, pid: pid)
+    } else {
+        try moveMouse(point, source)
+    }
     let rightClick = clickType == "right"
     let button: CGMouseButton = rightClick ? .right : .left
     let eventType: CGEventType
@@ -405,10 +435,10 @@ private func postMouseButton(_ point: CGPoint, clickType: String?, down: Bool) t
         throw HelperError.inputFailed("Failed to create mouse button event")
     }
     event.setIntegerValueField(.mouseEventClickState, value: 1)
-    event.post(tap: .cghidEventTap)
+    postMouseEvent(event, pid: pid)
 }
 
-private func postMouseDragMove(_ point: CGPoint, clickType: String?) throws {
+private func postMouseDragMove(_ point: CGPoint, clickType: String?, pid: Int32? = nil) throws {
     let source = try inputEventSource()
     let rightClick = clickType == "right"
     let button: CGMouseButton = rightClick ? .right : .left
@@ -417,21 +447,29 @@ private func postMouseDragMove(_ point: CGPoint, clickType: String?) throws {
         throw HelperError.inputFailed("Failed to create mouse dragged event")
     }
     event.setIntegerValueField(.mouseEventClickState, value: 1)
-    event.post(tap: .cghidEventTap)
+    postMouseEvent(event, pid: pid)
 }
 
-private func typeText(_ text: String) {
+private func postKeyboardEvent(_ event: CGEvent, pid: Int32?) {
+    if let pid = pid, pid > 0 {
+        event.postToPid(pid_t(pid))
+    } else {
+        event.post(tap: .cghidEventTap)
+    }
+}
+
+private func typeText(_ text: String, pid: Int32? = nil) {
     for scalar in text.unicodeScalars {
         let characters = Array(String(scalar).utf16)
         characters.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
-                down.post(tap: .cghidEventTap)
+                postKeyboardEvent(down, pid: pid)
             }
             if let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
                 up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
-                up.post(tap: .cghidEventTap)
+                postKeyboardEvent(up, pid: pid)
             }
         }
     }
@@ -440,12 +478,23 @@ private func typeText(_ text: String) {
 private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
     let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let map: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5,
+        "z": 6, "x": 7, "c": 8, "v": 9, "b": 11,
+        "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+        "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+        "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
+        "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
+        ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
         "enter": 36, "return": 36, "tab": 48, "escape": 53, "esc": 53,
         "backspace": 51, "delete": 117, "forwarddelete": 117,
         "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
         "up": 126, "arrowup": 126, "down": 125, "arrowdown": 125,
         "left": 123, "arrowleft": 123, "right": 124, "arrowright": 124,
-        "space": 49, " ": 49
+        "space": 49, " ": 49,
+        "command": 55, "cmd": 55, "shift": 56, "option": 58, "alt": 58,
+        "control": 59, "ctrl": 59, "right_shift": 60, "right_option": 61,
+        "right_alt": 61, "right_control": 62
     ]
     if let mapped = map[key] {
         return mapped
@@ -465,40 +514,116 @@ private func flagsFor(_ modifiers: InputModifiers?) -> CGEventFlags {
     return CGEventFlags(rawValue: raw)
 }
 
-private func pressKey(_ key: String, modifiers: InputModifiers?) throws {
-    if key.trimmingCharacters(in: .whitespacesAndNewlines).count == 1,
-       keyCodeFor(key) == nil,
+private func postKey(_ key: String, keyDown: Bool, modifiers: InputModifiers?, pid: Int32? = nil) throws {
+    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.count == 1,
+       keyCodeFor(trimmed) == nil,
        modifiers == nil || (modifiers?.shift != true && modifiers?.control != true && modifiers?.option != true && modifiers?.command != true) {
-        typeText(key)
+        let characters = Array(trimmed.utf16)
+        characters.withUnsafeBufferPointer { buffer in
+            guard let baseAddress = buffer.baseAddress else { return }
+            if let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown) {
+                event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
+                postKeyboardEvent(event, pid: pid)
+            }
+        }
         return
     }
-    guard let code = keyCodeFor(key) else {
-        if key.count == 1 {
-            typeText(key)
+
+    guard let code = keyCodeFor(trimmed) else {
+        if trimmed.count == 1 {
+            let characters = Array(trimmed.utf16)
+            characters.withUnsafeBufferPointer { buffer in
+                guard let baseAddress = buffer.baseAddress else { return }
+                if let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown) {
+                    event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
+                    postKeyboardEvent(event, pid: pid)
+                }
+            }
             return
         }
         throw HelperError.inputFailed("Unsupported key: \(key)")
     }
-    let flags = flagsFor(modifiers)
-    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-          let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown) else {
         throw HelperError.inputFailed("Failed to create key event")
     }
-    down.flags = flags
-    up.flags = flags
-    down.post(tap: .cghidEventTap)
-    usleep(18_000)
-    up.post(tap: .cghidEventTap)
+    event.flags = flagsFor(modifiers)
+    postKeyboardEvent(event, pid: pid)
+}
+
+private func pressKey(_ key: String, modifiers: InputModifiers?, pid: Int32? = nil, holdMs: Int? = nil) throws {
+    if key.trimmingCharacters(in: .whitespacesAndNewlines).count == 1,
+       keyCodeFor(key) == nil,
+       modifiers == nil || (modifiers?.shift != true && modifiers?.control != true && modifiers?.option != true && modifiers?.command != true) {
+        typeText(key, pid: pid)
+        return
+    }
+    try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
+    usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
+    try postKey(key, keyDown: false, modifiers: modifiers, pid: pid)
+}
+
+private func selectAllFocusedText(pid: Int32?) -> Bool {
+    guard let pid = pid, pid > 0 else { return false }
+    let app = AXUIElementCreateApplication(pid)
+    var focusedValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focusedValue) == .success,
+          let focusedValue else {
+        return false
+    }
+
+    let focused = focusedValue as! AXUIElement
+    var textValue: CFTypeRef?
+    let valueLength: Int
+    if AXUIElementCopyAttributeValue(focused, kAXValueAttribute as CFString, &textValue) == .success,
+       let text = textValue as? String {
+        valueLength = text.utf16.count
+    } else {
+        valueLength = Int.max / 2
+    }
+
+    var range = CFRange(location: 0, length: valueLength)
+    guard let axRange = AXValueCreate(.cfRange, &range) else {
+        return false
+    }
+    return AXUIElementSetAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, axRange) == .success
+}
+
+private func sendKeyCommand(_ command: InputCommand) throws {
+    let key = command.key ?? ""
+    let event = (command.keyEvent ?? "press").lowercased()
+    if event == "press",
+       key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "a",
+       command.modifiers?.command == true,
+       selectAllFocusedText(pid: command.pid) {
+        return
+    }
+    switch event {
+    case "down":
+        try postKey(key, keyDown: true, modifiers: command.modifiers, pid: command.pid)
+    case "up":
+        try postKey(key, keyDown: false, modifiers: command.modifiers, pid: command.pid)
+    case "press":
+        try pressKey(key, modifiers: command.modifiers, pid: command.pid, holdMs: command.holdMs)
+    default:
+        throw HelperError.inputFailed("Unsupported key event: \(event)")
+    }
 }
 
 private func scrollInput(_ command: InputCommand) throws {
     let source = try inputEventSource()
+    if command.pid == nil, let x = command.x, let y = command.y {
+        try moveMouse(CGPoint(x: x, y: y), source)
+    }
     let vertical = Int32(max(-2000, min(2000, -(command.deltaY ?? 0))))
     let horizontal = Int32(max(-2000, min(2000, -(command.deltaX ?? 0))))
     guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else {
         throw HelperError.inputFailed("Failed to create scroll event")
     }
-    event.post(tap: .cghidEventTap)
+    if let x = command.x, let y = command.y {
+        event.location = CGPoint(x: x, y: y)
+    }
+    postMouseEvent(event, pid: command.pid)
 }
 
 private func dispatchInput(_ command: InputCommand) throws {
@@ -506,21 +631,21 @@ private func dispatchInput(_ command: InputCommand) throws {
     case "move":
         try moveMouse(requiredInputPoint(command.x, command.y), inputEventSource())
     case "mouseDown":
-        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: true)
+        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: true, pid: command.pid)
     case "mouseDrag":
-        try postMouseDragMove(requiredInputPoint(command.x, command.y), clickType: command.clickType)
+        try postMouseDragMove(requiredInputPoint(command.x, command.y), clickType: command.clickType, pid: command.pid)
     case "mouseUp":
-        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: false)
+        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: false, pid: command.pid)
     case "click":
-        try clickMouse(requiredInputPoint(command.x, command.y), clickType: command.clickType)
+        try clickMouse(requiredInputPoint(command.x, command.y), clickType: command.clickType, pid: command.pid)
     case "drag":
-        try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY))
+        try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), pid: command.pid)
     case "scroll":
         try scrollInput(command)
     case "type":
-        typeText(command.text ?? "")
+        typeText(command.text ?? "", pid: command.pid)
     case "key":
-        try pressKey(command.key ?? "", modifiers: command.modifiers)
+        try sendKeyCommand(command)
     default:
         throw HelperError.inputFailed("Unsupported input action: \(command.action)")
     }
@@ -651,25 +776,11 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
 
     private var pendingOrder: [UUID] = []
     private var pending: [UUID: PendingRequest] = [:]
-    private var latestPayload: CapturePayload?
     private let queue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-collector")
     private let processingQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-processing")
     private let ciContext = CIContext(options: nil)
 
     func nextFrame(timeoutMs: Int) async throws -> CapturePayload {
-        if let payload = queue.sync(execute: { () -> CapturePayload? in
-            let payload = latestPayload
-            // Consume the cached payload exactly once. Subsequent callers must
-            // wait for a fresh sampleBuffer instead of reusing the same frame
-            // forever, which otherwise freezes keepAlive WebRTC sessions on a
-            // stale image even after the desktop changes.
-            latestPayload = nil
-            return payload
-        }) {
-            sckLog("Serving cached stream frame immediately")
-            return payload
-        }
-
         return try await withCheckedThrowingContinuation { continuation in
             let id = UUID()
             queue.async {
@@ -698,7 +809,6 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
             }
             self.pending.removeAll()
             self.pendingOrder.removeAll()
-            self.latestPayload = nil
         }
     }
 
@@ -706,12 +816,23 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
         guard type == .screen else {
             return
         }
+        let hasPendingRequest = queue.sync {
+            !self.pendingOrder.isEmpty
+        }
+        guard hasPendingRequest else {
+            return
+        }
         processingQueue.async {
+            let pendingRequestStillExists = self.queue.sync {
+                !self.pendingOrder.isEmpty
+            }
+            guard pendingRequestStillExists else {
+                return
+            }
             guard let payload = self.convert(sampleBuffer: sampleBuffer) else {
                 return
             }
             self.queue.async {
-                self.latestPayload = payload
                 if let firstId = self.pendingOrder.first,
                    let pending = self.pending.removeValue(forKey: firstId) {
                     self.pendingOrder.removeFirst()

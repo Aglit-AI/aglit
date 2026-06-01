@@ -34,12 +34,12 @@ import { LogoBadge } from '../components/LogoBadge';
 import { Apple, Sparkles, Windows } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL, isLocalWebAppHost, isLocalWebDevHost } from '../config';
 import {
+  GOOGLE_CLIENT_ID,
   consumeOAuthState,
   consumeXRequestTokenSecret,
   ensureHostSessionCookies,
   getAppProtocolPrefix,
   getAppleOAuthRedirectUri,
-  GOOGLE_CLIENT_ID,
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
@@ -327,7 +327,10 @@ const getFacebookDesktopCallbackPath = (state: string): string => {
 };
 
 const selectPreferredWorkspaceReference = (
-  references: EffectiveAglitsPayload['effectiveReferences']
+  references: EffectiveAglitsPayload['effectiveReferences'],
+  options?: {
+    preferredWorkspaceId?: string | null;
+  }
 ): {
   id?: string;
   slug?: string;
@@ -343,6 +346,17 @@ const selectPreferredWorkspaceReference = (
   );
   if (normalized.length === 0) {
     return null;
+  }
+
+  const preferredWorkspaceId =
+    typeof options?.preferredWorkspaceId === 'string' ? options.preferredWorkspaceId.trim() : '';
+  if (preferredWorkspaceId) {
+    const preferredWorkspace = normalized.find(
+      reference => reference.id?.trim() === preferredWorkspaceId
+    );
+    if (preferredWorkspace) {
+      return preferredWorkspace;
+    }
   }
 
   const preferredNonDefaultWorkspace = normalized.find(reference => {
@@ -405,7 +419,10 @@ const getDemoDeviceOrder = (
 
 const loadRemoteWorkspaceReferences = async (
   deviceId: string,
-  companyId?: string | null
+  options?: {
+    companyId?: string | null;
+    workspaceId?: string | null;
+  }
 ): Promise<EffectiveAglitsPayload['effectiveReferences']> => {
   if (typeof window === 'undefined') {
     return [];
@@ -423,9 +440,13 @@ const loadRemoteWorkspaceReferences = async (
   const url = new URL('/remote-access/api/workspaces', lookupOrigin);
   url.searchParams.set('deviceId', normalizedDeviceId);
   url.searchParams.set('includeInternal', '1');
-  const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
+  const normalizedCompanyId = options?.companyId?.trim().toLowerCase() || '';
   if (normalizedCompanyId) {
     url.searchParams.set('companyId', normalizedCompanyId);
+  }
+  const normalizedWorkspaceId = options?.workspaceId?.trim() || '';
+  if (normalizedWorkspaceId) {
+    url.searchParams.set('workspaceId', normalizedWorkspaceId);
   }
 
   const headers: HeadersInit = {
@@ -1559,11 +1580,19 @@ function MarketingHomePage() {
         return;
       }
 
+      const vanityWorkspaceId = vanityWorkspaceBootstrap?.workspaceId?.trim() || '';
+      const vanityCompanyId = vanityWorkspaceBootstrap?.companyId?.trim().toLowerCase() || '';
       const inferredCompanyId = inferCompanyIdFromEmail(user?.email);
-      const devicesPayload = (await webPublicApiClient.invoke(
-        '/users/me/devices',
-        {}
-      )) as PublicApiDeviceListResponse | null;
+      const requestedCompanyId = vanityCompanyId || inferredCompanyId || null;
+      let devicesPayload: PublicApiDeviceListResponse | null = null;
+      try {
+        devicesPayload = (await webPublicApiClient.invoke(
+          '/users/me/devices',
+          {}
+        )) as PublicApiDeviceListResponse | null;
+      } catch (error) {
+        console.warn('Failed to load remote devices after login; opening chat home.', error);
+      }
       const pinnedDeviceId = getPinnedRemoteDeviceId();
       const remoteDeviceCandidates = selectRemoteDeviceCandidates(devicesPayload?.devices);
       let demoDeviceId = '';
@@ -1574,15 +1603,19 @@ function MarketingHomePage() {
         if (!candidateDeviceId) {
           continue;
         }
-        const candidateReferences = await loadRemoteWorkspaceReferences(
-          candidateDeviceId,
-          inferredCompanyId || null
-        );
+        const candidateReferences = await loadRemoteWorkspaceReferences(candidateDeviceId, {
+          companyId: requestedCompanyId,
+          workspaceId: vanityWorkspaceId || null,
+        });
         if (!demoDeviceId) {
           demoDeviceId = candidateDeviceId;
           fallbackRemoteReferences = candidateReferences;
         }
-        if (selectPreferredWorkspaceReference(candidateReferences)) {
+        if (
+          selectPreferredWorkspaceReference(candidateReferences, {
+            preferredWorkspaceId: vanityWorkspaceId || null,
+          })
+        ) {
           demoDeviceId = candidateDeviceId;
           fallbackRemoteReferences = candidateReferences;
           break;
@@ -1600,7 +1633,10 @@ function MarketingHomePage() {
       const preferredWorkspace = selectPreferredWorkspaceReference(
         effectivePayload.effectiveReferences?.length
           ? effectivePayload.effectiveReferences
-          : fallbackRemoteReferences
+          : fallbackRemoteReferences,
+        {
+          preferredWorkspaceId: vanityWorkspaceId || null,
+        }
       );
       const workspaceRoutingTarget =
         preferredWorkspace?.metadata &&
@@ -1632,14 +1668,11 @@ function MarketingHomePage() {
             ? buildRemoteBrowserRoutePath('deviceChat', {
                 deviceId: resolvedDeviceId,
               })
-            : null;
-      if (!targetPath) {
-        setIsDemoModalOpen(true);
-        setDemoModalMode('login');
-        return;
-      }
+            : '/';
       const targetUrl = new URL(targetPath, targetBaseOrigin);
-      targetUrl.searchParams.set(REMOTE_LAUNCHED_QUERY_PARAM, '1');
+      if (targetPath !== '/') {
+        targetUrl.searchParams.set(REMOTE_LAUNCHED_QUERY_PARAM, '1');
+      }
 
       const effectiveSessionTransfer = await resolveCurrentSessionTransferPayload(sessionTransfer);
       if (effectiveSessionTransfer?.sessionId) {
@@ -1665,7 +1698,7 @@ function MarketingHomePage() {
 
       window.location.assign(targetUrl.toString());
     },
-    [resolveCurrentSessionTransferPayload, user?.email]
+    [resolveCurrentSessionTransferPayload, user?.email, vanityWorkspaceBootstrap]
   );
 
   const startLoginSignIn = useCallback(

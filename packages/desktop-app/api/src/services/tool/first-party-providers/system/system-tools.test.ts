@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as biometricApproval from './tools/biometric-approval';
+import type { CallToolResult, ToolResultMeta } from '@aglit-ai/types';
 import type { SystemToolsProvider as SystemToolsProviderType } from './system-tools';
 import { PathManager } from '../../../../utils/path-manager';
 
@@ -38,6 +39,103 @@ const { TaskEmailRelayService } = require('../../../task/task-email-relay-servic
   TaskEmailRelayService: new (...args: any[]) => unknown;
 };
 
+type TestSystemToolsProvider = Omit<
+  Pick<SystemToolsProviderType, 'executeTool' | 'setToolsProviderService'>,
+  'executeTool'
+> & {
+  executeTool: (
+    ...args: Parameters<SystemToolsProviderType['executeTool']>
+  ) => Promise<CallToolResult>;
+};
+
+type TextToolContent = {
+  type?: string;
+  text?: unknown;
+};
+
+type ToolResultMetaWithPayload<TPayload> = ToolResultMeta & {
+  result?: TPayload;
+};
+
+type ToolResultPayloadFixture = {
+  action?: string;
+  success?: boolean;
+  total?: number;
+  returned?: number;
+  clips?: Array<{
+    source?: string;
+    transcript?: string;
+    audioPath?: string;
+    tags?: string[];
+    midiPath?: string;
+    musicAnalysis?: {
+      status?: string;
+    };
+  }>;
+  toolExecutionId?: string;
+  toolName?: string;
+  assistantMessage?: string;
+  responsePreview?: string;
+  toolUseFilePath?: string;
+  isExecuting?: boolean;
+  nextStepHint?: string;
+  isError?: boolean;
+  orphanedExecution?: boolean;
+  fallbackHint?: string;
+  responsePayload?: {
+    results?: Array<{
+      result?: {
+        _meta?: {
+          result?: {
+            calls?: ToolResultCallFixture[];
+          };
+        };
+      };
+    }>;
+  };
+};
+
+type SpeechClipsPayloadFixture = ToolResultPayloadFixture & {
+  clips: NonNullable<ToolResultPayloadFixture['clips']>;
+};
+
+type ToolResultCallFixture = {
+  displayName?: string;
+  resolvedToolId?: string;
+  appIcon?: string;
+  actionLabel?: string;
+  preview?: unknown;
+  appId?: string;
+  website?: string;
+  requiresApproval?: boolean;
+  arguments?: {
+    x_aglit_ai_tool_reason?: string;
+  };
+};
+
+function firstTextContent(result: unknown): TextToolContent | undefined {
+  const content = (result as { content?: unknown }).content as readonly unknown[] | undefined;
+  const first = content?.[0];
+  return first && typeof first === 'object' ? (first as TextToolContent) : undefined;
+}
+
+function toolText(result: unknown): string {
+  const text = firstTextContent(result)?.text;
+  return typeof text === 'string' ? text : String(text ?? '');
+}
+
+function parseToolJson<TPayload = ToolResultPayloadFixture>(
+  result: unknown
+): TPayload {
+  return JSON.parse(toolText(result)) as TPayload;
+}
+
+function toolMetaResult<TPayload>(result: unknown): TPayload | undefined {
+  return ((result as { _meta?: ToolResultMeta })._meta as
+    | ToolResultMetaWithPayload<TPayload>
+    | undefined)?.result;
+}
+
 function createProviderWithStubs(options?: {
   agentService?: Partial<{
     approvePendingTool: jest.Mock;
@@ -56,7 +154,7 @@ function createProviderWithStubs(options?: {
   }>;
   desktopService?: Record<string, unknown>;
   systemSettingsService?: Record<string, unknown>;
-}): SystemToolsProvider {
+}): TestSystemToolsProvider {
   const noop = () => {};
   const pausedToolService = {
     registerUserInputRequest: jest.fn(),
@@ -105,8 +203,10 @@ function createProviderWithStubs(options?: {
     { stopAllStreamsForSession: noop } as any, // WindowRecordingService
     {} as any, // ComputerMetricsService
     pausedToolService as any, // PausedToolService
-    (options?.systemSettingsService ?? {}) as any // SystemSettingsService
-  );
+    (options?.systemSettingsService ?? {}) as any, // SystemSettingsService
+    {} as any, // PersonalizationService
+    {} as any // AgentLearningService
+  ) as TestSystemToolsProvider;
 }
 
 describe('SystemToolsProvider voice helpers', () => {
@@ -130,7 +230,7 @@ describe('SystemToolsProvider voice helpers', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(String(result.content?.[0]?.text)).toContain(
+    expect(toolText(result)).toContain(
       'Unknown p1_system action: collapse_live_stream'
     );
   });
@@ -325,22 +425,38 @@ describe('SystemToolsProvider voice helpers', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(result._meta?.result).toMatchObject({
+    type ActionSchemaMeta = {
+      action?: string;
+      toolName?: string;
+      toolAction?: string;
+      availableActions?: string[];
+      inputSchema?: {
+        oneOf?: Array<{
+          properties?: {
+            action?: {
+              const?: string;
+            };
+          };
+        }>;
+        properties?: unknown;
+      };
+    };
+    const schemaMeta = toolMetaResult<ActionSchemaMeta>(result);
+
+    expect(schemaMeta).toMatchObject({
       action: 'view_action_input_schema',
       toolName: 'p1_file',
       toolAction: 'search_paths',
     });
-    expect(result._meta?.result?.availableActions).toEqual(['view', 'search_paths']);
-    expect(result._meta?.result?.inputSchema?.oneOf).toHaveLength(1);
-    expect(result._meta?.result?.inputSchema?.oneOf?.[0]?.properties?.action?.const).toBe(
-      'search_paths'
-    );
-    expect(result._meta?.result?.inputSchema?.properties).toEqual({
+    expect(schemaMeta?.availableActions).toEqual(['view', 'search_paths']);
+    expect(schemaMeta?.inputSchema?.oneOf).toHaveLength(1);
+    expect(schemaMeta?.inputSchema?.oneOf?.[0]?.properties?.action?.const).toBe('search_paths');
+    expect(schemaMeta?.inputSchema?.properties).toEqual({
       action: { type: 'string', enum: ['search_paths'] },
       file_pattern: { type: 'string' },
     });
-    expect(result.content?.[0]?.type).toBe('text');
-    expect(String(result.content?.[0]?.text)).not.toContain('unrelated_flag');
+    expect(firstTextContent(result)?.type).toBe('text');
+    expect(toolText(result)).not.toContain('unrelated_flag');
   });
 
   it('accepts MCP-prefixed tool_name aliases in view_action_input_schema', async () => {
@@ -507,7 +623,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson<SpeechClipsPayloadFixture>(result);
       expect(payload.action).toBe('list_speech_clips');
       expect(payload.success).toBe(true);
       expect(payload.total).toBe(1);
@@ -569,7 +685,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson<SpeechClipsPayloadFixture>(result);
       expect(payload.total).toBe(1);
       expect(payload.returned).toBe(1);
       expect(payload.clips[0].audioPath).toBe(audioMusic);
@@ -627,7 +743,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson<SpeechClipsPayloadFixture>(result);
       expect(payload.total).toBe(1);
       expect(payload.clips[0].midiPath).toBe(midiPath);
       expect(payload.clips[0].musicAnalysis?.status).toBe('ready');
@@ -701,7 +817,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson<SpeechClipsPayloadFixture>(result);
       expect(payload.returned).toBe(1);
       expect(payload.clips[0].audioPath).toBe(audioMidi);
       expect(payload.clips[0].tags).toContain('has_midi');
@@ -759,7 +875,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
       expect(payload.success).toBe(true);
       expect(payload.toolExecutionId).toBe(toolExecutionId);
@@ -813,7 +929,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
       expect(payload.isExecuting).toBe(true);
       expect(payload.nextStepHint).toContain('p1_system action="wait"');
@@ -878,7 +994,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
       expect(payload.toolName).toBe('p1_terminal');
       expect(payload.responsePayload).toEqual(
@@ -970,10 +1086,13 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson(result);
       const modelCall =
         payload.responsePayload?.results?.[0]?.result?._meta?.result?.calls?.[0] ?? null;
       expect(modelCall).not.toBeNull();
+      if (!modelCall) {
+        throw new Error('Expected model-visible tool call payload');
+      }
       expect(modelCall.displayName).toBeUndefined();
       expect(modelCall.resolvedToolId).toBeUndefined();
       expect(modelCall.appIcon).toBeUndefined();
@@ -984,10 +1103,13 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(modelCall.requiresApproval).toBeUndefined();
       expect(modelCall.arguments?.x_aglit_ai_tool_reason).toBeUndefined();
 
+      const uiPayload = toolMetaResult<ToolResultPayloadFixture>(result);
       const uiCall =
-        (result as any)._meta?.result?.responsePayload?.results?.[0]?.result?._meta?.result
-          ?.calls?.[0] ?? null;
+        uiPayload?.responsePayload?.results?.[0]?.result?._meta?.result?.calls?.[0] ?? null;
       expect(uiCall).not.toBeNull();
+      if (!uiCall) {
+        throw new Error('Expected UI-visible tool call payload');
+      }
       expect(uiCall.displayName).toBe('Suno');
       expect(uiCall.appIcon).toBe('https://cdn.example.com/suno.png');
       expect(uiCall.arguments?.x_aglit_ai_tool_reason).toBe('Run Suno flow');
@@ -1043,7 +1165,7 @@ describe('SystemToolsProvider voice helpers', () => {
       );
 
       expect(result.isError).toBe(false);
-      const payload = JSON.parse((result.content?.[0] as any).text);
+      const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
       expect(payload.isExecuting).toBe(false);
       expect(payload.isError).toBe(true);
@@ -1201,7 +1323,7 @@ describe('SystemToolsProvider approval gating', () => {
     );
 
     expect(result.isError).toBe(true);
-    const message = String(result.content?.[0]?.text ?? '');
+    const message = toolText(result);
     expect(message).toContain('The following todos are still active.');
     expect(message).toContain('request_clarification');
     expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
@@ -1244,7 +1366,7 @@ describe('SystemToolsProvider approval gating', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(String(result.content?.[0]?.text ?? '')).toContain('Use WIP base');
+    expect(toolText(result)).toContain('Use WIP base');
     expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
     pendingService.consumeAll(sessionId);
   });
@@ -1370,7 +1492,7 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(String(result.content?.[0]?.text ?? '')).toContain('Resume it now');
+      expect(toolText(result)).toContain('Resume it now');
 
       const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
       const timeline = fs
@@ -1423,7 +1545,7 @@ describe('SystemToolsProvider approval gating', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(String(result.content?.[0]?.text ?? '')).toContain(
+    expect(toolText(result)).toContain(
       'request_clarification is only allowed when there are unresolved todos'
     );
     expect(getSummary).toHaveBeenCalledWith('agent-clarify-none', 'session-clarify-none');
@@ -1487,6 +1609,246 @@ describe('SystemToolsProvider approval gating', () => {
         }),
         expect.objectContaining({
           sessionId,
+        })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('includes resolved proof screenshot in email-backed respond_to_user attachments', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-email-proof-${Date.now()}-`));
+    const agentId = 'agent-respond-proof';
+    const sessionId = 'session-respond-proof';
+    const toolExecutionId = 'exec-proof-image';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const proofPath = path.join(sessionDir, 'proofs', 'proof.png');
+    const toolUseDir = path.join(sessionDir, 'tool-use');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
+        'utf-8'
+      );
+      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      fs.writeFileSync(
+        path.join(toolUseDir, `000_${toolExecutionId}.json`),
+        JSON.stringify(
+          {
+            response: {
+              _meta: {
+                afterFrame: {
+                  path: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
+                },
+              },
+            },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const emailSpy = jest
+        .spyOn(provider as any, 'postEmailRelayMessage')
+        .mockResolvedValue(undefined);
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Here is the proof.',
+          toolExecutionId,
+        },
+        {
+          id: 'exec-respond-email-proof',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(emailSpy).toHaveBeenCalledWith(
+        sessionId,
+        'Here is the proof.',
+        expect.objectContaining({
+          attachments: expect.arrayContaining([
+            expect.objectContaining({
+              name: 'Proof screenshot.png',
+              mimeType: 'image/png',
+              size: 4,
+              localPath: proofPath,
+            }),
+          ]),
+        })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not append a separate proof screenshot when a visual attachment is already present', async () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), `respond-email-existing-visual-${Date.now()}-`)
+    );
+    const agentId = 'agent-respond-existing-visual';
+    const sessionId = 'session-respond-existing-visual';
+    const toolExecutionId = 'exec-proof-image';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const proofPath = path.join(sessionDir, 'proofs', 'proof.png');
+    const previewPath = path.join(sessionDir, 'downloads', 'preview.png');
+    const toolUseDir = path.join(sessionDir, 'tool-use');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      fs.mkdirSync(path.dirname(previewPath), { recursive: true });
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
+        'utf-8'
+      );
+      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      fs.writeFileSync(previewPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      fs.writeFileSync(
+        path.join(toolUseDir, `000_${toolExecutionId}.json`),
+        JSON.stringify(
+          {
+            response: {
+              _meta: {
+                afterFrame: {
+                  path: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
+                },
+              },
+            },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const emailSpy = jest
+        .spyOn(provider as any, 'postEmailRelayMessage')
+        .mockResolvedValue(undefined);
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Here is the model.',
+          toolExecutionId,
+          attachments: [{ label: 'preview.png', path: previewPath }],
+        },
+        {
+          id: 'exec-respond-email-existing-visual',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const emailOptions = emailSpy.mock.calls[0]?.[2] as { attachments?: Array<{ name: string }> };
+      expect(emailOptions.attachments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'preview.png',
+          }),
+        ])
+      );
+      expect(emailOptions.attachments?.some(attachment => attachment.name === 'Proof screenshot.png')).toBe(
+        false
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves proof screenshots from nested execute_tools child results', async () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), `respond-email-nested-proof-${Date.now()}-`)
+    );
+    const agentId = 'agent-respond-nested-proof';
+    const sessionId = 'session-respond-nested-proof';
+    const toolExecutionId = 'exec-aggregate-proof';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const proofPath = path.join(sessionDir, 'proofs', 'browser-proof.png');
+    const toolUseDir = path.join(sessionDir, 'tool-use');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
+        'utf-8'
+      );
+      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      fs.writeFileSync(
+        path.join(toolUseDir, `000_${toolExecutionId}.json`),
+        JSON.stringify(
+          {
+            response: {
+              _meta: {},
+              responsePayload: {
+                results: [
+                  {
+                    result: {
+                      _meta: {
+                        afterFrame: {
+                          path: `/session-assets/${agentId}/${sessionId}/proofs/browser-proof.png`,
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const emailSpy = jest
+        .spyOn(provider as any, 'postEmailRelayMessage')
+        .mockResolvedValue(undefined);
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Here is the proof.',
+          toolExecutionId,
+        },
+        {
+          id: 'exec-respond-email-nested-proof',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(emailSpy).toHaveBeenCalledWith(
+        sessionId,
+        'Here is the proof.',
+        expect.objectContaining({
+          attachments: expect.arrayContaining([
+            expect.objectContaining({
+              name: 'Proof screenshot.png',
+              localPath: proofPath,
+            }),
+          ]),
         })
       );
     } finally {

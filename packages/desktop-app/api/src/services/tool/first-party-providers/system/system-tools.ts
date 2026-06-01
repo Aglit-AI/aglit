@@ -2791,6 +2791,7 @@ export class SystemToolsProvider {
       }
 
       // Emit session_finalized event with the final message and follow-up suggestions
+      let proofImageForRelays: { path?: string; url?: string } = {};
       if (context?.sessionId) {
         emitEventToSession(context.sessionId, {
           type: 'session_finalized',
@@ -2811,9 +2812,27 @@ export class SystemToolsProvider {
         );
 
         await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
+        const explicitProofExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
+        const explicitProofExecutionId =
+          typeof explicitProofExecutionIdRaw === 'string' &&
+          explicitProofExecutionIdRaw.trim().length > 0
+            ? explicitProofExecutionIdRaw.trim()
+            : undefined;
+        proofImageForRelays =
+          targetAgentId !== 'unknown'
+            ? await this.resolveRespondToUserProofImage({
+                targetAgentId,
+                sessionId: context.sessionId,
+                explicitProofExecutionId,
+              })
+            : {};
+        const emailAttachments = this.buildEmailRelayAttachmentsWithProof(
+          normalizedAttachments.emailAttachments,
+          proofImageForRelays.path
+        );
         await this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
           agentId: context.agentId,
-          attachments: normalizedAttachments.emailAttachments,
+          attachments: emailAttachments,
           examplePhrases: targetAgent?.examplePhrases,
           followUpSuggestions,
         });
@@ -2971,494 +2990,11 @@ export class SystemToolsProvider {
         }
         // Only send notification if we have the user message
         if (initialUserMessage) {
-          const sessionId = context.sessionId;
-          const explicitProofExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
-          const explicitProofExecutionId =
-            typeof explicitProofExecutionIdRaw === 'string' &&
-            explicitProofExecutionIdRaw.trim().length > 0
-              ? explicitProofExecutionIdRaw.trim()
-              : undefined;
-
-          // Try to get a proof image URL for rich notifications.
-          // Only use deterministic proof sources tied to specific tool executions/todos.
-          let proofImageUrl: string | undefined; // HTTP URL for iOS push notifications
-          let proofImagePath: string | undefined; // Local file path for desktop notifications
-          try {
-            const parseSessionAssetPath = (
-              rawPath: string
-            ): { agentId: string; sessionId: string; restOfPath: string } | null => {
-              if (!rawPath || typeof rawPath !== 'string') {
-                return null;
-              }
-
-              const decodeSegment = (value: string): string => {
-                try {
-                  return decodeURIComponent(value);
-                } catch {
-                  return value;
-                }
-              };
-
-              const parseSessionAssetsSegment = (
-                candidatePath: string
-              ): { agentId: string; sessionId: string; restOfPath: string } | null => {
-                const normalizedPath = candidatePath.replace(/\\/g, '/');
-                const match = normalizedPath.match(
-                  /(?:^|\/)session-assets\/([^/]+)\/([^/]+)\/(.+)$/
-                );
-                if (!match) {
-                  return null;
-                }
-                const [, rawAgentId, rawSessionId, rawRestOfPath] = match;
-                const restSegments = rawRestOfPath
-                  .split('/')
-                  .filter(segment => segment.length > 0)
-                  .map(segment => decodeSegment(segment));
-                if (restSegments.length === 0) {
-                  return null;
-                }
-                return {
-                  agentId: decodeSegment(rawAgentId),
-                  sessionId: decodeSegment(rawSessionId),
-                  restOfPath: restSegments.join('/'),
-                };
-              };
-
-              // Try session asset URI format first (handles aglit-ai:// and aglit-ai-dev://)
-              if (isAnySessionAssetUri(rawPath)) {
-                const withoutScheme = stripAnySessionAssetScheme(rawPath);
-                if (withoutScheme) {
-                  const uriMatch = withoutScheme.match(
-                    /^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
-                  );
-                  if (uriMatch) {
-                    const [, rawAgentId, rawSessionId, rawRestOfPath] = uriMatch;
-                    const restSegments = rawRestOfPath
-                      .split('/')
-                      .filter(segment => segment.length > 0)
-                      .map(segment => decodeSegment(segment));
-                    if (restSegments.length === 0) {
-                      return null;
-                    }
-                    return {
-                      agentId: decodeSegment(rawAgentId),
-                      sessionId: decodeSegment(rawSessionId),
-                      restOfPath: restSegments.join('/'),
-                    };
-                  }
-                }
-              }
-
-              // Support relative and proxied variants, e.g.
-              // /session-assets/{agentId}/{sessionId}/{...}
-              // /remote-access/api/session-assets/{agentId}/{sessionId}/{...}
-              // https://<host>/remote-access/session-assets/{agentId}/{sessionId}/{...}
-              const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
-              const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
-              const directSessionAssetPath = parseSessionAssetsSegment(withoutQuery);
-              if (directSessionAssetPath) {
-                return directSessionAssetPath;
-              }
-
-              try {
-                const parsedUrl = new URL(rawPath);
-                const parsedSessionAssetPath = parseSessionAssetsSegment(parsedUrl.pathname);
-                if (parsedSessionAssetPath) {
-                  return parsedSessionAssetPath;
-                }
-              } catch {
-                // Not a URL - continue.
-              }
-
-              // Absolute local path fallback:
-              // .../agents/{agentId}/sessions/{sessionId}/{...rest}
-              const normalizedPath = withoutQuery.replace(/\\/g, '/');
-              const absoluteMatch = normalizedPath.match(
-                /\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
-              );
-              if (absoluteMatch) {
-                const [, rawAgentId, rawSessionId, rawRestOfPath] = absoluteMatch;
-                const restSegments = rawRestOfPath
-                  .split('/')
-                  .filter(segment => segment.length > 0)
-                  .map(segment => decodeSegment(segment));
-                if (restSegments.length === 0) {
-                  return null;
-                }
-                return {
-                  agentId: decodeSegment(rawAgentId),
-                  sessionId: decodeSegment(rawSessionId),
-                  restOfPath: restSegments.join('/'),
-                };
-              }
-
-              return null;
-            };
-
-            const asRecord = (value: unknown): Record<string, unknown> | null => {
-              if (!value || typeof value !== 'object' || Array.isArray(value)) {
-                return null;
-              }
-              return value as Record<string, unknown>;
-            };
-
-            const resolvePathForExtensionCheck = (rawPath: string): string => {
-              if (isAnySessionAssetUri(rawPath)) {
-                const withoutScheme = stripAnySessionAssetScheme(rawPath);
-                return withoutScheme ? `/${withoutScheme}` : rawPath;
-              }
-              const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
-              const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
-              try {
-                return new URL(rawPath).pathname;
-              } catch {
-                return withoutQuery;
-              }
-            };
-
-            const isImageProofPath = (rawPath: string): boolean => {
-              const normalized = resolvePathForExtensionCheck(rawPath).replace(/\\/g, '/');
-              const ext = path.extname(normalized).toLowerCase();
-              return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
-            };
-
-            const getLatestFramePathForStream = async (
-              streamId: string
-            ): Promise<string | undefined> => {
-              const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
-                agentId: targetAgentId,
-                sessionId,
-                streamId,
-              });
-              return typeof frame?.path === 'string' && frame.path.trim().length > 0
-                ? frame.path
-                : undefined;
-            };
-
-            const getLatestFramePathForStreamType = async (
-              streamType: 'browser' | 'desktop' | 'app' | 'terminal' | 'file' | 'image' | 'video'
-            ): Promise<string | undefined> => {
-              const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
-                agentId: targetAgentId,
-                sessionId,
-                streamType,
-              });
-              return typeof frame?.path === 'string' && frame.path.trim().length > 0
-                ? frame.path
-                : undefined;
-            };
-
-            const getFramePathForExecutionId = async (
-              toolExecutionId: string
-            ): Promise<string | undefined> => {
-              const toolUseDir = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                targetAgentId,
-                'sessions',
-                sessionId,
-                'tool-use'
-              );
-
-              let toolUseEntries: string[];
-              try {
-                toolUseEntries = await fs.promises.readdir(toolUseDir);
-              } catch (error: any) {
-                if (error?.code === 'ENOENT') {
-                  return undefined;
-                }
-                throw error;
-              }
-
-              const suffix = `_${toolExecutionId}.json`;
-              const matchingPaths = (
-                await Promise.all(
-                  toolUseEntries
-                    .filter(name => name.endsWith(suffix))
-                    .map(async name => {
-                      const filePath = path.join(toolUseDir, name);
-                      try {
-                        const stats = await fs.promises.stat(filePath);
-                        return { filePath, mtimeMs: stats.mtimeMs };
-                      } catch {
-                        return null;
-                      }
-                    })
-                )
-              ).filter(
-                (entry): entry is { filePath: string; mtimeMs: number } =>
-                  entry !== null && Number.isFinite(entry.mtimeMs)
-              );
-
-              if (matchingPaths.length === 0) {
-                return undefined;
-              }
-
-              const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
-              let parsedToolUse: Record<string, unknown>;
-              try {
-                parsedToolUse = JSON.parse(
-                  await fs.promises.readFile(latestMatch.filePath, 'utf-8')
-                ) as Record<string, unknown>;
-              } catch (error) {
-                console.warn(
-                  `[SystemTools] Failed to parse tool-use record for proof execution ${toolExecutionId}:`,
-                  error
-                );
-                return undefined;
-              }
-
-              const response = asRecord(parsedToolUse.response);
-              const responseMeta = asRecord(response?._meta);
-              const afterFrame = asRecord(responseMeta?.afterFrame);
-              const latestFrame = asRecord(responseMeta?.latestFrame);
-              const framePathCandidates = [
-                afterFrame?.path,
-                latestFrame?.path,
-                responseMeta?.latestFramePath,
-              ];
-              const framePath = framePathCandidates.find(
-                candidate => typeof candidate === 'string' && candidate.trim().length > 0
-              ) as string | undefined;
-              if (framePath) {
-                console.log(
-                  `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via tool-use metadata`
-                );
-                return framePath;
-              }
-
-              const streamIdCandidates = [
-                afterFrame?.streamId,
-                latestFrame?.streamId,
-                responseMeta?.streamId,
-                responseMeta?.windowId,
-                asRecord(parsedToolUse.metadata)?.windowId,
-              ];
-              const streamId = streamIdCandidates.find(
-                candidate => typeof candidate === 'string' && candidate.trim().length > 0
-              ) as string | undefined;
-              if (streamId) {
-                const streamFramePath = await getLatestFramePathForStream(streamId);
-                if (streamFramePath) {
-                  console.log(
-                    `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via streamId=${streamId}`
-                  );
-                }
-                return streamFramePath;
-              }
-
-              console.log(
-                `[SystemTools] No frame metadata found for proof execution ${toolExecutionId}`
-              );
-              return undefined;
-            };
-
-            const normalizeProofTimestamp = (value: unknown): number => {
-              if (typeof value === 'number' && Number.isFinite(value)) {
-                return value;
-              }
-              if (typeof value === 'string') {
-                const parsed = Number(value);
-                if (Number.isFinite(parsed)) {
-                  return parsed;
-                }
-              }
-              return 0;
-            };
-
-            const todos = await this.sessionTodoService.list(targetAgentId, sessionId);
-            const completedProofTodos = todos
-              .filter(
-                todo =>
-                  todo.status === 'completed' &&
-                  typeof todo.proof?.id === 'string' &&
-                  todo.proof.id.trim().length > 0
-              )
-              .filter(todo => {
-                const proof = todo.proof;
-                if (!proof) return false;
-                const proofId = proof.id.trim();
-                return proof.toolName !== 'user_action' && !proofId.startsWith('user-completed-');
-              })
-              .sort((left, right) => {
-                const leftTs = normalizeProofTimestamp(left.proof?.timestamp);
-                const rightTs = normalizeProofTimestamp(right.proof?.timestamp);
-                if (rightTs !== leftTs) {
-                  return rightTs - leftTs;
-                }
-                return (right.updatedAt || '').localeCompare(left.updatedAt || '');
-              });
-
-            const proofExecutionIds: string[] = [];
-            if (explicitProofExecutionId) {
-              proofExecutionIds.push(explicitProofExecutionId);
-            }
-            for (const todo of completedProofTodos) {
-              const proofId = todo.proof?.id?.trim();
-              if (proofId && !proofExecutionIds.includes(proofId)) {
-                proofExecutionIds.push(proofId);
-              }
-            }
-
-            let selectedFramePath: string | undefined;
-            for (const proofExecutionId of proofExecutionIds) {
-              selectedFramePath = await getFramePathForExecutionId(proofExecutionId);
-              if (selectedFramePath) {
-                break;
-              }
-            }
-
-            if (!selectedFramePath) {
-              const streamOnlyProofTodo = completedProofTodos.find(
-                todo =>
-                  typeof todo.proof?.streamId === 'string' && todo.proof.streamId.trim().length > 0
-              );
-              if (streamOnlyProofTodo?.proof?.streamId) {
-                selectedFramePath = await getLatestFramePathForStream(
-                  streamOnlyProofTodo.proof.streamId.trim()
-                );
-                if (selectedFramePath) {
-                  console.log(
-                    `[SystemTools] Resolved proof frame from completed todo streamId=${streamOnlyProofTodo.proof.streamId}`
-                  );
-                }
-              }
-            }
-
-            if (!selectedFramePath) {
-              const preferredStreamTypes = ['browser', 'desktop', 'app', 'image', 'video'] as const;
-              for (const streamType of preferredStreamTypes) {
-                selectedFramePath = await getLatestFramePathForStreamType(streamType);
-                if (selectedFramePath) {
-                  console.log(
-                    `[SystemTools] Resolved proof frame from latest ${streamType} stream`
-                  );
-                  break;
-                }
-              }
-            }
-
-            if (!selectedFramePath) {
-              const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
-                agentId: targetAgentId,
-                sessionId,
-              });
-              if (typeof frame?.path === 'string' && frame.path.trim().length > 0) {
-                selectedFramePath = frame.path;
-                console.log('[SystemTools] Resolved proof frame from latest stream fallback');
-              }
-            }
-
-            let nonImageProofSourcePath: string | undefined;
-            if (selectedFramePath && !isImageProofPath(selectedFramePath)) {
-              console.log(
-                `[SystemTools] Ignoring non-image proof path for notification: ${selectedFramePath}`
-              );
-              nonImageProofSourcePath = selectedFramePath;
-              selectedFramePath = undefined;
-            }
-
-            if (!selectedFramePath && nonImageProofSourcePath) {
-              const sessionPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                targetAgentId,
-                'sessions',
-                sessionId
-              );
-              const syntheticNonImageProofPath = await ensureSyntheticNonImageProofImage({
-                sessionPath,
-                agentId: targetAgentId,
-                sessionId,
-                sourcePath: nonImageProofSourcePath,
-              });
-              if (syntheticNonImageProofPath) {
-                selectedFramePath = syntheticNonImageProofPath;
-                console.log(
-                  `[SystemTools] Resolved proof frame from non-image fallback: ${syntheticNonImageProofPath}`
-                );
-              }
-            }
-
-            if (!selectedFramePath) {
-              const sessionPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                targetAgentId,
-                'sessions',
-                sessionId
-              );
-              selectedFramePath = await ensureSyntheticPtyProofImage({
-                sessionPath,
-                agentId: targetAgentId,
-                sessionId,
-              });
-              if (selectedFramePath) {
-                console.log('[SystemTools] Resolved proof frame from synthetic PTY fallback');
-              }
-            }
-
-            if (selectedFramePath) {
-              const parsedPath = parseSessionAssetPath(selectedFramePath);
-              if (parsedPath) {
-                const { agentId, sessionId, restOfPath } = parsedPath;
-                proofImagePath = path.join(
-                  PathManager.getUserDataPath(),
-                  'agents',
-                  agentId,
-                  'sessions',
-                  sessionId,
-                  restOfPath
-                );
-                console.log(`[SystemTools] Found proof image path: ${proofImagePath}`);
-
-                // Verify file exists for desktop local notification image.
-                if (!fs.existsSync(proofImagePath)) {
-                  console.warn(`[SystemTools] Proof image file not found: ${proofImagePath}`);
-                  proofImagePath = undefined;
-                }
-
-                if (proofImagePath) {
-                  // Build mobile URL only when tunnel is active.
-                  const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
-                  if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
-                    const encodedRestPath = restOfPath
-                      .split('/')
-                      .filter(segment => segment.length > 0)
-                      .map(segment => encodeURIComponent(segment))
-                      .join('/');
-                    const sessionAssetsPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedRestPath}`;
-                    proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
-                    console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
-                  } else {
-                    console.warn(
-                      `[SystemTools] Remote tunnel unavailable for proof image URL (enabled=${remoteInfo.enabled}, tunnelUrl=${remoteInfo.tunnelUrl ?? 'null'})`
-                    );
-                  }
-                }
-              } else {
-                console.warn(
-                  `[SystemTools] Could not parse proof frame path for notifications: ${selectedFramePath}`
-                );
-              }
-            } else if (proofExecutionIds.length > 0) {
-              console.log(
-                `[SystemTools] No proof frame found for respond_to_user (candidates=${proofExecutionIds.join(', ')})`
-              );
-            } else {
-              console.log(
-                '[SystemTools] No proof execution candidates found for respond_to_user notification image'
-              );
-            }
-          } catch (proofError) {
-            console.warn('[SystemTools] Failed to extract proof image URL:', proofError);
-          }
-
           sendDesktopSessionCompletedNotification(
             agentName,
             initialUserMessage,
             resolvedFinalMessage.trim(),
-            proofImagePath // Use local path for desktop notification
+            proofImageForRelays.path // Use local path for desktop notification
           );
           void this.agentService.sendSessionCompletedPushNotification(
             targetAgentId,
@@ -3467,7 +3003,7 @@ export class SystemToolsProvider {
             resolvedFinalMessage.trim(),
             initialUserMessage,
             followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-            proofImageUrl // Use HTTP URL for iOS push notification
+            proofImageForRelays.url // Use HTTP URL for iOS push notification
           );
         }
       }
@@ -7260,6 +6796,600 @@ export class SystemToolsProvider {
       }
     } catch (error) {
       console.warn(`[SystemTools] Slack relay post failed for session ${sessionId}:`, error);
+    }
+  }
+
+  private async resolveRespondToUserProofImage(options: {
+    targetAgentId: string;
+    sessionId: string;
+    explicitProofExecutionId?: string;
+  }): Promise<{ path?: string; url?: string }> {
+    const { targetAgentId, sessionId, explicitProofExecutionId } = options;
+
+    try {
+      const parseSessionAssetPath = (
+        rawPath: string
+      ): { agentId: string; sessionId: string; restOfPath: string } | null => {
+        if (!rawPath || typeof rawPath !== 'string') {
+          return null;
+        }
+
+        const decodeSegment = (value: string): string => {
+          try {
+            return decodeURIComponent(value);
+          } catch {
+            return value;
+          }
+        };
+
+        const parseSessionAssetsSegment = (
+          candidatePath: string
+        ): { agentId: string; sessionId: string; restOfPath: string } | null => {
+          const normalizedPath = candidatePath.replace(/\\/g, '/');
+          const match = normalizedPath.match(/(?:^|\/)session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+          if (!match) {
+            return null;
+          }
+          const [, rawAgentId, rawSessionId, rawRestOfPath] = match;
+          const restSegments = rawRestOfPath
+            .split('/')
+            .filter(segment => segment.length > 0)
+            .map(segment => decodeSegment(segment));
+          if (restSegments.length === 0) {
+            return null;
+          }
+          return {
+            agentId: decodeSegment(rawAgentId),
+            sessionId: decodeSegment(rawSessionId),
+            restOfPath: restSegments.join('/'),
+          };
+        };
+
+        if (isAnySessionAssetUri(rawPath)) {
+          const withoutScheme = stripAnySessionAssetScheme(rawPath);
+          if (withoutScheme) {
+            const uriMatch = withoutScheme.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+            if (uriMatch) {
+              const [, rawAgentId, rawSessionId, rawRestOfPath] = uriMatch;
+              const restSegments = rawRestOfPath
+                .split('/')
+                .filter(segment => segment.length > 0)
+                .map(segment => decodeSegment(segment));
+              if (restSegments.length === 0) {
+                return null;
+              }
+              return {
+                agentId: decodeSegment(rawAgentId),
+                sessionId: decodeSegment(rawSessionId),
+                restOfPath: restSegments.join('/'),
+              };
+            }
+          }
+        }
+
+        const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
+        const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
+        const directSessionAssetPath = parseSessionAssetsSegment(withoutQuery);
+        if (directSessionAssetPath) {
+          return directSessionAssetPath;
+        }
+
+        try {
+          const parsedUrl = new URL(rawPath);
+          const parsedSessionAssetPath = parseSessionAssetsSegment(parsedUrl.pathname);
+          if (parsedSessionAssetPath) {
+            return parsedSessionAssetPath;
+          }
+        } catch {
+          // Not a URL - continue.
+        }
+
+        const normalizedPath = withoutQuery.replace(/\\/g, '/');
+        const absoluteMatch = normalizedPath.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+        if (absoluteMatch) {
+          const [, rawAgentId, rawSessionId, rawRestOfPath] = absoluteMatch;
+          const restSegments = rawRestOfPath
+            .split('/')
+            .filter(segment => segment.length > 0)
+            .map(segment => decodeSegment(segment));
+          if (restSegments.length === 0) {
+            return null;
+          }
+          return {
+            agentId: decodeSegment(rawAgentId),
+            sessionId: decodeSegment(rawSessionId),
+            restOfPath: restSegments.join('/'),
+          };
+        }
+
+        return null;
+      };
+
+      const asRecord = (value: unknown): Record<string, unknown> | null => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          return null;
+        }
+        return value as Record<string, unknown>;
+      };
+
+      const resolvePathForExtensionCheck = (rawPath: string): string => {
+        if (isAnySessionAssetUri(rawPath)) {
+          const withoutScheme = stripAnySessionAssetScheme(rawPath);
+          return withoutScheme ? `/${withoutScheme}` : rawPath;
+        }
+        const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
+        const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
+        try {
+          return new URL(rawPath).pathname;
+        } catch {
+          return withoutQuery;
+        }
+      };
+
+      const isImageProofPath = (rawPath: string): boolean => {
+        const normalized = resolvePathForExtensionCheck(rawPath).replace(/\\/g, '/');
+        const ext = path.extname(normalized).toLowerCase();
+        return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
+      };
+
+      const getLatestFramePathForStream = async (streamId: string): Promise<string | undefined> => {
+        const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
+          agentId: targetAgentId,
+          sessionId,
+          streamId,
+        });
+        return typeof frame?.path === 'string' && frame.path.trim().length > 0
+          ? frame.path
+          : undefined;
+      };
+
+      const getLatestFramePathForStreamType = async (
+        streamType: 'browser' | 'desktop' | 'app' | 'terminal' | 'file' | 'image' | 'video'
+      ): Promise<string | undefined> => {
+        const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
+          agentId: targetAgentId,
+          sessionId,
+          streamType,
+        });
+        return typeof frame?.path === 'string' && frame.path.trim().length > 0
+          ? frame.path
+          : undefined;
+      };
+
+      const getFramePathForExecutionId = async (
+        toolExecutionId: string
+      ): Promise<string | undefined> => {
+        const toolUseDir = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          targetAgentId,
+          'sessions',
+          sessionId,
+          'tool-use'
+        );
+
+        let toolUseEntries: string[];
+        try {
+          toolUseEntries = await fs.promises.readdir(toolUseDir);
+        } catch (error: any) {
+          if (error?.code === 'ENOENT') {
+            return undefined;
+          }
+          throw error;
+        }
+
+        const suffix = `_${toolExecutionId}.json`;
+        const matchingPaths = (
+          await Promise.all(
+            toolUseEntries
+              .filter(name => name.endsWith(suffix))
+              .map(async name => {
+                const filePath = path.join(toolUseDir, name);
+                try {
+                  const stats = await fs.promises.stat(filePath);
+                  return { filePath, mtimeMs: stats.mtimeMs };
+                } catch {
+                  return null;
+                }
+              })
+          )
+        ).filter(
+          (entry): entry is { filePath: string; mtimeMs: number } =>
+            entry !== null && Number.isFinite(entry.mtimeMs)
+        );
+
+        if (matchingPaths.length === 0) {
+          return undefined;
+        }
+
+        const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
+        let parsedToolUse: Record<string, unknown>;
+        try {
+          parsedToolUse = JSON.parse(
+            await fs.promises.readFile(latestMatch.filePath, 'utf-8')
+          ) as Record<string, unknown>;
+        } catch (error) {
+          console.warn(
+            `[SystemTools] Failed to parse tool-use record for proof execution ${toolExecutionId}:`,
+            error
+          );
+          return undefined;
+        }
+
+        const response = asRecord(parsedToolUse.response);
+        const responseMeta = asRecord(response?._meta);
+        const afterFrame = asRecord(responseMeta?.afterFrame);
+        const latestFrame = asRecord(responseMeta?.latestFrame);
+        const framePathCandidates = [
+          afterFrame?.path,
+          latestFrame?.path,
+          responseMeta?.latestFramePath,
+        ];
+        const framePath = framePathCandidates.find(
+          candidate => typeof candidate === 'string' && candidate.trim().length > 0
+        ) as string | undefined;
+        if (framePath) {
+          console.log(
+            `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via tool-use metadata`
+          );
+          return framePath;
+        }
+
+        const collectNestedFramePaths = (
+          value: unknown,
+          depth = 0,
+          seen = new WeakSet<object>()
+        ): string[] => {
+          if (depth > 10 || !value || typeof value !== 'object') {
+            return [];
+          }
+          if (seen.has(value)) {
+            return [];
+          }
+          seen.add(value);
+
+          const record = Array.isArray(value) ? null : (value as Record<string, unknown>);
+          const candidates: string[] = [];
+          if (record) {
+            const meta = asRecord(record._meta);
+            const recordAfterFrame = asRecord(record.afterFrame) ?? asRecord(meta?.afterFrame);
+            const recordLatestFrame = asRecord(record.latestFrame) ?? asRecord(meta?.latestFrame);
+            const stringCandidates = [
+              recordAfterFrame?.path,
+              recordLatestFrame?.path,
+              record.framePath,
+              record.latestFramePath,
+              meta?.latestFramePath,
+              meta?.latestFrameHostPath,
+            ];
+            for (const candidate of stringCandidates) {
+              if (typeof candidate === 'string' && candidate.trim().length > 0) {
+                candidates.push(candidate.trim());
+              }
+            }
+
+            const resourceType = String(
+              meta?.['x-type-subtype'] ?? record.type ?? ''
+            ).toLowerCase();
+            const looksImageResource =
+              resourceType === 'image' || resourceType.includes('image');
+            if (looksImageResource) {
+              for (const candidate of [meta?.sessionAssetUri, meta?.localPath, record.uri]) {
+                if (typeof candidate === 'string' && candidate.trim().length > 0) {
+                  candidates.push(candidate.trim());
+                }
+              }
+            }
+          }
+
+          const children = Array.isArray(value) ? value : Object.values(value);
+          for (const child of children) {
+            candidates.push(...collectNestedFramePaths(child, depth + 1, seen));
+          }
+          return candidates;
+        };
+
+        const nestedFramePath = collectNestedFramePaths(parsedToolUse).find(isImageProofPath);
+        if (nestedFramePath) {
+          console.log(
+            `[SystemTools] Resolved proof frame from nested result metadata for toolExecutionId=${toolExecutionId}`
+          );
+          return nestedFramePath;
+        }
+
+        const streamIdCandidates = [
+          afterFrame?.streamId,
+          latestFrame?.streamId,
+          responseMeta?.streamId,
+          responseMeta?.windowId,
+          asRecord(parsedToolUse.metadata)?.windowId,
+        ];
+        const streamId = streamIdCandidates.find(
+          candidate => typeof candidate === 'string' && candidate.trim().length > 0
+        ) as string | undefined;
+        if (streamId) {
+          const streamFramePath = await getLatestFramePathForStream(streamId);
+          if (streamFramePath) {
+            console.log(
+              `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via streamId=${streamId}`
+            );
+          }
+          return streamFramePath;
+        }
+
+        console.log(`[SystemTools] No frame metadata found for proof execution ${toolExecutionId}`);
+        return undefined;
+      };
+
+      const proofExecutionIds: string[] = [];
+      if (explicitProofExecutionId) {
+        proofExecutionIds.push(explicitProofExecutionId);
+      }
+
+      let completedProofTodos: Array<{
+        proof?: { id?: string; streamId?: string; timestamp?: unknown; toolName?: string };
+        updatedAt?: string;
+      }> = [];
+      if (proofExecutionIds.length === 0) {
+        const normalizeProofTimestamp = (value: unknown): number => {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            return value;
+          }
+          if (typeof value === 'string') {
+            const parsed = Number(value);
+            if (Number.isFinite(parsed)) {
+              return parsed;
+            }
+          }
+          return 0;
+        };
+
+        const todos = await this.sessionTodoService.list(targetAgentId, sessionId);
+        completedProofTodos = todos
+          .filter(
+            todo =>
+              todo.status === 'completed' &&
+              typeof todo.proof?.id === 'string' &&
+              todo.proof.id.trim().length > 0
+          )
+          .filter(todo => {
+            const proof = todo.proof;
+            if (!proof) return false;
+            const proofId = proof.id.trim();
+            return proof.toolName !== 'user_action' && !proofId.startsWith('user-completed-');
+          })
+          .sort((left, right) => {
+            const leftTs = normalizeProofTimestamp(left.proof?.timestamp);
+            const rightTs = normalizeProofTimestamp(right.proof?.timestamp);
+            if (rightTs !== leftTs) {
+              return rightTs - leftTs;
+            }
+            return (right.updatedAt || '').localeCompare(left.updatedAt || '');
+          });
+
+        for (const todo of completedProofTodos) {
+          const proofId = todo.proof?.id?.trim();
+          if (proofId && !proofExecutionIds.includes(proofId)) {
+            proofExecutionIds.push(proofId);
+          }
+        }
+      }
+
+      let selectedFramePath: string | undefined;
+      for (const proofExecutionId of proofExecutionIds) {
+        selectedFramePath = await getFramePathForExecutionId(proofExecutionId);
+        if (selectedFramePath) {
+          break;
+        }
+      }
+
+      if (!selectedFramePath) {
+        const streamOnlyProofTodo = completedProofTodos.find(
+          todo => typeof todo.proof?.streamId === 'string' && todo.proof.streamId.trim().length > 0
+        );
+        if (streamOnlyProofTodo?.proof?.streamId) {
+          selectedFramePath = await getLatestFramePathForStream(
+            streamOnlyProofTodo.proof.streamId.trim()
+          );
+          if (selectedFramePath) {
+            console.log(
+              `[SystemTools] Resolved proof frame from completed todo streamId=${streamOnlyProofTodo.proof.streamId}`
+            );
+          }
+        }
+      }
+
+      if (!selectedFramePath) {
+        const preferredStreamTypes = ['browser', 'desktop', 'app', 'image', 'video'] as const;
+        for (const streamType of preferredStreamTypes) {
+          selectedFramePath = await getLatestFramePathForStreamType(streamType);
+          if (selectedFramePath) {
+            console.log(`[SystemTools] Resolved proof frame from latest ${streamType} stream`);
+            break;
+          }
+        }
+      }
+
+      if (!selectedFramePath) {
+        const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
+          agentId: targetAgentId,
+          sessionId,
+        });
+        if (typeof frame?.path === 'string' && frame.path.trim().length > 0) {
+          selectedFramePath = frame.path;
+          console.log('[SystemTools] Resolved proof frame from latest stream fallback');
+        }
+      }
+
+      let nonImageProofSourcePath: string | undefined;
+      if (selectedFramePath && !isImageProofPath(selectedFramePath)) {
+        console.log(`[SystemTools] Ignoring non-image proof path for relay: ${selectedFramePath}`);
+        nonImageProofSourcePath = selectedFramePath;
+        selectedFramePath = undefined;
+      }
+
+      if (!selectedFramePath && nonImageProofSourcePath) {
+        const sessionPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          targetAgentId,
+          'sessions',
+          sessionId
+        );
+        const syntheticNonImageProofPath = await ensureSyntheticNonImageProofImage({
+          sessionPath,
+          agentId: targetAgentId,
+          sessionId,
+          sourcePath: nonImageProofSourcePath,
+        });
+        if (syntheticNonImageProofPath) {
+          selectedFramePath = syntheticNonImageProofPath;
+          console.log(
+            `[SystemTools] Resolved proof frame from non-image fallback: ${syntheticNonImageProofPath}`
+          );
+        }
+      }
+
+      if (!selectedFramePath) {
+        const sessionPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          targetAgentId,
+          'sessions',
+          sessionId
+        );
+        selectedFramePath = await ensureSyntheticPtyProofImage({
+          sessionPath,
+          agentId: targetAgentId,
+          sessionId,
+        });
+        if (selectedFramePath) {
+          console.log('[SystemTools] Resolved proof frame from synthetic PTY fallback');
+        }
+      }
+
+      if (selectedFramePath) {
+        const parsedPath = parseSessionAssetPath(selectedFramePath);
+        if (parsedPath) {
+          const { agentId, sessionId: proofSessionId, restOfPath } = parsedPath;
+          const proofImagePath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            agentId,
+            'sessions',
+            proofSessionId,
+            restOfPath
+          );
+          console.log(`[SystemTools] Found proof image path: ${proofImagePath}`);
+
+          if (!fs.existsSync(proofImagePath)) {
+            console.warn(`[SystemTools] Proof image file not found: ${proofImagePath}`);
+            return {};
+          }
+
+          let proofImageUrl: string | undefined;
+          try {
+            const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
+            if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
+              const encodedRestPath = restOfPath
+                .split('/')
+                .filter(segment => segment.length > 0)
+                .map(segment => encodeURIComponent(segment))
+                .join('/');
+              const sessionAssetsPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
+              proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
+              console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
+            } else {
+              console.warn(
+                `[SystemTools] Remote tunnel unavailable for proof image URL (enabled=${remoteInfo.enabled}, tunnelUrl=${remoteInfo.tunnelUrl ?? 'null'})`
+              );
+            }
+          } catch (error) {
+            console.warn('[SystemTools] Failed to build proof image URL:', error);
+          }
+
+          return { path: proofImagePath, url: proofImageUrl };
+        }
+
+        console.warn(
+          `[SystemTools] Could not parse proof frame path for respond_to_user: ${selectedFramePath}`
+        );
+      } else if (proofExecutionIds.length > 0) {
+        console.log(
+          `[SystemTools] No proof frame found for respond_to_user (candidates=${proofExecutionIds.join(', ')})`
+        );
+      } else {
+        console.log('[SystemTools] No proof execution candidates found for respond_to_user image');
+      }
+    } catch (proofError) {
+      console.warn('[SystemTools] Failed to extract proof image URL:', proofError);
+    }
+
+    return {};
+  }
+
+  private buildEmailRelayAttachmentsWithProof(
+    attachments: EmailRelayAttachment[],
+    proofImagePath?: string
+  ): EmailRelayAttachment[] {
+    if (!proofImagePath) {
+      return attachments;
+    }
+
+    const hasVisualFileAttachment = attachments.some(attachment => {
+      const mimeType = String(attachment.mimeType ?? '').trim().toLowerCase();
+      if (mimeType.startsWith('image/')) {
+        return true;
+      }
+      const localPath =
+        typeof attachment.localPath === 'string' ? attachment.localPath.trim() : '';
+      const name = typeof attachment.name === 'string' ? attachment.name.trim() : '';
+      const ext = path.extname(localPath || name).toLowerCase();
+      return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
+    });
+    if (hasVisualFileAttachment) {
+      return attachments;
+    }
+
+    const resolvedProofPath = path.resolve(proofImagePath);
+    if (
+      attachments.some(
+        attachment =>
+          typeof attachment.localPath === 'string' &&
+          path.resolve(attachment.localPath) === resolvedProofPath
+      )
+    ) {
+      return attachments;
+    }
+
+    try {
+      const stats = fs.statSync(resolvedProofPath);
+      if (!stats.isFile()) {
+        return attachments;
+      }
+
+      const ext = path.extname(resolvedProofPath).toLowerCase();
+      const mimeType =
+        ext === '.jpg' || ext === '.jpeg'
+          ? 'image/jpeg'
+          : ext === '.gif'
+            ? 'image/gif'
+            : ext === '.webp'
+              ? 'image/webp'
+              : 'image/png';
+
+      return [
+        ...attachments,
+        {
+          name: `Proof screenshot${ext || '.png'}`,
+          mimeType,
+          size: stats.size,
+          localPath: resolvedProofPath,
+        },
+      ];
+    } catch (error) {
+      console.warn(`[SystemTools] Failed to attach proof image to email relay:`, error);
+      return attachments;
     }
   }
 

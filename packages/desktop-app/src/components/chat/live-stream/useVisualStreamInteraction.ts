@@ -156,7 +156,18 @@ const logDirectInputDispatch = (
 // Helper: Determine stream type from appId
 // ============================================================================
 
-export function getVisualStreamType(appId: string): VisualStreamType {
+export function getVisualStreamType(
+  appId: string,
+  explicitType?: string | null
+): VisualStreamType {
+  if (
+    explicitType === 'desktop' ||
+    explicitType === 'browser' ||
+    explicitType === 'app'
+  ) {
+    return explicitType;
+  }
+
   const normalizedAppId = appId?.toLowerCase?.() ?? '';
   if (
     normalizedAppId === 'com.google.chrome' ||

@@ -97,26 +97,10 @@ const MUSIC_INTENT_KEYWORDS = new Set([
 
 const RECOMMENDED_TOOL_TOKEN_REGEX = /[a-z0-9]+/g;
 const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
-const IMAGE_TO_3D_CHATGPT_PINNED_SCORE = 10000;
-const IMAGE_TO_3D_MESHY_PINNED_SCORE = 9000;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 
 const tokenizeRecommendationText = (value: string): string[] =>
   (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
-
-const isChatGptImagePrepTool = (customTool: any): boolean => {
-  const id = (customTool?.id || customTool?.tool?.id || '').toLowerCase();
-  const name = (customTool?.tool?.name || '').toLowerCase();
-  const website = (customTool?.tool?.website || '').toLowerCase();
-  return id.includes('chatgpt') || name.includes('chatgpt') || website.includes('chatgpt.com');
-};
-
-const isMeshyImageTo3dTool = (customTool: any): boolean => {
-  const id = (customTool?.id || customTool?.tool?.id || '').toLowerCase();
-  const name = (customTool?.tool?.name || '').toLowerCase();
-  const website = (customTool?.tool?.website || '').toLowerCase();
-  return id.includes('meshy') || name.includes('meshy') || website.includes('meshy.ai');
-};
 
 const getActionEnumsFromCustomTool = (customTool: any): string[] | undefined => {
   const enumValues = customTool?.tool?.inputSchema?.properties?.action?.enum;
@@ -271,9 +255,7 @@ export class ToolsProviderService {
     const effectiveKeywords = Array.from(new Set(keywords.length > 0 ? keywords : rawKeywords));
     const hasMusicIntent = rawKeywords.some(word => MUSIC_INTENT_KEYWORDS.has(word));
     const has3dIntent = effectiveKeywords.includes('3d') || THREE_D_INTENT_REGEX.test(queryLower);
-    const scoringKeywords = has3dIntent
-      ? Array.from(new Set([...effectiveKeywords, 'image']))
-      : effectiveKeywords;
+    const scoringKeywords = effectiveKeywords;
 
     if (scoringKeywords.length === 0) {
       return [];
@@ -339,18 +321,6 @@ export class ToolsProviderService {
 
       if (score > 0) {
         upsertScoredTool(customTool, score);
-      }
-    }
-
-    if (has3dIntent) {
-      const chatGptTool = customTools.find(tool => isChatGptImagePrepTool(tool));
-      if (chatGptTool) {
-        upsertScoredTool(chatGptTool, IMAGE_TO_3D_CHATGPT_PINNED_SCORE);
-      }
-
-      const meshyTool = customTools.find(tool => isMeshyImageTo3dTool(tool));
-      if (meshyTool) {
-        upsertScoredTool(meshyTool, IMAGE_TO_3D_MESHY_PINNED_SCORE);
       }
     }
 

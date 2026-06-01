@@ -107,7 +107,10 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     )
   );
   const effectiveLiveEvent = liveTargetEvent ?? event;
-  const effectiveVisualStreamType = getVisualStreamType(effectiveLiveEvent.appId);
+  const effectiveVisualStreamType = getVisualStreamType(
+    effectiveLiveEvent.appId,
+    effectiveLiveEvent.type
+  );
   const latestVisualFrameTimestamp = useMemo(() => {
     const frames = effectiveLiveEvent.frames;
     if (!frames || frames.length === 0) {

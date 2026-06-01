@@ -2308,7 +2308,7 @@ export function createSystemRouter(
             agentLearningEnabled: systemSettings.agentLearningEnabled === true,
             showHiddenChats: systemSettings.showHiddenChats ?? false,
             showEnterpriseExtensionSetup: systemSettings.showEnterpriseExtensionSetup ?? false,
-            biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
+            biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled === true,
             speakReasoningEnabled: systemSettings.speakReasoningEnabled === true,
             voiceBasedApprovalsEnabled: systemSettings.voiceBasedApprovalsEnabled === true,
             browserControlSettings: systemSettings.browserControlSettings ?? {},

@@ -1,0 +1,55 @@
+/// <reference types="jest" />
+/** @jest-environment node */
+
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+if (!(globalThis as any).ReadableStream) {
+  (globalThis as any).ReadableStream = ReadableStream;
+}
+if (!(globalThis as any).MessagePort) {
+  (globalThis as any).MessagePort = MessagePort;
+}
+if (!(globalThis as any).MessageChannel) {
+  (globalThis as any).MessageChannel = MessageChannel;
+}
+
+import 'reflect-metadata';
+
+import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
+
+describe('AgentManagementService tool response soft-timeouts', () => {
+  it('applies soft-timeouts outside MCP stdio so task and email runs cannot stall indefinitely', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(
+      service.resolveToolResponseSoftTimeoutMillis('p1_custom', {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: { action: 'send_message' },
+      })
+    ).toBe(8000);
+
+    expect(
+      service.resolveToolResponseSoftTimeoutMillis(
+        'p1_terminal',
+        { action: 'open' },
+        { source: 'user', userInitiated: true }
+      )
+    ).toBe(10000);
+  });
+
+  it('keeps explicit p1_system wait/respond/input actions out of soft-timeouts', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'wait' })).toBeNull();
+    expect(
+      service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'respond_to_user' })
+    ).toBeNull();
+    expect(
+      service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'request_user_input' })
+    ).toBeNull();
+  });
+});

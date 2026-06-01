@@ -33,6 +33,7 @@ import { DesktopAppProfileService } from './services/profile/desktop-app-profile
 import { SystemSettingsService } from './services/system-settings-service';
 import { DesktopService } from './services/core/desktop-automation-service';
 import { BrowserService } from './services/core/browser/browser-automation-service';
+import { ChromeExtensionService } from './services/core/browser/chrome-extension-service';
 import { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 import { WindowRecordingService } from './services/core/window';
 import { TerminalService } from './services/core/terminal/terminal-automation-service';
@@ -108,6 +109,7 @@ export interface BootstrapResult {
   oauthManager: OAuthManager;
   terminalService: TerminalService;
   browserService: BrowserService;
+  chromeExtensionService: ChromeExtensionService;
   desktopService: DesktopService;
   liveStreamControllerService: LiveStreamControllerService;
   chatHistoryService: ChatHistoryService;
@@ -200,6 +202,8 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
   const browserService = container.resolve<BrowserService>(BrowserService);
   container.registerInstance('BrowserService', browserService);
+  const chromeExtensionService = container.resolve<ChromeExtensionService>(ChromeExtensionService);
+  container.registerInstance('ChromeExtensionService', chromeExtensionService);
 
   const desktopAppProfileService =
     container.resolve<DesktopAppProfileService>(DesktopAppProfileService);
@@ -545,9 +549,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
   // Install Chrome native messaging host manifest (always install, idempotent)
   try {
-    const { ChromeExtensionService } =
-      await import('./services/core/browser/chrome-extension-service');
-    const chromeExtensionService = container.resolve(ChromeExtensionService);
     const result = await chromeExtensionService.installNativeMessagingHost();
     if (result.success) {
       console.log('[Bootstrap] Chrome native messaging host manifest installed');
@@ -572,6 +573,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     oauthManager,
     terminalService,
     browserService,
+    chromeExtensionService,
     desktopService,
     liveStreamControllerService,
     chatHistoryService,

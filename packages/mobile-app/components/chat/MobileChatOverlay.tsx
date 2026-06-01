@@ -40,7 +40,12 @@ export function MobileChatOverlay(props: any) {
   void appLifecycleState;
   const isRemoteSurface =
     renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
-  const shouldShowNativeChatLoading = isVisible && !chatReady && !isRemoteSurface;
+  const hasOptimisticSnapshot =
+    Boolean(activeChat?.initialSessionSnapshot) &&
+    ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+      (activeChat?.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
+  const shouldShowNativeChatLoading =
+    isVisible && !chatReady && !isRemoteSurface && !hasOptimisticSnapshot;
   if (__DEV__) {
     console.log('[MobileChatOverlay] render', {
       isVisible,
@@ -48,6 +53,7 @@ export function MobileChatOverlay(props: any) {
       surface: renderedChatTarget?.surface ?? 'chat',
       hasChatSource: Boolean(chatSource),
       chatReady,
+      hasOptimisticSnapshot,
       width: chatViewportWidth,
       height: chatViewportHeight,
     });

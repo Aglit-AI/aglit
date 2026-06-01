@@ -574,10 +574,8 @@ const forwardVanityRequestToPublicApi = async (params: {
   const pathWorkspaceId =
     workspaceSegmentIndex >= 0 ? pathnameSegments[workspaceSegmentIndex + 1]?.trim() || '' : '';
   const resolvedWorkspaceId = pathWorkspaceId || params.routingEntry.workspaceId;
-  const shouldExposeVanitySubdomain =
-    !pathWorkspaceId || pathWorkspaceId === params.routingEntry.workspaceId;
   const resolvedHeaders = {
-    ...(shouldExposeVanitySubdomain ? { 'x-aglit-vanity-subdomain': params.vanitySubdomain } : {}),
+    'x-aglit-vanity-subdomain': params.vanitySubdomain,
     'x-aglit-resolved-workspace-id': resolvedWorkspaceId,
   };
   const forwardedPathname =

@@ -18,6 +18,7 @@ import { DesktopTool } from './types';
 // Import desktop-level tools (not app-specific)
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
 import { DesktopWindowTool } from './tools/window';
+import { prewarmMacWebRtcInputWorker } from '../../../core/desktop/macos-webrtc-input-worker';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -125,6 +126,7 @@ export class DesktopProvider {
     // Register the consolidated desktop tool (single entry point for all actions)
     this.registerTools([DesktopWindowTool]);
 
+    prewarmMacWebRtcInputWorker();
     this.prewarmVisionWorker();
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
   }

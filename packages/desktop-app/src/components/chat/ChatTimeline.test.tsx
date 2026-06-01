@@ -98,6 +98,8 @@ jest.mock('../../stores/voiceSessionStore', () => ({
   useVoiceSessionStore: (selector?: (state: any) => any) =>
     createSelectorMock({
       sessions: {},
+      requestTextTimelineAssistantDialogOpen: () => undefined,
+      closeTextTimelineAssistantDialog: () => undefined,
       getSessionState: () => ({
         pendingApproval: null,
         isApproving: false,
@@ -239,7 +241,7 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
-  it('opens reasoning dialog when assistant message bubble is clicked', async () => {
+  it('opens reasoning dialog when an assistant chain bubble is clicked', async () => {
     const now = new Date();
     const session = {
       id: 'session-1',
@@ -250,6 +252,11 @@ describe('ChatTimeline', () => {
       lastActivity: now,
       title: 'Test Session',
       messages: [
+        {
+          role: 'user',
+          content: 'hello',
+          timestamp: new Date(now.getTime() - 1000),
+        },
         {
           role: 'assistant',
           content: 'Thinking about your request…',
@@ -317,6 +324,47 @@ describe('ChatTimeline', () => {
       "Hi! I'm here and ready to help. What would you like to do?"
     );
     expect(host.textContent).not.toContain("I'll greet you right away.");
+
+    await cleanup();
+  });
+
+  it('renders assistant updates that arrive after the user in timeline order even with skewed timestamps', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'show me the desktop',
+          timestamp: new Date('2026-02-25T16:52:30.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Opening the desktop stream now.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'thought',
+        },
+        {
+          role: 'assistant',
+          content: 'The desktop stream is open.',
+          timestamp: new Date('2026-02-25T16:52:21.000Z'),
+          messageType: 'message',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('The desktop stream is open.');
 
     await cleanup();
   });

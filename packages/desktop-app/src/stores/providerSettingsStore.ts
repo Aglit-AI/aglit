@@ -235,8 +235,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     showHiddenChats: false,
     showEnterpriseExtensionSetup: false,
 
-    // Biometric tool approval - default on
-    biometricToolApprovalEnabled: true,
+    // Biometric tool approval - default off
+    biometricToolApprovalEnabled: false,
 
     // Speak reasoning - default off
     speakReasoningEnabled: false,
@@ -301,7 +301,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           agentLearningEnabled: (settings as any).agentLearningEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
           showEnterpriseExtensionSetup: (settings as any).showEnterpriseExtensionSetup ?? false,
-          biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled !== false,
+          biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled === true,
           speakReasoningEnabled: (settings as any).speakReasoningEnabled === true,
           voiceBasedApprovalsEnabled: (settings as any).voiceBasedApprovalsEnabled === true,
           // Preferred UI mode setting (migrate old values)

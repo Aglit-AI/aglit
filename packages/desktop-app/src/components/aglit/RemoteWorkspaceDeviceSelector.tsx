@@ -256,6 +256,36 @@ const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey
 const canDeleteDevice = (device: RemoteHeaderDeviceOption): boolean =>
   device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
 
+const isWorkspaceCompatibleWithDevice = (
+  workspace: AglitWorkspace,
+  device: RemoteHeaderDeviceOption | undefined
+): boolean => {
+  const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
+    ? device.managedWorkspaces
+    : [];
+  if (managedWorkspaces.length === 0) {
+    return true;
+  }
+
+  const workspaceId = workspace.id.trim().toLowerCase();
+  const slug = workspace.slug?.trim().toLowerCase() || '';
+  const companyId = workspace.companyId?.trim().toLowerCase() || '';
+  const companyName = workspace.companyName?.trim().toLowerCase() || '';
+
+  return managedWorkspaces.some(entry => {
+    const managedWorkspaceId = entry.workspaceId?.trim().toLowerCase() || '';
+    const managedSlug = entry.slug?.trim().toLowerCase() || '';
+    const managedCompanyId = entry.companyId?.trim().toLowerCase() || '';
+    const managedCompanyName = entry.companyName?.trim().toLowerCase() || '';
+    return (
+      (managedWorkspaceId && managedWorkspaceId === workspaceId) ||
+      (managedSlug && managedSlug === slug) ||
+      (managedCompanyId && managedCompanyId === companyId) ||
+      (managedCompanyName && managedCompanyName === companyName)
+    );
+  });
+};
+
 const DevicePlatformBrandIcon = ({
   platform,
   className,
@@ -381,6 +411,14 @@ export function RemoteWorkspaceDeviceSelector({
       .filter(section => section.options.length > 0);
   }, [normalizedDevices]);
 
+  const selectedDevice =
+    normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
+  const compatibleWorkspaces = useMemo(
+    () =>
+      workspaces.filter(workspace => isWorkspaceCompatibleWithDevice(workspace, selectedDevice)),
+    [selectedDevice, workspaces]
+  );
+
   const sections = useMemo<WorkspaceSection[]>(() => {
     const definitions: Array<Pick<WorkspaceSection, 'key' | 'label'>> = [
       { key: 'company', label: 'Company' },
@@ -392,15 +430,13 @@ export function RemoteWorkspaceDeviceSelector({
     return definitions
       .map(definition => ({
         ...definition,
-        options: workspaces.filter(
+        options: compatibleWorkspaces.filter(
           workspace => getWorkspaceSectionKey(workspace) === definition.key
         ),
       }))
       .filter(section => section.options.length > 0);
-  }, [workspaces]);
+  }, [compatibleWorkspaces]);
 
-  const selectedDevice =
-    normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
   const toDeviceLabel = (device: RemoteHeaderDeviceOption): string =>
     typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
       ? device.deviceName
@@ -409,7 +445,9 @@ export function RemoteWorkspaceDeviceSelector({
     ? toDeviceLabel(selectedDevice)
     : toFallbackDeviceLabel(selectedDeviceId);
   const selectedWorkspace =
-    workspaces.find(workspace => workspace.id === selectedWorkspaceId) ?? workspaces[0];
+    compatibleWorkspaces.find(workspace => workspace.id === selectedWorkspaceId) ??
+    compatibleWorkspaces[0] ??
+    workspaces[0];
   const selectedWorkspaceIconSrc = selectedWorkspace
     ? resolveWorkspaceIconSrc(selectedWorkspace)
     : null;

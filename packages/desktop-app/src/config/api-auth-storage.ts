@@ -776,6 +776,7 @@ export const getRemotePublicApiAuthHeaders = (): Record<string, string> => {
   const publicSessionId = getPublicChatAuthSessionId();
   if (publicSessionId) {
     headers[REMOTE_PUBLIC_AUTH_SESSION_HEADER] = publicSessionId;
+    headers['X-Aglit-Auth-Mode'] = 'session';
   }
 
   const csrfToken = readCookieValue(HOST_CSRF_COOKIE_NAME) ?? readCookieValue(LEGACY_CSRF_COOKIE_NAME);

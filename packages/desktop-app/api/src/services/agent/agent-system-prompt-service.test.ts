@@ -110,6 +110,34 @@ describe('agent system prompt tool approval guidance', () => {
     );
   });
 
+  it('allows provider-native built-ins and skills instead of forcing Aglit MCP tools first', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'image-agent',
+      name: 'Image Agent',
+      systemPrompt: '',
+      toolIds: ['p1_file', 'p1_system', 'p1_custom'],
+    } as any);
+
+    expect(prompt).not.toContain('Use only Aglit MCP tools first');
+    expect(prompt).toContain('use provider-native built-ins or skills directly');
+    expect(prompt).toContain('including image generation and image viewing');
+    expect(prompt).toContain('Do not wrap provider-native built-ins or skills');
+  });
+
+  it('hints ChatGPT or provider-native image editing for initial image-to-3D reference prep', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'image-to-3d-agent',
+      name: 'Image To 3D Agent',
+      systemPrompt: '',
+      toolIds: ['p1_custom', 'custom_web_chatgpt', 'custom_web_meshy_ai'],
+    } as any);
+
+    expect(prompt).toContain('IMAGE-TO-3D');
+    expect(prompt).toContain('prefer ChatGPT/custom_web_chatgpt');
+    expect(prompt).toContain('initial image edit/generation step');
+    expect(prompt).toContain('then (3) run the primary 3D generation tool path');
+  });
+
   it('hints configured credential lookup when the agent has p1_passwords access', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'login-agent',
@@ -409,6 +437,6 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('Start here.');
     expect(prompt).toContain('Skills (follow these workflows when relevant):');
     expect(prompt).toContain('- Grok');
-    expect(prompt.match(/Skills \(follow these workflows when relevant\):/g)).toHaveLength(1);
+    expect(prompt?.match(/Skills \(follow these workflows when relevant\):/g)).toHaveLength(1);
   });
 });
