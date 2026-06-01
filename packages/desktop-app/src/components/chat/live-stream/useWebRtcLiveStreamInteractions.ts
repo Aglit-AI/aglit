@@ -61,8 +61,6 @@ const shouldLogInputDebug = (): boolean =>
   (window.location.search.includes('debugInputEvents=1') ||
     window.localStorage.getItem('aglit.debugInputEvents') === '1');
 
-const shouldAttachWindowDragFallback = (): boolean => false;
-
 const logInputDebug = (event: string, details: Record<string, unknown>): void => {
   if (!shouldLogInputDebug()) {
     return;
@@ -1822,9 +1820,8 @@ export const useWebRtcLiveStreamInteractions = ({
     const attachListeners = (): void => {
       // The stream element owns pointer capture. A window-level capture fallback
       // races React pointer/mouse handlers and can downgrade drags into clicks.
-      if (!shouldAttachWindowDragFallback()) {
-        return;
-      }
+      return;
+      /* eslint-disable no-unreachable */
       if (cancelled || cleanupListeners) {
         return;
       }
@@ -1849,6 +1846,7 @@ export const useWebRtcLiveStreamInteractions = ({
         window.removeEventListener('mousemove', updateMouseDragTracking, true);
         window.removeEventListener('mouseup', finishMouseDragTracking, true);
       };
+      /* eslint-enable no-unreachable */
     };
 
     attachListeners();
