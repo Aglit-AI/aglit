@@ -16,6 +16,7 @@ const IGNORED_SEGMENTS = new Set([
   'dist-dev-electron',
   'build',
   'coverage',
+  '.cache',
   '.expo',
   '.next',
   'release',
@@ -99,13 +100,30 @@ const walk = currentPath => {
     return [];
   }
 
-  const stat = fs.statSync(currentPath);
+  let stat;
+  try {
+    stat = fs.statSync(currentPath);
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      return [];
+    }
+    throw error;
+  }
   if (stat.isFile()) {
     return isSourceFile(currentPath) ? [currentPath] : [];
   }
 
   const results = [];
-  for (const entry of fs.readdirSync(currentPath)) {
+  let entries;
+  try {
+    entries = fs.readdirSync(currentPath);
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      return [];
+    }
+    throw error;
+  }
+  for (const entry of entries) {
     results.push(...walk(path.join(currentPath, entry)));
   }
   return results;
