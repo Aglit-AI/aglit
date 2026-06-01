@@ -160,13 +160,7 @@ describe('ChatHistoryService', () => {
       'sessions',
       parentSessionId
     );
-    const childSessionPath = path.join(
-      tmpRoot,
-      'agents',
-      childAgentId,
-      'sessions',
-      childSessionId
-    );
+    const childSessionPath = path.join(tmpRoot, 'agents', childAgentId, 'sessions', childSessionId);
 
     fs.mkdirSync(parentSessionPath, { recursive: true });
     fs.mkdirSync(childSessionPath, { recursive: true });
@@ -208,6 +202,10 @@ describe('ChatHistoryService', () => {
       timestamp: '2026-03-21T02:00:02.000Z',
       metadata: {
         provider: 'mcp',
+        resolvedToolId: 'p1_chat',
+        displayName: 'Chat',
+        actionLabel: 'Send Message',
+        appIcon: 'https://cdn.example.com/chat.png',
         childSessionId,
         childAgentId,
         parentSessionId,
@@ -244,6 +242,12 @@ describe('ChatHistoryService', () => {
         childAgentId,
         status: 'completed',
         title: 'Research item A',
+        toolPresentation: expect.objectContaining({
+          resolvedToolId: 'p1_chat',
+          displayName: 'Chat',
+          actionLabel: 'Send Message',
+          appIcon: 'https://cdn.example.com/chat.png',
+        }),
       }),
     ]);
   });
