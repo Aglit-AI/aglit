@@ -16,8 +16,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 (globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
+(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
 
 const TEST_APP_DATA_PATH = path.join(os.tmpdir(), 'test-app-data');
 const TEST_USER_DATA_PATH = path.join(os.tmpdir(), 'test-user-data');
@@ -700,6 +703,71 @@ describe('ChatTool', () => {
         })
       );
       expect(result._meta?.sessionId).toBe('generated-session');
+
+      scheduleSpy.mockRestore();
+      generateSessionIdSpy.mockRestore();
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('should create a child session for delegated chats instead of reusing another agent context', async () => {
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      const contextSessionPath = path.join(
+        TEST_USER_DATA_PATH,
+        'agents',
+        'test-agent',
+        'sessions',
+        'context-seeded-session'
+      );
+      const contextConversationPath = path.join(contextSessionPath, 'conversation.jsonl');
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target === contextSessionPath || target === contextConversationPath) return true;
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+      const generateSessionIdSpy = jest
+        .spyOn(chatTool as any, 'generateSessionId')
+        .mockReturnValue('delegated-child-session');
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Delegate from a parent session',
+          agentId: 'test-agent',
+          await_response: false,
+        } as any,
+        {
+          id: 'parent-tool-execution',
+          agentId: 'root-agent',
+          sessionId: 'context-seeded-session',
+        } as ToolExecutionContext & { id: string }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockSessionManager.initializeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'delegated-child-session',
+        })
+      );
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'delegated-child-session',
+        })
+      );
+      expect(result._meta?.sessionId).toBe('delegated-child-session');
+      expect(result._meta?.spawnedSubsession).toEqual({
+        parentSessionId: 'context-seeded-session',
+        parentAgentId: 'root-agent',
+        parentToolExecutionId: 'parent-tool-execution',
+        childSessionId: 'delegated-child-session',
+        childAgentId: 'test-agent',
+      });
 
       scheduleSpy.mockRestore();
       generateSessionIdSpy.mockRestore();

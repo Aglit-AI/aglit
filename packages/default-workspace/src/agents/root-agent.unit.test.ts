@@ -47,6 +47,13 @@ test('Root agent prompt includes proactive environment recovery guidance', () =>
   assert.match(ROOT_AGENT.systemPrompt, /Never approve your own pending tool executions/i);
 });
 
+test('Root agent delegation prompt inherits provider settings by default', () => {
+  assert.match(ROOT_AGENT.systemPrompt, /Omit provider\/model arguments by default/i);
+  assert.match(ROOT_AGENT.systemPrompt, /inherits the target agent's configured provider settings/i);
+  assert.match(ROOT_AGENT.systemPrompt, /pass provider\/model only when the user explicitly asks/i);
+  assert.doesNotMatch(ROOT_AGENT.systemPrompt, /Prefer `provider: "aglit"`/i);
+});
+
 test('Root agent image-to-3D workflow prefers provider-native imagegen over ChatGPT cleanup', () => {
   assert.match(ROOT_AGENT.systemPrompt, /IMAGE-TO-3D model workflow order/i);
   assert.match(ROOT_AGENT.systemPrompt, /native `imagegen` skill/i);

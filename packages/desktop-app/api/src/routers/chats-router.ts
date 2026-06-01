@@ -1528,6 +1528,74 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const getChatHandler = async (req: Request, res: Response) => {
+    try {
+      const sessionId = req.params.sessionId?.trim();
+      if (!sessionId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId is required',
+        });
+      }
+
+      const explicitAgentId =
+        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
+          ? req.query.agentId.trim()
+          : undefined;
+      const agentId = resolveAgentIdForSession(sessionId, explicitAgentId, storageManager);
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required or must be inferable from sessionId',
+        });
+      }
+
+      const parseBooleanQuery = (name: string, defaultValue: boolean): boolean => {
+        const value = req.query[name];
+        if (typeof value !== 'string') {
+          return defaultValue;
+        }
+        return value === 'true' ? true : value === 'false' ? false : defaultValue;
+      };
+      const parsePositiveIntQuery = (name: string): number | undefined => {
+        const value = req.query[name];
+        if (typeof value !== 'string') {
+          return undefined;
+        }
+        const parsed = Number.parseInt(value, 10);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+      };
+
+      const conversation = await chatHistoryService.getConversationById(sessionId, agentId, {
+        includeMessages: parseBooleanQuery('includeMessages', true),
+        includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
+        includeFullToolData: parseBooleanQuery('includeFullToolData', true),
+        messageLimit: parsePositiveIntQuery('messageLimit'),
+        messageOffset: parsePositiveIntQuery('messageOffset'),
+        toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit'),
+        toolExecutionOffset: parsePositiveIntQuery('toolExecutionOffset'),
+      });
+
+      if (!conversation) {
+        return res.status(404).json({
+          success: false,
+          error: 'Conversation not found',
+        });
+      }
+
+      return res.json({
+        success: true,
+        conversation,
+      });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to get chat:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to get chat',
+      });
+    }
+  };
+
   const initSessionHandler = async (req: Request, res: Response) => {
     const agentIdQuery = req.query?.agentId;
     const bodyAgentId = toTrimmedString(req.body?.agentId);
@@ -1723,6 +1791,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       method: 'GET',
       handler: activeSessionsStreamHandler,
       streaming: true,
+    },
+    {
+      path: '/:sessionId',
+      method: 'GET',
+      handler: getChatHandler,
     },
     // Provider invocation stream (SSE for starting sessions)
     {

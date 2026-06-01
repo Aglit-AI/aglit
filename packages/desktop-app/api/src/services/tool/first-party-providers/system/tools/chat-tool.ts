@@ -502,7 +502,7 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('message or audio_path is required for send_message action.');
     }
 
-    const agentId = this.resolveAgentId(args.agent_id, context);
+    const agentId = this.resolveSendMessageAgentId(args, context);
     if (!agentId) {
       return this.createErrorResult('Agent ID is required.');
     }
@@ -533,7 +533,7 @@ export class ChatTool extends ChatInvocationTool {
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
       );
     }
-    const contextSessionId = this.resolveSessionId(undefined, context);
+    const contextSessionId = this.resolveReusableContextSessionId(agentId, context);
     const sessionId =
       explicitSessionId ??
       explicitCreateSessionId ??
@@ -671,7 +671,7 @@ export class ChatTool extends ChatInvocationTool {
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
       );
     }
-    const contextSessionId = this.resolveSessionId(undefined, context);
+    const contextSessionId = this.resolveReusableContextSessionId(agentId, context);
     const sessionId =
       explicitSessionId ??
       explicitCreateSessionId ??
@@ -2303,6 +2303,28 @@ export class ChatTool extends ChatInvocationTool {
       childSessionId,
       childAgentId,
     };
+  }
+
+  private resolveSendMessageAgentId(
+    args: { agent_id?: unknown; agentId?: unknown },
+    context?: ToolExecutionContext
+  ): string | null {
+    return this.resolveAgentId(args.agent_id ?? args.agentId, context);
+  }
+
+  private resolveReusableContextSessionId(
+    targetAgentId: string,
+    context?: ToolExecutionContext
+  ): string | null {
+    const contextSessionId = this.resolveSessionId(undefined, context);
+    if (!contextSessionId || contextSessionId === 'hidden') {
+      return contextSessionId;
+    }
+    const contextAgentId = context?.agentId?.trim();
+    if (contextAgentId && contextAgentId !== targetAgentId) {
+      return null;
+    }
+    return contextSessionId;
   }
 
   private async createNewSession(

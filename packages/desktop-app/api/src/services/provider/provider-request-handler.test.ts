@@ -2,6 +2,7 @@
 /** @jest-environment node */
 
 import { ReadableStream } from 'node:stream/web';
+import * as crypto from 'node:crypto';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 (globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
@@ -13,6 +14,8 @@ import {
   buildAglitFailoverThought,
   buildAglitFailoverThoughtMetadata,
   containsRecoveryScaffold,
+  createLocalDevModelProxyAccessToken,
+  resolveAglitPublicModelProxyAccessToken,
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 
@@ -132,6 +135,103 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
         aglitRoutedAttempt: false,
       })
     ).toBe(false);
+  });
+});
+
+describe('resolveAglitPublicModelProxyAccessToken', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('mints a local dev model proxy token when no request/env/oauth token exists', async () => {
+    process.env.NODE_ENV = 'development';
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY = 'x'.repeat(64);
+    delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    delete process.env.AGLIT_DEV_MODEL_PROXY_EMAIL;
+
+    const storageManager = {
+      get: jest.fn().mockResolvedValue({
+        userSessions: {
+          inactive: {
+            user: {
+              email: 'Allen@Aglit.AI',
+              userId: 'user-123',
+            },
+            session: {
+              isActive: false,
+              lastActivity: '2026-05-31T00:00:00.000Z',
+            },
+          },
+        },
+      }),
+    };
+
+    const resolution = await resolveAglitPublicModelProxyAccessToken(storageManager as any, null);
+
+    expect(resolution.source).toBe('local-dev-worker-identity');
+    expect(resolution.token).toMatch(/^aglit_model_proxy_v1\./);
+    expect(resolution.diagnostics).toMatchObject({
+      hasRequestScopedToken: false,
+      hasEnvToken: false,
+      hasDesktopOAuthToken: false,
+      hasLocalDevWorkerIdentityKey: true,
+      localDevIdentitySource: 'stored-oauth-session',
+      localDevIdentityEmailDomain: 'aglit.ai',
+    });
+  });
+
+  it('keeps local fallback available when no local dev signing material exists', async () => {
+    process.env.NODE_ENV = 'development';
+    delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
+    delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+
+    const resolution = await resolveAglitPublicModelProxyAccessToken(
+      { get: jest.fn().mockResolvedValue(null) } as any,
+      null
+    );
+
+    expect(resolution).toMatchObject({
+      token: null,
+      source: null,
+      diagnostics: {
+        hasLocalDevWorkerIdentityKey: false,
+      },
+    });
+    expect(resolution.diagnostics.unavailableReasons).toContain(
+      'missing_local_dev_worker_identity_secret'
+    );
+  });
+});
+
+describe('createLocalDevModelProxyAccessToken', () => {
+  it('creates tokens compatible with the public model proxy verifier format', () => {
+    const secret = 'local-dev-secret-material-with-enough-length';
+    const token = createLocalDevModelProxyAccessToken({
+      secretMaterial: secret,
+      email: 'Allen@Aglit.AI',
+      userId: 'user-123',
+    });
+
+    expect(token).toMatch(/^aglit_model_proxy_v1\./);
+    const [, encodedPayload, encodedSignature] = token!.split('.');
+    const expectedSignature = crypto
+      .createHmac('sha256', secret)
+      .update(encodedPayload)
+      .digest('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
+
+    expect(encodedSignature).toBe(expectedSignature);
+    expect(payload).toMatchObject({
+      scope: 'model-proxy',
+      email: 'allen@aglit.ai',
+      userId: 'user-123',
+    });
+    expect(typeof payload.nonce).toBe('string');
   });
 });
 
