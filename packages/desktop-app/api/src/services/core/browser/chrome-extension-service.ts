@@ -1608,7 +1608,7 @@ export class ChromeExtensionService {
 
   private getNativeHostNamesForInstall(): string[] {
     if (this.isDevUserDataPath()) {
-      return [NATIVE_HOST_NAMES.dev, NATIVE_HOST_NAMES.legacy, NATIVE_HOST_NAMES.prod];
+      return [NATIVE_HOST_NAMES.dev, NATIVE_HOST_NAMES.legacy];
     }
     return [NATIVE_HOST_NAMES.prod, NATIVE_HOST_NAMES.legacy];
   }

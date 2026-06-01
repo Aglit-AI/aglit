@@ -556,17 +556,20 @@ function normalizeRunAt(runAt) {
 }
 
 function logUserScriptEvent(event) {
-  if (!nativePort) {
+  const ports = getConnectedNativePorts();
+  if (ports.length === 0) {
     return;
   }
-  try {
-    nativePort.postMessage({
-      type: 'userScriptLog',
-      timestamp: Date.now(),
-      ...event,
-    });
-  } catch (error) {
-    console.warn('[Aglit] Failed to send user script log:', error?.message || error);
+  for (const port of ports) {
+    try {
+      port.postMessage({
+        type: 'userScriptLog',
+        timestamp: Date.now(),
+        ...event,
+      });
+    } catch (error) {
+      console.warn('[Aglit] Failed to send user script log:', error?.message || error);
+    }
   }
 }
 
@@ -944,6 +947,7 @@ function sendNativeHostDirectRequest(
   timeoutMs = SHARED_SCRIPT_REQUEST_TIMEOUT_MS
 ) {
   return new Promise(resolve => {
+    const nativePort = getPrimaryNativePort();
     if (!nativePort) {
       resolve({ ok: false, error: 'native_host_unavailable' });
       return;
@@ -974,6 +978,7 @@ function sendNativeHostDirectRequest(
 
 function sendSharedScriptRequest(type, payload = {}) {
   return new Promise(resolve => {
+    const nativePort = getPrimaryNativePort();
     if (!nativePort) {
       resolve({ ok: false, error: 'native_host_unavailable' });
       return;
@@ -1105,7 +1110,7 @@ async function hydrateScriptsFromSharedStore(localScripts) {
   if (sharedScriptsHydrated || sharedScriptsHydrating) {
     return;
   }
-  if (!nativePort) {
+  if (!getPrimaryNativePort()) {
     return;
   }
 
@@ -3927,7 +3932,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'createWebToolTask':
         return handleCreateWebToolTask(message);
       case 'getNativeStatus':
-        return { ok: true, connected: nativePort !== null };
+        return {
+          ok: true,
+          connected: hasNativeHostConnection(),
+          connectedHosts: getConnectedNativeHostNames(),
+        };
       case 'recordActionEvent':
         return handleRecordActionEvent(message, sender);
       case 'recorderReady':
@@ -4134,52 +4143,51 @@ chrome.downloads.onChanged.addListener(delta => {
     return; // Not tracking this download
   }
 
-  // Send progress updates via native messaging
-  if (nativePort) {
-    const progressUpdate = {
-      type: 'downloadProgress',
-      downloadId,
-      streamId: trackingInfo.streamId,
-      delta,
-    };
+  const progressUpdate = {
+    type: 'downloadProgress',
+    downloadId,
+    streamId: trackingInfo.streamId,
+    delta,
+  };
 
-    // State change (in_progress, interrupted, complete)
-    if (delta.state) {
-      progressUpdate.state = delta.state.current;
-      trackingInfo.status = delta.state.current;
+  // State change (in_progress, interrupted, complete)
+  if (delta.state) {
+    progressUpdate.state = delta.state.current;
+    trackingInfo.status = delta.state.current;
 
-      if (delta.state.current === 'complete') {
-        progressUpdate.completedAt = Date.now();
-        progressUpdate.duration = Date.now() - trackingInfo.startTime;
-      }
+    if (delta.state.current === 'complete') {
+      progressUpdate.completedAt = Date.now();
+      progressUpdate.duration = Date.now() - trackingInfo.startTime;
     }
+  }
 
-    // Progress update (bytes received)
-    if (delta.bytesReceived) {
-      progressUpdate.bytesReceived = delta.bytesReceived.current;
-    }
+  // Progress update (bytes received)
+  if (delta.bytesReceived) {
+    progressUpdate.bytesReceived = delta.bytesReceived.current;
+  }
 
-    if (delta.totalBytes) {
-      progressUpdate.totalBytes = delta.totalBytes.current;
-    }
+  if (delta.totalBytes) {
+    progressUpdate.totalBytes = delta.totalBytes.current;
+  }
 
-    // File path available (only on completion)
-    if (delta.filename) {
-      progressUpdate.fileName = delta.filename.current;
-    }
+  // File path available (only on completion)
+  if (delta.filename) {
+    progressUpdate.fileName = delta.filename.current;
+  }
 
-    // Error
-    if (delta.error) {
-      progressUpdate.error = delta.error.current;
-    }
+  // Error
+  if (delta.error) {
+    progressUpdate.error = delta.error.current;
+  }
 
-    // Pause/resume state
-    if (delta.paused !== undefined) {
-      progressUpdate.paused = delta.paused.current;
-    }
+  // Pause/resume state
+  if (delta.paused !== undefined) {
+    progressUpdate.paused = delta.paused.current;
+  }
 
+  for (const port of getConnectedNativePorts()) {
     try {
-      nativePort.postMessage(progressUpdate);
+      port.postMessage(progressUpdate);
     } catch (error) {
       console.warn('[Aglit] Failed to send download progress:', error.message);
     }
@@ -4196,7 +4204,6 @@ chrome.downloads.onChanged.addListener(delta => {
 // ─── Native Messaging Support ────────────────────────────────────────────────
 // Listen for messages from the desktop app via native messaging
 
-let nativePort = null;
 const NATIVE_HOSTS = {
   legacy: 'com.aglit.ai.chrome_bridge',
   dev: 'com.aglit.ai.chrome_bridge.dev',
@@ -4204,9 +4211,9 @@ const NATIVE_HOSTS = {
 };
 const NATIVE_HOST_KEEPALIVE_ALARM = 'aglit-native-host-keepalive';
 const NATIVE_HOST_KEEPALIVE_MINUTES = 1;
-let nativeHostReconnectTimer = null;
-let nativeHostReconnectAttempts = 0;
-let nativeHostCandidateIndex = 0;
+const nativePortsByHostName = new Map();
+const nativeHostReconnectTimers = new Map();
+const nativeHostReconnectAttempts = new Map();
 const NATIVE_HOST_RECONNECT_BASE_MS = 500;
 const NATIVE_HOST_RECONNECT_MAX_MS = 8000;
 const NATIVE_MESSAGE_RESULT_CACHE_TTL_MS = 45000;
@@ -4249,22 +4256,22 @@ function getNativeHostCandidates() {
     : [NATIVE_HOSTS.dev, NATIVE_HOSTS.legacy, NATIVE_HOSTS.prod];
 }
 
-function getCurrentNativeHostCandidate() {
-  const candidates = getNativeHostCandidates();
-  if (candidates.length === 0) {
-    return NATIVE_HOSTS.legacy;
-  }
-  const index =
-    ((nativeHostCandidateIndex % candidates.length) + candidates.length) % candidates.length;
-  return candidates[index];
+function getConnectedNativeHostNames() {
+  return getNativeHostCandidates().filter(hostName => nativePortsByHostName.has(hostName));
 }
 
-function advanceNativeHostCandidate() {
-  const candidates = getNativeHostCandidates();
-  if (candidates.length <= 1) {
-    return;
-  }
-  nativeHostCandidateIndex = (nativeHostCandidateIndex + 1) % candidates.length;
+function getConnectedNativePorts() {
+  return getConnectedNativeHostNames()
+    .map(hostName => nativePortsByHostName.get(hostName))
+    .filter(Boolean);
+}
+
+function getPrimaryNativePort() {
+  return getConnectedNativePorts()[0] || null;
+}
+
+function hasNativeHostConnection() {
+  return getPrimaryNativePort() !== null;
 }
 
 function scheduleNativeHostKeepalive() {
@@ -4305,29 +4312,31 @@ async function ensureOffscreenDocument() {
   await offscreenSetupPromise;
 }
 
-function scheduleNativeHostReconnect() {
-  if (nativeHostReconnectTimer) {
+function scheduleNativeHostReconnect(hostName) {
+  if (nativeHostReconnectTimers.has(hostName)) {
     return;
   }
+  const attempts = nativeHostReconnectAttempts.get(hostName) || 0;
   const delay = Math.min(
     NATIVE_HOST_RECONNECT_MAX_MS,
-    NATIVE_HOST_RECONNECT_BASE_MS * 2 ** nativeHostReconnectAttempts
+    NATIVE_HOST_RECONNECT_BASE_MS * 2 ** attempts
   );
-  nativeHostReconnectAttempts = Math.min(nativeHostReconnectAttempts + 1, 10);
-  nativeHostReconnectTimer = setTimeout(() => {
-    nativeHostReconnectTimer = null;
-    connectToNativeHost();
+  nativeHostReconnectAttempts.set(hostName, Math.min(attempts + 1, 10));
+  const timer = setTimeout(() => {
+    nativeHostReconnectTimers.delete(hostName);
+    connectToNativeHostName(hostName);
   }, delay);
+  nativeHostReconnectTimers.set(hostName, timer);
 }
 
-function connectToNativeHost() {
-  if (nativePort) {
+function connectToNativeHostName(nativeHostName) {
+  if (nativePortsByHostName.has(nativeHostName)) {
     return;
   }
 
-  const nativeHostName = getCurrentNativeHostCandidate();
   try {
-    nativePort = chrome.runtime.connectNative(nativeHostName);
+    const nativePort = chrome.runtime.connectNative(nativeHostName);
+    nativePortsByHostName.set(nativeHostName, nativePort);
 
     nativePort.onMessage.addListener(async message => {
       const responsePort = nativePort;
@@ -4382,29 +4391,25 @@ function connectToNativeHost() {
       const err = chrome.runtime.lastError;
       if (err) {
         console.warn('[Aglit] Native host disconnected:', nativeHostName, err.message);
-        const normalizedError = String(err.message || '').toLowerCase();
-        if (
-          normalizedError.includes('host not found') ||
-          normalizedError.includes('not found') ||
-          normalizedError.includes('forbidden') ||
-          normalizedError.includes('not registered')
-        ) {
-          advanceNativeHostCandidate();
-        }
       }
-      nativePort = null;
-      sharedScriptRequests.clear();
-      nativeHostDirectRequests.clear();
+      if (nativePortsByHostName.get(nativeHostName) === nativePort) {
+        nativePortsByHostName.delete(nativeHostName);
+      }
+      if (!hasNativeHostConnection()) {
+        sharedScriptRequests.clear();
+        nativeHostDirectRequests.clear();
+      }
       nativeMessageInFlightByClientRequestId.clear();
       nativeMessageResultCacheByClientRequestId.clear();
-      scheduleNativeHostReconnect();
+      scheduleNativeHostReconnect(nativeHostName);
     });
 
     console.log('[Aglit] Connected to native messaging host:', nativeHostName);
-    nativeHostReconnectAttempts = 0;
-    if (nativeHostReconnectTimer) {
-      clearTimeout(nativeHostReconnectTimer);
-      nativeHostReconnectTimer = null;
+    nativeHostReconnectAttempts.set(nativeHostName, 0);
+    const reconnectTimer = nativeHostReconnectTimers.get(nativeHostName);
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      nativeHostReconnectTimers.delete(nativeHostName);
     }
     fireAndForget(
       hydrateScriptsFromSharedStore(state.userScripts),
@@ -4412,9 +4417,14 @@ function connectToNativeHost() {
     );
   } catch (error) {
     console.warn('[Aglit] Failed to connect to native host:', nativeHostName, error.message);
-    advanceNativeHostCandidate();
-    nativePort = null;
-    scheduleNativeHostReconnect();
+    nativePortsByHostName.delete(nativeHostName);
+    scheduleNativeHostReconnect(nativeHostName);
+  }
+}
+
+function connectToNativeHost() {
+  for (const nativeHostName of getNativeHostCandidates()) {
+    connectToNativeHostName(nativeHostName);
   }
 }
 
@@ -4448,7 +4458,7 @@ chrome.runtime.onConnect.addListener(port => {
   }
   offscreenKeepalivePort = port;
   port.onMessage.addListener(() => {
-    if (!nativePort) {
+    if (!hasNativeHostConnection()) {
       connectToNativeHost();
     }
   });

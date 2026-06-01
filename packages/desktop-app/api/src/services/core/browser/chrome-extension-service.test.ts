@@ -177,14 +177,22 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(discoverSpy).toHaveBeenCalled();
   });
 
-  it('installs prod, legacy, and dev native host names in dev mode', async () => {
+  it('installs only dev-owned native host names in dev mode', async () => {
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
 
     expect(service.getNativeHostNamesForInstall()).toEqual([
       'com.aglit.ai.chrome_bridge.dev',
       'com.aglit.ai.chrome_bridge',
+    ]);
+  });
+
+  it('installs only prod-owned native host names in prod mode', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    expect(service.getNativeHostNamesForInstall()).toEqual([
       'com.aglit.ai.chrome_bridge.prod',
+      'com.aglit.ai.chrome_bridge',
     ]);
   });
 
