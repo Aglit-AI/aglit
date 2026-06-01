@@ -20,6 +20,11 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
+import {
+  appendSessionTimelineEntry,
+  ensureSessionTimeline,
+  readRecentSessionTimelineEntries,
+} from '../../../../chat/session-timeline-log';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 
@@ -236,6 +241,61 @@ function estimateSpeechDurationSeconds(text: string): number {
   }
   const estimated = cleaned.length / 14;
   return Math.max(1.5, Math.min(12, estimated));
+}
+
+function normalizeSpeechTimelineText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function persistAvatarSpeechToTimeline(options: {
+  agentId?: string;
+  sessionId?: string;
+  text: string;
+  audioPath?: string | null;
+  source?: string;
+}): void {
+  const { agentId, sessionId, text, audioPath, source = 'avatar_speak' } = options;
+  const displayText = text.trim();
+  if (!agentId || !sessionId || !displayText) {
+    return;
+  }
+
+  const sessionPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId
+  );
+  const normalized = normalizeSpeechTimelineText(displayText);
+
+  try {
+    ensureSessionTimeline(sessionPath);
+    const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 20 });
+    const alreadyLogged = recentEntries.some(entry => {
+      if (entry.role !== 'assistant' || typeof entry.content !== 'string') {
+        return false;
+      }
+      return normalizeSpeechTimelineText(entry.content) === normalized;
+    });
+    if (alreadyLogged) {
+      return;
+    }
+
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: displayText,
+      timestamp: new Date().toISOString(),
+      metadata: {
+        messageType: 'message',
+        fromVoiceSpeech: true,
+        source,
+        ...(audioPath ? { audioPath } : {}),
+      },
+    });
+  } catch (error) {
+    console.warn('[AvatarTool] Failed to persist speech to session timeline:', error);
+  }
 }
 
 const DEFAULT_AVATAR_FILE_TTS_TIMEOUT_MS = 20_000;
@@ -1231,7 +1291,9 @@ export class AvatarTool extends BaseTool {
                     // Fall through to Cartesia
                   }
                 } else {
-                  console.warn('[AvatarTool] Custom TTS endpoint not found or lacks TTS capability');
+                  console.warn(
+                    '[AvatarTool] Custom TTS endpoint not found or lacks TTS capability'
+                  );
                 }
               }
             } catch (err) {
@@ -1462,6 +1524,17 @@ export class AvatarTool extends BaseTool {
               updatedAt: Date.now(),
             });
           }
+          persistAvatarSpeechToTimeline({
+            agentId: context?.agentId,
+            sessionId: context?.sessionId,
+            text: displayText,
+            audioPath: streamed || audioSkipped || ttsDegradedReason ? null : audioPath,
+            source: force_file
+              ? 'avatar_speak_file'
+              : streamed
+                ? 'avatar_speak_stream'
+                : 'avatar_speak',
+          });
           await this.postEmailRelayForSpeak(displayText, context);
           break;
         }

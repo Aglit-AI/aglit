@@ -490,6 +490,7 @@ export async function synthesizeCartesiaToFile(
   } as any);
 
   const audio = Buffer.from(await response.arrayBuffer());
+  await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
   await fs.promises.writeFile(outputPath, audio);
   return {
     path: outputPath,

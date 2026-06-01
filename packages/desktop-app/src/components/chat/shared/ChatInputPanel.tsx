@@ -105,7 +105,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   showEnqueueButtonOverride,
   followUpHelperText,
   layout,
-  voiceInputMode = 'dictation',
   voiceModeActiveOverride,
   isLoadingOverride,
   attachment,
@@ -144,8 +143,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const { t } = useTypedTranslation();
   const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
-  const requestDictationStart = useVoiceSessionStore(state => state.requestDictationStart);
-  const requestDictationStop = useVoiceSessionStore(state => state.requestDictationStop);
   const clearSuggestion = useVoiceSessionStore(state => state.clearSuggestion);
   const voiceState = useVoiceSession(sessionId);
   const pendingSuggestion = useVoiceSessionStore(
@@ -157,10 +154,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     if (storeState === 'processing') return 'processing';
     return 'idle';
   }, [voiceState.recordingState]);
-  const audioLevel = voiceState.micAudioLevel;
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
-  const isDictating = voiceState.isDictating;
-  const isVoiceActive = isVoiceMode || (recordingState !== 'idle' && !isDictating);
+  const audioLevel = voiceState.micAudioLevel;
+  const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
   const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
@@ -205,53 +201,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     },
     [isStreaming, sessionId]
   );
-  const handleMicrophoneClick = useCallback(() => {
-    console.log('[ChatInputPanel] microphone click', {
-      sessionId,
-      isVoiceMode: isVoiceActive,
-      isDictating,
-      voiceInputMode,
-      recordingState,
-    });
-    if (isVoiceActive) {
-      analyticsService.trackEvent('chat_mic_clicked', {
-        session_id: sessionId,
-        action: 'stop_voice_mode',
-      });
-      requestVoiceStop(sessionId);
-      return;
-    }
-    if (isDictating) {
-      analyticsService.trackEvent('chat_mic_clicked', {
-        session_id: sessionId,
-        action: 'stop_dictation',
-      });
-      requestDictationStop(sessionId);
-      return;
-    }
-    if (voiceInputMode === 'voice') {
-      analyticsService.trackEvent('chat_mic_clicked', {
-        session_id: sessionId,
-        action: 'start_voice_mode',
-      });
-      requestVoiceStart(sessionId);
-      return;
-    }
-    analyticsService.trackEvent('chat_mic_clicked', {
-      session_id: sessionId,
-      action: 'start_dictation',
-    });
-    requestDictationStart(sessionId);
-  }, [
-    isVoiceActive,
-    isDictating,
-    voiceInputMode,
-    requestVoiceStart,
-    requestVoiceStop,
-    requestDictationStart,
-    requestDictationStop,
-    sessionId,
-  ]);
   const trimmedMessage = followUpMessage.trim();
   const visibleFollowUpSuggestions = useMemo(() => {
     const directSuggestions = sanitizeSuggestionList(
@@ -407,6 +356,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'h-10 px-3 py-2 overflow-hidden'
       : 'h-8 px-3 py-1.5 overflow-hidden';
   const hasAttachment = Boolean(pendingAttachment);
+  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort;
+  const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
   const actionIconSize = isInlineLayout ? 15 : 14;
   const attachedInput = useMemo(() => {
@@ -472,6 +423,35 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       })
     );
   }, [sessionId, sketchStreamId]);
+  const handlePrimaryActionClick = useCallback(() => {
+    if (shouldShowSpeakAction) {
+      analyticsService.trackEvent('chat_speak_button_clicked', {
+        session_id: sessionId,
+        is_voice_active: isVoiceActive ? 1 : 0,
+      });
+      if (isVoiceActive) {
+        requestVoiceStop(sessionId);
+      } else {
+        requestVoiceStart(sessionId);
+      }
+      return;
+    }
+    analyticsService.trackEvent('chat_send_button_clicked', {
+      session_id: sessionId,
+      message_length: followUpMessage.trim().length,
+      has_attachment: pendingAttachment ? 1 : 0,
+    });
+    onSendClick();
+  }, [
+    followUpMessage,
+    isVoiceActive,
+    onSendClick,
+    pendingAttachment,
+    requestVoiceStart,
+    requestVoiceStop,
+    sessionId,
+    shouldShowSpeakAction,
+  ]);
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !suggestions?.onSuggestionClick) return null;
     return (
@@ -582,16 +562,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               allowVideoCapture={allowVideoCapture}
               allowSketchCapture={allowSketchCapture}
               showAttachmentSummary={false}
-              renderTrailing={
-                <VoiceWaveButton
-                  onClick={handleMicrophoneClick}
-                  disabled={false}
-                  recordingState={recordingState}
-                  audioLevel={audioLevel}
-                  size={isInlineLayout ? 36 : 32}
-                  isVoiceMode={isVoiceActive}
-                />
-              }
             />
           </div>
           {/* Input */}
@@ -671,37 +641,44 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 />
               </button>
             ) : (
-              <button
-                onClick={() => {
-                  analyticsService.trackEvent('chat_send_button_clicked', {
-                    session_id: sessionId,
-                    message_length: followUpMessage.trim().length,
-                    has_attachment: pendingAttachment ? 1 : 0,
-                  });
-                  onSendClick();
-                }}
-                disabled={followUpDisabled}
-                className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 ${
-                  followUpDisabled
-                    ? 'cursor-not-allowed'
-                    : 'ring-2 ring-offset-2 ring-offset-[var(--aglit-theme-app-bg,#020617)] animate-pulse-glow'
-                }`}
-                style={
-                  followUpDisabled
-                    ? undefined
-                    : ({
-                        boxShadow:
-                          '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
-                        borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
-                        ['--tw-ring-color' as any]:
-                          'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
-                      } as CSSProperties)
-                }
-                type="button"
-                aria-label={t('chat.sendFollowUp')}
-              >
-                <Send size={actionIconSize} />
-              </button>
+              <>
+                {shouldShowSpeakAction ? (
+                  <VoiceWaveButton
+                    onClick={handlePrimaryActionClick}
+                    disabled={false}
+                    recordingState={recordingState}
+                    audioLevel={audioLevel}
+                    size={isInlineLayout ? 36 : 32}
+                    label="Speak"
+                    isVoiceMode={isVoiceActive}
+                  />
+                ) : (
+                  <button
+                    onClick={handlePrimaryActionClick}
+                    disabled={primaryActionDisabled}
+                    className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 ${
+                      primaryActionDisabled
+                        ? 'cursor-not-allowed'
+                        : 'ring-2 ring-offset-2 ring-offset-[var(--aglit-theme-app-bg,#020617)] animate-pulse-glow'
+                    }`}
+                    style={
+                      primaryActionDisabled
+                        ? undefined
+                        : ({
+                            boxShadow:
+                              '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
+                            borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
+                            ['--tw-ring-color' as any]:
+                              'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
+                          } as CSSProperties)
+                    }
+                    type="button"
+                    aria-label={t('chat.sendFollowUp')}
+                  >
+                    <Send size={actionIconSize} />
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

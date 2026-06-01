@@ -43,7 +43,7 @@ function ttsLog(...args: unknown[]): void {
 // ─── TTS Cache ────────────────────────────────────────────────────────────────
 
 const TTS_CACHE_DIR = path.join(PathManager.getUserDataPath(), 'cache', 'tts');
-const TTS_CACHE_ENABLED = false;
+const TTS_CACHE_ENABLED = process.env.AGLIT_TTS_CACHE_ENABLED !== '0';
 
 if (TTS_CACHE_ENABLED) {
   // Ensure cache directory exists
@@ -79,6 +79,10 @@ export function getTTSCacheKey(
  */
 export function getTTSCachePath(cacheKey: string): string {
   return path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+}
+
+async function ensureFileParentDir(filePath: string): Promise<void> {
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
 }
 
 function getTtsOutputPath(cacheKey?: string): string {
@@ -547,6 +551,7 @@ class VoiceTTSService {
           ttsLog(`📦 [TTS] Using cached: ${cacheKey}`);
           audioToStream = fs.readFileSync(cachePath);
         } else {
+          await ensureFileParentDir(cachePath);
           ttsLog(`🎤 [TTS] Generating single clip: voice=${voice}, speed=${speed}, lang=${lang}`);
           ttsLog('[TTS] Signed 3P device', getCartesiaSignedDeviceDiagnostics());
           const synthStart = Date.now();
@@ -722,6 +727,7 @@ export async function prewarmTTSCache(
     }
 
     try {
+      await ensureFileParentDir(cachePath);
       // Generate and cache the audio
       await synthesizeCartesiaToFile(cleanedPhrase, {
         outputPath: cachePath,
@@ -762,14 +768,36 @@ export async function generateSpeechWithSentenceSplitting(
   }
 
   try {
+    const resolvedVoice = voice || CARTESIA_DEFAULT_VOICE_ID;
+    const cacheKey = TTS_CACHE_ENABLED
+      ? getTTSCacheKey(cleanedText, {
+          voice: resolvedVoice,
+          speed,
+          lang,
+        })
+      : null;
+    const cachePath = cacheKey ? getTTSCachePath(cacheKey) : null;
+    if (cachePath && fs.existsSync(cachePath)) {
+      ttsLog(`📦 [TTS:File] Using cached clip: ${cacheKey}`);
+      if (cachePath !== outputPath) {
+        await ensureFileParentDir(outputPath);
+        await fs.promises.copyFile(cachePath, outputPath);
+      }
+      return { success: true };
+    }
+
     ttsLog(`🔊 [TTS:File] Generating single clip: "${cleanedText.slice(0, 60)}..."`);
     await synthesizeCartesiaToFile(cleanedText, {
-      outputPath,
-      voiceId: voice || CARTESIA_DEFAULT_VOICE_ID,
+      outputPath: cachePath ?? outputPath,
+      voiceId: resolvedVoice,
       modelId: CARTESIA_TTS_MODEL,
       speed,
       language: lang,
     });
+    if (cachePath && cachePath !== outputPath) {
+      await ensureFileParentDir(outputPath);
+      await fs.promises.copyFile(cachePath, outputPath);
+    }
   } catch (err) {
     return { success: false, error: `Synthesis failed: ${err}` };
   }

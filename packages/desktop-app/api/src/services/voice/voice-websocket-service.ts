@@ -103,16 +103,14 @@ import {
   MAX_AUDIO_BUFFER_BYTES,
   DEFAULT_STT_MODEL,
   calculateEnergy,
+  calculateSpeechActivity,
   calculateVADEnergy,
   SpeakerSegment,
   writeWavFile,
   trimSilence,
   filterGibberish,
 } from './voice-stt-service';
-import {
-  CARTESIA_DEFAULT_VOICE_ID,
-  prewarmCartesiaSpeech,
-} from './cartesia-speech-service';
+import { CARTESIA_DEFAULT_VOICE_ID, prewarmCartesiaSpeech } from './cartesia-speech-service';
 import { voiceWakeWordService } from './voice-wake-word-service';
 import type {
   ToolStartEventPayload,
@@ -230,6 +228,34 @@ function isTTSEcho(transcription: string, ttsText: string): boolean {
   return overlapRatio > 0.4; // 40% overlap threshold
 }
 
+function updateAmbientNoiseFloor(session: VoiceSession, energy: number): number {
+  const previous = session.ambientNoiseFloor ?? Math.min(energy, AMBIENT_NOISE_FLOOR_MAX);
+  const clampedEnergy = Math.min(energy, AMBIENT_NOISE_FLOOR_MAX);
+  const shouldAdapt =
+    energy <= Math.max(VAD_SPEECH_THRESHOLD, previous + AMBIENT_NOISE_MARGIN) ||
+    !session.isSpeaking;
+
+  if (shouldAdapt) {
+    session.ambientNoiseFloor =
+      previous === 0
+        ? clampedEnergy
+        : previous + (clampedEnergy - previous) * AMBIENT_NOISE_FLOOR_ALPHA;
+  }
+
+  return session.ambientNoiseFloor ?? previous;
+}
+
+function getAdaptiveSpeechThreshold(noiseFloor: number | undefined): number {
+  if (!Number.isFinite(noiseFloor) || !noiseFloor || noiseFloor <= 0) {
+    return VAD_SPEECH_THRESHOLD;
+  }
+  return Math.max(
+    VAD_SPEECH_THRESHOLD,
+    noiseFloor + AMBIENT_NOISE_MARGIN,
+    noiseFloor * AMBIENT_NOISE_MULTIPLIER
+  );
+}
+
 // ─── VAD Constants (from voice-stt-service) ───────────────────────────────────
 // These are re-exported aliases for backward compatibility within this file
 const VAD_SILENCE_THRESHOLD = VAD_CONFIG.silenceThreshold;
@@ -250,6 +276,10 @@ const BYTES_PER_SAMPLE = VAD_CONFIG.bytesPerSample;
 const UTTERANCE_TIMEOUT_MS = VAD_TIMING_CONFIG.utteranceTimeoutMs;
 const UTTERANCE_MAX_DURATION_MS = VAD_TIMING_CONFIG.utteranceMaxDurationMs;
 const VOICE_STT_MODEL = DEFAULT_STT_MODEL;
+const AMBIENT_NOISE_FLOOR_ALPHA = Number(process.env.AGLIT_VAD_NOISE_FLOOR_ALPHA) || 0.04;
+const AMBIENT_NOISE_FLOOR_MAX = Number(process.env.AGLIT_VAD_NOISE_FLOOR_MAX) || 0.012;
+const AMBIENT_NOISE_MARGIN = Number(process.env.AGLIT_VAD_NOISE_MARGIN) || 0.004;
+const AMBIENT_NOISE_MULTIPLIER = Number(process.env.AGLIT_VAD_NOISE_MULTIPLIER) || 1.6;
 // Wake word VAD should allow longer pauses before cutting off.
 // Increased from 1200ms to 1800ms to reduce mid-sentence cutoffs (e.g. "roku" -> "ro-")
 const WAKE_WORD_SILENCE_MS = Math.max(VAD_SILENCE_DURATION_MS, 1500);
@@ -399,6 +429,8 @@ interface VoiceSession {
   lastFrameHeartbeatAt?: number;
   /** Last energy level for debugging */
   lastEnergy?: number;
+  /** Adaptive baseline for steady ambient noise before speech starts */
+  ambientNoiseFloor?: number;
   /** Peak energy during current speech burst (for relative drop detection) */
   peakEnergy: number;
   /** When energy first dropped below threshold (for sustained drop detection) */
@@ -1149,7 +1181,9 @@ class VoiceWebSocketService {
       return;
     }
 
-    const existingConnection = connectionKey ? this.connectionKeyIndex.get(connectionKey) : undefined;
+    const existingConnection = connectionKey
+      ? this.connectionKeyIndex.get(connectionKey)
+      : undefined;
     if (connectionKey && existingConnection && existingConnection !== sessionId) {
       const existingSession = this.sessions.get(existingConnection);
       if (existingSession?.ws.readyState === WebSocket.OPEN) {
@@ -2483,16 +2517,24 @@ class VoiceWebSocketService {
     // Calculate audio energy for VAD
     const energy = calculateEnergy(decryptedData);
     session.lastEnergy = energy; // Store for silence check interval
+    const ambientNoiseFloor =
+      !session.isSpeaking && !session.wakeWordIsSpeaking && !session.ttsPlaying
+        ? updateAmbientNoiseFloor(session, energy)
+        : session.ambientNoiseFloor;
+    const adaptiveSpeechThreshold = getAdaptiveSpeechThreshold(ambientNoiseFloor);
     const lastFrameHeartbeatAt = session.lastFrameHeartbeatAt ?? 0;
     const framesSinceHeartbeat = session.frameCount - (session.lastFrameHeartbeatCount ?? 0);
-    if (!session.micMuted && (framesSinceHeartbeat >= 250 || Date.now() - lastFrameHeartbeatAt >= 10_000)) {
+    if (
+      !session.micMuted &&
+      (framesSinceHeartbeat >= 250 || Date.now() - lastFrameHeartbeatAt >= 10_000)
+    ) {
       session.lastFrameHeartbeatAt = Date.now();
       session.lastFrameHeartbeatCount = session.frameCount;
       voiceLog(
-        `🎤 [VoiceWS] Audio frame heartbeat sessionId=${session.config.sessionId} frames=${session.frameCount} bytes=${decryptedData.length} energy=${energy.toFixed(6)} speaking=${session.isSpeaking} awaitingWakeWord=${session.awaitingWakeWord}`
+        `🎤 [VoiceWS] Audio frame heartbeat sessionId=${session.config.sessionId} frames=${session.frameCount} bytes=${decryptedData.length} energy=${energy.toFixed(6)} noiseFloor=${(ambientNoiseFloor ?? 0).toFixed(6)} speechThreshold=${adaptiveSpeechThreshold.toFixed(6)} speaking=${session.isSpeaking} awaitingWakeWord=${session.awaitingWakeWord}`
       );
     }
-    const isSpeech = energy > VAD_SPEECH_THRESHOLD;
+    const isSpeech = energy > adaptiveSpeechThreshold;
     const isBargeInSpeech = energy > BARGE_IN_SPEECH_THRESHOLD;
 
     // Track peak energy during speech (for relative energy drop detection)
@@ -3217,17 +3259,22 @@ class VoiceWebSocketService {
 
       // Check audio quality before transcription
       // Skip if audio is too quiet (likely noise/silence that slipped through VAD)
-      const audioEnergy = calculateEnergy(combinedAudio);
-      const MIN_AUDIO_ENERGY = 0.002; // Minimum RMS energy for valid speech (lowered to catch quiet mics)
-      if (audioEnergy < MIN_AUDIO_ENERGY) {
+      const activitySpeechThreshold = getAdaptiveSpeechThreshold(session.ambientNoiseFloor);
+      const activity = calculateSpeechActivity(combinedAudio, {
+        speechThreshold: activitySpeechThreshold,
+        minActiveMs: session.wakeWordPendingCheck ? 140 : undefined,
+        minAverageEnergy: session.wakeWordPendingCheck ? 0.002 : undefined,
+        minPeakEnergy: session.wakeWordPendingCheck ? 0.005 : undefined,
+      });
+      if (!activity.isLikelySpeech) {
         voiceLog(
-          `🎤 [VoiceWS] Audio energy too low (${audioEnergy.toFixed(6)} < ${MIN_AUDIO_ENERGY}), skipping transcription`
+          `🎤 [VoiceWS] Audio activity too low (energy=${activity.energy.toFixed(6)}, peak=${activity.peakEnergy.toFixed(6)}, activeMs=${activity.activeMs.toFixed(0)}, durationMs=${activity.durationMs.toFixed(0)}), skipping transcription`
         );
         session.isProcessing = false;
         return;
       }
       voiceLog(
-        `🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`
+        `🎤 [VoiceWS] Audio activity: energy=${activity.energy.toFixed(6)}, peak=${activity.peakEnergy.toFixed(6)}, activeMs=${activity.activeMs.toFixed(0)}, speechThreshold=${activitySpeechThreshold.toFixed(6)}`
       );
 
       // Store last user audio for replay (PCM buffer)
@@ -3243,6 +3290,19 @@ class VoiceWebSocketService {
         chunkSizeMs: trimChunkSizeMs,
         minDurationMs: 500,
       });
+      const trimmedActivity = calculateSpeechActivity(trimmedAudio, {
+        speechThreshold: activitySpeechThreshold,
+        minActiveMs: session.wakeWordPendingCheck ? 120 : undefined,
+        minAverageEnergy: session.wakeWordPendingCheck ? 0.002 : undefined,
+        minPeakEnergy: session.wakeWordPendingCheck ? 0.005 : undefined,
+      });
+      if (!trimmedActivity.isLikelySpeech) {
+        voiceLog(
+          `🎤 [VoiceWS] Trimmed audio activity too low (energy=${trimmedActivity.energy.toFixed(6)}, peak=${trimmedActivity.peakEnergy.toFixed(6)}, activeMs=${trimmedActivity.activeMs.toFixed(0)}), skipping transcription`
+        );
+        session.isProcessing = false;
+        return;
+      }
       // Save exactly one persisted clip:
       // - If session clip saving is enabled, use that as the canonical file path.
       // - Otherwise (dev-only debugging), fall back to voice-debug.

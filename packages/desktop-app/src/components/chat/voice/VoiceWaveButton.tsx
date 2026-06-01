@@ -10,6 +10,7 @@ interface VoiceWaveButtonProps {
   recordingState: RecordingState;
   audioLevel: number; // 0-1 normalized audio level
   size?: number;
+  label?: string;
   className?: string;
   /** When true, button stays in active (red) state even if not recording - for voice mode mute */
   isVoiceMode?: boolean;
@@ -82,6 +83,7 @@ export function VoiceWaveButton({
   recordingState,
   audioLevel,
   size = 32,
+  label,
   className = '',
   isVoiceMode = false,
 }: VoiceWaveButtonProps) {
@@ -147,10 +149,12 @@ export function VoiceWaveButton({
   }, [isActive]);
 
   const buttonSize = size;
+  const hasLabel = typeof label === 'string' && label.trim().length > 0;
   const barWidth = size * 0.08;
   const barGap = size * 0.06;
   const maxBarHeight = size * 0.5;
   const minBarHeight = size * 0.15;
+  const waveformWidth = size * 0.72;
 
   // Determine button color based on state:
   // - Red: recording/active (always red, regardless of audio detection)
@@ -191,19 +195,26 @@ export function VoiceWaveButton({
       disabled={disabled}
       className={`
         relative inline-flex items-center justify-center rounded-full
+        ${hasLabel ? 'gap-2 px-3' : ''}
         transition-all duration-150 ease-out
         disabled:opacity-50 disabled:cursor-not-allowed
         focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900
         ${getButtonClasses()}
         ${className}
       `}
-      style={{ width: buttonSize, height: buttonSize }}
+      style={
+        hasLabel
+          ? { minWidth: Math.max(84, size * 2.55), height: buttonSize }
+          : { width: buttonSize, height: buttonSize }
+      }
       type="button"
       aria-label={
-        isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'
+        label ||
+        (isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode')
       }
       title={
-        isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'
+        label ||
+        (isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode')
       }
     >
       {/* Outer glow ring when recording or connecting */}
@@ -226,7 +237,10 @@ export function VoiceWaveButton({
 
       {/* Waveform bars */}
       {!isProcessing && !isConnecting && (
-        <div className="flex items-center justify-center gap-[2px]" style={{ gap: barGap }}>
+        <div
+          className="flex shrink-0 items-center justify-center gap-[2px]"
+          style={{ gap: barGap, width: hasLabel ? waveformWidth : undefined }}
+        >
           {barHeights.map((height, index) => {
             // Always use varied heights - in idle, use base multipliers for waveform shape
             const idleHeight = BASE_MULTIPLIERS[index] * minBarHeight * 1.5;
@@ -248,6 +262,16 @@ export function VoiceWaveButton({
             );
           })}
         </div>
+      )}
+
+      {hasLabel && (
+        <span
+          className={`relative z-10 text-xs font-semibold leading-none ${
+            isActive ? 'text-white' : 'text-slate-100'
+          }`}
+        >
+          {label}
+        </span>
       )}
 
       {/* Subtle inner shadow for depth */}

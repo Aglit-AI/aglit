@@ -98,6 +98,15 @@ export interface VADEnergyResult {
   isSilence: boolean;
 }
 
+export interface SpeechActivityResult {
+  energy: number;
+  peakEnergy: number;
+  activeMs: number;
+  durationMs: number;
+  activeRatio: number;
+  isLikelySpeech: boolean;
+}
+
 /** Speaker segment from diarization */
 export interface SpeakerSegment {
   speaker: string;
@@ -167,6 +176,54 @@ export function calculateVADEnergy(audioBuffer: Buffer): VADEnergyResult {
     energy,
     isSpeech: energy >= VAD_CONFIG.speechThreshold,
     isSilence: energy < VAD_CONFIG.silenceThreshold,
+  };
+}
+
+export function calculateSpeechActivity(
+  audioBuffer: Buffer,
+  options: {
+    chunkSizeMs?: number;
+    speechThreshold?: number;
+    minActiveMs?: number;
+    minPeakEnergy?: number;
+    minAverageEnergy?: number;
+  } = {}
+): SpeechActivityResult {
+  const {
+    chunkSizeMs = 50,
+    speechThreshold = VAD_CONFIG.speechThreshold,
+    minActiveMs = Number(process.env.AGLIT_STT_MIN_ACTIVE_MS) || 450,
+    minPeakEnergy = Number(process.env.AGLIT_STT_MIN_PEAK_ENERGY) || 0.006,
+    minAverageEnergy = Number(process.env.AGLIT_STT_MIN_AVG_ENERGY) || 0.0025,
+  } = options;
+  const energy = calculateEnergy(audioBuffer);
+  const chunkSize = Math.max(
+    VAD_CONFIG.bytesPerSample,
+    Math.floor((VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample * chunkSizeMs) / 1000)
+  );
+  const durationMs =
+    (audioBuffer.length / (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample)) * 1000;
+  let activeMs = 0;
+  let peakEnergy = 0;
+
+  for (let i = 0; i < audioBuffer.length; i += chunkSize) {
+    const chunk = audioBuffer.subarray(i, Math.min(audioBuffer.length, i + chunkSize));
+    const chunkEnergy = calculateEnergy(chunk);
+    peakEnergy = Math.max(peakEnergy, chunkEnergy);
+    if (chunkEnergy >= speechThreshold) {
+      activeMs += (chunk.length / (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample)) * 1000;
+    }
+  }
+
+  const activeRatio = durationMs > 0 ? activeMs / durationMs : 0;
+  return {
+    energy,
+    peakEnergy,
+    activeMs,
+    durationMs,
+    activeRatio,
+    isLikelySpeech:
+      energy >= minAverageEnergy && peakEnergy >= minPeakEnergy && activeMs >= minActiveMs,
   };
 }
 
@@ -414,10 +471,11 @@ class VoiceSTTService {
     options: TranscribeAudioOptions = {}
   ): Promise<TranscriptionResult> {
     // Check audio quality first
-    const audioEnergy = calculateEnergy(audioBuffer);
-    const MIN_AUDIO_ENERGY = 0.002;
-    if (audioEnergy < MIN_AUDIO_ENERGY) {
-      sttLog(`🎤 [STT] Audio energy too low (${audioEnergy.toFixed(6)}), skipping`);
+    const activity = calculateSpeechActivity(audioBuffer);
+    if (!activity.isLikelySpeech) {
+      sttLog(
+        `🎤 [STT] Audio activity too low (energy=${activity.energy.toFixed(6)}, peak=${activity.peakEnergy.toFixed(6)}, activeMs=${activity.activeMs.toFixed(0)}), skipping`
+      );
       return { text: '', error: 'audio_too_quiet' };
     }
 

@@ -8,7 +8,7 @@ import type {
   SessionConversation,
   SessionMessage,
 } from '@aglit-ai/types';
-import { AVATAR_MODELS, getAvatarModel, normalizeProviderInput } from '@aglit-ai/types';
+import { normalizeProviderInput } from '@aglit-ai/types';
 import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
@@ -32,8 +32,8 @@ import { useTypedTranslation } from '../../../i18n';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
-  isStreamRunning,
   type SessionStreamMap,
+  isStreamRunning,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
@@ -54,7 +54,6 @@ import {
   findManagedAgentByIdentity,
   resolveManagedAgentSource,
 } from '../../../utils/aglitWorkspace';
-import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
@@ -78,7 +77,6 @@ import {
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
-import { VoiceChat, preloadVRM } from '../voice';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatReasoningDialogs } from './ChatReasoningDialogs';
@@ -185,6 +183,8 @@ const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
+const VOICE_INTRO_PLAYED_SESSION_IDS = new Set<string>();
+const INLINE_VOICE_MODE_ENABLED = true;
 
 const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   try {
@@ -2726,7 +2726,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const skipIntroOnToggleRef = useRef(false);
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
-  const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
@@ -2888,13 +2887,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void getAllTools();
   }, [getAllTools]);
 
-  useEffect(() => {
-    if (!avatarModel) return;
-    const modelInfo = getAvatarModel(avatarModel);
-    const rawPath = modelInfo?.path ?? AVATAR_MODELS[0].path;
-    const modelPath = getAssetPath(rawPath.startsWith('/') ? rawPath.slice(1) : rawPath);
-    void preloadVRM(modelPath);
-  }, [avatarModel]);
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
   const overlayOpenStreamRef = useRef<(targetSessionId: string, streamId: string) => void>(
     () => {}
@@ -2934,7 +2926,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const { hasElectronOverlay, avatarOverlayActive, openOverlay } = useAvatarOverlay({
     windowed,
     isOpen,
-    skipAutoOverlay,
+    skipAutoOverlay: skipAutoOverlay || INLINE_VOICE_MODE_ENABLED,
     sessionId,
     agentId,
     mode,
@@ -3253,13 +3245,110 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [voiceTranscription, setVoiceTranscription] = useState<string | null>(null);
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const [isWakeWordListening, setIsWakeWordListening] = useState(false);
-  const [skipIntroFromPrewarm] = useState(false);
   const [greetingTrigger, setGreetingTrigger] = useState(0);
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSpeakingDurationMsRef = useRef<number>(0);
   const llmChunkBufferRef = useRef<string>('');
   const llmChunkSessionRef = useRef<string | null>(null);
+  const spokenAssistantTimelineRef = useRef<Record<string, { text: string; updatedAt: number }>>(
+    {}
+  );
+
+  const appendSpokenAssistantToTimeline = useCallback(
+    (
+      targetSessionId: string | null,
+      text: string,
+      options?: {
+        timestamp?: number;
+        source?: string;
+      }
+    ) => {
+      const trimmed = text.trim();
+      if (!targetSessionId || !trimmed) {
+        return;
+      }
+
+      const normalized = trimmed.replace(/\s+/g, ' ').trim().toLowerCase();
+      const now = options?.timestamp ?? Date.now();
+      const recent = spokenAssistantTimelineRef.current[targetSessionId];
+      if (recent?.text === normalized && now - recent.updatedAt < 60_000) {
+        return;
+      }
+
+      const storeConversation = useSessionConversationStore
+        .getState()
+        .getConversation(targetSessionId);
+      const candidateConversations = [storeConversation, currentSession, initialSession];
+      const alreadyVisible = candidateConversations.some(conversation =>
+        (conversation?.messages ?? []).some(message => {
+          if (message.role !== 'assistant' || message.hidden === true) {
+            return false;
+          }
+          const content =
+            typeof message.content === 'string'
+              ? message.content.replace(/\s+/g, ' ').trim().toLowerCase()
+              : '';
+          return content === normalized;
+        })
+      );
+      if (alreadyVisible) {
+        spokenAssistantTimelineRef.current[targetSessionId] = {
+          text: normalized,
+          updatedAt: now,
+        };
+        return;
+      }
+
+      const timestamp = new Date(now);
+      const clientMessageId = `voice-assistant-${targetSessionId}-${now}-${normalized
+        .slice(0, 24)
+        .replace(/[^a-z0-9]+/g, '-')}`;
+      const message: SessionMessage = {
+        role: 'assistant',
+        content: trimmed,
+        timestamp,
+        sessionId: targetSessionId,
+        messageType: 'message',
+        clientMessageId,
+        metadata: {
+          fromVoiceSpeech: true,
+          messageType: 'message',
+          source: options?.source ?? 'voice_speech',
+        },
+      };
+
+      appendMessageToSessionEvents(targetSessionId, message);
+      useSessionConversationStore.getState().appendMessage(targetSessionId, message);
+      setCurrentSession(prev => {
+        if (!prev || prev.id !== targetSessionId) {
+          return prev;
+        }
+        const messages = prev.messages ?? [];
+        if (
+          messages.some(existing => {
+            const content =
+              typeof existing.content === 'string'
+                ? existing.content.replace(/\s+/g, ' ').trim().toLowerCase()
+                : '';
+            return existing.role === 'assistant' && content === normalized;
+          })
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          messages: [...messages, message],
+          lastActivity: timestamp,
+        };
+      });
+      spokenAssistantTimelineRef.current[targetSessionId] = {
+        text: normalized,
+        updatedAt: now,
+      };
+    },
+    [appendMessageToSessionEvents, currentSession, initialSession, setCurrentSession]
+  );
 
   const [windowFocused, setWindowFocused] = useState(() =>
     isElectronDesktopShell() ? true : typeof document !== 'undefined' ? document.hasFocus() : true
@@ -3366,7 +3455,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
     debug: false,
-    disabled: !windowed && hasElectronOverlay,
+    disabled: false,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     serverLoop: voiceServerLoopEnabled,
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
@@ -3556,6 +3645,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           dialogKind,
           event.timestamp ?? Date.now()
         );
+        if (event.spoken) {
+          appendSpokenAssistantToTimeline(activeVoiceSessionId, nextText.trim(), {
+            timestamp: event.timestamp ?? Date.now(),
+            source: 'llm_chunk',
+          });
+        }
       }
       if (event.type === 'interrupt') {
         bargeInUntilRef.current = Date.now() + 2000;
@@ -3597,6 +3692,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           eventSessionId ?? activeVoiceSessionId ?? sessionIdForStreams ?? null;
         if (event.spokenResponse) {
           queueVoiceDialogUpdate(approvalSessionId, event.spokenResponse, 'spoken', Date.now());
+          appendSpokenAssistantToTimeline(approvalSessionId, event.spokenResponse, {
+            source: 'voice_approval_result',
+          });
         }
         const approvalTranscript = event.originalTranscription?.trim();
         if (approvalTranscript) {
@@ -3813,6 +3911,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             'spoken',
             event.timestamp ?? Date.now()
           );
+          appendSpokenAssistantToTimeline(activeVoiceSessionId, event.text, {
+            timestamp: event.timestamp ?? Date.now(),
+            source: 'speak_text',
+          });
         }
       }
 
@@ -4147,6 +4249,86 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => hasAnyAssistantMessage(sessionForTimeline.messages),
     [sessionForTimeline.messages]
   );
+  useEffect(() => {
+    if (!isVoiceMode || mode !== 'voice') {
+      return;
+    }
+    if (
+      !agentId ||
+      !sessionIdForStreams ||
+      skipIntroPhrase ||
+      summonedViaWakeWord ||
+      summonMessage
+    ) {
+      return;
+    }
+    const hasVisibleMessages = (sessionForTimeline.messages ?? []).some(
+      message =>
+        message.hidden !== true && typeof message.content === 'string' && message.content.trim()
+    );
+    if (hasVisibleMessages || loading || localSendPending) {
+      return;
+    }
+    const introKey = `${agentId}:${sessionIdForStreams}`;
+    if (VOICE_INTRO_PLAYED_SESSION_IDS.has(introKey)) {
+      return;
+    }
+    const configuredPhrases = Array.isArray(agent?.introductionPhrases)
+      ? agent.introductionPhrases.filter(phrase => typeof phrase === 'string' && phrase.trim())
+      : [];
+    const phrase =
+      configuredPhrases.length > 0
+        ? configuredPhrases[Math.floor(Math.random() * configuredPhrases.length)]?.trim()
+        : 'Hi. What can I help you with?';
+    if (!phrase) {
+      return;
+    }
+
+    VOICE_INTRO_PLAYED_SESSION_IDS.add(introKey);
+    appendSpokenAssistantToTimeline(sessionIdForStreams, phrase, {
+      source: 'voice_intro',
+    });
+    void (async () => {
+      try {
+        const result = await executeTool({
+          toolName: 'p1_avatar',
+          args: {
+            action: 'speak',
+            text: phrase,
+            use_cached: true,
+            force_file: true,
+          },
+          x_aglit_ai_tool_reason: 'UI: Speak intro phrase',
+          agentId,
+          sessionId: sessionIdForStreams,
+        });
+        const data = result.success
+          ? (result.data as { audioPath?: string; streamed?: boolean } | undefined)
+          : undefined;
+        const audioPath = data?.audioPath;
+        if (audioPath && audioPath !== 'streamed' && data?.streamed !== true) {
+          await playTTSAudioFromUrl(audioPath);
+        }
+      } catch (error) {
+        console.warn('[ChatDialog] Failed to play voice intro phrase:', error);
+        VOICE_INTRO_PLAYED_SESSION_IDS.delete(introKey);
+      }
+    })();
+  }, [
+    agent?.introductionPhrases,
+    agentId,
+    appendSpokenAssistantToTimeline,
+    isVoiceMode,
+    loading,
+    localSendPending,
+    mode,
+    playTTSAudioFromUrl,
+    sessionForTimeline.messages,
+    sessionIdForStreams,
+    skipIntroPhrase,
+    summonMessage,
+    summonedViaWakeWord,
+  ]);
   const timelineStreamingText =
     rawTimelineStreamingTextIsSyntheticFiller && hasAssistantMessageInTimeline
       ? ''
@@ -4476,13 +4658,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const isEnteringAvatarMode = !wasAvatarMode && isVoiceMode;
     const isLeavingAvatarMode = wasAvatarMode && !isVoiceMode;
 
-    if (!windowed && hasElectronOverlay) {
-      if (isWebSocketConnected) {
-        disconnectWebSocket();
-      }
-      return;
-    }
-
     if (isEnteringAvatarMode) {
       if (windowed && recordingState === 'idle' && mode !== 'voice') {
         startRecording().catch(() => {
@@ -4533,7 +4708,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     recordingState,
     startRecording,
     windowed,
-    hasElectronOverlay,
     isWebSocketConnected,
     connectWebSocket,
     disconnectWebSocket,
@@ -4653,9 +4827,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const isDesktopStreamActiveOrSelectedForPublicPane = Boolean(
     desktopStream?.streamId &&
-      (isDesktopStreamSelectedForPublicPane ||
-        activeStreamId === desktopStream.streamId ||
-        activeStream?.streamId === desktopStream.streamId)
+    (isDesktopStreamSelectedForPublicPane ||
+      activeStreamId === desktopStream.streamId ||
+      activeStream?.streamId === desktopStream.streamId)
   );
   const isRunningDesktopStreamActiveOrSelectedForPublicPane = Boolean(
     isDesktopStreamActiveOrSelectedForPublicPane && desktopStream && isStreamRunning(desktopStream)
@@ -5476,7 +5650,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     startRecording,
     stopRecording,
     setIdle,
-    hasElectronOverlay,
+    hasElectronOverlay: INLINE_VOICE_MODE_ENABLED ? false : hasElectronOverlay,
     windowed,
     ensureSessionForVoice,
     setPreferredUIMode,
@@ -5632,9 +5806,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
   const visibleCollapsedStreams = useMemo(() => {
-    const liveChromeStreams = orderedStreams.filter(
-      stream => canRenderInLiveStreamSurface(stream)
-    );
+    const liveChromeStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
     if (!isPublicLayout || !shouldRenderPublicSplitLayout || !livePublicPaneStream?.streamId) {
       return liveChromeStreams;
     }
@@ -5693,30 +5865,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               useUniversalWindowedSizing ? 'gap-0' : 'gap-3'
             }`}
           >
-            {isVoiceMode ? (
-              <>
-                <div
-                  className={`flex ${windowed || isPublicLayout ? 'flex-1' : 'flex-none'} w-full ${windowed || isPublicLayout ? '' : 'min-h-[320px] max-h-[420px]'}`}
-                >
-                  <VoiceChat
-                    sessionId={sessionIdForStreams}
-                    agentId={agentId}
-                    agentConfigOverride={agent}
-                    skipIntroPhrase={
-                      skipIntroPhrase ||
-                      skipIntroFromPrewarm ||
-                      summonedViaWakeWord ||
-                      Boolean(summonMessage) ||
-                      awaitingUserMessage ||
-                      skipIntroOnToggleRef.current
-                    }
-                  />
-                </div>
-                {!windowed && !isPublicLayout ? timelinePane : null}
-              </>
-            ) : (
-              timelinePane
-            )}
+            {timelinePane}
           </div>
         </div>
       </div>
@@ -5750,16 +5899,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowSketchCapture={resolvedAllowSketchCapture}
           isLoadingOverride={effectiveLoading || hydratingSession || localSendPending}
           suggestions={{
-            followUpSuggestions:
-              suppressInputSuggestions ? [] : sessionForTimeline?.followUpSuggestions,
-            prewarmSuggestions:
-              suppressInputSuggestions
-                ? []
-                : sessionForTimeline?.sessionContext?.prewarmExamplePhrases,
-            learnedSuggestions:
-              suppressInputSuggestions
-                ? []
-                : (suggestedPhrases?.examplePhrases ?? []).map(suggestion => suggestion.phrase),
+            followUpSuggestions: suppressInputSuggestions
+              ? []
+              : sessionForTimeline?.followUpSuggestions,
+            prewarmSuggestions: suppressInputSuggestions
+              ? []
+              : sessionForTimeline?.sessionContext?.prewarmExamplePhrases,
+            learnedSuggestions: suppressInputSuggestions
+              ? []
+              : (suggestedPhrases?.examplePhrases ?? []).map(suggestion => suggestion.phrase),
             examplePhrases: suppressInputSuggestions ? [] : examplePhrases,
             awaitingUserMessage: suppressInputSuggestions ? false : awaitingUserMessage,
             onSuggestionClick: handleFollowUpSuggestionClick,

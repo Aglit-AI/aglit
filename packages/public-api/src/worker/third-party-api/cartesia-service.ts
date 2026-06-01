@@ -7,6 +7,7 @@ export type CartesiaProxyEnv = {
 const DEFAULT_CARTESIA_API_BASE_URL = 'https://api.cartesia.ai';
 const DEFAULT_CARTESIA_VERSION = '2026-03-01';
 const SUPPORTED_CARTESIA_PATHS = new Set(['/cartesia/stt', '/cartesia/tts/bytes']);
+const CARTESIA_TTS_CACHE_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 const copyUpstreamHeaders = (source: Headers): Headers => {
   const headers = new Headers();
@@ -36,6 +37,35 @@ const copyResponseHeaders = (source: Headers): Headers => {
   return headers;
 };
 
+const sha256Hex = async (body: ArrayBuffer): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', body);
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+};
+
+const getDefaultCache = (): Cache | null => {
+  try {
+    const cacheStorage = caches as unknown as { default?: Cache };
+    return typeof caches !== 'undefined' ? (cacheStorage.default ?? null) : null;
+  } catch {
+    return null;
+  }
+};
+
+const buildTtsCacheRequest = async (
+  request: Request,
+  body: ArrayBuffer,
+  cartesiaVersion: string
+): Promise<Request> => {
+  const requestUrl = new URL(request.url);
+  const bodyHash = await sha256Hex(body);
+  const cacheUrl = new URL('https://cartesia-tts-cache.aglit.internal/tts/bytes');
+  cacheUrl.searchParams.set('path', requestUrl.pathname);
+  cacheUrl.searchParams.set('query', requestUrl.search);
+  cacheUrl.searchParams.set('version', cartesiaVersion);
+  cacheUrl.searchParams.set('body', bodyHash);
+  return new Request(cacheUrl.toString(), { method: 'GET' });
+};
+
 export class CartesiaService {
   constructor(private readonly env: CartesiaProxyEnv) {}
 
@@ -46,7 +76,9 @@ export class CartesiaService {
   async handle(request: Request, body: ArrayBuffer): Promise<Response> {
     if (request.method !== 'POST') {
       return Response.json(
-        { error: { code: 'method_not_allowed', message: 'Cartesia proxy endpoints require POST.' } },
+        {
+          error: { code: 'method_not_allowed', message: 'Cartesia proxy endpoints require POST.' },
+        },
         { status: 405 }
       );
     }
@@ -54,7 +86,12 @@ export class CartesiaService {
     const apiKey = this.env.CARTESIA_API_KEY?.trim();
     if (!apiKey) {
       return Response.json(
-        { error: { code: 'cartesia_api_key_missing', message: 'Cartesia API key is not configured.' } },
+        {
+          error: {
+            code: 'cartesia_api_key_missing',
+            message: 'Cartesia API key is not configured.',
+          },
+        },
         { status: 503 }
       );
     }
@@ -71,6 +108,23 @@ export class CartesiaService {
       'cartesia-version',
       headers.get('cartesia-version') || this.env.CARTESIA_API_VERSION || DEFAULT_CARTESIA_VERSION
     );
+    const cartesiaVersion = headers.get('cartesia-version') || DEFAULT_CARTESIA_VERSION;
+    const shouldCacheTtsBytes = requestUrl.pathname === '/cartesia/tts/bytes';
+    const cache = shouldCacheTtsBytes ? getDefaultCache() : null;
+    const cacheRequest = cache ? await buildTtsCacheRequest(request, body, cartesiaVersion) : null;
+
+    if (cache && cacheRequest) {
+      const cached = await cache.match(cacheRequest);
+      if (cached) {
+        const cachedHeaders = new Headers(cached.headers);
+        cachedHeaders.set('x-aglit-cache', 'hit');
+        return new Response(cached.body, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers: cachedHeaders,
+        });
+      }
+    }
 
     const upstream = await fetch(upstreamUrl, {
       method: request.method,
@@ -78,10 +132,19 @@ export class CartesiaService {
       body,
     });
 
-    return new Response(upstream.body, {
+    const responseHeaders = copyResponseHeaders(upstream.headers);
+    if (shouldCacheTtsBytes && upstream.ok) {
+      responseHeaders.set('cache-control', `public, max-age=${CARTESIA_TTS_CACHE_TTL_SECONDS}`);
+      responseHeaders.set('x-aglit-cache', 'miss');
+    }
+    const response = new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,
-      headers: copyResponseHeaders(upstream.headers),
+      headers: responseHeaders,
     });
+    if (cache && cacheRequest && shouldCacheTtsBytes && upstream.ok) {
+      await cache.put(cacheRequest, response.clone());
+    }
+    return response;
   }
 }

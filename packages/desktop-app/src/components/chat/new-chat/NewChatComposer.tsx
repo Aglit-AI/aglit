@@ -51,8 +51,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   );
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
+  const hasTextDraft = effectiveDraft.trim().length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || Boolean(pendingAttachment);
-  const sendDisabled = launchingText || !canSendNow;
+  const shouldShowSpeakAction = !hasTextDraft && !pendingAttachment;
+  const primaryDisabled = shouldShowSpeakAction
+    ? launchingVoice || initializingSession
+    : launchingText || !canSendNow;
 
   React.useEffect(() => {
     setLiveDraftValue(draft);
@@ -277,43 +281,46 @@ export const NewChatComposer = React.memo(function NewChatComposer({
               showAttachmentSummary={false}
               onSelectSketchClick={onOpenSketch}
             />
-
-            <VoiceWaveButton
-              onClick={onStartVoice}
-              disabled={launchingVoice || initializingSession}
-              recordingState={launchingVoice ? 'connecting' : 'idle'}
-              audioLevel={0}
-              size={32}
-              isVoiceMode={false}
-            />
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={submitWithLiveDraft}
-          disabled={sendDisabled}
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all duration-200 ${
-            sendDisabled
-              ? 'cursor-not-allowed border border-slate-600/50 bg-slate-700/70 text-slate-300 opacity-70'
-              : 'aglit-accent-primary-button text-white ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
-          }`}
-          style={{
-            ...(sendDisabled ? undefined : sendButtonStyle),
-            ...((sendDisabled
-              ? undefined
-              : {
-                  boxShadow:
-                    '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
-                  borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
-                  ['--tw-ring-color' as any]:
-                    'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
-                }) ?? {}),
-          }}
-          aria-label="Send message"
-        >
-          <Send size={14} />
-        </button>
+        {shouldShowSpeakAction ? (
+          <VoiceWaveButton
+            onClick={onStartVoice}
+            disabled={primaryDisabled}
+            recordingState={launchingVoice ? 'connecting' : 'idle'}
+            audioLevel={0}
+            size={32}
+            label="Speak"
+            isVoiceMode={launchingVoice}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={submitWithLiveDraft}
+            disabled={primaryDisabled}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all duration-200 ${
+              primaryDisabled
+                ? 'cursor-not-allowed border border-slate-600/50 bg-slate-700/70 text-slate-300 opacity-70'
+                : 'aglit-accent-primary-button text-white ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
+            }`}
+            style={{
+              ...(primaryDisabled ? undefined : sendButtonStyle),
+              ...((primaryDisabled
+                ? undefined
+                : {
+                    boxShadow:
+                      '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
+                    borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
+                    ['--tw-ring-color' as any]:
+                      'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
+                  }) ?? {}),
+            }}
+            aria-label="Send message"
+          >
+            <Send size={14} />
+          </button>
+        )}
       </div>
     </div>
   );
