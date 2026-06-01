@@ -133,6 +133,10 @@ if [[ -n "$VM_DISK_SIZE_GB" && ! "$VM_DISK_SIZE_GB" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+if [[ -n "$SOURCE_APP" && "$SOURCE_APP" != /* ]]; then
+  SOURCE_APP="$ROOT_DIR/$SOURCE_APP"
+fi
+
 if [[ "$DIRECT_TARGET" == "1" ]]; then
   TAILSCALE_HOST="$DIRECT_SSH_HOST"
   if [[ "$TAILSCALE_HOST" != *@* ]]; then
@@ -560,6 +564,92 @@ rm -f "$tmp_policy_script"
         timeout=30,
     )
 
+def verify_guest_identity(target):
+    vm_name = target.get('vmName')
+    device_id = target.get('deviceId') or ''
+    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
+    expected_fingerprint = (identity.get('publicKeyFingerprint') or identity.get('fingerprint') or '').strip()
+    if not device_id and not expected_fingerprint:
+        print(f'  identity check skipped for {vm_name}: direct pre-registry target')
+        return
+    if not expected_fingerprint:
+        raise RuntimeError(f'Managed Mac target {vm_name} is missing registry device identity fingerprint.')
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+key="$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"
+if [ ! -f "$key" ]; then
+  printf 'missing runtime private key: %s\n' "$key" >&2
+  exit 65
+fi
+openssl pkey -in "$key" -pubout -outform DER 2>/tmp/aglit-key-fingerprint.err | shasum -a 256 | awk '{print $1}'
+''',
+        timeout=20,
+        check=False,
+    )
+    actual_fingerprint = result.stdout.decode(errors='replace').strip().splitlines()[-1:] or ['']
+    actual = actual_fingerprint[0].strip()
+    if result.returncode != 0 or not actual:
+        detail = result.stderr.decode(errors='replace').strip() or f'exit code {result.returncode}'
+        raise RuntimeError(f'Could not derive managed runtime key fingerprint for {vm_name}: {detail}')
+    if actual != expected_fingerprint:
+        raise RuntimeError(
+            f'Managed runtime key fingerprint mismatch for {vm_name}: expected {expected_fingerprint}, got {actual}'
+        )
+    print(f'  identity ok for {vm_name}: {actual}')
+
+def verify_guest_runtime_state(target):
+    vm_name = target.get('vmName')
+    device_id = target.get('deviceId') or ''
+    remote_port = int(target.get('remotePort') or 49118)
+    app_exists = tart_shell(
+        vm_name,
+        'test -d "/Applications/Aglit AI.app"',
+        timeout=10,
+        check=False,
+    ).returncode == 0
+    if not app_exists:
+        if device_id:
+            raise RuntimeError(f'Canonical app is missing inside managed guest {vm_name}: /Applications/Aglit AI.app')
+        print(f'  runtime health check skipped for {vm_name}: app not installed yet')
+        return
+    result = tart_shell(
+        vm_name,
+        f'''
+set -e
+health="$(curl -fsS --max-time 8 http://127.0.0.1:{remote_port}/health 2>/tmp/aglit-bootstrap-health.err || true)"
+if [ -z "$health" ]; then
+  cat /tmp/aglit-bootstrap-health.err >&2 || true
+  exit 66
+fi
+printf '%s' "$health"
+''',
+        timeout=12,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode(errors='replace').strip() or f'exit code {result.returncode}'
+        raise RuntimeError(f'Managed runtime supervisor health failed for {vm_name} on port {remote_port}: {detail}')
+    payload = result.stdout.decode(errors='replace').strip()
+    try:
+        parsed = json.loads(payload)
+    except Exception as exc:
+        raise RuntimeError(f'Managed runtime health for {vm_name} returned non-JSON: {payload[:300]}') from exc
+    if parsed.get('status') != 'ok':
+        raise RuntimeError(f'Managed runtime health for {vm_name} is not ok: {payload[:500]}')
+    upstream = parsed.get('upstreamHealth') if isinstance(parsed.get('upstreamHealth'), dict) else parsed
+    runtime = upstream.get('runtime') if isinstance(upstream, dict) and isinstance(upstream.get('runtime'), dict) else {}
+    if device_id:
+        if runtime and runtime.get('managedDevice') is not True:
+            raise RuntimeError(f'Managed runtime health for {vm_name} does not report managedDevice=true: {payload[:500]}')
+        reported_device_id = runtime.get('deviceId') if isinstance(runtime, dict) else None
+        if reported_device_id and reported_device_id != device_id:
+            raise RuntimeError(
+                f'Managed runtime health for {vm_name} reports deviceId {reported_device_id}, expected {device_id}'
+            )
+    print(f'  runtime health ok for {vm_name} on port {remote_port}')
+
 for target in guest_targets:
     vm_name = target.get('vmName')
     device_name = target.get('deviceName') or target.get('deviceId') or vm_name
@@ -573,6 +663,8 @@ for target in guest_targets:
     sync_vm_guest_time(vm_name)
     ensure_guest_display_capture_ready(vm_name)
     bootstrap_guest_policy(vm_name)
+    verify_guest_identity(target)
+    verify_guest_runtime_state(target)
     print(f'Bootstrapped {device_name} [{vm_name}].')
 
 print('Managed Mac guest bootstrap complete.')

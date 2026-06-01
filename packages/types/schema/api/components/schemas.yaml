@@ -10,7 +10,7 @@ components:
       schema:
         type: string
       description: Unique agent identifier
-      example: "root-agent"
+      example: 'root-agent'
 
     SessionId:
       name: sessionId
@@ -19,7 +19,7 @@ components:
       schema:
         type: string
       description: Chat session identifier
-      example: "{{sessionId}}"
+      example: '{{sessionId}}'
 
     ToolId:
       name: toolId
@@ -28,7 +28,7 @@ components:
       schema:
         type: string
       description: Tool identifier
-      example: "{{toolId}}"
+      example: '{{toolId}}'
 
     ProfileId:
       name: profileId
@@ -37,7 +37,7 @@ components:
       schema:
         type: string
       description: Profile identifier
-      example: "{{profileId}}"
+      example: '{{profileId}}'
 
   # --------------------------------------------------------------------------
   # RESPONSES
@@ -356,7 +356,17 @@ components:
 
     RemoteTwoFactorChallenge:
       type: object
-      required: [challengeId, userEmail, deviceFingerprint, deviceLabel, createdAt, expiresAt, attempts, status]
+      required:
+        [
+          challengeId,
+          userEmail,
+          deviceFingerprint,
+          deviceLabel,
+          createdAt,
+          expiresAt,
+          attempts,
+          status,
+        ]
       properties:
         challengeId:
           type: string
@@ -1118,7 +1128,6 @@ components:
         lastUsed:
           type: string
           format: date-time
-
 
     TruncatedApiKey:
       type: object
@@ -2404,6 +2413,10 @@ components:
           type: string
         anywhereAccessEnabled:
           type: boolean
+        remoteAccessDeviceId:
+          type: string
+        remoteAccessDeviceName:
+          type: string
         developerModeEnabled:
           type: boolean
         isDemoComputer:

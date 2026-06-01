@@ -2101,6 +2101,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       server: 'remote-access',
       timestamp: new Date().toISOString(),
       buildInfo: getDesktopBuildInfo(),
+      runtime: {
+        home: os.homedir(),
+        cwd: process.cwd(),
+        userDataPath: PathManager.getUserDataPath(),
+        runtimeMode: process.env.AGLIT_RUNTIME_MODE || process.env.NODE_ENV || null,
+        isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
+        managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
+        deviceId:
+          process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+          process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+          null,
+      },
       resources: getRemoteAccessResourceHealth(),
     });
   };

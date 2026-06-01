@@ -71,6 +71,11 @@ export type SubdomainRegistrationRequest = {
     deviceId: string;
     deviceName?: string;
     localPort?: number;
+    runtimeMode?: 'development' | 'production' | string;
+    isPackaged?: boolean;
+    managedDevice?: boolean;
+    runtimeInstanceId?: string;
+    appVersion?: string;
   };
   mcpServerInfo?: {
     localPort?: number;

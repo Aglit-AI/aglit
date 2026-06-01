@@ -414,7 +414,7 @@ paths:
                     type: string
                   timestamp:
                     type: string
-
+  
   /system/cli-auth-status:
     get:
       operationId: getCliAuthStatus
@@ -461,7 +461,7 @@ paths:
                     type: array
                     items:
                       type: string
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Settings
   # --------------------------------------------------------------------------
@@ -492,6 +492,10 @@ paths:
                         type: string
                       enableAnywhereAccess:
                         type: boolean
+                      remoteAccessDeviceId:
+                        type: string
+                      remoteAccessDeviceName:
+                        type: string
                       isDemoComputer:
                         type: boolean
                       requireTwoFactor:
@@ -514,7 +518,7 @@ paths:
                         type: boolean
                       agentLearningEnabled:
                         type: boolean
-
+  
     put:
       operationId: updateSystemSettings
       summary: Update system settings
@@ -578,7 +582,7 @@ paths:
                         type: boolean
                       providerSettings:
                         type: object
-
+  
   /system/settings/llm-provider:
     put:
       operationId: updateLlmProvider
@@ -610,7 +614,7 @@ paths:
                     type: string
                   providerSettings:
                     type: object
-
+  
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
@@ -646,7 +650,7 @@ paths:
                     type: string
                   requireTwoFactor:
                     type: boolean
-
+  
   /system/user-settings:
     get:
       operationId: getUserSettings
@@ -688,6 +692,10 @@ paths:
                         type: string
                       enableAnywhereAccess:
                         type: boolean
+                      remoteAccessDeviceId:
+                        type: string
+                      remoteAccessDeviceName:
+                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -728,7 +736,7 @@ paths:
                         type: string
                       updatedAt:
                         type: string
-
+  
     put:
       operationId: updateUserSettings
       summary: Update user settings
@@ -759,6 +767,10 @@ paths:
                         type: object
                       enableAnywhereAccess:
                         type: boolean
+                      remoteAccessDeviceId:
+                        type: string
+                      remoteAccessDeviceName:
+                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -797,7 +809,7 @@ paths:
                         type: string
                       publicUrl:
                         type: string
-
+  
   /system/user-settings/setup-status:
     get:
       operationId: getSetupStatus
@@ -816,7 +828,7 @@ paths:
                     type: boolean
                   hasCompletedSetup:
                     type: boolean
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Security / Remote Sessions
   # --------------------------------------------------------------------------
@@ -840,7 +852,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-
+  
     delete:
       operationId: revokeAllRemoteSessions
       summary: Revoke all remote sessions
@@ -858,7 +870,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-
+  
   /system/security/remote-sessions/{sessionId}:
     delete:
       operationId: revokeRemoteSession
@@ -870,7 +882,7 @@ paths:
           required: true
           schema:
             type: string
-          example: "{{sessionId}}"
+          example: '{{sessionId}}'
       responses:
         '200':
           description: Revocation result
@@ -884,7 +896,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-
+  
   /system/security/remote-sessions/stream:
     get:
       operationId: streamRemoteSessions
@@ -898,7 +910,7 @@ paths:
               schema:
                 type: string
       x-aglit-streaming: true
-
+  
   /system/security/remote-challenges/{challengeId}:
     delete:
       operationId: cancelRemoteChallenge
@@ -910,7 +922,7 @@ paths:
           required: true
           schema:
             type: string
-          example: "{{challengeId}}"
+          example: '{{challengeId}}'
       responses:
         '200':
           description: Cancellation result
@@ -924,7 +936,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
   # --------------------------------------------------------------------------
@@ -942,7 +954,7 @@ paths:
                 type: object
                 required: [success]
                 additionalProperties: true
-
+  
   /system/enable-remote-mcp:
     post:
       operationId: enableRemoteMcp
@@ -961,7 +973,7 @@ paths:
                     type: boolean
                   timestamp:
                     type: string
-
+  
   /system/disable-remote-mcp:
     post:
       operationId: disableRemoteMcp
@@ -980,7 +992,7 @@ paths:
                     type: boolean
                   timestamp:
                     type: string
-
+  
   /system/emergency-kill-remote-mcp:
     post:
       operationId: emergencyKillRemoteMcp
@@ -1001,7 +1013,7 @@ paths:
                     type: string
                   emergency:
                     type: boolean
-
+  
   /system/remote-mcp-status:
     get:
       operationId: getRemoteMcpStatus
@@ -1016,7 +1028,7 @@ paths:
                 type: object
                 required: [success, timestamp]
                 additionalProperties: true
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Agent Remote Configuration
   # --------------------------------------------------------------------------
@@ -1068,7 +1080,7 @@ paths:
                     type: string
                   userMessage:
                     type: string
-
+  
   /system/unpublish-agent:
     post:
       operationId: unpublishAgent
@@ -1099,7 +1111,7 @@ paths:
                     type: string
                   message:
                     type: string
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - General Operations
   # --------------------------------------------------------------------------
@@ -1123,7 +1135,7 @@ paths:
                     type: string
                   timestamp:
                     type: string
-
+  
   /system/installation-info:
     get:
       operationId: getInstallationInfo
@@ -1174,7 +1186,7 @@ paths:
                         additionalProperties:
                           type: string
                           nullable: true
-
+  
   /system/open-external:
     post:
       operationId: openExternal
@@ -1205,7 +1217,7 @@ paths:
                     type: string
                   url:
                     type: string
-
+  
   /system/open-tool-directory:
     post:
       operationId: openToolDirectory
@@ -1236,7 +1248,7 @@ paths:
                     type: string
                   path:
                     type: string
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Backups
   # --------------------------------------------------------------------------
@@ -1267,7 +1279,7 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
-
+  
   /system/backups/{provider}/restore:
     post:
       operationId: restoreProviderBackup
@@ -1304,7 +1316,7 @@ paths:
                     type: string
                   configPath:
                     type: string
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Setup
   # --------------------------------------------------------------------------
@@ -1330,7 +1342,7 @@ paths:
                     properties:
                       exists:
                         type: boolean
-
+  
   /system/setup/providers/{providerId}/login-terminal:
     post:
       operationId: openProviderLoginTerminal
@@ -1380,7 +1392,7 @@ paths:
                         type: string
                   error:
                     type: string
-
+  
   /system/setup/terminal/{windowId}/input:
     post:
       operationId: sendSetupTerminalInput
@@ -1417,7 +1429,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/ServerError'
-
+  
   /system/setup/terminal/{windowId}/resize:
     post:
       operationId: resizeSetupTerminal
@@ -1456,7 +1468,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/ServerError'
-
+  
   /system/mcp/{provider}/aglit:
     delete:
       operationId: removeMcpAglitConfig
@@ -1486,7 +1498,7 @@ paths:
                     type: integer
                   error:
                     type: string
-
+  
   /system/setup-claude-cli:
     post:
       operationId: setupClaudeCli
@@ -1507,7 +1519,7 @@ paths:
                     type: string
                   command:
                     type: string
-
+  
   /system/setup-codex-cli:
     post:
       operationId: setupCodexCli
@@ -1528,7 +1540,7 @@ paths:
                     type: string
                   command:
                     type: string
-
+  
   # --------------------------------------------------------------------------
   # SYSTEM - Chrome AppleScript Setup (macOS)
   # --------------------------------------------------------------------------
@@ -1552,7 +1564,7 @@ paths:
                   jsAccessEnabled:
                     type: boolean
                     description: Whether JavaScript from Apple Events is enabled
-
+  
   /system/chrome-js-access-setup:
     post:
       operationId: setupChromeJsAccess
@@ -1571,7 +1583,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-
+  
   /system/chrome-extension-status:
     get:
       operationId: getChromeExtensionStatus
@@ -1625,7 +1637,7 @@ paths:
                   userScriptsLastError:
                     type: string
                     description: Last user scripts error message, if any
-
+  
   /system/chrome-extension-install:
     post:
       operationId: installChromeExtension
@@ -1644,7 +1656,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-
+  
   /system/chrome-extension-ensure:
     post:
       operationId: ensureChromeExtensionBundle
@@ -1665,7 +1677,7 @@ paths:
                     type: boolean
                   extensionPath:
                     type: string
-
+  
   /system/chrome-extension-open-page:
     post:
       operationId: openChromeExtensionPage
@@ -1684,7 +1696,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-
+  
   /system/chrome-extension-download:
     post:
       operationId: downloadChromeExtensionBundle
@@ -1707,7 +1719,7 @@ paths:
                     type: string
                   error:
                     type: string
-
+  
   /system/backups/{provider}/restore-from-content:
     post:
       operationId: restoreBackupFromContent
@@ -1738,7 +1750,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-
+  
   /system/connectors/{providerId}/launch-terminal:
     post:
       operationId: launchConnectorTerminal
@@ -1768,7 +1780,7 @@ paths:
                     type: boolean
                   windowId:
                     type: string
-
+  
   /system/read-tool-file:
     post:
       operationId: readToolFile
@@ -1798,7 +1810,7 @@ paths:
                     type: boolean
                   content:
                     type: string
-
+  
   /system/write-tool-file:
     post:
       operationId: writeToolFile
@@ -1828,7 +1840,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-
+  
   /system/setup/dependencies:
     get:
       operationId: getSetupDependencies
@@ -1853,7 +1865,8 @@ paths:
                           $ref: '#/components/schemas/DependencyItemStatus'
                       summary:
                         type: object
-                        required: [total, installed, required, requiredInstalled, allRequiredInstalled]
+                        required:
+                          [total, installed, required, requiredInstalled, allRequiredInstalled]
                         properties:
                           total:
                             type: integer
@@ -1865,7 +1878,7 @@ paths:
                             type: integer
                           allRequiredInstalled:
                             type: boolean
-
+  
   /system/setup/dependencies/install-all:
     post:
       operationId: installAllDependencies
@@ -1889,7 +1902,7 @@ paths:
                     type: boolean
                   installId:
                     type: string
-
+  
   /system/traffic-light-hover:
     post:
       operationId: handleTrafficLightHover
@@ -1916,7 +1929,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-
+  
   # --------------------------------------------------------------------------
   # DESKTOP SESSIONS
   # --------------------------------------------------------------------------
@@ -1944,7 +1957,7 @@ paths:
                           type: string
                         createdAt:
                           type: string
-
+  
     post:
       operationId: createDesktopSession
       summary: Create a desktop session
@@ -1970,7 +1983,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-
+  
   /desktop-sessions/capture-window:
     post:
       operationId: captureDesktopWindow
@@ -2010,7 +2023,7 @@ paths:
                         type: number
                       height:
                         type: number
-
+  
   /desktop-sessions/running-applications:
     get:
       operationId: getRunningApplications
@@ -2030,7 +2043,7 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ApplicationInfo'
-
+  
   # --------------------------------------------------------------------------
   # TERMINAL SESSIONS
   # --------------------------------------------------------------------------
@@ -2063,7 +2076,7 @@ paths:
                     type: boolean
                   windowId:
                     type: string
-
+  
   # --------------------------------------------------------------------------
   # REMOTE ACCESS
   # --------------------------------------------------------------------------
@@ -2099,7 +2112,7 @@ paths:
                     type: string
                   tunnelUrl:
                     type: string
-
+  
   /remote-access/unpublish:
     post:
       operationId: unpublishRemoteAccess
@@ -2128,7 +2141,7 @@ paths:
                     type: boolean
                   message:
                     type: string
-
+  
   /remote-access/agent/{agentId}/temp-url:
     get:
       operationId: getRemoteAccessTempUrl
@@ -2164,7 +2177,7 @@ paths:
                     nullable: true
                   status:
                     type: string
-
+  
   /remote-access/agent/{agentId}/chat-config:
     get:
       operationId: getRemoteAccessChatConfig
@@ -2202,7 +2215,7 @@ paths:
                       customThemeCss:
                         type: string
                         nullable: true
-
+  
     put:
       operationId: updateRemoteAccessChatConfig
       summary: Update chat configuration for remote access
@@ -3368,7 +3381,7 @@ components:
       schema:
         type: string
       description: Unique agent identifier
-      example: "root-agent"
+      example: 'root-agent'
 
     SessionId:
       name: sessionId
@@ -3377,7 +3390,7 @@ components:
       schema:
         type: string
       description: Chat session identifier
-      example: "{{sessionId}}"
+      example: '{{sessionId}}'
 
     ToolId:
       name: toolId
@@ -3386,7 +3399,7 @@ components:
       schema:
         type: string
       description: Tool identifier
-      example: "{{toolId}}"
+      example: '{{toolId}}'
 
     ProfileId:
       name: profileId
@@ -3395,7 +3408,7 @@ components:
       schema:
         type: string
       description: Profile identifier
-      example: "{{profileId}}"
+      example: '{{profileId}}'
 
   # --------------------------------------------------------------------------
   # RESPONSES
@@ -3714,7 +3727,17 @@ components:
 
     RemoteTwoFactorChallenge:
       type: object
-      required: [challengeId, userEmail, deviceFingerprint, deviceLabel, createdAt, expiresAt, attempts, status]
+      required:
+        [
+          challengeId,
+          userEmail,
+          deviceFingerprint,
+          deviceLabel,
+          createdAt,
+          expiresAt,
+          attempts,
+          status,
+        ]
       properties:
         challengeId:
           type: string
@@ -4476,7 +4499,6 @@ components:
         lastUsed:
           type: string
           format: date-time
-
 
     TruncatedApiKey:
       type: object
@@ -5762,6 +5784,10 @@ components:
           type: string
         anywhereAccessEnabled:
           type: boolean
+        remoteAccessDeviceId:
+          type: string
+        remoteAccessDeviceName:
+          type: string
         developerModeEnabled:
           type: boolean
         isDemoComputer:

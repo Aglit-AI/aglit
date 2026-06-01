@@ -29,7 +29,7 @@ const parseArgs = () => {
   const args = process.argv.slice(3);
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (!arg.startsWith('--')) {
+    if (arg === '--' || !arg.startsWith('--')) {
       continue;
     }
     parsed[arg.slice(2)] =
@@ -39,6 +39,33 @@ const parseArgs = () => {
     }
   }
   return parsed;
+};
+
+const printUsage = () => {
+  console.log(`Usage: pnpm --filter @aglit-ai/vms run <command> -- [options]
+
+Commands:
+  list
+  ensure-bucket
+  stage | stage:mac
+  upload | upload:mac
+  download | download:mac
+  restore | restore:mac
+
+Common options:
+  --device <mac|windows|linux|image-id>
+  --device-id <managed-device-id>
+  --target-host <user@magic-dns-host>
+  --target-path <host-relative-or-absolute-path>
+  --replace
+  --bootstrap
+  --via-r2
+
+Managed Mac one-command bootstrap from repo root:
+  pnpm run bootstrap:managed-mac -- --target-host <host>
+
+Managed Mac restore command:
+  pnpm --filter @aglit-ai/vms run restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2`);
 };
 
 const resolveLocalPath = image =>
@@ -906,6 +933,10 @@ const quoteScpWindowsPath = value => {
 
 const command = process.argv[2] || 'list';
 const args = parseArgs();
+if (command === 'help' || args.help === '1' || args.h === '1') {
+  printUsage();
+  process.exit(0);
+}
 const manifest = readManifest();
 const images = selectImages(manifest, args);
 

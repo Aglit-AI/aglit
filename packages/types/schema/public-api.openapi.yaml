@@ -1482,6 +1482,16 @@ components:
               type: string
             localPort:
               type: number
+            runtimeMode:
+              type: string
+            isPackaged:
+              type: boolean
+            managedDevice:
+              type: boolean
+            runtimeInstanceId:
+              type: string
+            appVersion:
+              type: string
         mcpServerInfo:
           type: object
           additionalProperties: true

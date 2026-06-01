@@ -745,6 +745,16 @@ export class RemoteAccessService extends EventEmitter {
       await this.getFallbackAnywhereAccessUserId(),
     ];
 
+    if (this.isManagedRemoteAccessRuntime()) {
+      for (const candidate of candidates) {
+        const normalizedCandidate = typeof candidate === 'string' ? candidate.trim() : '';
+        if (normalizedCandidate) {
+          return normalizedCandidate;
+        }
+      }
+      return 'default-user';
+    }
+
     for (const candidate of candidates) {
       if (await this.getStoredUserAnywhereAccessEnabled(candidate)) {
         return candidate!.trim();
@@ -756,10 +766,6 @@ export class RemoteAccessService extends EventEmitter {
       if (normalizedCandidate) {
         return normalizedCandidate;
       }
-    }
-
-    if (this.isManagedRemoteAccessRuntime() && (await this.isSystemAnywhereAccessEnabled())) {
-      return 'default-user';
     }
 
     return null;
@@ -1011,9 +1017,6 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   public async setWorkerModeEnabled(enabled: boolean): Promise<void> {
-    if (process.env.AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS === '1') {
-      enabled = false;
-    }
     const changed = this.workerModeEnabled !== enabled;
     if (changed) {
       this.workerModeEnabled = enabled;
@@ -1205,8 +1208,9 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
 
-      const isEnabled = await this.getUserRemoteAccessSetting(userId);
-      const hasAnywhereAccess = await this.anyUserHasAnywhereAccessEnabled();
+      const managedRuntime = this.isManagedRemoteAccessRuntime();
+      const isEnabled = managedRuntime || (await this.getUserRemoteAccessSetting(userId));
+      const hasAnywhereAccess = managedRuntime || (await this.anyUserHasAnywhereAccessEnabled());
       shouldKeepRetrying = isEnabled || hasAnywhereAccess;
       this.agentTunnelProvisioningAllowed = isEnabled || hasAnywhereAccess;
       if (!isEnabled && !hasAnywhereAccess) {
@@ -1402,7 +1406,7 @@ export class RemoteAccessService extends EventEmitter {
   async getUserRemoteAccessInfo(): Promise<{ enabled: boolean; tunnelUrl: string | null }> {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
-    if (!systemEnabled) {
+    if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
       return { enabled: false, tunnelUrl: null };
     }
 
@@ -1411,6 +1415,13 @@ export class RemoteAccessService extends EventEmitter {
         this.isManagedRemoteAccessRuntime() || !userId
           ? true
           : await this.getUserRemoteAccessSetting(userId);
+      if (
+        this.isManagedRemoteAccessRuntime() &&
+        enabled &&
+        this.userRemoteAccessTunnel?.info?.status !== 'active'
+      ) {
+        await this.ensureUserRemoteAccessForOwner();
+      }
       const tunnelUrl =
         this.userRemoteAccessTunnel?.info?.status === 'active'
           ? (this.userRemoteAccessTunnel.info.url ?? null)
@@ -1594,9 +1605,9 @@ export class RemoteAccessService extends EventEmitter {
 
     this.remoteInfraConfig = getRemoteInfraConfig();
 
-    // Initialize tunnel configuration
-    // Tunnel points directly to the Remote Access Server port
-    const configuredGatewayPort = this.getRemoteAccessServerPort();
+    // Initialize tunnel configuration. Supervised managed generations must expose the
+    // stable supervisor port so public traffic preserves generation-aware routing.
+    const configuredGatewayPort = this.getUserRemoteAccessTunnelPort();
 
     this.tunnelConfig = {
       localPort: configuredGatewayPort,
@@ -1685,12 +1696,29 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Get the port the Remote Access Server listens on.
-   * The Cloudflare tunnel points directly to this port.
+   * Get the port the Remote Access Server listens on for this runtime process.
    */
   private getRemoteAccessServerPort(): number {
     // Use REMOTE_ACCESS_SERVER_PORT (the tunnel points directly to this)
     return parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
+  }
+
+  /**
+   * Get the local port Cloudflare should use for device-level Anywhere Access.
+   * In supervised generations this must be the stable supervisor, not the
+   * generation's private remote server port, so deploys can keep old sessions
+   * pinned while new sessions move to the promoted generation.
+   */
+  private getUserRemoteAccessTunnelPort(): number {
+    const supervisorPort = parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
+    if (
+      process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
+      Number.isFinite(supervisorPort) &&
+      supervisorPort > 0
+    ) {
+      return supervisorPort;
+    }
+    return this.getRemoteAccessServerPort();
   }
 
   private extractTunnelUrlFromOutput(output: string, provider: TunnelProvider): string | null {
@@ -6800,7 +6828,7 @@ export class RemoteAccessService extends EventEmitter {
         throw new Error('Remote access worker mode disabled on this instance');
       }
 
-      const desiredPort = this.getRemoteAccessServerPort();
+      const desiredPort = this.tunnelConfig.localPort;
       const currentEntry = this.userRemoteAccessTunnel;
 
       if (currentEntry?.process?.pid && currentEntry.info?.url) {
@@ -7193,7 +7221,7 @@ export class RemoteAccessService extends EventEmitter {
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;
       let tunnelHealthCheckFailed = false;
-      const desiredPort = this.getRemoteAccessServerPort();
+      const desiredPort = this.tunnelConfig.localPort;
 
       if (!tunnelEntry) {
         const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
@@ -7704,7 +7732,8 @@ export class RemoteAccessService extends EventEmitter {
 
     this.userRemoteAccessUserId = userId;
 
-    const anywhereEnabled = await this.getUserRemoteAccessSetting(userId);
+    const managedRuntime = this.isManagedRemoteAccessRuntime();
+    const anywhereEnabled = managedRuntime || (await this.getUserRemoteAccessSetting(userId));
     if (!anywhereEnabled) {
       this.log(
         `ℹ️ Skipping user remote access tunnel setup for ${userId}; anywhere access flag is disabled`
@@ -7768,6 +7797,21 @@ export class RemoteAccessService extends EventEmitter {
   private async requestUserRemoteAccessTunnelToken(
     registeredDevice: RegisteredRemoteAccessDeviceInfo
   ): Promise<DeviceTunnelTokenResponse> {
+    const explicitManagedDeviceId =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+      '';
+    if (
+      explicitManagedDeviceId &&
+      registeredDevice.deviceId === explicitManagedDeviceId &&
+      !this.isManagedRemoteAccessRuntime()
+    ) {
+      throw new RegistrationError(
+        'Refusing to request a managed device tunnel token outside packaged managed runtime',
+        false
+      );
+    }
+
     const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
     const timestamp = Date.now();
     const signature = RSAOperations.signForSubdomainRegistration(
@@ -7775,6 +7819,12 @@ export class RemoteAccessService extends EventEmitter {
       timestamp,
       appRSAKeypair.privateKey
     ).signature;
+    const runtimeMode = this.isManagedRemoteAccessRuntime()
+      ? 'production'
+      : process.env.AGLIT_RUNTIME_MODE ||
+        (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+    const appVersion =
+      (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
     const response = await this.callUnauthenticatedManagementService<DeviceTunnelTokenApiResponse>(
       'subdomains/register-device',
@@ -7788,6 +7838,11 @@ export class RemoteAccessService extends EventEmitter {
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,
+          runtimeMode,
+          isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
+          managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
+          runtimeInstanceId: this.debugInstanceId,
+          ...(appVersion ? { appVersion } : {}),
         },
         mcpServerInfo: {
           localPort: this.tunnelConfig.localPort,

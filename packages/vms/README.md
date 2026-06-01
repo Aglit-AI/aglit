@@ -13,6 +13,7 @@ Defaults:
 Commands:
 
 ```sh
+pnpm run bootstrap:managed-mac -- --target-host <host>
 pnpm --filter @aglit-ai/vms run ensure-bucket
 pnpm --filter @aglit-ai/vms run list
 pnpm --filter @aglit-ai/vms run stage:mac
@@ -34,6 +35,8 @@ The scripts use Wrangler R2 object commands. They will use `CLOUDFLARE_API_TOKEN
 `restore:mac` downloads the package-local artifact from R2 when missing, uploads it to the target host, restores it under the host-side Tart image tree, creates the `~/.tart/vms/<vmName>` symlink, and validates `tart get <vmName> --format json`. Use `--replace` when intentionally overwriting an existing restored VM path. Local artifact paths are package-root relative when not absolute; remote restore paths are target-host home relative when not absolute or `~`-prefixed.
 
 For large Mac Tart exports, prefer `--via-r2`. It uploads chunks directly from the source host to R2 with the existing Cloudflare API token, downloads those chunks directly on the target host, verifies size and SHA-256, then runs `tart import`. This avoids slow local relay transfers while keeping the workflow in `@aglit-ai/vms`.
+
+From the repo root, `pnpm run bootstrap:managed-mac -- --target-host <host>` is the canonical one-command managed Mac bootstrap. It restores the captured `tahoe-base` Tart image via R2, replaces the target image intentionally, runs the existing bootstrap in direct VM-only mode, and leaves app install/upgrade to the managed deploy path after registry targeting is verified.
 
 Managed Mac bootstrap remains in the deploy tooling:
 

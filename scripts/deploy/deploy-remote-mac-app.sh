@@ -145,6 +145,10 @@ if [[ -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; then
   exit 1
 fi
 
+if [[ -n "$SOURCE_APP" && "$SOURCE_APP" != /* ]]; then
+  SOURCE_APP="$ROOT_DIR/$SOURCE_APP"
+fi
+
 if [[ ! -d "$SOURCE_APP" ]]; then
   echo "Source app not found: $SOURCE_APP" >&2
   exit 1
@@ -405,7 +409,9 @@ verify_managed_guest_anywhere_access() {
   local quoted_vm
   quoted_vm="$(shell_quote "$vm_name")"
   local status_raw
+  local external_health_raw
   local is_enabled
+  local external_alias_ok
   local attempt
   local max_attempts="${AGLIT_MANAGED_MAC_ACCESS_READY_ATTEMPTS:-12}"
   if ! [[ "$max_attempts" =~ ^[0-9]+$ ]] || (( max_attempts < 1 )); then
@@ -414,7 +420,7 @@ verify_managed_guest_anywhere_access() {
   local check_status
   check_status() {
     status_raw="$(
-      run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$server_port/health >/dev/null && curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && curl -fsS http://127.0.0.1:$server_port/system/remote-user-access'" 2>/dev/null || true
+      run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && main_port=\$(curl -fsS http://127.0.0.1:$remote_port/__aglit/deploy/status 2>/dev/null | node -e '\''let data = \"\"; process.stdin.on(\"data\", chunk => data += chunk); process.stdin.on(\"end\", () => { try { const parsed = JSON.parse(data); const id = parsed?.supervisor?.activeGenerationId; const port = id ? parsed?.supervisor?.generations?.[id]?.mainPort : null; if (Number.isInteger(port) && port > 0) process.stdout.write(String(port)); } catch {} });'\'' || true); if [ -z \"\$main_port\" ]; then main_port=$server_port; fi; curl -fsS http://127.0.0.1:\$main_port/system/remote-user-access'" 2>/dev/null || true
     )"
     is_enabled="$(
       printf '%s' "$status_raw" | EXPECTED_DEVICE_ID="$device_id" node -e '
@@ -444,23 +450,57 @@ try {
     )"
     [[ "$is_enabled" == "1" ]]
   }
+  local expected_guest_home
+  expected_guest_home="$(
+    run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'printf \"%s\" \"\$HOME\"'" 2>/dev/null || true
+  )"
+  local external_health_url="https://${device_id}-api.aglit.ai/remote-access/api/health"
+  local check_external_alias
+  check_external_alias() {
+    external_health_raw="$(curl -fsS -m 15 "$external_health_url" 2>/dev/null || true)"
+    external_alias_ok="$(
+      printf '%s' "$external_health_raw" | EXPECTED_DEVICE_ID="$device_id" EXPECTED_GUEST_HOME="$expected_guest_home" node -e '
+const fs = require("fs");
+const raw = fs.readFileSync(0, "utf8").trim();
+if (!raw) process.exit(0);
+try {
+  const parsed = JSON.parse(raw);
+  const upstream = parsed?.upstreamHealth ?? parsed;
+  const runtime = upstream?.runtime ?? parsed?.runtime ?? null;
+  const expectedDeviceId = process.env.EXPECTED_DEVICE_ID || "";
+  const expectedGuestHome = process.env.EXPECTED_GUEST_HOME || "";
+  const home = typeof runtime?.home === "string" ? runtime.home : "";
+  const userDataPath = typeof runtime?.userDataPath === "string" ? runtime.userDataPath : "";
+  const reportedDeviceId = typeof runtime?.deviceId === "string" ? runtime.deviceId : "";
+  const statusOk = parsed?.status === "ok" && (upstream?.status === undefined || upstream.status === "ok");
+  const deviceOk = !reportedDeviceId || reportedDeviceId === expectedDeviceId;
+  const homeOk =
+    expectedGuestHome &&
+    (home === expectedGuestHome || userDataPath.startsWith(`${expectedGuestHome}/`));
+  const runtimeOk = runtime?.managedDevice === true && runtime?.isPackaged === true;
+  if (statusOk && deviceOk && homeOk && runtimeOk) process.stdout.write("1");
+} catch {}
+' 2>/dev/null
+    )"
+    [[ "$external_alias_ok" == "1" ]]
+  }
   for attempt in $(seq 1 "$max_attempts"); do
     if check_status; then
-      echo "Managed app reports ready Anywhere Access with an active tunnel URL for ${device_id}."
-      return 0
+      if check_external_alias; then
+        echo "Managed app reports ready Anywhere Access and the stable alias resolves to ${device_name} (${device_id}) inside ${vm_name}."
+        return 0
+      fi
+      echo "Managed app is locally ready, but stable alias health does not yet prove guest ownership for ${device_id} (attempt ${attempt}/${max_attempts})." >&2
     fi
     sleep 5
   done
-  echo "Managed app health check failed for ${device_id}; restarting LaunchAgent before readiness retry..." >&2
-  run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'uid=\$(id -u); label=ai.aglit.desktop.managed; plist=\"\$HOME/Library/LaunchAgents/\$label.plist\"; launchctl bootout \"gui/\$uid/\$label\" >/dev/null 2>&1 || true; launchctl bootstrap \"gui/\$uid\" \"\$plist\" >/dev/null 2>&1 || true; launchctl kickstart -k \"gui/\$uid/\$label\" >/dev/null 2>&1 || true'" >/dev/null 2>&1 || true
-  for attempt in $(seq 1 "$max_attempts"); do
-    if check_status; then
-      echo "Managed app reports ready Anywhere Access with an active tunnel URL for ${device_id}."
-      return 0
-    fi
-    sleep 5
-  done
-  echo "Managed guest Anywhere Access did not become ready with an active tunnel URL for ${device_id}." >&2
+  echo "Managed guest Anywhere Access did not become externally ready for ${device_id}." >&2
+  echo "Expected guest home: ${expected_guest_home:-unknown}" >&2
+  echo "Local /system/remote-user-access status:" >&2
+  printf '%s\n' "${status_raw:-<empty>}" | head -c 4000 >&2 || true
+  printf '\nExternal alias health (%s):\n' "$external_health_url" >&2
+  printf '%s\n' "${external_health_raw:-<empty>}" | head -c 4000 >&2 || true
+  printf '\n' >&2
   return 1
 }
 
@@ -2140,7 +2180,6 @@ def clear_guest_launch_env_overrides(vm_name):
         'REMOTE_WEBHOOK_PORT',
         'ELECTRON_BRIDGE_PORT',
         'AGLIT_ALLOW_MULTIPLE_INSTANCES',
-        'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS',
     ]
     tart_shell(
         vm_name,
@@ -2332,7 +2371,6 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                             stage_app,
                             {
                                 'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
-                                'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS': '1',
                                 'SERVER_PORT': candidate_main_port,
                                 'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
                                 'REMOTE_CHAT_PORT': candidate_remote_port + 1,
@@ -3908,7 +3946,6 @@ def clear_guest_launch_env_overrides(vm_name):
         'REMOTE_WEBHOOK_PORT',
         'ELECTRON_BRIDGE_PORT',
         'AGLIT_ALLOW_MULTIPLE_INSTANCES',
-        'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS',
     ]
     tart_shell(
         vm_name,
@@ -4100,7 +4137,6 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                             stage_app,
                             {
                                 'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
-                                'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS': '1',
                                 'SERVER_PORT': candidate_main_port,
                                 'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
                                 'REMOTE_CHAT_PORT': candidate_remote_port + 1,

@@ -9177,7 +9177,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 if (shouldRunRuntimeSupervisor) {
   app.whenReady()
     .then(async () => {
-      await startRuntimeGenerationSupervisor();
+      const supervisor = await startRuntimeGenerationSupervisor();
+      app.on('activate', () => {
+        void supervisor.focusActiveGeneration();
+      });
     })
     .catch((error: unknown) => {
       console.error('[DeploySupervisor] Failed to start runtime supervisor:', error);

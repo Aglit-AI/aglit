@@ -321,6 +321,33 @@ describe('checkTunnelReachability', () => {
   });
 });
 
+describe('managed supervisor tunnel port', () => {
+  const originalEnv = process.env;
+
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  test('uses the stable supervisor port for supervised generation tunnels', async () => {
+    process.env = {
+      ...originalEnv,
+      AGLIT_SUPERVISED_GENERATION: '1',
+      AGLIT_RUNTIME_SUPERVISOR_PORT: '49118',
+      REMOTE_ACCESS_SERVER_PORT: '49238',
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-supervisor-port-'));
+    const storageManager = createMockStorageManager(tempDir);
+    const remoteAccessService = new RemoteAccessService(storageManager as any);
+
+    try {
+      expect((remoteAccessService as any).tunnelConfig.localPort).toBe(49118);
+    } finally {
+      await remoteAccessService.shutdown();
+      storageManager.cleanup();
+    }
+  });
+});
+
 describe('getUserRemoteAccessSetting', () => {
   let storageManager: any;
   let remoteAccessService: RemoteAccessServiceInstance;
@@ -386,6 +413,54 @@ describe('getUserRemoteAccessSetting', () => {
         delete process.env.AGLIT_MANAGED_DEVICE;
       } else {
         process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
+      }
+    }
+  });
+
+  test('refuses managed device tunnel token requests outside packaged managed runtime', async () => {
+    const originalRemoteAccessDeviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+    const originalManagedDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID;
+    const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
+    const originalPackaged = process.env.AGLIT_IS_PACKAGED;
+    const originalRuntimeMode = process.env.AGLIT_RUNTIME_MODE;
+    try {
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'managed-test-device';
+      delete process.env.AGLIT_MANAGED_DEVICE_ID;
+      delete process.env.AGLIT_MANAGED_DEVICE;
+      delete process.env.AGLIT_IS_PACKAGED;
+      process.env.AGLIT_RUNTIME_MODE = 'development';
+
+      await expect(
+        (remoteAccessService as any).requestUserRemoteAccessTunnelToken({
+          deviceId: 'managed-test-device',
+          deviceName: 'Managed Test Device',
+        })
+      ).rejects.toThrow(/outside packaged managed runtime/);
+    } finally {
+      if (originalRemoteAccessDeviceId === undefined) {
+        delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+      } else {
+        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = originalRemoteAccessDeviceId;
+      }
+      if (originalManagedDeviceId === undefined) {
+        delete process.env.AGLIT_MANAGED_DEVICE_ID;
+      } else {
+        process.env.AGLIT_MANAGED_DEVICE_ID = originalManagedDeviceId;
+      }
+      if (originalManagedDevice === undefined) {
+        delete process.env.AGLIT_MANAGED_DEVICE;
+      } else {
+        process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
+      }
+      if (originalPackaged === undefined) {
+        delete process.env.AGLIT_IS_PACKAGED;
+      } else {
+        process.env.AGLIT_IS_PACKAGED = originalPackaged;
+      }
+      if (originalRuntimeMode === undefined) {
+        delete process.env.AGLIT_RUNTIME_MODE;
+      } else {
+        process.env.AGLIT_RUNTIME_MODE = originalRuntimeMode;
       }
     }
   });

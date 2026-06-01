@@ -60,15 +60,23 @@ const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 2500;
-const PROMOTE_TIMEOUT_MS = 45_000;
-const CANDIDATE_VERIFY_TIMEOUT_MS = 30_000;
-const ROUTED_VERIFY_TIMEOUT_MS = 30_000;
+const PROMOTE_TIMEOUT_MS = 180_000;
+const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
+const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
 
 const readIntEnv = (name: string, fallback: number): number => {
   const parsed = Number.parseInt((process.env[name] || '').trim(), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const readBoolEnv = (name: string, fallback = false): boolean => {
+  const value = (process.env[name] || '').trim().toLowerCase();
+  if (!value) {
+    return fallback;
+  }
+  return ['1', 'true', 'yes', 'on'].includes(value);
 };
 
 const now = () => Date.now();
@@ -114,6 +122,15 @@ const fetchOk = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<bool
   } finally {
     clearTimeout(timeout);
   }
+};
+
+const fetchAnyOk = async (urls: string[], timeoutMs = HEALTH_TIMEOUT_MS): Promise<boolean> => {
+  for (const url of urls) {
+    if (await fetchOk(url, timeoutMs)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<T | null> => {
@@ -272,8 +289,12 @@ export class RuntimeGenerationSupervisor {
       const generation = await this.spawnGeneration({
         id: `gen-${Date.now().toString(36)}`,
         appPath: this.appPath,
-        mainPort: this.options.firstGenerationMainPort ?? DEFAULT_MAIN_PORT,
-        remotePort: this.options.firstGenerationRemotePort ?? DEFAULT_REMOTE_PORT,
+        mainPort:
+          this.options.firstGenerationMainPort ??
+          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_MAIN_PORT', DEFAULT_MAIN_PORT),
+        remotePort:
+          this.options.firstGenerationRemotePort ??
+          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
       });
       await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
       this.promoteGeneration(generation.id);
@@ -283,6 +304,30 @@ export class RuntimeGenerationSupervisor {
       void this.reapDrainedGenerations();
     }, 10_000);
     this.reapTimer.unref?.();
+  }
+
+  async focusActiveGeneration(): Promise<boolean> {
+    const activeGeneration = this.getActiveGeneration();
+    if (!activeGeneration) {
+      return false;
+    }
+    const host = this.host === '0.0.0.0' ? '127.0.0.1' : this.host;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+    timeout.unref?.();
+    try {
+      const response = await fetch(`http://${host}:${activeGeneration.mainPort}/app/focus`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      return response.ok;
+    } catch (error) {
+      console.warn('[DeploySupervisor] Failed to focus active generation:', error);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async close(): Promise<void> {
@@ -346,6 +391,14 @@ export class RuntimeGenerationSupervisor {
   }
 
   private nextPortPair(): { mainPort: number; remotePort: number } {
+    const baseMainPort = readIntEnv(
+      'AGLIT_RUNTIME_SUPERVISOR_GENERATION_MAIN_PORT_BASE',
+      DEFAULT_MAIN_PORT
+    );
+    const baseRemotePort = readIntEnv(
+      'AGLIT_RUNTIME_SUPERVISOR_GENERATION_REMOTE_PORT_BASE',
+      DEFAULT_REMOTE_PORT
+    );
     const used = new Set<number>();
     for (const generation of Object.values(this.state.generations)) {
       if (
@@ -358,8 +411,8 @@ export class RuntimeGenerationSupervisor {
       used.add(generation.remotePort);
     }
     for (let offset = 0; offset < 40; offset += 1) {
-      const mainPort = DEFAULT_MAIN_PORT + offset * GENERATION_PORT_STRIDE;
-      const remotePort = DEFAULT_REMOTE_PORT + offset * GENERATION_PORT_STRIDE;
+      const mainPort = baseMainPort + offset * GENERATION_PORT_STRIDE;
+      const remotePort = baseRemotePort + offset * GENERATION_PORT_STRIDE;
       if (!used.has(mainPort) && !used.has(remotePort)) {
         return { mainPort, remotePort };
       }
@@ -383,8 +436,13 @@ export class RuntimeGenerationSupervisor {
     if (!fs.existsSync(executablePath)) {
       throw new Error(`Generation executable does not exist: ${executablePath}`);
     }
-    const args = process.argv.filter(arg => arg !== '--aglit-runtime-supervisor');
-    if (!args.includes('--aglit-managed-start-hidden')) {
+    const args = process.argv.filter(
+      arg => arg !== '--aglit-runtime-supervisor' && arg !== '--aglit-managed-start-hidden'
+    );
+    const shouldStartHidden =
+      readBoolEnv('AGLIT_MANAGED_DEVICE') ||
+      readBoolEnv('AGLIT_MANAGED_START_HIDDEN');
+    if (shouldStartHidden) {
       args.push('--aglit-managed-start-hidden');
     }
     const child = spawn(executablePath, args.slice(1), {
@@ -394,7 +452,6 @@ export class RuntimeGenerationSupervisor {
         AGLIT_SUPERVISED_GENERATION: '1',
         AGLIT_DEPLOY_GENERATION_ID: id,
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
-        AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS: '1',
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
@@ -459,7 +516,10 @@ export class RuntimeGenerationSupervisor {
   private async checkGenerationHealth(generation: RuntimeGeneration): Promise<RuntimeHealth> {
     const [mainOk, remoteOk] = await Promise.all([
       fetchOk(`http://127.0.0.1:${generation.mainPort}/health`),
-      fetchOk(`http://127.0.0.1:${generation.remotePort}/health`),
+      fetchAnyOk([
+        `http://127.0.0.1:${generation.remotePort}/remote-access/api/health`,
+        `http://127.0.0.1:${generation.remotePort}/health`,
+      ]),
     ]);
     const health: RuntimeHealth = {
       ok: mainOk && remoteOk,
@@ -812,11 +872,15 @@ export class RuntimeGenerationSupervisor {
     res: http.ServerResponse,
     generation: RuntimeGeneration
   ): void {
-    const headers = { ...req.headers, host: `127.0.0.1:${generation.remotePort}` };
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const targetPort = url.pathname.startsWith('/system/')
+      ? generation.mainPort
+      : generation.remotePort;
+    const headers = { ...req.headers, host: `127.0.0.1:${targetPort}` };
     const upstream = http.request(
       {
         host: '127.0.0.1',
-        port: generation.remotePort,
+        port: targetPort,
         method: req.method,
         path: req.url,
         headers,

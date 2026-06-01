@@ -144,6 +144,11 @@ describe('Subdomain management worker', () => {
           deviceTunnel: {
             deviceId,
             localPort: 49118,
+            runtimeMode: 'production',
+            isPackaged: true,
+            managedDevice: true,
+            runtimeInstanceId: 'runtime-test-1',
+            appVersion: '5.0.81',
           },
         }),
       },
@@ -174,6 +179,11 @@ describe('Subdomain management worker', () => {
     expect(binding).toMatchObject({
       deviceId: 'dev123',
       publicKeyFingerprint: 'fingerprint',
+      runtimeMode: 'production',
+      isPackaged: true,
+      managedDevice: true,
+      runtimeInstanceId: 'runtime-test-1',
+      appVersion: '5.0.81',
     });
   });
 

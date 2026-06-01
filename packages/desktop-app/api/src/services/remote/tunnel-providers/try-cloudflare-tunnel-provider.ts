@@ -185,16 +185,16 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
     };
 
+    if (typeof options.localPort === 'number' && Number.isFinite(options.localPort)) {
+      return options.localPort;
+    }
+
     // For user remote access, point directly to the Remote Access Server
     if (options.metadata?.purpose === 'user-remote-access') {
       const serverPort = parsePort(process.env.REMOTE_ACCESS_SERVER_PORT);
       if (serverPort) {
         return serverPort;
       }
-    }
-
-    if (typeof options.localPort === 'number' && Number.isFinite(options.localPort)) {
-      return options.localPort;
     }
 
     // Default to the Remote Access Server port

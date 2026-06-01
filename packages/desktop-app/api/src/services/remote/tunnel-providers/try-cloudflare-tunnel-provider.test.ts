@@ -100,4 +100,18 @@ describe('TryCloudflareTunnelProvider', () => {
       })
     ).toBe('registration-token');
   });
+
+  it('prefers an explicit local port over the process remote access port', () => {
+    withEnv({
+      REMOTE_ACCESS_SERVER_PORT: '49238',
+    });
+    const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
+
+    expect(
+      (provider as any).resolveTargetPort({
+        localPort: 49118,
+        metadata: { purpose: 'user-remote-access' },
+      })
+    ).toBe(49118);
+  });
 });

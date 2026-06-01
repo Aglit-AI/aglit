@@ -1,4 +1,5 @@
 import { autoUpdater } from 'electron-updater';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,8 @@ const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1536 * 1024 * 1024; // 1.5 GB safety g
 const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
 const UPDATE_CHECK_RETRY_DELAY_MS = 2000;
 const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
+const SIGNATURE_VERSION = 'v1';
+const SIGNATURE_ALGORITHM = 'RSA-SHA256';
 const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
@@ -72,6 +75,7 @@ export class AutoUpdaterService extends EventEmitter {
   private customFeedChannel: string | null = null;
   private customFeedRequestHeaders: Record<string, string> | null = null;
   private customFeedRequiresAuth = false;
+  private customFeedPreflightAuthFailed = false;
   private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
@@ -91,6 +95,9 @@ export class AutoUpdaterService extends EventEmitter {
   constructor(storageManager?: FileStorageManager) {
     super();
     this.storageManager = storageManager;
+    this.nodeHttpExecutor.setRequestHeaderProvider(({ url, method }) =>
+      this.resolveCustomFeedRequestHeaders(url, method)
+    );
     this.setupAutoUpdater();
   }
 
@@ -226,11 +233,13 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       const headers = this.resolveCustomFeedRequestHeaders();
+      (autoUpdater as { requestHeaders?: Record<string, string> | null }).requestHeaders =
+        headers ?? null;
       autoUpdater.setFeedURL({
         provider: 'generic',
         url: normalizedUrl,
         channel,
-        ...(headers ? { headers } : {}),
+        ...(headers ? { requestHeaders: headers } : {}),
       } as never);
 
       this.autoUpdaterEnabled = true;
@@ -1214,7 +1223,10 @@ export class AutoUpdaterService extends EventEmitter {
       throw new Error('Secure desktop update metadata is unavailable.');
     }
 
-    const headers = this.resolveCustomFeedRequestHeaders();
+    const metadataUrl = client.resolveUrl('/users/me/desktop/releases/:platform', {
+      platform: this.resolveDesktopUpdatePlatform(),
+    });
+    const headers = this.resolveCustomFeedRequestHeaders(metadataUrl, 'GET');
     if (!headers || Object.keys(headers).length === 0) {
       throw new Error('Sign in is required to access secure desktop update metadata.');
     }
@@ -1233,7 +1245,10 @@ export class AutoUpdaterService extends EventEmitter {
         throw new Error('Secure desktop update metadata is unavailable.');
       }
 
-      const headers = this.resolveCustomFeedRequestHeaders();
+      const metadataUrl = client.resolveUrl('/users/me/desktop/releases/:platform', {
+        platform: this.resolveDesktopUpdatePlatform(),
+      });
+      const headers = this.resolveCustomFeedRequestHeaders(metadataUrl, 'GET');
       if (!headers || Object.keys(headers).length === 0) {
         throw new Error('Sign in is required to view secure desktop update metadata.');
       }
@@ -1405,7 +1420,7 @@ export class AutoUpdaterService extends EventEmitter {
       );
     }
 
-    const headers = this.resolveCustomFeedRequestHeaders();
+    const headers = this.resolveCustomFeedRequestHeaders(downloadUrl, 'GET');
     if (!headers || Object.keys(headers).length === 0) {
       throw new Error('Sign in is required to download secure desktop updates.');
     }
@@ -1532,9 +1547,168 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
-  private resolveCustomFeedRequestHeaders(): Record<string, string> | null {
+  private normalizeHeaderUrl(rawUrl: string | null | undefined): URL | null {
+    const trimmed = rawUrl?.trim() || '';
+    if (!trimmed) {
+      return null;
+    }
+    try {
+      return new URL(trimmed);
+    } catch {
+      return null;
+    }
+  }
+
+  private isSecurePublicApiUpdateUrl(rawUrl: string | null | undefined): boolean {
+    const url = this.normalizeHeaderUrl(rawUrl);
+    if (!url) {
+      return false;
+    }
+    const publicApiBaseUrl = this.resolveSecurePublicApiBaseUrl();
+    if (!publicApiBaseUrl) {
+      return false;
+    }
+    try {
+      const baseUrl = new URL(publicApiBaseUrl);
+      return (
+        url.origin === baseUrl.origin &&
+        /^\/api\/users\/me\/desktop\/releases\/(?:mac|win|linux)(?:\/|$)/.test(url.pathname)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private readStoredRemoteAccessDeviceId(): string | null {
     if (!this.storageManager) {
       return null;
+    }
+    try {
+      const settingsPath = this.storageManager.getFullFilePath(['system-settings.json']);
+      if (!fs.existsSync(settingsPath)) {
+        return null;
+      }
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as {
+        settings?: { remoteAccessDeviceId?: unknown };
+      };
+      const deviceId = parsed.settings?.remoteAccessDeviceId;
+      return typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveSignedUpdateDeviceId(): string {
+    const explicitDeviceId =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+      '';
+    if (explicitDeviceId) {
+      return explicitDeviceId;
+    }
+    const storedDeviceId = this.readStoredRemoteAccessDeviceId();
+    if (storedDeviceId) {
+      return storedDeviceId;
+    }
+    const parts = [os.hostname(), os.platform(), os.arch()];
+    return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
+  }
+
+  private readAppPrivateKey(): string | null {
+    if (!this.storageManager) {
+      return null;
+    }
+    try {
+      const keyPath = this.storageManager.getFullFilePath(['app-rsa-key.pem']);
+      if (!fs.existsSync(keyPath)) {
+        return null;
+      }
+      const privateKey = fs.readFileSync(keyPath, 'utf8').trim();
+      return privateKey || null;
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to read app RSA key for signed update request:', error);
+      return null;
+    }
+  }
+
+  private buildCanonicalDeviceRequest(params: {
+    method: string;
+    path: string;
+    timestamp: string;
+    nonce: string;
+    deviceId: string;
+    bodySha256: string;
+  }): string {
+    return [
+      `method=${params.method.toUpperCase()}`,
+      `path=${params.path}`,
+      `timestamp=${params.timestamp}`,
+      `nonce=${params.nonce}`,
+      `deviceId=${params.deviceId}`,
+      `bodySha256=${params.bodySha256}`,
+    ].join('\n');
+  }
+
+  private createSignedUpdateRequestHeaders(
+    rawUrl: string | null | undefined,
+    method = 'GET'
+  ): Record<string, string> | null {
+    if (!this.isSecurePublicApiUpdateUrl(rawUrl)) {
+      return null;
+    }
+    const url = this.normalizeHeaderUrl(rawUrl);
+    const privateKey = this.readAppPrivateKey();
+    if (!url || !privateKey) {
+      return null;
+    }
+
+    try {
+      const signedPath = `${url.pathname}${url.search}`;
+      const deviceId = this.resolveSignedUpdateDeviceId();
+      const timestamp = new Date().toISOString();
+      const nonce = crypto.randomUUID();
+      const bodySha256 = crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex');
+      const canonical = this.buildCanonicalDeviceRequest({
+        method,
+        path: signedPath,
+        timestamp,
+        nonce,
+        deviceId,
+        bodySha256,
+      });
+      const signature = crypto
+        .sign('RSA-SHA256', Buffer.from(canonical, 'utf8'), {
+          key: privateKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        })
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/g, '');
+
+      return {
+        'x-aglit-device-id': deviceId,
+        'x-aglit-request-timestamp': timestamp,
+        'x-aglit-request-nonce': nonce,
+        'x-aglit-signed-path': signedPath,
+        'x-aglit-body-sha256': bodySha256,
+        'x-aglit-signature-version': SIGNATURE_VERSION,
+        'x-aglit-signature-algorithm': SIGNATURE_ALGORITHM,
+        'x-aglit-request-signature': signature,
+      };
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to sign update feed request:', error);
+      return null;
+    }
+  }
+
+  private resolveCustomFeedRequestHeaders(
+    rawUrl?: string | null,
+    method = 'GET'
+  ): Record<string, string> | null {
+    const signedUpdateHeaders = this.createSignedUpdateRequestHeaders(rawUrl, method);
+    if (!this.storageManager) {
+      return signedUpdateHeaders;
     }
 
     try {
@@ -1557,31 +1731,31 @@ export class AutoUpdaterService extends EventEmitter {
         return null;
       }
 
+      const headers: Record<string, string> = {};
       const publicApiSession = activeSession.publicApiSession;
       const publicApiSessionId = publicApiSession?.sessionId?.trim() || '';
       if (publicApiSessionId) {
-        const headers: Record<string, string> = {
-          Cookie: `aglit_session_id=${encodeURIComponent(publicApiSessionId)}`,
-        };
+        headers.Cookie = `aglit_session_id=${encodeURIComponent(publicApiSessionId)}`;
         const csrfToken = publicApiSession?.csrfToken?.trim() || '';
         if (csrfToken) {
           headers['X-AGLIT-CSRF'] = csrfToken;
         }
-        return headers;
       }
 
       const accessToken = activeSession.tokens?.accessToken?.trim() || '';
       if (accessToken) {
-        return {
-          Authorization: `Bearer ${accessToken}`,
-          'X-Aglit-Authorization': `Bearer ${accessToken}`,
-        };
+        headers.Authorization = `Bearer ${accessToken}`;
+        headers['X-Aglit-Authorization'] = `Bearer ${accessToken}`;
+      }
+
+      if (Object.keys(headers).length > 0) {
+        return headers;
       }
     } catch (error) {
       console.warn('⚠️ [AutoUpdater] Failed to resolve public API auth headers:', error);
     }
 
-    return null;
+    return signedUpdateHeaders;
   }
 
   private refreshCustomFeedRequestHeaders(): void {
@@ -1590,11 +1764,15 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     this.customFeedRequestHeaders = this.resolveCustomFeedRequestHeaders();
+    (autoUpdater as { requestHeaders?: Record<string, string> | null }).requestHeaders =
+      this.customFeedRequestHeaders ?? null;
     autoUpdater.setFeedURL({
       provider: 'generic',
       url: this.customFeedBaseUrl,
       channel: this.customFeedChannel || 'latest',
-      ...(this.customFeedRequestHeaders ? { headers: this.customFeedRequestHeaders } : {}),
+      ...(this.customFeedRequestHeaders
+        ? { requestHeaders: this.customFeedRequestHeaders }
+        : {}),
     } as never);
   }
 
@@ -1738,6 +1916,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     this.refreshCustomFeedRequestHeaders();
+    this.customFeedPreflightAuthFailed = false;
     const channel = this.customFeedChannel || 'latest';
     const urls = this.buildGenericMetadataUrls(this.customFeedBaseUrl, channel);
 
@@ -1748,9 +1927,11 @@ export class AutoUpdaterService extends EventEmitter {
       }
     }
 
-    const error = new Error(
-      `Update feed preflight failed: no valid metadata found under ${this.customFeedBaseUrl}`
-    );
+    const error = this.customFeedPreflightAuthFailed
+      ? new Error('Sign in is required before checking for secure desktop updates.')
+      : new Error(
+          `Update feed preflight failed: no valid metadata found under ${this.customFeedBaseUrl}`
+        );
     this.emitUpdateError(error);
     return false;
   }
@@ -1765,6 +1946,9 @@ export class AutoUpdaterService extends EventEmitter {
         ...(headers ? { headers } : {}),
       });
       if (!response.ok) {
+        if (this.customFeedRequiresAuth && (response.status === 401 || response.status === 403)) {
+          this.customFeedPreflightAuthFailed = true;
+        }
         return false;
       }
       const contentLength = response.headers.get('content-length');
@@ -1799,6 +1983,9 @@ export class AutoUpdaterService extends EventEmitter {
         },
       });
       if (!response.ok) {
+        if (this.customFeedRequiresAuth && (response.status === 401 || response.status === 403)) {
+          this.customFeedPreflightAuthFailed = true;
+        }
         response.body?.cancel();
         return false;
       }

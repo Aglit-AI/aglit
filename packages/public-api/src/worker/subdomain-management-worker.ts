@@ -67,6 +67,11 @@ type DeviceTunnelBinding = {
   publicKeyFingerprint: string;
   createdAt: string;
   lastVerifiedAt: string;
+  runtimeMode?: string;
+  isPackaged?: boolean;
+  managedDevice?: boolean;
+  runtimeInstanceId?: string;
+  appVersion?: string;
 };
 
 const managedDeviceRegistry = normalizeManagedDeviceRegistry(managedDeviceRegistryRaw);
@@ -162,7 +167,7 @@ const ensureCloudflareTunnelConfiguration = async (
           ingress: [
             {
               hostname,
-              service: `http://localhost:${localPort}`,
+              service: `http://127.0.0.1:${localPort}`,
             },
             {
               service: 'http_status:404',
@@ -233,6 +238,32 @@ const getRequestedLocalPort = (env: Env, localPort: unknown): number => {
   return Number.isInteger(configured) && configured > 0 && configured < 65536 ? configured : 49118;
 };
 
+const normalizeRuntimeMode = (runtimeMode: unknown): string =>
+  typeof runtimeMode === 'string' ? runtimeMode.trim().toLowerCase() : '';
+
+const normalizeRuntimeInstanceId = (runtimeInstanceId: unknown): string =>
+  typeof runtimeInstanceId === 'string' ? runtimeInstanceId.trim() : '';
+
+const validateManagedDeviceRuntimeClaims = (
+  requestData: SubdomainRegistrationRequest
+): DeviceTunnelTokenApiResponse | null => {
+  const deviceTunnel = requestData.deviceTunnel;
+  const runtimeMode = normalizeRuntimeMode(deviceTunnel?.runtimeMode);
+  const runtimeInstanceId = normalizeRuntimeInstanceId(deviceTunnel?.runtimeInstanceId);
+  if (
+    deviceTunnel?.managedDevice !== true ||
+    deviceTunnel?.isPackaged !== true ||
+    runtimeMode !== 'production' ||
+    !runtimeInstanceId
+  ) {
+    return createErrorResponse(
+      'Forbidden',
+      'Managed device tunnel tokens require packaged production managed runtime claims.'
+    );
+  }
+  return null;
+};
+
 const provisionDeviceTunnel = async (
   env: Env,
   requestData: SubdomainRegistrationRequest
@@ -249,6 +280,10 @@ const provisionDeviceTunnel = async (
     const actualPublicKey = requestData.publicKey.replace(/\r\n/g, '\n').trim();
     if (actualPublicKey !== expectedPublicKey) {
       return createErrorResponse('Forbidden', 'Device key does not match registry.');
+    }
+    const runtimeClaimError = validateManagedDeviceRuntimeClaims(requestData);
+    if (runtimeClaimError) {
+      return runtimeClaimError;
     }
   }
 
@@ -279,6 +314,21 @@ const provisionDeviceTunnel = async (
       publicKeyFingerprint: requestData.fingerprint,
       createdAt: existingBinding?.createdAt ?? new Date().toISOString(),
       lastVerifiedAt: new Date().toISOString(),
+      runtimeMode: normalizeRuntimeMode(requestData.deviceTunnel?.runtimeMode) || undefined,
+      isPackaged:
+        typeof requestData.deviceTunnel?.isPackaged === 'boolean'
+          ? requestData.deviceTunnel.isPackaged
+          : undefined,
+      managedDevice:
+        typeof requestData.deviceTunnel?.managedDevice === 'boolean'
+          ? requestData.deviceTunnel.managedDevice
+          : undefined,
+      runtimeInstanceId:
+        normalizeRuntimeInstanceId(requestData.deviceTunnel?.runtimeInstanceId) || undefined,
+      appVersion:
+        typeof requestData.deviceTunnel?.appVersion === 'string'
+          ? requestData.deviceTunnel.appVersion.trim() || undefined
+          : undefined,
     } satisfies DeviceTunnelBinding)
   );
 
