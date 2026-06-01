@@ -132,6 +132,107 @@ describe('ChatHistoryService', () => {
     expect(conversation?.agentName).toBe('Handy');
   });
 
+  it('adds stable message ids and attaches p1_chat child sessions as subtasks', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const parentAgentId = 'root-agent';
+    const childAgentId = 'child-agent';
+    const parentSessionId = 'session-parent';
+    const childSessionId = 'session-child';
+    const parentSessionPath = path.join(
+      tmpRoot,
+      'agents',
+      parentAgentId,
+      'sessions',
+      parentSessionId
+    );
+    const childSessionPath = path.join(
+      tmpRoot,
+      'agents',
+      childAgentId,
+      'sessions',
+      childSessionId
+    );
+
+    fs.mkdirSync(parentSessionPath, { recursive: true });
+    fs.mkdirSync(childSessionPath, { recursive: true });
+    fs.writeFileSync(parentSessionPath + '/agents.md', '- **Agent Name**: Root Agent\n', 'utf-8');
+    fs.writeFileSync(childSessionPath + '/agents.md', '- **Agent Name**: Child Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(parentSessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(childSessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(parentSessionPath);
+    ensureSessionTimeline(childSessionPath);
+    appendSessionTimelineEntry(parentSessionPath, {
+      role: 'user',
+      content: 'Do two things at once.',
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+    appendSessionTimelineEntry(parentSessionPath, {
+      role: 'assistant',
+      content: 'I will delegate one item.',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'thought' },
+    });
+    appendSessionTimelineEntry(parentSessionPath, {
+      role: 'tool',
+      tool_name: 'p1_chat',
+      tool_use_id: 'delegate-1',
+      content: 'Chat request queued.',
+      arguments: { action: 'send_message', agent_id: childAgentId, message: 'Research item A' },
+      is_error: false,
+      timestamp: '2026-03-21T02:00:02.000Z',
+      metadata: {
+        provider: 'mcp',
+        childSessionId,
+        childAgentId,
+        parentSessionId,
+        parentAgentId,
+        parentToolExecutionId: 'delegate-1',
+      },
+    });
+    appendSessionTimelineEntry(childSessionPath, {
+      role: 'user',
+      content: 'Research item A',
+      timestamp: '2026-03-21T02:00:02.500Z',
+    });
+    appendSessionTimelineEntry(childSessionPath, {
+      role: 'assistant',
+      content: 'Item A result.',
+      timestamp: '2026-03-21T02:00:03.000Z',
+      metadata: { messageType: 'message' },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(parentSessionId, parentAgentId, {
+      includeFullToolData: false,
+    });
+
+    expect(conversation).not.toBeNull();
+    const assistantMessage = conversation!.messages.find(message => message.role === 'assistant');
+    expect(assistantMessage?.id).toBe(`${parentSessionId}:message:2`);
+    expect(assistantMessage?.subtasks).toEqual([
+      expect.objectContaining({
+        parentSessionId,
+        parentMessageId: assistantMessage?.id,
+        parentToolExecutionId: 'delegate-1',
+        childSessionId,
+        childAgentId,
+        status: 'completed',
+        title: 'Research item A',
+      }),
+    ]);
+  });
+
   it('loads recent conversation agent names from session config and agent snapshot', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';

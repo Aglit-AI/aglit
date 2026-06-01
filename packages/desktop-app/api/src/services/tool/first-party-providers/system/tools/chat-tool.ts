@@ -49,8 +49,9 @@ const isLikelyProgressOnlyEmailRelayText = (value: string): boolean => {
   const startsLikeProgress =
     /^(sure|ok|okay|got it|absolutely|sounds good|happy to|on it)[,!. ]+\b/.test(normalized) ||
     /^(i'll|i will|i'm going to|i am going to|let me|working on)\b/.test(normalized);
-  const promisesFutureWork =
-    /\b(i'll|i will|i'm going to|i am going to|let me|working on)\b/.test(normalized);
+  const promisesFutureWork = /\b(i'll|i will|i'm going to|i am going to|let me|working on)\b/.test(
+    normalized
+  );
   const promisesFutureProof =
     /\b(send|share|return|provide|attach)\b.{0,100}\b(proof|screenshot|result|results|output)\b/.test(
       normalized
@@ -928,6 +929,7 @@ export class ChatTool extends ChatInvocationTool {
       }
     );
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
+    const spawnedSubsession = this.buildSpawnedSubsessionMetadata(context, agentId, sessionId);
 
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
@@ -994,6 +996,7 @@ export class ChatTool extends ChatInvocationTool {
           focusOpened: focusResult.opened,
           focusDeepLinkUrl: focusResult.deepLinkUrl,
           focusError: focusResult.error,
+          ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
           emailRelayFallbackSent,
@@ -1070,6 +1073,7 @@ export class ChatTool extends ChatInvocationTool {
           focusOpened: focusResult.opened,
           focusDeepLinkUrl: focusResult.deepLinkUrl,
           focusError: focusResult.error,
+          ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
           emailRelayFallbackSent,
@@ -1113,6 +1117,7 @@ export class ChatTool extends ChatInvocationTool {
         focusOpened: focusResult.opened,
         focusDeepLinkUrl: focusResult.deepLinkUrl,
         focusError: focusResult.error,
+        ...(spawnedSubsession ? { spawnedSubsession } : {}),
       },
     };
   }
@@ -1530,9 +1535,7 @@ export class ChatTool extends ChatInvocationTool {
     emailRelayFallbackSent?: boolean;
   }): boolean {
     const finalMessageSource =
-      typeof options.finalMessageSource === 'string'
-        ? options.finalMessageSource.trim()
-        : '';
+      typeof options.finalMessageSource === 'string' ? options.finalMessageSource.trim() : '';
     return (
       options.emailRelayFallbackSent === true ||
       finalMessageSource === 'respond_to_user' ||
@@ -2278,6 +2281,29 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   // Helper methods
+
+  private buildSpawnedSubsessionMetadata(
+    context: ToolExecutionContext | undefined,
+    childAgentId: string,
+    childSessionId: string
+  ): Record<string, string> | null {
+    const parentSessionId = context?.sessionId?.trim();
+    const parentAgentId = context?.agentId?.trim();
+    const parentToolExecutionId = context?.id?.trim();
+    if (!parentSessionId || !parentAgentId || !parentToolExecutionId) {
+      return null;
+    }
+    if (parentSessionId === childSessionId) {
+      return null;
+    }
+    return {
+      parentSessionId,
+      parentAgentId,
+      parentToolExecutionId,
+      childSessionId,
+      childAgentId,
+    };
+  }
 
   private async createNewSession(
     agentId: string,

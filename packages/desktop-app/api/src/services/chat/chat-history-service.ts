@@ -15,6 +15,7 @@ import {
   SessionPausedAction,
   SessionSceneState,
   SessionSecuritySnapshot,
+  SubsessionSummary,
   ToolExecutionRecord,
   createToolPresentation,
   getToolSchema,
@@ -47,7 +48,7 @@ import {
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
 } from './session-timeline-log';
-import { wasSessionFinalized } from './chat-orchestrator-service';
+import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -258,10 +259,7 @@ const resolvePreviewCandidateToLocalPath = (
   return undefined;
 };
 
-const buildSessionHostFileUri = (
-  sessionPath: string,
-  absolutePath: string
-): string | undefined => {
+const buildSessionHostFileUri = (sessionPath: string, absolutePath: string): string | undefined => {
   if (!path.isAbsolute(absolutePath)) {
     return undefined;
   }
@@ -375,6 +373,9 @@ const logRecentChatHistoryDebug = (message: string, payload?: Record<string, unk
 const ROOT_AGENT_ID = 'root-agent';
 
 const messageIdentityKey = (message: SessionMessage): string => {
+  if (typeof message.id === 'string' && message.id.trim().length > 0) {
+    return `id:${message.id.trim()}`;
+  }
   const timestamp =
     message.timestamp instanceof Date ? message.timestamp.toISOString() : String(message.timestamp);
   const content =
@@ -1877,7 +1878,8 @@ export class ChatHistoryService {
       const sessionConfig = readSessionConfig(sessionPath);
       const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
       const workspaceId =
-        typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
+        typeof sessionConfig?.workspaceId === 'string' &&
+        sessionConfig.workspaceId.trim().length > 0
           ? sessionConfig.workspaceId.trim()
           : undefined;
       const inferredLastActivity =
@@ -2604,6 +2606,10 @@ export class ChatHistoryService {
       allToolExecutions = allToolExecutions.map(normalizeHistoricalApprovalState);
     }
 
+    if (allMessages.length > 0 && allToolExecutions.length > 0) {
+      await this.attachSubtasksToMessages(agentId, sessionId, allMessages, allToolExecutions);
+    }
+
     const totalToolExecutions = allToolExecutions.length;
     const pagedToolExecutions = paginateFromNewest(allToolExecutions, {
       limit: options.toolExecutionLimit,
@@ -2642,6 +2648,8 @@ export class ChatHistoryService {
 
       messages = [
         {
+          id: `${sessionId}:message:external-mcp-summary`,
+          sessionId,
           role: 'system',
           content: `**External MCP Session**
 
@@ -3371,6 +3379,7 @@ ${toolsList}
     toolExecutions: ToolExecutionRecord[]
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
+    const sessionId = path.basename(sessionPath);
 
     for (const entry of this.readSessionTimelineEntries(sessionPath)) {
       try {
@@ -3452,6 +3461,8 @@ ${toolsList}
           delete preservedMetadata.messageType;
         }
         const message: SessionMessage = {
+          id: this.buildMessageId(sessionId, entry),
+          sessionId,
           role: entry.role,
           content,
           timestamp: new Date(entry.timestamp),
@@ -3478,6 +3489,8 @@ ${toolsList}
       for (const execution of toolExecutions) {
         // Add a system message for each tool execution
         messages.push({
+          id: `${sessionId}:tool-message:${execution.id}`,
+          sessionId,
           role: 'system',
           content: `Tool: ${execution.toolName}`,
           timestamp: execution.timestamp,
@@ -3532,6 +3545,256 @@ ${toolsList}
     }
 
     return { followUpSuggestions, bugs };
+  }
+
+  private buildMessageId(sessionId: string, entry: ConversationLogEntry): string {
+    const entryRecord = entry as unknown as { id?: unknown; sequence?: unknown };
+    const explicitId =
+      typeof entryRecord.id === 'string'
+        ? entryRecord.id.trim()
+        : typeof (entry.metadata as Record<string, unknown> | undefined)?.messageId === 'string'
+          ? String((entry.metadata as Record<string, unknown>).messageId).trim()
+          : '';
+    if (explicitId) {
+      return explicitId;
+    }
+    const sequence =
+      typeof entryRecord.sequence === 'number' && Number.isFinite(entryRecord.sequence)
+        ? Math.trunc(entryRecord.sequence)
+        : null;
+    if (sequence !== null) {
+      return `${sessionId}:message:${sequence}`;
+    }
+    const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : '';
+    const role = typeof entry.role === 'string' ? entry.role : 'message';
+    return `${sessionId}:message:${role}:${timestamp}`;
+  }
+
+  private extractSubsessionLink(
+    parentAgentId: string,
+    parentSessionId: string,
+    tool: ToolExecutionRecord
+  ): {
+    parentAgentId: string;
+    parentSessionId: string;
+    parentToolExecutionId: string;
+    childAgentId: string;
+    childSessionId: string;
+  } | null {
+    if (tool.toolName !== 'p1_chat') {
+      return null;
+    }
+    const args =
+      tool.arguments && typeof tool.arguments === 'object'
+        ? (tool.arguments as Record<string, unknown>)
+        : {};
+    if (args.action !== 'send_message') {
+      return null;
+    }
+    const metadata =
+      tool.metadata && typeof tool.metadata === 'object'
+        ? (tool.metadata as Record<string, unknown>)
+        : {};
+    const spawned =
+      metadata.spawnedSubsession && typeof metadata.spawnedSubsession === 'object'
+        ? (metadata.spawnedSubsession as Record<string, unknown>)
+        : {};
+    const childSessionId =
+      typeof metadata.childSessionId === 'string' && metadata.childSessionId.trim().length > 0
+        ? metadata.childSessionId.trim()
+        : typeof spawned.childSessionId === 'string' && spawned.childSessionId.trim().length > 0
+          ? spawned.childSessionId.trim()
+          : null;
+    if (!childSessionId || childSessionId === parentSessionId) {
+      return null;
+    }
+    const childAgentId =
+      typeof metadata.childAgentId === 'string' && metadata.childAgentId.trim().length > 0
+        ? metadata.childAgentId.trim()
+        : typeof spawned.childAgentId === 'string' && spawned.childAgentId.trim().length > 0
+          ? spawned.childAgentId.trim()
+          : typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
+            ? args.agent_id.trim()
+            : typeof args.agentId === 'string' && args.agentId.trim().length > 0
+              ? args.agentId.trim()
+              : parentAgentId;
+    return {
+      parentAgentId:
+        typeof metadata.parentAgentId === 'string' && metadata.parentAgentId.trim().length > 0
+          ? metadata.parentAgentId.trim()
+          : parentAgentId,
+      parentSessionId:
+        typeof metadata.parentSessionId === 'string' && metadata.parentSessionId.trim().length > 0
+          ? metadata.parentSessionId.trim()
+          : parentSessionId,
+      parentToolExecutionId:
+        typeof metadata.parentToolExecutionId === 'string' &&
+        metadata.parentToolExecutionId.trim().length > 0
+          ? metadata.parentToolExecutionId.trim()
+          : tool.id,
+      childAgentId,
+      childSessionId,
+    };
+  }
+
+  private resolveSubsessionPath(
+    childAgentId: string,
+    childSessionId: string
+  ): { agentId: string; sessionPath: string } | null {
+    const directPath = this.storageManager.getFullFilePath([
+      'agents',
+      childAgentId,
+      'sessions',
+      childSessionId,
+    ]);
+    if (fs.existsSync(directPath)) {
+      return { agentId: childAgentId, sessionPath: directPath };
+    }
+
+    const agentsRoot = this.storageManager.getFullFilePath(['agents']);
+    try {
+      const agentEntries = fs.readdirSync(agentsRoot, { withFileTypes: true });
+      for (const agentEntry of agentEntries) {
+        if (!agentEntry.isDirectory()) {
+          continue;
+        }
+        const candidateAgentId = agentEntry.name;
+        const candidatePath = this.storageManager.getFullFilePath([
+          'agents',
+          candidateAgentId,
+          'sessions',
+          childSessionId,
+        ]);
+        if (fs.existsSync(candidatePath)) {
+          return { agentId: candidateAgentId, sessionPath: candidatePath };
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private async buildSubsessionSummary(params: {
+    parentSessionId: string;
+    parentMessageId?: string;
+    parentToolExecutionId: string;
+    childAgentId: string;
+    childSessionId: string;
+  }): Promise<SubsessionSummary | null> {
+    const resolved = this.resolveSubsessionPath(params.childAgentId, params.childSessionId);
+    if (!resolved) {
+      const now = new Date().toISOString();
+      return {
+        parentSessionId: params.parentSessionId,
+        ...(params.parentMessageId ? { parentMessageId: params.parentMessageId } : {}),
+        parentToolExecutionId: params.parentToolExecutionId,
+        childSessionId: params.childSessionId,
+        childAgentId: params.childAgentId,
+        title: `Session ${params.childSessionId.split('-').pop()}`,
+        status: 'queued',
+        createdAt: now,
+        lastActivity: now,
+        messageCount: 0,
+        toolExecutionCount: 0,
+      };
+    }
+
+    const metadata = await this.parseSessionMetadataAsync(
+      resolved.sessionPath,
+      resolved.agentId,
+      params.childSessionId,
+      { lightweight: true }
+    );
+    const scan = await this.scanConversationLogLight(resolved.sessionPath);
+    const sessionConfig = readSessionConfig(resolved.sessionPath);
+    const titleOverride =
+      typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
+        ? sessionConfig.title.trim()
+        : null;
+    const agentName = await this.loadAgentName(resolved.sessionPath, resolved.agentId);
+    const preview = scan.recentPreviewLatestMessage ?? scan.firstUserMessage ?? undefined;
+    const title =
+      titleOverride ??
+      (scan.firstUserMessage ? this.normalizePreviewSnippet(scan.firstUserMessage, 80) : null) ??
+      `${agentName || 'Subtask'} ${params.childSessionId.split('-').pop()}`;
+    const status: SubsessionSummary['status'] = isSessionActive(params.childSessionId)
+      ? 'active'
+      : scan.hasToolError
+        ? 'error'
+        : scan.hasUserMessage || scan.totalToolCalls > 0
+          ? 'completed'
+          : 'queued';
+
+    return {
+      parentSessionId: params.parentSessionId,
+      ...(params.parentMessageId ? { parentMessageId: params.parentMessageId } : {}),
+      parentToolExecutionId: params.parentToolExecutionId,
+      childSessionId: params.childSessionId,
+      childAgentId: resolved.agentId,
+      title,
+      status,
+      createdAt: metadata.createdAt.toISOString(),
+      lastActivity: metadata.lastActivity.toISOString(),
+      messageCount: scan.hasUserMessage ? 1 : 0,
+      toolExecutionCount: scan.totalToolCalls,
+      ...(preview ? { preview } : {}),
+    };
+  }
+
+  private async attachSubtasksToMessages(
+    parentAgentId: string,
+    parentSessionId: string,
+    messages: SessionMessage[],
+    tools: ToolExecutionRecord[]
+  ): Promise<void> {
+    if (messages.length === 0 || tools.length === 0) {
+      return;
+    }
+
+    const assistantMessages = messages.filter(message => message.role === 'assistant');
+    if (assistantMessages.length === 0) {
+      return;
+    }
+
+    const sortedTools = [...tools].sort((left, right) => {
+      const leftTime = left.timestamp instanceof Date ? left.timestamp.getTime() : 0;
+      const rightTime = right.timestamp instanceof Date ? right.timestamp.getTime() : 0;
+      return leftTime - rightTime;
+    });
+
+    for (const tool of sortedTools) {
+      const link = this.extractSubsessionLink(parentAgentId, parentSessionId, tool);
+      if (!link) {
+        continue;
+      }
+      const toolTime = tool.timestamp instanceof Date ? tool.timestamp.getTime() : 0;
+      let targetMessage = assistantMessages[0];
+      for (const message of assistantMessages) {
+        const messageTime = message.timestamp instanceof Date ? message.timestamp.getTime() : 0;
+        if (messageTime <= toolTime) {
+          targetMessage = message;
+        } else {
+          break;
+        }
+      }
+      const parentMessageId = targetMessage?.id;
+      const summary = await this.buildSubsessionSummary({
+        parentSessionId: link.parentSessionId,
+        ...(parentMessageId ? { parentMessageId } : {}),
+        parentToolExecutionId: link.parentToolExecutionId,
+        childAgentId: link.childAgentId,
+        childSessionId: link.childSessionId,
+      });
+      if (!summary || !targetMessage) {
+        continue;
+      }
+      const existing = Array.isArray(targetMessage.subtasks) ? targetMessage.subtasks : [];
+      if (existing.some(item => item.childSessionId === summary.childSessionId)) {
+        continue;
+      }
+      targetMessage.subtasks = [...existing, summary];
+    }
   }
 
   private hasPersistedRespondToUser(sessionPath: string): boolean {

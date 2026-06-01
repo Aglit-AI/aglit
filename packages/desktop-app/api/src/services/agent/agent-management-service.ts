@@ -8274,8 +8274,10 @@ try {
     if (!isRecord(inputSchema) || !args || typeof args !== 'object') {
       return null;
     }
-    return getActionPresentationFromInputSchema(inputSchema, args, process.platform)
-      ?.approvalPolicy ?? null;
+    return (
+      getActionPresentationFromInputSchema(inputSchema, args, process.platform)?.approvalPolicy ??
+      null
+    );
   }
 
   private resolveToolActionApprovalPolicy(
@@ -9327,6 +9329,41 @@ try {
           : typeof result?.audioPath === 'string'
             ? result.audioPath
             : null;
+      const toolResponseMeta =
+        result && typeof result === 'object' && result._meta && typeof result._meta === 'object'
+          ? (result._meta as Record<string, unknown>)
+          : null;
+      const parentSessionId = path.basename(sessionPath);
+      const childSessionId =
+        toolName === 'p1_chat' &&
+        args?.action === 'send_message' &&
+        typeof toolResponseMeta?.sessionId === 'string' &&
+        toolResponseMeta.sessionId.trim().length > 0
+          ? toolResponseMeta.sessionId.trim()
+          : null;
+      const childAgentId =
+        childSessionId &&
+        typeof toolResponseMeta?.agentId === 'string' &&
+        toolResponseMeta.agentId.trim().length > 0
+          ? toolResponseMeta.agentId.trim()
+          : null;
+      const subsessionMetadata =
+        childSessionId && childAgentId && childSessionId !== parentSessionId
+          ? {
+              childSessionId,
+              childAgentId,
+              parentSessionId,
+              parentAgentId: agentId,
+              parentToolExecutionId: toolUseId,
+              spawnedSubsession: {
+                parentSessionId,
+                parentAgentId: agentId,
+                parentToolExecutionId: toolUseId,
+                childSessionId,
+                childAgentId,
+              },
+            }
+          : {};
       // Note: _meta lives in result._meta (the single source of truth for stream lookup)
       // Do NOT duplicate it in metadata - consumers should access it from result._meta
       const metadata = {
@@ -9335,6 +9372,7 @@ try {
         mode: 'one-shot',
         isExecuting: false,
         ...(options?.metadata ?? {}),
+        ...subsessionMetadata,
         ...(resultAudioPath ? { audioPath: resultAudioPath } : {}),
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
@@ -9448,7 +9486,8 @@ try {
           }),
           arguments: args && typeof args === 'object' ? args : {},
           sessionId:
-            typeof metadataRecord.sessionId === 'string' && metadataRecord.sessionId.trim().length > 0
+            typeof metadataRecord.sessionId === 'string' &&
+            metadataRecord.sessionId.trim().length > 0
               ? metadataRecord.sessionId.trim()
               : path.basename(sessionPath),
           sessionPath,
@@ -9618,9 +9657,7 @@ try {
           ...(typeof pendingEntry.riskScore === 'number'
             ? { riskScore: pendingEntry.riskScore }
             : {}),
-          ...(pendingEntry.previewPayload
-            ? { previewPayload: pendingEntry.previewPayload }
-            : {}),
+          ...(pendingEntry.previewPayload ? { previewPayload: pendingEntry.previewPayload } : {}),
           ...(pendingEntry.preview ? { preview: pendingEntry.preview } : {}),
         },
         {
@@ -9650,11 +9687,14 @@ try {
         });
       }
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to notify email relay for pending approval:', {
-        id: pendingEntry.id.slice(0, 8),
-        sessionId: pendingEntry.sessionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to notify email relay for pending approval:',
+        {
+          id: pendingEntry.id.slice(0, 8),
+          sessionId: pendingEntry.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
     }
   }
 
@@ -10943,7 +10983,10 @@ try {
       sessionId: fallbackSessionId,
     };
 
-    const normalizedDirectIntent = message.toLowerCase().replace(/[.!?\s]+$/g, '').trim();
+    const normalizedDirectIntent = message
+      .toLowerCase()
+      .replace(/[.!?\s]+$/g, '')
+      .trim();
     if (normalizedDirectIntent === 'approve' || normalizedDirectIntent === 'approved') {
       if (options.skipBiometricApproval !== true) {
         const biometricSettingsService =

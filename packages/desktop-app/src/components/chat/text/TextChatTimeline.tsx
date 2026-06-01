@@ -13,10 +13,20 @@ import type {
   SessionConversation,
   SessionMessage,
   SessionPausedAction,
+  SubsessionSummary,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  ListChecks,
+  Loader2,
+  MessageCircle,
+  X,
+} from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useAuth } from '../../../hooks/useAuth';
@@ -27,6 +37,7 @@ import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore'
 import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
+import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
@@ -1144,6 +1155,193 @@ type AssistantMessageWithChain = AssistantChainMessage & {
   __assistantChain?: AssistantChainMessage[];
 };
 
+type SubtasksDialogProps = {
+  parentMessage: AssistantChainMessage | null;
+  formatTimestamp: (date: Date) => string;
+  compact: boolean;
+  onClose: () => void;
+  onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
+};
+
+const SubtasksDialog = memo(function SubtasksDialog({
+  parentMessage,
+  formatTimestamp,
+  compact,
+  onClose,
+  onStreamPreviewClick,
+}: SubtasksDialogProps) {
+  const subtasks = Array.isArray(parentMessage?.subtasks) ? parentMessage.subtasks : [];
+  const [selectedSubtask, setSelectedSubtask] = useState<SubsessionSummary | null>(null);
+  const [childConversation, setChildConversation] = useState<SessionConversation | null>(null);
+  const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const openSubtask = useCallback(async (subtask: SubsessionSummary) => {
+    setSelectedSubtask(subtask);
+    setChildConversation(null);
+    setSelectedTool(null);
+    setLoadError(null);
+    setLoadingSessionId(subtask.childSessionId);
+    try {
+      const { p1_chatTools } = await import('../../../generated/tool-client');
+      const result = await p1_chatTools.chat(
+        {
+          action: 'get',
+          sessionId: subtask.childSessionId,
+          agentId: subtask.childAgentId,
+          includeMessages: true,
+          includeToolExecutions: true,
+          includeFullToolData: false,
+        },
+        'UI: Load subtask chat details',
+        { agentId: 'root-agent' }
+      );
+      const conversation =
+        result &&
+        typeof result === 'object' &&
+        result._meta &&
+        typeof result._meta === 'object' &&
+        (result._meta as Record<string, unknown>).result &&
+        typeof (result._meta as Record<string, unknown>).result === 'object'
+          ? (((result._meta as Record<string, unknown>).result as Record<string, unknown>)
+              .conversation as SessionConversation | undefined)
+          : undefined;
+      if (!conversation) {
+        throw new Error('Subtask conversation was not returned.');
+      }
+      setChildConversation({
+        ...conversation,
+        startTime: new Date(conversation.startTime),
+        lastActivity: new Date(conversation.lastActivity),
+        messages: (conversation.messages ?? []).map(message => ({
+          ...message,
+          timestamp: new Date(message.timestamp),
+        })),
+        toolExecutions: (conversation.toolExecutions ?? []).map(tool => ({
+          ...tool,
+          timestamp: new Date(tool.timestamp),
+        })),
+      });
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoadingSessionId(null);
+    }
+  }, []);
+
+  const childMessages = useMemo(() => {
+    if (!childConversation) {
+      return [];
+    }
+    const assistantMessages = childConversation.messages.filter(
+      message => message.role === 'assistant'
+    );
+    return (
+      assistantMessages.length > 0 ? assistantMessages : childConversation.messages
+    ) as AssistantChainMessage[];
+  }, [childConversation]);
+
+  if (!parentMessage) {
+    return null;
+  }
+
+  if (childConversation && selectedSubtask) {
+    return (
+      <>
+        <AssistantReasoningDialog
+          isOpen={true}
+          onClose={() => {
+            setChildConversation(null);
+            setSelectedSubtask(null);
+            setSelectedTool(null);
+          }}
+          messages={childMessages}
+          fallbackToolExecutions={childConversation.toolExecutions ?? []}
+          formatTimestamp={formatTimestamp}
+          sessionId={childConversation.id}
+          onStreamPreviewClick={onStreamPreviewClick}
+          onToolClick={tool => setSelectedTool(tool)}
+          compact={compact}
+        />
+        {selectedTool ? (
+          <ToolDetailDialog
+            execution={selectedTool}
+            onClose={() => setSelectedTool(null)}
+            sessionId={childConversation.id}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <Dialog
+      isOpen={true}
+      onClose={onClose}
+      maxWidth={compact ? 'xl' : '2xl'}
+      showCloseButton={false}
+      headerContent={null}
+      contentClassName="p-0"
+      className="overflow-hidden rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.42),rgba(15,23,42,0.22))] shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[20px]"
+    >
+      <div className="flex items-center gap-2 border-b border-white/10 bg-slate-950/50 px-4 py-3">
+        <ListChecks size={16} className="text-sky-200" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-slate-50">
+            {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-full border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition hover:bg-white/[0.1] hover:text-slate-100"
+          aria-label="Close subtasks"
+        >
+          <X size={15} />
+        </button>
+      </div>
+      <div className="max-h-[68vh] overflow-y-auto p-2">
+        {subtasks.map(subtask => {
+          const isLoading = loadingSessionId === subtask.childSessionId;
+          return (
+            <button
+              key={`${subtask.childAgentId}:${subtask.childSessionId}`}
+              type="button"
+              onClick={() => void openSubtask(subtask)}
+              className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-sky-400/45"
+            >
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-400/20 bg-sky-400/10 text-sky-100">
+                {isLoading ? <Loader2 size={15} className="animate-spin" /> : <Bot size={15} />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-slate-100">
+                  {subtask.title}
+                </span>
+                {subtask.preview ? (
+                  <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-slate-400">
+                    {subtask.preview}
+                  </span>
+                ) : null}
+                <span className="mt-1.5 block text-[11px] text-slate-500">
+                  {subtask.status} · {subtask.messageCount} messages · {subtask.toolExecutionCount}{' '}
+                  tools
+                </span>
+              </span>
+            </button>
+          );
+        })}
+        {loadError ? (
+          <div className="m-3 flex items-start gap-2 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-100">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+});
+
 const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
   const clonedTools = Array.isArray(message.tools)
     ? [...(message.tools as ToolExecutionRecord[])].filter((tool): tool is ToolExecutionRecord =>
@@ -1433,6 +1631,22 @@ export const collapseAssistantTimelineItems = (
     });
     return merged;
   };
+  const mergeChainSubtasks = (chainEntries: AssistantChainMessage[]): SubsessionSummary[] => {
+    const merged: SubsessionSummary[] = [];
+    const seen = new Set<string>();
+    chainEntries.forEach(entry => {
+      const subtasks = Array.isArray(entry.subtasks) ? entry.subtasks : [];
+      subtasks.forEach(subtask => {
+        const key = `${subtask.childAgentId}:${subtask.childSessionId}`;
+        if (seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        merged.push(subtask);
+      });
+    });
+    return merged;
+  };
 
   const flushAssistantChain = () => {
     if (!activeAssistant) {
@@ -1446,9 +1660,11 @@ export const collapseAssistantTimelineItems = (
         .find(candidate => isAssistantFinalMessage(candidate as SessionMessage)) ?? latestSnapshot;
     if (preferredDisplaySnapshot) {
       const mergedTools = mergeChainTools(chainSnapshots);
+      const mergedSubtasks = mergeChainSubtasks(chainSnapshots);
       const decoratedMessage: AssistantMessageWithChain = {
         ...preferredDisplaySnapshot,
         tools: mergedTools,
+        ...(mergedSubtasks.length > 0 ? { subtasks: mergedSubtasks } : {}),
         __assistantChain: chainSnapshots,
       };
       collapsed[activeAssistant.startIndex] = {
@@ -1873,6 +2089,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const contentResizeFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
+  const [subtasksParentMessage, setSubtasksParentMessage] = useState<AssistantChainMessage | null>(
+    null
+  );
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
@@ -2704,6 +2923,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         formatTimestamp={formatTimestamp}
         onToolBadgeClick={handleToolBadgeClick}
         onAssistantCardClick={handleAssistantCardClick}
+        onSubtasksClick={message => setSubtasksParentMessage(message)}
         isSessionActive={isAssistantTurnActive}
         wasSessionManuallyStopped={wasSessionManuallyStopped}
         truncateToOneLine={shouldTruncate}
@@ -3404,6 +3624,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           approvingToolId={approvingToolId}
         />
       )}
+
+      {subtasksParentMessage ? (
+        <SubtasksDialog
+          parentMessage={subtasksParentMessage}
+          formatTimestamp={formatTimestamp}
+          compact={compactSizing || !isDialogOpen}
+          onClose={() => setSubtasksParentMessage(null)}
+          onStreamPreviewClick={handleStreamPreviewOpen}
+        />
+      ) : null}
 
       {/* Tool Detail Dialog */}
       {selectedTool && (

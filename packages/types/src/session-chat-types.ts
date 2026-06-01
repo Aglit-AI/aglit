@@ -421,6 +421,7 @@ export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: Date;
+  sessionId?: string; // Session that owns this message
   toolUseId?: string; // Links to specific tool execution
   hidden?: boolean; // Whether message should be hidden by default
   attachments?: SessionMessageAttachment[];
@@ -448,6 +449,23 @@ export interface SessionMessage {
    * Only relevant for user messages. Defaults to 'sent' if not specified.
    */
   status?: SessionMessageStatus;
+  /** Child chat sessions spawned from this message via p1_chat. */
+  subtasks?: SubsessionSummary[];
+}
+
+export interface SubsessionSummary {
+  parentSessionId: string;
+  parentMessageId?: string;
+  parentToolExecutionId: string;
+  childSessionId: string;
+  childAgentId: string;
+  title: string;
+  status: 'queued' | 'active' | 'paused' | 'completed' | 'error';
+  createdAt: string;
+  lastActivity: string;
+  messageCount: number;
+  toolExecutionCount: number;
+  preview?: string;
 }
 
 /**

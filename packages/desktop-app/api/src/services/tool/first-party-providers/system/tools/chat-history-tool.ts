@@ -605,6 +605,7 @@ const normalizeConversation = (conversation: SessionConversation) => {
     role: message.role,
     content: message.content,
     timestamp: toIsoString(message.timestamp) ?? new Date().toISOString(),
+    ...(message.sessionId ? { sessionId: message.sessionId } : {}),
     ...(message.toolUseId ? { toolUseId: message.toolUseId } : {}),
     ...(typeof message.hidden === 'boolean' ? { hidden: message.hidden } : {}),
     ...(message.attachments
@@ -623,6 +624,9 @@ const normalizeConversation = (conversation: SessionConversation) => {
     ...(message.messageType ? { messageType: message.messageType } : {}),
     ...(message.finalized !== undefined ? { finalized: message.finalized } : {}),
     ...(message.id ? { id: message.id } : {}),
+    ...(Array.isArray(message.subtasks) && message.subtasks.length > 0
+      ? { subtasks: message.subtasks }
+      : {}),
   }));
 
   const toolExecutions = (conversation.toolExecutions ?? []).map(record => ({

@@ -9,7 +9,7 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, MessageCircle, Paperclip, User } from 'lucide-react';
+import { Bot, ListChecks, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
@@ -261,6 +261,7 @@ interface MessageItemProps {
   formatTimestamp: (date: Date) => string;
   onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
   onAssistantCardClick?: (messageKey: string, message: AssistantChainMessage) => void;
+  onSubtasksClick?: (message: AssistantChainMessage) => void;
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
@@ -372,6 +373,7 @@ export const MessageItem = memo(function MessageItem({
   formatTimestamp,
   onToolBadgeClick,
   onAssistantCardClick,
+  onSubtasksClick,
   isSessionActive,
   wasSessionManuallyStopped,
   truncateToOneLine = false,
@@ -409,6 +411,7 @@ export const MessageItem = memo(function MessageItem({
   const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
     ? (message.attachments as SessionMessageAttachment[])
     : [];
+  const subtasks = Array.isArray(message.subtasks) ? message.subtasks : [];
   const containerClass =
     isAssistantMessage || isSystemMessage
       ? compactSpacing
@@ -814,6 +817,21 @@ export const MessageItem = memo(function MessageItem({
           </div>
 
           <AttachmentList session={session} attachments={attachments} />
+
+          {isAssistantMessage && subtasks.length > 0 && onSubtasksClick ? (
+            <button
+              type="button"
+              data-prevent-assistant-dialog
+              onClick={() => onSubtasksClick?.(message as AssistantChainMessage)}
+              className="mt-3 inline-flex h-8 items-center gap-2 rounded-md border border-sky-400/25 bg-sky-400/10 px-2.5 text-xs font-medium text-sky-100 transition hover:border-sky-300/45 hover:bg-sky-300/15 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+              title="Open subtasks"
+            >
+              <ListChecks size={14} className="text-sky-200" />
+              <span>
+                {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
+              </span>
+            </button>
+          ) : null}
 
           {(() => {
             const hasPendingTool = Boolean(
