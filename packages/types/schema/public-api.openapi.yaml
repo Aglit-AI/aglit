@@ -1711,9 +1711,6 @@ components:
       properties:
         name:
           type: string
-        browserDownloadUrl:
-          type: string
-          nullable: true
         contentType:
           type: string
           nullable: true
@@ -1730,6 +1727,7 @@ components:
         - repo
         - downloadUrl
         - assetName
+        - managedUpdateAsset
         - manifestUrl
         - manifestName
         - releasePageUrl
@@ -1767,6 +1765,8 @@ components:
         assetContentType:
           type: string
           nullable: true
+        managedUpdateAsset:
+          $ref: '#/components/schemas/PublicApiDesktopReleaseAsset'
         manifestUrl:
           type: string
         manifestName:

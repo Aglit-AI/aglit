@@ -571,20 +571,15 @@ else
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
     done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
   else
-    run_host_shell "mkdir -p '$host_payload_root'" >/dev/null
+    run_host_shell "mkdir -p '$host_payload_app'" >/dev/null
     echo "Copying bundle to host staging area..."
-    tar -C "$(dirname "$SOURCE_APP")" -cf - "$(basename "$SOURCE_APP")" | \
-      ssh "$TAILSCALE_HOST" "
-        set -e
-        target_root=$(printf '%q' "$host_payload_root")
-        incoming_dir=\"\$target_root/.bundle.incoming-$deploy_id\"
-        rm -rf \"\$incoming_dir\"
-        mkdir -p \"\$incoming_dir\"
-        tar -xf - -C \"\$incoming_dir\"
-        rm -rf \"\$target_root/$(basename "$SOURCE_APP")\"
-        mv \"\$incoming_dir/$(basename "$SOURCE_APP")\" \"\$target_root/$(basename "$SOURCE_APP")\"
-        rmdir \"\$incoming_dir\" || true
-      "
+    rsync_args=(-a --delete --partial --itemize-changes)
+    if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
+      rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
+    fi
+    rsync "${rsync_args[@]}" \
+      "$SOURCE_APP/" \
+      "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
   fi
 fi
 
@@ -1654,7 +1649,7 @@ req = urllib.request.Request(
     method="POST",
 )
 try:
-    with urllib.request.urlopen(req, timeout=90) as response:
+    with urllib.request.urlopen(req, timeout=150) as response:
         text = response.read().decode()
         if response.status != 200:
             raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -1664,39 +1659,7 @@ except urllib.error.HTTPError as error:
     raise RuntimeError(f"status={error.code} body={text[:400]!r}")
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=120)
-    return json.loads(result.stdout.decode('utf-8'))
-
-def rollback_supervised_generation(vm_name, remote_port, generation_id):
-    if not generation_id:
-        return None
-    script = r'''
-import json
-import sys
-import urllib.error
-import urllib.request
-
-remote_port = int(sys.argv[1])
-payload = json.loads(sys.argv[2])
-body = json.dumps(payload).encode("utf-8")
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/rollback",
-    data=body,
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
-try:
-    with urllib.request.urlopen(req, timeout=30) as response:
-        text = response.read().decode()
-        if response.status != 200:
-            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-        print(text)
-except urllib.error.HTTPError as error:
-    text = error.read().decode()
-    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
-'''.encode('utf-8')
-    payload = json.dumps({'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=45)
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=180)
     return json.loads(result.stdout.decode('utf-8'))
 
 def seed_remote_access_device(vm_name, device_id, device_name):
@@ -2156,17 +2119,42 @@ def stop_guest_processes(vm_name, path_hint=None):
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
-def open_guest_app(vm_name, app_path):
+def stop_guest_app_path_processes(vm_name, app_path):
+    tart_shell(vm_name, f'pkill -f {q(app_path)} || true', timeout=20)
+
+def clear_guest_launch_env_overrides(vm_name):
+    keys = [
+        'SERVER_PORT',
+        'REMOTE_ACCESS_SERVER_PORT',
+        'REMOTE_CHAT_PORT',
+        'REMOTE_WEBHOOK_PORT',
+        'ELECTRON_BRIDGE_PORT',
+        'AGLIT_ALLOW_MULTIPLE_INSTANCES',
+        'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS',
+    ]
+    tart_shell(
+        vm_name,
+        'set +e\n' + '\n'.join(f'launchctl unsetenv {q(key)}' for key in keys),
+        timeout=20,
+    )
+
+def open_guest_app(vm_name, app_path, env_overrides=None):
+    env_overrides = env_overrides or {}
+    env = {
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        **{str(key): str(value) for key, value in env_overrides.items()},
+    }
+    env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
     tart_shell(
         vm_name,
         f'''
 set -e
-launchctl setenv AGLIT_SDK_XPC_ONLY 0
-launchctl setenv AGLIT_MANAGED_DEVICE 1
-launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
-launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
-launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
-launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
+{env_lines}
 open -n -a {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
@@ -2234,8 +2222,7 @@ try:
         asar_backup = None
         unpack_backup = None
         frameworks_backup = None
-        used_supervised_promote = False
-        previous_supervised_generation_id = None
+        supervised_promote_attempted = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -2297,16 +2284,11 @@ mkdir -p {q(stage_dir)}
                     )
 
                 supervisor_state = supervisor_status(vm_name, remote_port)
-                previous_supervised_generation_id = (
-                    supervisor_state.get('supervisor', {}).get('activeGenerationId')
-                    if isinstance(supervisor_state, dict)
-                    else None
-                )
                 if supervisor_state and supervisor_available(vm_name, remote_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    supervised_promote_attempted = True
                     promote_supervised_generation(vm_name, stage_app, remote_port, generation_id)
-                    used_supervised_promote = True
                     tart_shell(
                         vm_name,
                         f'''
@@ -2317,6 +2299,31 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                         timeout=20,
                     )
                 else:
+                    candidate_remote_port = remote_port + 200
+                    candidate_main_port = candidate_remote_port - 1
+                    print(
+                        f'preflighting staged app on isolated ports '
+                        f'{candidate_main_port}/{candidate_remote_port} before stopping active app'
+                    )
+                    try:
+                        open_guest_app(
+                            vm_name,
+                            stage_app,
+                            {
+                                'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
+                                'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS': '1',
+                                'SERVER_PORT': candidate_main_port,
+                                'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
+                                'REMOTE_CHAT_PORT': candidate_remote_port + 1,
+                                'REMOTE_WEBHOOK_PORT': candidate_remote_port + 2,
+                                'ELECTRON_BRIDGE_PORT': candidate_remote_port + 3,
+                            },
+                        )
+                        smoke_check(vm_name, stage_app, candidate_remote_port)
+                    finally:
+                        stop_guest_app_path_processes(vm_name, stage_app)
+                        clear_guest_launch_env_overrides(vm_name)
+
                     stop_guest_processes(vm_name)
                     open_guest_app(vm_name, stage_app)
                     smoke_check(vm_name, stage_app, remote_port)
@@ -2363,15 +2370,8 @@ rmdir {q(stage_dir)} || true
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
                 except Exception:
                     pass
-            if used_supervised_promote:
-                try:
-                    rollback_supervised_generation(vm_name, remote_port, previous_supervised_generation_id)
-                except Exception:
-                    pass
-                try:
-                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                except Exception:
-                    pass
+            if supervised_promote_attempted:
+                print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
             else:
                 rollback_guest(vm_name, stage_dir, backup_app)
             raise SystemExit(
@@ -3418,7 +3418,7 @@ req = urllib.request.Request(
     method="POST",
 )
 try:
-    with urllib.request.urlopen(req, timeout=90) as response:
+    with urllib.request.urlopen(req, timeout=150) as response:
         text = response.read().decode()
         if response.status != 200:
             raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -3428,39 +3428,7 @@ except urllib.error.HTTPError as error:
     raise RuntimeError(f"status={error.code} body={text[:400]!r}")
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=120)
-    return json.loads(result.stdout.decode('utf-8'))
-
-def rollback_supervised_generation(vm_name, remote_port, generation_id):
-    if not generation_id:
-        return None
-    script = r'''
-import json
-import sys
-import urllib.error
-import urllib.request
-
-remote_port = int(sys.argv[1])
-payload = json.loads(sys.argv[2])
-body = json.dumps(payload).encode("utf-8")
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/rollback",
-    data=body,
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
-try:
-    with urllib.request.urlopen(req, timeout=30) as response:
-        text = response.read().decode()
-        if response.status != 200:
-            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-        print(text)
-except urllib.error.HTTPError as error:
-    text = error.read().decode()
-    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
-'''.encode('utf-8')
-    payload = json.dumps({'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=45)
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=180)
     return json.loads(result.stdout.decode('utf-8'))
 
 def seed_remote_access_device(vm_name, device_id, device_name):
@@ -3907,17 +3875,42 @@ def stop_guest_processes(vm_name, path_hint=None):
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
-def open_guest_app(vm_name, app_path):
+def stop_guest_app_path_processes(vm_name, app_path):
+    tart_shell(vm_name, f'pkill -f {q(app_path)} || true', timeout=20)
+
+def clear_guest_launch_env_overrides(vm_name):
+    keys = [
+        'SERVER_PORT',
+        'REMOTE_ACCESS_SERVER_PORT',
+        'REMOTE_CHAT_PORT',
+        'REMOTE_WEBHOOK_PORT',
+        'ELECTRON_BRIDGE_PORT',
+        'AGLIT_ALLOW_MULTIPLE_INSTANCES',
+        'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS',
+    ]
+    tart_shell(
+        vm_name,
+        'set +e\n' + '\n'.join(f'launchctl unsetenv {q(key)}' for key in keys),
+        timeout=20,
+    )
+
+def open_guest_app(vm_name, app_path, env_overrides=None):
+    env_overrides = env_overrides or {}
+    env = {
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        **{str(key): str(value) for key, value in env_overrides.items()},
+    }
+    env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
     tart_shell(
         vm_name,
         f'''
 set -e
-launchctl setenv AGLIT_SDK_XPC_ONLY 0
-launchctl setenv AGLIT_MANAGED_DEVICE 1
-launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
-launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
-launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
-launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
+{env_lines}
 open -n -a {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
@@ -3985,8 +3978,7 @@ try:
         asar_backup = None
         unpack_backup = None
         frameworks_backup = None
-        used_supervised_promote = False
-        previous_supervised_generation_id = None
+        supervised_promote_attempted = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -4048,16 +4040,11 @@ mkdir -p {q(stage_dir)}
                     )
 
                 supervisor_state = supervisor_status(vm_name, remote_port)
-                previous_supervised_generation_id = (
-                    supervisor_state.get('supervisor', {}).get('activeGenerationId')
-                    if isinstance(supervisor_state, dict)
-                    else None
-                )
                 if supervisor_state and supervisor_available(vm_name, remote_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    supervised_promote_attempted = True
                     promote_supervised_generation(vm_name, stage_app, remote_port, generation_id)
-                    used_supervised_promote = True
                     tart_shell(
                         vm_name,
                         f'''
@@ -4068,6 +4055,31 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                         timeout=20,
                     )
                 else:
+                    candidate_remote_port = remote_port + 200
+                    candidate_main_port = candidate_remote_port - 1
+                    print(
+                        f'preflighting staged app on isolated ports '
+                        f'{candidate_main_port}/{candidate_remote_port} before stopping active app'
+                    )
+                    try:
+                        open_guest_app(
+                            vm_name,
+                            stage_app,
+                            {
+                                'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
+                                'AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS': '1',
+                                'SERVER_PORT': candidate_main_port,
+                                'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
+                                'REMOTE_CHAT_PORT': candidate_remote_port + 1,
+                                'REMOTE_WEBHOOK_PORT': candidate_remote_port + 2,
+                                'ELECTRON_BRIDGE_PORT': candidate_remote_port + 3,
+                            },
+                        )
+                        smoke_check(vm_name, stage_app, candidate_remote_port)
+                    finally:
+                        stop_guest_app_path_processes(vm_name, stage_app)
+                        clear_guest_launch_env_overrides(vm_name)
+
                     stop_guest_processes(vm_name)
                     open_guest_app(vm_name, stage_app)
                     smoke_check(vm_name, stage_app, remote_port)
@@ -4114,15 +4126,8 @@ rmdir {q(stage_dir)} || true
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
                 except Exception:
                     pass
-            if used_supervised_promote:
-                try:
-                    rollback_supervised_generation(vm_name, remote_port, previous_supervised_generation_id)
-                except Exception:
-                    pass
-                try:
-                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                except Exception:
-                    pass
+            if supervised_promote_attempted:
+                print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
             else:
                 rollback_guest(vm_name, stage_dir, backup_app)
             raise SystemExit(

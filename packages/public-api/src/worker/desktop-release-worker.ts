@@ -22,6 +22,7 @@ type DesktopReleaseTarget = {
   platform: DesktopPlatform;
   repo: string;
   primaryAssetExtensions: string[];
+  managedUpdateAssetExtensions: string[];
 };
 
 type DesktopReleaseWorkerEnv = {
@@ -41,16 +42,19 @@ const RELEASE_TARGETS: Record<DesktopPlatform, DesktopReleaseTarget> = {
     platform: 'mac',
     repo: 'Aglit-AI/desktop-app-release-mac',
     primaryAssetExtensions: ['.dmg', '.zip'],
+    managedUpdateAssetExtensions: ['.zip'],
   },
   win: {
     platform: 'win',
     repo: 'Aglit-AI/desktop-app-release-win',
     primaryAssetExtensions: ['.exe', '.msi', '.zip'],
+    managedUpdateAssetExtensions: ['.exe', '.msi'],
   },
   linux: {
     platform: 'linux',
     repo: 'Aglit-AI/desktop-app-release-linux',
     primaryAssetExtensions: ['.appimage', '.zip', '.deb', '.rpm', '.tar.gz'],
+    managedUpdateAssetExtensions: ['.appimage', '.deb', '.rpm', '.tar.gz'],
   },
 };
 
@@ -139,6 +143,16 @@ const buildApiAssetPath = (platform: DesktopPlatform, assetName: string): string
 
 const buildApiManifestPath = (platform: DesktopPlatform, manifestName: string): string =>
   `/api/users/me/desktop/releases/${encodeURIComponent(platform)}/${encodeURIComponent(manifestName)}`;
+
+const serializeReleaseAsset = (platform: DesktopPlatform, asset: GitHubReleaseAsset) => {
+  const name = typeof asset.name === 'string' ? asset.name : '';
+  return {
+    name,
+    contentType: asset.content_type ?? null,
+    size: typeof asset.size === 'number' ? asset.size : null,
+    url: buildApiAssetPath(platform, name),
+  };
+};
 
 const createGitHubHeaders = (env: DesktopReleaseWorkerEnv): HeadersInit => {
   const token = env.PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN?.trim();
@@ -246,16 +260,20 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     const target = getReleaseTarget(c.env, platform);
     const release = await fetchLatestRelease(c.env, target);
     const primaryAsset = findFirstAssetByExtensions(release, target.primaryAssetExtensions);
+    const managedUpdateAsset = findFirstAssetByExtensions(
+      release,
+      target.managedUpdateAssetExtensions
+    );
     const manifestAsset = findAssetByName(
       release,
       platform === 'mac' ? 'latest-mac.yml' : 'latest.yml'
     );
 
-    if (!primaryAsset?.name || !manifestAsset?.name) {
+    if (!primaryAsset?.name || !managedUpdateAsset?.name || !manifestAsset?.name) {
       return c.json(
         {
           error: 'Not Found',
-          message: `No desktop release asset or updater manifest found for ${platform}`,
+          message: `No desktop release asset, managed update asset, or updater manifest found for ${platform}`,
         },
         404
       );
@@ -263,13 +281,7 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
 
     const assets = (release.assets ?? [])
       .filter(asset => typeof asset.name === 'string' && asset.name.length > 0)
-      .map(asset => ({
-        name: asset.name as string,
-        browserDownloadUrl: asset.browser_download_url ?? null,
-        contentType: asset.content_type ?? null,
-        size: typeof asset.size === 'number' ? asset.size : null,
-        url: buildApiAssetPath(platform, asset.name as string),
-      }));
+      .map(asset => serializeReleaseAsset(platform, asset));
 
     return c.json({
       success: true,
@@ -282,6 +294,7 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
       assetName: primaryAsset.name,
       assetSizeBytes: typeof primaryAsset.size === 'number' ? primaryAsset.size : null,
       assetContentType: primaryAsset.content_type ?? null,
+      managedUpdateAsset: serializeReleaseAsset(platform, managedUpdateAsset),
       manifestUrl: buildApiManifestPath(platform, manifestAsset.name),
       manifestName: manifestAsset.name,
       releasePageUrl: release.html_url ?? `https://github.com/${target.repo}/releases/latest`,

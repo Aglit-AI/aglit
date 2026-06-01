@@ -3595,7 +3595,7 @@ function buildManagedFastPathArtifacts({
 
 function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
-    return true;
+    return false;
   }
   return isManagedFastPathEligible(changedFiles);
 }
@@ -4246,7 +4246,8 @@ async function prepareManagedMacFastPayload({
 
   return {
     sourceApp: baseBundle.appPath,
-    mode: 'fast-patch',
+    mode: patchMode === 'unpacked-runtime-only' ? 'fast-patch' : 'full',
+    patchMode,
     extraArgs: patchMode === 'unpacked-runtime-only' ? ['--unpacked-runtime-only'] : [],
   };
 }
@@ -5673,14 +5674,11 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   if (Array.isArray(extraArgs) && extraArgs.length > 0) {
     parts.push(...extraArgs.map(quote));
   }
-  const canPatchAsar =
-    host.platform === 'mac' &&
-    fs.existsSync(path.join(sourceApp, 'Contents', 'Resources', 'app.asar'));
   if (
     mode === 'fast-patch' &&
     host.platform === 'mac' &&
     !parts.includes(quote('--delta-js-only')) &&
-    (usesUnpackedRuntimeDelta || canPatchAsar)
+    usesUnpackedRuntimeDelta
   ) {
     parts.push('--delta-js-only');
   }

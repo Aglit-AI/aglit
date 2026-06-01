@@ -61,6 +61,7 @@ const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 2500;
 const PROMOTE_TIMEOUT_MS = 45_000;
+const CANDIDATE_VERIFY_TIMEOUT_MS = 30_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 30_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
@@ -319,6 +320,12 @@ export class RuntimeGenerationSupervisor {
           generation.lastError = 'Supervisor restarted without the child process handle';
         }
       }
+      const active = this.state.activeGenerationId
+        ? this.state.generations[this.state.activeGenerationId]
+        : null;
+      if (!active || active.status === 'failed' || active.status === 'stopped') {
+        this.state.activeGenerationId = null;
+      }
     } catch (error) {
       console.warn('[DeploySupervisor] Failed to load generation state:', error);
     }
@@ -332,12 +339,21 @@ export class RuntimeGenerationSupervisor {
 
   private getActiveGeneration(): RuntimeGeneration | null {
     const id = this.state.activeGenerationId;
-    return id ? (this.state.generations[id] ?? null) : null;
+    const generation = id ? (this.state.generations[id] ?? null) : null;
+    return generation && generation.status !== 'failed' && generation.status !== 'stopped'
+      ? generation
+      : null;
   }
 
   private nextPortPair(): { mainPort: number; remotePort: number } {
     const used = new Set<number>();
     for (const generation of Object.values(this.state.generations)) {
+      if (
+        (generation.status === 'stopped' || generation.status === 'failed') &&
+        !this.children.has(generation.id)
+      ) {
+        continue;
+      }
       used.add(generation.mainPort);
       used.add(generation.remotePort);
     }
@@ -380,6 +396,8 @@ export class RuntimeGenerationSupervisor {
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_DISABLE_REMOTE_ACCESS_TUNNELS: '1',
         AGLIT_MANAGED_APP_PATH: appPath,
+        AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
+        AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
         SERVER_PORT: String(ports.mainPort),
         REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
         REMOTE_CHAT_PORT: String(ports.remotePort + 1),
@@ -408,6 +426,16 @@ export class RuntimeGenerationSupervisor {
         generation.status = code === 0 ? 'stopped' : 'failed';
         generation.stoppedAt = now();
         generation.lastError = `child exited code=${code ?? 'null'} signal=${signal ?? 'null'}`;
+        this.persistState();
+      }
+      this.children.delete(id);
+    });
+    child.on('error', error => {
+      const generation = this.state.generations[id];
+      if (generation && generation.status !== 'stopped') {
+        generation.status = 'failed';
+        generation.stoppedAt = now();
+        generation.lastError = `child spawn error: ${error.message}`;
         this.persistState();
       }
       this.children.delete(id);
@@ -463,8 +491,30 @@ export class RuntimeGenerationSupervisor {
     }
     generation.status = 'failed';
     generation.lastError = 'Generation did not become healthy before timeout';
+    this.children.get(id)?.kill('SIGTERM');
     this.persistState();
     throw new Error(generation.lastError);
+  }
+
+  private failGeneration(id: string, error: unknown): RuntimeGeneration | null {
+    const generation = this.state.generations[id];
+    if (!generation) {
+      return null;
+    }
+    generation.status = 'failed';
+    generation.stoppedAt = now();
+    generation.lastError = error instanceof Error ? error.message : String(error);
+    this.children.get(id)?.kill('SIGTERM');
+    if (this.state.activeGenerationId === id) {
+      this.state.activeGenerationId = null;
+    }
+    for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+      if (generationId === id) {
+        delete this.state.sessionPins[key];
+      }
+    }
+    this.persistState();
+    return generation;
   }
 
   private promoteGeneration(id: string): void {
@@ -485,6 +535,7 @@ export class RuntimeGenerationSupervisor {
 
   private async promoteGenerationWithRollback(id: string): Promise<void> {
     const previousId = this.state.activeGenerationId;
+    await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
     this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
@@ -495,24 +546,65 @@ export class RuntimeGenerationSupervisor {
           const previousHealth = await this.checkGenerationHealth(previous);
           if (previousHealth.ok) {
             this.promoteGeneration(previous.id);
+          } else if (this.state.activeGenerationId === id) {
+            previous.status = 'ready';
+            previous.drainingSince = undefined;
+            this.state.activeGenerationId = previous.id;
+            this.persistState();
           }
         } catch (rollbackError) {
           console.warn(
             '[DeploySupervisor] Failed to rollback to previous generation:',
             rollbackError
           );
+          if (this.state.activeGenerationId === id) {
+            previous.status = 'ready';
+            previous.drainingSince = undefined;
+            this.state.activeGenerationId = previous.id;
+            this.persistState();
+          }
         }
       }
       const failed = this.state.generations[id];
       if (failed) {
-        failed.status = 'failed';
-        failed.lastError =
-          error instanceof Error ? error.message : `Routed verification failed: ${String(error)}`;
-        this.children.get(id)?.kill('SIGTERM');
-        this.persistState();
+        this.failGeneration(
+          id,
+          error instanceof Error ? error : new Error(`Routed verification failed: ${String(error)}`)
+        );
       }
       throw error;
     }
+  }
+
+  private async verifyCandidateGenerationRouting(id: string, timeoutMs: number): Promise<void> {
+    const generation = this.state.generations[id];
+    if (!generation) {
+      throw new Error(`Generation not found: ${id}`);
+    }
+
+    const deadline = now() + timeoutMs;
+    let lastError = 'unknown';
+    while (now() < deadline) {
+      const health = await this.checkGenerationHealth(generation);
+      if (!health.ok) {
+        lastError = health.error || 'candidate health failed';
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+
+      const authUrl =
+        `http://127.0.0.1:${generation.remotePort}/remote-access/api/auth` +
+        '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
+      const authStatus = await fetchStatus(authUrl, 5000);
+      if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
+        return;
+      }
+
+      lastError = `candidate auth probe returned ${authStatus ?? 'no response'}`;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+
+    throw new Error(`Generation ${id} did not pass candidate verification: ${lastError}`);
   }
 
   private async verifyActiveGenerationRouting(id: string, timeoutMs: number): Promise<void> {
@@ -610,16 +702,31 @@ export class RuntimeGenerationSupervisor {
         typeof body.appPath === 'string' && body.appPath.trim()
           ? body.appPath.trim()
           : this.appPath;
-      const generation = await this.spawnGeneration({
-        id:
-          typeof body.generationId === 'string' && body.generationId.trim()
-            ? body.generationId.trim()
-            : undefined,
-        appPath,
-      });
-      await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
-      await this.promoteGenerationWithRollback(generation.id);
-      jsonResponse(res, 200, { success: true, generation: this.state.generations[generation.id] });
+      let generation: RuntimeGeneration | null = null;
+      try {
+        generation = await this.spawnGeneration({
+          id:
+            typeof body.generationId === 'string' && body.generationId.trim()
+              ? body.generationId.trim()
+              : undefined,
+          appPath,
+        });
+        await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+        await this.promoteGenerationWithRollback(generation.id);
+        jsonResponse(res, 200, {
+          success: true,
+          generation: this.state.generations[generation.id],
+        });
+      } catch (error) {
+        const failedGeneration = generation ? this.failGeneration(generation.id, error) : null;
+        jsonResponse(res, 500, {
+          success: false,
+          error: 'Generation promotion failed; active generation was preserved',
+          generation: failedGeneration,
+          activeGenerationId: this.state.activeGenerationId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/rollback`) {
@@ -665,10 +772,20 @@ export class RuntimeGenerationSupervisor {
       if (active) {
         await this.checkGenerationHealth(active);
       }
-      jsonResponse(res, active?.lastHealth?.ok ? 200 : 503, {
-        status: active?.lastHealth?.ok ? 'ok' : 'unavailable',
+      const upstreamHealth = active?.lastHealth?.ok
+        ? await fetchJson<Record<string, any>>(
+            `http://127.0.0.1:${active.remotePort}/remote-access/api/health`,
+            5000
+          )
+        : null;
+      const upstreamOk = upstreamHealth?.status === 'ok';
+      const healthy = Boolean(active?.lastHealth?.ok && upstreamOk);
+      jsonResponse(res, healthy ? 200 : 503, {
+        status: healthy ? 'ok' : 'unavailable',
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
+        buildInfo: upstreamHealth?.buildInfo ?? null,
+        upstreamHealth,
         generationHealth: active?.lastHealth ?? null,
         timestamp: new Date().toISOString(),
       });

@@ -544,14 +544,6 @@
     ],
     "mac": {
       "icon": "../../assets/icons/icon.icns",
-      "publish": [
-        {
-          "provider": "github",
-          "owner": "Aglit-AI",
-          "repo": "desktop-app-release-mac",
-          "updaterCacheDirName": "@aglit-aidesktop-app-updater"
-        }
-      ],
       "target": [
         {
           "target": "zip",
@@ -617,14 +609,6 @@
     },
     "win": {
       "icon": "../../assets/icons/icon.ico",
-      "publish": [
-        {
-          "provider": "github",
-          "owner": "Aglit-AI",
-          "repo": "desktop-app-release-win",
-          "updaterCacheDirName": "@aglit-aidesktop-app-updater"
-        }
-      ],
       "target": [
         {
           "target": "nsis",
@@ -644,14 +628,6 @@
     },
     "linux": {
       "icon": "../../assets/icons/linux-icon.png",
-      "publish": [
-        {
-          "provider": "github",
-          "owner": "Aglit-AI",
-          "repo": "desktop-app-release-linux",
-          "updaterCacheDirName": "@aglit-aidesktop-app-updater"
-        }
-      ],
       "target": "AppImage",
       "category": "Development",
       "compression": "normal"

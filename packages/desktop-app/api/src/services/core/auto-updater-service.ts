@@ -4,8 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import log from 'electron-log/main';
+import {
+  createPublicApiClient,
+  type PublicApiRouteOutput,
+} from '@aglit-ai/public-api-client';
 import { NodeHttpExecutor } from './node-http-executor';
 import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
@@ -41,19 +47,14 @@ export interface UpdateProgress {
   total: number;
 }
 
-type UpdateCheckStatus = 'available' | 'not-available' | 'error';
-
-interface UpdateCheckResult {
-  status: UpdateCheckStatus;
-  info?: UpdateInfo;
-  error?: Error;
-  repoSlug?: string;
-}
-
 interface UpdateCheckAttempt {
   useNodeExecutor: boolean;
   modeLabel: 'electron' | 'node';
 }
+
+type DesktopUpdatePlatform = 'mac' | 'win' | 'linux';
+type DesktopReleaseMetadata =
+  PublicApiRouteOutput<'/users/me/desktop/releases/:platform'>;
 
 export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
@@ -67,11 +68,6 @@ export class AutoUpdaterService extends EventEmitter {
   private availableVersion: string | null = null;
   private availableUpdateInfo: UpdateInfo | null = null;
   private availableUpdateSizeBytes: number | null = null;
-  private currentCheckResolve: ((result: UpdateCheckResult) => void) | null = null;
-  private multiRepoCheckActive = false;
-  private multiRepoCheckNotified = false;
-  private activeRepoSlug: string | null = null;
-  private lastSuccessfulRepoSlug: string | null = null;
   private customFeedBaseUrl: string | null = null;
   private customFeedChannel: string | null = null;
   private customFeedRequestHeaders: Record<string, string> | null = null;
@@ -90,6 +86,7 @@ export class AutoUpdaterService extends EventEmitter {
   private readonly installAttemptCooldownMs = 10 * 60 * 1000;
   private lastInstallAttemptAt = 0;
   private lastInstallAttemptVersion: string | null = null;
+  private managedStagedAppPath: string | null = null;
 
   constructor(storageManager?: FileStorageManager) {
     super();
@@ -101,18 +98,29 @@ export class AutoUpdaterService extends EventEmitter {
     this.mainWindow = window;
   }
 
+  private isManagedDeviceRuntime(): boolean {
+    return (
+      process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.argv.includes('--aglit-managed-start-hidden')
+    );
+  }
+
+  private isManagedSupervisedRuntimeUpdate(): boolean {
+    return (
+      this.isManagedDeviceRuntime() &&
+      process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
+      process.platform === 'darwin'
+    );
+  }
+
   private shouldDisableAutoUpdaterForCurrentBuild(): boolean {
     const version = app.getVersion();
     if (version.includes('-local.')) {
       console.log(`🔧 Auto-updater disabled for local build ${version}`);
       return true;
     }
-    if (
-      (process.env.AGLIT_MANAGED_DEVICE === '1' ||
-        process.argv.includes('--aglit-managed-start-hidden')) &&
-      process.env.AGLIT_MANAGED_ENABLE_AUTO_UPDATER !== '1'
-    ) {
-      console.log('🔧 Auto-updater disabled for managed device runtime');
+    if (this.isManagedDeviceRuntime() && !this.isManagedSupervisedRuntimeUpdate()) {
+      console.log('🔧 Auto-updater disabled for unmanaged generation runtime');
       return true;
     }
     if (process.env.AGLIT_DISABLE_AUTO_UPDATER === '1') {
@@ -174,25 +182,10 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    if (process.env.AGLIT_ENABLE_LEGACY_GITHUB_UPDATER !== '1') {
-      autoUpdater.updateConfigPath = null;
-      console.warn(
-        '⚠️ Auto-updater disabled: secure public API update feed could not be configured. Set AGLIT_ENABLE_LEGACY_GITHUB_UPDATER=1 only for emergency legacy GitHub updater fallback.'
-      );
-      return;
-    }
-
-    const updateConfigPath = path.join(process.resourcesPath, 'app-update.yml');
-    if (!fs.existsSync(updateConfigPath)) {
-      console.warn(
-        `⚠️ Auto-updater disabled: missing update config at ${updateConfigPath}. Skipping update checks.`
-      );
-      return;
-    }
-
-    autoUpdater.updateConfigPath = updateConfigPath;
-    this.autoUpdaterEnabled = true;
-    this.registerAutoUpdaterEvents();
+    autoUpdater.updateConfigPath = null;
+    console.warn(
+      '⚠️ Auto-updater disabled: secure public API update feed could not be configured. Sign in and restore public API auth before checking for desktop updates; GitHub release fallback is disabled for app updates.'
+    );
   }
 
   private configureCustomFeed(
@@ -739,54 +732,6 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
-  private async checkForUpdatesForRepoWithRetry(repoSlug: string): Promise<UpdateCheckResult> {
-    const attempts = this.getUpdateCheckAttempts();
-    let lastResult: UpdateCheckResult = {
-      status: 'error',
-      error: new Error(`Update check failed for ${repoSlug}`),
-    };
-
-    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
-      const attempt = attempts[attemptIndex];
-      const result = await new Promise<UpdateCheckResult>(resolve => {
-        this.currentCheckResolve = resolve;
-
-        void this.runWithHttpExecutor(attempt.useNodeExecutor ? this.nodeHttpExecutor : null, () =>
-          autoUpdater.checkForUpdates()
-        ).catch(error => {
-          const normalizedError = this.toError(error);
-          if (this.currentCheckResolve) {
-            const resolver = this.currentCheckResolve;
-            this.currentCheckResolve = null;
-            resolver({ status: 'error', error: normalizedError });
-          } else {
-            resolve({ status: 'error', error: normalizedError });
-          }
-        });
-      });
-
-      if (result.status !== 'error') {
-        return result;
-      }
-
-      lastResult = result;
-      const canRetry =
-        attemptIndex < attempts.length - 1 &&
-        Boolean(result.error && this.isNetworkError(result.error));
-      if (!canRetry) {
-        return result;
-      }
-
-      const nextAttempt = attempts[attemptIndex + 1];
-      console.warn(
-        `⚠️ [AutoUpdater] Repo update check failed for ${repoSlug} via ${attempt.modeLabel} transport (${result.error?.message ?? 'unknown error'}). Retrying via ${nextAttempt.modeLabel} transport...`
-      );
-      await new Promise(resolve => setTimeout(resolve, UPDATE_CHECK_RETRY_DELAY_MS));
-    }
-
-    return lastResult;
-  }
-
   private async handleDownloadError(error: Error): Promise<boolean> {
     if (!this.isDownloadingUpdate) {
       return false;
@@ -906,6 +851,71 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
+  private verifyMacAppBundle(appBundlePath: string): boolean {
+    if (!appBundlePath.endsWith('.app')) {
+      return false;
+    }
+    const executablePath = path.join(appBundlePath, 'Contents', 'MacOS', 'Aglit AI');
+    if (!fs.existsSync(executablePath)) {
+      return false;
+    }
+    try {
+      execFileSync('codesign', ['--verify', '--deep', '--strict', appBundlePath], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async findReadyMacUpdateBundle(): Promise<string | null> {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    const bundleId = app.isPackaged ? 'ai.aglit.desktop' : 'ai.aglit.desktop';
+    const shipItCacheDir = path.join(os.homedir(), 'Library', 'Caches', `${bundleId}.ShipIt`);
+
+    console.log(`🔍 Checking ShipIt cache at: ${shipItCacheDir}`);
+    if (!fs.existsSync(shipItCacheDir)) {
+      console.log('⏭️ ShipIt cache directory not found, skipping signature check');
+      return null;
+    }
+
+    const startTime = Date.now();
+    while (Date.now() - startTime < MAX_SIGNATURE_WAIT_MS) {
+      try {
+        const entries = fs.readdirSync(shipItCacheDir);
+        const updateDirs = entries.filter(
+          e => e.startsWith('update.') && fs.statSync(path.join(shipItCacheDir, e)).isDirectory()
+        );
+
+        for (const updateDir of updateDirs) {
+          const appBundlePath = path.join(shipItCacheDir, updateDir, 'Aglit AI.app');
+          if (!fs.existsSync(appBundlePath)) {
+            continue;
+          }
+          if (this.verifyMacAppBundle(appBundlePath)) {
+            console.log(`✅ Update bundle signature verified: ${appBundlePath}`);
+            return appBundlePath;
+          }
+          console.log(
+            `⏳ Waiting for signature to be valid (${Math.round((Date.now() - startTime) / 1000)}s)...`
+          );
+        }
+      } catch (error) {
+        console.warn('⚠️ Error checking update directory:', error);
+      }
+
+      await new Promise(resolve => setTimeout(resolve, SIGNATURE_CHECK_INTERVAL_MS));
+    }
+
+    console.warn(`⚠️ Signature verification timed out after ${MAX_SIGNATURE_WAIT_MS}ms`);
+    return null;
+  }
+
   private registerAutoUpdaterEvents(): void {
     if (this.autoUpdaterEventsRegistered) {
       return;
@@ -914,34 +924,13 @@ export class AutoUpdaterService extends EventEmitter {
 
     // Events
     autoUpdater.on('checking-for-update', () => {
-      if (this.multiRepoCheckActive) {
-        if (!this.multiRepoCheckNotified) {
-          this.multiRepoCheckNotified = true;
-          this.emitCheckingForUpdate();
-        }
-        return;
-      }
-
       this.emitCheckingForUpdate();
     });
 
     autoUpdater.on('update-available', info => {
       this.availableUpdateInfo = info;
       this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
-      const repoSlug =
-        this.activeRepoSlug || this.resolveRepoFromUpdateConfig() || this.resolveDefaultRepoSlug();
-
-      if (this.currentCheckResolve) {
-        const resolve = this.currentCheckResolve;
-        this.currentCheckResolve = null;
-        resolve({ status: 'available', info, repoSlug });
-      }
-
-      if (this.multiRepoCheckActive) {
-        return;
-      }
-
-      this.emitUpdateAvailable(info, repoSlug);
+      this.emitUpdateAvailable(info);
 
       if (process.env.AGLIT_AUTOUPDATE_DEBUG_AUTO_DOWNLOAD === '1') {
         console.log('🧪 [AutoUpdater] Auto-downloading update for debug verification');
@@ -952,16 +941,6 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('update-not-available', info => {
       this.availableUpdateInfo = null;
       this.availableUpdateSizeBytes = null;
-      if (this.currentCheckResolve) {
-        const resolve = this.currentCheckResolve;
-        this.currentCheckResolve = null;
-        resolve({ status: 'not-available', info });
-      }
-
-      if (this.multiRepoCheckActive) {
-        return;
-      }
-
       this.emitUpdateNotAvailable(info);
     });
 
@@ -974,16 +953,6 @@ export class AutoUpdaterService extends EventEmitter {
       this.isDownloadingUpdate = false;
       this.availableUpdateInfo = null;
       this.availableUpdateSizeBytes = null;
-      if (this.currentCheckResolve) {
-        const resolve = this.currentCheckResolve;
-        this.currentCheckResolve = null;
-        resolve({ status: 'error', error: error as Error });
-      }
-
-      if (this.multiRepoCheckActive) {
-        return;
-      }
-
       this.emitUpdateError(error as Error);
     });
 
@@ -1068,7 +1037,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.sendToRenderer('update-checking');
   }
 
-  private emitUpdateAvailable(info: UpdateInfo, repoSlug?: string): void {
+  private emitUpdateAvailable(info: UpdateInfo): void {
     console.log('✅ Update available:', info.version);
     this.isChecking = false;
     this.availableVersion = info.version;
@@ -1079,9 +1048,6 @@ export class AutoUpdaterService extends EventEmitter {
     const isRequired = this.isRequiredUpdate(info.releaseNotes);
     if (isRequired) {
       console.log('🔴 This is a REQUIRED update');
-    }
-    if (repoSlug) {
-      this.lastSuccessfulRepoSlug = repoSlug;
     }
     this.emit('update-available', info);
     this.sendToRenderer('update-available', {
@@ -1114,7 +1080,6 @@ export class AutoUpdaterService extends EventEmitter {
       autoInstallAfterDownload: this.autoInstallAfterDownload,
       customFeedBaseUrl: this.customFeedBaseUrl,
       customFeedChannel: this.customFeedChannel,
-      repoSlug: this.activeRepoSlug ?? this.lastSuccessfulRepoSlug,
       disableDifferentialDownload: (autoUpdater as { disableDifferentialDownload?: boolean })
         .disableDifferentialDownload,
     });
@@ -1176,22 +1141,364 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
-  private resolveSecurePublicApiFeedUrl(): string | null {
-    const platform =
-      process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux';
-    const baseUrl = this.normalizePublicApiBaseUrl(
+  private resolveDesktopUpdatePlatform(): DesktopUpdatePlatform {
+    return process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux';
+  }
+
+  private resolveSecurePublicApiBaseUrl(): string | null {
+    return this.normalizePublicApiBaseUrl(
       process.env.AGLIT_UPDATE_PUBLIC_API_BASE_URL ||
         process.env.AGLIT_PUBLIC_API_BASE_URL ||
         process.env.AGLIT_PUBLIC_API_URL ||
         process.env.PUBLIC_API_URL ||
         DEFAULT_PUBLIC_API_BASE_URL
     );
+  }
 
+  private createSecurePublicApiClient(): ReturnType<typeof createPublicApiClient> | null {
+    const baseUrl = this.resolveSecurePublicApiBaseUrl();
+    if (!baseUrl) {
+      return null;
+    }
+    return createPublicApiClient({ baseUrl });
+  }
+
+  private resolveSecurePublicApiFeedUrl(): string | null {
+    const client = this.createSecurePublicApiClient();
+    if (!client) {
+      return null;
+    }
+
+    return client.resolveUrl('/users/me/desktop/releases/:platform', {
+      platform: this.resolveDesktopUpdatePlatform(),
+    });
+  }
+
+  private resolveSecurePublicApiUrl(rawUrl: string | null | undefined): string | null {
+    const trimmed = rawUrl?.trim() || '';
+    if (!trimmed) {
+      return null;
+    }
+
+    const baseUrl = this.resolveSecurePublicApiBaseUrl();
     if (!baseUrl) {
       return null;
     }
 
-    return `${baseUrl}/api/users/me/desktop/releases/${platform}`;
+    try {
+      const url = new URL(trimmed, baseUrl);
+      if (this.isGithubUrl(url.toString())) {
+        return null;
+      }
+      if (!url.pathname.startsWith('/api/users/me/desktop/releases/')) {
+        return null;
+      }
+      return url.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  private isGithubUrl(rawUrl: string): boolean {
+    try {
+      const url = new URL(rawUrl);
+      return url.hostname === 'github.com' || url.hostname.endsWith('.github.com');
+    } catch {
+      return false;
+    }
+  }
+
+  private async fetchSecureReleaseMetadata(): Promise<DesktopReleaseMetadata | null> {
+    const client = this.createSecurePublicApiClient();
+    if (!client) {
+      throw new Error('Secure desktop update metadata is unavailable.');
+    }
+
+    const headers = this.resolveCustomFeedRequestHeaders();
+    if (!headers || Object.keys(headers).length === 0) {
+      throw new Error('Sign in is required to access secure desktop update metadata.');
+    }
+
+    return await client.invoke(
+      '/users/me/desktop/releases/:platform',
+      { platform: this.resolveDesktopUpdatePlatform() },
+      { headers }
+    );
+  }
+
+  private async openSecureReleaseMetadataPage(): Promise<boolean> {
+    try {
+      const client = this.createSecurePublicApiClient();
+      if (!client) {
+        throw new Error('Secure desktop update metadata is unavailable.');
+      }
+
+      const headers = this.resolveCustomFeedRequestHeaders();
+      if (!headers || Object.keys(headers).length === 0) {
+        throw new Error('Sign in is required to view secure desktop update metadata.');
+      }
+
+      await this.fetchSecureReleaseMetadata();
+      await shell.openExternal(
+        client.resolveUrl('/users/me/desktop/releases/:platform', {
+          platform: this.resolveDesktopUpdatePlatform(),
+        })
+      );
+      return true;
+    } catch (error) {
+      const normalizedError = this.toError(error);
+      this.emitUpdateError(normalizedError);
+      return false;
+    }
+  }
+
+  private async openSecureManualDownload(): Promise<boolean> {
+    try {
+      const metadata = await this.fetchSecureReleaseMetadata();
+      const downloadUrl = this.resolveSecurePublicApiUrl(metadata?.downloadUrl);
+      if (!downloadUrl) {
+        throw new Error('Secure desktop update download metadata is unavailable.');
+      }
+
+      await shell.openExternal(downloadUrl);
+      return true;
+    } catch (error) {
+      const normalizedError = this.toError(error);
+      this.emitUpdateError(normalizedError);
+      return false;
+    }
+  }
+
+  private resolveManagedUpdateVersion(metadata: DesktopReleaseMetadata): string {
+    return (
+      metadata.tagName?.replace(/^v/i, '') ||
+      metadata.releaseName?.replace(/^v/i, '') ||
+      this.availableVersion ||
+      app.getVersion()
+    );
+  }
+
+  private pickManagedMacZipAsset(
+    metadata: DesktopReleaseMetadata
+  ): { name: string; url: string; size: number | null } | null {
+    const assets = Array.isArray(metadata.assets) ? metadata.assets : [];
+    const zipAsset = assets.find(asset => asset.name?.toLowerCase().endsWith('.zip'));
+    const fallback =
+      metadata.assetName?.toLowerCase().endsWith('.zip') && metadata.downloadUrl
+        ? {
+            name: metadata.assetName,
+            url: metadata.downloadUrl,
+            size: metadata.assetSizeBytes ?? null,
+          }
+        : null;
+    const asset = zipAsset
+      ? { name: zipAsset.name, url: zipAsset.url, size: zipAsset.size ?? null }
+      : fallback;
+    if (!asset?.name || !asset.url) {
+      return null;
+    }
+    return asset;
+  }
+
+  private async performManagedUpdateCheck(): Promise<void> {
+    if (!this.ensureCustomFeedAuthHeaders()) {
+      return;
+    }
+
+    try {
+      this.emitCheckingForUpdate();
+      const metadata = await this.fetchSecureReleaseMetadata();
+      if (!metadata) {
+        throw new Error('Secure desktop update metadata is unavailable.');
+      }
+      const version = this.resolveManagedUpdateVersion(metadata);
+      const asset = this.pickManagedMacZipAsset(metadata);
+      if (!this.isNewerThanCurrentVersion(version) || !asset) {
+        this.emitUpdateNotAvailable({ version });
+        return;
+      }
+
+      this.availableUpdateInfo = {
+        version,
+        releaseName: metadata.releaseName,
+        releaseDate: metadata.publishedAt,
+        files: [{ url: asset.url, size: asset.size ?? undefined }],
+      };
+      this.availableUpdateSizeBytes = asset.size ?? null;
+      this.emitUpdateAvailable(this.availableUpdateInfo);
+    } catch (error) {
+      this.emitUpdateError(this.toError(error));
+    }
+  }
+
+  private findAppBundle(root: string): string | null {
+    const entries = fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }) : [];
+    for (const entry of entries) {
+      const fullPath = path.join(root, entry.name);
+      if (entry.isDirectory() && entry.name.endsWith('.app')) {
+        return fullPath;
+      }
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.endsWith('.app')) {
+        continue;
+      }
+      const found = this.findAppBundle(path.join(root, entry.name));
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  private sanityCheckManagedStagedApp(appPath: string): void {
+    const executablePath = path.join(appPath, 'Contents', 'MacOS', 'Aglit AI');
+    if (!fs.existsSync(executablePath)) {
+      throw new Error(`Managed update staged app is missing executable: ${executablePath}`);
+    }
+
+    execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], {
+      stdio: 'pipe',
+    });
+
+    const buildInfoPath = path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'build-info.json'
+    );
+    if (fs.existsSync(buildInfoPath)) {
+      const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8')) as {
+        buildId?: string;
+        fingerprint?: string;
+      };
+      console.log('[AutoUpdater] Managed update staged build:', {
+        buildId: buildInfo.buildId ?? null,
+        fingerprint: buildInfo.fingerprint ?? null,
+      });
+    }
+  }
+
+  private async downloadManagedStagedUpdate(): Promise<void> {
+    const metadata = await this.fetchSecureReleaseMetadata();
+    if (!metadata) {
+      throw new Error('Secure desktop update metadata is unavailable.');
+    }
+    const version = this.resolveManagedUpdateVersion(metadata);
+    const asset = this.pickManagedMacZipAsset(metadata);
+    if (!asset) {
+      throw new Error('Managed macOS safe update requires a .zip release asset.');
+    }
+
+    const downloadUrl = this.resolveSecurePublicApiUrl(asset.url);
+    if (!downloadUrl) {
+      throw new Error('Managed macOS safe update download URL is unavailable.');
+    }
+    if (asset.size && asset.size > this.maxUpdateDownloadBytes) {
+      throw new Error(
+        `Managed update ${this.formatBytes(asset.size)} exceeds download limit ${this.formatBytes(
+          this.maxUpdateDownloadBytes
+        )}.`
+      );
+    }
+
+    const headers = this.resolveCustomFeedRequestHeaders();
+    if (!headers || Object.keys(headers).length === 0) {
+      throw new Error('Sign in is required to download secure desktop updates.');
+    }
+
+    const updateRoot = path.join(
+      app.getPath('userData'),
+      'deploy',
+      'managed-updates',
+      `${version}-${Date.now()}`
+    );
+    const downloadDir = path.join(updateRoot, 'download');
+    const extractDir = path.join(updateRoot, 'extracted');
+    fs.mkdirSync(downloadDir, { recursive: true });
+    fs.mkdirSync(extractDir, { recursive: true });
+    const zipPath = path.join(downloadDir, asset.name);
+
+    console.log('[AutoUpdater] Downloading managed staged update:', {
+      version,
+      assetName: asset.name,
+      size: this.formatBytes(asset.size),
+    });
+    const response = await fetch(downloadUrl, { headers });
+    if (!response.ok || !response.body) {
+      throw new Error(`Managed update download failed: HTTP ${response.status}`);
+    }
+    await pipeline(Readable.fromWeb(response.body as any), fs.createWriteStream(zipPath));
+
+    execFileSync('ditto', ['-x', '-k', zipPath, extractDir], { stdio: 'pipe' });
+    const stagedApp = this.findAppBundle(extractDir);
+    if (!stagedApp) {
+      throw new Error('Managed update zip did not contain a macOS app bundle.');
+    }
+    this.sanityCheckManagedStagedApp(stagedApp);
+
+    this.managedStagedAppPath = stagedApp;
+    this.availableVersion = version;
+    this.updateDownloaded = true;
+    this.isDownloadingUpdate = false;
+    this.emit('update-downloaded', { version });
+    this.sendToRenderer('update-downloaded', { version });
+  }
+
+  private async promoteManagedStagedUpdate(): Promise<void> {
+    if (!this.managedStagedAppPath) {
+      throw new Error('No managed staged update is ready to promote.');
+    }
+
+    const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
+    if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+      throw new Error('Runtime supervisor port is unavailable for managed update promotion.');
+    }
+    const supervisorHost = (process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1').trim();
+    const generationId = `auto-update-${Date.now().toString(36)}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 180_000);
+    timeout.unref?.();
+    try {
+      const response = await fetch(
+        `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/promote`,
+        {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ appPath: this.managedStagedAppPath, generationId }),
+        }
+      );
+      const text = await response.text();
+      const body = text
+        ? (() => {
+            try {
+              return JSON.parse(text) as { success?: boolean; message?: string; error?: string };
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+      if (!response.ok || body?.success !== true) {
+        throw new Error(
+          `Managed update promotion failed: HTTP ${response.status} ${
+            body?.message || body?.error || text.slice(0, 400)
+          }`
+        );
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+    this.appendUpdaterInstallTrace('Managed supervised update promoted', {
+      generationId,
+      appPath: this.managedStagedAppPath,
+      version: this.availableVersion,
+    });
+    this.updateDownloaded = false;
+    this.managedStagedAppPath = null;
   }
 
   private hasCachedMacUpdateZip(): boolean {
@@ -1546,179 +1853,6 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
-  private async checkForUpdatesForRepo(repoSlug: string): Promise<UpdateCheckResult> {
-    this.setGithubFeedForRepo(repoSlug);
-    return await this.checkForUpdatesForRepoWithRetry(repoSlug);
-  }
-
-  private getGithubRepoUrl(): string {
-    const envUrl = process.env.GITHUB_REPO_URL?.trim();
-    if (envUrl) {
-      const repoSlug = this.parseRepoSlug(envUrl);
-      if (repoSlug) {
-        return `https://github.com/${repoSlug}/releases`;
-      }
-      return envUrl.replace(/\/+$/, '');
-    }
-
-    const preferredRepo = this.getPreferredRepoSlug();
-    if (preferredRepo) {
-      return `https://github.com/${preferredRepo}/releases`;
-    }
-
-    return `https://github.com/${this.resolveDefaultRepoSlug()}/releases`;
-  }
-
-  private resolveRepoFromUpdateConfig(): string | null {
-    const configPath =
-      autoUpdater.updateConfigPath || path.join(process.resourcesPath, 'app-update.yml');
-
-    if (!configPath || !fs.existsSync(configPath)) {
-      return null;
-    }
-
-    try {
-      const raw = fs.readFileSync(configPath, 'utf8');
-      const providerMatch = raw.match(/^provider:\s*(.+)$/m);
-      const provider = providerMatch ? providerMatch[1].trim().replace(/^['"]|['"]$/g, '') : '';
-      if (provider && provider !== 'github') {
-        return null;
-      }
-
-      const ownerMatch = raw.match(/^owner:\s*(.+)$/m);
-      const repoMatch = raw.match(/^repo:\s*(.+)$/m);
-      const owner = ownerMatch ? ownerMatch[1].trim().replace(/^['"]|['"]$/g, '') : '';
-      const repo = repoMatch ? repoMatch[1].trim().replace(/^['"]|['"]$/g, '') : '';
-
-      if (owner && repo) {
-        return `${owner}/${repo}`;
-      }
-    } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Failed to read app-update.yml for release URL:', error);
-    }
-
-    return null;
-  }
-
-  private getPreferredRepoSlug(): string | null {
-    return (
-      this.lastSuccessfulRepoSlug ||
-      this.activeRepoSlug ||
-      this.resolveRepoFromUpdateConfig() ||
-      this.resolveDefaultRepoSlug()
-    );
-  }
-
-  private parseRepoSlug(input: string): string | null {
-    const trimmed = input.trim();
-    if (!trimmed) return null;
-
-    try {
-      const url = new URL(trimmed);
-      if (url.hostname.endsWith('github.com')) {
-        const parts = url.pathname.split('/').filter(Boolean);
-        if (parts.length >= 2) {
-          return `${parts[0]}/${parts[1]}`;
-        }
-      }
-    } catch {
-      // Not a URL, fall through to slug parsing.
-    }
-
-    const match = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
-    if (!match) {
-      return null;
-    }
-
-    return `${match[1]}/${match[2]}`;
-  }
-
-  private parseRepoList(raw?: string): string[] {
-    if (!raw) return [];
-    const entries = raw
-      .split(/[,\s]+/)
-      .map(entry => entry.trim())
-      .filter(Boolean);
-
-    const parsed = entries.map(entry => this.parseRepoSlug(entry)).filter(Boolean) as string[];
-    return this.dedupeRepoSlugs(parsed);
-  }
-
-  private dedupeRepoSlugs(repos: string[]): string[] {
-    const seen = new Set<string>();
-    return repos.filter(repo => {
-      const key = repo.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-
-  private resolveUpdateRepoCandidates(): string[] {
-    const explicitRepos = this.parseRepoList(process.env.AGLIT_UPDATE_REPOS);
-    const legacyRepos = this.parseRepoList(
-      process.env.AGLIT_LEGACY_UPDATE_REPO || process.env.AGLIT_LEGACY_UPDATE_REPOS
-    );
-    const repoFromConfig = this.resolveRepoFromUpdateConfig();
-
-    const candidates: string[] = [];
-
-    if (explicitRepos.length > 0) {
-      candidates.push(...explicitRepos);
-    }
-
-    if (repoFromConfig) {
-      candidates.push(repoFromConfig);
-    }
-
-    if (legacyRepos.length > 0) {
-      candidates.push(...legacyRepos);
-    }
-
-    candidates.push(this.resolveDefaultRepoSlug());
-    if (process.env.AGLIT_INCLUDE_LEGACY_UPDATE_REPO === '1') {
-      candidates.push(this.resolveLegacyDefaultRepoSlug());
-    }
-    return this.dedupeRepoSlugs(candidates);
-  }
-
-  private setGithubFeedForRepo(repoSlug: string): void {
-    if (this.customFeedActive) {
-      return;
-    }
-    const [owner, repo] = repoSlug.split('/');
-    if (!owner || !repo) {
-      console.warn(`⚠️ Invalid GitHub repo slug: ${repoSlug}`);
-      return;
-    }
-
-    autoUpdater.setFeedURL({
-      provider: 'github',
-      owner,
-      repo,
-    });
-
-    this.activeRepoSlug = repoSlug;
-    console.log(`🔧 Auto-updater using GitHub repo ${repoSlug}`);
-  }
-
-  private resolveDefaultRepoSlug(): string {
-    if (process.platform === 'darwin') {
-      return 'Aglit-AI/desktop-app-release-mac';
-    }
-    if (process.platform === 'win32') {
-      return 'Aglit-AI/desktop-app-release-win';
-    }
-    if (process.platform === 'linux') {
-      return 'Aglit-AI/desktop-app-release-linux';
-    }
-    return 'Aglit-AI/desktop-app-release';
-  }
-
-  private resolveLegacyDefaultRepoSlug(): string {
-    return 'Aglit-AI/desktop-app-release';
-  }
-
   /**
    * Waits for the extracted update bundle to be ready and properly signed.
    * This helps mitigate the race condition where ShipIt tries to verify signatures
@@ -1729,57 +1863,7 @@ export class AutoUpdaterService extends EventEmitter {
     if (process.platform !== 'darwin') {
       return true; // Only relevant for macOS
     }
-
-    const bundleId = app.isPackaged ? 'ai.aglit.desktop' : 'ai.aglit.desktop';
-    const shipItCacheDir = path.join(os.homedir(), 'Library', 'Caches', `${bundleId}.ShipIt`);
-
-    console.log(`🔍 Checking ShipIt cache at: ${shipItCacheDir}`);
-
-    // Find update directories (they have random suffixes like update.schrJnU)
-    if (!fs.existsSync(shipItCacheDir)) {
-      console.log('⏭️ ShipIt cache directory not found, skipping signature check');
-      return true;
-    }
-
-    const startTime = Date.now();
-
-    while (Date.now() - startTime < MAX_SIGNATURE_WAIT_MS) {
-      try {
-        const entries = fs.readdirSync(shipItCacheDir);
-        const updateDirs = entries.filter(
-          e => e.startsWith('update.') && fs.statSync(path.join(shipItCacheDir, e)).isDirectory()
-        );
-
-        for (const updateDir of updateDirs) {
-          const appBundlePath = path.join(shipItCacheDir, updateDir, 'Aglit AI.app');
-
-          if (fs.existsSync(appBundlePath)) {
-            // Try to verify the code signature
-            try {
-              execSync(`codesign --verify --deep --strict "${appBundlePath}"`, {
-                encoding: 'utf8',
-                stdio: 'pipe',
-              });
-              console.log(`✅ Update bundle signature verified: ${appBundlePath}`);
-              return true;
-            } catch (signError) {
-              // Signature check failed, wait and retry
-              console.log(
-                `⏳ Waiting for signature to be valid (${Math.round((Date.now() - startTime) / 1000)}s)...`
-              );
-            }
-          }
-        }
-      } catch (error) {
-        console.warn('⚠️ Error checking update directory:', error);
-      }
-
-      // Wait before next check
-      await new Promise(resolve => setTimeout(resolve, SIGNATURE_CHECK_INTERVAL_MS));
-    }
-
-    console.warn(`⚠️ Signature verification timed out after ${MAX_SIGNATURE_WAIT_MS}ms`);
-    return false;
+    return Boolean(await this.findReadyMacUpdateBundle());
   }
 
   public async checkForUpdates(): Promise<void> {
@@ -1807,6 +1891,11 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    if (this.isManagedSupervisedRuntimeUpdate()) {
+      await this.performManagedUpdateCheck();
+      return;
+    }
+
     if (this.customFeedActive) {
       if (!this.ensureCustomFeedAuthHeaders()) {
         return;
@@ -1823,59 +1912,9 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const repoCandidates = this.resolveUpdateRepoCandidates();
-
-    if (repoCandidates.length <= 1) {
-      if (repoCandidates.length === 1) {
-        this.setGithubFeedForRepo(repoCandidates[0]);
-      }
-
-      try {
-        await this.checkForUpdatesWithRetry('GitHub update check');
-      } catch (error) {
-        this.emitUpdateError(this.toError(error));
-      }
-      return;
-    }
-
-    this.multiRepoCheckActive = true;
-    this.multiRepoCheckNotified = false;
-
-    let lastError: Error | null = null;
-    let lastNotAvailableInfo: UpdateInfo | undefined;
-
-    for (const repoSlug of repoCandidates) {
-      const result = await this.checkForUpdatesForRepo(repoSlug);
-
-      if (result.status === 'available' && result.info) {
-        this.multiRepoCheckActive = false;
-        this.multiRepoCheckNotified = false;
-        this.emitUpdateAvailable(result.info, result.repoSlug || repoSlug);
-        return;
-      }
-
-      if (result.status === 'not-available') {
-        lastNotAvailableInfo = result.info ?? lastNotAvailableInfo;
-        continue;
-      }
-
-      if (result.status === 'error') {
-        if (result.error) {
-          console.warn(`⚠️ Update check failed for ${repoSlug}:`, result.error);
-        }
-        lastError = result.error ?? lastError;
-      }
-    }
-
-    this.multiRepoCheckActive = false;
-    this.multiRepoCheckNotified = false;
-
-    if (lastError) {
-      this.emitUpdateError(lastError);
-      return;
-    }
-
-    this.emitUpdateNotAvailable(lastNotAvailableInfo);
+    this.emitUpdateError(
+      new Error('Secure desktop update feed is unavailable. Sign in before checking for updates.')
+    );
   }
 
   public async downloadUpdate(options?: { isRetry?: boolean }): Promise<void> {
@@ -1888,6 +1927,20 @@ export class AutoUpdaterService extends EventEmitter {
       this.resetDownloadRetryState();
     }
     this.isDownloadingUpdate = true;
+
+    if (this.isManagedSupervisedRuntimeUpdate()) {
+      try {
+        await this.downloadManagedStagedUpdate();
+        if (this.autoInstallAfterDownload) {
+          await this.promoteManagedStagedUpdate();
+        }
+      } catch (error) {
+        const normalizedError = error instanceof Error ? error : new Error(String(error));
+        this.isDownloadingUpdate = false;
+        this.emitUpdateError(normalizedError);
+      }
+      return;
+    }
 
     this.logUpdaterCacheState();
     if (this.customFeedActive) {
@@ -1951,6 +2004,13 @@ export class AutoUpdaterService extends EventEmitter {
         new Error('No downloaded update is ready to install. Please download the update first.')
       );
       return false;
+    }
+
+    if (this.isManagedSupervisedRuntimeUpdate()) {
+      void this.promoteManagedStagedUpdate().catch(error => {
+        this.emitUpdateError(error instanceof Error ? error : new Error(String(error)));
+      });
+      return true;
     }
 
     const targetVersion =
@@ -2102,9 +2162,7 @@ export class AutoUpdaterService extends EventEmitter {
       await this.downloadUpdate();
       return true;
     } else if (response === 1) {
-      // View release notes
-      const releaseUrl = `${this.getGithubRepoUrl()}/tag/v${updateInfo.version}`;
-      await shell.openExternal(releaseUrl);
+      await this.openSecureReleaseMetadataPage();
       return false;
     }
 
@@ -2167,7 +2225,6 @@ export class AutoUpdaterService extends EventEmitter {
 
   private async showManualDownloadDialog(): Promise<void> {
     try {
-      const releaseUrl = this.getGithubRepoUrl();
       const sizeLabel = this.formatBytes(this.availableUpdateSizeBytes);
       const macLimit =
         process.platform === 'darwin' && this.maxMacFullUpdateBytes < this.maxUpdateDownloadBytes
@@ -2176,8 +2233,8 @@ export class AutoUpdaterService extends EventEmitter {
       const limitLabel = this.formatBytes(macLimit ?? this.maxUpdateDownloadBytes);
       const detail =
         this.availableUpdateSizeBytes && this.availableUpdateSizeBytes > 0
-          ? `This update is ${sizeLabel}, which exceeds the in-app auto-download limit (${limitLabel}).\n\nPlease download the update manually from the release page.`
-          : 'This update is too large to auto-download. Please download it manually from the release page.';
+          ? `This update is ${sizeLabel}, which exceeds the in-app auto-download limit (${limitLabel}).\n\nPlease download the update from the secure public API release metadata.`
+          : 'This update is too large to auto-download. Please download it from the secure public API release metadata.';
 
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         const { response } = await dialog.showMessageBox(this.mainWindow, {
@@ -2185,16 +2242,16 @@ export class AutoUpdaterService extends EventEmitter {
           title: 'Manual Update Required',
           message: 'Manual download required for this update.',
           detail,
-          buttons: ['Open Release Page', 'Cancel'],
+          buttons: ['Open Secure Download', 'Cancel'],
           defaultId: 0,
           cancelId: 1,
         });
         if (response === 0) {
-          await shell.openExternal(releaseUrl);
+          await this.openSecureManualDownload();
         }
       } else {
         console.warn(`⚠️ [AutoUpdater] ${detail}`);
-        await shell.openExternal(releaseUrl);
+        await this.openSecureManualDownload();
       }
     } catch (error) {
       console.error('❌ Failed to open manual update dialog:', error);
@@ -2310,6 +2367,10 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private shouldAutoInstallAfterDownload(_runningInDev: boolean): boolean {
+    if (this.isManagedSupervisedRuntimeUpdate()) {
+      return true;
+    }
+
     const raw = (process.env.AGLIT_AUTO_INSTALL_UPDATES || '').trim().toLowerCase();
     if (raw === '1' || raw === 'true' || raw === 'yes') {
       return true;
