@@ -1,5 +1,66 @@
-import { Platform, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+
+type RemoteSurfaceErrorState = {
+  title: string;
+  message: string;
+  statusCode?: number;
+};
+
+const buildRemoteSurfaceError = (statusCode?: number): RemoteSurfaceErrorState => {
+  if (typeof statusCode === 'number') {
+    if (statusCode === -1009) {
+      return {
+        title: 'Connection unavailable',
+        message: 'Check your network connection and try again.',
+        statusCode,
+      };
+    }
+    if (statusCode === -1001 || statusCode === 408 || statusCode === 504 || statusCode === 524) {
+      return {
+        title: 'Computer is slow to respond',
+        message: 'Aglit is retrying the live connection.',
+        statusCode,
+      };
+    }
+    if ([502, 503, 530].includes(statusCode)) {
+      return {
+        title: 'Computer unavailable',
+        message: 'The desktop app or tunnel is reconnecting. Aglit is retrying.',
+        statusCode,
+      };
+    }
+  }
+  return {
+    title: 'Unable to open computer',
+    message: 'Aglit is retrying the live connection.',
+    statusCode,
+  };
+};
+
+const isRemoteErrorDocument = (title: string, bodyText: string): boolean => {
+  const combined = `${title}\n${bodyText}`.toLowerCase();
+  if (combined.length === 0) {
+    return false;
+  }
+  return [
+    'cloudflare',
+    'web server is down',
+    'bad gateway',
+    'gateway timeout',
+    'origin is unreachable',
+    'host error',
+    'tunnel_unreachable',
+    'err_connection',
+    'this site can',
+    '502',
+    '503',
+    '504',
+    '524',
+    '530',
+  ].some(pattern => combined.includes(pattern));
+};
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -40,6 +101,14 @@ export function MobileChatOverlay(props: any) {
   void appLifecycleState;
   const isRemoteSurface =
     renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
+  const [remoteSurfaceError, setRemoteSurfaceError] = useState<RemoteSurfaceErrorState | null>(
+    null
+  );
+
+  useEffect(() => {
+    setRemoteSurfaceError(null);
+  }, [renderedChatTargetKey, webViewReloadKey]);
+
   const hasOptimisticSnapshot =
     Boolean(activeChat?.initialSessionSnapshot) &&
     ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
@@ -78,7 +147,14 @@ export function MobileChatOverlay(props: any) {
       if (parsed?.type === 'webViewDocumentState') {
         const bodyText = typeof parsed.text === 'string' ? parsed.text.trim() : '';
         const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+        if (isRemoteSurface && isRemoteErrorDocument(title, bodyText)) {
+          setRemoteSurfaceError(buildRemoteSurfaceError());
+          return;
+        }
         if (bodyText.length > 0 || title.length > 0 || parsed.hasMainDebug === true) {
+          if (isRemoteSurface) {
+            setRemoteSurfaceError(null);
+          }
           markChatLoadComplete(event?.nativeEvent?.url ?? 'document-state', {
             allowUriLoad: true,
           });
@@ -97,7 +173,7 @@ export function MobileChatOverlay(props: any) {
               styles.chatOverlay,
               {
                 width: chatViewportWidth,
-                height: windowHeight,
+                height: isRemoteSurface ? chatViewportHeight : windowHeight,
               },
             ]
           : [
@@ -191,10 +267,19 @@ export function MobileChatOverlay(props: any) {
               onMessage={handleWebViewMessage}
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                console.error('WebView error:', nativeEvent);
-                onHandleTransientWebViewError(
-                  nativeEvent?.code ? Number(nativeEvent.code) : undefined
-                );
+                const statusCode =
+                  nativeEvent?.code !== undefined ? Number(nativeEvent.code) : undefined;
+                if (isRemoteSurface) {
+                  setRemoteSurfaceError(buildRemoteSurfaceError(statusCode));
+                  console.log('[remoteSurface] WebView error:', {
+                    code: statusCode,
+                    description: nativeEvent?.description,
+                    url: nativeEvent?.url,
+                  });
+                } else {
+                  console.error('WebView error:', nativeEvent);
+                }
+                onHandleTransientWebViewError(statusCode);
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
@@ -202,8 +287,20 @@ export function MobileChatOverlay(props: any) {
               }}
               onHttpError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
-                onHandleTransientWebViewError(nativeEvent.statusCode);
+                const statusCode =
+                  nativeEvent?.statusCode !== undefined
+                    ? Number(nativeEvent.statusCode)
+                    : undefined;
+                if (isRemoteSurface) {
+                  setRemoteSurfaceError(buildRemoteSurfaceError(statusCode));
+                  console.log('[remoteSurface] WebView HTTP error:', {
+                    statusCode,
+                    url: nativeEvent?.url,
+                  });
+                } else {
+                  console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
+                }
+                onHandleTransientWebViewError(statusCode);
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
@@ -237,6 +334,31 @@ export function MobileChatOverlay(props: any) {
                 }
               }}
             />
+            {isRemoteSurface && remoteSurfaceError ? (
+              <View style={remoteSurfaceErrorStyles.container}>
+                <View style={remoteSurfaceErrorStyles.panel}>
+                  <Text style={remoteSurfaceErrorStyles.title}>{remoteSurfaceError.title}</Text>
+                  <Text style={remoteSurfaceErrorStyles.message}>{remoteSurfaceError.message}</Text>
+                  {typeof remoteSurfaceError.statusCode === 'number' ? (
+                    <Text style={remoteSurfaceErrorStyles.detail}>
+                      Error {remoteSurfaceError.statusCode}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry computer connection"
+                    onPress={() => {
+                      setRemoteSurfaceError(null);
+                      onHandleTransientWebViewError(remoteSurfaceError.statusCode);
+                      chatWebViewRef.current?.reload?.();
+                    }}
+                    style={remoteSurfaceErrorStyles.button}
+                  >
+                    <Text style={remoteSurfaceErrorStyles.buttonText}>Retry</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
             {shouldShowNativeChatLoading ? renderChatLoadingScreen() : null}
           </>
         ) : shouldShowNativeChatLoading ? (
@@ -248,3 +370,60 @@ export function MobileChatOverlay(props: any) {
 
   return overlay;
 }
+
+const remoteSurfaceErrorStyles = {
+  container: {
+    position: 'absolute' as const,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 20,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: '#020617',
+    paddingHorizontal: 24,
+  },
+  panel: {
+    width: '100%' as const,
+    maxWidth: 420,
+    alignItems: 'center' as const,
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 22,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.28)',
+    backgroundColor: 'rgba(15, 23, 42, 0.96)',
+  },
+  title: {
+    color: '#f8fafc',
+    fontSize: 17,
+    fontWeight: '700' as const,
+    textAlign: 'center' as const,
+  },
+  message: {
+    color: '#cbd5e1',
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center' as const,
+  },
+  detail: {
+    color: '#94a3b8',
+    fontSize: 11,
+  },
+  button: {
+    marginTop: 6,
+    minHeight: 36,
+    paddingHorizontal: 18,
+    borderRadius: 18,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: '#1d4ed8',
+  },
+  buttonText: {
+    color: '#eff6ff',
+    fontSize: 13,
+    fontWeight: '700' as const,
+  },
+};

@@ -13,6 +13,17 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
+import {
+  decryptPayload,
+  deriveAESKey,
+  encryptPayload,
+  generateECDHKeyPair,
+  generateEd25519KeyPair,
+  generateNonce,
+  isEncryptedEnvelope,
+  signRaw as signRawWithKey,
+  signRequest as signRequestWithKey,
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { HOME_PERSONALIZATION_SESSION_ID, buildRootAgentSession } from '@aglit-ai/types';
 import { useFonts } from 'expo-font';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -72,6 +83,7 @@ import {
   MAX_RAIL_EXAMPLE_PHRASE_CHARS,
   MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS,
   OAUTH_PROVIDER_STORAGE_KEY,
+  OrientationLockModule,
   PRIMARY_BUILD_SHORTCUT_KEYS,
   PUBLIC_SESSION_ID_STORAGE_KEY,
   PUSH_TOKEN_STORAGE_KEY,
@@ -84,7 +96,6 @@ import {
   ROOT_AGENT_NAME,
   SIGNING_KEYS_STORAGE_KEY,
   SLIDE_OVER_ANIMATION_DURATION_MS,
-  OrientationLockModule,
   SharedKeychainModule,
   USER_EMAIL_STORAGE_KEY,
   X_OAUTH_REQUEST_STORAGE_KEY,
@@ -106,17 +117,6 @@ import {
   isEncryptionKeyMismatchError,
   isRemoteSessionSetupRequiredError,
 } from './config/mobileRuntimeConfig';
-import {
-  decryptPayload,
-  deriveAESKey,
-  encryptPayload,
-  generateECDHKeyPair,
-  generateEd25519KeyPair,
-  generateNonce,
-  isEncryptedEnvelope,
-  signRaw as signRawWithKey,
-  signRequest as signRequestWithKey,
-} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   DEFAULT_FETCH_RETRY_ATTEMPTS,
   DEFAULT_FETCH_RETRY_DELAY_MS,
@@ -362,9 +362,7 @@ const fitMobileColorForDarkSurface = (
 const getRelativeColorLuminance = (value: MobileRgbColor): number => {
   const channel = (component: number): number => {
     const normalized = clampColorUnit(component / 255);
-    return normalized <= 0.03928
-      ? normalized / 12.92
-      : Math.pow((normalized + 0.055) / 1.055, 2.4);
+    return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
   };
   return channel(value.r) * 0.2126 + channel(value.g) * 0.7152 + channel(value.b) * 0.0722;
 };
@@ -376,7 +374,8 @@ const hasReadableContrastOnDarkLanding = (value: string | undefined): boolean =>
   }
   const foreground = getRelativeColorLuminance(rgb);
   const background = getRelativeColorLuminance(DARK_CHAT_LANDING_SURFACE);
-  const contrast = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  const contrast =
+    (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
   return contrast >= 4.5;
 };
 
@@ -392,9 +391,7 @@ const toEmailLocalPart = (value: string): string =>
 const getTaskSequenceAgentId = (task: TaskSummary): string | null => {
   const sequenceTool = (task as any)?.sequence?.tool;
   const agentId = sequenceTool?.config?.agentId;
-  return typeof agentId === 'string' && agentId.trim().length > 0
-    ? agentId.trim()
-    : null;
+  return typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
 };
 
 const getTaskAssociatedAgentId = (task: TaskSummary): string | null => {
@@ -686,12 +683,26 @@ function AppContent(): React.JSX.Element {
   const derivedAesKeyRef = useRef<Uint8Array | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const chatViewportWidth = Math.max(windowWidth, 1);
-  const chatViewportHeight = Math.max(windowHeight - ANDROID_STATUS_BAR_HEIGHT, 1);
+  const hasRemoteSurfaceOverlay = [activeChat, mountedChatTarget, warmingChatTarget].some(
+    target => target?.surface === 'computer' || target?.surface === 'terminal'
+  );
+  const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
+  const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
+  const chatViewportWidth = Math.max(
+    hasRemoteSurfaceOverlay ? remoteSurfaceViewportWidth : windowWidth,
+    1
+  );
+  const chatViewportHeight = Math.max(
+    (hasRemoteSurfaceOverlay ? remoteSurfaceViewportHeight : windowHeight) -
+      ANDROID_STATUS_BAR_HEIGHT,
+    1
+  );
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
 
   useEffect(() => {
-    const shouldLockLandscape = activeChat?.surface === 'computer';
+    const shouldLockLandscape = [activeChat, mountedChatTarget, warmingChatTarget].some(
+      target => target?.surface === 'computer' || target?.surface === 'terminal'
+    );
     if (!OrientationLockModule) {
       return;
     }
@@ -1292,8 +1303,9 @@ function AppContent(): React.JSX.Element {
   function resolveRemoteOverlayWorkspaceId(): string | undefined {
     const knownReferenceIds = new Set(
       [
-        ...chatLandingAglitOptions
-          .map((option: any) => (typeof option?.id === 'string' ? option.id.trim() : '')),
+        ...chatLandingAglitOptions.map((option: any) =>
+          typeof option?.id === 'string' ? option.id.trim() : ''
+        ),
         ...availableHomeReferences.map(reference =>
           typeof reference?.id === 'string' ? reference.id.trim() : ''
         ),
@@ -1695,39 +1707,38 @@ function AppContent(): React.JSX.Element {
     defaultWorkspaceId: DEFAULT_CHAT_LANDING_AGLIT_ID,
   });
 
-  const { loadTasks, loadHomeReferences, refreshChatLandingAglits } =
-    useMobileHomeResources({
-      hasSession,
-      remoteAuthBootstrapReady,
-      hasActiveRemoteSessionContext,
-      executeTaskTool,
-      fetchWithRetry,
-      appendRemoteAccessDeviceId,
-      buildAuthHeaders,
-      decryptResponseData,
-      parseRemoteJsonResponse,
-      prepareRemoteSessionRequest,
-      handleAccountDeleted,
-      refreshAccessTokenSafely,
-      repairRemoteSessionAuth,
-      resetRemoteAccessCredentials,
-      getRemoteSessionErrorReason,
-      isEncryptionKeyMismatchError,
-      remoteCredentialResetReasons: REMOTE_CREDENTIAL_RESET_REASONS,
-      setTasks,
-      setTasksLoading,
-      setAvailableHomeReferences,
-      setAgentsError,
-      setChatsError,
-      loadAgents,
-      resolveAgentTarget,
-      activeRemoteDeviceIdRef,
-      remoteDevicesCount: remoteDevices.length,
-      apiBaseUrl: API_BASE_URL,
-      remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
-      rootAgentId: ROOT_AGENT_ID,
-      desktopUnreachable: DESKTOP_UNREACHABLE,
-    });
+  const { loadTasks, loadHomeReferences, refreshChatLandingAglits } = useMobileHomeResources({
+    hasSession,
+    remoteAuthBootstrapReady,
+    hasActiveRemoteSessionContext,
+    executeTaskTool,
+    fetchWithRetry,
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    decryptResponseData,
+    parseRemoteJsonResponse,
+    prepareRemoteSessionRequest,
+    handleAccountDeleted,
+    refreshAccessTokenSafely,
+    repairRemoteSessionAuth,
+    resetRemoteAccessCredentials,
+    getRemoteSessionErrorReason,
+    isEncryptionKeyMismatchError,
+    remoteCredentialResetReasons: REMOTE_CREDENTIAL_RESET_REASONS,
+    setTasks,
+    setTasksLoading,
+    setAvailableHomeReferences,
+    setAgentsError,
+    setChatsError,
+    loadAgents,
+    resolveAgentTarget,
+    activeRemoteDeviceIdRef,
+    remoteDevicesCount: remoteDevices.length,
+    apiBaseUrl: API_BASE_URL,
+    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
+    rootAgentId: ROOT_AGENT_ID,
+    desktopUnreachable: DESKTOP_UNREACHABLE,
+  });
 
   useHomePreferences({
     selectedHomeScopeValue,
@@ -2012,19 +2023,18 @@ function AppContent(): React.JSX.Element {
     }
     return null;
   }, [chatLandingWorkspaceTheme]);
-  const { displayedAgents, homeTasks, chatLandingSortedTasks } =
-    useHomeResourcesScope({
-      availableHomeReferences,
-      selectedHomeScopeValue,
-      setSelectedHomeScopeValue,
-      agents,
-      tasks,
-      selectedChatLandingAglit,
-      selectedChatLandingAgentId,
-      buildHomeScopeValueForChatLandingAglit,
-      rootAgentId: ROOT_AGENT_ID,
-      allScopeValue: HOME_RESOURCE_SCOPE_ALL_VALUE,
-    });
+  const { displayedAgents, homeTasks, chatLandingSortedTasks } = useHomeResourcesScope({
+    availableHomeReferences,
+    selectedHomeScopeValue,
+    setSelectedHomeScopeValue,
+    agents,
+    tasks,
+    selectedChatLandingAglit,
+    selectedChatLandingAgentId,
+    buildHomeScopeValueForChatLandingAglit,
+    rootAgentId: ROOT_AGENT_ID,
+    allScopeValue: HOME_RESOURCE_SCOPE_ALL_VALUE,
+  });
   const chatLandingEmailTriggerMailboxes = Array.from(
     new Set(
       [
@@ -2611,18 +2621,18 @@ function AppContent(): React.JSX.Element {
           typeof currentChatTarget?.agentId === 'string' &&
           currentChatTarget.agentId.trim().length > 0
             ? currentChatTarget.agentId.trim()
-            : workspacePrimaryAssistantId ?? selectedLandingAgentId ?? ROOT_AGENT_ID;
+            : (workspacePrimaryAssistantId ?? selectedLandingAgentId ?? ROOT_AGENT_ID);
 
         const deviceSession = remoteSessionByDeviceRef.current[deviceId];
         const hasUsableRemoteSession = Boolean(
           deviceSession?.sessionId &&
-            deviceSession?.sessionToken &&
-            remoteSessionIdRef.current === deviceSession.sessionId &&
-            remoteSessionTokenRef.current === deviceSession.sessionToken &&
-            signingKeysRef.current?.privateKeyBase64 &&
-            encryptionKeysRef.current?.privateKeyBase64 &&
-            encryptionKeysRef.current?.serverPublicKeyBase64 &&
-            activeRemoteDeviceIdRef.current === deviceId
+          deviceSession?.sessionToken &&
+          remoteSessionIdRef.current === deviceSession.sessionId &&
+          remoteSessionTokenRef.current === deviceSession.sessionToken &&
+          signingKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.serverPublicKeyBase64 &&
+          activeRemoteDeviceIdRef.current === deviceId
         );
         if (!hasUsableRemoteSession) {
           openTwoFactorDialogForDevice(deviceId);

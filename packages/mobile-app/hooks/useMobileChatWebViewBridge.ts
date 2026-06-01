@@ -412,7 +412,9 @@ export function useMobileChatWebViewBridge(props: any) {
                 hasSignature: wsUrl.searchParams.has('_sig'),
               };
             } catch (urlError) {
-              sanitizedWsUrl = { parseError: urlError instanceof Error ? urlError.message : String(urlError) };
+              sanitizedWsUrl = {
+                parseError: urlError instanceof Error ? urlError.message : String(urlError),
+              };
             }
           }
           console.log('[mobile voice] Starting native transport', {
@@ -420,7 +422,9 @@ export function useMobileChatWebViewBridge(props: any) {
             hasConfig: typeof payload.configJson === 'string' && payload.configJson.length > 0,
             hasE2eKey: typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0,
             headerKeys: Object.keys(nativeVoiceHeaders).sort(),
-            hasCookieHeader: Object.keys(nativeVoiceHeaders).some(key => key.toLowerCase() === 'cookie'),
+            hasCookieHeader: Object.keys(nativeVoiceHeaders).some(
+              key => key.toLowerCase() === 'cookie'
+            ),
             hasPublicSessionHeader: Object.keys(nativeVoiceHeaders).some(
               key => key.toLowerCase() === 'x-aglit-public-chat-session'
             ),
@@ -445,7 +449,8 @@ export function useMobileChatWebViewBridge(props: any) {
           logAppEvent('mobile_voice_native_transport_started', {
             session_id: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
             agent_id: typeof payload.agentId === 'string' ? payload.agentId : undefined,
-            has_e2e_key: typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0,
+            has_e2e_key:
+              typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0,
           });
           respond(result);
         } catch (error) {
@@ -820,16 +825,16 @@ export function useMobileChatWebViewBridge(props: any) {
             reason === 'encryption_required' ||
             reason === 'no_signing_key');
         if (shouldKeepSilentRefreshMounted) {
-          console.warn('[2FA] Ignoring transient auth event during silent refresh', {
+          console.log('[remote auth] Ignoring transient auth event during silent refresh', {
             reason,
             isRemoteSurface,
           });
           return;
         }
-        console.warn(
+        console.log(
           canRepairSilently
-            ? '[2FA] Remote session material rejected; attempting silent repair'
-            : '[2FA] Remote session material rejected; clearing device auth',
+            ? '[remote auth] Remote session material rejected; attempting silent repair'
+            : '[remote auth] Remote session material rejected; clearing device auth',
           { reason }
         );
         if (reconnectTimeoutRef.current) {
@@ -873,12 +878,15 @@ export function useMobileChatWebViewBridge(props: any) {
           }
 
           if (reason === 'no_encryption_key') {
-            console.warn('[2FA] Silent encryption repair failed; requiring device re-approval', {
-              reason,
-              isRemoteSurface,
-            });
+            console.log(
+              '[remote auth] Silent encryption repair failed; requiring device re-approval',
+              {
+                reason,
+                isRemoteSurface,
+              }
+            );
           } else {
-            console.warn('[2FA] Remote session repair deferred to silent auth refresh', {
+            console.log('[remote auth] Remote session repair deferred to silent auth refresh', {
               reason,
               isRemoteSurface,
             });
