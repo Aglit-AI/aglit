@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -32,7 +32,8 @@ const parseArgs = () => {
     if (!arg.startsWith('--')) {
       continue;
     }
-    parsed[arg.slice(2)] = args[index + 1] && !args[index + 1].startsWith('--') ? args[index + 1] : '1';
+    parsed[arg.slice(2)] =
+      args[index + 1] && !args[index + 1].startsWith('--') ? args[index + 1] : '1';
     if (parsed[arg.slice(2)] !== '1') {
       index += 1;
     }
@@ -41,9 +42,7 @@ const parseArgs = () => {
 };
 
 const resolveLocalPath = image =>
-  path.isAbsolute(image.localPath)
-    ? image.localPath
-    : path.resolve(packageRoot, image.localPath);
+  path.isAbsolute(image.localPath) ? image.localPath : path.resolve(packageRoot, image.localPath);
 
 const localImageExists = localPath => {
   try {
@@ -75,8 +74,7 @@ const wrangler = (manifest, args, options = {}) => {
   const env = {
     ...process.env,
     CLOUDFLARE_API_TOKEN: resolveCloudflareToken(),
-    CLOUDFLARE_ACCOUNT_ID:
-      process.env.CLOUDFLARE_ACCOUNT_ID || normalizeString(manifest.accountId),
+    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID || normalizeString(manifest.accountId),
   };
   return execFileSync('corepack', ['pnpm', 'exec', 'wrangler', ...args], {
     cwd: packageRoot,
@@ -240,7 +238,7 @@ const chunkManifestKey = image => `${image.objectKey}.manifest.json`;
 
 const chunkPartPrefix = image => `${image.objectKey}.parts`;
 
-const remoteUploadMacImageChunks = (manifest, image) => {
+const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
   const target = sshTarget(image);
   const config = {
     accountId: normalizeString(manifest.accountId),
@@ -252,6 +250,10 @@ const remoteUploadMacImageChunks = (manifest, image) => {
     sourceExportPath: normalizeString(image.sourceExportPath) || `${image.sourcePath}.tvm`,
     vmName: image.vmName,
     chunkSize: 256 * 1024 * 1024,
+    startPart:
+      Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
+      Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
+      0,
   };
   console.log(`Uploading ${image.id} chunks from ${target}:${config.sourceExportPath} to R2`);
   runRemotePython(
@@ -351,7 +353,30 @@ with open(export_path, "rb") as handle:
             digest.update(data)
             remaining -= len(data)
         key = "{}/{}".format(config["partPrefix"], str(index).zfill(6))
-        request("PUT", key, stream_path=export_path, offset=offset, length=length)
+        if index < int(config.get("startPart") or 0):
+            elapsed = max(time.time() - started, 1)
+            hashed = min(size, offset + length)
+            rate = hashed / elapsed / (1024 * 1024)
+            print("skipped existing chunk {}/{} ({:.1f} MiB/{:.1f} MiB, {:.1f} MiB/s hash)".format(
+                index + 1,
+                part_count,
+                hashed / (1024 * 1024),
+                size / (1024 * 1024),
+                rate,
+            ), flush=True)
+            continue
+        last_error = None
+        for attempt in range(1, 6):
+            try:
+                request("PUT", key, stream_path=export_path, offset=offset, length=length)
+                last_error = None
+                break
+            except Exception as error:
+                last_error = error
+                print("upload chunk {}/{} attempt {} failed: {}".format(index + 1, part_count, attempt, error), flush=True)
+                time.sleep(min(60, 5 * attempt))
+        if last_error is not None:
+            raise last_error
         elapsed = max(time.time() - started, 1)
         uploaded = min(size, offset + length)
         rate = uploaded / elapsed / (1024 * 1024)
@@ -387,7 +412,8 @@ print("uploaded manifest {} for {} bytes".format(config["manifestKey"], size), f
 
 const remoteDownloadAndRestoreMacImageChunks = (manifest, image, args) => {
   const target = targetSshHost(image, args);
-  const restorePath = normalizeString(args['target-path'] || args.path) || defaultMacRestorePath(image);
+  const restorePath =
+    normalizeString(args['target-path'] || args.path) || defaultMacRestorePath(image);
   const replace = args.replace === '1' || args.force === '1';
   const config = {
     accountId: normalizeString(manifest.accountId),
@@ -570,7 +596,6 @@ end
   );
 };
 
-
 const stageImage = image => {
   const localPath = resolveLocalPath(image);
   fs.mkdirSync(path.dirname(localPath), { recursive: true });
@@ -675,13 +700,19 @@ const restoreMacImage = (manifest, image, args) => {
       remoteDownloadAndRestoreMacImageChunks(manifest, image, args);
       return;
     }
-    remoteUploadMacImageChunks(manifest, image);
+    if (args['source-only'] === '1' || args['upload-only'] === '1') {
+      remoteUploadMacImageChunks(manifest, image, args);
+      return;
+    }
+    remoteUploadMacImageChunks(manifest, image, args);
     remoteDownloadAndRestoreMacImageChunks(manifest, image, args);
     return;
   }
   const localPath = resolveLocalPath(image);
   if (!localImageExists(localPath)) {
-    console.log(`Local image missing for ${image.id}; downloading ${manifest.bucket}/${image.objectKey}`);
+    console.log(
+      `Local image missing for ${image.id}; downloading ${manifest.bucket}/${image.objectKey}`
+    );
     downloadImages(manifest, [image]);
   }
   if (!localImageExists(localPath)) {
@@ -689,7 +720,8 @@ const restoreMacImage = (manifest, image, args) => {
   }
 
   const target = targetSshHost(image, args);
-  const restorePath = normalizeString(args['target-path'] || args.path) || defaultMacRestorePath(image);
+  const restorePath =
+    normalizeString(args['target-path'] || args.path) || defaultMacRestorePath(image);
   const replace = args.replace === '1' || args.force === '1';
   const remoteArchive = `/tmp/aglit-vm-${image.id}-${Date.now()}-${path.basename(localPath)}`;
 
@@ -836,7 +868,9 @@ rm -f "$archive"
 const restoreImages = (manifest, images, args) => {
   for (const image of images) {
     if (image.platform !== 'mac') {
-      throw new Error(`Restore is only implemented for mac images; ${image.id} is ${image.platform}`);
+      throw new Error(
+        `Restore is only implemented for mac images; ${image.id} is ${image.platform}`
+      );
     }
     restoreMacImage(manifest, image, args);
   }
