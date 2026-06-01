@@ -1,6 +1,6 @@
 #!/usr/bin/env -S npx ts-node
-import type { SunoToolOutput } from './shared/action-tool-types';
 import { finalizeWebToolOutput, resetWebToolRuntimeState, resolveToolInput } from '../web-sdk';
+import type { SunoToolOutput } from '../generated/action-tool-types';
 import { GENERATED_ACTION_HANDLERS } from './actions/generated';
 
 const TOOL_ID = 'custom_web_suno';

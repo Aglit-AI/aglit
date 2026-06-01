@@ -743,6 +743,7 @@ export interface SessionHistoryQuery {
   includeMessages?: boolean; // Whether to include full message history
   includeToolExecutions?: boolean; // Whether to include tool execution details
   includeHidden?: boolean; // Include hidden/ephemeral sessions and agents
+  workspaceId?: string; // Filter by workspace/reference id
   remoteAuthApiKey?: string; // Filter by remote auth API key id/name/hint
   remoteAuthUserEmail?: string; // Filter by remote auth user email
 }

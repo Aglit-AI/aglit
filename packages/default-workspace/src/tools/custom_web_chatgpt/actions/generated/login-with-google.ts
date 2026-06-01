@@ -242,7 +242,7 @@ const isLoggedIn = async (target: Target, reasonPrefix: string): Promise<boolean
           const nodes = Array.from(document.querySelectorAll(selector));
           if (nodes.some((node) => node instanceof HTMLElement && isVisible(node))) {
             return {
-              loggedIn: !loginWallVisible || accountMenuVisible,
+              loggedIn: !loginWallVisible,
               loginWallVisible,
               accountMenuVisible,
               bodyText,

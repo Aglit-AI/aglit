@@ -1535,6 +1535,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PublicApiAgentEmailBox'
+        managedWorkspaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicApiManagedWorkspace'
         platform:
           type: string
           enum:
@@ -1544,6 +1548,33 @@ components:
         specs:
           type: object
           additionalProperties: true
+    PublicApiManagedWorkspace:
+      type: object
+      properties:
+        slug:
+          type: string
+        workspaceId:
+          type: string
+        companyId:
+          type: string
+        companyName:
+          type: string
+        companyLogoUrl:
+          type: string
+        primaryAssistantAgentId:
+          type: string
+        primaryAssistantName:
+          type: string
+        primaryAssistantShortDescription:
+          type: string
+        primaryAssistantExamplePhrases:
+          type: array
+          items:
+            type: string
+        remoteAccessAllowedEmailPatterns:
+          type: array
+          items:
+            type: string
     PublicApiAgentEmailBox:
       type: object
       properties:
