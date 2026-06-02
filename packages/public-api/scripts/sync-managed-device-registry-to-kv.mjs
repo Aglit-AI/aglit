@@ -59,6 +59,8 @@ const isRetryableWranglerError = error => {
     message.includes('fetch failed') ||
     stderr.includes('fetch failed') ||
     stdout.includes('fetch failed') ||
+    stderr.includes('Authentication error [code: 10000]') ||
+    stdout.includes('Authentication error [code: 10000]') ||
     stderr.includes('connect ETIMEDOUT') ||
     stderr.includes('ECONNRESET') ||
     stderr.includes('EAI_AGAIN')
