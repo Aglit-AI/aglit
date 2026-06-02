@@ -22,6 +22,17 @@ const ts = () => new Date().toISOString();
 const log = msg => console.log(`[${ts()}] ${msg}`);
 const warn = msg => console.warn(`[${ts()}] ${msg}`);
 const err = msg => console.error(`[${ts()}] ${msg}`);
+const pathExistsNoFollow = targetPath => {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
+};
 const startTimer = label => {
   timerStarts.set(label, Date.now());
   log(`⏱️ START ${label}`);
@@ -308,7 +319,7 @@ module.exports = async function beforePack(context) {
 
   if (fs.existsSync(cloudflaredSource)) {
     // Skip if already exists (not a symlink)
-    if (fs.existsSync(cloudflaredTarget)) {
+    if (pathExistsNoFollow(cloudflaredTarget)) {
       const stats = fs.lstatSync(cloudflaredTarget);
       if (!stats.isSymbolicLink()) {
         log('  ✅ cloudflared already exists');
@@ -526,7 +537,7 @@ function ensureLocalPackageFromRoot({
     return;
   }
 
-  if (fs.existsSync(targetPath)) {
+  if (pathExistsNoFollow(targetPath)) {
     const stats = fs.lstatSync(targetPath);
     if (!stats.isSymbolicLink()) {
       const sourceIdentity = readPackageIdentity(sourcePath);
@@ -1120,7 +1131,7 @@ function validateBundledVenvs({ platform }) {
 // Helper function to copy directories recursively with symlink support
 function copyRecursiveWithSymlinks(src, dest) {
   // Remove existing destination to ensure clean copy
-  if (fs.existsSync(dest)) {
+  if (pathExistsNoFollow(dest)) {
     fs.rmSync(dest, { recursive: true, force: true });
   }
 

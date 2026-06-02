@@ -3126,7 +3126,11 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
   } else {
     log('Skipping sync-interfaces; no relevant tracked changes for managed rollout.');
   }
-  if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+  const distIndexHtml = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
+  if (shouldRunManagedDesktopTarget('build-ui', changedFiles) || !fs.existsSync(distIndexHtml)) {
+    if (!fs.existsSync(distIndexHtml)) {
+      log('Running build-ui because dist/index.html is missing after clean:dist.');
+    }
     run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping build-ui; no relevant tracked changes for managed rollout.');
