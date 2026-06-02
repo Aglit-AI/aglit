@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   PublicApiDeviceListResponse,
   RemoteDesktopDevice as PublicApiRemoteDesktopDevice,
@@ -266,6 +266,7 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
+  const remoteDevicesRequestGenerationRef = useRef(0);
   const publicApiClient = useMemo(
     () =>
       createMobilePublicApiClient(apiBaseUrl, {
@@ -277,6 +278,7 @@ export function useMobileRemoteDevices(props: any) {
     [apiBaseUrl, buildAuthHeaders]
   );
   const loadRemoteDevices = useCallback(async () => {
+    const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
     if (!hasSession) {
       setRemoteDevices([]);
       return;
@@ -293,12 +295,10 @@ export function useMobileRemoteDevices(props: any) {
           console.log('[remote-access] loading devices auth state', {
             hasCookieHeader: Boolean(authHeaders.Cookie || authHeaders.cookie),
             hasCsrfHeader: Boolean(authHeaders['X-AGLIT-CSRF'] || authHeaders['x-aglit-csrf']),
-            hasAuthorizationHeader: Boolean(
-              authHeaders.Authorization || authHeaders.authorization
-            ),
+            hasAuthorizationHeader: Boolean(authHeaders.Authorization || authHeaders.authorization),
             hasPublicSessionHeader: Boolean(
               authHeaders['x-aglit-public-chat-session'] ||
-                authHeaders['X-Aglit-Public-Chat-Session']
+              authHeaders['X-Aglit-Public-Chat-Session']
             ),
           });
         }
@@ -319,6 +319,10 @@ export function useMobileRemoteDevices(props: any) {
       const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
         ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
         : [];
+      if (requestGeneration !== remoteDevicesRequestGenerationRef.current) {
+        console.info('[remote-access] Ignoring stale devices response');
+        return;
+      }
       const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       setRemoteDevices(devices);
@@ -373,11 +377,17 @@ export function useMobileRemoteDevices(props: any) {
         applyRemoteSessionForDevice(resolvedNextActiveDeviceId, { reloadWebView: false });
       }
     } catch (error) {
+      if (requestGeneration !== remoteDevicesRequestGenerationRef.current) {
+        console.info('[remote-access] Ignoring stale devices error');
+        return;
+      }
       console.warn('[remote-access] Failed to load devices:', error);
       setRemoteDevicesError('Failed to load devices');
       setRemoteDevices([]);
     } finally {
-      setRemoteDevicesLoading(false);
+      if (requestGeneration === remoteDevicesRequestGenerationRef.current) {
+        setRemoteDevicesLoading(false);
+      }
     }
   }, [
     activeRemoteDeviceIdRef,

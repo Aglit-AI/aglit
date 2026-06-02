@@ -16,8 +16,7 @@ const DESKTOP_UNREACHABLE_ERROR_TOKENS = [
   'anywhere_access_disabled',
 ] as const;
 const CHAT_LIST_TIMEOUT_MESSAGE = 'Recent chats did not finish loading. Tap to reconnect.';
-const AGENT_LIST_TIMEOUT_MESSAGE =
-  'Agents did not finish loading. Tap to reconnect.';
+const AGENT_LIST_TIMEOUT_MESSAGE = 'Agents did not finish loading. Tap to reconnect.';
 
 const isAbortLikeError = (error: unknown): boolean =>
   error instanceof Error &&
@@ -100,6 +99,8 @@ export function useMobileAgentsAndChats(props: any) {
   } = props;
   const chatsLengthRef = useRef(Array.isArray(chats) ? chats.length : 0);
   const agentsFetchInFlightRef = useRef(false);
+  const agentsRequestGenerationRef = useRef(0);
+  const chatsRequestGenerationRef = useRef(0);
   const effectiveRemoteAuthBootstrapReady =
     storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
   const effectiveHasActiveRemoteSessionContext =
@@ -124,7 +125,7 @@ export function useMobileAgentsAndChats(props: any) {
     [remoteRuntimeClient]
   );
   const parseOkRemoteJsonResponseWithRepair = useCallback(
-    async <T,>(
+    async <T>(
       response: Response,
       retryRequest: () => Promise<Response>,
       source: string
@@ -191,6 +192,18 @@ export function useMobileAgentsAndChats(props: any) {
     }
     return currentSelection;
   }, [defaultWorkspaceId]);
+  const isCurrentListContext = useCallback(
+    (deviceId: string | null | undefined, workspaceId: string | null | undefined): boolean => {
+      const currentDeviceId = activeRemoteDeviceIdRef.current?.trim() || null;
+      const requestDeviceId =
+        typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
+      return (
+        currentDeviceId === requestDeviceId &&
+        resolveAgentListWorkspaceId() === (workspaceId ?? null)
+      );
+    },
+    [activeRemoteDeviceIdRef, resolveAgentListWorkspaceId]
+  );
   const remoteRequester = useMemo(
     () =>
       createMobileRemoteRuntimeRequester({
@@ -268,9 +281,7 @@ export function useMobileAgentsAndChats(props: any) {
   );
 
   const loadAgents = useCallback(async () => {
-    if (agentsFetchInFlightRef.current) {
-      return;
-    }
+    const requestGeneration = ++agentsRequestGenerationRef.current;
     if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
       setAgentsPage(0);
       setAgents([]);
@@ -291,18 +302,20 @@ export function useMobileAgentsAndChats(props: any) {
     agentsFetchInFlightRef.current = true;
     setAgentsLoading(true);
 
+    let attemptedDeviceIdForRequest: string | null = null;
+    const requestWorkspaceId = resolveAgentListWorkspaceId();
+
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride: string) => {
-        const workspaceId = resolveAgentListWorkspaceId();
         const agentsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_AGENTS, {
           deviceId: deviceIdOverride,
-          ...(workspaceId ? { workspaceId } : {}),
+          ...(requestWorkspaceId ? { workspaceId: requestWorkspaceId } : {}),
         });
         if (__DEV__) {
           console.log('[loadAgents] requesting agents list', {
             activeDeviceId: activeRemoteDeviceIdRef.current,
             deviceId: deviceIdOverride,
-            workspaceId,
+            workspaceId: requestWorkspaceId,
             url: agentsUrl,
           });
         }
@@ -316,6 +329,7 @@ export function useMobileAgentsAndChats(props: any) {
       }
 
       let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+      attemptedDeviceIdForRequest = attemptedDeviceId ?? null;
       if (!attemptedDeviceId) {
         setAgents([]);
         setAgentsError(null);
@@ -340,6 +354,7 @@ export function useMobileAgentsAndChats(props: any) {
             });
             applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
             attemptedDeviceId = fallbackDeviceId;
+            attemptedDeviceIdForRequest = fallbackDeviceId;
             response = await fetchAgentsWithDevice(fallbackDeviceId);
             if (!response.ok) {
               errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
@@ -416,13 +431,22 @@ export function useMobileAgentsAndChats(props: any) {
         agents?: any[];
         publishedAgents?: any[];
         availableAgents?: any[];
-      }>(
-        response,
-        () => fetchAgentsWithDevice(attemptedDeviceId),
-        'loadAgents'
-      );
+      }>(response, () => fetchAgentsWithDevice(attemptedDeviceId), 'loadAgents');
       response = parsedAgentsResponse.response;
       const data = parsedAgentsResponse.data;
+
+      if (
+        requestGeneration !== agentsRequestGenerationRef.current ||
+        !isCurrentListContext(attemptedDeviceId, requestWorkspaceId)
+      ) {
+        console.info('[loadAgents] Ignoring stale agents response', {
+          attemptedDeviceId,
+          currentDeviceId: activeRemoteDeviceIdRef.current,
+          requestWorkspaceId,
+          currentWorkspaceId: resolveAgentListWorkspaceId(),
+        });
+        return;
+      }
 
       console.info('[loadAgents] success', {
         activeDeviceId: activeRemoteDeviceIdRef.current,
@@ -451,6 +475,18 @@ export function useMobileAgentsAndChats(props: any) {
       setAgents(filteredAgents);
       setAgentsPage(0);
     } catch (error) {
+      if (
+        requestGeneration !== agentsRequestGenerationRef.current ||
+        !isCurrentListContext(attemptedDeviceIdForRequest, requestWorkspaceId)
+      ) {
+        console.info('[loadAgents] Ignoring stale agents error', {
+          attemptedDeviceId: attemptedDeviceIdForRequest,
+          currentDeviceId: activeRemoteDeviceIdRef.current,
+          requestWorkspaceId,
+          currentWorkspaceId: resolveAgentListWorkspaceId(),
+        });
+        return;
+      }
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
       const timedOut = isAbortLikeError(error);
       if (requiresSetup) {
@@ -509,8 +545,10 @@ export function useMobileAgentsAndChats(props: any) {
       }
       setAgents([]);
     } finally {
-      agentsFetchInFlightRef.current = false;
-      setAgentsLoading(false);
+      if (requestGeneration === agentsRequestGenerationRef.current) {
+        agentsFetchInFlightRef.current = false;
+        setAgentsLoading(false);
+      }
     }
   }, [
     activeRemoteDeviceIdRef,
@@ -527,6 +565,7 @@ export function useMobileAgentsAndChats(props: any) {
     effectiveHasActiveRemoteSessionContext,
     bootstrapActiveRemoteSessionContext,
     buildRemoteRuntimeUrl,
+    isCurrentListContext,
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
     parseRemoteJsonResponse,
@@ -538,6 +577,7 @@ export function useMobileAgentsAndChats(props: any) {
     remoteSessionIdRef,
     remoteSessionTokenRef,
     resetRemoteAccessCredentials,
+    resolveAgentListWorkspaceId,
     selectFallbackRemoteDeviceId,
     setAgents,
     setAgentsError,
@@ -550,6 +590,7 @@ export function useMobileAgentsAndChats(props: any) {
 
   const loadChats = useCallback(
     async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
+      const requestGeneration = ++chatsRequestGenerationRef.current;
       if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
         setChats([]);
         setTotalChatCount(0);
@@ -571,9 +612,6 @@ export function useMobileAgentsAndChats(props: any) {
       const requestLimit =
         incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
 
-      if (chatFetchInFlightRef.current) {
-        return;
-      }
       chatFetchInFlightRef.current = true;
       if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
         const bootstrapped = await bootstrapActiveRemoteSessionContext('loadChats');
@@ -605,14 +643,16 @@ export function useMobileAgentsAndChats(props: any) {
         setChatsLoading(true);
       }
 
+      let attemptedDeviceIdForRequest: string | null = null;
+      const requestWorkspaceId = resolveAgentListWorkspaceId();
+
       try {
         const fetchChatsWithDevice = async (deviceIdOverride: string) => {
-          const workspaceId = resolveAgentListWorkspaceId();
           const chatsInput = {
             limit: requestLimit,
             offset: requestOffset,
             deviceId: deviceIdOverride,
-            ...(workspaceId ? { workspaceId } : {}),
+            ...(requestWorkspaceId ? { workspaceId: requestWorkspaceId } : {}),
           };
           const chatsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_CHATS, chatsInput);
 
@@ -626,6 +666,7 @@ export function useMobileAgentsAndChats(props: any) {
         }
 
         let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+        attemptedDeviceIdForRequest = attemptedDeviceId ?? null;
         if (!attemptedDeviceId) {
           if (!incremental) {
             setChats([]);
@@ -658,6 +699,7 @@ export function useMobileAgentsAndChats(props: any) {
               });
               applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
               attemptedDeviceId = fallbackDeviceId;
+              attemptedDeviceIdForRequest = fallbackDeviceId;
               response = await fetchChatsWithDevice(fallbackDeviceId);
               if (!response.ok) {
                 errorBody = await parseRemoteJsonResponse(response.clone()).catch(() => null);
@@ -741,13 +783,23 @@ export function useMobileAgentsAndChats(props: any) {
           conversations?: any[];
           summaries?: any[];
           totalCount?: number;
-        }>(
-          response,
-          () => fetchChatsWithDevice(attemptedDeviceId),
-          'loadChats'
-        );
+        }>(response, () => fetchChatsWithDevice(attemptedDeviceId), 'loadChats');
         response = parsedChatsResponse.response;
         const data = parsedChatsResponse.data;
+
+        if (
+          requestGeneration !== chatsRequestGenerationRef.current ||
+          !isCurrentListContext(attemptedDeviceId, requestWorkspaceId)
+        ) {
+          console.info('[loadChats] Ignoring stale chats response', {
+            attemptedDeviceId,
+            currentDeviceId: activeRemoteDeviceIdRef.current,
+            requestWorkspaceId,
+            currentWorkspaceId: resolveAgentListWorkspaceId(),
+            incremental,
+          });
+          return;
+        }
 
         const listRaw: any[] = Array.isArray(data?.conversations)
           ? data.conversations
@@ -878,6 +930,19 @@ export function useMobileAgentsAndChats(props: any) {
           total_count: totalCount,
         });
       } catch (error) {
+        if (
+          requestGeneration !== chatsRequestGenerationRef.current ||
+          !isCurrentListContext(attemptedDeviceIdForRequest, requestWorkspaceId)
+        ) {
+          console.info('[loadChats] Ignoring stale chats error', {
+            attemptedDeviceId: attemptedDeviceIdForRequest,
+            currentDeviceId: activeRemoteDeviceIdRef.current,
+            requestWorkspaceId,
+            currentWorkspaceId: resolveAgentListWorkspaceId(),
+            incremental,
+          });
+          return;
+        }
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
         const timedOut = isAbortLikeError(error);
         if (requiresSetup) {
@@ -943,9 +1008,9 @@ export function useMobileAgentsAndChats(props: any) {
           ? deviceSetupRequired
           : timedOut
             ? CHAT_LIST_TIMEOUT_MESSAGE
-          : error instanceof Error
-            ? error.message
-            : 'Unable to load chats. Please try again.';
+            : error instanceof Error
+              ? error.message
+              : 'Unable to load chats. Please try again.';
         if (!incremental) {
           setChatsError(message);
           setChats([]);
@@ -954,12 +1019,14 @@ export function useMobileAgentsAndChats(props: any) {
           setChatsError((prev: string | null) => prev ?? message);
         }
       } finally {
-        if (incremental) {
-          setIsLoadingMoreChats(false);
-        } else {
-          setChatsLoading(false);
+        if (requestGeneration === chatsRequestGenerationRef.current) {
+          if (incremental) {
+            setIsLoadingMoreChats(false);
+          } else {
+            setChatsLoading(false);
+          }
+          chatFetchInFlightRef.current = false;
         }
-        chatFetchInFlightRef.current = false;
       }
     },
     [
@@ -981,6 +1048,7 @@ export function useMobileAgentsAndChats(props: any) {
       bootstrapActiveRemoteSessionContext,
       hasOpenChatTarget,
       buildRemoteRuntimeUrl,
+      isCurrentListContext,
       isEncryptionKeyMismatchError,
       isRemoteSessionSetupRequiredError,
       logAppEvent,

@@ -1,6 +1,4 @@
-import {
-  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
-} from '@aglit-ai/public-api-client';
+import { PUBLIC_API_REMOTE_AUTH_SESSION_HEADER } from '@aglit-ai/public-api-client';
 import {
   appendQueryParamIfMissing,
   buildRemoteSessionHeaders,
@@ -343,9 +341,56 @@ export function useMobileRemoteAuthTransport(props: any) {
     [decryptPayload, derivedAesKeyRef, handleRemoteSessionEncryptionFailure, isEncryptedEnvelope]
   );
 
+  const decryptResponseDataWithServerKeyCandidate = useCallback(
+    <T>(data: unknown, serverPublicKeyBase64: string | null | undefined): T => {
+      if (!isEncryptedEnvelope(data)) {
+        applyServerEncryptionPublicKey(serverPublicKeyBase64);
+        return data as T;
+      }
+
+      try {
+        return decryptResponseData<T>(data);
+      } catch (initialError) {
+        const normalizedServerKey =
+          typeof serverPublicKeyBase64 === 'string' && serverPublicKeyBase64.trim().length > 0
+            ? serverPublicKeyBase64.trim()
+            : null;
+        const currentEncryptionKeys = encryptionKeysRef.current;
+        if (!normalizedServerKey || !currentEncryptionKeys?.privateKeyBase64) {
+          throw initialError;
+        }
+
+        try {
+          const candidateAesKey = deriveRemoteSessionAesKeyFromEcdh({
+            privateKeyBase64: currentEncryptionKeys.privateKeyBase64,
+            serverPublicKeyBase64: normalizedServerKey,
+          });
+          const decrypted = decryptPayload(candidateAesKey, data) as T;
+          applyServerEncryptionPublicKey(normalizedServerKey);
+          return decrypted;
+        } catch (candidateError) {
+          console.warn('[remote-auth] Server encryption header did not decrypt response', {
+            initialError:
+              initialError instanceof Error ? initialError.message : String(initialError),
+            candidateError:
+              candidateError instanceof Error ? candidateError.message : String(candidateError),
+          });
+          throw initialError;
+        }
+      }
+    },
+    [
+      applyServerEncryptionPublicKey,
+      decryptPayload,
+      decryptResponseData,
+      encryptionKeysRef,
+      isEncryptedEnvelope,
+    ]
+  );
+
   const parseRemoteJsonResponse = useCallback(
     async <T>(response: Response): Promise<T> => {
-      applyServerEncryptionPublicKey(response.headers.get('x-aglit-server-encryption-key'));
+      const serverEncryptionPublicKey = response.headers.get('x-aglit-server-encryption-key');
 
       const contentType = response.headers.get('content-type') || '';
       if (contentType.toLowerCase().includes('text/html')) {
@@ -379,9 +424,9 @@ export function useMobileRemoteAuthTransport(props: any) {
         throw new Error('Invalid JSON response');
       }
 
-      return decryptResponseData<T>(parsed);
+      return decryptResponseDataWithServerKeyCandidate<T>(parsed, serverEncryptionPublicKey);
     },
-    [applyServerEncryptionPublicKey, decryptResponseData, handleRemoteSessionEncryptionFailure]
+    [decryptResponseDataWithServerKeyCandidate, handleRemoteSessionEncryptionFailure]
   );
 
   const ensurePreviewAesKey = useCallback((): Uint8Array | null => {
