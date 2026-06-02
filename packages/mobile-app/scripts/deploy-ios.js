@@ -401,9 +401,9 @@ function syncIosAppIcon() {
 
 function cleanBuild() {
   log('Cleaning previous builds...');
-  // Force a generic destination to avoid requiring an unlocked physical device during clean.
+  // Use the installed iPhoneOS SDK; some Xcode installs reject generic iOS destinations.
   run(
-    `xcodebuild clean -workspace ${WORKSPACE} -scheme ${SCHEME} -configuration Release -destination "generic/platform=iOS"`,
+    `xcodebuild clean -workspace ${WORKSPACE} -scheme ${SCHEME} -configuration Release -sdk iphoneos`,
     {
       cwd: IOS_PROJECT_PATH,
     }
@@ -425,7 +425,7 @@ function buildArchive(exportPath, signingConfig) {
       -scheme ${SCHEME} \
       -configuration Release \
       -archivePath "${archivePath}" \
-      -destination "generic/platform=iOS" \
+      -sdk iphoneos \
       DEVELOPMENT_TEAM=${signingConfig.teamId} \
       CODE_SIGN_STYLE=Automatic \
       -allowProvisioningUpdates \
