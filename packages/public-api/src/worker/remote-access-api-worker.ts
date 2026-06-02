@@ -754,6 +754,22 @@ const normalizeCompanyLookupToken = (value: string | null | undefined): string |
   return normalized.length > 0 ? normalized : null;
 };
 
+function resolveWorkspaceRemoteAccessAllowedEmailPatterns(
+  workspace: Pick<
+    GeneratedEnterpriseWorkspaceBootstrap,
+    'companyId' | 'remoteAccessAllowedEmailPatterns'
+  >
+): string[] {
+  const explicit = normalizeRemoteAccessAllowedEmailPatterns(
+    workspace.remoteAccessAllowedEmailPatterns
+  );
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  const companyDomain = normalizeCompanyDomain(workspace.companyId);
+  return companyDomain ? [`*@${companyDomain}`] : [];
+}
+
 const BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN = (() => {
   const lookup = new Map<string, BuiltinCompanyAllowlistEntry>();
   for (const entry of BUILTIN_COMPANY_ALLOWLIST.values()) {
@@ -832,6 +848,7 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
   }
 
   const companyLogoUrl = normalizeCompanyAssetLogoUrl(match.companyLogoUrl);
+  const remoteAccessAllowedEmailPatterns = resolveWorkspaceRemoteAccessAllowedEmailPatterns(match);
 
   return {
     accessPatch: {
@@ -851,9 +868,7 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
       ...(match.primaryAssistantExamplePhrases
         ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
         : {}),
-      ...(Array.isArray(match.remoteAccessAllowedEmailPatterns)
-        ? { remoteAccessAllowedEmailPatterns: match.remoteAccessAllowedEmailPatterns }
-        : {}),
+      ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
       ...(match.websiteBranding ? { websiteBranding: match.websiteBranding } : {}),
       ...(match.bootstrapResources ? { bootstrapResources: match.bootstrapResources } : {}),
     },
@@ -891,6 +906,8 @@ const buildGeneratedEnterpriseWorkspaceReference = (
   workspace: GeneratedEnterpriseWorkspaceBootstrap
 ): Record<string, unknown> => {
   const companyLogoUrl = normalizeCompanyAssetLogoUrl(workspace.companyLogoUrl);
+  const remoteAccessAllowedEmailPatterns =
+    resolveWorkspaceRemoteAccessAllowedEmailPatterns(workspace);
   return {
     id: workspace.workspaceId,
     workspaceId: workspace.workspaceId,
@@ -914,9 +931,7 @@ const buildGeneratedEnterpriseWorkspaceReference = (
     ...(workspace.primaryAssistantExamplePhrases
       ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
       : {}),
-    ...(workspace.remoteAccessAllowedEmailPatterns
-      ? { remoteAccessAllowedEmailPatterns: workspace.remoteAccessAllowedEmailPatterns }
-      : {}),
+    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
     ...(workspace.websiteBranding ? { websiteBranding: workspace.websiteBranding } : {}),
   };
 };
@@ -8379,14 +8394,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   if (!requestedDeviceId && remoteSessionMappedDeviceId) {
     requestedDeviceId = remoteSessionMappedDeviceId;
   }
-  let shouldStripCrossDeviceRemoteSession = Boolean(
+  const shouldStripCrossDeviceRemoteSession = Boolean(
     requestedDeviceIsExplicit &&
     remoteSessionToken &&
     requestedDeviceId &&
     remoteSessionMappedDeviceId &&
     remoteSessionMappedDeviceId !== requestedDeviceId
   );
-  let remoteSessionHeaderOverride: string | null = null;
+  const remoteSessionHeaderOverride: string | null = null;
   void remoteSessionHeaderOverride;
   if (shouldStripCrossDeviceRemoteSession) {
     infoLog('[RemoteChatProxy] Ignoring cross-device remote session for explicit device request', {
