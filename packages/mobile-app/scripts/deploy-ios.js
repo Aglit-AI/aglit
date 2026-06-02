@@ -237,6 +237,29 @@ function run(command, options = {}) {
   }
 }
 
+function quoteShellArg(value) {
+  return '\'' + String(value).replace(/'/g, "'\\''") + '\'';
+}
+
+function resolveXcodeCodeSignArgs() {
+  const explicitFlags = (process.env.AGLIT_IOS_OTHER_CODE_SIGN_FLAGS || '').trim();
+  if (explicitFlags) {
+    return `OTHER_CODE_SIGN_FLAGS=${quoteShellArg(explicitFlags)}`;
+  }
+
+  const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
+  let keychainPath = keychainOverride;
+  if (!keychainPath) {
+    const defaultKeychain = run('security default-keychain -d user', { silent: true, allowFail: true });
+    keychainPath = typeof defaultKeychain === 'string' ? defaultKeychain.trim().replace(/^"|"$/g, '') : '';
+  }
+
+  if (!keychainPath) return '';
+
+  log(`Using Xcode code signing keychain: ${keychainPath}`);
+  return `OTHER_CODE_SIGN_FLAGS=${quoteShellArg(`--keychain ${keychainPath}`)}`;
+}
+
 function resolveSigningConfig() {
   const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
   const teamId = process.env.APPLE_TEAM_ID || '8DVJD3J343';
@@ -418,6 +441,7 @@ function buildArchive(exportPath, signingConfig) {
 
   // Sign during archive to ensure entitlements (including Sign In with Apple) are properly embedded
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
+  const xcodeCodeSignArgs = resolveXcodeCodeSignArgs();
 
   run(
     `xcodebuild archive \
@@ -428,6 +452,7 @@ function buildArchive(exportPath, signingConfig) {
       -sdk iphoneos \
       DEVELOPMENT_TEAM=${signingConfig.teamId} \
       CODE_SIGN_STYLE=Automatic \
+      ${xcodeCodeSignArgs} \
       -allowProvisioningUpdates \
       ${xcodeAuthArgs}`,
     { cwd: IOS_PROJECT_PATH }
@@ -464,12 +489,14 @@ function exportArchive(archivePath, exportPath, signingConfig) {
   fs.writeFileSync(exportOptionsPlistPath, exportOptionsPlist);
 
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
+  const xcodeCodeSignArgs = resolveXcodeCodeSignArgs();
 
   run(
     `xcodebuild -exportArchive \
       -archivePath "${archivePath}" \
       -exportPath "${exportPath}" \
       -exportOptionsPlist "${exportOptionsPlistPath}" \
+      ${xcodeCodeSignArgs} \
       -allowProvisioningUpdates \
       ${xcodeAuthArgs}`,
     { cwd: IOS_PROJECT_PATH }
