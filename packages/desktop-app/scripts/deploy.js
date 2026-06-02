@@ -944,12 +944,34 @@ function readManagedMacBundleSignature(appPath) {
 
 function hasStableManagedMacTccSignature(appPath) {
   const signature = readManagedMacBundleSignature(appPath);
-  return Boolean(
-    signature &&
-    !/Signature=adhoc/i.test(signature) &&
-    /TeamIdentifier=8DVJD3J343/.test(signature) &&
-    /Authority=Developer ID Application:/i.test(signature)
-  );
+  if (
+    !signature ||
+    /Signature=adhoc/i.test(signature) ||
+    !/TeamIdentifier=8DVJD3J343/.test(signature) ||
+    !/Authority=Developer ID Application:/i.test(signature)
+  ) {
+    return false;
+  }
+
+  const verifyResult = spawnSync('codesign', ['--verify', '--deep', '--strict', appPath], {
+    cwd: DESKTOP_APP_DIR,
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+  if (verifyResult.status !== 0) {
+    warn(
+      `Managed macOS bundle has stable signing metadata but failed verification; re-signing. ${(
+        verifyResult.stderr ||
+        verifyResult.stdout ||
+        ''
+      )
+        .trim()
+        .split('\n')[0]}`
+    );
+    return false;
+  }
+
+  return true;
 }
 
 function signManagedMacBundleForTcc(appPath) {
@@ -4737,7 +4759,6 @@ async function prepareManagedMacFastPayload({
   const patchMode =
     preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
   const buildSources = prepareManagedPlatformBuildSources('mac');
-  patchManagedResourcesTree({ resourcesDir, mode: patchMode, buildSources });
   const unpackedRootDir = path.join(resourcesDir, 'app.asar.unpacked');
   if (fs.existsSync(unpackedRootDir)) {
     copyManagedMacUnpackedRootNodeModules(unpackedRootDir);
@@ -4750,6 +4771,7 @@ async function prepareManagedMacFastPayload({
     version: getCurrentVersion(),
     checksCompletedAt: new Date().toISOString(),
   });
+  patchManagedResourcesTree({ resourcesDir, mode: patchMode, buildSources });
   const signedForStableTcc = signManagedMacBundleForTcc(baseBundle.appPath);
   success(
     `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
