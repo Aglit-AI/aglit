@@ -2139,6 +2139,7 @@ payload = {{
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
         'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
+        'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
@@ -2302,6 +2303,18 @@ test -f "$plist_path"
 	  done
 	}}
 	verify_screen_capture_helper_trust
+for key in \
+  SERVER_PORT \
+  REMOTE_ACCESS_SERVER_PORT \
+  REMOTE_CHAT_PORT \
+  REMOTE_WEBHOOK_PORT \
+  ELECTRON_BRIDGE_PORT \
+  AGLIT_ALLOW_MULTIPLE_INSTANCES \
+  AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT \
+  AGLIT_USER_DATA_PATH
+do
+  launchctl unsetenv "$key" >/dev/null 2>&1 || true
+done
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
@@ -2610,6 +2623,7 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
                     open_guest_app(vm_name, stage_app, managed_runtime_env)
                     smoke_check(vm_name, stage_app, remote_port)
                     stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
+                    clear_guest_launch_env_overrides(vm_name)
 
                     tart_shell(
                         vm_name,
@@ -4079,6 +4093,7 @@ payload = {{
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
         'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
+        'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
@@ -4242,6 +4257,18 @@ managed_app_path={q(app_path)}
 	  done
 	}}
 	verify_screen_capture_helper_trust
+for key in \
+  SERVER_PORT \
+  REMOTE_ACCESS_SERVER_PORT \
+  REMOTE_CHAT_PORT \
+  REMOTE_WEBHOOK_PORT \
+  ELECTRON_BRIDGE_PORT \
+  AGLIT_ALLOW_MULTIPLE_INSTANCES \
+  AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT \
+  AGLIT_USER_DATA_PATH
+do
+  launchctl unsetenv "$key" >/dev/null 2>&1 || true
+done
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
@@ -4547,6 +4574,7 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
                     open_guest_app(vm_name, stage_app, managed_stage_env)
                     smoke_check(vm_name, stage_app, remote_port)
                     stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
+                    clear_guest_launch_env_overrides(vm_name)
 
                     tart_shell(
                         vm_name,

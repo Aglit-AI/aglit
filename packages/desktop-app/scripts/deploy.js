@@ -960,13 +960,9 @@ function hasStableManagedMacTccSignature(appPath) {
   });
   if (verifyResult.status !== 0) {
     warn(
-      `Managed macOS bundle has stable signing metadata but failed verification; re-signing. ${(
-        verifyResult.stderr ||
-        verifyResult.stdout ||
-        ''
-      )
-        .trim()
-        .split('\n')[0]}`
+      `Managed macOS bundle has stable signing metadata but failed verification; re-signing. ${
+        (verifyResult.stderr || verifyResult.stdout || '').trim().split('\n')[0]
+      }`
     );
     return false;
   }
@@ -3176,6 +3172,7 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
   } else {
     log('Skipping prepare-runtime; no relevant tracked changes for managed rollout.');
   }
+  run('node scripts/write-build-info.js', { env, cwd: DESKTOP_APP_DIR });
 }
 
 const FORBIDDEN_BUNDLED_ENV_FILES = [
@@ -7687,6 +7684,10 @@ async function main() {
     }
     if (managedRollout && managedUnpackedRuntimeOnly) {
       managedRolloutChangedFiles = filterManagedRuntimeOnlyChangedFiles(managedRolloutChangedFiles);
+    }
+    if (managedRollout && forceRebuildManaged && !managedUnpackedRuntimeOnly) {
+      log('Force rebuild requested; rebuilding all managed macOS bundle artifacts.');
+      managedRolloutChangedFiles = null;
     }
     const canSkipManagedChecksForReusedBundle =
       managedRollout &&
