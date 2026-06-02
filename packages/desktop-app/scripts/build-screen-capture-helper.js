@@ -10,12 +10,7 @@ const helperSourceDir = path.join(packageDir, 'native', 'screen-capture-helper')
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'screen-capture-helper');
 const outputAppPath = path.join(outputDir, 'screen-capture-helper.app');
-const outputAppBinaryPath = path.join(
-  outputAppPath,
-  'Contents',
-  'MacOS',
-  'screen-capture-helper'
-);
+const outputAppBinaryPath = path.join(outputAppPath, 'Contents', 'MacOS', 'screen-capture-helper');
 const devElectronOutputDir = path.join(packageDir, 'dist-dev-electron', 'desktop-app', 'bin');
 const devElectronOutputBinaryPath = path.join(devElectronOutputDir, 'screen-capture-helper');
 const devElectronOutputAppPath = path.join(devElectronOutputDir, 'screen-capture-helper.app');
@@ -31,12 +26,7 @@ const helperBundleIdentifier = 'ai.aglit.desktop.screen-capture-helper';
 const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
 const buildConfig = isDevBuild ? 'debug' : 'release';
 
-const binaryPath = path.join(
-  helperSourceDir,
-  '.build',
-  buildConfig,
-  'screen-capture-helper'
-);
+const binaryPath = path.join(helperSourceDir, '.build', buildConfig, 'screen-capture-helper');
 
 function log(message) {
   console.log(`[screen-capture-helper] ${message}`);
@@ -47,9 +37,16 @@ function resolveSigningIdentity() {
   if (!raw || raw === '-' || process.env.SKIP_CODE_SIGNING === '1') {
     return null;
   }
-  return raw.startsWith('Developer ID Application:')
-    ? raw
-    : `Developer ID Application: ${raw}`;
+  return raw.startsWith('Developer ID Application:') ? raw : `Developer ID Application: ${raw}`;
+}
+
+function resolveCodesignKeychain() {
+  const configured = (process.env.CSC_KEYCHAIN || '').trim();
+  if (configured) {
+    return configured.replace(/^~(?=$|\/)/, process.env.HOME || '~');
+  }
+  const home = process.env.HOME || '';
+  return home ? path.join(home, 'Library', 'Keychains', 'login.keychain-db') : null;
 }
 
 function signIfConfigured(targetPath, label = 'helper') {
@@ -66,19 +63,18 @@ function signIfConfigured(targetPath, label = 'helper') {
   }
 
   log(`Signing ${label} with "${identity}"...`);
-  const result = spawnSync(
-    'codesign',
-    [
-      '--force',
-      '--options',
-      'runtime',
-      '--timestamp=none',
-      '--sign',
-      identity,
-      targetPath,
-    ],
-    { stdio: 'inherit' }
-  );
+  const keychain = resolveCodesignKeychain();
+  const codesignArgs = [
+    '--force',
+    '--options',
+    'runtime',
+    '--timestamp=none',
+    ...(keychain && fs.existsSync(keychain) ? ['--keychain', keychain] : []),
+    '--sign',
+    identity,
+    targetPath,
+  ];
+  const result = spawnSync('codesign', codesignArgs, { stdio: 'inherit' });
   if (result.error) {
     throw new Error(`Failed to launch codesign: ${result.error.message}`);
   }
@@ -134,9 +130,7 @@ function ensureSwiftBinary() {
   }
 
   if (!fs.existsSync(binaryPath)) {
-    throw new Error(
-      `Screen capture helper binary not found after build: ${binaryPath}`
-    );
+    throw new Error(`Screen capture helper binary not found after build: ${binaryPath}`);
   }
 
   return true;
