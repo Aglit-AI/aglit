@@ -15,6 +15,9 @@ export function MobileRemoteDevicePickerDialog({
   const deletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
     state => state.deletingRemoteDeviceIds
   );
+  const selectingRemoteDeviceId = useRemoteDevicePickerStateStore(
+    state => state.selectingRemoteDeviceId
+  );
   const setVisible = useRemoteDevicePickerStateStore(state => state.setShowDevicePicker);
   const unavailableDeviceDialog = useRemoteDevicePickerStateStore(
     state => state.unavailableDeviceDialog
@@ -36,6 +39,7 @@ export function MobileRemoteDevicePickerDialog({
         remoteDevicesLoading={dialogData.remoteDevicesLoading}
         linkedDeviceIds={dialogData.linkedDeviceIds}
         deletingRemoteDeviceIds={deletingRemoteDeviceIds}
+        selectingRemoteDeviceId={selectingRemoteDeviceId}
         onClose={() => setVisible(false)}
         onPressDevice={(device, isLinked) => {
           setChatLandingPickerVisible(false);

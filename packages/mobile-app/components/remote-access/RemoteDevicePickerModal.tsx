@@ -139,6 +139,8 @@ type DeviceSwipeRowProps = {
   onDelete?: () => void;
   allowSwipe?: boolean;
   isDeleting?: boolean;
+  isSelecting?: boolean;
+  isSelectionInProgress?: boolean;
   styles: any;
 };
 
@@ -149,13 +151,17 @@ const DeviceSwipeRow = ({
   onDelete,
   allowSwipe,
   isDeleting,
+  isSelecting,
+  isSelectionInProgress,
   styles,
 }: DeviceSwipeRowProps): React.JSX.Element => {
   const translateX = useRef(new Animated.Value(0)).current;
   const [isOpen, setIsOpen] = useState(false);
   const isPersonalDevice =
     device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
-  const isSwipeEnabled = !!allowSwipe && !!onDelete && isPersonalDevice;
+  const isSwipeEnabled =
+    !!allowSwipe && !!onDelete && isPersonalDevice && !isSelectionInProgress;
+  const isRowDisabled = !!isDeleting || !!isSelectionInProgress;
 
   const animateTo = useCallback(
     (value: number) => {
@@ -234,7 +240,7 @@ const DeviceSwipeRow = ({
           <TouchableOpacity
             style={styles.deviceSwipeDeleteButton}
             onPress={handleDelete}
-            disabled={isDeleting}
+            disabled={isDeleting || isSelectionInProgress}
           >
             {isDeleting ? (
               <ActivityIndicator size="small" color="#fff" />
@@ -249,9 +255,12 @@ const DeviceSwipeRow = ({
         {...(isSwipeEnabled ? panResponder.panHandlers : {})}
       >
         <TouchableOpacity
-          style={[styles.devicePickerItem, isDeleting && styles.devicePickerItemDisabled]}
+          style={[
+            styles.devicePickerItem,
+            isRowDisabled && styles.devicePickerItemDisabled,
+          ]}
           onPress={handlePress}
-          disabled={isDeleting}
+          disabled={isRowDisabled}
         >
           <View style={styles.devicePickerItemText}>
             <View style={styles.devicePickerItemTitleRow}>
@@ -277,7 +286,11 @@ const DeviceSwipeRow = ({
               {toDeviceStatusLine(device, isLinked)}
             </Text>
           </View>
-          <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+          {isSelecting ? (
+            <ActivityIndicator size="small" color="#38bdf8" />
+          ) : (
+            <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+          )}
         </TouchableOpacity>
       </Animated.View>
     </View>
@@ -291,6 +304,7 @@ type RemoteDevicePickerModalProps = {
   remoteDevicesLoading: boolean;
   linkedDeviceIds: Record<string, boolean>;
   deletingRemoteDeviceIds: Record<string, boolean>;
+  selectingRemoteDeviceId: string | null;
   onClose: () => void;
   onPressDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void;
   onDeleteDevice: (deviceId: string) => void;
@@ -364,6 +378,7 @@ export function RemoteDevicePickerModal({
   remoteDevicesLoading,
   linkedDeviceIds,
   deletingRemoteDeviceIds,
+  selectingRemoteDeviceId,
   onClose,
   onPressDevice,
   onDeleteDevice,
@@ -440,6 +455,8 @@ export function RemoteDevicePickerModal({
                             isLinked={isLinked}
                             allowSwipe={allowDelete}
                             isDeleting={!!deletingRemoteDeviceIds[device.deviceId]}
+                            isSelecting={selectingRemoteDeviceId === device.deviceId}
+                            isSelectionInProgress={!!selectingRemoteDeviceId}
                             onPress={() => onPressDevice(device, isLinked)}
                             onDelete={
                               allowDelete

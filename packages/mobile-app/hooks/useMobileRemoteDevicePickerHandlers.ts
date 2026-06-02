@@ -29,6 +29,9 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
   const setShowDevicePicker = useRemoteDevicePickerStateStore(state => state.setShowDevicePicker);
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
   const setDialogData = useRemoteDevicePickerStateStore(state => state.setDialogData);
+  const setSelectingRemoteDeviceId = useRemoteDevicePickerStateStore(
+    state => state.setSelectingRemoteDeviceId
+  );
   const setUnavailableDeviceDialog = useRemoteDevicePickerStateStore(
     state => state.setUnavailableDeviceDialog
   );
@@ -50,7 +53,17 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
 
   const handleDevicePickerPress = useCallback(
     async (device: any, isLinked: boolean): Promise<boolean> => {
-      setShowDevicePicker(false);
+      const deviceId =
+        typeof device?.deviceId === 'string' && device.deviceId.trim().length > 0
+          ? device.deviceId.trim()
+          : '';
+      if (!deviceId) {
+        return false;
+      }
+      if (useRemoteDevicePickerStateStore.getState().selectingRemoteDeviceId) {
+        return false;
+      }
+      setSelectingRemoteDeviceId(deviceId);
       logAppEvent('remote_device_selected', {
         picker_mode: devicePickerMode,
         was_linked: isLinked,
@@ -63,6 +76,8 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
             : 'unknown-device';
       const isUnavailable = isRemoteDesktopDeviceUnavailable(device);
       if (isUnavailable) {
+        setSelectingRemoteDeviceId(null);
+        setShowDevicePicker(false);
         setShowChatLandingAglitPicker(false);
         setUnavailableDeviceDialog({
           visible: true,
@@ -96,15 +111,18 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
         try {
           const reuseResult = await tryReuseWithTimeout();
           if (reuseResult.ok) {
+            setShowDevicePicker(false);
             refreshResourcesForSelectedDevice();
             return true;
           }
           suppressAutoTwoFactorDialogRef.current = false;
+          setShowDevicePicker(false);
           InteractionManager.runAfterInteractions(() => {
             openTwoFactorDialogForDevice(device.deviceId, { mode: 'add' });
           });
           return false;
         } finally {
+          setSelectingRemoteDeviceId(null);
           if (suppressAutoTwoFactorDialogRef.current) {
             suppressAutoTwoFactorDialogRef.current = false;
           }
@@ -116,6 +134,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
         applyRemoteSessionForDevice(device.deviceId, { reloadWebView: false });
         const reuseResult = await tryReuseWithTimeout();
         if (reuseResult.ok) {
+          setShowDevicePicker(false);
           refreshResourcesForSelectedDevice();
           return true;
         }
@@ -124,6 +143,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
             deviceId: device.deviceId,
             reason: reuseResult.reason,
           });
+          setShowDevicePicker(false);
           refreshResourcesForSelectedDevice();
           return true;
         }
@@ -131,11 +151,13 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
           return false;
         }
         suppressAutoTwoFactorDialogRef.current = false;
+        setShowDevicePicker(false);
         InteractionManager.runAfterInteractions(() => {
           openTwoFactorDialogForDevice(device.deviceId);
         });
         return false;
       } finally {
+        setSelectingRemoteDeviceId(null);
         if (suppressAutoTwoFactorDialogRef.current) {
           suppressAutoTwoFactorDialogRef.current = false;
         }
@@ -149,6 +171,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       applyRemoteSessionForDevice,
       setShowChatLandingAglitPicker,
       setShowDevicePicker,
+      setSelectingRemoteDeviceId,
       setUnavailableDeviceDialog,
       suppressAutoTwoFactorDialogRef,
       refreshResourcesForSelectedDevice,

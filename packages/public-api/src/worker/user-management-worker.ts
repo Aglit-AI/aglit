@@ -1229,36 +1229,6 @@ const buildDeterministicDeviceApiOrigin = (
   return `https://${normalizedDeviceId}-api.${domain}`;
 };
 
-const MANAGED_DEVICE_HEALTH_CHECK_TIMEOUT_MS = 8_000;
-
-const checkManagedDeviceHealth = async (
-  env: Pick<Env, 'DOMAIN_NAME'>,
-  deviceId: string
-): Promise<boolean> => {
-  const origin = buildDeterministicDeviceApiOrigin(deviceId, env);
-  if (!origin) {
-    return false;
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), MANAGED_DEVICE_HEALTH_CHECK_TIMEOUT_MS);
-  try {
-    const response = await fetch(`${origin}/remote-access/api/health`, {
-      method: 'GET',
-      headers: {
-        accept: 'application/json',
-        'user-agent': 'aglit-public-api-managed-device-health/1.0',
-      },
-      signal: controller.signal,
-    });
-    return response.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-};
-
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
     return null;
@@ -6362,20 +6332,8 @@ app.get('/me/devices', requireAuth, async c => {
       });
     }
 
-    const managedDeviceHealthCheckedAt = new Date().toISOString();
-    const managedDeviceHealth = new Map<string, boolean>(
-      await Promise.all(
-        managedDevices.map(
-          async device =>
-            [device.deviceId, await checkManagedDeviceHealth(c.env, device.deviceId)] as const
-        )
-      )
-    );
-
     for (const device of managedDevices) {
       const existing = visibleDevices.get(device.deviceId);
-      const isHealthy = managedDeviceHealth.get(device.deviceId);
-      const healthyTimestamp = isHealthy === true ? managedDeviceHealthCheckedAt : undefined;
       const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
       if (existing) {
         visibleDevices.set(device.deviceId, {
@@ -6390,17 +6348,13 @@ app.get('/me/devices', requireAuth, async c => {
               ? { managedWorkspaces: existing.managedWorkspaces }
               : {}),
           tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
-          ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
-          lastUpdated: healthyTimestamp ?? existing.lastUpdated,
-          lastSeen: healthyTimestamp ?? existing.lastSeen,
+          lastUpdated: existing.lastUpdated,
+          lastSeen: existing.lastSeen,
         });
         continue;
       }
       visibleDevices.set(device.deviceId, {
         ...device,
-        ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
-        lastUpdated: healthyTimestamp ?? device.lastUpdated,
-        lastSeen: healthyTimestamp ?? device.lastSeen,
       });
     }
 

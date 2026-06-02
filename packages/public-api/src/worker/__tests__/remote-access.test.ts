@@ -1390,9 +1390,7 @@ describe('Multi-device remote access', () => {
 
   it('includes managed registry devices owned by the authenticated user in GET /me/devices', async () => {
     const env = createEnv();
-    const fetchSpy = jest
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
 
     currentUserId = 'email-user-123';
     currentUserEmail = 'allen@aglit.ai';
@@ -1415,25 +1413,16 @@ describe('Multi-device remote access', () => {
     );
     expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(false);
     expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.shared).toBe(false);
-    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy).toBe(true);
-    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy).toBe(true);
-    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/remote-access/api/health'), {
-      method: 'GET',
-      headers: {
-        accept: 'application/json',
-        'user-agent': 'aglit-public-api-managed-device-health/1.0',
-      },
-      signal: expect.any(AbortSignal),
-    });
+    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy).toBeUndefined();
+    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(json.totalDevices).toBeGreaterThanOrEqual(2);
     fetchSpy.mockRestore();
   });
 
   it('includes managed registry devices allowed by email pattern in GET /me/devices', async () => {
     const env = createEnv();
-    const fetchSpy = jest
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
 
     currentUserId = 'email-user-demo-viewer';
     currentUserEmail = 'allen@aglit.ai';
@@ -1456,16 +1445,9 @@ describe('Multi-device remote access', () => {
     );
     expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(true);
     expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.shared).toBe(true);
-    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy).toBe(true);
-    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy).toBe(true);
-    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/remote-access/api/health'), {
-      method: 'GET',
-      headers: {
-        accept: 'application/json',
-        'user-agent': 'aglit-public-api-managed-device-health/1.0',
-      },
-      signal: expect.any(AbortSignal),
-    });
+    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy).toBeUndefined();
+    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(json.totalDevices).toBeGreaterThanOrEqual(2);
     fetchSpy.mockRestore();
   });
